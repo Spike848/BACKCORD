@@ -185,7 +185,33 @@ struct Inner {
 struct Bucket {
     remaining: u64,
     reset: Instant,
+    /// It refilled, and one request went to learn by how much.
+    probing: bool,
 }
+
+impl Bucket {
+    /// What the bucket `before` has left after an answer that says
+    /// `remaining` until `reset`. The answer doesn't count the requests
+    /// still on their way, which `before` does: taken as it is, each answer
+    /// let as many more go, and Discord refused them.
+    fn answered(before: Option<&Self>, remaining: u64, reset: Instant, now: Instant) -> Self {
+        let same = before.filter(|before| {
+            let apart = reset
+                .saturating_duration_since(before.reset)
+                .max(before.reset.saturating_duration_since(reset));
+            !before.probing && before.reset > now && apart < SAME_RESET
+        });
+        Self {
+            remaining: same.map_or(remaining, |before| before.remaining.min(remaining)),
+            reset,
+            probing: false,
+        }
+    }
+}
+
+/// How far apart two answers' resets may be and still mean the same one:
+/// each came after a delay of its own.
+const SAME_RESET: Duration = Duration::from_millis(500);
 
 /// How long the others wait for the first answer after a bucket refilled.
 const PROBE: Duration = Duration::from_millis(300);
@@ -227,6 +253,7 @@ impl Limits {
             // One goes to learn it, and the rest wait a moment for that.
             bucket.remaining = 0;
             bucket.reset = now + PROBE;
+            bucket.probing = true;
             return Duration::ZERO;
         }
         if bucket.remaining == 0 {
@@ -281,13 +308,9 @@ impl Limits {
         };
         if status != StatusCode::TOO_MANY_REQUESTS {
             if let (Some(remaining), Some(reset)) = (remaining, reset) {
-                inner.buckets.insert(
-                    key.clone(),
-                    Bucket {
-                        remaining,
-                        reset: now + reset,
-                    },
-                );
+                let before = inner.buckets.get(&key);
+                let bucket = Bucket::answered(before, remaining, now + reset, now);
+                inner.buckets.insert(key.clone(), bucket);
             } else if inner
                 .buckets
                 .get(&key)
@@ -321,6 +344,7 @@ impl Limits {
             Bucket {
                 remaining: 0,
                 reset: now + wait,
+                probing: false,
             },
         );
         inner.buckets_by_route.insert(route.to_owned(), key);
@@ -353,7 +377,8 @@ fn major(route: &str) -> &str {
 
 /// A request's route as Discord counts its limits: the method and path, with
 /// the ids in it replaced, except the channel, server or webhook it's about,
-/// whose limits are its own. Reactions' emoji are replaced too.
+/// whose limits are its own. Reactions' emoji, and the codes and keys of
+/// gifts, invites and streams, are replaced too.
 pub fn route(method: &Method, path: &str) -> String {
     let path = path.split_once("/api/v9").map_or(path, |(_, rest)| rest);
     let mut out = format!("{method} ");
@@ -371,6 +396,12 @@ pub fn route(method: &Method, path: &str) -> String {
         } else if previous == "gift-codes" {
             // One limit for them all, and no code in the log.
             ":code"
+        } else if index == 1 && previous == "invites" {
+            // As theirs: kept, each invite was a route nothing was known of,
+            // which went though the bucket they share was empty.
+            ":code"
+        } else if index == 1 && previous == "streams" {
+            ":key"
         } else if segment.bytes().all(|byte| byte.is_ascii_digit()) {
             ":id"
         } else {
@@ -418,6 +449,56 @@ mod tests {
             route(&Method::POST, "/entitlements/gift-codes/AbCdEfGh/redeem"),
             "POST /entitlements/gift-codes/:code/redeem"
         );
+        assert_eq!(
+            route(&Method::GET, "/invites/AbCdEfGh"),
+            "GET /invites/:code"
+        );
+        assert_eq!(
+            route(&Method::GET, "/streams/guild%3A1%3A2%3A3/preview"),
+            "GET /streams/:key/preview"
+        );
+        assert_eq!(
+            route(&Method::POST, "/channels/12/invites"),
+            "POST /channels/12/invites"
+        );
+    }
+
+    /// An answer that didn't count the requests still on their way gave
+    /// their places away again, and Discord refused as many.
+    #[test]
+    fn an_answer_doesnt_give_back_what_is_on_its_way() {
+        let limits = Limits::default();
+        let now = Instant::now();
+        let route = "GET /channels/1/messages";
+        let answer = |remaining, reset, now| {
+            limits.update_at(
+                route,
+                StatusCode::OK,
+                &headers(&[
+                    ("x-ratelimit-bucket", "abc"),
+                    ("x-ratelimit-remaining", remaining),
+                    ("x-ratelimit-reset-after", reset),
+                ]),
+                &Value::Null,
+                now,
+            );
+        };
+        answer("3", "5", now);
+        for _ in 0..3 {
+            assert_eq!(limits.reserve(route, now), Duration::ZERO);
+        }
+        // The first of the three is answered, a little later.
+        let later = now + Duration::from_millis(100);
+        answer("2", "4.9", later);
+        assert!(!limits.reserve(route, later).is_zero(), "all three count");
+
+        // The next window's answer counts anew.
+        let next = now + Duration::from_millis(4900);
+        answer("4", "5", next);
+        for _ in 0..4 {
+            assert_eq!(limits.reserve(route, next), Duration::ZERO);
+        }
+        assert!(!limits.reserve(route, next).is_zero());
     }
 
     #[test]

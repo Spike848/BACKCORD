@@ -15,16 +15,13 @@ static ICON: OnceLock<Option<Icon>> = OnceLock::new();
 /// The side it's kept at.
 const SIDE: u32 = 256;
 
-/// Reads the icon chosen in `root`'s settings, if any, once.
-pub(crate) fn load(root: &Path) {
-    ICON.get_or_init(|| {
-        let path = crate::layout::Layout::read(root).prefs.custom_icon?;
-        match read(Path::new(&path)) {
-            Ok(icon) => Some(icon),
-            Err(why) => {
-                tracing::warn!(why, "Custom App Icon's picture wasn't taken");
-                None
-            }
+/// Reads the icon at `path`, the one chosen in Settings, if any, once.
+pub(crate) fn load(path: Option<&str>) {
+    ICON.get_or_init(|| match read(Path::new(path?)) {
+        Ok(icon) => Some(icon),
+        Err(why) => {
+            tracing::warn!(why, "Custom App Icon's picture wasn't taken");
+            None
         }
     });
 }

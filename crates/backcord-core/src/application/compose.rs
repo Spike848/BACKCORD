@@ -680,41 +680,40 @@ impl Application {
         vec![]
     }
 
-    /// Modify Attachment's Save: the file at `index` of a room's next
-    /// message goes under `name` (its own when left empty; no folders),
-    /// with `description` as its alt text, and as a spoiler where the room
-    /// has them.
-    /// Encrypted Archives: the waiting file at `index` in `room` replaced by
-    /// a ZIP of it encrypted with AES-256, in the temporary folder.
-    pub(super) fn zip_staged_in(&mut self, room: &str, index: usize, password: &str) {
-        let Some(file) = self
-            .state
-            .staged
-            .get_mut(room)
-            .and_then(|staged| staged.get_mut(index))
-        else {
+    /// Encrypted Archives: the file of packing `job` replaced by its ZIP,
+    /// unless it was taken out meanwhile. One larger than the room takes, or
+    /// that couldn't be made, leaves the file as it was, saying why.
+    pub(super) fn staged_zipped(&mut self, job: u64, made: Result<PathBuf, String>) {
+        let Some((room, file)) = self.state.staged.iter_mut().find_map(|(room, staged)| {
+            staged
+                .iter_mut()
+                .find(|file| file.packing == Some(job))
+                .map(|file| (room, file))
+        }) else {
             return;
         };
-        if password.chars().count() < 8 {
-            return;
-        }
-        let folder = std::env::temp_dir().join("backcord-encrypted-zips");
-        match crate::security::encrypted_zip(&file.path, &file.name, password, &folder) {
+        file.packing = None;
+        let limit = self
+            .state
+            .rooms
+            .iter()
+            .find(|listed| listed.id == *room)
+            .map_or(u64::MAX, |listed| listed.upload_limit);
+        match made.and_then(|archive| chat::Staged::read(archive, limit)) {
             Ok(archive) => {
-                file.size =
-                    std::fs::metadata(&archive).map_or(file.size, |metadata| metadata.len());
-                file.name = archive
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| format!("{}.zip", file.name));
-                file.path = archive;
-                file.image = false;
-                file.description.clear();
+                *file = chat::Staged {
+                    spoiler: file.spoiler,
+                    ..archive
+                };
             }
             Err(why) => self.state.notice = Some(why),
         }
     }
 
+    /// Modify Attachment's Save: the file at `index` of a room's next
+    /// message goes under `name` (its own when left empty; no folders),
+    /// with `description` as its alt text, and as a spoiler where the room
+    /// has them.
     pub(super) fn modify_staged_in(
         &mut self,
         room: String,
@@ -925,6 +924,11 @@ impl Application {
         let body = self.outgoing_body(&id, text);
         if body.len() > chat::MAX_MESSAGE_BYTES {
             self.state.notice = Some("Keep messages under 16 KB.".into());
+            return vec![];
+        }
+        // Encrypted Archives: the file would go in the clear.
+        if self.state.packs_in(&id) {
+            self.state.notice = Some(PACKING.into());
             return vec![];
         }
         // Undo Send may put files back beside those added since.
@@ -1434,7 +1438,18 @@ impl Application {
     }
 }
 
+/// Why a message waits while Encrypted Archives packs one of its files.
+pub(super) const PACKING: &str =
+    "Not sent yet: a file is still being encrypted. Send it again once it's ready.";
+
 impl AppState {
+    /// Whether a file waiting in `room` is being packed in an encrypted ZIP.
+    pub(super) fn packs_in(&self, room: &str) -> bool {
+        self.staged
+            .get(room)
+            .is_some_and(|staged| staged.iter().any(|file| file.packing.is_some()))
+    }
+
     /// This account's newest message here it may still edit, which Up in
     /// an empty composer and Sed Edit change.
     fn last_own_editable(&self) -> Option<String> {

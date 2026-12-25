@@ -1410,9 +1410,7 @@ impl<'a> View<'a> {
                 draft.clear,
                 |index| message(Event::ClearAfter(index))
             ),
-        ]
-        .spacing(12)
-        .padding(20);
+        ];
         // Status Presets: the statuses kept, each set with a click.
         if self.cx.layout.prefs.status_presets_on.unwrap_or(false) {
             body = body.push(
@@ -1468,8 +1466,10 @@ impl<'a> View<'a> {
                 Some(message(Event::KeepPreset)),
             ));
         }
+        // Under the presets, which scroll where there are more than fit.
+        let mut under = column![].spacing(12);
         if let Some(error) = &editor.error {
-            body = body.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
+            under = under.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
         }
         let mut foot = row![].spacing(8).align_y(Alignment::Center);
         if self.cx.state.custom_status.is_some() {
@@ -1498,12 +1498,13 @@ impl<'a> View<'a> {
                 Kind::Primary,
                 (!editor.saving).then(|| message(Event::Save)),
             ));
-        body = body.push(container(foot).padding(Padding {
+        under = under.push(container(foot).padding(Padding {
             top: 4.0,
             ..Padding::ZERO
         }));
+        let body = crate::dialog::footed(body, under, 12.0, 20.0);
         let width = DIALOG.min(self.cx.look.window.width - 48.0);
-        Some(dialog(theme, body.into(), width, message(Event::Cancel)))
+        Some(dialog(theme, body, width, message(Event::Cancel)))
     }
 }
 

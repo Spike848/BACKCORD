@@ -791,31 +791,46 @@ fn chooser<'a>(
     }
     let chips = chips.wrap();
     let (sunken, line, accent) = (theme.sunken, theme.line, theme.accent);
-    let boxed = button(
-        row![
-            container(chips).width(Length::Fill),
-            ctx.look.glyph(
-                if open {
-                    Icon::ChevronUp
-                } else {
-                    Icon::ChevronDown
-                },
-                16,
-                theme.secondary
-            ),
-        ]
-        .align_y(Alignment::Center),
+    let boxed = crate::widgets::press::press(
+        if chosen.is_empty() {
+            placeholder.clone()
+        } else {
+            let labels: Vec<&str> = chosen.iter().map(|value| value.label.as_str()).collect();
+            labels.join(", ")
+        },
+        crate::widgets::press::Role::List { open },
+        theme.accent,
+        Some(message(FiltersEvent::Toggle(field))),
     )
-    .padding(Padding::from([8, 12]))
-    .width(Length::Fill)
-    .on_press(message(FiltersEvent::Toggle(field)))
-    .style(move |_, _| button::Style {
-        background: Some(sunken.into()),
-        border: crate::style::edge(if open { accent } else { line }, 8.0),
-        ..Default::default()
-    });
+    .round(8.0, -1.0)
+    .closes(open.then(|| message(FiltersEvent::Toggle(field))))
+    .wrap(
+        button(
+            row![
+                container(chips).width(Length::Fill),
+                ctx.look.glyph(
+                    if open {
+                        Icon::ChevronUp
+                    } else {
+                        Icon::ChevronDown
+                    },
+                    16,
+                    theme.secondary
+                ),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .padding(Padding::from([8, 12]))
+        .width(Length::Fill)
+        .on_press(message(FiltersEvent::Toggle(field)))
+        .style(move |_, _| button::Style {
+            background: Some(sunken.into()),
+            border: crate::style::edge(if open { accent } else { line }, 8.0),
+            ..Default::default()
+        }),
+    );
     if !open {
-        return boxed.into();
+        return boxed;
     }
     let search = crate::controls::field(
         theme,
@@ -851,11 +866,20 @@ fn chooser<'a>(
                 .into(),
         };
         list = list.push(
-            button(container(face).height(32).align_y(Alignment::Center))
-                .padding(Padding::from([0, 8]))
-                .width(Length::Fill)
-                .on_press(message(FiltersEvent::Add(index)))
-                .style(crate::controls::lit_style(None, hover, 4.0)),
+            crate::widgets::press::press(
+                option.label.as_str(),
+                crate::widgets::press::Role::Option { chosen: false },
+                theme.accent,
+                Some(message(FiltersEvent::Add(index))),
+            )
+            .round(4.0, -1.0)
+            .wrap(
+                button(container(face).height(32).align_y(Alignment::Center))
+                    .padding(Padding::from([0, 8]))
+                    .width(Length::Fill)
+                    .on_press(message(FiltersEvent::Add(index)))
+                    .style(crate::controls::lit_style(None, hover, 4.0)),
+            ),
         );
     }
     column![
@@ -896,10 +920,16 @@ fn chip<'a>(ctx: Ctx<'a>, chosen: &Chosen, remove: Message) -> Element<'a, Messa
     );
     line = line.push(
         iced::widget::tooltip(
-            button(ctx.look.glyph(Icon::X, 12, theme.secondary))
-                .padding(2)
-                .on_press(remove)
-                .style(crate::controls::lit_style(None, theme.hover, 4.0)),
+            crate::widgets::press::key_button(
+                format!("{} {}", backcord_iced_kit::i18n::tr("Remove"), chosen.label),
+                theme.accent,
+                4.0,
+                Some(remove.clone()),
+                button(ctx.look.glyph(Icon::X, 12, theme.secondary))
+                    .padding(2)
+                    .on_press(remove)
+                    .style(crate::controls::lit_style(None, theme.hover, 4.0)),
+            ),
             crate::controls::tip(theme, backcord_iced_kit::i18n::tr("Remove")),
             iced::widget::tooltip::Position::Top,
         )
@@ -970,24 +1000,34 @@ fn dates<'a>(ctx: Ctx<'a>, filters: &'a Filters) -> Element<'a, Message> {
         .view(ctx.look);
         let open = filters.open == Some(Field::Day(index));
         let (sunken, line, accent) = (theme.sunken, theme.line, theme.accent);
-        let day_box = button(
-            row![
-                text(day.format("%Y-%m-%d").to_string())
-                    .size(16)
-                    .color(theme.text)
-                    .width(Length::Fill),
-                ctx.look.glyph(Icon::Calendar, 16, theme.secondary),
-            ]
-            .align_y(Alignment::Center),
+        let day_box = crate::widgets::press::press(
+            day.format("%Y-%m-%d").to_string(),
+            crate::widgets::press::Role::List { open },
+            theme.accent,
+            Some(message(FiltersEvent::Toggle(Field::Day(index)))),
         )
-        .padding(Padding::from([8, 12]))
-        .width(Length::Fill)
-        .on_press(message(FiltersEvent::Toggle(Field::Day(index))))
-        .style(move |_, _| button::Style {
-            background: Some(sunken.into()),
-            border: crate::style::edge(if open { accent } else { line }, 8.0),
-            ..Default::default()
-        });
+        .round(8.0, -1.0)
+        .closes(open.then(|| message(FiltersEvent::Toggle(Field::Day(index)))))
+        .wrap(
+            button(
+                row![
+                    text(day.format("%Y-%m-%d").to_string())
+                        .size(16)
+                        .color(theme.text)
+                        .width(Length::Fill),
+                    ctx.look.glyph(Icon::Calendar, 16, theme.secondary),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding(Padding::from([8, 12]))
+            .width(Length::Fill)
+            .on_press(message(FiltersEvent::Toggle(Field::Day(index))))
+            .style(move |_, _| button::Style {
+                background: Some(sunken.into()),
+                border: crate::style::edge(if open { accent } else { line }, 8.0),
+                ..Default::default()
+            }),
+        );
         let label = backcord_iced_kit::i18n::tr(REMOVE_DATE[index.min(DATES - 1)]);
         let trash = ctx
             .look

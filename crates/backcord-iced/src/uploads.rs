@@ -307,7 +307,7 @@ pub(crate) fn tidy(folder: &std::path::Path) {
     }
 }
 
-/// The largest file Compress Large Files reads: 2 GB.
+/// The largest file Compress Large Files takes: 2 GB.
 const MOST_COMPRESSED: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Compress Large Files: a picture or a video made smaller than `limit`,
@@ -316,8 +316,8 @@ const MOST_COMPRESSED: u64 = 2 * 1024 * 1024 * 1024;
 /// [`MOST_COMPRESSED`], or one that can't be made to fit.
 fn shrunk(path: &std::path::Path, limit: u64, folder: &std::path::Path) -> Option<PathBuf> {
     use backcord_core::clips::shrink;
-    // It's read whole: a recording of many gigabytes would take all the
-    // memory there is.
+    // A picture is read whole, and a longer recording would take very long
+    // to encode.
     if std::fs::metadata(path).ok()?.len() > MOST_COMPRESSED {
         return None;
     }
@@ -325,7 +325,7 @@ fn shrunk(path: &std::path::Path, limit: u64, folder: &std::path::Path) -> Optio
     let (made, extension) = if shrink::is_picture(&name) {
         (shrink::picture(&std::fs::read(path).ok()?, limit), "jpg")
     } else if shrink::is_video(&name) {
-        (shrink::video(&std::fs::read(path).ok()?, limit), "mp4")
+        (shrink::video(path, limit), "mp4")
     } else {
         return None;
     };
@@ -784,10 +784,14 @@ fn staged_tile<'a>(
             .size(14)
             .font(MEDIUM)
             .color(theme.text),
-        text(chat::file_size(file.size))
-            .size(12)
-            .color(theme.muted)
-            .wrapping(text::Wrapping::None),
+        text(if file.packing.is_some() {
+            backcord_iced_kit::i18n::tr("Encrypting…").to_owned()
+        } else {
+            chat::file_size(file.size)
+        })
+        .size(12)
+        .color(theme.muted)
+        .wrapping(text::Wrapping::None),
     ]
     .spacing(2)
     .width(inner)

@@ -28,6 +28,7 @@ use crate::{
     popover::{Popover, Side, Width},
     style::rounded,
     theme::rgb,
+    widgets::press::{Role, key_button, key_row},
 };
 
 /// The parts' kinds, as Discord numbers its components and the core keeps
@@ -219,18 +220,16 @@ impl<'a> View<'a> {
                 ),
             ));
         }
-        let mut body = column![head, scroll_view(fields).height(Length::Shrink),]
-            .spacing(20)
-            .padding(20);
+        let mut foot = column![].spacing(20).padding(iced::Padding::ZERO.top(20));
         if let Some(error) = &modal.error {
-            body = body.push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)));
+            foot = foot.push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)));
         }
         let label = if saving {
             backcord_iced_kit::i18n::tr("Submitting…")
         } else {
             backcord_iced_kit::i18n::tr("Submit")
         };
-        body = body.push(
+        foot = foot.push(
             row![
                 Space::new().width(Length::Fill),
                 controls::action(
@@ -249,6 +248,14 @@ impl<'a> View<'a> {
             .spacing(8),
         );
         let width = WIDTH.min(self.cx.look.window.width - 40.0);
+        // The fields scroll over what went wrong and Submit, which stay in
+        // sight.
+        let body = column![
+            head,
+            crate::widgets::beside::footed(scroll_view(fields), foot)
+        ]
+        .spacing(20)
+        .padding(20);
         let body = container(body).max_height(self.cx.look.window.height - 48.0);
         Some(dialog(
             theme,
@@ -490,7 +497,12 @@ impl<'a> View<'a> {
             ]
             .spacing(8)
             .align_y(Alignment::Center);
-            files = files.push(
+            let choose = (!saving).then_some(Message::Modal(Event::ChooseFiles(index)));
+            files = files.push(key_button(
+                backcord_iced_kit::i18n::tr("Choose files"),
+                accent,
+                8.0,
+                choose.clone(),
                 button(
                     container(face)
                         .center_x(Length::Fill)
@@ -499,11 +511,11 @@ impl<'a> View<'a> {
                 )
                 .padding(0)
                 .width(Length::Fill)
-                .on_press_maybe((!saving).then_some(Message::Modal(Event::ChooseFiles(index))))
+                .on_press_maybe(choose)
                 .style(controls::outlined_lit_style(
                     ground, ground, edge, accent, 8.0,
                 )),
-            );
+            ));
         }
         files.into()
     }
@@ -540,22 +552,32 @@ impl<'a> View<'a> {
                 },
                 ..Default::default()
             });
+        let said = label.clone();
         let mut words = column![text(label).size(16).color(theme.text)];
         if !description.is_empty() {
             words = words.push(text(description).size(14).color(theme.secondary));
         }
-        button(
-            row![
-                container(mark).padding(Padding::ZERO.top(1)),
-                container(words).width(Length::Fill)
-            ]
-            .spacing(10),
+        key_row(
+            said,
+            if round {
+                Role::Option { chosen: on }
+            } else {
+                Role::Switch(on)
+            },
+            accent,
+            message.clone(),
+            button(
+                row![
+                    container(mark).padding(Padding::ZERO.top(1)),
+                    container(words).width(Length::Fill)
+                ]
+                .spacing(10),
+            )
+            .padding(6)
+            .width(Length::Fill)
+            .on_press_maybe(message)
+            .style(controls::lit_style(None, theme.hover, 6.0)),
         )
-        .padding(6)
-        .width(Length::Fill)
-        .on_press_maybe(message)
-        .style(controls::lit_style(None, theme.hover, 6.0))
-        .into()
     }
 }
 

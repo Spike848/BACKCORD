@@ -204,6 +204,22 @@ fn a_window_that_cant_be_seen_redraws_once_a_second() {
     assert!(!app.shell.unseen, "in front, it's seen");
 }
 
+/// What friends are up to gathers longer once nobody looks at the window:
+/// behind other programs' windows and minimized too, not only out of sight.
+#[test]
+fn a_window_behind_others_isnt_looked_at() {
+    use crate::app::unhurried::looked_at;
+    let (mut app, _folder) = preview();
+    app.shell.focused = true;
+    app.shell.unseen = false;
+    assert!(looked_at(&app));
+    app.shell.unseen = true;
+    assert!(!looked_at(&app), "locked");
+    app.shell.unseen = false;
+    app.shell.focused = false;
+    assert!(!looked_at(&app), "behind others, minimized or in the tray");
+}
+
 fn wakes(app: &mut App, window: Duration) -> Wakes {
     let subscriptions = into_recipes(app.subscription()).len();
     let redraws = redraws(app);

@@ -17,6 +17,7 @@ use crate::{
     elide::elide,
     form,
     pictures::Face,
+    widgets::press::{Role, key_row},
 };
 
 const WIDTH: f32 = 480.0;
@@ -58,13 +59,18 @@ impl<'a> View<'a> {
             ]
             .spacing(12)
             .align_y(Alignment::Center);
-            list = list.push(
+            let pick = open.then(|| copy(CopyInput::Pick(index)));
+            list = list.push(key_row(
+                item.name.as_str(),
+                Role::Switch(picked),
+                theme.accent,
+                pick.clone(),
                 button(container(content).padding([4, 8]))
                     .padding(0)
                     .width(Length::Fill)
-                    .on_press_maybe(open.then(|| copy(CopyInput::Pick(index))))
+                    .on_press_maybe(pick)
                     .style(controls::lit_style(None, theme.hover, 6.0)),
-            );
+            ));
         }
         body.push(list.into());
         body.push(form::heading(theme, tr("ADD TO")));

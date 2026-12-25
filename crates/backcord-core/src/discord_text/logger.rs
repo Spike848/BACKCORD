@@ -12,7 +12,6 @@ use std::{
 };
 
 use backcord_discord::{
-    cache,
     message::Message,
     service::{Discord, Live, Snapshot},
 };
@@ -42,8 +41,10 @@ struct Seen {
     bot: bool,
     content: String,
     files: Vec<LoggedFile>,
-    /// It mentions this account, or @everyone or @here, and isn't its own.
-    pinged: bool,
+    /// It mentions @everyone or @here.
+    everyone: bool,
+    /// Those it mentions, by user id.
+    mentions: Vec<String>,
 }
 
 /// The messages that came live, the newest last.
@@ -52,17 +53,13 @@ static SEEN_MESSAGES: Mutex<VecDeque<Seen>> = Mutex::new(VecDeque::new());
 /// before its first edit of a run and when it was last edited, the newest
 /// last.
 static EDITS: Mutex<VecDeque<(String, String, u64)>> = Mutex::new(VecDeque::new());
-/// The account whose log was asked to be read, and the cache's session then.
-static ASKED: Mutex<Option<(String, u64)>> = Mutex::new(None);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Seen {
-    fn of(message: &Message, me: Option<&str>) -> Self {
-        let mine = me.is_some_and(|me| me == message.author_id);
-        let mentioned = me.is_some_and(|me| message.mentions.iter().any(|id| id == me));
+    fn of(message: &Message) -> Self {
         Self {
             id: message.id.clone(),
             channel: message.channel_id.clone(),
@@ -83,8 +80,16 @@ impl Seen {
                     saved: None,
                 })
                 .collect(),
-            pinged: !mine && (message.mention_everyone || mentioned),
+            everyone: message.mention_everyone,
+            mentions: message.mentions.clone(),
         }
+    }
+
+    /// Whether it mentions `me`, or everyone, and isn't theirs. Asked as it's
+    /// deleted: it may have come while another account was linked.
+    fn pinged(&self, me: Option<&str>) -> bool {
+        let mine = me.is_some_and(|me| me == self.author_id);
+        !mine && (self.everyone || me.is_some_and(|me| self.mentions.iter().any(|id| id == me)))
     }
 }
 
@@ -106,12 +111,12 @@ pub(super) fn observe(
     let snapshot = discord.snapshots().borrow().clone();
     let me = snapshot.user_id.as_deref();
     if let Some(me) = me {
-        read(me);
+        message_log::start_reading(me);
     }
     match event {
         Live::Created(message) if !message.ephemeral => {
             let mut seen = lock(&SEEN_MESSAGES);
-            seen.push_back(Seen::of(message, me));
+            seen.push_back(Seen::of(message));
             if seen.len() > SEEN {
                 seen.pop_front();
             }
@@ -124,27 +129,9 @@ pub(super) fn observe(
     }
 }
 
-/// Reads the log kept for `me` once, off the async threads.
-fn read(me: &str) {
-    let mut asked = lock(&ASKED);
-    let now = (me.to_owned(), cache::current_session());
-    if asked.as_ref() == Some(&now) || !cache::keeps_files() {
-        return;
-    }
-    *asked = Some(now);
-    let me = me.to_owned();
-    tokio::task::spawn_blocking(move || message_log::load(&me));
-}
-
 /// The message `id` of `channel` as a loaded channel has it, else as it
 /// came live; `take` forgets the one that came live.
-fn find(
-    channels: &Channels,
-    channel: &str,
-    id: &str,
-    me: Option<&str>,
-    take: bool,
-) -> Option<Seen> {
+fn find(channels: &Channels, channel: &str, id: &str, take: bool) -> Option<Seen> {
     let mut seen = lock(&SEEN_MESSAGES);
     let at = seen
         .iter()
@@ -162,7 +149,7 @@ fn find(
         .chain(&channels.recent)
         .filter(|open| open.channel == channel)
         .find_map(|open| open.message(order))
-        .map(|message| Seen::of(message, me))
+        .map(Seen::of)
         .or(came)
 }
 
@@ -235,8 +222,7 @@ fn ignored(entry: &Entry) -> bool {
 }
 
 fn edited(message: &Message, discord: &Discord, snapshot: &Snapshot, channels: &Channels) {
-    let me = snapshot.user_id.as_deref();
-    let before = find(channels, &message.channel_id, &message.id, me, false);
+    let before = find(channels, &message.channel_id, &message.id, false);
     if crate::extras::anti_antilog()
         && let Some(before) = &before
         && before.content != message.content
@@ -273,11 +259,10 @@ fn deleted(
     channels: &Channels,
     events: &UnboundedSender<Event>,
 ) {
-    let me = snapshot.user_id.as_deref();
-    let Some(gone) = find(channels, channel, id, me, true) else {
+    let Some(gone) = find(channels, channel, id, true) else {
         return;
     };
-    let pinged = gone.pinged;
+    let pinged = gone.pinged(snapshot.user_id.as_deref());
     let logged = crate::extras::logs(&gone.author_id);
     let mut entry = entry(Kind::Deleted, gone, snapshot, discord);
     if ignored(&entry) {
@@ -385,7 +370,7 @@ fn save_files(discord: &Discord, id: String, at: u64, files: Vec<LoggedFile>) {
             let name = format!("{id}-{index}");
             let id = id.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                message_log::keep_file(&id, at, index, name, &data);
+                message_log::keep_file(&id, at, index, &name, &data);
             })
             .await;
         }
@@ -396,6 +381,22 @@ fn save_files(discord: &Discord, id: String, at: u64, files: Vec<LoggedFile>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A message that mentioned the account switched away from was told of as
+    /// the next one's ghost ping.
+    #[test]
+    fn a_ghost_ping_is_the_mentioned_accounts_alone() {
+        let mut seen = Seen::of(&Message {
+            author_id: "20".into(),
+            mentions: vec!["1".into()],
+            ..Default::default()
+        });
+        assert!(seen.pinged(Some("1")));
+        assert!(!seen.pinged(Some("2")) && !seen.pinged(None));
+        seen.everyone = true;
+        assert!(seen.pinged(Some("2")));
+        assert!(!seen.pinged(Some("20")), "their own");
+    }
 
     #[test]
     fn an_edit_just_before_a_delete_gives_back_what_it_said() {

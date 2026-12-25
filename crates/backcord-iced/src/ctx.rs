@@ -184,6 +184,8 @@ pub enum Request {
     },
     /// A device's permission was taken away: what it has open stops.
     StopDevice(backcord_core::hardening::Device),
+    /// Startup Integrity Check was turned on: its copy of the settings made.
+    CopySettings,
 }
 
 /// Where the keys go.

@@ -45,11 +45,37 @@ fn the_canvas_is_drawn_on_while_little_changes() {
     assert_eq!(pace.next(spoiled, true, true), Way::Changed);
     // Too much of it changed: the canvas doesn't have that frame.
     assert_eq!(pace.next(spoiled, false, true), Way::Screen);
-    assert_eq!(pace.next(spoiled, true, true), Way::Screen);
-    assert_eq!(pace.next(spoiled, true, true), Way::Screen);
     assert_eq!(pace.next(spoiled, true, true), Way::Whole);
+    assert_eq!(pace.next(spoiled, true, true), Way::Changed);
+}
+
+/// A window whose pictures move is drawn anew on its canvas, once: the next
+/// frame is drawn where it changes. One drawn anew over and over isn't.
+#[test]
+fn a_window_drawn_anew_now_and_then_keeps_to_its_canvas() {
+    let mut pace = Pace::default();
+    let ways = |pace: &mut Pace, anew: &[bool]| {
+        anew.iter()
+            .map(|anew| {
+                if *anew {
+                    pace.anew();
+                }
+                pace.next(SEEN, true, true)
+            })
+            .collect::<Vec<_>>()
+    };
+    let (screen, whole, changed) = (Way::Screen, Way::Whole, Way::Changed);
+    assert_eq!(ways(&mut pace, &[false, false]), [whole, changed]);
+    assert_eq!(ways(&mut pace, &[true, false]), [whole, changed]);
+    assert_eq!(
+        ways(&mut pace, &[true, true, true, false, false]),
+        [whole, screen, screen, whole, changed]
+    );
+    // Without one, only frames that change little ask for it.
     pace.anew();
-    assert_eq!(pace.next(spoiled, true, true), Way::Screen);
+    assert_eq!(pace.next(SEEN, true, false), Way::Screen);
+    assert_eq!(pace.next(SEEN, true, false), Way::Screen);
+    assert_eq!(pace.next(SEEN, true, false), Way::Whole);
 }
 
 fn window(width: u32, height: u32) -> Damage {
@@ -232,6 +258,20 @@ fn place(random: &mut Random, most: f32) -> Rectangle {
     )
 }
 
+fn letters(content: &str, size: f32) -> Paragraph {
+    Paragraph::with_text(core::Text {
+        content,
+        bounds: Size::new(200.0, 40.0),
+        size: Pixels(size),
+        line_height: core::text::LineHeight::default(),
+        font: Font::DEFAULT,
+        align_x: core::text::Alignment::Default,
+        align_y: core::alignment::Vertical::Top,
+        shaping: core::text::Shaping::Basic,
+        wrapping: core::text::Wrapping::None,
+    })
+}
+
 fn boxed(random: &mut Random, most: f32) -> Quad {
     Quad {
         bounds: place(random, most),
@@ -353,17 +393,7 @@ impl Scene {
                     shown += 1;
                 }
                 8 => {
-                    let words = Paragraph::with_text(core::Text {
-                        content: "Words gjpqy",
-                        bounds: Size::new(200.0, 40.0),
-                        size: Pixels(random.at(9.0, 22.0)),
-                        line_height: core::text::LineHeight::default(),
-                        font: Font::DEFAULT,
-                        align_x: core::text::Alignment::Default,
-                        align_y: core::alignment::Vertical::Top,
-                        shaping: core::text::Shaping::Basic,
-                        wrapping: core::text::Wrapping::None,
-                    });
+                    let words = letters("Words gjpqy", random.at(9.0, 22.0));
                     let at = place(random, 1.0).position();
                     things.push(Thing::Words(words, at, random.color()));
                 }
@@ -505,12 +535,57 @@ fn renderer(canvas: bool) -> Renderer {
 }
 
 /// Presents `renderer`'s frame on a screen's texture that held something
-/// else; its pixels.
+/// else; its pixels. The canvas it asked for is there once this is done.
 fn presented(renderer: &mut Renderer, scale: f32, ground: Color) -> Vec<u8> {
-    let size = Size::new(
-        (WINDOW.width * scale) as u32,
-        (WINDOW.height * scale) as u32,
-    );
+    let screen = Screen::of(scale);
+    let pixels = screen.present(renderer, ground);
+    settle(renderer);
+    pixels
+}
+
+/// Waits for the canvas that's being made.
+fn settle(renderer: &Renderer) {
+    while renderer
+        .canvas
+        .as_ref()
+        .is_some_and(|canvas| lock(&canvas.held).asked.is_some())
+    {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// What a frame is presented on.
+#[derive(Clone, Copy)]
+struct Screen {
+    size: Size<u32>,
+    scale: f32,
+    usage: wgpu::TextureUsages,
+}
+
+impl Screen {
+    fn of(scale: f32) -> Self {
+        Self {
+            size: Size::new(
+                (WINDOW.width * scale) as u32,
+                (WINDOW.height * scale) as u32,
+            ),
+            scale,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+        }
+    }
+
+    fn present(self, renderer: &mut Renderer, ground: Color) -> Vec<u8> {
+        on_screen(renderer, self, ground)
+    }
+}
+
+fn on_screen(
+    renderer: &mut Renderer,
+    Screen { size, scale, usage }: Screen,
+    ground: Color,
+) -> Vec<u8> {
     let (device, queue) = (
         renderer.engine.device.clone(),
         renderer.engine.queue.clone(),
@@ -522,9 +597,7 @@ fn presented(renderer: &mut Renderer, scale: f32, ground: Color) -> Vec<u8> {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: renderer.engine.format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::COPY_DST
-            | wgpu::TextureUsages::COPY_SRC,
+        usage,
         view_formats: &[],
     });
     let view = screen.create_view(&wgpu::TextureViewDescriptor::default());
@@ -602,11 +675,18 @@ fn differs(one: &[u8], other: &[u8], width: usize) -> Option<String> {
 }
 
 /// The frame `renderer` showed last, drawn whole on the screen as without a
-/// canvas: from the same layers, letters and pictures' places in its textures,
+/// canvas, with nothing left out for being elsewhere: from the same layers, letters and pictures' places in its textures,
 /// which another renderer's needn't be the same as.
 fn whole(renderer: &mut Renderer, scale: f32, ground: Color) -> Vec<u8> {
+    whole_on(renderer, Screen::of(scale), ground)
+}
+
+fn whole_on(renderer: &mut Renderer, on: Screen, ground: Color) -> Vec<u8> {
     let canvas = renderer.canvas.take();
-    let pixels = presented(renderer, scale, ground);
+    crate::layer::EVERYTHING.set(true);
+    renderer.prepared = None;
+    let pixels = on.present(renderer, ground);
+    crate::layer::EVERYTHING.set(false);
     renderer.canvas = canvas;
     pixels
 }
@@ -728,8 +808,298 @@ fn the_canvas_waits_for_its_shader() {
     let first = presented(&mut kept, 1.0, scene.ground);
     let start = Instant::now();
     while drawn().changed == 0 {
-        assert!(presented(&mut kept, 1.0, scene.ground) == first);
+        let shown = Screen::of(1.0).present(&mut kept, scene.ground);
+        assert!(shown == first);
         assert!(start.elapsed() < Duration::from_secs(20));
     }
     assert!(presented(&mut kept, 1.0, scene.ground) == first);
+}
+
+/// Two windows that share a device, each with its canvas, and whatever
+/// happens to a window between two frames: another size, scale or colour, all
+/// drawn anew, minimized and back, its picture taken, a frame that never
+/// reached the screen. None shows anything but its own last frame.
+#[test]
+#[ignore = "starts the graphics card, which the tests never do by themselves"]
+fn a_canvas_never_shows_what_was() {
+    let first = renderer(true);
+    let mut second =
+        Renderer::new(first.engine.clone(), Font::DEFAULT, Pixels(14.0));
+    second.canvas = Some(Canvas::default());
+    second.image = crate::image::State::new(true);
+    let mut windows = [first, second];
+    let mut random = Random(11);
+    let mut scenes = [0, 1].map(|which| Scene::new(&mut random, which == 1));
+    let mut numbers = [0, 1].map(|at| scenes[at].draw(&mut windows[at]));
+    let mut screens = [Screen::of(1.0), Screen::of(1.25)];
+    let mut happened = [0; 7];
+    for frame in 0..900 {
+        let at = random.up_to(2) as usize;
+        let window = &mut windows[at];
+        let mut draws = false;
+        // Mostly nothing does, for the canvas to come.
+        let what = random.up_to(60) as usize;
+        match what {
+            0 => {
+                let size = &mut screens[at].size;
+                size.width = 150 + random.up_to(400) as u32;
+                size.height = 150 + random.up_to(400) as u32;
+                draws = random.one_in(2);
+            }
+            1 => {
+                screens[at].scale =
+                    [1.0, 1.25, 1.5, 2.0][random.up_to(4) as usize];
+                draws = random.one_in(2);
+            }
+            2 => {
+                scenes[at].ground = random.color();
+                draws = random.one_in(2);
+            }
+            3 => draws = true,
+            4 => {
+                window.release();
+                draws = true;
+            }
+            5 => {
+                let Screen { size, scale, .. } = screens[at];
+                let viewport = Viewport::with_physical_size(size, scale);
+                let _ = window.screenshot(&viewport, Color::BLACK);
+            }
+            6 => {
+                // Drawn whole after it, as the window is told to be.
+                scenes[at].moves(&mut random, &numbers[at]);
+                swap::forget();
+                draws = true;
+            }
+            _ => {}
+        }
+        if let Some(count) = happened.get_mut(what) {
+            *count += 1;
+        }
+        if draws {
+            numbers[at] = scenes[at].draw(window);
+        } else {
+            scenes[at].moves(&mut random, &numbers[at]);
+        }
+        let shown = screens[at].present(window, scenes[at].ground);
+        settle(window);
+        let anew = whole_on(window, screens[at], scenes[at].ground);
+        let width = screens[at].size.width as usize;
+        if let Some(differs) = differs(&shown, &anew, width) {
+            panic!("frame {frame}, window {at}, after {what}: {differs}");
+        }
+    }
+    println!("{happened:?}, {:?}", drawn());
+    assert!(happened.iter().all(|times| *times > 3), "{happened:?}");
+    assert!(drawn().changed > 200, "{:?}", drawn());
+}
+
+/// A list's letters, drawn where they were scrolled to rather than where they
+/// were prepared, are all there under what moves over them.
+#[test]
+#[ignore = "starts the graphics card, which the tests never do by themselves"]
+fn letters_scrolled_are_drawn_where_they_are() {
+    use crate::core::image::Renderer as _;
+
+    let mut kept = renderer(true);
+    let mut random = Random(21);
+    let words: Vec<Paragraph> = (0..40)
+        .map(|row| {
+            let lines = if row % 7 == 3 { 14 } else { 1 };
+            letters(&vec!["Some words"; lines].join("\n"), 14.0)
+        })
+        .collect();
+    let list = Rectangle::new(Point::new(20.0, 30.0), Size::new(200.0, 160.0));
+    let mut picture = random.picture();
+    let mut offset = 0.0_f32;
+    let (mut scrolled, mut moved) = (0, 0);
+    for frame in 0..400 {
+        let scrolls = frame % 10 < 5;
+        if scrolls {
+            offset = (offset + random.up_to(31) as f32 - 9.0).max(0.0);
+            let at = Rectangle::new(
+                Point::new(random.at(0.0, 180.0), random.at(0.0, 180.0)),
+                Size::new(24.0, 24.0),
+            );
+            kept.reset(Rectangle::with_size(WINDOW));
+            kept.start_layer(list);
+            kept.start_transformation(Transformation::translate(0.0, -offset));
+            let view = Rectangle {
+                y: list.y + offset,
+                ..list
+            };
+            let mut y = list.y;
+            for words in &words {
+                let height = words.min_bounds().height.ceil();
+                if y < view.y + view.height && y + height > view.y {
+                    let at = Point::new(28.0, y);
+                    kept.fill_paragraph(words, at, Color::WHITE, view);
+                }
+                y += height;
+            }
+            kept.end_transformation();
+            kept.end_layer();
+            kept.start_layer(at);
+            kept.draw_image(core::Image::new(&picture), at, at);
+            kept.end_layer();
+        } else {
+            let new = random.picture();
+            swap::next(HashMap::from([(picture.id(), new.clone())]));
+            picture = new;
+        }
+        let shown = presented(&mut kept, 1.0, Color::BLACK);
+        // Only once it rests: drawn twice, its letters are prepared again.
+        if scrolls {
+            scrolled += u32::from(kept.text.moved());
+            continue;
+        }
+        moved += u32::from(kept.text.moved());
+        let anew = whole(&mut kept, 1.0, Color::BLACK);
+        if let Some(differs) = differs(&shown, &anew, WINDOW.width as usize) {
+            panic!("frame {frame}, scrolled to {offset}: {differs}");
+        }
+    }
+    println!("{:?}, {moved} moved, {scrolled} as it scrolled", drawn());
+    assert!(moved > 100, "{moved}");
+    assert!(drawn().changed > 100, "{:?}", drawn());
+}
+
+/// A closed window lets go of its canvas, and its thread of the device, at
+/// once.
+#[test]
+#[ignore = "starts the graphics card, which the tests never do by themselves"]
+fn a_closed_window_holds_nothing() {
+    let mut kept = renderer(true);
+    let mut random = Random(5);
+    let scene = Scene::new(&mut random, false);
+    let _ = scene.draw(&mut kept);
+    for _ in 0..4 {
+        let _ = presented(&mut kept, 1.0, scene.ground);
+    }
+    let held = kept.canvas.as_ref().expect("a canvas").held.clone();
+    assert!(lock(&held).canvas.is_some());
+    assert_eq!(Arc::weak_count(&held), 1, "the thread's");
+    drop(kept);
+    let start = Instant::now();
+    while Arc::weak_count(&held) > 0 {
+        assert!(start.elapsed() < KEPT / 3, "it waits its time out");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(Arc::strong_count(&held), 1);
+}
+
+/// A canvas that can't be made spoils no frame and doesn't lose the device:
+/// the window goes on without, and asks again only after a while.
+#[test]
+#[ignore = "starts the graphics card, which the tests never do by themselves"]
+fn a_canvas_that_cant_be_made_is_done_without() {
+    let mut kept = renderer(true);
+    let mut random = Random(5);
+    let scene = Scene::new(&mut random, false);
+    let _ = scene.draw(&mut kept);
+    let first = presented(&mut kept, 1.0, scene.ground);
+
+    let errors = crate::errors::count();
+    let engine = kept.engine.clone();
+    let canvas = kept.canvas.as_mut().expect("a canvas");
+    let huge = Seen {
+        size: Size::new(1 << 20, 1 << 20),
+        ..SEEN
+    };
+    for _ in 0..FIRST {
+        assert!(canvas.next(&engine, huge, true).is_none());
+    }
+    settle(&kept);
+    let held = kept.canvas.as_ref().expect("a canvas").held.clone();
+    assert!(lock(&held).refused.is_some());
+    assert_eq!(crate::errors::count(), errors);
+    assert!(!crate::errors::device_lost());
+
+    for _ in 0..8 {
+        assert!(presented(&mut kept, 1.0, scene.ground) == first);
+    }
+    assert_eq!(drawn().changed + drawn().whole, 0);
+    lock(&held).refused = Instant::now().checked_sub(REFUSED);
+    for _ in 0..4 {
+        assert!(presented(&mut kept, 1.0, scene.ground) == first);
+    }
+    assert!(drawn().changed > 0);
+}
+
+/// A box of a shader that draws in a pass of its own.
+#[derive(Debug)]
+struct Alone(Blinks);
+
+impl Primitive for Alone {
+    type Pipeline = Blinking;
+
+    fn prepare(
+        &self,
+        pipeline: &mut Blinking,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bounds: &Rectangle,
+        viewport: &Viewport,
+    ) {
+        self.0.prepare(pipeline, device, queue, bounds, viewport);
+    }
+
+    fn render(
+        &self,
+        pipeline: &Blinking,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        clip_bounds: &Rectangle<u32>,
+    ) {
+        let mut pass = pass(encoder, target, wgpu::LoadOp::Load);
+        pass.set_scissor_rect(
+            clip_bounds.x,
+            clip_bounds.y,
+            clip_bounds.width,
+            clip_bounds.height,
+        );
+        pipeline.0.fill(&mut pass);
+    }
+}
+
+/// It has that pass on the canvas too.
+#[test]
+#[ignore = "starts the graphics card, which the tests never do by themselves"]
+fn a_shader_with_a_pass_of_its_own_is_drawn() {
+    let mut kept = renderer(true);
+    let shade = Arc::new(AtomicU32::new(0));
+    let at = Rectangle::new(Point::new(20.0, 20.0), Size::new(50.0, 50.0));
+    kept.reset(Rectangle::with_size(WINDOW));
+    kept.draw_primitive(at, Alone(Blinks(shade.clone())));
+    let middle = (45 * WINDOW.width as usize + 45) * 4;
+    let mut before = 0;
+    for frame in 1..8 {
+        shade.store(frame * 30, Ordering::Relaxed);
+        let shown = presented(&mut kept, 1.0, Color::BLACK);
+        assert!(shown == whole(&mut kept, 1.0, Color::BLACK));
+        assert_ne!(shown[middle], before, "frame {frame}");
+        before = shown[middle];
+    }
+    assert!(drawn().whole > 0);
+}
+
+/// A screen that can't be copied to is drawn on as ever.
+#[test]
+#[ignore = "starts the graphics card, which the tests never do by themselves"]
+fn a_screen_that_takes_no_copy_is_drawn_on() {
+    let mut kept = renderer(true);
+    let mut random = Random(5);
+    let scene = Scene::new(&mut random, false);
+    let _ = scene.draw(&mut kept);
+    let mut screen = Screen::of(1.0);
+    screen.usage -= wgpu::TextureUsages::COPY_DST;
+    let errors = crate::errors::count();
+    let first = screen.present(&mut kept, scene.ground);
+    for _ in 0..6 {
+        assert!(screen.present(&mut kept, scene.ground) == first);
+    }
+    assert!(first == whole(&mut kept, 1.0, scene.ground));
+    assert_eq!(crate::errors::count(), errors);
+    let canvas = kept.canvas.as_ref().expect("a canvas");
+    assert!(lock(&canvas.held).canvas.is_none(), "memory for nothing");
 }

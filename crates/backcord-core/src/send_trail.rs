@@ -491,9 +491,25 @@ pub fn start_reading(me: &str) {
     std::thread::spawn(move || load(&me));
 }
 
+/// Whether what was read for `me` since `session` is still what `asked` wants,
+/// `now` being the cache's session: read across a switch, it may be another
+/// account's, or be put where the next one's goes. Linked again meanwhile, the
+/// same account's is asked for anew.
+pub(crate) fn still_asked(asked: &mut Option<String>, me: &str, session: u64, now: u64) -> bool {
+    if asked.as_deref() != Some(me) {
+        return false;
+    }
+    if session != now {
+        *asked = None;
+    }
+    session == now
+}
+
 /// Writes the trail and lets go of it, as BACKCORD leaves its account: a
 /// write still waiting would keep it as the next account's.
 pub(crate) fn leave_account() {
+    // First, so one still being read isn't put here after.
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
     let writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let left = {
         let mut store = store();
@@ -505,7 +521,6 @@ pub(crate) fn leave_account() {
         trail.part().keep();
     }
     drop(writing);
-    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
     VERSION.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -516,8 +531,9 @@ pub fn read_for(me: &str) -> bool {
 
 /// Reads the trail kept for the account `me`, unless it was; those
 /// recorded meanwhile go after it. Another account's go. It reads the
-/// disk, so the async side calls it off its threads.
-pub fn load(me: &str) {
+/// disk, so nobody waits for it.
+fn load(me: &str) {
+    let session = cache::current_session();
     if read_for(me) || !cache::keeps_files() {
         return;
     }
@@ -525,6 +541,10 @@ pub fn load(me: &str) {
     let all = cache::Halves::SendTrail.all_read([whole.is_some(), latest.is_some()]);
     let kept = Trail::read(whole.unwrap_or_default(), latest.unwrap_or_default());
     {
+        let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        if !still_asked(&mut asked, me, session, cache::current_session()) {
+            return;
+        }
         let mut store = store();
         if store.owner.as_deref() == Some(me) {
             return;
@@ -625,6 +645,22 @@ fn save(fold: bool, waiting: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A trail still being read as the account is switched was put where the
+    /// next account's goes, and written as its own.
+    #[test]
+    fn what_is_read_across_a_switch_is_nobodys() {
+        let mut asked = Some("ann".to_owned());
+        assert!(still_asked(&mut asked, "ann", 1, 1));
+        // Left, then Bob's is asked for.
+        assert!(!still_asked(&mut None, "ann", 1, 1));
+        asked = Some("bob".into());
+        assert!(!still_asked(&mut asked, "ann", 1, 2));
+        assert_eq!(asked.as_deref(), Some("bob"), "his goes on");
+        // Linked again as it was read: asked for anew.
+        assert!(!still_asked(&mut asked, "bob", 2, 3));
+        assert_eq!(asked, None);
+    }
 
     /// A record of message `id` sent `at`, in a server's #general or a DM.
     pub(crate) fn record(id: &str, at: u64, dm: bool) -> Record {

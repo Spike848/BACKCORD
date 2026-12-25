@@ -456,7 +456,8 @@ pub fn under<'a>(ctx: Ctx<'a>, item: &str, body: &str) -> Option<Element<'a, Mes
                 text(translated.text.clone())
                     .size(size)
                     .color(theme.text)
-                    .width(Length::Fill),
+                    .width(Length::Fill)
+                    .wrapping(text::Wrapping::WordOrGlyph),
                 row![
                     ctx.look.glyph(Icon::Globe, 12, theme.muted),
                     text(from).size(12).color(theme.muted),
@@ -515,7 +516,12 @@ pub fn bar<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
                     .size(12)
                     .color(theme.muted),
                 )
-                .push(text(translated.text.clone()).size(14).color(theme.text));
+                .push(
+                    text(translated.text.clone())
+                        .size(14)
+                        .color(theme.text)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                );
             buttons = buttons.push(word_button(ctx, tr("Send translation"), 14.0, Event::Send));
             buttons = buttons.push(word_button(
                 ctx,

@@ -101,7 +101,7 @@ pub use pages::sendguard_settings;
 pub use pages::timed_messages;
 pub use pages::tool_plugins::{self, Job as ToolJob, run_job as run_tool_job};
 pub(crate) use pages::{People, listed_person, mark_person, notify_menus, notify_rules, quiet_now};
-pub(crate) use pages::{Tweak, auto_theme, clean_name};
+pub(crate) use pages::{Tweak, auto_theme, auto_theme_due, clean_name, within_minutes};
 pub use pages::{
     app_pictures, auto_bump, auto_delete, auto_voice_status, blocked_pictures, custom_activity,
     emulate_platform, fake_nitro, language, network, relationship_notifier,
@@ -688,6 +688,10 @@ pub struct Settings {
     pub game: pages::GameDraft,
     /// The Clips Gallery's clips, as last read from their folder.
     pub clip_list: Vec<backcord_core::clips::Saved>,
+    /// How many times they were asked for, and whether the last is still
+    /// being read.
+    pub clips_asked: u64,
+    pub clips_listing: bool,
     /// The clip being edited, in place of the Clips page's list.
     pub clip_editor: Option<pages::ClipEditor>,
     /// Why the last clip chosen couldn't be opened to edit, or deleted.
@@ -923,7 +927,8 @@ pub enum Event {
     PickStreamPreview,
     /// Custom App Icon's picture: the file dialog, and what it chose.
     PickAppIcon,
-    AppIconPicked(Option<std::path::PathBuf>),
+    /// The picture chosen, once it was seen to read, or why it doesn't.
+    AppIconPicked(Option<Result<std::path::PathBuf, String>>),
     StreamPreviewPicked(Option<std::path::PathBuf>),
     /// SoundPad: the file dialog for sounds and what it chose, a sound
     /// played by its place, and Stop.
@@ -1249,10 +1254,12 @@ impl Settings {
                 _ => {}
             }
         }
-        if section == Section::Clips {
-            self.clip_list = pages::clips_list(cx);
+        let clips = if section == Section::Clips {
             self.clip_asking = None;
-        }
+            self.list_clips(cx, None)
+        } else {
+            Task::none()
+        };
         if crate::backy::is_page(section) {
             self.backy.read(section);
         }
@@ -1272,6 +1279,7 @@ impl Settings {
         // Another page starts at its top.
         Task::batch([
             looked,
+            clips,
             iced::widget::operation::snap_to(
                 iced::widget::Id::new(PAGE),
                 iced::widget::scrollable::RelativeOffset::START,
@@ -1729,26 +1737,31 @@ impl Settings {
             Event::PickAppIcon => {
                 return Task::perform(
                     async {
-                        crate::file_dialog::new()
+                        let file = crate::file_dialog::new()
                             .set_title(backcord_iced_kit::i18n::tr("Choose a Picture"))
                             .add_filter("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"])
                             .pick_file()
+                            .await?;
+                        let path = file.path().to_owned();
+                        Some(
+                            tokio::task::spawn_blocking(move || {
+                                crate::custom_icon::read(&path).map(|_| path)
+                            })
                             .await
-                            .map(|file| file.path().to_owned())
+                            .unwrap_or_else(|error| Err(error.to_string())),
+                        )
                     },
-                    |path| Message::Settings(Event::AppIconPicked(path)),
+                    |picked| Message::Settings(Event::AppIconPicked(picked)),
                 );
             }
             Event::AppIconPicked(None) => {}
-            Event::AppIconPicked(Some(path)) => match crate::custom_icon::read(&path) {
-                Ok(_) => self.pref(
-                    pages::Pref::CustomIcon(Some(path.to_string_lossy().into_owned())),
-                    cx,
-                ),
-                Err(why) => {
-                    cx.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
-                }
-            },
+            Event::AppIconPicked(Some(Ok(path))) => self.pref(
+                pages::Pref::CustomIcon(Some(path.to_string_lossy().into_owned())),
+                cx,
+            ),
+            Event::AppIconPicked(Some(Err(why))) => {
+                cx.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
+            }
             Event::StreamPreviewPicked(None) => {}
             Event::StreamPreviewPicked(Some(path)) => {
                 self.pref(
@@ -2523,7 +2536,11 @@ impl<'a> Page<'a> {
         let mut names = column![self.account_name(16.0, HEAD_NAME)].spacing(4);
         if linked {
             let (muted, ink) = (theme.muted, theme.text);
-            names = names.push(
+            names = names.push(crate::widgets::press::key_button(
+                backcord_iced_kit::i18n::tr("Edit Profile"),
+                theme.accent,
+                4.0,
+                Some(Message::Settings(Event::EditProfile)),
                 button(
                     row![
                         text(backcord_iced_kit::i18n::tr("Edit Profile")).size(14),
@@ -2537,7 +2554,7 @@ impl<'a> Page<'a> {
                 .height(20)
                 .on_press(Message::Settings(Event::EditProfile))
                 .style(controls::ink_style(muted, ink)),
-            );
+            ));
         }
         // The avatar moves and wears its decoration, which reaches past it by
         // a tenth on each side: nothing around it clips, nor the name, whose
@@ -2590,22 +2607,28 @@ impl<'a> Page<'a> {
             let at = crate::app::key(&key);
             let folded = query.is_empty() && folded_groups.contains(&key);
             if query.is_empty() {
-                let name = button(
-                    row![
-                        self.cx.look.chevron(!folded, 12, theme.muted),
-                        crate::elide::elide(backcord_iced_kit::i18n::tr(group))
-                            .size(12)
-                            .color(theme.muted),
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center)
-                    .height(Length::Fill),
-                )
-                .padding([0, 4])
-                .width(Length::Fill)
-                .height(24)
-                .on_press(Message::Settings(Event::Fold(key)))
-                .style(controls::lit_style(None, theme.wash(0.06), 4.0));
+                let name = crate::widgets::press::key_button(
+                    backcord_iced_kit::i18n::tr(group),
+                    theme.accent,
+                    4.0,
+                    Some(Message::Settings(Event::Fold(key.clone()))),
+                    button(
+                        row![
+                            self.cx.look.chevron(!folded, 12, theme.muted),
+                            crate::elide::elide(backcord_iced_kit::i18n::tr(group))
+                                .size(12)
+                                .color(theme.muted),
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center)
+                        .height(Length::Fill),
+                    )
+                    .padding([0, 4])
+                    .width(Length::Fill)
+                    .height(24)
+                    .on_press(Message::Settings(Event::Fold(key)))
+                    .style(controls::lit_style(None, theme.wash(0.06), 4.0)),
+                );
                 entries = entries.push(
                     container(name)
                         .padding(iced::Padding {
@@ -2862,19 +2885,25 @@ impl<'a> Page<'a> {
                     .color(theme.muted),
             );
         }
-        let face = button(
-            column![
-                crate::elide::elide(build.headline.as_str())
-                    .size(12)
-                    .color(theme.muted),
-                second
-            ]
-            .spacing(4),
-        )
-        .padding([4, 8])
-        .width(Length::Fill)
-        .on_press(Message::Settings(Event::CopyVersion))
-        .style(|_, _| button::Style::default());
+        let face = crate::widgets::press::key_button(
+            backcord_iced_kit::i18n::tr("Copy version"),
+            theme.accent,
+            6.0,
+            Some(Message::Settings(Event::CopyVersion)),
+            button(
+                column![
+                    crate::elide::elide(build.headline.as_str())
+                        .size(12)
+                        .color(theme.muted),
+                    second
+                ]
+                .spacing(4),
+            )
+            .padding([4, 8])
+            .width(Length::Fill)
+            .on_press(Message::Settings(Event::CopyVersion))
+            .style(|_, _| button::Style::default()),
+        );
         let face = iced::widget::tooltip(
             face,
             controls::tip(theme, backcord_iced_kit::i18n::tr("Click to copy")),
@@ -2928,8 +2957,8 @@ impl Event {
             Self::GifsExported(done) => done.is_some(),
             Self::GifsImported(done) => done.is_some(),
             Self::SoundPicked(_, picked) => picked.is_some(),
+            Self::AppIconPicked(picked) => picked.is_some(),
             Self::StreamPreviewPicked(path)
-            | Self::AppIconPicked(path)
             | Self::VirtualCameraPicked(path)
             | Self::FriendsSaved(path) => path.is_some(),
             Self::SoundPadPicked(paths) => !paths.is_empty(),
@@ -2940,6 +2969,8 @@ impl Event {
                 path.is_some()
             }
             Self::Clips(pages::ClipsEvent::Located(folder)) => folder.is_some(),
+            // Why a clip couldn't be deleted.
+            Self::Clips(pages::ClipsEvent::Listed(.., undeleted)) => undeleted.is_some(),
             _ => false,
         }
     }
@@ -2954,6 +2985,7 @@ impl Settings {
             .or_else(|| self.backup.note.take())
             .or_else(|| self.mass_note.take())
             .or_else(|| self.sound_note.take())
+            .or_else(|| self.clip_note.take())
     }
 
     /// The feature whose settings' dialog is open, if any.

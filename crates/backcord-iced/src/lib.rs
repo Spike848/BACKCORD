@@ -411,9 +411,15 @@ pub fn run(
     options: Options,
 ) -> anyhow::Result<Exit> {
     backcord_core::mr1_quiet::raise_window_thread();
+    // The settings are read once for all of the start.
+    let kept = layout::Layout::read(&root);
     // The renderer first: each picture is made in its format.
-    let plan = graphics::plan(&root, options.renderer, options.gpu_failure);
-    custom_icon::load(&root);
+    let plan = graphics::plan(&root, &kept.prefs, options.renderer, options.gpu_failure);
+    custom_icon::load(kept.prefs.custom_icon.as_deref());
+    // A GPU that failed changed them, so the window reads them again.
+    if !plan.failed {
+        kept.hand_over(&root);
+    }
     renderer::choose(plan.gpu);
     // The graphics driver starts beside what's read here, for the window.
     // In the tray there's none yet.
@@ -518,6 +524,7 @@ pub fn run(
 pub fn save_last() {
     status_plugins::keep_last();
     layout::flush_all();
+    mq11::finish_copy();
     chatwin::flush();
     backcord_core::backcord_discord::name_history::flush();
     backcord_core::presence_lab::flush();

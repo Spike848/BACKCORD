@@ -395,7 +395,10 @@ impl App {
         if let Some(user) = user
             && !self.layout.hushed.contains_key(&user)
         {
-            let muted = crate::layout::Hushed::default();
+            let muted = crate::layout::Hushed {
+                deafened: self.layout.deafen_on_join,
+                ..Default::default()
+            };
             self.layout.hushed.insert(user, muted);
             crate::layout::store_now(self.client.root(), "hushed", &self.layout.hushed);
         }
@@ -597,6 +600,7 @@ impl App {
             // An emoji's or sticker's card was on the room left.
             self.cards.expression = None;
             self.composer.suggest.clear(&mut self.client);
+            tasks.push(crate::voice_note::moved_room(self));
             tasks.push(operation::scroll_to(
                 TIMELINE,
                 AbsoluteOffset {

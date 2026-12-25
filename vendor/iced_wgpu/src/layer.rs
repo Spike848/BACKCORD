@@ -19,6 +19,23 @@ use std::sync::Arc;
 
 pub type Stack = layer::Stack<Layer>;
 
+#[cfg(test)]
+thread_local! {
+    /// Nothing is left out of a place for being elsewhere.
+    pub(crate) static EVERYTHING: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// BACKCORD port: these pixels in units, and the pixels round them that what's
+/// drawn may be softened or rounded into.
+pub(crate) fn place(pixels: Rectangle<u32>, scale: f32) -> Rectangle {
+    #[cfg(test)]
+    if EVERYTHING.get() {
+        return Rectangle::new((-1e9, -1e9).into(), (2e9, 2e9).into());
+    }
+    (Rectangle::<f32>::from(pixels).expand(2.0)) * (1.0 / scale)
+}
+
 /// BACKCORD port: whether nothing of a quad shows: no colour, border or
 /// shadow, as a plain button's or a row's at rest. Stock had the graphics card
 /// blend every pixel of it with nothing.

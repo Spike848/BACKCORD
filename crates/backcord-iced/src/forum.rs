@@ -718,16 +718,24 @@ pub fn post_bar_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
     let bar = ctx.forum_post.bar.as_ref()?;
     let theme = ctx.look.theme;
     let pill = |icon: Icon, words: Option<&'static str>, gap: u32, message: Event| {
+        // Copy link shows its icon alone.
+        let said = words.unwrap_or(backcord_iced_kit::i18n::tr("Copy link"));
         let mut face = row![ctx.look.glyph(icon, 18, theme.text)].spacing(gap);
         if let Some(words) = words {
             face = face.push(text(words).size(14).font(SEMIBOLD).color(theme.text));
         }
         let padding = if words.is_some() { 12 } else { 7 };
-        button(face.align_y(Alignment::Center).height(Length::Fill))
-            .padding([0, padding])
-            .height(POST_BUTTON)
-            .style(controls::lit_style(Some(theme.raised), theme.field, 8.0))
-            .on_press(Message::Forum(message))
+        crate::widgets::press::key_button(
+            said,
+            theme.accent,
+            8.0,
+            Some(Message::Forum(message.clone())),
+            button(face.align_y(Alignment::Center).height(Length::Fill))
+                .padding([0, padding])
+                .height(POST_BUTTON)
+                .style(controls::lit_style(Some(theme.raised), theme.field, 8.0))
+                .on_press(Message::Forum(message)),
+        )
     };
     let mut buttons = row![].spacing(4).align_y(Alignment::Center);
     if bar.first {
@@ -1137,18 +1145,28 @@ fn filter_row<'a>(
             chip = chip.push(post_emoji(ctx, emoji, 14));
         }
         let ink = if lit { theme.on_accent } else { theme.text };
+        let words = tag.name.clone();
         chip = chip.push(text(tag.name).size(14).font(SEMIBOLD).color(ink));
         let rest = if lit { theme.accent } else { theme.raised };
         line = line.push(
-            button(
-                container(chip)
-                    .padding([0, 10])
-                    .height(28)
-                    .align_y(Alignment::Center),
+            crate::widgets::press::press(
+                words,
+                crate::widgets::press::Role::Switch(lit),
+                theme.accent,
+                Some(Message::Forum(Event::FilterTag(tag.id.clone()))),
             )
-            .padding(0)
-            .on_press(Message::Forum(Event::FilterTag(tag.id)))
-            .style(controls::lit_style(Some(rest), theme.active, 14.0)),
+            .round(14.0, -1.0)
+            .wrap(
+                button(
+                    container(chip)
+                        .padding([0, 10])
+                        .height(28)
+                        .align_y(Alignment::Center),
+                )
+                .padding(0)
+                .on_press(Message::Forum(Event::FilterTag(tag.id)))
+                .style(controls::lit_style(Some(rest), theme.active, 14.0)),
+            ),
         );
     }
     // Forum New First: New only, lit while on.
@@ -1160,20 +1178,29 @@ fn filter_row<'a>(
         let ink = if lit { theme.on_accent } else { theme.text };
         let rest = if lit { theme.accent } else { theme.raised };
         line = line.push(
-            button(
-                container(
-                    text(backcord_iced_kit::i18n::tr("New only"))
-                        .size(14)
-                        .font(SEMIBOLD)
-                        .color(ink),
-                )
-                .padding([0, 10])
-                .height(28)
-                .align_y(Alignment::Center),
+            crate::widgets::press::press(
+                backcord_iced_kit::i18n::tr("New only"),
+                crate::widgets::press::Role::Switch(lit),
+                theme.accent,
+                Some(Message::Forum(Event::NewOnly(!lit))),
             )
-            .padding(0)
-            .on_press(Message::Forum(Event::NewOnly(!lit)))
-            .style(controls::lit_style(Some(rest), theme.active, 14.0)),
+            .round(14.0, -1.0)
+            .wrap(
+                button(
+                    container(
+                        text(backcord_iced_kit::i18n::tr("New only"))
+                            .size(14)
+                            .font(SEMIBOLD)
+                            .color(ink),
+                    )
+                    .padding([0, 10])
+                    .height(28)
+                    .align_y(Alignment::Center),
+                )
+                .padding(0)
+                .on_press(Message::Forum(Event::NewOnly(!lit)))
+                .style(controls::lit_style(Some(rest), theme.active, 14.0)),
+            ),
         );
     }
     if !chosen.is_empty() {
@@ -1222,16 +1249,25 @@ fn sort_menu<'a>(ctx: crate::ctx::Ctx<'a>, gallery: bool, tags: bool) -> Element
         if ticked {
             line = line.push(ctx.look.glyph(Icon::Check, 16, theme.accent));
         }
-        button(
-            container(line)
-                .padding([0, 8])
-                .height(36)
-                .align_y(Alignment::Center),
+        crate::widgets::press::press(
+            words,
+            crate::widgets::press::Role::Option { chosen: ticked },
+            theme.accent,
+            Some(Message::Forum(message.clone())),
         )
-        .padding(0)
-        .width(Length::Fill)
-        .on_press(Message::Forum(message))
-        .style(controls::lit_style(None, theme.hover, 4.0))
+        .round(4.0, -1.0)
+        .wrap(
+            button(
+                container(line)
+                    .padding([0, 8])
+                    .height(36)
+                    .align_y(Alignment::Center),
+            )
+            .padding(0)
+            .width(Length::Fill)
+            .on_press(Message::Forum(message))
+            .style(controls::lit_style(None, theme.hover, 4.0)),
+        )
     };
     let mut list = column![
         heading(backcord_iced_kit::i18n::tr("Sort by")),
@@ -1339,14 +1375,19 @@ fn post_tile<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
         .align_y(Alignment::Center),
     );
     let (rest, lit, edge, edge_lit) = (theme.hover, theme.raised, theme.line, theme.active);
-    button(column![picture, words].width(TILE))
-        .padding(0)
-        .width(TILE)
-        .on_press(Message::Forum(Event::Open(card.room.clone())))
-        .style(crate::controls::outlined_lit_style(
-            rest, lit, edge, edge_lit, 8.0,
-        ))
-        .into()
+    crate::widgets::press::key_button(
+        card.name.as_str(),
+        theme.accent,
+        8.0,
+        Some(Message::Forum(Event::Open(card.room.clone()))),
+        button(column![picture, words].width(TILE))
+            .padding(0)
+            .width(TILE)
+            .on_press(Message::Forum(Event::Open(card.room.clone())))
+            .style(crate::controls::outlined_lit_style(
+                rest, lit, edge, edge_lit, 8.0,
+            )),
+    )
 }
 
 /// Edit Tags, in place of the posts: each tag's emoji, name and whether
@@ -1461,10 +1502,16 @@ fn tag_row<'a>(
         None => ctx.look.glyph(Icon::SmilePlus, 20, theme.muted).into(),
     };
     // Its emoji opens the picker, custom ones and all.
-    let face = button(face)
-        .padding(4)
-        .on_press_maybe((!saving).then_some(Message::Forum(Event::PickTagEmoji(at))))
-        .style(controls::lit_style(None, theme.hover, 4.0));
+    let face = crate::widgets::press::key_button(
+        backcord_iced_kit::i18n::tr("Add an emoji"),
+        theme.accent,
+        4.0,
+        (!saving).then_some(Message::Forum(Event::PickTagEmoji(at))),
+        button(face)
+            .padding(4)
+            .on_press_maybe((!saving).then_some(Message::Forum(Event::PickTagEmoji(at))))
+            .style(controls::lit_style(None, theme.hover, 4.0)),
+    );
     let mut emoji = controls::field(
         theme,
         iced::widget::Id::from(format!("forum-tag-emoji-{at}")),
@@ -1488,22 +1535,33 @@ fn tag_row<'a>(
         name =
             name.on_input(move |text| Message::Forum(Event::Tags(ForumTagsInput::Name(at, text))));
     }
-    let moderated = button(
-        row![
-            ctx.look.checkbox(tag.moderated, false),
-            text(backcord_iced_kit::i18n::tr("Moderated"))
-                .size(14)
-                .color(theme.secondary),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .padding([4, 6])
-    .on_press_maybe(
+    let moderated = crate::widgets::press::press(
+        backcord_iced_kit::i18n::tr("Moderated"),
+        crate::widgets::press::Role::Switch(tag.moderated),
+        theme.accent,
         (!saving)
             .then(|| Message::Forum(Event::Tags(ForumTagsInput::Moderated(at, !tag.moderated)))),
     )
-    .style(controls::lit_style(None, theme.hover, 4.0));
+    .round(4.0, -1.0)
+    .wrap(
+        button(
+            row![
+                ctx.look.checkbox(tag.moderated, false),
+                text(backcord_iced_kit::i18n::tr("Moderated"))
+                    .size(14)
+                    .color(theme.secondary),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding([4, 6])
+        .on_press_maybe(
+            (!saving).then(|| {
+                Message::Forum(Event::Tags(ForumTagsInput::Moderated(at, !tag.moderated)))
+            }),
+        )
+        .style(controls::lit_style(None, theme.hover, 4.0)),
+    );
     let delete = ctx
         .look
         .icon_button(
@@ -1703,18 +1761,24 @@ fn post_card<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
         content = content.push(picture);
     }
     let (rest, lit, edge, edge_lit) = (theme.hover, theme.raised, theme.line, theme.active);
-    let face = button(
-        container(content)
-            .padding(Padding::new(12.0).left(16))
-            .height(if has_tags { CARD_TAGS } else { CARD })
-            .align_y(Alignment::Center),
-    )
-    .padding(0)
-    .width(Length::Fill)
-    .on_press(Message::Forum(Event::Open(card.room.clone())))
-    .style(crate::controls::outlined_lit_style(
-        rest, lit, edge, edge_lit, 8.0,
-    ));
+    let face = crate::widgets::press::key_button(
+        card.name.as_str(),
+        theme.accent,
+        8.0,
+        Some(Message::Forum(Event::Open(card.room.clone()))),
+        button(
+            container(content)
+                .padding(Padding::new(12.0).left(16))
+                .height(if has_tags { CARD_TAGS } else { CARD })
+                .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .width(Length::Fill)
+        .on_press(Message::Forum(Event::Open(card.room.clone())))
+        .style(crate::controls::outlined_lit_style(
+            rest, lit, edge, edge_lit, 8.0,
+        )),
+    );
     container(face)
         .padding(Padding::ZERO.left(16).right(16).bottom(CARD_GAP))
         .into()
@@ -1927,16 +1991,21 @@ fn chosen_tag<'a>(ctx: crate::ctx::Ctx<'a>, tag: &ForumTag, posting: bool) -> El
                 .color(theme.text),
         )
         .push(ctx.look.glyph(Icon::X, 14, theme.muted));
-    button(
-        container(chip)
-            .padding(Padding::ZERO.left(10).right(6))
-            .height(28)
-            .align_y(Alignment::Center),
+    crate::widgets::press::key_button(
+        format!("{} {}", backcord_iced_kit::i18n::tr("Remove"), tag.name),
+        theme.accent,
+        14.0,
+        (!posting).then(|| Message::Forum(Event::ToggleTag(tag.id.clone()))),
+        button(
+            container(chip)
+                .padding(Padding::ZERO.left(10).right(6))
+                .height(28)
+                .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .on_press_maybe((!posting).then(|| Message::Forum(Event::ToggleTag(tag.id.clone()))))
+        .style(controls::lit_style(Some(theme.raised), theme.active, 14.0)),
     )
-    .padding(0)
-    .on_press_maybe((!posting).then(|| Message::Forum(Event::ToggleTag(tag.id.clone()))))
-    .style(controls::lit_style(Some(theme.raised), theme.active, 14.0))
-    .into()
 }
 
 /// The menu of the forum's tags, each with its box.
@@ -1969,16 +2038,25 @@ fn tags_menu<'a>(
             .push(container(text(tag.name.clone()).size(14).color(ink)).width(Length::Fill))
             .push(ctx.look.checkbox(ticked, false));
         list = list.push(
-            button(
-                container(line)
-                    .padding([0, 8])
-                    .height(36)
-                    .align_y(Alignment::Center),
+            crate::widgets::press::press(
+                tag.name.as_str(),
+                crate::widgets::press::Role::Switch(ticked),
+                theme.accent,
+                enabled.then(|| Message::Forum(Event::ToggleTag(tag.id.clone()))),
             )
-            .padding(0)
-            .width(Length::Fill)
-            .on_press_maybe(enabled.then(|| Message::Forum(Event::ToggleTag(tag.id.clone()))))
-            .style(controls::lit_style(None, theme.hover, 4.0)),
+            .round(4.0, -1.0)
+            .wrap(
+                button(
+                    container(line)
+                        .padding([0, 8])
+                        .height(36)
+                        .align_y(Alignment::Center),
+                )
+                .padding(0)
+                .width(Length::Fill)
+                .on_press_maybe(enabled.then(|| Message::Forum(Event::ToggleTag(tag.id.clone()))))
+                .style(controls::lit_style(None, theme.hover, 4.0)),
+            ),
         );
     }
     // A forum has up to 20 tags: past a few they scroll, within the window.

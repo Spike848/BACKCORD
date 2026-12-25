@@ -244,7 +244,8 @@ fn card<'a>(ctx: Ctx<'a>, link: String, page: &Page) -> Element<'a, Message> {
             text(preview.site.clone())
                 .size(12)
                 .color(theme.muted)
-                .width(Length::Fill),
+                .width(Length::Fill)
+                .wrapping(text::Wrapping::WordOrGlyph),
             close(ctx, link.clone()),
         ]
         .align_y(Alignment::Center),
@@ -257,10 +258,15 @@ fn card<'a>(ctx: Ctx<'a>, link: String, page: &Page) -> Element<'a, Message> {
     // The page words its own title: it asks before it opens.
     let leads = backcord_core::links::labelled(&title, &link);
     lines = lines.push(
-        button(text(title).size(15).font(iced::Font {
-            weight: iced::font::Weight::Bold,
-            ..iced::Font::DEFAULT
-        }))
+        button(
+            text(title)
+                .size(15)
+                .font(iced::Font {
+                    weight: iced::font::Weight::Bold,
+                    ..iced::Font::DEFAULT
+                })
+                .wrapping(text::Wrapping::WordOrGlyph),
+        )
         .padding(0)
         .on_press(Message::Link(leads, Point::ORIGIN))
         .style(controls::ink_style(theme.link, theme.text)),
@@ -269,10 +275,20 @@ fn card<'a>(ctx: Ctx<'a>, link: String, page: &Page) -> Element<'a, Message> {
         lines = lines.push(iced::widget::image(picture.clone()).width(Length::Shrink));
     }
     if !preview.description.is_empty() {
-        lines = lines.push(text(preview.description.clone()).size(13).color(theme.text));
+        lines = lines.push(
+            text(preview.description.clone())
+                .size(13)
+                .color(theme.text)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
     }
     for paragraph in &preview.paragraphs {
-        lines = lines.push(text(paragraph.clone()).size(13).color(theme.secondary));
+        lines = lines.push(
+            text(paragraph.clone())
+                .size(13)
+                .color(theme.secondary)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
     }
     if preview.description.is_empty() && preview.paragraphs.is_empty() {
         lines = lines.push(

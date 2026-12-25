@@ -55,10 +55,16 @@ pub fn step_rows(forward: bool) -> Task<Message> {
 
 /// A control was pressed with a key, or something opened over the window:
 /// one left under what's now topmost lets the keys go, so Space and Enter
-/// don't press it unseen; one still there says how it is now.
+/// don't press it unseen; one still there says how it is now. Where the one
+/// pressed is gone, with the popup or the list it was a row of, the keys go
+/// back to the one pressed before it, as [`back`] gives them.
 pub fn settled(pressed: bool) -> Task<Message> {
     let left = iced::advanced::widget::operate(Find::new(Way::Leave)).discard();
-    if pressed && crate::desktop::desktop().reader_listens() {
+    if !pressed {
+        return left;
+    }
+    let left = left.chain(back());
+    if crate::desktop::desktop().reader_listens() {
         let name = Name {
             changed: true,
             ..Name::default()
@@ -401,6 +407,8 @@ impl Find {
             Way::Leave | Way::Row(..) | Way::RowEnd(..) | Way::Button(_) | Way::Home(_) => {
                 return None;
             }
+            // One of the window's own has them: the title bar's, a panel's.
+            Way::Back if self.held.is_some() => return None,
             Way::Back => {
                 return fields
                     .iter()
@@ -1212,6 +1220,13 @@ mod tests {
         control(&mut back, Role::Button, false, 4);
         control(&mut back, Role::Button, false, 0);
         assert_eq!(back.target().map(|field| field.index), Some(1));
+
+        // Not while a control of the window's own has them.
+        let mut held = Find::new(Way::Back);
+        control(&mut held, Role::Button, true, 5);
+        held.container(Some(&Id::new(DIMMED)), at(0.0));
+        control(&mut held, Role::Button, false, 4);
+        assert_eq!(held.target().map(|field| field.index), None);
     }
 
     #[test]

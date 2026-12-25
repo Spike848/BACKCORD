@@ -240,37 +240,42 @@ impl<'a> View<'a> {
         let (faint, ink, rest, accent) = (theme.faint, theme.text, theme.secondary, theme.accent);
         // The line takes the tab's width: a stack is as wide as its first
         // layer, its name.
-        button(iced::widget::stack![
-            container(text(label).size(16).font(SEMIBOLD))
-                .padding(Padding {
-                    top: 6.0,
-                    left: 4.0,
-                    right: 4.0,
-                    ..Padding::ZERO
-                })
-                .height(TAB),
-            container(controls::bar(
-                if open { accent } else { Color::TRANSPARENT },
-                Length::Fill,
-                UNDERLINE
-            ))
-            .height(Length::Fill)
-            .align_bottom(Length::Fill),
-        ])
-        .padding(0)
-        .height(TAB)
-        .on_press_maybe(press)
-        .style(move |_, status| button::Style {
-            text_color: if !enabled {
-                faint
-            } else if open || lights(status) {
-                ink
-            } else {
-                rest
-            },
-            ..Default::default()
-        })
-        .into()
+        crate::widgets::press::key_button(
+            label.clone(),
+            accent,
+            4.0,
+            press.clone(),
+            button(iced::widget::stack![
+                container(text(label).size(16).font(SEMIBOLD))
+                    .padding(Padding {
+                        top: 6.0,
+                        left: 4.0,
+                        right: 4.0,
+                        ..Padding::ZERO
+                    })
+                    .height(TAB),
+                container(controls::bar(
+                    if open { accent } else { Color::TRANSPARENT },
+                    Length::Fill,
+                    UNDERLINE
+                ))
+                .height(Length::Fill)
+                .align_bottom(Length::Fill),
+            ])
+            .padding(0)
+            .height(TAB)
+            .on_press_maybe(press)
+            .style(move |_, status| button::Style {
+                text_color: if !enabled {
+                    faint
+                } else if open || lights(status) {
+                    ink
+                } else {
+                    rest
+                },
+                ..Default::default()
+            }),
+        )
     }
 
     /// Display, in Discord's order: the name, the style and its colours, the
@@ -415,26 +420,34 @@ impl<'a> View<'a> {
                     .style(move |_| rounded(strip, crate::style::corners([0.0, 0.0, 6.0, 6.0]))),
             ];
             let sunken = theme.sunken;
-            button(face)
-                .padding(2)
-                .width(STYLE_TILE)
-                .on_press_maybe(
-                    (editable && open && !chosen).then(|| input(RoleInput::Style(which))),
-                )
-                .style(move |_, status| button::Style {
-                    background: Some(sunken.into()),
-                    border: iced::Border {
-                        color: if chosen || (open && editable && lights(status)) {
-                            accent
-                        } else {
-                            line
+            crate::widgets::press::press(
+                tr(label),
+                crate::widgets::press::Role::Option { chosen },
+                accent,
+                (editable && open && !chosen).then(|| input(RoleInput::Style(which))),
+            )
+            .round(8.0, -1.0)
+            .wrap(
+                button(face)
+                    .padding(2)
+                    .width(STYLE_TILE)
+                    .on_press_maybe(
+                        (editable && open && !chosen).then(|| input(RoleInput::Style(which))),
+                    )
+                    .style(move |_, status| button::Style {
+                        background: Some(sunken.into()),
+                        border: iced::Border {
+                            color: if chosen || (open && editable && lights(status)) {
+                                accent
+                            } else {
+                                line
+                            },
+                            width: if chosen { 2.0 } else { 1.0 },
+                            radius: 8.0.into(),
                         },
-                        width: if chosen { 2.0 } else { 1.0 },
-                        radius: 8.0.into(),
-                    },
-                    ..Default::default()
-                })
-                .into()
+                        ..Default::default()
+                    }),
+            )
         };
         let gradient = style == RoleStyle::Gradient;
         let tiles = row![
@@ -494,30 +507,35 @@ impl<'a> View<'a> {
                 let which = |label: &'static str, colour: u32, on: bool| -> Element<'a, Message> {
                     let fill = role_colour(colour);
                     let (ink, accent, line) = (theme.text, theme.accent, theme.line);
-                    button(
-                        row![
-                            container(Space::new())
-                                .width(16)
-                                .height(16)
-                                .style(move |_| rounded(fill, 8.0)),
-                            text(tr(label)).size(14),
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
+                    crate::widgets::press::key_row(
+                        tr(label),
+                        crate::widgets::press::Role::Option { chosen: on },
+                        accent,
+                        Some(local(Event::EditSecondary(label == "Secondary Color"))),
+                        button(
+                            row![
+                                container(Space::new())
+                                    .width(16)
+                                    .height(16)
+                                    .style(move |_| rounded(fill, 8.0)),
+                                text(tr(label)).size(14),
+                            ]
+                            .spacing(8)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding([6, 10])
+                        .on_press(local(Event::EditSecondary(label == "Secondary Color")))
+                        .style(move |_, _| button::Style {
+                            background: None,
+                            text_color: ink,
+                            border: iced::Border {
+                                color: if on { accent } else { line },
+                                width: 1.0,
+                                radius: 6.0.into(),
+                            },
+                            ..Default::default()
+                        }),
                     )
-                    .padding([6, 10])
-                    .on_press(local(Event::EditSecondary(label == "Secondary Color")))
-                    .style(move |_, _| button::Style {
-                        background: None,
-                        text_color: ink,
-                        border: iced::Border {
-                            color: if on { accent } else { line },
-                            width: 1.0,
-                            radius: 6.0.into(),
-                        },
-                        ..Default::default()
-                    })
-                    .into()
                 };
                 let second = draft.secondary_color.unwrap_or(DEFAULT_ROLE_COLOR);
                 parts = parts.push(
@@ -791,7 +809,8 @@ impl<'a> View<'a> {
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let is_default = colour == 0 || colour == DEFAULT_ROLE_COLOR;
-        let swatch = |ground: Color,
+        let swatch = |words: String,
+                      ground: Color,
                       (width, height): (f32, f32),
                       chosen: bool,
                       tick: u32,
@@ -802,17 +821,25 @@ impl<'a> View<'a> {
             } else {
                 Space::new().into()
             };
-            button(container(face).center_x(width).center_y(height))
-                .padding(0)
-                .width(width)
-                .height(height)
-                .on_press_maybe(press)
-                .style(move |_, _| button::Style {
-                    background: Some(ground.into()),
-                    border: crate::style::round(4),
-                    ..Default::default()
-                })
-                .into()
+            crate::widgets::press::press(
+                words,
+                crate::widgets::press::Role::Option { chosen },
+                theme.accent,
+                press.clone(),
+            )
+            .round(4.0, -1.0)
+            .wrap(
+                button(container(face).center_x(width).center_y(height))
+                    .padding(0)
+                    .width(width)
+                    .height(height)
+                    .on_press_maybe(press)
+                    .style(move |_, _| button::Style {
+                        background: Some(ground.into()),
+                        border: crate::style::round(4),
+                        ..Default::default()
+                    }),
+            )
         };
         let pick = |picked: u32| {
             editable.then(|| {
@@ -826,6 +853,7 @@ impl<'a> View<'a> {
         let swatches = |colours: &[u32]| {
             row(colours.iter().map(|picked| {
                 swatch(
+                    format!("#{picked:06x}"),
                     hex(*picked),
                     (SWATCH, SWATCH),
                     colour == *picked,
@@ -869,21 +897,40 @@ impl<'a> View<'a> {
             Space::new().into()
         };
         let edge = theme.line;
-        let own = button(iced::widget::stack![
-            container(own).center_x(CUSTOM).center_y(CUSTOM),
-            container(self.cx.look.glyph(Icon::Eyedropper, 12, Color::WHITE))
-                .padding(4)
-                .align_right(CUSTOM),
-        ])
-        .padding(0)
-        .width(CUSTOM)
-        .height(CUSTOM)
-        .on_press_maybe(editable.then(|| local(Event::Pad(Some(colour)))))
-        .style(move |_, _| button::Style {
-            background: Some(ground.into()),
-            border: crate::style::edge(edge, 4.0),
-            ..Default::default()
-        });
+        let own = crate::widgets::press::press(
+            tr("Custom Color"),
+            crate::widgets::press::Role::List {
+                open: screen.roles.pad.as_ref().is_some_and(|(id, _)| id == role),
+            },
+            theme.accent,
+            editable.then(|| local(Event::Pad(Some(colour)))),
+        )
+        .round(4.0, -1.0)
+        .closes(
+            screen
+                .roles
+                .pad
+                .as_ref()
+                .is_some_and(|(id, _)| id == role)
+                .then(|| local(Event::Pad(None))),
+        )
+        .wrap(
+            button(iced::widget::stack![
+                container(own).center_x(CUSTOM).center_y(CUSTOM),
+                container(self.cx.look.glyph(Icon::Eyedropper, 12, Color::WHITE))
+                    .padding(4)
+                    .align_right(CUSTOM),
+            ])
+            .padding(0)
+            .width(CUSTOM)
+            .height(CUSTOM)
+            .on_press_maybe(editable.then(|| local(Event::Pad(Some(colour)))))
+            .style(move |_, _| button::Style {
+                background: Some(ground.into()),
+                border: crate::style::edge(edge, 4.0),
+                ..Default::default()
+            }),
+        );
         let pad = screen
             .roles
             .pad
@@ -902,6 +949,7 @@ impl<'a> View<'a> {
             .outside(local(Event::Pad(None)));
         let picks = row![
             swatch(
+                tr("Default").to_owned(),
                 hex(DEFAULT_ROLE_COLOR),
                 DEFAULT_SWATCH,
                 is_default,
@@ -997,16 +1045,22 @@ impl<'a> View<'a> {
                 ),
             ),
             row![
-                button(container(shown).center(ICON_BOX))
-                    .padding(0)
-                    .on_press_maybe(pick)
-                    .style(controls::outlined_lit_style(
-                        theme.sunken,
-                        theme.hover,
-                        theme.line,
-                        theme.line,
-                        8.0,
-                    )),
+                crate::widgets::press::key_button(
+                    tr("Role icon"),
+                    theme.accent,
+                    8.0,
+                    pick.clone(),
+                    button(container(shown).center(ICON_BOX))
+                        .padding(0)
+                        .on_press_maybe(pick)
+                        .style(controls::outlined_lit_style(
+                            theme.sunken,
+                            theme.hover,
+                            theme.line,
+                            theme.line,
+                            8.0,
+                        )),
+                ),
                 column![form::buttons(buttons)]
                     .push(reading)
                     .spacing(form::TIGHT)

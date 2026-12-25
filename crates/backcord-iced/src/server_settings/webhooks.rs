@@ -524,10 +524,16 @@ impl<'a> Hooks<'a> {
             self.picture(hook, Some(draft), AVATAR),
             container(badge).align_right(AVATAR).align_bottom(AVATAR),
         ];
-        let choose = button(face)
-            .padding(0)
-            .on_press_maybe(ready.then(|| message(Settings::Pick(ServerPicture::Webhook))))
-            .style(|_, _| button::Style::default());
+        let choose = crate::widgets::press::key_button(
+            tr("Change Avatar"),
+            accent,
+            AVATAR / 2.0,
+            ready.then(|| message(Settings::Pick(ServerPicture::Webhook))),
+            button(face)
+                .padding(0)
+                .on_press_maybe(ready.then(|| message(Settings::Pick(ServerPicture::Webhook))))
+                .style(|_, _| button::Style::default()),
+        );
         // Discord's own default ones aren't under a webhook's avatars.
         let own = match draft.avatar {
             PictureEdit::New(_) => true,
@@ -820,12 +826,17 @@ impl<'a> View<'a> {
             line = line.push(look.glyph(Icon::ChevronRight, 20, theme.secondary));
         }
         let row: Element<'a, Message> = match (opens, trailing) {
-            (Some(tab), _) => button(line)
-                .padding(16)
-                .width(Length::Fill)
-                .style(controls::lit_style(None, theme.wash(0.04), 8.0))
-                .on_press(webhook(WebhookInput::Tab(tab)))
-                .into(),
+            (Some(tab), _) => crate::widgets::press::key_button(
+                label,
+                theme.accent,
+                8.0,
+                Some(webhook(WebhookInput::Tab(tab))),
+                button(line)
+                    .padding(16)
+                    .width(Length::Fill)
+                    .style(controls::lit_style(None, theme.wash(0.04), 8.0))
+                    .on_press(webhook(WebhookInput::Tab(tab))),
+            ),
             (None, Some(trailing)) => container(line.push(trailing)).padding(16).into(),
             (None, None) => container(line).padding(16).into(),
         };

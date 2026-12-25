@@ -25,6 +25,9 @@ static OUT_OF_MEMORY: AtomicBool = AtomicBool::new(false);
 thread_local! {
     /// This thread is inside [`guarded`].
     static GUARDED: Cell<bool> = const { Cell::new(false) };
+    /// This thread is inside [`tried`], and whether the device reported an
+    /// error meanwhile.
+    static TRIED: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
 /// What to do when the windows' device is lost, on whichever thread finds
@@ -111,6 +114,17 @@ pub(crate) fn beside<T>(ask: impl FnOnce() -> T) -> Option<T> {
     }
 }
 
+/// [`beside`], for things that can be done without: none comes back when the
+/// device reported an error at any of them, which spoils no frame, and one
+/// for want of memory doesn't lose the device. wgpu reports an error on the
+/// thread that made it.
+pub(crate) fn tried<T>(make: impl FnOnce() -> T) -> Option<T> {
+    TRIED.set(Some(false));
+    let made = beside(make);
+    let failed = TRIED.replace(None) == Some(true);
+    made.filter(|_| !failed)
+}
+
 /// Notes that the windows draw with `device`, just made, and hears of its
 /// loss.
 pub(crate) fn watch_window(device: &wgpu::Device) {
@@ -154,6 +168,11 @@ fn watch_with(
     lost: impl Fn() + Send + Sync + 'static,
 ) {
     device.on_uncaptured_error(std::sync::Arc::new(|error: wgpu::Error| {
+        if TRIED.get().is_some() {
+            TRIED.set(Some(true));
+            report(&format!("the GPU couldn't make something: {error}"));
+            return;
+        }
         let _ = SPOILED.fetch_add(1, Ordering::Relaxed);
         if matches!(error, wgpu::Error::OutOfMemory { .. }) {
             OUT_OF_MEMORY.store(true, Ordering::Relaxed);

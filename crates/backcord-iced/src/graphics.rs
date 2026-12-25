@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use crate::layout::{Layout, Prefs};
+use crate::layout::Prefs;
 
 /// The renderer for this start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,13 +26,12 @@ pub const NOTICE: &str = "GPU rendering failed to start, so BACKCORD is using so
 /// So many starts in a row whose GPU failed turn the setting off.
 const FAILURES: u8 = 2;
 
-/// The renderer `requested` (`--renderer`) or kept in `layout.json`; after
+/// The renderer `requested` (`--renderer`) or kept in `prefs`; after
 /// a GPU failure (`failure`), the CPU, with the setting turned off if it's
 /// the second in a row.
-pub fn plan(root: &Path, requested: Option<bool>, failure: Option<String>) -> Plan {
-    let prefs = Layout::read(root).prefs;
+pub fn plan(root: &Path, prefs: &Prefs, requested: Option<bool>, failure: Option<String>) -> Plan {
     let saved = prefs.gpu_rendering.unwrap_or(true);
-    iced_wgpu::LOW_POWER.store(low_power(&prefs), std::sync::atomic::Ordering::Relaxed);
+    iced_wgpu::LOW_POWER.store(low_power(prefs), std::sync::atomic::Ordering::Relaxed);
     let plan = choose(requested, saved, failure.is_some());
     if let Some(reason) = failure {
         tracing::warn!(%reason, "started on the CPU after the GPU failed");
@@ -94,6 +93,12 @@ fn choose(requested: Option<bool>, saved: bool, failed: bool) -> Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Layout;
+
+    /// The renderer of a start on `root` as its file is now.
+    fn start(root: &Path, requested: Option<bool>, failure: Option<String>) -> Plan {
+        plan(root, &Layout::read(root).prefs, requested, failure)
+    }
 
     #[test]
     fn the_setting_chooses_unless_the_flag_does() {
@@ -137,17 +142,17 @@ mod tests {
         let folder = tempfile::tempdir().expect("a folder");
         crate::layout::store(folder.path(), "gpu_rendering", true);
         crate::layout::flush(folder.path());
-        assert!(plan(folder.path(), None, None).gpu);
-        let after = plan(folder.path(), Some(false), Some("no adapter".into()));
+        assert!(start(folder.path(), None, None).gpu);
+        let after = start(folder.path(), Some(false), Some("no adapter".into()));
         assert!(after.failed && !after.gpu);
         let kept = Layout::read(folder.path()).prefs;
         assert_eq!(kept.gpu_rendering, Some(true), "tried again");
         assert_eq!(kept.gpu_failures, Some(1));
-        assert!(plan(folder.path(), None, None).gpu);
-        let again = plan(folder.path(), None, Some("no adapter".into()));
+        assert!(start(folder.path(), None, None).gpu);
+        let again = start(folder.path(), None, Some("no adapter".into()));
         assert!(again.failed && !again.gpu);
         let kept = Layout::read(folder.path()).prefs;
         assert_eq!(kept.gpu_rendering, Some(false));
-        assert!(!plan(folder.path(), None, None).gpu);
+        assert!(!start(folder.path(), None, None).gpu);
     }
 }

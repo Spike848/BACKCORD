@@ -512,6 +512,9 @@ pub struct Staged {
     /// Its description (alt text), as Modify Attachment writes it; empty
     /// for none.
     pub description: String,
+    /// Encrypted Archives' ZIP of it being made, by its number: until then
+    /// it's the file in the clear, and doesn't go.
+    pub packing: Option<u64>,
 }
 
 impl Staged {
@@ -552,6 +555,7 @@ impl Staged {
             image,
             spoiler: false,
             description: String::new(),
+            packing: None,
         })
     }
 }

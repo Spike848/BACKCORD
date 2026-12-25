@@ -22,12 +22,13 @@ use iced::{
 
 use crate::{
     app::{App, Message, NOBODY},
-    controls::{Item, Kind, Light, action, field},
+    controls::{Item, Kind, action, field},
     ctx::{Ctx, Cx, Focus, Request},
     dialog::CONFIRM_WIDTH,
     fonts::BOLD,
     menus::{Menu, MenuAct, MenuRow},
     pictures::Icon,
+    widgets::press::Role,
 };
 
 /// Where Discord's client says a choice in someone's menu came from: a
@@ -677,9 +678,7 @@ impl<'a> View<'a> {
         let prompt = prompt(self.cx.state, dialog);
         let theme = self.cx.look.theme;
         let close = Message::Person(Event::Close);
-        let mut body = column![self.cx.look.dialog_head(prompt.title, close.clone())]
-            .spacing(12)
-            .padding(20);
+        let mut body = column![self.cx.look.dialog_head(prompt.title, close.clone())];
         if !prompt.text.is_empty() {
             body = body.push(text(prompt.text).size(16).color(theme.secondary));
         }
@@ -722,7 +721,7 @@ impl<'a> View<'a> {
             let presets = &backcord_core::application::BAN_REASONS;
             for reason in &presets[..presets.len() - 1] {
                 let words = backcord_iced_kit::i18n::tr(reason);
-                reasons = reasons.push(self.cx.look.menu_item(
+                reasons = reasons.push(self.cx.look.choice_item(
                     Item {
                         picture: None,
                         label: words.into(),
@@ -733,14 +732,16 @@ impl<'a> View<'a> {
                         subtitle: None,
                         check: crate::controls::Check::Box(self.s.text == words),
                     },
-                    Light::Pointer,
+                    Role::Option {
+                        chosen: self.s.text == words,
+                    },
                     Message::Person(Event::Text(words.to_owned())),
                 ));
             }
             // Better Ban Reasons: your own, after Discord's.
             for reason in crate::mod_tools::ban_reasons(&self.cx.layout.prefs) {
                 let chosen = self.s.text == reason;
-                reasons = reasons.push(self.cx.look.menu_item(
+                reasons = reasons.push(self.cx.look.choice_item(
                     Item {
                         picture: None,
                         label: reason.clone().into(),
@@ -751,7 +752,7 @@ impl<'a> View<'a> {
                         subtitle: None,
                         check: crate::controls::Check::Box(chosen),
                     },
-                    Light::Pointer,
+                    Role::Option { chosen },
                     Message::Person(Event::Text(reason)),
                 ));
             }
@@ -782,7 +783,7 @@ impl<'a> View<'a> {
             body = body.push(input);
         }
         if dialog.ask == PersonAsk::Call {
-            body = body.push(self.cx.look.menu_item(
+            body = body.push(self.cx.look.choice_item(
                 Item {
                     picture: None,
                     label: backcord_iced_kit::i18n::tr("Don't ask again").into(),
@@ -797,12 +798,15 @@ impl<'a> View<'a> {
                     subtitle: None,
                     check: crate::controls::Check::None,
                 },
-                Light::Pointer,
+                Role::Switch(self.s.ticked),
                 Message::Person(Event::Tick),
             ));
         }
+        // A ban's choices are taller than a small window: they scroll over
+        // these.
+        let mut foot = column![].spacing(12);
         if let Some(error) = &dialog.error {
-            body = body.push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)));
+            foot = foot.push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)));
         }
         let kind = if prompt.danger {
             Kind::Danger
@@ -810,7 +814,7 @@ impl<'a> View<'a> {
             Kind::Primary
         };
         let answer = (!loading && !dialog.saving).then_some(Message::Person(Event::Answer));
-        body = body.push(
+        foot = foot.push(
             row![
                 Space::new().width(Length::Fill),
                 action(
@@ -825,7 +829,7 @@ impl<'a> View<'a> {
         );
         Some(crate::dialog::dialog(
             theme,
-            body.into(),
+            crate::dialog::footed(body, foot, 12.0, 20.0),
             CONFIRM_WIDTH,
             close,
         ))
@@ -833,7 +837,7 @@ impl<'a> View<'a> {
 
     /// One of a timeout's or a ban's choices, ticked when chosen.
     fn choice_item(self, label: String, chosen: bool, index: usize) -> Element<'a, Message> {
-        self.cx.look.menu_item(
+        self.cx.look.choice_item(
             Item {
                 picture: None,
                 label: label.into(),
@@ -844,7 +848,7 @@ impl<'a> View<'a> {
                 subtitle: None,
                 check: crate::controls::Check::None,
             },
-            Light::Pointer,
+            Role::Option { chosen },
             Message::Person(Event::Choose(index)),
         )
     }

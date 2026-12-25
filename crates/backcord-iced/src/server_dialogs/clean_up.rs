@@ -23,6 +23,7 @@ use crate::{
     fonts::{BOLD, MEDIUM},
     form,
     pictures::Face,
+    widgets::press::{Role, key_row},
 };
 
 /// The dialog's width, a group's row, and how tall the list gets before
@@ -224,16 +225,22 @@ impl<'a> View<'a> {
         ]
         .spacing(12)
         .align_y(Alignment::Center);
-        button(
-            container(content)
-                .padding([0, 8])
-                .height(ROW)
-                .align_y(Alignment::Center),
+        let pick = open.then(|| clean_up(CleanUpInput::Pick(group.room.clone())));
+        key_row(
+            group.name.as_str(),
+            Role::Switch(picked),
+            theme.accent,
+            pick.clone(),
+            button(
+                container(content)
+                    .padding([0, 8])
+                    .height(ROW)
+                    .align_y(Alignment::Center),
+            )
+            .padding(0)
+            .width(Length::Fill)
+            .on_press_maybe(pick)
+            .style(controls::lit_style(None, theme.hover, 6.0)),
         )
-        .padding(0)
-        .width(Length::Fill)
-        .on_press_maybe(open.then(|| clean_up(CleanUpInput::Pick(group.room.clone()))))
-        .style(controls::lit_style(None, theme.hover, 6.0))
-        .into()
     }
 }

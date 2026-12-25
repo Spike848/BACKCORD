@@ -3,9 +3,14 @@
 //! Authenticator adds, removes and copies TOTP codes; Memory Ceiling checks
 //! BACKCORD's memory against its ceiling; Startup Integrity Check keeps
 //! `layout.json`'s checked copy; VLESS Tunnel starts Xray-core before
-//! Discord connects.
+//! Discord connects (`tunnel.rs`).
 
-use std::{path::Path, time::Duration};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 use backcord_core::{
     application::Action as CoreAction, keybinds::Action, mq11_integrity, mq11_memory, mq11_totp,
@@ -15,7 +20,7 @@ use backcord_iced_kit::i18n::{t, tr};
 use iced::{Subscription, Task};
 
 use crate::app::{App, Message};
-use crate::ctx::Cx;
+use crate::ctx::{Cx, Request};
 use crate::layout::Prefs;
 use crate::settings::mq11_plugins::{self as plugins, Mq11};
 
@@ -57,8 +62,9 @@ pub enum Event {
     Tick,
     /// Memory Ceiling's check.
     MemoryCheck,
-    /// Startup Integrity Check's Copy Now.
+    /// Startup Integrity Check's Copy Now, and what came of a copy.
     IntegrityBackup,
+    Copied(String),
     /// A command a start handed over (`ACTION_LINK`).
     Run(String),
 }
@@ -149,53 +155,101 @@ fn set_ceiling(wanted: Option<u64>) {
 }
 
 /// As the window opens, before Discord connects: the integrity check's
-/// copy made, the memory ceiling set, and VLESS Tunnel's Xray started when
-/// it's on: the proxy it gives, or why it didn't start.
-pub fn start(root: &Path, prefs: &mut Prefs) -> Option<Result<String, String>> {
+/// copy made, with what comes of it, the memory ceiling set, and VLESS
+/// Tunnel made ready to open when it's on, or why it can't be.
+pub fn start(
+    root: &Path,
+    prefs: &mut Prefs,
+) -> (Option<Result<mq11_vless::Opening, String>>, Task<Message>) {
     if crate::chatwin::is_child() {
-        return None;
+        return (None, Task::none());
     }
-    if on(prefs, Mq11::Integrity) {
-        if root.join(LAYOUT).exists() {
-            let said = integrity_backup(root);
-            say(prefs, INTEGRITY_SAID, said);
-        } else {
-            // A first start's file is still to be written, which a busy disk
-            // takes seconds for: the window doesn't wait for it.
-            let root = root.to_owned();
-            let spawned = std::thread::Builder::new()
-                .name("backcord-integrity".into())
-                .spawn(move || integrity_backup(&root));
-            if let Err(error) = spawned {
-                tracing::warn!(%error, "no copy of the settings at this start");
-            }
-        }
-    }
+    let copied = if on(prefs, Mq11::Integrity) {
+        copy_settings(root, prefs)
+    } else {
+        Task::none()
+    };
     apply_ceiling(prefs);
     // Connect directly, on the banner of a tunnel that didn't start.
     if !on(prefs, Mq11::VlessTunnel) || backcord_core::discord::direct() {
-        return None;
+        return (None, copied);
     }
-    let opened = mq11_vless::open(
-        root,
+    let opening = mq11_vless::Opening::new(
         plugins::text_of(prefs, plugins::VLESS_LINK),
         plugins::text_of(prefs, plugins::VLESS_PORT),
         plugins::text_of(prefs, plugins::VLESS_XRAY),
     );
-    let said = match &opened {
-        Ok(_) => tr("Xray is running; Discord goes through it.").to_owned(),
+    match &opening {
+        Ok(_) => say(prefs, VLESS_SAID, tr("Xray is starting…").to_owned()),
+        Err(error) => tunnel_opened(prefs, &Err(error.clone())),
+    }
+    (Some(opening), copied)
+}
+
+/// What came of VLESS Tunnel's start, for its dialog.
+pub fn tunnel_opened(prefs: &mut Prefs, opened: &Result<(), String>) {
+    let said = match opened {
+        Ok(()) => tr("Xray is running; Discord goes through it.").to_owned(),
         Err(error) => {
             tracing::warn!(%error, "VLESS Tunnel didn't start");
             t(format!("Xray didn't start: {error}"))
         }
     };
     say(prefs, VLESS_SAID, said);
-    Some(opened)
+}
+
+/// Held while a copy of the settings is made, so one at a time is.
+static COPYING: Mutex<()> = Mutex::new(());
+/// The data folders whose check was turned off, whose copies made since go.
+static OFF: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+fn off() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+    OFF.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Makes the integrity check's copy on a thread of its own, which starts at
+/// once: writing the settings first, reading them back and writing the copy
+/// can wait on a busy disk. Its words come as [`Event::Copied`].
+fn copy_settings(root: &Path, prefs: &mut Prefs) -> Task<Message> {
+    off().remove(root);
+    say(prefs, INTEGRITY_SAID, tr("Making a copy…").to_owned());
+    let root = root.to_owned();
+    let (done, said) = tokio::sync::oneshot::channel();
+    let spawned = std::thread::Builder::new()
+        .name("backcord-integrity".into())
+        .spawn(move || {
+            drop(done.send(integrity_backup(&root)));
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "no copy of the settings now");
+        say(prefs, INTEGRITY_SAID, t(error.to_string()));
+        return Task::none();
+    }
+    Task::perform(said, |said| {
+        said.map_or(Message::Nothing, |said| Message::Mq11(Event::Copied(said)))
+    })
+}
+
+/// [`copy_settings`] as the check is turned on.
+pub fn copy_now(app: &mut App) -> Task<Message> {
+    copy_settings(app.client.root(), &mut app.layout.prefs)
 }
 
 fn integrity_backup(root: &Path) -> String {
+    let _one = COPYING.lock().unwrap_or_else(PoisonError::into_inner);
+    if off().contains(root) {
+        return String::new();
+    }
     crate::layout::flush(root);
-    match mq11_integrity::back_up(root, LAYOUT) {
+    // The copy has no secret in the clear that the file can be without.
+    crate::layout::seal_kept(root);
+    let copied = mq11_integrity::back_up(root, LAYOUT);
+    // Turned off meanwhile: the copy's being there would say it's on.
+    if off().contains(root) {
+        mq11_integrity::forget(root, LAYOUT);
+        return String::new();
+    }
+    match copied {
         Ok(sum) => t(format!(
             "Copy made at {}, SHA-256 {}…",
             chrono::Local::now().format("%H:%M"),
@@ -205,19 +259,24 @@ fn integrity_backup(root: &Path) -> String {
     }
 }
 
+/// Waits for a copy being made, as BACKCORD ends, so it's whole.
+pub fn finish_copy() {
+    drop(COPYING.lock().unwrap_or_else(PoisonError::into_inner));
+}
+
 /// A switch turned: the integrity check's copy made or deleted, the
 /// memory ceiling set or lifted.
 pub fn switched(cx: &mut Cx<'_>, plugin: Mq11, on: bool) {
     match plugin {
         Mq11::Integrity => {
+            if on {
+                cx.request(Request::CopySettings);
+                return;
+            }
             let root = cx.client.root().to_owned();
-            let said = if on {
-                integrity_backup(&root)
-            } else {
-                mq11_integrity::forget(&root, LAYOUT);
-                String::new()
-            };
-            say(&mut cx.layout.prefs, INTEGRITY_SAID, said);
+            off().insert(root.clone());
+            mq11_integrity::forget(&root, LAYOUT);
+            say(&mut cx.layout.prefs, INTEGRITY_SAID, String::new());
         }
         Mq11::MemoryCeiling => apply_ceiling(&cx.layout.prefs),
         Mq11::CliActions | Mq11::Authenticator | Mq11::VlessTunnel => {}
@@ -340,9 +399,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if !on(&app.layout.prefs, Mq11::Integrity) {
                 return Task::none();
             }
-            let said = integrity_backup(app.client.root());
-            say(&mut app.layout.prefs, INTEGRITY_SAID, said);
-            app.sync()
+            let copied = copy_now(app);
+            Task::batch([copied, app.sync()])
+        }
+        Event::Copied(said) => {
+            if on(&app.layout.prefs, Mq11::Integrity) {
+                say(&mut app.layout.prefs, INTEGRITY_SAID, said);
+            }
+            Task::none()
         }
         Event::Run(link) => run(app, &link),
     }

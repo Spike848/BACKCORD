@@ -1401,37 +1401,46 @@ impl<'a> Page<'a> {
     fn more_toggle(self, bit: u8, open: bool) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let (ink, hover) = (theme.secondary, theme.hover);
-        button(
-            row![
-                self.cx.look.glyph(
-                    if open {
-                        Icon::ChevronDown
+        crate::widgets::press::key_button(
+            backcord_iced_kit::i18n::tr(if open {
+                "Fewer options"
+            } else {
+                "More options"
+            }),
+            theme.accent,
+            6.0,
+            Some(theme_message(Event::More(bit))),
+            button(
+                row![
+                    self.cx.look.glyph(
+                        if open {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        },
+                        16,
+                        ink
+                    ),
+                    text(if open {
+                        backcord_iced_kit::i18n::tr("Fewer options")
                     } else {
-                        Icon::ChevronRight
-                    },
-                    16,
-                    ink
-                ),
-                text(if open {
-                    backcord_iced_kit::i18n::tr("Fewer options")
-                } else {
-                    backcord_iced_kit::i18n::tr("More options")
-                })
-                .size(14)
-                .font(MEDIUM)
-                .color(ink),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
+                        backcord_iced_kit::i18n::tr("More options")
+                    })
+                    .size(14)
+                    .font(MEDIUM)
+                    .color(ink),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([4, 8])
+            .on_press(theme_message(Event::More(bit)))
+            .style(move |_, status| button::Style {
+                background: lights(status).then(|| hover.into()),
+                border: Border::default().rounded(6),
+                ..Default::default()
+            }),
         )
-        .padding([4, 8])
-        .on_press(theme_message(Event::More(bit)))
-        .style(move |_, status| button::Style {
-            background: lights(status).then(|| hover.into()),
-            border: Border::default().rounded(6),
-            ..Default::default()
-        })
-        .into()
     }
 
     /// `base`, a row of Themes' that changes `glimpse`, with the preview of
@@ -1677,38 +1686,47 @@ impl<'a> Page<'a> {
                 .clip(true),
             );
         }
-        let face = button(
-            column![
-                preview,
-                container(words).padding([0, 2]).width(Length::Fill)
-            ]
-            .spacing(6)
-            .padding(8),
+        let face = crate::widgets::press::press(
+            name.to_owned(),
+            crate::widgets::press::Role::Option { chosen: current },
+            accent,
+            Some(theme_message(Event::Choose(id.to_owned()))),
         )
-        .padding(0)
-        .width(width)
-        .height(TILE_HEIGHT)
-        .on_press(theme_message(Event::Choose(id.to_owned())))
-        .style(move |_, status| {
-            let lit = lights(status);
-            button::Style {
-                background: lit.then(|| hover.into()),
-                border: Border {
-                    color: if current {
-                        accent
-                    } else if lit {
-                        faint
-                    } else {
-                        line
+        .round(10.0, -1.0)
+        .wrap(
+            button(
+                column![
+                    preview,
+                    container(words).padding([0, 2]).width(Length::Fill)
+                ]
+                .spacing(6)
+                .padding(8),
+            )
+            .padding(0)
+            .width(width)
+            .height(TILE_HEIGHT)
+            .on_press(theme_message(Event::Choose(id.to_owned())))
+            .style(move |_, status| {
+                let lit = lights(status);
+                button::Style {
+                    background: lit.then(|| hover.into()),
+                    border: Border {
+                        color: if current {
+                            accent
+                        } else if lit {
+                            faint
+                        } else {
+                            line
+                        },
+                        width: if current { 2.0 } else { 1.0 },
+                        radius: 10.0.into(),
                     },
-                    width: if current { 2.0 } else { 1.0 },
-                    radius: 10.0.into(),
-                },
-                ..Default::default()
-            }
-        });
+                    ..Default::default()
+                }
+            }),
+        );
         if !custom {
-            return face.into();
+            return face;
         }
         let pencil = self
             .cx
@@ -1767,22 +1785,39 @@ impl<'a> Page<'a> {
         let shown = chosen.colour(index).map_or(Color::TRANSPARENT, color);
         let open = self.s.quick.as_ref().filter(|(at, _, _)| *at == index);
         let edge = theme.edge;
-        let swatch = button(Space::new())
-            .width(32)
-            .height(32)
-            .padding(0)
-            .on_press(theme_message(Event::QuickPick(
+        let swatch = crate::widgets::press::press(
+            backcord_iced_kit::i18n::tr(label),
+            crate::widgets::press::Role::List {
+                open: open.is_some(),
+            },
+            theme.accent,
+            Some(theme_message(Event::QuickPick(
                 open.is_none().then_some(index),
-            )))
-            .style(move |_, _| button::Style {
-                background: Some(shown.into()),
-                border: Border {
-                    color: edge,
-                    width: 1.0,
-                    radius: 8.0.into(),
-                },
-                ..Default::default()
-            });
+            ))),
+        )
+        .round(8.0, -1.0)
+        .closes(
+            open.is_some()
+                .then(|| theme_message(Event::QuickPick(None))),
+        )
+        .wrap(
+            button(Space::new())
+                .width(32)
+                .height(32)
+                .padding(0)
+                .on_press(theme_message(Event::QuickPick(
+                    open.is_none().then_some(index),
+                )))
+                .style(move |_, _| button::Style {
+                    background: Some(shown.into()),
+                    border: Border {
+                        color: edge,
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    },
+                    ..Default::default()
+                }),
+        );
         let line = row![
             swatch,
             column![
@@ -2745,28 +2780,48 @@ fn swatches<'a>(
     choose: impl Fn(Option<u32>) -> Message,
 ) -> Element<'a, Message> {
     let ring = theme.text;
-    let swatch = |fill: Color, lit: bool, message: Message| {
-        button(Space::new().width(22).height(22))
-            .padding(0)
-            .on_press(message)
-            .style(move |_, _| iced::widget::button::Style {
-                background: Some(fill.into()),
-                border: Border {
-                    color: if lit {
-                        ring
-                    } else {
-                        Color::from_rgba(0.5, 0.5, 0.5, 0.4)
+    let swatch = |words: String, fill: Color, lit: bool, message: Message| {
+        crate::widgets::press::press(
+            words,
+            crate::widgets::press::Role::Option { chosen: lit },
+            theme.accent,
+            Some(message.clone()),
+        )
+        .round(11.0, -1.0)
+        .wrap(
+            button(Space::new().width(22).height(22))
+                .padding(0)
+                .on_press(message)
+                .style(move |_, _| iced::widget::button::Style {
+                    background: Some(fill.into()),
+                    border: Border {
+                        color: if lit {
+                            ring
+                        } else {
+                            Color::from_rgba(0.5, 0.5, 0.5, 0.4)
+                        },
+                        width: if lit { 2.0 } else { 1.0 },
+                        radius: 11.0.into(),
                     },
-                    width: if lit { 2.0 } else { 1.0 },
-                    radius: 11.0.into(),
-                },
-                ..Default::default()
-            })
+                    ..Default::default()
+                }),
+        )
     };
-    let mut row = row![swatch(first, chosen.is_none(), choose(None))].spacing(8);
+    let mut row = row![swatch(
+        format!("{label}: {}", backcord_iced_kit::i18n::tr("Default")),
+        first,
+        chosen.is_none(),
+        choose(None)
+    )]
+    .spacing(8);
     for colour in colours {
         let fill = Color::from_rgb8((colour >> 16) as u8, (colour >> 8) as u8, *colour as u8);
-        row = row.push(swatch(fill, chosen == Some(*colour), choose(Some(*colour))));
+        row = row.push(swatch(
+            format!("{label}: #{colour:06x}"),
+            fill,
+            chosen == Some(*colour),
+            choose(Some(*colour)),
+        ));
     }
     column![
         text(label).size(14).font(MEDIUM).color(theme.secondary),

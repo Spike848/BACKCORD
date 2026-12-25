@@ -340,18 +340,23 @@ fn cleaned(key: &str, mut value: Value) -> Option<Value> {
     }
 }
 
-/// `layout.json` as it is now, with the changes waiting written first.
-fn current(root: &Path) -> Map<String, Value> {
+/// `layout.json` as it is now, with the changes waiting written first; none
+/// yet is no settings. One that can't be read isn't: a backup without any
+/// would be written over a good one, and a restore would lose the secrets here.
+fn current(root: &Path) -> std::io::Result<Map<String, Value>> {
     layout::flush(root);
-    layout::bytes_on_disk(root)
-        .ok()
-        .flatten()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|value| match value {
-            Value::Object(keys) => Some(keys),
-            _ => None,
-        })
-        .unwrap_or_default()
+    let read = match layout::bytes_on_disk(root) {
+        Ok(None) => return Ok(Map::new()),
+        Ok(Some(bytes)) => serde_json::from_slice(&bytes).map_err(std::io::Error::from),
+        Err(error) => Err(error),
+    };
+    read.map_err(|error| {
+        tracing::warn!(%error, "could not read the settings for a backup");
+        std::io::Error::new(
+            error.kind(),
+            tr("BACKCORD couldn't read its settings file. Try again in a moment."),
+        )
+    })
 }
 
 /// The settings a backup of `layout` holds.
@@ -399,8 +404,8 @@ fn sound_files(settings: &Map<String, Value>) -> Vec<String> {
 }
 
 /// The backup of the data folder `root`'s settings, as the file has it.
-pub fn export(root: &Path) -> Value {
-    let layout = current(root);
+pub fn export(root: &Path) -> std::io::Result<Value> {
+    let layout = current(root)?;
     let mut pictures = Map::new();
     for (key, _) in PICTURES {
         let picture = layout.get(key).and_then(Value::as_str).and_then(|file| {
@@ -426,14 +431,14 @@ pub fn export(root: &Path) -> Value {
             Some((file, Value::String(backdrop::base64(&bytes))))
         })
         .collect();
-    json!({
+    Ok(json!({
         "format": FORMAT,
         "version": VERSION,
         "app": crate::build().version,
         "settings": settings,
         "pictures": pictures,
         "sounds": sounds,
-    })
+    }))
 }
 
 /// Writes the backup of `root`'s settings to `path`: whole beside it, then
@@ -450,8 +455,9 @@ pub fn export_to(root: &Path, path: &Path) -> std::io::Result<()> {
 }
 
 fn write_backup(root: &Path, path: &Path) -> std::io::Result<()> {
+    let backup = export(root)?;
     let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
-    serde_json::to_writer_pretty(&mut file, &export(root)).map_err(std::io::Error::other)?;
+    serde_json::to_writer_pretty(&mut file, &backup).map_err(std::io::Error::other)?;
     // Dropped instead, a full disk's error on its last part would be lost.
     std::io::Write::flush(&mut file)
 }
@@ -618,7 +624,7 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
     let Some(given) = file.get("settings").and_then(Value::as_object) else {
         return Err(not_one());
     };
-    let here = current(root);
+    let here = current(root).map_err(|error| error.to_string())?;
     let mut settings = Map::new();
     let mut asked = BTreeMap::new();
     for (key, value) in given {
@@ -803,6 +809,8 @@ fn picture(item: &Value) -> Option<Picture> {
 /// [`Restore::asked`] whose places are `chosen`: the files first, then
 /// `layout.json`, written at once, keeping the secrets it has now.
 pub fn apply(root: &Path, restore: &Restore, chosen: &BTreeSet<usize>) -> Result<(), String> {
+    // Before anything is written: unread, nothing changes.
+    let here = current(root).map_err(|error| error.to_string())?;
     if !restore.sounds.is_empty() {
         let folder = root.join(backcord_core::sounds::FOLDER);
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
@@ -819,7 +827,6 @@ pub fn apply(root: &Path, restore: &Restore, chosen: &BTreeSet<usize>) -> Result
             None => layout::forget(root, key),
         }
     }
-    let here = current(root);
     let taken: Vec<&Part> = restore
         .asked
         .iter()
@@ -1238,7 +1245,7 @@ mod tests {
             "links_browser_path": "THEIRS-5",
         });
         layout_in(from.path(), &theirs);
-        let mut backup = export(from.path());
+        let mut backup = export(from.path()).expect("exported");
         assert!(!backup.to_string().contains("THEIRS"), "{backup}");
         assert_eq!(backup["settings"]["mq2_text"]["gif_fps"], json!("20"));
 
@@ -1318,7 +1325,7 @@ mod tests {
         );
 
         apply(to.path(), &restore, &BTreeSet::new()).expect("applied");
-        let kept = |root: &Path| current(root);
+        let kept = |root: &Path| current(root).expect("the settings");
         let mut wanted = Map::new();
         wanted.insert("compact".into(), json!(true));
         wanted.insert("mr4_on".into(), json!({ "headless": true }));
@@ -1357,14 +1364,16 @@ mod tests {
         });
         let to = tempfile::tempdir().expect("a folder");
         layout_in(to.path(), &here);
-        assert!(!export(to.path()).to_string().contains("KEY-"));
+        let backup = export(to.path()).expect("exported");
+        assert!(!backup.to_string().contains("KEY-"));
         let theirs = here.to_string().replace("mine", "theirs");
         let theirs: Value = serde_json::from_str(&theirs).expect("JSON");
         let file = json!({ "format": FORMAT, "version": 1, "settings": theirs });
         let restore = read(to.path(), file.to_string().as_bytes()).expect("read");
         assert!(restore.asked.is_empty(), "{:?}", restore.asked);
         apply(to.path(), &restore, &BTreeSet::new()).expect("applied");
-        assert_eq!(Value::Object(current(to.path())), here);
+        let now = current(to.path()).expect("the settings");
+        assert_eq!(Value::Object(now), here);
     }
 
     /// A safe setting doesn't bring a place on a computer either: Windows
@@ -1403,7 +1412,7 @@ mod tests {
         let restore = read(to.path(), file.to_string().as_bytes()).expect("read");
         apply(to.path(), &restore, &BTreeSet::new()).expect("applied");
         assert_eq!(
-            current(to.path())["larpcord_profiles"],
+            current(to.path()).expect("the settings")["larpcord_profiles"],
             json!({ "1": { "bio": "hi" } })
         );
     }
@@ -1416,7 +1425,7 @@ mod tests {
         let sealed = json!({ "proxy": "bck-sealed-1:AAAA", "proxy_on": true });
         let from = tempfile::tempdir().expect("a folder");
         layout_in(from.path(), &sealed);
-        let backup = export(from.path());
+        let backup = export(from.path()).expect("exported");
         assert!(!backup.to_string().contains("bck-sealed"), "{backup}");
         assert_eq!(backup["settings"]["proxy_on"], json!(true));
 
@@ -1447,7 +1456,8 @@ mod tests {
         assert!(apply(to.path(), &restore, &BTreeSet::new()).is_err());
         std::fs::remove_dir(&blocked).expect("out of the way");
         apply(to.path(), &restore, &BTreeSet::new()).expect("applied");
-        assert_eq!(current(to.path())["compact"], json!(true));
+        let now = current(to.path()).expect("the settings");
+        assert_eq!(now["compact"], json!(true));
     }
 
     /// What asks is shown whole, with what could hide or turn its words
@@ -1546,7 +1556,7 @@ mod tests {
                 "placement": { "width": 900, "height": 600, "maximized": false },
             }),
         );
-        let text = export(from.path()).to_string();
+        let text = export(from.path()).expect("exported").to_string();
         let to = tempfile::tempdir().expect("a folder");
         layout_in(
             to.path(),
@@ -1647,7 +1657,7 @@ mod tests {
                 "clips": { "length": 30, "folder": "/from/clips" },
             }),
         );
-        let text = export(from.path()).to_string();
+        let text = export(from.path()).expect("exported").to_string();
         assert!(!text.contains("SECRET"), "{text}");
         let to = tempfile::tempdir().expect("a folder");
         layout_in(
@@ -1680,6 +1690,28 @@ mod tests {
         assert_eq!(kept["mq11_text"]["totp_keys"], "MINE-3");
         assert_eq!(kept["proxy"], "socks5://me:MINE-4@proxy.example:1080");
         assert_eq!(kept["clips"]["folder"], "/to/clips");
+    }
+
+    /// Settings that couldn't be read, as while an antivirus holds the file,
+    /// were exported as none, over the backup there was.
+    #[test]
+    fn settings_that_cant_be_read_are_neither_exported_nor_restored() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let backup = root.join("backup.json");
+        std::fs::write(&backup, b"the last one").expect("a backup");
+        let file = json!({ "format": FORMAT, "version": 1, "settings": { "compact": true } });
+        let file = file.to_string();
+        let restore = read(root, file.as_bytes()).expect("none yet is no settings");
+        // A folder in its place, which doesn't read.
+        let layout = root.join("layout.json");
+        std::fs::create_dir(&layout).expect("in the way");
+        assert!(export_to(root, &backup).is_err());
+        assert_eq!(std::fs::read(&backup).expect("kept"), b"the last one");
+        assert!(read(root, file.as_bytes()).is_err());
+        assert!(apply(root, &restore, &BTreeSet::new()).is_err());
+        std::fs::remove_dir(&layout).expect("out of the way");
+        export_to(root, &backup).expect("exported");
     }
 
     #[test]
@@ -1720,7 +1752,7 @@ mod tests {
                 "mq7_text": { "sound:12345": "chosen-2.mp3|friend.mp3" },
             }),
         );
-        let backup = export(from.path());
+        let backup = export(from.path()).expect("exported");
         assert!(backup["sounds"].get("../outside.mp3").is_none());
         let to = tempfile::tempdir().expect("a folder");
         let restore = read(to.path(), backup.to_string().as_bytes()).expect("read");

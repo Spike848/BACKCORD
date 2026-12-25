@@ -246,6 +246,16 @@ pub(crate) struct Sending {
     withheld: Withheld,
 }
 
+/// Where a stopped camera's numbering got to. One turned on again on the
+/// same SSRC goes on from it: a new numbering would look like old packets to
+/// the server and the other clients, as [`Sending::replace`] says.
+pub(crate) struct Numbering {
+    ssrc: u32,
+    packetizer: Packetizer,
+    packets: u32,
+    octets: u32,
+}
+
 /// Whether frames were dropped because none could be encrypted, as while the
 /// call's end-to-end encryption is made again: the first to go out after
 /// builds on frames nobody got.
@@ -280,17 +290,27 @@ struct Counted {
 }
 
 impl Sending {
-    pub fn new(camera: Camera, connection: &Connection) -> Self {
+    /// Sends `camera` on the SSRC `video`, going on from the numbering
+    /// `kept` of the one before it there, if any.
+    pub fn new(camera: Camera, video: u32, kept: Option<Numbering>) -> Self {
+        let numbering = kept
+            .filter(|kept| kept.ssrc == video)
+            .unwrap_or_else(|| Numbering {
+                ssrc: video,
+                packetizer: Packetizer::camera(video, SEND_CODEC),
+                packets: 0,
+                octets: 0,
+            });
         Self {
             pacing: camera_pacing(&camera),
             echoed: [(0, std::time::Instant::now()); ECHOED],
             reports_sent: 0,
             camera,
-            ssrc: connection.video,
-            packetizer: Packetizer::camera(connection.video, SEND_CODEC),
+            ssrc: numbering.ssrc,
+            packetizer: numbering.packetizer,
             history: rtp::History::default(),
-            packets: 0,
-            octets: 0,
+            packets: numbering.packets,
+            octets: numbering.octets,
             reported: Instant::now() - SENDER_REPORTS,
             counted: Counted::default(),
             pending: VecDeque::new(),
@@ -298,6 +318,16 @@ impl Sending {
             pending_captured: None,
             delay: Detector::default(),
             withheld: Withheld::default(),
+        }
+    }
+
+    /// The camera stops: its numbering, for the next on the same SSRC.
+    pub fn stop(self) -> Numbering {
+        Numbering {
+            ssrc: self.ssrc,
+            packetizer: self.packetizer,
+            packets: self.packets,
+            octets: self.octets,
         }
     }
 
@@ -337,11 +367,7 @@ impl Sending {
     /// one keeps its SSRC, and so its numbering, as [`Self::replace`] does;
     /// only a new SSRC starts a new one.
     pub async fn announce(&mut self, connection: &mut Connection) -> Result<()> {
-        if self.ssrc != connection.video {
-            self.ssrc = connection.video;
-            self.packetizer = Packetizer::camera(connection.video, SEND_CODEC);
-            self.pending.clear();
-        }
+        self.renumber(connection.video);
         self.camera.keyframe.store(true, Ordering::Relaxed);
         let (ssrc, video, rtx) = (connection.ssrc, connection.video, connection.rtx);
         send_json(
@@ -357,6 +383,26 @@ impl Sending {
             ),
         )
         .await
+    }
+
+    /// Sends on the SSRC `video`. A new one is another connection's: the
+    /// packets, reports and arrival times of the one before mean nothing
+    /// there, and its server's clock would throw the delay's measure off for
+    /// good. Only the bitrate the uplink carried stays.
+    fn renumber(&mut self, video: u32) {
+        if self.ssrc == video {
+            return;
+        }
+        self.ssrc = video;
+        self.packetizer = Packetizer::camera(video, SEND_CODEC);
+        self.history = rtp::History::default();
+        self.packets = 0;
+        self.octets = 0;
+        self.pending.clear();
+        self.echoed = [(0, std::time::Instant::now()); ECHOED];
+        self.delay = Detector::default();
+        self.pacing =
+            Controller::starting_at(u64::from(self.camera.max_bitrate), self.pacing.target());
     }
 
     /// How the camera goes out, for the call's details.
@@ -593,6 +639,47 @@ struct Incoming {
     lost: bool,
 }
 
+impl Incoming {
+    /// Asked for after a time it wasn't: it starts from a keyframe, and from
+    /// the first packet to come. Those the server held back meanwhile aren't
+    /// lost: counted so, they were all asked for again, and the server told
+    /// of a downlink losing most of them.
+    fn start_over(&mut self, round_trip: Option<Duration>) {
+        self.assembler = None;
+        self.awaiting_key = true;
+        self.lost = false;
+        self.reorder = reorder(round_trip);
+        self.reported = (0, 0);
+    }
+
+    /// Whether to ask its sender for a keyframe now: a frame was `lost`, or
+    /// the decoder asked for one, or the first hasn't come. The decoder says
+    /// so once, so what it asks too soon after the last request stays in
+    /// `keyframes` until another is due.
+    fn keyframe_due(&self, lost: bool, keyframes: &KeyframeAsks) -> bool {
+        if !self.wanted {
+            keyframes.take(self.user);
+            return false;
+        }
+        let since = self.asked.elapsed();
+        if since < KEYFRAME_REQUESTS {
+            return false;
+        }
+        let asked = keyframes.take(self.user);
+        lost || asked || (self.awaiting_key && since >= FIRST_KEYFRAME_EVERY)
+    }
+}
+
+/// Puts a camera's packets in order, asking for missing ones again at the
+/// pace of `round_trip`, once it's known.
+fn reorder(round_trip: Option<Duration>) -> rtp::Reorder {
+    let mut reorder = rtp::Reorder::default();
+    if let Some(round_trip) = round_trip {
+        reorder.set_round_trip(round_trip);
+    }
+    reorder
+}
+
 /// A camera's packets and frames over a report's time, for the log.
 #[derive(Default)]
 struct Counts {
@@ -727,13 +814,7 @@ impl Receiving {
             Incoming {
                 user,
                 rtx: Some(rtx),
-                reorder: {
-                    let mut reorder = rtp::Reorder::default();
-                    if let Some(round_trip) = self.round_trip {
-                        reorder.set_round_trip(round_trip);
-                    }
-                    reorder
-                },
+                reorder: reorder(self.round_trip),
                 assembler: None,
                 asked: Instant::now() - KEYFRAME_REQUESTS,
                 orientation: Orientation::default(),
@@ -806,8 +887,7 @@ impl Receiving {
             // sender sends only when asked. A tile changing size asks again
             // for the same camera, which goes on as it was.
             if wanted && !incoming.wanted {
-                incoming.assembler = None;
-                incoming.awaiting_key = true;
+                incoming.start_over(self.round_trip);
                 newly.push(ssrc);
             }
             if wanted {
@@ -893,7 +973,7 @@ impl Receiving {
         // rather than at the next 20 ms tick, so frames reach the decoder
         // as evenly as they came.
         if marker {
-            incoming.lost |= deliver(incoming, connection, &self.frames, now);
+            incoming.lost |= deliver(incoming, connection, &self.frames, &self.keyframes, now);
         }
         Ok(true)
     }
@@ -983,17 +1063,12 @@ impl Receiving {
                 }
                 continue;
             };
-            // The decoder lost its place, or started over, and waits for one;
-            // or a frame put together as its last packet came was lost.
-            let mut lost = (self.keyframes.take(incoming.user) && incoming.wanted)
-                || std::mem::take(&mut incoming.lost);
-            lost |= deliver(incoming, connection, &self.frames, now);
+            // A frame put together as its last packet came was lost, or one
+            // put together now.
+            let mut lost = std::mem::take(&mut incoming.lost);
+            lost |= deliver(incoming, connection, &self.frames, &self.keyframes, now);
             ask_missing(connection, ssrc, incoming, now).await?;
-            // Until the first keyframe comes, it's asked for again.
-            let first = incoming.wanted
-                && incoming.awaiting_key
-                && incoming.asked.elapsed() >= FIRST_KEYFRAME_EVERY;
-            if first || (lost && incoming.asked.elapsed() >= KEYFRAME_REQUESTS) {
+            if incoming.keyframe_due(lost, &self.keyframes) {
                 incoming.asked = Instant::now();
                 incoming.counts.keyframes_asked += 1;
                 incoming.inbound.plis += 1;
@@ -1042,11 +1117,13 @@ impl Receiving {
 
 /// Puts `incoming`'s frames together from the packets ready in sequence,
 /// decrypts them and hands them to the decoder, each with when it was
-/// whole. Says whether one was lost, for a keyframe to be asked for.
+/// whole. Says whether one was lost, for a keyframe to be asked for; one
+/// handed on answers what the decoder asked in `keyframes`.
 fn deliver(
     incoming: &mut Incoming,
     connection: &mut Connection,
     frames: &channel::SyncSender<VideoFrame>,
+    keyframes: &KeyframeAsks,
     now: std::time::Instant,
 ) -> bool {
     let Some(assembler) = incoming.assembler.as_mut() else {
@@ -1085,21 +1162,27 @@ fn deliver(
         if frame.keyframe {
             incoming.awaiting_key = false;
         }
+        let keyframe = frame.keyframe;
         let frame = VideoFrame {
             user: incoming.user,
             codec,
             data,
-            keyframe: frame.keyframe,
+            keyframe,
             orientation: incoming.orientation,
             timestamp: frame.timestamp,
             whole: now,
         };
+        // Taken before it's handed on: what the decoder asks after is new.
+        let asked = keyframe && keyframes.take(incoming.user);
         if let Err(channel::TrySendError::Full(_)) = frames.try_send(frame) {
             // Decoding is behind; what follows needs this frame.
             assembler.wait_for_keyframe();
             incoming.counts.behind += 1;
             incoming.inbound.dropped += 1;
             lost = true;
+            if asked {
+                keyframes.ask(incoming.user);
+            }
         }
     }
     lost
@@ -1174,6 +1257,104 @@ mod tests {
                     "max_framerate": 30,
                     "max_resolution": {"type": "fixed", "width": 1280, "height": 720}}])
         );
+    }
+
+    /// The first packet's sequence number and transport sequence number of
+    /// a frame `sending` packetizes.
+    fn numbers(sending: &mut Sending) -> (u16, u16) {
+        let packets = sending.packetizer.packets(&[0, 0, 0, 1, 0x65, 1], 0, true);
+        (
+            rtp::parse(&packets[0]).unwrap().sequence,
+            rtp::transport_sequence(&packets[0]).unwrap(),
+        )
+    }
+
+    /// Turned off and on in a call, the camera took a new numbering on the
+    /// same SSRC, and the picture froze for the others.
+    #[test]
+    fn a_camera_turned_on_again_goes_on_with_its_numbering() {
+        let filmed = || camera(1280, 720, 30, 2500).1;
+        let mut sending = Sending::new(filmed(), 7, None);
+        let (sequence, transport) = numbers(&mut sending);
+        let mut again = Sending::new(filmed(), 7, Some(sending.stop()));
+        assert_eq!(
+            numbers(&mut again),
+            (sequence.wrapping_add(1), transport + 1)
+        );
+        let mut elsewhere = Sending::new(filmed(), 8, Some(again.stop()));
+        assert_eq!(elsewhere.ssrc, 8);
+        assert_eq!(numbers(&mut elsewhere).1, 1, "a new SSRC starts anew");
+    }
+
+    /// On another voice server, the times packets reached the last one threw
+    /// off the measure of the delay for the rest of the call.
+    #[test]
+    fn a_camera_on_a_new_connection_measures_it_afresh() {
+        let mut sending = Sending::new(camera(1280, 720, 30, 2500).1, 7, None);
+        sending.pacing.set_estimate(900_000);
+        sending.delay.reported = 9;
+        sending.packets = 5;
+        sending.renumber(7);
+        assert_eq!((sending.delay.reported, sending.packets), (9, 5), "resumed");
+        sending.renumber(8);
+        assert_eq!((sending.delay.reported, sending.packets), (0, 0));
+        assert_eq!(sending.pacing.target(), 900_000, "the uplink is the same");
+    }
+
+    /// A camera's tile that comes back into sight took every packet the
+    /// server held back meanwhile as lost.
+    #[test]
+    fn a_camera_back_in_sight_has_lost_nothing() {
+        let (video, _) = video(1);
+        let mut receiving = Receiving::new(video);
+        receiving.learn(
+            12,
+            &json!({"user_id": "7", "audio_ssrc": 100, "video_ssrc": 101, "streams": []}),
+        );
+        let incoming = receiving.incoming.get_mut(&101).unwrap();
+        let now = std::time::Instant::now();
+        let packet = |sequence| rtp::Held {
+            payload_type: SEND_CODEC.payload_types().0,
+            marker: true,
+            sequence,
+            timestamp: 0,
+            ssrc: 101,
+            payload: vec![1],
+            orientation: None,
+        };
+        incoming.reorder.insert(packet(10), now);
+        incoming.start_over(None);
+        incoming.reorder.insert(packet(500), now);
+        assert!(incoming.reorder.to_ask(now).is_empty());
+        assert_eq!(incoming.reorder.counts().map(|(_, lost)| lost), Some(0));
+        assert!(incoming.awaiting_key);
+    }
+
+    /// The decoder says once that it waits for a keyframe: said just after
+    /// one was asked for, it was forgotten, and a camera the graphics card
+    /// was ready to decode stayed on the processor.
+    #[test]
+    fn a_keyframe_asked_for_too_soon_is_asked_for_later() {
+        let (video, frames) = video(1);
+        let mut receiving = Receiving::new(video);
+        receiving.learn(
+            12,
+            &json!({"user_id": "7", "audio_ssrc": 100, "video_ssrc": 101, "streams": []}),
+        );
+        let incoming = receiving.incoming.get_mut(&101).unwrap();
+        incoming.wanted = true;
+        incoming.asked = Instant::now();
+        frames.keyframes.ask(7);
+        assert!(!incoming.keyframe_due(false, &receiving.keyframes));
+        incoming.asked = Instant::now() - KEYFRAME_REQUESTS;
+        assert!(incoming.keyframe_due(false, &receiving.keyframes));
+        assert!(!incoming.keyframe_due(false, &receiving.keyframes), "once");
+        // Out of sight, it's asked for nothing, then or later.
+        incoming.wanted = false;
+        frames.keyframes.ask(7);
+        assert!(!incoming.keyframe_due(true, &receiving.keyframes));
+        incoming.wanted = true;
+        assert!(!incoming.keyframe_due(false, &receiving.keyframes));
     }
 
     #[test]

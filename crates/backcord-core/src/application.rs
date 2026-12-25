@@ -136,7 +136,7 @@ pub use auto_purge::AutoPurgeInput;
 pub use badge_directory::{BadgeDirectory, BadgesOpen};
 pub use badge_farm::{BadgeFarmState, FarmInput};
 pub use billing::{Billing, BillingInput, BillingNotice, BillingQuestion, OrderDialog, OrderStage};
-pub use bookmarks::{Bookmarks, CustomReminder, ReminderAction, ReminderChoice};
+pub use bookmarks::{Bookmarks, CustomReminder, ReminderAction, ReminderChoice, reminder_near};
 pub use boosts::BoostsPage;
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
 pub use bulk::{ClosedHit, MassActions, MassInput, MassKind, MassStep, user_ids_in};
@@ -930,7 +930,8 @@ pub struct AppState {
     /// lists them; the newest [`KEYWORD_HITS`] since BACKCORD started.
     pub keyword_hits: Vec<chat::KeywordHit>,
     /// The "mq8b" plug-ins' reads, by key: `None` while asked, then
-    /// Discord's JSON or what went wrong.
+    /// Discord's JSON or what went wrong. Those that came go as the dialog
+    /// that shows them closes.
     pub mq8b_reads: std::collections::BTreeMap<String, Option<Result<serde_json::Value, String>>>,
     /// Developer Portal's requests (`mr5`), by key: `None` while one is
     /// on its way, then Discord's answer or why it failed.
@@ -2935,13 +2936,19 @@ pub enum Action {
         description: String,
         spoiler: bool,
     },
-    /// Encrypted Archives: the file at `index` of the next message packed
-    /// in a ZIP encrypted with AES-256 under `password`, which goes in
-    /// its place.
+    /// Encrypted Archives: the file at `index` of the next message is being
+    /// packed in a ZIP encrypted with AES-256, the window's packing `job`,
+    /// and the message waits for it.
     ZipStaged {
         aside: bool,
         index: usize,
-        password: String,
+        job: u64,
+    },
+    /// The ZIP of `job`, which goes in its file's place, or why there's
+    /// none.
+    StagedZipped {
+        job: u64,
+        made: Result<PathBuf, String>,
     },
     /// Save the attachment at `index` of an item.
     SaveAttachment {
@@ -5669,9 +5676,10 @@ impl Application {
     }
 
     /// Fetches custom emoji pictures to disk once per URL this session, at
-    /// startup and when the picker opens. Existing cache entries are read by
-    /// the fetcher without a network request; a partially populated cache must
-    /// not prevent the rest of the account's emoji from being fetched.
+    /// startup and when the picker opens. The fetcher leaves out those the
+    /// disk already has, which it asks off the window's thread; a partially
+    /// populated cache must not prevent the rest of the account's emoji from
+    /// being fetched.
     #[cfg_attr(
         not(feature = "discord"),
         allow(
@@ -5686,7 +5694,6 @@ impl Application {
                 .likely_emoji_pictures()
                 .into_iter()
                 .filter(|url| !url.is_empty() && self.emoji_prefetched.insert(url.clone()))
-                .filter(|url| !backcord_discord::cache::picture_is_kept(url))
                 .collect();
             if !urls.is_empty() {
                 tracing::info!(pictures = urls.len(), "prefetching custom emoji pictures");
@@ -6323,15 +6330,19 @@ impl Application {
                     None => vec![],
                 }
             }
-            Action::ZipStaged {
-                aside,
-                index,
-                password,
-            } => {
-                let room = self.state.composer_room(aside);
-                if let Some(room) = room {
-                    self.zip_staged_in(&room, index, &password);
+            Action::ZipStaged { aside, index, job } => {
+                if let Some(file) = self
+                    .state
+                    .composer_room(aside)
+                    .and_then(|room| self.state.staged.get_mut(&room))
+                    .and_then(|staged| staged.get_mut(index))
+                {
+                    file.packing = Some(job);
                 }
+                vec![]
+            }
+            Action::StagedZipped { job, made } => {
+                self.staged_zipped(job, made);
                 vec![]
             }
             Action::SaveAttachment { item, index, path } => self.save_attachment(item, index, path),
@@ -8400,8 +8411,12 @@ impl Application {
             Event::Mr5Dev { key, body } => {
                 self.state.mr5_dev.insert(key, Some(body));
             }
+            // One let go of meanwhile, as another account was linked, isn't
+            // kept.
             Event::Mq8bRead { key, body } => {
-                self.state.mq8b_reads.insert(key, Some(body));
+                if let Some(read) = self.state.mq8b_reads.get_mut(&key) {
+                    *read = Some(body);
+                }
             }
             Event::HypesquadSet { house, error } => {
                 self.state.notice = Some(match (error, house) {

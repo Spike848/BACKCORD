@@ -15,6 +15,8 @@ pub struct TextRenderer {
     vertex_buffer_size: u64,
     pipeline: RenderPipeline,
     glyphs_to_render: u32,
+    /// BACKCORD port: where the glyphs are, as `area` tells.
+    area: [f32; 4],
 }
 
 impl TextRenderer {
@@ -40,6 +42,7 @@ impl TextRenderer {
             vertex_buffer_size,
             pipeline,
             glyphs_to_render: 0,
+            area: NOWHERE,
         }
     }
 
@@ -258,6 +261,7 @@ impl TextRenderer {
         }
 
         self.glyphs_to_render = glyph_vertices.len() as u32;
+        self.area = area_of(&glyph_vertices);
 
         if glyph_vertices.is_empty() {
             atlas.vertices = glyph_vertices;
@@ -319,6 +323,13 @@ impl TextRenderer {
         )
     }
 
+    /// BACKCORD port: the left, top, right and bottom of all it draws, in
+    /// pixels: a frame drawn again only in part needn't draw what's
+    /// elsewhere. With no glyphs, the left is right of the right.
+    pub fn area(&self) -> [f32; 4] {
+        self.area
+    }
+
     /// Renders all layouts that were previously provided to `prepare`.
     pub fn render(
         &self,
@@ -338,6 +349,17 @@ impl TextRenderer {
 
         Ok(())
     }
+}
+
+/// BACKCORD port: the `area` of no glyph.
+const NOWHERE: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+
+/// BACKCORD port: the least that has all of `glyphs`.
+fn area_of(glyphs: &[GlyphToRender]) -> [f32; 4] {
+    glyphs.iter().fold(NOWHERE, |[left, top, right, bottom], glyph| {
+        let ([x, y], [width, height]) = (glyph.pos, glyph.size);
+        [left.min(x), top.min(y), right.max(x + width), bottom.max(y + height)]
+    })
 }
 
 /// BACKCORD port: a glyph across or down: where it's drawn and how long, and
@@ -430,7 +452,23 @@ fn zero_depth(_: usize) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::Span;
+    use super::{GlyphToRender, NOWHERE, Span, area_of};
+
+    #[test]
+    fn the_area_has_every_glyph() {
+        let glyph = |pos, size| GlyphToRender {
+            pos,
+            size,
+            uv: [0.0; 2],
+            dim: size,
+            color: 0,
+            content_type_with_srgb: [0; 2],
+            depth: 0.0,
+        };
+        assert_eq!(area_of(&[]), NOWHERE);
+        let glyphs = [glyph([5.0, 40.0], [3.0, 9.0]), glyph([-2.0, 44.5], [4.0, 1.0])];
+        assert_eq!(area_of(&glyphs), [-2.0, 40.0, 8.0, 49.0]);
+    }
 
     /// A glyph 10 pixels long at 100, in a text that begins at 90.
     fn span(begins: f32, stretch: f32, bounds: (i32, i32)) -> Option<Span> {

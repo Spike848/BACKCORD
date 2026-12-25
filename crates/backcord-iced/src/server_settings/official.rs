@@ -126,7 +126,9 @@ impl<'a> View<'a> {
     fn official_colours(self, page: &'a OfficialPage, ready: bool) -> Element<'a, Message> {
         let look = self.cx.look;
         let theme = look.theme;
-        let swatch = |colour: u32,
+        let swatch = |words: String,
+                      chosen: bool,
+                      colour: u32,
                       (width, height): (f32, f32),
                       face: Option<(Icon, u32)>,
                       press: Message|
@@ -142,17 +144,25 @@ impl<'a> View<'a> {
                 Some((icon, size)) => look.glyph(icon, size, ink).into(),
                 None => Space::new().into(),
             };
-            button(container(face).center_x(width).center_y(height))
-                .padding(0)
-                .width(width)
-                .height(height)
-                .on_press_maybe(ready.then_some(press))
-                .style(move |_, _| button::Style {
-                    background: Some(ground.into()),
-                    border: crate::style::round(4),
-                    ..Default::default()
-                })
-                .into()
+            crate::widgets::press::press(
+                words,
+                crate::widgets::press::Role::Option { chosen },
+                theme.accent,
+                ready.then(|| press.clone()),
+            )
+            .round(4.0, -1.0)
+            .wrap(
+                button(container(face).center_x(width).center_y(height))
+                    .padding(0)
+                    .width(width)
+                    .height(height)
+                    .on_press_maybe(ready.then_some(press))
+                    .style(move |_, _| button::Style {
+                        background: Some(ground.into()),
+                        border: crate::style::round(4),
+                        ..Default::default()
+                    }),
+            )
         };
         let choose =
             |colour: Option<u32>| message(Event::Choose(SettingsChoice::OfficialColor(colour)));
@@ -160,6 +170,8 @@ impl<'a> View<'a> {
             row(colours.iter().map(|colour| {
                 let chosen = page.color == Some(*colour);
                 swatch(
+                    format!("#{colour:06x}"),
+                    chosen,
                     *colour,
                     (SWATCH, SWATCH),
                     chosen.then_some((Icon::Check, 14)),
@@ -180,6 +192,8 @@ impl<'a> View<'a> {
         let picks = row![
             named(
                 swatch(
+                    tr("Default").to_owned(),
+                    page.color.is_none(),
                     OFFICIAL_DEFAULT_COLOR,
                     DEFAULT_SWATCH,
                     page.color.is_none().then_some((Icon::Check, 20)),
@@ -191,6 +205,8 @@ impl<'a> View<'a> {
                 .spacing(SWATCH_GAP),
             named(
                 swatch(
+                    tr("Custom Color").to_owned(),
+                    own.is_some(),
                     own.unwrap_or_else(|| page.shown()),
                     (CUSTOM, CUSTOM),
                     Some((

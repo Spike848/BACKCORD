@@ -380,10 +380,14 @@ fn spotify_lyrics_status_follows_the_song_line_by_line() {
     let tick = |app: &mut App, at: u64| {
         let _ = crate::mq5_lyrics::tick(app, at);
     };
+    // The window wakes for a line's beginning, not each second between.
+    let rests = |app: &App, at: u64| crate::mq5_lyrics::rests_until(app, at);
     tick(&mut app, 1000);
     assert_eq!(app.mq5.lyrics.song, None, "off");
     set(&mut app, Setting::On(Mq5::LyricStatus, true));
+    assert_eq!(rests(&app, 1000), 0, "a new song");
     tick(&mut app, 1000);
+    assert_eq!(rests(&app, 1000), 100_000, "its end, or its words come");
     assert_eq!(app.mq5.lyrics.song.as_deref(), Some("A Song\nAn Artist"));
     assert_eq!(app.mq5.lyrics.shown, None, "its words haven't come yet");
     let lines = backcord_core::mq5_lyrics::parse("[00:02.00] one\n[00:05.00] two\n[00:08.00]");
@@ -400,11 +404,15 @@ fn spotify_lyrics_status_follows_the_song_line_by_line() {
         mq5_plugins::text_of(&app.layout.prefs, crate::mq5_lyrics::SAID),
         "A Song — 3 lines"
     );
+    assert_eq!(rests(&app, 1000), 0, "they came");
     tick(&mut app, 1000);
     assert_eq!(app.mq5.lyrics.shown.as_deref(), Some("♪"));
     assert_eq!(app.mq5.lyrics.before, Some(Some(before)));
+    assert_eq!(rests(&app, 1000), 2000, "till the next line");
+    assert_eq!(rests(&app, 2500), 0, "it began");
     tick(&mut app, 2500);
     assert_eq!(app.mq5.lyrics.shown.as_deref(), Some("♪ one"));
+    assert_eq!(rests(&app, 2500), 5000);
     set(
         &mut app,
         Setting::Text(crate::mq5_lyrics::MARK, "🎵".into()),

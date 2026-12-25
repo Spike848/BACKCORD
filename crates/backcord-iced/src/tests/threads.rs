@@ -790,6 +790,14 @@ fn a_forums_header_sorts_filters_lays_out_and_edits_its_tags() {
     ] {
         assert!(shows(&app, words), "{words}");
     }
+    // The tags and the posts are among the window's buttons, by name.
+    let met = super::keyed(&app);
+    for words in ["Bug", "Idea", "Dark mode", "Crash on start"] {
+        assert!(
+            met.iter().any(|(said, _, _)| said.contains(words)),
+            "{words}: {met:?}"
+        );
+    }
     // A tag shows only the posts with it, and Clear all of them again.
     interact(&mut app, |ui| {
         ui.click("Bug").expect("the Bug tag");
@@ -827,7 +835,17 @@ fn a_forums_header_sorts_filters_lays_out_and_edits_its_tags() {
     });
     for words in ["Recent Activity", "Creation Date", "List", "Gallery"] {
         assert!(shows(&app, words), "{words}");
+        assert!(super::tabs_to(&app, words), "Tab reaches {words}");
     }
+    // Escape closes it as any menu.
+    let _ = app.update(crate::app::Message::Key(
+        iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+        iced::keyboard::Modifiers::default(),
+    ));
+    assert!(!app.forum_post.sort_menu, "Escape closes the menu");
+    interact(&mut app, |ui| {
+        ui.click("Sort & View").expect("Sort & View");
+    });
     interact(&mut app, |ui| {
         ui.click("Creation Date").expect("Creation Date");
     });

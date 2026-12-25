@@ -1159,6 +1159,19 @@ mod others {
     const AGAIN_FIRST: std::time::Duration = std::time::Duration::from_secs(2);
     const AGAIN_MOST: std::time::Duration = std::time::Duration::from_secs(60);
 
+    /// How long everything but BACKCORD waits to be heard again, after it was
+    /// last tried `before`, by [`Streams::again`]. One heard for a while since
+    /// starts over: each change of speakers in a long Go Live doubled the
+    /// silence of the next, up to a minute.
+    fn again_after(
+        before: Option<(std::time::Instant, std::time::Duration)>,
+        now: std::time::Instant,
+    ) -> std::time::Duration {
+        before
+            .filter(|(at, _)| now.saturating_duration_since(*at) < AGAIN_MOST)
+            .map_or(AGAIN_FIRST, |(_, wait)| (wait * 2).min(AGAIN_MOST))
+    }
+
     impl Streams {
         /// Hears what `plan` says, ending the streams it no longer wants.
         /// The last error from a stream that wouldn't open.
@@ -1228,10 +1241,9 @@ mod others {
                 self.refused.insert(source);
                 return;
             }
-            let wait = self
-                .again
-                .map_or(AGAIN_FIRST, |(_, wait)| (wait * 2).min(AGAIN_MOST));
-            self.again = Some((std::time::Instant::now() + wait, wait));
+            let now = std::time::Instant::now();
+            let wait = again_after(self.again, now);
+            self.again = Some((now + wait, wait));
         }
 
         fn stop(&mut self) {
@@ -1887,6 +1899,23 @@ mod others {
             parent
         };
         parent.unwrap_or(own)
+    }
+
+    #[cfg(test)]
+    mod again_tests {
+        use super::*;
+
+        #[test]
+        fn a_sound_heard_for_a_while_comes_back_as_soon_as_the_first_time() {
+            let now = std::time::Instant::now();
+            assert_eq!(again_after(None, now), AGAIN_FIRST);
+            // It fails as it's tried.
+            assert_eq!(again_after(Some((now, AGAIN_FIRST)), now), AGAIN_FIRST * 2);
+            assert_eq!(again_after(Some((now, AGAIN_MOST)), now), AGAIN_MOST);
+            // Heard for a few minutes, then the speakers change.
+            let later = now + AGAIN_MOST * 3;
+            assert_eq!(again_after(Some((now, AGAIN_MOST)), later), AGAIN_FIRST);
+        }
     }
 }
 

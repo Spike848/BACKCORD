@@ -378,6 +378,23 @@ fn calendar_add(prefs: &mut Prefs) -> &'static str {
 /// When Calendar last looked for reminders due.
 static CALENDAR_LOOKED: Mutex<Option<chrono::NaiveDateTime>> = Mutex::new(None);
 
+/// Whether a reminder of Calendar's `events` is due at `now`, for the window
+/// to be woken for ([`Job::Tick`]), looked for at `last`; with none, this was
+/// the look.
+fn calendar_due(
+    last: &mut Option<chrono::NaiveDateTime>,
+    events: &str,
+    before: i64,
+    now: chrono::NaiveDateTime,
+) -> bool {
+    let (since, next) = calendar::looked(*last, now);
+    let due = !calendar::due(&calendar::parse(events), since, now, before).is_empty();
+    if !due {
+        *last = Some(next);
+    }
+    due
+}
+
 // Recent DM Switcher.
 
 /// Recent DM Switcher's round: when its key was last pressed, the DMs as
@@ -464,8 +481,17 @@ pub fn subscriptions(prefs: &Prefs) -> Vec<Subscription<Message>> {
         );
     }
     if is_on(prefs, Tool::Calendar) {
-        subscriptions
-            .push(iced::time::every(Duration::from_secs(20)).map(|_| Message::ToolJob(Job::Tick)));
+        let events = text_of(prefs, "calendar_events").to_owned();
+        let before = number(prefs, "calendar_remind", 0) as i64;
+        subscriptions.push(
+            iced::time::every(Duration::from_secs(20))
+                .with((events, before))
+                .filter_map(|((events, before), _)| {
+                    let mut last = CALENDAR_LOOKED.lock().unwrap_or_else(|p| p.into_inner());
+                    calendar_due(&mut last, &events, before, calendar::now())
+                        .then_some(Message::ToolJob(Job::Tick))
+                }),
+        );
     }
     let token = text_of(prefs, "socket_token").trim().to_owned();
     if is_on(prefs, Tool::Socket) && listens_with(&token) {
@@ -1931,6 +1957,33 @@ impl<'a> Page<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The window is woken only for a reminder due, which stays due till the
+    /// window took it.
+    #[test]
+    fn calendar_wakes_the_window_only_for_a_reminder() {
+        let at = |minute: u32| {
+            calendar::parse_day("2026-12-08")
+                .and_then(|day| day.and_hms_opt(9, minute, 0))
+                .unwrap()
+        };
+        let events = calendar::to_json(&[calendar::Event {
+            id: 1,
+            title: "Tea".into(),
+            note: String::new(),
+            start: at(30),
+            repeat: calendar::Repeat::Once,
+        }]);
+        let mut last = None;
+        assert!(!calendar_due(&mut last, &events, 5, at(0)), "the first");
+        assert!(!calendar_due(&mut last, &events, 5, at(24)));
+        assert_eq!(last, Some(at(24)), "looked");
+        assert!(calendar_due(&mut last, &events, 5, at(25)));
+        assert_eq!(last, Some(at(24)), "the window's to take");
+        assert!(calendar_due(&mut last, &events, 5, at(26)));
+        last = Some(at(26));
+        assert!(!calendar_due(&mut last, &events, 5, at(27)), "once");
+    }
 
     #[test]
     fn every_tool_starts_off_with_a_key_of_its_own() {

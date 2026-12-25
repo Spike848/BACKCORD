@@ -178,9 +178,25 @@ fn open_system_settings(page: &'static str) {
     tracing::debug!(page, "only Windows has these settings");
 }
 
+/// Starts a program off the window's thread: an antivirus that looks at each
+/// holds its start up, and a folder can be on a disk that sleeps.
+fn off_thread(work: impl FnOnce() + Send + 'static) {
+    let spawned = std::thread::Builder::new()
+        .name("backcord-open-folder".into())
+        .spawn(work);
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "could not open a folder");
+    }
+}
+
 /// Opens one of BACKCORD's own folders in the file manager, making it first
 /// if it isn't there yet, and logs why if it couldn't.
 pub fn open_folder(folder: &std::path::Path) {
+    let folder = folder.to_owned();
+    off_thread(move || open_folder_here(&folder));
+}
+
+fn open_folder_here(folder: &std::path::Path) {
     if cfg!(test) || std::env::var("BACKCORD_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1") {
         tracing::info!("not opening a folder from the test display");
         return;
@@ -209,6 +225,11 @@ pub fn open_folder(folder: &std::path::Path) {
 /// Shows a file in its folder in the file manager, selected; only the
 /// folder where the file is gone or the desktop can't select one.
 pub fn show_file(file: &std::path::Path) {
+    let file = file.to_owned();
+    off_thread(move || show_file_here(&file));
+}
+
+fn show_file_here(file: &std::path::Path) {
     let Some(folder) = file.parent() else {
         return;
     };
@@ -217,7 +238,7 @@ pub fn show_file(file: &std::path::Path) {
         return;
     }
     if !file.is_file() {
-        return open_folder(folder);
+        return open_folder_here(folder);
     }
     #[cfg(windows)]
     let shown = {
@@ -263,7 +284,7 @@ pub fn show_file(file: &std::path::Path) {
                     .status()
                     .is_ok_and(|status| status.success());
                 if !answered {
-                    open_folder(&folder);
+                    open_folder_here(&folder);
                 }
             })
             .map(drop)

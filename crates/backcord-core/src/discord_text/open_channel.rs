@@ -383,6 +383,19 @@ pub(super) struct Ahead {
     pub(super) task: tokio::task::AbortHandle,
 }
 
+/// What came of asking Discord who wrote a forward's original.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ForwardAuthor {
+    /// The answer is on its way.
+    Asked,
+    By(String),
+    /// Discord won't say: the channel is unreadable, or the message gone.
+    Unsaid,
+    /// No answer came, or Discord failed: it's asked again once the
+    /// connection is back or the channel opens again.
+    Failed,
+}
+
 pub struct OpenChannel {
     pub room: String,
     pub(super) guild: String,
@@ -446,13 +459,12 @@ pub struct OpenChannel {
     visible: HashSet<u64>,
     /// The originals of replies on screen being looked up, each asked for
     /// once; true for one Discord didn't answer for, which waits for the
-    /// channel to open again. One that's answered leaves, as its replies then
+    /// connection to come back or the channel to open again. One that's answered leaves, as its replies then
     /// quote it, and a reply to it that comes later looks it up again.
     originals: HashMap<String, bool>,
     /// Who wrote the originals of forwards on screen, by the original's id,
-    /// each asked for once: none while asked, or once Discord didn't say
-    /// (the channel unreadable, or the message gone).
-    sources: HashMap<String, Option<String>>,
+    /// each asked for once.
+    pub(super) sources: HashMap<String, ForwardAuthor>,
     pub(super) previews: SharedPreviews,
     /// The image fetched ahead for the viewer as the pointer came onto it.
     pub(super) ahead: Arc<Mutex<Option<Ahead>>>,
@@ -912,6 +924,8 @@ impl OpenChannel {
         }
         self.visible.clear();
         self.originals.clear();
+        self.sources
+            .retain(|_, said| !matches!(said, ForwardAuthor::Failed));
         // The picture the pointer came onto last, at the viewer's size: each
         // of the channels kept would hold its own.
         if let Some(ahead) = self
@@ -2419,8 +2433,9 @@ impl OpenChannel {
         }
     }
 
-    /// Forgets the previews that failed, so those on screen download again
-    /// the next time it's published. Whether there were any.
+    /// Forgets the previews, and the originals of replies and forwards, that
+    /// failed, so those on screen are asked for again the next time it's
+    /// published. Whether there were any.
     pub(super) fn retry_failed(&mut self) -> bool {
         let failed: Vec<String> = self
             .pictures
@@ -2434,7 +2449,18 @@ impl OpenChannel {
             self.requested.remove(url);
             self.render_with(url);
         }
-        !failed.is_empty()
+        let before = self.originals.len() + self.sources.len();
+        for (order, message) in &self.shown.messages {
+            if let Some(DiscordReply::Unknown { id }) = &message.reply
+                && self.originals.get(id) == Some(&true)
+            {
+                self.rendered.remove(order);
+            }
+        }
+        self.originals.retain(|_, failed| !*failed);
+        self.sources
+            .retain(|_, said| !matches!(said, ForwardAuthor::Failed));
+        !failed.is_empty() || self.originals.len() + self.sources.len() < before
     }
 
     /// The first frame of a moving preview still downloading: it shows
@@ -2584,7 +2610,8 @@ impl OpenChannel {
             return;
         }
         for source in &wanted {
-            self.sources.insert(source.message.clone(), None);
+            self.sources
+                .insert(source.message.clone(), ForwardAuthor::Asked);
         }
         let (discord, done, room) = (discord.clone(), done.clone(), self.room.clone());
         self.tasks.spawn(async move {
@@ -2593,30 +2620,39 @@ impl OpenChannel {
                     .guild
                     .as_deref()
                     .unwrap_or(backcord_discord::ready::PRIVATE);
-                let author = match discord
+                let said = match discord
                     .original(guild, &source.channel, &source.message)
                     .await
                 {
                     Ok(Some(DiscordReply::Message {
                         author_id, author, ..
-                    })) => Some(discord.name(guild, &author_id).unwrap_or(author)),
-                    _ => None,
+                    })) => ForwardAuthor::By(discord.name(guild, &author_id).unwrap_or(author)),
+                    Err(error) if !backcord_discord::api::lasting_refusal(&error) => {
+                        ForwardAuthor::Failed
+                    }
+                    _ => ForwardAuthor::Unsaid,
                 };
                 let _ = done.send(Done::Source {
                     room: room.clone(),
                     id: source.message,
-                    author,
+                    said,
                 });
             }
         });
     }
 
     /// Who wrote a forward's original, as Discord said: its forwards show it.
-    pub(super) fn source(&mut self, id: &str, author: Option<String>) {
-        if author.is_none() {
+    pub(super) fn source(&mut self, id: &str, said: ForwardAuthor) {
+        if matches!(said, ForwardAuthor::Failed) && self.visible.is_empty() {
+            // Closed meanwhile: opening it again asks again.
+            self.sources.remove(id);
             return;
         }
-        self.sources.insert(id.to_owned(), author);
+        let named = matches!(said, ForwardAuthor::By(_));
+        self.sources.insert(id.to_owned(), said);
+        if !named {
+            return;
+        }
         let forwards = |message: &Message| {
             message
                 .forward_source
@@ -3449,7 +3485,10 @@ impl OpenChannel {
                 let place = place.map(|(name, _)| name);
                 crate::chat::ForwardedFrom {
                     link,
-                    author: self.sources.get(&source.message).cloned().flatten(),
+                    author: match self.sources.get(&source.message) {
+                        Some(ForwardAuthor::By(author)) => Some(author.clone()),
+                        _ => None,
+                    },
                     place,
                     time: crate::clock::time(
                         backcord_discord::message::snowflake_ms(&source.message) / 1000,

@@ -1110,3 +1110,28 @@ fn a_site_whose_letters_pass_for_anothers_asks_even_unmasked() {
     let _ = crate::links::follow_link(&mut app, link, iced::Point::ORIGIN);
     assert!(app.leaving.is_none(), "trusted by that name");
 }
+
+/// Tab goes to a Filters dialog's list, and among the choices it opens.
+#[test]
+fn tab_reaches_the_choices_of_the_filters_dialog() {
+    use crate::search::Event;
+    use crate::search_filters::{Field, FiltersEvent};
+    use crate::widgets::press::Role;
+    let (mut app, _folder) = in_general();
+    let _ = app.update(Message::Search(Event::Filters(FiltersEvent::Open)));
+    let met = super::keyed(&app);
+    assert!(
+        met.iter()
+            .any(|(_, role, topmost)| *topmost && *role == Role::List { open: false }),
+        "{met:?}"
+    );
+    let _ = app.update(Message::Search(Event::Filters(FiltersEvent::Toggle(
+        Field::AuthorType,
+    ))));
+    let met = super::keyed(&app);
+    assert!(
+        met.iter()
+            .any(|(_, role, topmost)| *topmost && matches!(role, Role::Option { .. })),
+        "{met:?}"
+    );
+}

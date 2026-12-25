@@ -990,8 +990,8 @@ pub fn finished(
             channel.original(&id, result);
             changed = true;
         }
-        (Done::Source { id, author, .. }, Some(channel)) => {
-            channel.source(&id, author);
+        (Done::Source { id, said, .. }, Some(channel)) => {
+            channel.source(&id, said);
             changed = true;
         }
         (Done::Picture { url, picture, .. }, Some(channel)) => {

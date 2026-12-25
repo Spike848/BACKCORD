@@ -104,7 +104,11 @@ pub(super) fn banner_colour<'a>(
         let code = format!("#{swatch:06x}");
         let chosen = core.colour == code;
         let fill = hex(swatch);
-        swatches = swatches.push(
+        swatches = swatches.push(crate::widgets::press::key_row(
+            code.clone(),
+            crate::widgets::press::Role::Option { chosen },
+            theme.accent,
+            Some(message(Event::Write(ProfileText::Colour, code.clone()))),
             button(Space::new())
                 .width(26)
                 .height(26)
@@ -124,7 +128,7 @@ pub(super) fn banner_colour<'a>(
                     },
                     ..Default::default()
                 }),
-        );
+        ));
     }
     let sunken = theme.sunken;
     let mut rows = column![head].spacing(10);
@@ -151,19 +155,28 @@ pub(super) fn theme_handle<'a>(
     fill: Color,
 ) -> Element<'a, Message> {
     let open = editor.pop == Some(pop);
-    let handle = button(Space::new())
-        .width(24)
-        .height(24)
-        .on_press(message(Event::Pop(Some(pop))))
-        .style(move |_, _| button::Style {
-            background: Some(fill.into()),
-            border: Border {
-                color: Color::WHITE,
-                width: if open { 3.0 } else { 2.0 },
-                radius: 7.0.into(),
-            },
-            ..Default::default()
-        });
+    let handle = crate::widgets::press::key_button(
+        backcord_iced_kit::i18n::tr(match pop {
+            Pop::Top => "Primary Color",
+            _ => "Secondary Color",
+        }),
+        ctx.look.theme.accent,
+        7.0,
+        Some(message(Event::Pop(Some(pop)))),
+        button(Space::new())
+            .width(24)
+            .height(24)
+            .on_press(message(Event::Pop(Some(pop))))
+            .style(move |_, _| button::Style {
+                background: Some(fill.into()),
+                border: Border {
+                    color: Color::WHITE,
+                    width: if open { 3.0 } else { 2.0 },
+                    radius: 7.0.into(),
+                },
+                ..Default::default()
+            }),
+    );
     let (field, label) = match pop {
         Pop::Top => (ProfileText::ThemeTop, core.theme_top.as_str()),
         _ => (ProfileText::ThemeBottom, core.theme_bottom.as_str()),

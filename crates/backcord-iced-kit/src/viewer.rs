@@ -86,6 +86,8 @@ impl<'a, M: Clone + 'a> Viewer<'a, M> {
         let ground = self.ground;
         let backdrop = mouse_area(
             container(Space::new())
+                // Tab goes among its own buttons, never what it covers.
+                .id(iced::widget::Id::new(crate::controls::DIMMED))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .style(move |_| crate::style::fill(ground)),

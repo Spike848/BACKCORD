@@ -515,30 +515,41 @@ impl<'a> Page<'a> {
             .take(SHOWN_SERVERS)
             .map(|server| {
                 let (hover, ink) = (theme.hover, theme.text);
-                button(
-                    row![
-                        self.cx
-                            .avatar(server.icon.as_deref(), &server.name, 32.0, 10.0, 1.0),
-                        crate::elide::elide(server.name.as_str())
-                            .size(15)
-                            .color(ink)
-                    ]
-                    .spacing(12)
-                    .align_y(Alignment::Center),
-                )
-                .padding([6, 8])
-                .width(Length::Fill)
-                .on_press(inventory(InventoryInput::Ask(Some(BoostQuestion::Move {
-                    slot: slot.to_owned(),
-                    server: server.id.clone(),
-                }))))
-                .style(move |_, status| button::Style {
-                    background: matches!(status, button::Status::Hovered | button::Status::Pressed)
+                crate::widgets::press::key_button(
+                    server.name.as_str(),
+                    theme.accent,
+                    6.0,
+                    Some(inventory(InventoryInput::Ask(Some(BoostQuestion::Move {
+                        slot: slot.to_owned(),
+                        server: server.id.clone(),
+                    })))),
+                    button(
+                        row![
+                            self.cx
+                                .avatar(server.icon.as_deref(), &server.name, 32.0, 10.0, 1.0),
+                            crate::elide::elide(server.name.as_str())
+                                .size(15)
+                                .color(ink)
+                        ]
+                        .spacing(12)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([6, 8])
+                    .width(Length::Fill)
+                    .on_press(inventory(InventoryInput::Ask(Some(BoostQuestion::Move {
+                        slot: slot.to_owned(),
+                        server: server.id.clone(),
+                    }))))
+                    .style(move |_, status| button::Style {
+                        background: matches!(
+                            status,
+                            button::Status::Hovered | button::Status::Pressed
+                        )
                         .then(|| hover.into()),
-                    border: iced::Border::default().rounded(6),
-                    ..button::Style::default()
-                })
-                .into()
+                        border: iced::Border::default().rounded(6),
+                        ..button::Style::default()
+                    }),
+                )
             })
             .collect();
         if rows.is_empty() {

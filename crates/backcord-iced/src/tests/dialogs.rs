@@ -476,6 +476,70 @@ fn f6_goes_between_the_composer_and_the_messages() {
     assert!(app.keyed.is_none(), "the composer's");
 }
 
+/// Tab reaches what a dialog asks to tick or choose, by its own words: a
+/// ban's reasons and how much it deletes, an app's form's files, where to
+/// forward to.
+#[test]
+fn tab_reaches_a_dialogs_rows_to_tick() {
+    use crate::widgets::press::Role;
+    use backcord_core::application::{Forwarding, PersonAsk, PersonDialog};
+    fn reached(app: &App, name: &str, wanted: Role) {
+        let met = super::keyed(app);
+        assert!(
+            met.iter().any(|(words, role, topmost)| {
+                words.starts_with(name) && *role == wanted && *topmost
+            }),
+            "{name}: {met:?}"
+        );
+    }
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.person_dialog = Some(PersonDialog {
+            user: "50".into(),
+            name: "Mallory".into(),
+            ask: PersonAsk::Ban,
+            location: "ContextMenu",
+            text: Some(String::new()),
+            saving: false,
+            error: None,
+            server: Some("discord:10".into()),
+            choice: 0,
+            length: String::new(),
+            others: Vec::new(),
+            pending: 0,
+        });
+    });
+    let first = backcord_core::application::BAN_REASONS[0];
+    reached(&app, first, Role::Option { chosen: false });
+    reached(&app, "Don't delete any", Role::Option { chosen: true });
+
+    let (mut app, _folder) = preview();
+    app.client
+        .apply(backcord_core::chat::Event::InteractionModal(
+            serde_json::json!({
+                "id": "42", "channel_id": "7", "guild_id": "10", "custom_id": "report",
+                "application": {"id": "3"}, "title": "Report",
+                "components": [{"type": 18, "label": "Logs",
+                                "component": {"type": 19, "custom_id": "logs"}}]
+            }),
+        ));
+    let _ = app.sync();
+    reached(&app, "Choose files", Role::Button);
+
+    let (mut app, _folder) = super::writing::in_general(0);
+    change(&mut app, |state| {
+        state.discord_online = true;
+        state.forwarding = Some(Forwarding {
+            room: "discord:10:11".into(),
+            items: vec!["d:900".into()],
+            chosen: vec!["discord:10:11".into()],
+            ..Default::default()
+        });
+    });
+    reached(&app, "Close", Role::Button);
+    reached(&app, "general", Role::Switch(true));
+}
+
 /// Files chosen for an app's form go to that form, not to another opened
 /// while the file dialog was.
 #[test]

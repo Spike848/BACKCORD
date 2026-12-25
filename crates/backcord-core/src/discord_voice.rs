@@ -27,12 +27,12 @@ use crate::{
     },
 };
 
-/// How long the call's details show a shared screen's last report: the
-/// worker sends one each second while the stream is live.
 /// How often Custom Stream Preview's picture goes again while live, as
 /// Discord's client sends a stream's preview.
 const CUSTOM_PREVIEW_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
+/// How long the call's details show a shared screen's last report: the
+/// worker sends one each second while the stream is live.
 const SENDING_STALE: Duration = Duration::from_secs(3);
 
 /// How long the encryption's group may be unsettled before the call says so:
@@ -435,6 +435,48 @@ async fn followed(following: &mut Following) -> Result<(VoiceServer, bool), Opti
     match following {
         Some(following) => following.await,
         None => std::future::pending().await,
+    }
+}
+
+/// Someone moving this account to another channel of the server, until the
+/// call follows there.
+#[derive(Default)]
+struct Moving {
+    moved: bool,
+    /// The call went there, or asked Discord where it is.
+    tried: bool,
+    /// The server Discord named, the same as before, while the connection
+    /// held.
+    named: Option<VoiceServer>,
+}
+
+impl Moving {
+    /// Moved to another channel: a server named before was the old one's.
+    fn to_channel() -> Self {
+        Self {
+            moved: true,
+            ..Self::default()
+        }
+    }
+
+    /// The connection ended: where a call that was moved goes now, by the
+    /// server named, if one was; nowhere for one that wasn't moved.
+    fn ended(&mut self) -> Option<Option<VoiceServer>> {
+        self.moved.then(|| {
+            self.tried = true;
+            self.named.take()
+        })
+    }
+
+    /// Whether a call without a connection, which last asked for a server
+    /// `lately`, asks for one. One moved asks once: Discord may end the old
+    /// connection before it says of the move.
+    fn asks(&mut self, lately: bool) -> bool {
+        if self.moved {
+            !std::mem::replace(&mut self.tried, true)
+        } else {
+            !lately
+        }
     }
 }
 
@@ -1246,9 +1288,8 @@ pub(crate) async fn call(
         // The voice connection dropped, and the call ends when `lost` comes
         // unless Discord says it moved the call meanwhile.
         let mut dropped = false;
-        // Moved to another channel since the connection last opened, and
-        // the server Discord named for it while the connection held.
-        let mut was_moved = false;
+        // Moved to another channel since the connection last opened.
+        let mut moving = Moving::default();
         // In a stage's audience when last looked: its microphone sent nothing.
         let mut was_silenced = false;
         // The call's end-to-end encryption was on; what's wrong with it, and
@@ -1256,7 +1297,6 @@ pub(crate) async fn call(
         let mut sealed = false;
         let mut alarm: Option<(Alarm, std::time::Instant)> = None;
         let mut alarm_said: Option<&'static str> = None;
-        let mut pending_move: Option<backcord_discord::service::VoiceServer> = None;
         // Connecting where the call moved. Discord's events, and the old
         // connection's end, wait until it's done.
         let mut following: Following = None;
@@ -2370,7 +2410,7 @@ pub(crate) async fn call(
                         channel = to;
                         moved_to(state, &discord_states.borrow(), guild, &channel);
                         snapshots.send_replace(state.clone());
-                        was_moved = true;
+                        moving = Moving::to_channel();
                     }
                     // Discord moved the call to another voice server: the
                     // call carries on there.
@@ -2378,19 +2418,19 @@ pub(crate) async fn call(
                         if dropped || next.endpoint != server.endpoint || next.token != server.token {
                             tracing::info!("Discord moved the call to another voice server");
                             noted(Kind::Network, "reconnect_attempt", &[("reason", "moved to another voice server".to_owned()), ("endpoint", next.endpoint.clone())]);
-                            pending_move = None;
+                            moving.named = None;
                             following = Some(Box::pin(follow_server(
                                 call.mover(),
                                 discord.clone(),
                                 guild.to_owned(),
                                 channel.clone(),
                                 next,
-                                was_moved,
+                                moving.moved,
                             )));
                         } else {
                             // The same server as now: kept, should Discord
                             // end the connection for the move next.
-                            pending_move = Some(next);
+                            moving.named = Some(next);
                         }
                     }
                     // Or a stream this account shares or watches.
@@ -2428,13 +2468,13 @@ pub(crate) async fn call(
                     // Discord ended the connection to the old channel, with
                     // the server named before, or names it when asked where
                     // this account is now, as its client asks.
-                    if was_moved {
+                    if let Some(named) = moving.ended() {
                         following = Some(Box::pin(follow_channel(
                             call.mover(),
                             discord.clone(),
                             guild.to_owned(),
                             channel.clone(),
-                            pending_move.take(),
+                            named,
                         )));
                     }
                 }
@@ -2448,7 +2488,7 @@ pub(crate) async fn call(
                             server = next;
                             on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&server.endpoint);
                             dropped = false;
-                            was_moved = false;
+                            moving = Moving::default();
                             if unmute {
                                 discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
                             }
@@ -2477,7 +2517,7 @@ pub(crate) async fn call(
                     // client does. Once in a while only, and not after being
                     // disconnected, which takes the account out of the call.
                     let lately = asked_again.is_some_and(|at| at.elapsed() < ASK_AGAIN);
-                    if was_moved || lately || !in_call(&discord_states.borrow(), &channel, &me) {
+                    if !moving.asks(lately) || !in_call(&discord_states.borrow(), &channel, &me) {
                         bail!("Discord voice disconnected. Join again to reconnect.");
                     }
                     tracing::info!("the voice connection is lost; asking for the call again");

@@ -427,7 +427,10 @@ BACKCORD is back, rather than showing an error.
   disk 1 MiB at a time as it goes (`Contents`) unless Image Metadata or Auto
   ZIP changes it, so the message says how far its files went: "Processing (n/total)..." until each has its upload URL,
   then the share of their bytes sent. A `PUT` whose connection takes no bytes
-  for 90 seconds, or gets no answer 5 minutes after the last, fails. Each file
+  for 90 seconds, or gets no answer 5 minutes after the last, fails. They go
+  through a client of their own, whose HTTP/2 pings may take those 90 seconds
+  too: behind a file on a slow line, one took longer than the 10 other
+  requests give it, and closed the connection. Each file
   is limited as
   Discord limits it: 20 MB without Nitro, 50 MB with
   Nitro Basic or the old Nitro Classic, and 500 MB with Nitro, by the
@@ -698,8 +701,8 @@ BACKCORD is back, rather than showing an error.
   request on its way, or an answer came cut short, Discord may have it, so it
   goes again only within two minutes, under the same nonce, which
   `enforce_nonce` has Discord answer with the message it took. When it broke
-  while files went, no message was posted (`Lost::Upload`): they go again, up
-  to five times.
+  while files went, or their storage failed (a 5xx or 408), no message was
+  posted (`Lost::Upload`): they go again, up to five times.
 - A message to a channel not on screen, as a reply from a notification or a
   scheduled one, goes through that channel all the same
   (`Channels::sending_in`), in its order, and shows there on opening it. The
@@ -884,7 +887,9 @@ BACKCORD is back, rather than showing an error.
   message in the answer means the original is gone. Replies ask one after
   another, with one request for an original at a time; if Discord doesn't
   answer, the line says it couldn't be loaded and still jumps there, and asks
-  again the next time the channel opens.
+  again once the connection is back or the next time the channel opens. So
+  does a forward's original whose author got no answer; one Discord refused
+  isn't asked for again.
   The quote reads "@Name" in the author's role colour
   (`Reply.color`, from the member's roles when the original is known), in
   regular weight, before 13px text in the secondary colour, with any custom emoji
@@ -1269,7 +1274,8 @@ composer offers the slash commands:
   channel option keeps to its `channel_types`, by each channel's own type,
   as the command was picked. An option with `autocomplete` lists the app's
   answer to what was typed (see below). A file option opens the file picker
-  on Enter or a click.
+  on Enter or a click. In a text option, people, roles and channels named
+  and emoji go in Discord's form, as in a message.
 - Discord leaves the checks to the client ("This validation is client-side
   only"), so Enter runs the command only when each option passes them:
   required options filled, whole numbers and numbers within `min_value` and
@@ -1641,8 +1647,8 @@ and moves it there, and Mark Complete, which takes it away as Discord's does
 (`DELETE`). One whose message is gone says "A message you set a reminder for
 could not be found.". With none, it says what Discord's empty tab says.
 
-While a reminder is still to come, the window looks every 10 seconds; one
-that came due since notifies once, as a notification titled "Reminder Due"
+As the next reminder nears, from 40 seconds before it's due, the window looks
+every 10 seconds; one that came due since notifies once, as a notification titled "Reminder Due"
 with "author: message", as Discord's does, unless Do Not Disturb is on. A
 reminder already due when the list first comes after starting isn't told
 of again, but stays in Reminders, overdue. Those known
@@ -1723,7 +1729,10 @@ the width is the same for all three tabs and comes back at the next start
   too — are fetched ahead into `discord-media/` through
   `DiscordCommand::PrefetchPictures`, as a start and a changed list bring
   them, which downloads and keeps without decoding or holding anything, so the tiles read them from the disk instead
-  of waiting on the CDN, and cost no memory until they show. A tile's picture
+  of waiting on the CDN, and cost no memory until they show. The prefetch's
+  workers leave out what the disk already has as each one's turn comes
+  (`discord::Prefetch`), so the window's thread never looks there for them
+  and nothing kept is read for nobody. A tile's picture
   is decoded at 96px when it shows, a Lottie sticker's JSON with ThorVG as
   stickers in messages are, and let go of when the picker closes or the tile
   scrolls out of sight.
@@ -2471,7 +2480,8 @@ logs what it said before. A deleted message's own files (its first
 a deleted message's files after a while, so one deleted long after it came
 may log none. One whose `mentions` hold this account, or with
 `mention_everyone`, not its own, deleted, is a ghost ping: a notification
-(`Event::Notify`, "Ghost ping: …") and a mark in the log. Role mentions
+(`Event::Notify`, "Ghost ping: …") and a mark in the log. Whom it mentions is
+asked as it's deleted, for the account linked then. Role mentions
 aren't counted. The files kept that no entry names go only once the whole
 log was read; Clear log takes them all. The fake's `/_control/ghost-ping` makes Bob post a
 mention with a picture and delete it at once

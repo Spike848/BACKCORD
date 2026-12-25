@@ -18,7 +18,7 @@ use iced::{
 use crate::{
     after,
     app::Message,
-    controls::{Item, Kind, Light, action, field},
+    controls::{Item, Kind, action, field},
     ctx::{Ctx, Cx},
     dialog::dialog,
     fonts::BOLD,
@@ -207,7 +207,7 @@ pub fn view<'a>(mfa: &'a Mfa, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
                 MfaMethod::Backup => backcord_iced_kit::i18n::tr("Use a backup code"),
                 MfaMethod::Passkey => backcord_iced_kit::i18n::tr("Use a passkey or security key"),
             };
-            list = list.push(cx.look.menu_item(
+            list = list.push(cx.look.choice_item(
                 Item {
                     picture: None,
                     label: label.into(),
@@ -218,7 +218,7 @@ pub fn view<'a>(mfa: &'a Mfa, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
                     subtitle: None,
                     check: crate::controls::Check::None,
                 },
-                Light::Pointer,
+                crate::widgets::press::Role::Button,
                 Message::Mfa(Event::Choose(Some(*method))),
             ));
         }

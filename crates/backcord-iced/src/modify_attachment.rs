@@ -6,6 +6,8 @@
 //! the file. What's being written is the window's, from Open to Save or
 //! Close; Escape or a click outside closes it.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use backcord_core::application::Action;
 use backcord_iced_kit::i18n::tr;
 use iced::{
@@ -27,6 +29,8 @@ const DESCRIPTION_FIELD: &str = "attachment-description";
 const ZIP_FIELD: &str = "attachment-zip-password";
 /// Encrypted Archives' shortest password.
 pub const ZIP_SHORTEST: usize = 8;
+/// Numbers Encrypted Archives' packings, made off the window's thread.
+static JOBS: AtomicU64 = AtomicU64::new(0);
 /// The longest description Discord takes.
 pub const DESCRIPTION_MOST: usize = 1024;
 
@@ -60,6 +64,8 @@ pub enum Event {
     /// Encrypted Archives: the password typed, and Encrypt as ZIP.
     ZipPassword(String),
     Zip,
+    /// The ZIP of this packing, or why there's none.
+    Zipped(u64, Result<std::path::PathBuf, String>),
 }
 
 fn message(event: Event) -> Message {
@@ -135,12 +141,47 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             else {
                 return Task::none();
             };
+            let state = app.client.state();
+            let staged = if shown.aside {
+                state.aside_staged()
+            } else {
+                state.staged()
+            };
+            // One being packed already keeps its password.
+            let Some(file) = staged
+                .get(shown.index)
+                .filter(|file| file.packing.is_none())
+            else {
+                return crate::composer::refocus(app);
+            };
+            let (path, name) = (file.path.clone(), file.name.clone());
+            let job = JOBS.fetch_add(1, Ordering::Relaxed);
             app.client.dispatch(Action::ZipStaged {
                 aside: shown.aside,
                 index: shown.index,
-                password: shown.zip_password,
+                job,
             });
-            Task::batch([app.sync(), crate::composer::refocus(app)])
+            let pack = Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        let folder = std::env::temp_dir().join("backcord-encrypted-zips");
+                        backcord_core::security::encrypted_zip(
+                            &path,
+                            &name,
+                            &shown.zip_password,
+                            &folder,
+                        )
+                    })
+                    .await
+                    .unwrap_or_else(|_| Err("BACKCORD couldn't read the file.".into()))
+                },
+                move |made| message(Event::Zipped(job, made)),
+            );
+            Task::batch([pack, app.sync(), crate::composer::refocus(app)])
+        }
+        Event::Zipped(job, made) => {
+            app.client.dispatch(Action::StagedZipped { job, made });
+            app.sync()
         }
         Event::Spoiler(on) => {
             if let Some(shown) = &mut app.modify_attachment {

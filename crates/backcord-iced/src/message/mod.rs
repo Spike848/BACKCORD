@@ -329,12 +329,7 @@ pub fn message_content<'a>(
     };
     // Message Logger's versions before each edit, oldest first.
     for before in &message.history {
-        content = content.push(
-            text(before.as_str())
-                .size(14)
-                .font(ITALIC)
-                .color(theme.muted),
-        );
+        content = content.push(said_before(ctx, message, before));
     }
     let ink = if message.deleted {
         theme.danger_text
@@ -1190,6 +1185,39 @@ fn reply_line<'a>(
     }
 }
 
+/// What a message said before an edit, for Message Logger. Its spoilers
+/// stay covered, as the message's own do, until a click shows those of all
+/// its versions.
+fn said_before<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    message: &'a ChatMessage,
+    before: &'a str,
+) -> Element<'a, Message> {
+    let key = cover_key(&message.item, "history");
+    let shown =
+        !message.spoilers || ctx.spoilers_shown() || ctx.lanes.timeline.revealed.contains(&key);
+    let words = if shown {
+        std::borrow::Cow::Borrowed(before)
+    } else {
+        std::borrow::Cow::Owned(backcord_core::spoiler::hide(before))
+    };
+    let covers = *words != *before;
+    let line = text(words)
+        .size(14)
+        .font(ITALIC)
+        .color(ctx.look.theme.muted)
+        // A long link breaks in the row rather than run out of it.
+        .wrapping(text::Wrapping::WordOrGlyph);
+    if covers {
+        mouse_area(line)
+            .interaction(iced::mouse::Interaction::Pointer)
+            .on_press(Message::Timeline(crate::timeline::Event::Uncover(key)))
+            .into()
+    } else {
+        line.into()
+    }
+}
+
 /// An app's answer's line: "Ann used /ping". The person opens their card;
 /// a slash command, where one may write, is written in the composer for
 /// its list to find.
@@ -1200,9 +1228,11 @@ fn used_line<'a>(
 ) -> Element<'a, Message> {
     use crate::timeline::Event;
     let theme = ctx.look.theme;
+    // One line, cut at the row's end: two would each lose half their height.
     let user = text(used.user.as_str())
         .size(14)
         .font(MEDIUM)
+        .wrapping(text::Wrapping::None)
         .color(crate::access::role(used.color).map_or(theme.secondary, hex));
     let user: Element<'a, Message> = if used.sender.is_empty() {
         user.into()
@@ -1214,7 +1244,10 @@ fn used_line<'a>(
             .on_press(Message::Timeline(Event::OpenPerson(id.to_owned())))
             .into()
     };
-    let command = text(used.name.as_str()).size(14).font(MEDIUM);
+    let command = text(used.name.as_str())
+        .size(14)
+        .font(MEDIUM)
+        .wrapping(text::Wrapping::None);
     let command: Element<'a, Message> = match used.slash.as_deref() {
         // Written in the channel's composer, so not from the thread beside.
         Some(slash)
@@ -1235,7 +1268,8 @@ fn used_line<'a>(
         user,
         text(backcord_iced_kit::i18n::tr("used"))
             .size(14)
-            .color(theme.muted),
+            .color(theme.muted)
+            .wrapping(text::Wrapping::None),
         command,
     ]
     .spacing(4)
@@ -1244,7 +1278,8 @@ fn used_line<'a>(
         line = line.push(
             text(backcord_iced_kit::i18n::t(format!("on @{target}")))
                 .size(14)
-                .color(theme.muted),
+                .color(theme.muted)
+                .wrapping(text::Wrapping::None),
         );
     }
     container(line)
@@ -1295,6 +1330,19 @@ pub(crate) fn gradient_letters(
             (letter.to_string(), channel(16) | channel(8) | channel(0))
         })
         .collect()
+}
+
+/// Words after a name, on one line cut off where the row's room ends:
+/// wrapped, their second line would lie over the message.
+fn beside_name<'a>(words: &'a str, size: f32, ink: iced::Color) -> Element<'a, Message> {
+    container(
+        text(words)
+            .size(size)
+            .color(ink)
+            .wrapping(text::Wrapping::None),
+    )
+    .clip(true)
+    .into()
 }
 
 /// A message's author line: the name in its style's font (only the font, in
@@ -1408,7 +1456,7 @@ fn author_line<'a>(
     let tags = ctx.row_look(index).and_then(|look| look.author.as_deref());
     if let Some(tags) = tags {
         if let Some(names) = &tags.names {
-            line = line.push(text(names.as_str()).size(text_size(ctx)).color(theme.muted));
+            line = line.push(beside_name(names, text_size(ctx), theme.muted));
         }
         if let Some(bond) = tags.bond {
             line = line.push(crate::name_tags::bond_mark(ctx.look, bond, 14.0));
@@ -1431,11 +1479,7 @@ fn author_line<'a>(
         }
         // User Messages Pronouns and Message Listening Cover.
         if let Some(pronouns) = &tags.pronouns {
-            line = line.push(
-                text(pronouns.as_str())
-                    .size(text_size(ctx) * 0.8)
-                    .color(theme.muted),
-            );
+            line = line.push(beside_name(pronouns, text_size(ctx) * 0.8, theme.muted));
         }
         if let Some((cover, song)) = &tags.cover {
             line = line.push(crate::people_plus::cover(ctx, cover, song, 16.0));

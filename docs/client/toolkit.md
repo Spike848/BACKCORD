@@ -44,7 +44,9 @@ new time (`swaps::drew_shader`). A part must paint as many shapes of the same
 kinds each time, what doesn't show transparent, or the window is drawn whole;
 so it is when one that asked wasn't drawn as a part, or stops. A part due
 within half a frame of the screen goes with the frame being made, and a frame
-in which nothing changed isn't presented on Windows.
+in which nothing changed isn't presented on Windows. The renderer draws such
+frames only where they changed, on a copy of the window it keeps meanwhile
+(`vendor/iced_wgpu/src/canvas.rs`).
 
 `vendor/iced_futures` runs the subscriptions. Patched, an event listener's
 filter runs on the window's thread as the event comes, so it must be quick,

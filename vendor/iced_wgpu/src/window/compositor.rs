@@ -653,6 +653,7 @@ impl graphics::Compositor for Compositor {
         // it showed until the app makes it again. Told of an error, iced
         // would ask for another frame at once, over and over.
         if crate::errors::device_lost() {
+            crate::swap::forget();
             return Ok(());
         }
 
@@ -670,6 +671,9 @@ impl graphics::Compositor for Compositor {
                 on_pre_present,
             )
         });
+        // BACKCORD port: a frame that wasn't drawn leaves none of its
+        // pictures to another window's.
+        crate::swap::forget();
         match drawn {
             // Told of this one, iced would panic.
             Some(Err(compositor::SurfaceError::OutOfMemory)) => {

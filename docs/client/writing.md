@@ -96,7 +96,8 @@ only what the window last heard). With
 Plugins' Compress Large Files or Split Large Files on, those larger than the
 room takes are made smaller or cut in parts first, in the thread beside as in
 the channel (`uploads::split_first`); a picture made smaller is a JPEG,
-upright, its clear parts white. They wait over the text as
+upright, its clear parts white, and a video is read from the disk as it's
+encoded again, never whole. They wait over the text as
 tiles: a picture's preview (made off the window's thread, two at a time, at 240 px and
 let go with its file) or a file's icon, either under the SPOILER cover
 once marked, the name and size, the pencil, the spoiler button where the
@@ -135,7 +136,10 @@ notice says why (`AppState::voice_message_refusal`); see
 there instead. Alt+R, Discord's Record Voice Message keybind, wherever the
 keys are in the window (not over Settings), starts a recording where the
 button shows, and stops the one going in the open conversation; a field
-types nothing for Alt with a letter alone, outside macOS.
+types nothing for Alt with a letter alone, outside macOS. Opening another
+conversation stops the one going (`voice_note::moved_room`), which waits
+in its own to go: its bar shows only there. One waiting in a conversation
+that's gone makes way for the next.
 
 A message of one's own is edited in its row (`edit.rs`), tinted with
 Discord's edit tint: the text becomes a field of its own there, with the
@@ -210,7 +214,9 @@ until turned off and the rest off until turned on (`settings/pages/composing.rs`
   only: no reply or files go with them. Of several BACKCORDs on one folder
   and account, the one holding `discord-scheduled-<account>.lock` has the
   queue (`cache::hold_scheduled`); another says so when asked to schedule or
-  edit one, and takes the queue once that one closed. A chat window never
+  edit one, and takes the queue once that one closed. A queue that can't be
+  read now isn't taken for empty: it's read again, 5 seconds later at the
+  soonest. A chat window never
   does.
 - Message Preview: the draft over the composer as it'll show once sent
   (`Application::preview_text`): it goes through what sending changes

@@ -44,7 +44,8 @@ XChaCha20-Poly1305 under the key in the OS credential store that the cache
 uses, and the key's name as associated data
 (`backcord-discord/src/kept_secrets.rs`). One is replaced only once it opened
 again; those an earlier version left in the clear are sealed at the next
-start, in Startup Integrity Check's copy too. Without a credential store they
+start, in Startup Integrity Check's copy too, which is made on a thread of its
+own after the file is sealed. Without a credential store they
 stay as written. On another computer they don't open, and have to be written
 again: until then Socket, the MCP server, IRC Bridge and Share to a Browser
 don't listen with one, as every copy of the file says it. Copied from Settings, a secret stays on the clipboard for a minute and
@@ -465,7 +466,9 @@ out of its history (`copy_secret`).
   rather than asking the system's. A proxy, or VLESS
   Tunnel (`mq11_vless.rs`: Xray's SOCKS5 port on 127.0.0.1, a free one
   unless one is written, with a login made anew each run; its config is
-  deleted once Xray has read it), that is on and can't be used closes the
+  deleted once Xray has read it; it opens on a thread of its own while the
+  window is up, up to 8 s, in which everything waits for it or fails,
+  `net::hold_for_tunnel`, and a banner says so after one), that is on and can't be used closes the
   network (`net::block`): nothing connects, and a banner, on the sign-in
   screen too, says why, with Retry and Connect directly, which starts
   BACKCORD again without it for that run alone (`tunnel.rs`). With a proxy
@@ -595,7 +598,9 @@ out of its history (`copy_secret`).
     ENCRYPTED ZIP, a password and Encrypt as ZIP, which replaces the file
     waiting with a ZIP of it encrypted with AES-256 (`security::encrypted_zip`,
     Deflate under 32 MiB), written in the temporary folder's
-    `backcord-encrypted-zips`.
+    `backcord-encrypted-zips` off the window's thread. Until it's there the
+    file says Encrypting… and its message doesn't go; a ZIP over the room's
+    limit leaves the file as it was, and a notice says why.
   - Image Metadata (`strip_metadata`) and Anonymous File Names
     (`anonymous_names`), under FILES: a JPEG, PNG or WebP goes without its
     EXIF, XMP and comments, and any file with a random name. They act on
@@ -898,7 +903,8 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   start; with both a stream and OBS on, it goes off after the last.
 - Message Logger (`message_logger`, the core's `extras.rs`): a deleted
   message stays in a loaded channel, red, with "(deleted)", and an edited
-  one shows what it said before each edit above its text. Its menu has
+  one shows what it said before each edit above its text, its spoilers
+  covered until a click on them. Its menu has
   Remove from chat, for it, and Remove deleted messages, for every one the
   chat kept; a channel's, DM's or group's menu has Remove deleted messages
   too while it's on screen, greyed while it shows none
@@ -906,7 +912,8 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   edited message it catches, in any channel, goes in its log (the core's
   `message_log.rs`, filled by `discord_text/logger.rs`): those of the
   loaded channels and the newest 1,000 that came live, up to 5,000
-  entries. Its settings (`message_log_*`, `ghost_ping_alert`):
+  entries. It's read from disk at the first message or as its window opens,
+  and one read for an account never shows for the next. Its settings (`message_log_*`, `ghost_ping_alert`):
   - Keep the log after restarting (on): kept encrypted for the login, as
     the message cache is (`discord-message-log.json`); off, it lives in
     memory and the files go. Two seconds after a change only the newest
@@ -918,10 +925,11 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   - Save deleted files (on), in 100 MB to 2 GB (250 MB): a deleted
     message's own files, up to 50 MB each, are downloaded from Discord's
     CDN as it's deleted (while the CDN still serves them) and kept
-    encrypted in `discord-message-log/`; the oldest go past the space, and
+    encrypted in `discord-message-log/`, one another account kept there under
+    the same name left beside; the oldest go past the space, and
     those no entry names, nor the log on disk, go at the start and once
-    the log is written without them. While part of the log can't be read
-    none goes.
+    the log is written without them. While part of the log or the folder
+    can't be read none goes, and an entry keeps a file that can't be read now.
   - Ghost ping warning (on): a deleted message that mentioned this
     account, @everyone or @here (not a role) notifies as a mention does,
     "Ghost ping: …", and is marked "Ghost ping" in the log.

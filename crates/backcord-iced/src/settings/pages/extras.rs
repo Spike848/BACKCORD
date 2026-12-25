@@ -3708,22 +3708,30 @@ impl<'a> Page<'a> {
                 let settings = prefs.badge_spoofer();
                 let boxed =
                     |label: &'static str, ticked: bool, press: Pref| -> Element<'a, Message> {
-                        button(
-                            row![
-                                look.checkbox(ticked, false),
-                                text(tr(label))
-                                    .size(14)
-                                    .color(theme.text)
-                                    .width(Length::Fill)
-                            ]
-                            .spacing(10)
-                            .align_y(Alignment::Center),
+                        crate::widgets::press::press(
+                            tr(label),
+                            crate::widgets::press::Role::Switch(ticked),
+                            theme.accent,
+                            Some(pref(press.clone())),
                         )
-                        .padding(0)
-                        .width(Length::Fill)
-                        .on_press(pref(press))
-                        .style(|_, _| iced::widget::button::Style::default())
-                        .into()
+                        .round(4.0, -1.0)
+                        .wrap(
+                            button(
+                                row![
+                                    look.checkbox(ticked, false),
+                                    text(tr(label))
+                                        .size(14)
+                                        .color(theme.text)
+                                        .width(Length::Fill)
+                                ]
+                                .spacing(10)
+                                .align_y(Alignment::Center),
+                            )
+                            .padding(0)
+                            .width(Length::Fill)
+                            .on_press(pref(press))
+                            .style(|_, _| iced::widget::button::Style::default()),
+                        )
                     };
                 // Two to a row, in their list's order.
                 let grid = |labels: Vec<Element<'a, Message>>| -> Element<'a, Message> {
@@ -3751,22 +3759,30 @@ impl<'a> Page<'a> {
                 };
                 let tick = |index: usize| -> Element<'a, Message> {
                     let ticked = settings.has(index);
-                    button(
-                        row![
-                            look.checkbox(ticked, false),
-                            text(tr(BADGES[index].label))
-                                .size(14)
-                                .color(theme.text)
-                                .width(Length::Fill)
-                        ]
-                        .spacing(10)
-                        .align_y(Alignment::Center),
+                    crate::widgets::press::press(
+                        tr(BADGES[index].label),
+                        crate::widgets::press::Role::Switch(ticked),
+                        theme.accent,
+                        Some(pref(Pref::SpoofedBadge(index, !ticked))),
                     )
-                    .padding(0)
-                    .width(Length::Fill)
-                    .on_press(pref(Pref::SpoofedBadge(index, !ticked)))
-                    .style(|_, _| iced::widget::button::Style::default())
-                    .into()
+                    .round(4.0, -1.0)
+                    .wrap(
+                        button(
+                            row![
+                                look.checkbox(ticked, false),
+                                text(tr(BADGES[index].label))
+                                    .size(14)
+                                    .color(theme.text)
+                                    .width(Length::Fill)
+                            ]
+                            .spacing(10)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding(0)
+                        .width(Length::Fill)
+                        .on_press(pref(Pref::SpoofedBadge(index, !ticked)))
+                        .style(|_, _| iced::widget::button::Style::default()),
+                    )
                 };
                 let mut options = vec![
                     form::heading(theme, tr("BADGES")),
@@ -5139,7 +5155,14 @@ impl<'a> Page<'a> {
                                     "https://discord.com/channels/@me/{}/{}",
                                     hit.channel, hit.id
                                 );
-                                options.push(
+                                options.push(crate::widgets::press::key_button(
+                                    format!("{}, {when}: {}", hit.author, hit.content),
+                                    theme.accent,
+                                    4.0,
+                                    Some(Message::Settings(Event::CopyText(
+                                        link.clone(),
+                                        "Message link copied",
+                                    ))),
                                     button(
                                         column![
                                             text(format!("{} · {when}", hit.author))
@@ -5161,9 +5184,8 @@ impl<'a> Page<'a> {
                                         link,
                                         "Message link copied",
                                     )))
-                                    .style(|_, _| iced::widget::button::Style::default())
-                                    .into(),
-                                );
+                                    .style(|_, _| iced::widget::button::Style::default()),
+                                ));
                             }
                         }
                         if let Some(package) = &dialog.package {
@@ -5203,26 +5225,37 @@ impl<'a> Page<'a> {
                         for (id, name) in &dialog.servers {
                             let ticked = dialog.picked.contains(id);
                             rows = rows.push(
-                                button(
-                                    row![
-                                        look.checkbox(ticked, false),
-                                        // Server Pruner: its figures under its name.
-                                        column![text(name.clone()).size(14).color(theme.text)]
-                                            .push(
-                                                crate::server_plugins::server_figures(self.cx, id)
+                                crate::widgets::press::press(
+                                    name.as_str(),
+                                    crate::widgets::press::Role::Switch(ticked),
+                                    theme.accent,
+                                    idle.then(|| bulk(MassInput::Pick(id.clone()))),
+                                )
+                                .round(4.0, -1.0)
+                                .wrap(
+                                    button(
+                                        row![
+                                            look.checkbox(ticked, false),
+                                            // Server Pruner: its figures under its name.
+                                            column![text(name.clone()).size(14).color(theme.text)]
+                                                .push(
+                                                    crate::server_plugins::server_figures(
+                                                        self.cx, id
+                                                    )
                                                     .map(|figures| {
                                                         text(figures).size(12).color(theme.muted)
                                                     })
-                                            )
-                                            .width(Length::Fill)
-                                    ]
-                                    .spacing(10)
-                                    .align_y(Alignment::Center),
-                                )
-                                .padding(0)
-                                .width(Length::Fill)
-                                .on_press_maybe(idle.then(|| bulk(MassInput::Pick(id.clone()))))
-                                .style(|_, _| iced::widget::button::Style::default()),
+                                                )
+                                                .width(Length::Fill)
+                                        ]
+                                        .spacing(10)
+                                        .align_y(Alignment::Center),
+                                    )
+                                    .padding(0)
+                                    .width(Length::Fill)
+                                    .on_press_maybe(idle.then(|| bulk(MassInput::Pick(id.clone()))))
+                                    .style(|_, _| iced::widget::button::Style::default()),
+                                ),
                             );
                         }
                         options.push(rows.into());
@@ -5367,7 +5400,11 @@ impl<'a> Page<'a> {
                             (true, false) => tr("Live"),
                             _ => tr("On camera"),
                         };
-                        options.push(
+                        options.push(crate::widgets::press::key_button(
+                            format!("{} · {what} · {}", person.name, room.name),
+                            theme.accent,
+                            4.0,
+                            Some(Message::Settings(Event::OpenRoom(room.id.clone()))),
                             button(
                                 text(format!(
                                     "{} · {what} · {} · {}",
@@ -5380,9 +5417,8 @@ impl<'a> Page<'a> {
                             )
                             .padding(0)
                             .on_press(Message::Settings(Event::OpenRoom(room.id.clone())))
-                            .style(|_, _| iced::widget::button::Style::default())
-                            .into(),
-                        );
+                            .style(|_, _| iced::widget::button::Style::default()),
+                        ));
                     }
                 }
                 if live == 0 {

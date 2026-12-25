@@ -88,6 +88,26 @@ impl<'a> crate::look::Look<'a> {
     }
 }
 
+/// A dialog's parts over its foot (what went wrong, its buttons), `apart`
+/// from one another in `padding`: in a window too short for them all the
+/// parts scroll, and the foot stays in sight.
+pub fn footed<'a, M: Clone + 'a>(
+    parts: iced::widget::Column<'a, M>,
+    foot: impl Into<Element<'a, M>>,
+    apart: f32,
+    padding: f32,
+) -> Element<'a, M> {
+    // The parts keep the dialog's padding, so a field's ring isn't cut at
+    // the list's edge.
+    let parts = parts
+        .spacing(apart)
+        .padding(iced::Padding::new(padding).bottom(apart));
+    let foot = container(foot)
+        .width(Length::Fill)
+        .padding(iced::Padding::new(padding).top(0));
+    crate::widgets::beside::footed(scroll_view(parts).width(Length::Fill), foot).into()
+}
+
 /// A dialog's buttons, at its end, a little below the rest; one under the
 /// other where they don't fit side by side.
 pub fn buttons<'a, M: Clone + 'a>(

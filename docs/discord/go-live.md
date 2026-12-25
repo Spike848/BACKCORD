@@ -384,8 +384,11 @@ the decoder against the missing one, the picture smearing until the
 streamer's next keyframe. The connection asks for a keyframe with a picture loss
 indication, at most every 500 ms. It sends a receiver report every second
 (packets lost, the highest received, and the streamer's last sender report
-echoed). With `BACKCORD_LOG=debug` it logs what it received every 5 s (`stream
-received`): packets out of order, resent, recovered, given up on, and keyframes
+echoed). The worker shows frames at the pace they were filmed, 80 ms after
+they came (`stream_worker::Playout`); when all of two seconds' frames
+waited longer, as after one a loss held up set the pace, the rest is taken
+off 2 ms a frame, so the picture doesn't stay behind its sound. With
+`BACKCORD_LOG=debug` it logs what it received every 5 s (`stream received`): packets out of order, resent, recovered, given up on, and keyframes
 asked for. The worker decodes with libvpx or with the FFmpeg H264 decoder in
 libwebrtc's archive (`native/decode.c`), AV1 with the dav1d in the same
 archive (`native/av1.c`), a picture out for each frame in, or H265 with the

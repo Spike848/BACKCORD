@@ -13,9 +13,20 @@
 use super::*;
 use crate::chat::Bookmark;
 
-/// The window looks for reminders come due every 10 seconds: this long
-/// without a look, in milliseconds, and the computer may have slept.
+/// The window looks for reminders come due every 10 seconds from
+/// [`REMINDER_NEAR`] before one is: this long without a look, in
+/// milliseconds, and the computer may have slept.
 const LOOKS_STOPPED: u64 = 30_000;
+
+/// How long before a reminder is due, in milliseconds, the window's looks
+/// for it begin. The first comes after a while without any, which has
+/// reminders wait [`SETTLE`]: that's over before this one is due.
+const REMINDER_NEAR: u64 = 40_000;
+
+/// Whether the window looks, at `now`, for the reminder due at `due`.
+pub fn reminder_near(due: u64, now: u64) -> bool {
+    due <= now.saturating_add(REMINDER_NEAR)
+}
 
 /// How long after that reminders wait, in milliseconds: the connection may
 /// be gone without a word, which takes the gateway some seconds to find,
@@ -219,14 +230,22 @@ impl AppState {
         list
     }
 
-    /// Whether a reminder is still to come due, which the window's clock
-    /// then follows ([`ReminderAction::Due`]).
+    /// Whether a reminder is still to come due.
     pub fn reminders_ahead(&self) -> bool {
+        self.next_reminder().is_some()
+    }
+
+    /// When the soonest reminder still to be told of is due, in Unix
+    /// milliseconds: the window's clock looks for it as that nears
+    /// ([`reminder_near`], [`ReminderAction::Due`]).
+    pub fn next_reminder(&self) -> Option<u64> {
         let told = self.bookmarks.told;
         self.bookmarks
             .list
             .iter()
-            .any(|bookmark| bookmark.due_at.is_some_and(|due| due > told))
+            .filter_map(|bookmark| bookmark.due_at)
+            .filter(|due| *due > told)
+            .min()
     }
 
     /// Whether a message's menu offers Bookmark Message and Remind Me: a

@@ -324,9 +324,9 @@ impl<M: Clone> Hooks<M> for DoublePress<M> {
 // What shows under the pointer
 
 /// Its child, with `over` laid on it, in a layer of its own, only while
-/// the pointer is on it (or while `kept`): a tile's buttons, a picture in
-/// picture's title, a video's controls. The pointer coming and going costs
-/// a redraw, not a message.
+/// the pointer is on it, a control of `over` has the keys, or while `kept`:
+/// a tile's buttons, a picture in picture's title, a video's controls. The
+/// pointer coming and going costs a redraw, not a message.
 pub struct Hover<'a, M> {
     base: Element<'a, M>,
     over: Element<'a, M>,
@@ -349,13 +349,46 @@ impl<'a, M: Clone> Hover<'a, M> {
     }
 }
 
-/// Whether the pointer is on a [`Hover`].
+/// Whether the pointer is on a [`Hover`], and whether a control of what it
+/// shows has the keys: Tab reaches one the pointer hasn't shown, which would
+/// be pressed unseen, or not at all.
 #[derive(Default)]
-struct Hovered(bool);
+struct Hovered {
+    pointed: bool,
+    keyed: bool,
+}
+
+/// Looks for a field or a control with the keys.
+struct HasKeys(bool);
+
+impl Operation for HasKeys {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn focusable(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        _: Rectangle,
+        state: &mut dyn iced::advanced::widget::operation::Focusable,
+    ) {
+        self.0 |= state.is_focused();
+    }
+}
 
 impl<M: Clone> Hover<'_, M> {
     fn shown(&self, tree: &Tree) -> bool {
-        self.kept || tree.state.downcast_ref::<Hovered>().0
+        let Hovered { pointed, keyed } = tree.state.downcast_ref();
+        self.kept || *pointed || *keyed
+    }
+
+    /// Whether a control of `over` has the keys.
+    fn has_keys(&mut self, over: &mut Tree, layout: Layout<'_>, renderer: &Renderer) -> bool {
+        let mut found = HasKeys(false);
+        self.over
+            .as_widget_mut()
+            .operate(over, layout, renderer, &mut found);
+        found.0
     }
 }
 
@@ -417,6 +450,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Hover<'_, M> {
         self.over
             .as_widget_mut()
             .operate(&mut tree.children[1], over, renderer, operation);
+        let keyed = self.has_keys(&mut tree.children[1], over, renderer);
+        tree.state.downcast_mut::<Hovered>().keyed = keyed;
     }
 
     fn update(
@@ -430,6 +465,14 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Hover<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
+        // A press of the mouse elsewhere, or a field, took the keys.
+        if tree.state.downcast_ref::<Hovered>().keyed
+            && let Some(over) = layout.children().nth(1)
+            && !self.has_keys(&mut tree.children[1], over, renderer)
+        {
+            tree.state.downcast_mut::<Hovered>().keyed = false;
+            shell.request_redraw();
+        }
         let on = match event {
             iced::Event::Mouse(mouse::Event::CursorLeft)
             | iced::Event::Window(window::Event::Unfocused) => Some(false),
@@ -438,8 +481,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Hover<'_, M> {
         };
         if let Some(on) = on {
             let hovered = tree.state.downcast_mut::<Hovered>();
-            if hovered.0 != on {
-                hovered.0 = on;
+            if hovered.pointed != on {
+                hovered.pointed = on;
                 shell.request_redraw();
             }
         }

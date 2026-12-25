@@ -118,19 +118,27 @@ impl<'a> View<'a> {
             ApplicationStatus::Rejected => backcord_iced_kit::i18n::tr("Rejected").to_owned(),
         };
         let shown = status == page.status;
-        button(text(label).size(16).font(MEDIUM).color(if shown {
-            theme.text
-        } else {
-            theme.secondary
-        }))
-        .padding([6, 12])
-        .on_press_maybe((!page.busy).then(|| review(ApplicationInput::Tab(status))))
-        .style(controls::lit_style(
-            shown.then(|| theme.wash(0.1)),
-            theme.wash(if shown { 0.1 } else { 0.06 }),
-            8.0,
-        ))
-        .into()
+        crate::widgets::press::press(
+            label.as_str(),
+            crate::widgets::press::Role::Option { chosen: shown },
+            theme.accent,
+            (!page.busy).then(|| review(ApplicationInput::Tab(status))),
+        )
+        .round(8.0, -1.0)
+        .wrap(
+            button(text(label).size(16).font(MEDIUM).color(if shown {
+                theme.text
+            } else {
+                theme.secondary
+            }))
+            .padding([6, 12])
+            .on_press_maybe((!page.busy).then(|| review(ApplicationInput::Tab(status))))
+            .style(controls::lit_style(
+                shown.then(|| theme.wash(0.1)),
+                theme.wash(if shown { 0.1 } else { 0.06 }),
+                8.0,
+            )),
+        )
     }
 
     /// The table: its headings, the date's flipping the order, then a row
@@ -145,32 +153,42 @@ impl<'a> View<'a> {
             };
             return people::card(theme, words).height(Length::Fill).into();
         }
-        let dated = button(
-            row![
-                elide(if page.status == ApplicationStatus::Pending {
-                    backcord_iced_kit::i18n::tr("Applied")
-                } else {
-                    backcord_iced_kit::i18n::tr("Reviewed")
-                })
-                .size(14)
-                .font(MEDIUM)
-                .color(theme.text),
-                look.glyph(
-                    if page.oldest {
-                        Icon::ChevronUp
+        let dated = crate::widgets::press::key_button(
+            backcord_iced_kit::i18n::tr(if page.status == ApplicationStatus::Pending {
+                "Applied"
+            } else {
+                "Reviewed"
+            }),
+            theme.accent,
+            4.0,
+            Some(review(ApplicationInput::Sort)),
+            button(
+                row![
+                    elide(if page.status == ApplicationStatus::Pending {
+                        backcord_iced_kit::i18n::tr("Applied")
                     } else {
-                        Icon::ChevronDown
-                    },
-                    16,
-                    theme.secondary,
-                ),
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center),
-        )
-        .padding(0)
-        .on_press(review(ApplicationInput::Sort))
-        .style(|_, _| button::Style::default());
+                        backcord_iced_kit::i18n::tr("Reviewed")
+                    })
+                    .size(14)
+                    .font(MEDIUM)
+                    .color(theme.text),
+                    look.glyph(
+                        if page.oldest {
+                            Icon::ChevronUp
+                        } else {
+                            Icon::ChevronDown
+                        },
+                        16,
+                        theme.secondary,
+                    ),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            )
+            .padding(0)
+            .on_press(review(ApplicationInput::Sort))
+            .style(|_, _| button::Style::default()),
+        );
         let headings = row![
             people::heading(
                 backcord_iced_kit::i18n::tr("Name"),
@@ -292,36 +310,42 @@ impl<'a> View<'a> {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        let face = button(
-            container(
-                row![
-                    container(who).width(Length::FillPortion(NAME)),
-                    container(
-                        elide(self.date_time(request.dated()))
-                            .size(14)
-                            .color(theme.secondary)
-                    )
-                    .width(Length::FillPortion(DATE)),
-                    more,
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .center_y(Length::Fill),
-        )
-        .padding(Padding {
-            left: 12.0,
-            right: 4.0,
-            ..Padding::ZERO
-        })
-        .width(Length::Fill)
-        .height(ROW)
-        .on_press(review(ApplicationInput::Open(request.id.clone())))
-        .style(controls::lit_style(
-            open.then(|| theme.wash(0.1)),
-            theme.wash(0.06),
+        let face = crate::widgets::press::key_button(
+            request.user.as_str(),
+            theme.accent,
             8.0,
-        ));
+            Some(review(ApplicationInput::Open(request.id.clone()))),
+            button(
+                container(
+                    row![
+                        container(who).width(Length::FillPortion(NAME)),
+                        container(
+                            elide(self.date_time(request.dated()))
+                                .size(14)
+                                .color(theme.secondary)
+                        )
+                        .width(Length::FillPortion(DATE)),
+                        more,
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .center_y(Length::Fill),
+            )
+            .padding(Padding {
+                left: 12.0,
+                right: 4.0,
+                ..Padding::ZERO
+            })
+            .width(Length::Fill)
+            .height(ROW)
+            .on_press(review(ApplicationInput::Open(request.id.clone())))
+            .style(controls::lit_style(
+                open.then(|| theme.wash(0.1)),
+                theme.wash(0.06),
+                8.0,
+            )),
+        );
         let id = request.user_id.as_str();
         RightPress::new(face, move |_| {
             people::local(people::Event::Menu(id.to_owned()))
@@ -403,23 +427,28 @@ impl<'a> View<'a> {
                 } else {
                     (theme.secondary, theme.text)
                 };
-                button(
-                    column![
-                        look.glyph(icon, 24, mark),
-                        text(backcord_iced_kit::i18n::tr(label))
-                            .size(14)
-                            .font(MEDIUM)
-                            .color(ink),
-                    ]
-                    .spacing(4)
+                crate::widgets::press::key_button(
+                    backcord_iced_kit::i18n::tr(label),
+                    theme.accent,
+                    8.0,
+                    (!page.busy).then(|| review(input.clone())),
+                    button(
+                        column![
+                            look.glyph(icon, 24, mark),
+                            text(backcord_iced_kit::i18n::tr(label))
+                                .size(14)
+                                .font(MEDIUM)
+                                .color(ink),
+                        ]
+                        .spacing(4)
+                        .width(Length::Fill)
+                        .align_x(Alignment::Center),
+                    )
+                    .padding(8)
                     .width(Length::Fill)
-                    .align_x(Alignment::Center),
+                    .on_press_maybe((!page.busy).then(|| review(input)))
+                    .style(controls::lit_style(None, theme.wash(0.06), 8.0)),
                 )
-                .padding(8)
-                .width(Length::Fill)
-                .on_press_maybe((!page.busy).then(|| review(input)))
-                .style(controls::lit_style(None, theme.wash(0.06), 8.0))
-                .into()
             };
         column![
             form::rule(theme),

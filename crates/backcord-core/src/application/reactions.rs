@@ -322,6 +322,14 @@ impl Application {
         window.people.remove(at);
         let (room, item, key) = (window.room.clone(), window.item.clone(), window.key.clone());
         if mine {
+            // Taken back already, as from a phone, it would be given again.
+            if !self
+                .state
+                .reaction(&item, &key)
+                .is_some_and(|reaction| reaction.mine)
+            {
+                return vec![];
+            }
             return self.react(item, key);
         }
         vec![Effect::Backend(Command::RemoveReactor {

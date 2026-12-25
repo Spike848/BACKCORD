@@ -2,8 +2,9 @@
 
 BACKCORD can join one encrypted voice channel at a time, wait alone, and keep
 the connection while browsing text channels, other servers and DMs. Each join
-starts muted and turns the microphone on as the call connects, unless Settings
-› Voice & Video turns that off. The dock under the rail and sidebar exposes
+starts muted and turns the microphone on as the call connects, unless the
+account was last left muted or deafened (by the Discord account, or with none
+linked the Matrix one: [Discord voice](discord/voice.md)). The dock under the rail and sidebar exposes
 mute, deafen, audio devices and Leave. A caret beside mute and beside deafen
 opens a menu, as Vesktop's: the input or output device chosen, which a click
 opens into the list of devices in place, the microphone or speaker volume

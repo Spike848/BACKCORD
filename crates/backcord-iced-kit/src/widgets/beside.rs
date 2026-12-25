@@ -3,6 +3,10 @@
 //! the end under them. A row gives its end the room it asks for first, so in
 //! a small window, or a language with longer words, a long button left the
 //! words a column one word wide.
+//!
+//! And something over a foot ([`footed`]), as a dialog's parts over its
+//! buttons: the foot has its height first. A column gives what comes first the
+//! room it asks for, so in a short window a long form left its buttons none.
 
 use iced::{
     Element, Length, Rectangle, Size, Theme, Vector,
@@ -25,6 +29,8 @@ const READS: f32 = 160.0;
 /// The two of them; see the module.
 pub struct Beside<'a, M> {
     parts: [Element<'a, M, Theme, Renderer>; 2],
+    /// The second is a foot under the first ([`footed`]).
+    foot: bool,
 }
 
 /// `stretched` with `end` at its end, or under it where there's no room.
@@ -34,6 +40,19 @@ pub fn beside<'a, M: 'a>(
 ) -> Beside<'a, M> {
     Beside {
         parts: [stretched.into(), end.into()],
+        foot: false,
+    }
+}
+
+/// `body` with `foot` under it, as wide as there's room: where they're taller
+/// together than there's room, `body` (a scrolled one) is the shorter.
+pub fn footed<'a, M: 'a>(
+    body: impl Into<Element<'a, M, Theme, Renderer>>,
+    foot: impl Into<Element<'a, M, Theme, Renderer>>,
+) -> Beside<'a, M> {
+    Beside {
+        parts: [body.into(), foot.into()],
+        foot: true,
     }
 }
 
@@ -61,6 +80,27 @@ impl<M> Widget<M, Theme, Renderer> for Beside<'_, M> {
         let [first, second] = &mut tree.children[..] else {
             return layout::Node::new(Size::ZERO);
         };
+        if self.foot {
+            let across = |height: f32| {
+                layout::Limits::new(
+                    Size::new(room.width, 0.0),
+                    Size::new(room.width, height.max(0.0)),
+                )
+            };
+            let foot = end
+                .as_widget_mut()
+                .layout(second, renderer, &across(room.height));
+            let under = foot.size().height;
+            let body =
+                stretched
+                    .as_widget_mut()
+                    .layout(first, renderer, &across(room.height - under));
+            let tall = body.size().height;
+            return layout::Node::with_children(
+                Size::new(room.width, tall + under),
+                vec![body, foot.move_to((0.0, tall))],
+            );
+        }
         // An end that stretches too has half, as in a row.
         let most = if end.as_widget().size().width.is_fill() {
             ((room.width - GAP) / 2.0).max(0.0)

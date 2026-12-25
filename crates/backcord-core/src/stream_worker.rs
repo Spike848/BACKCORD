@@ -1421,6 +1421,12 @@ const PLAYOUT_DELAY: Duration = Duration::from_millis(80);
 /// or its clock jumped: the pace starts again from it.
 const PLAYOUT_LATE: Duration = Duration::from_millis(250);
 const PLAYOUT_AHEAD: Duration = Duration::from_secs(1);
+/// Frames held longer than they need to be are told by the least any waited
+/// over this long, and at least this many of them. That much is taken off a
+/// little a frame, too little to see.
+const PLAYOUT_MEASURE: Duration = Duration::from_secs(2);
+const PLAYOUT_MEASURED: u32 = 10;
+const PLAYOUT_EASE: Duration = Duration::from_millis(2);
 /// Frames held at most, should the stream's clock run fast.
 const PLAYOUT_HELD: usize = 30;
 /// RTP's video clock.
@@ -1433,6 +1439,13 @@ const VIDEO_CLOCK: u64 = 90_000;
 struct Playout {
     /// A frame's RTP time and when it shows, which the others follow.
     anchor: Option<(u32, Instant)>,
+    /// Since when the waits are measured, the least a frame waited, and how
+    /// many frames came.
+    waited: Option<(Instant, Duration, u32)>,
+    /// How much sooner the frames can show, still to be taken off: the one
+    /// the pace started from came late, as after a loss, and those after it
+    /// on time.
+    surplus: Duration,
 }
 
 impl Playout {
@@ -1443,14 +1456,37 @@ impl Playout {
             if since >= 0 {
                 let due = at + Duration::from_micros(since as u64 * 1_000_000 / VIDEO_CLOCK);
                 if due + PLAYOUT_LATE >= now && due <= now + PLAYOUT_AHEAD {
-                    return due;
+                    let sooner = self.sooner(due.saturating_duration_since(now), now);
+                    self.anchor = Some((anchor, at.checked_sub(sooner).unwrap_or(at)));
+                    return due.checked_sub(sooner).unwrap_or(due);
                 }
             }
         }
         // The first frame, or the pace lost: start again from this one.
         let at = now + PLAYOUT_DELAY;
-        self.anchor = Some((timestamp, at));
+        *self = Self {
+            anchor: Some((timestamp, at)),
+            ..Self::default()
+        };
         at
+    }
+
+    /// How much sooner than the pace says to show a frame that would wait
+    /// `wait` from `now`, and those after it.
+    fn sooner(&mut self, wait: Duration, now: Instant) -> Duration {
+        if self.surplus.is_zero() {
+            let (since, least, frames) = self.waited.unwrap_or((now, wait, 0));
+            let (least, frames) = (least.min(wait), frames + 1);
+            self.waited = Some((since, least, frames));
+            if frames < PLAYOUT_MEASURED || now.saturating_duration_since(since) < PLAYOUT_MEASURE {
+                return Duration::ZERO;
+            }
+            self.waited = None;
+            self.surplus = least.saturating_sub(PLAYOUT_DELAY);
+        }
+        let sooner = self.surplus.min(PLAYOUT_EASE);
+        self.surplus -= sooner;
+        sooner
     }
 }
 
@@ -5174,5 +5210,35 @@ mod playout_tests {
         // A stall starts the pace again from the frame after it.
         let later = start + Duration::from_secs(5);
         assert_eq!(playout.due(10_000, later), later + PLAYOUT_DELAY);
+    }
+
+    /// A frame held up 300 ms, as by a loss, set the pace for those after
+    /// it, which came on time: the picture stayed that far behind its sound
+    /// for as long as the stream went on.
+    #[test]
+    fn a_late_frame_doesnt_hold_the_others_back_for_good() {
+        let mut playout = Playout::default();
+        let start = Instant::now();
+        let (mut last, mut waited) = (None::<Instant>, Duration::ZERO);
+        for frame in 0..600u32 {
+            let filmed = start + Duration::from_micros(u64::from(frame) * 33_333);
+            let came = filmed.max(start + Duration::from_millis(300));
+            let due = playout.due(frame * 3000, came);
+            if let Some(last) = last {
+                let apart = (due - last).abs_diff(Duration::from_micros(33_333));
+                assert!(
+                    apart <= Duration::from_millis(3),
+                    "frame {frame}: {apart:?}"
+                );
+            }
+            if frame == 30 {
+                assert!(due - came > Duration::from_millis(350), "behind at first");
+            }
+            (last, waited) = (Some(due), due - came);
+        }
+        assert!(
+            waited.abs_diff(PLAYOUT_DELAY) <= Duration::from_millis(2),
+            "{waited:?}"
+        );
     }
 }

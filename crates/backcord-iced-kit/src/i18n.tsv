@@ -2133,6 +2133,7 @@ Every message you sent in {name}, in all of its channels, will be deleted, one a
 Every message you sent in your DM with {name} will be deleted, one at a time. This can't be undone.	Tutti i messaggi che hai mandato a {name} in privato verranno cancellati uno alla volta. Non si può annullare.
 Invite friends to	Invita gli amici su
 Recipients will land in	I destinatari atterreranno in
+{place} in {server}	{place} su {server}
 Search for friends	Cerca nuovi amici
 FRIENDS	AMICI
 SERVER MEMBERS	MEMBRI DEL SERVER
@@ -6276,6 +6277,7 @@ Import settings	Importa le impostazioni
 Settings exported to	Impostazioni esportate in
 Could not export the settings	Impossibile esportare le impostazioni
 Could not restore the settings	Impossibile ripristinare le impostazioni
+BACKCORD couldn't read its settings file. Try again in a moment.	BACKCORD non è riuscito a leggere il file delle impostazioni. Riprova tra poco.
 BACKCORD couldn't write its settings file. Check that the disk has room, then try again.	BACKCORD non è riuscito a scrivere il file delle impostazioni. Controlla che ci sia spazio sul disco, poi riprova.
 This file isn't a BACKCORD settings backup.	Questo file non è un backup delle impostazioni di BACKCORD.
 This file is too big to be a BACKCORD settings backup.	Questo file è troppo grande per essere un backup delle impostazioni di BACKCORD.
@@ -12791,3 +12793,8 @@ DevTools' payloads	Payload dei DevTools
 Held by the renderer	Presi dal renderer
 Used of it	Di cui usati
 Others	Altri
+Encrypting…	Cifratura in corso…
+Not sent yet: a file is still being encrypted. Send it again once it's ready.	Non ancora inviato: un file è ancora in fase di cifratura. Invialo di nuovo quando è pronto.
+Xray is starting…	Xray si sta avviando…
+Making a copy…	Copia in corso…
+VLESS Tunnel is starting. BACKCORD connects once it's ready.	Tunnel VLESS si sta avviando. BACKCORD si connette quando è pronto.

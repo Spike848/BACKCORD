@@ -507,7 +507,7 @@ fn the_composer_sends_on_enter() {
 /// `ping` (no options), `echo` (a text option) and `extra` more commands
 /// named `cmd0`, `cmd1`…, with `/` typed in the composer.
 /// #general of Discord server "Test", where Alice holds `extra` too.
-fn in_general(extra: u64) -> (crate::app::App, tempfile::TempDir) {
+pub(super) fn in_general(extra: u64) -> (crate::app::App, tempfile::TempDir) {
     in_general_slowed(extra, 0)
 }
 
@@ -1360,9 +1360,13 @@ fn encrypt_as_zip_replaces_a_waiting_file_with_its_archive() {
     backcord_core::security::set_encrypted_archives(true);
     let _ = app.update(Message::ModifyAttachment(Event::Open(false, 0)));
     assert!(shows(&app, "Encrypt as ZIP"));
-    for event in [Event::ZipPassword("a long password".into()), Event::Zip] {
-        let _ = app.update(Message::ModifyAttachment(event));
-    }
+    let _ = app.update(Message::ModifyAttachment(Event::ZipPassword(
+        "a long password".into(),
+    )));
+    let packing = app.update(Message::ModifyAttachment(Event::Zip));
+    super::bring(&mut app, packing, |message| {
+        matches!(message, Message::ModifyAttachment(Event::Zipped(..)))
+    });
     backcord_core::security::set_encrypted_archives(false);
     assert!(app.modify_attachment.is_none(), "closed");
     let file = &app.client.state().staged()[0];
@@ -1494,6 +1498,74 @@ fn a_voice_message_records_waits_to_go_and_is_thrown_away() {
     let path = path.clone();
     let _ = app.update(voice(Voice::Cancel));
     assert!(app.composer.voice.is_none());
+    assert!(!path.exists(), "thrown away with its file");
+}
+
+/// Another room opened while a voice message is recorded: its bar shows only
+/// in its own, and the microphone stayed open with nothing to say so.
+#[test]
+fn a_recording_stops_as_its_room_is_left() {
+    use crate::voice_note::{Event as Voice, VoiceNote};
+    let (mut app, _folder) = preview();
+    let voice = |event| Message::Write(crate::composer::Event::Voice(event));
+    let mut other = String::new();
+    super::change(&mut app, |state| {
+        let selected = state.selected.clone().expect("a room open");
+        for room in state.rooms.iter_mut().map(std::sync::Arc::make_mut) {
+            if room.id == selected {
+                room.voice_messages = true;
+            } else if other.is_empty() && !room.voice && !room.direct {
+                other = room.id.clone();
+            }
+        }
+    });
+    let _ = app.update(voice(Voice::Start));
+    assert!(matches!(
+        app.composer.voice,
+        Some(VoiceNote::Recording { .. })
+    ));
+    app.client
+        .dispatch(backcord_core::application::Action::SelectRoom(
+            other.clone(),
+        ));
+    let _ = app.sync();
+    assert_eq!(app.client.state().selected.as_deref(), Some(&*other));
+    assert!(!matches!(
+        app.composer.voice,
+        Some(VoiceNote::Recording { .. })
+    ));
+}
+
+/// A voice message waiting in a conversation closed since can't be reached:
+/// no other could be recorded anywhere until BACKCORD started again.
+#[test]
+fn a_voice_message_whose_room_is_gone_makes_way_for_another() {
+    use crate::voice_note::{Event as Voice, VoiceNote};
+    let (mut app, folder) = preview();
+    super::change(&mut app, |state| {
+        let selected = state.selected.clone().expect("a room open");
+        for room in state.rooms.iter_mut().map(std::sync::Arc::make_mut) {
+            if room.id == selected {
+                room.voice_messages = true;
+            }
+        }
+    });
+    let path = folder.path().join("voice-message.ogg");
+    std::fs::write(&path, b"OggS").expect("written");
+    app.composer.voice = Some(VoiceNote::Recorded {
+        room: "closed since".into(),
+        path: path.clone(),
+        clip: backcord_core::chat::VoiceClip {
+            duration_ms: 3_000,
+            waveform: vec![100; 150],
+        },
+    });
+    assert!(crate::voice_note::offers_file(&app));
+    let _ = app.update(Message::Write(crate::composer::Event::Voice(Voice::Start)));
+    assert!(matches!(
+        app.composer.voice,
+        Some(VoiceNote::Recording { .. })
+    ));
     assert!(!path.exists(), "thrown away with its file");
 }
 

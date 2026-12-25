@@ -68,6 +68,9 @@ pub enum ClipsEvent {
     AskDelete(Option<PathBuf>),
     Delete(PathBuf),
     Refresh,
+    /// The clips in their folder, for the asking with this number, and why
+    /// the clip it was to delete first couldn't be.
+    Listed(u64, Vec<backcord_core::clips::Saved>, Option<String>),
 }
 
 fn clips_message(event: ClipsEvent) -> Message {
@@ -100,6 +103,8 @@ impl Settings {
         cx: &mut Cx<'_>,
     ) -> Task<Message> {
         let prefs = &mut cx.layout.clips;
+        // The gallery read again, where the change needs it.
+        let mut listed = Task::none();
         match event {
             ClipsEvent::Mode(mode) => {
                 prefs.enabled = mode > 0;
@@ -139,8 +144,7 @@ impl Settings {
             }
             ClipsEvent::CloseEditor => {
                 self.clip_editor = None;
-                self.clip_list = list(cx);
-                return Task::none();
+                return self.list_clips(cx, None);
             }
             ClipsEvent::Editor(event) => return self.editor_event(event),
             ClipsEvent::Length(index) => {
@@ -180,15 +184,16 @@ impl Settings {
             ClipsEvent::Located(None) => return Task::none(),
             ClipsEvent::Located(Some(folder)) => {
                 prefs.folder = Some(folder);
-                self.clip_list = list(cx);
+                self.clip_list.clear();
+                listed = self.list_clips(cx, None);
             }
             ClipsEvent::ResetLocation => {
                 prefs.folder = None;
-                self.clip_list = list(cx);
+                self.clip_list.clear();
+                listed = self.list_clips(cx, None);
             }
             ClipsEvent::OpenFolder => {
                 if let Some(folder) = prefs.folder() {
-                    std::fs::create_dir_all(&folder).ok();
                     crate::browser::open_folder(&folder);
                 }
                 return Task::none();
@@ -214,19 +219,19 @@ impl Settings {
                 self.clip_asking = None;
                 self.clip_note = None;
                 // Only a clip the gallery lists, in the clips' folder.
-                if self.clip_list.iter().any(|clip| clip.path == path)
-                    && let Err(error) = std::fs::remove_file(&path)
-                {
-                    tracing::warn!(%error, "couldn't delete a clip");
-                    self.clip_note = Some(backcord_iced_kit::i18n::t(format!(
-                        "Couldn't delete the clip: {error}"
-                    )));
-                }
-                self.clip_list = list(cx);
-                return Task::none();
+                let gone = self.clip_list.iter().any(|clip| clip.path == path);
+                return self.list_clips(cx, gone.then_some(path));
             }
-            ClipsEvent::Refresh => {
-                self.clip_list = list(cx);
+            ClipsEvent::Refresh => return self.list_clips(cx, None),
+            ClipsEvent::Listed(asked, clips, undeleted) => {
+                if undeleted.is_some() {
+                    self.clip_note = undeleted;
+                }
+                // The last asked for alone: another folder's may come late.
+                if asked == self.clips_asked {
+                    self.clip_list = clips;
+                    self.clips_listing = false;
+                }
                 return Task::none();
             }
         }
@@ -234,17 +239,44 @@ impl Settings {
         prefs.apply();
         cx.dispatch(Action::Voice(Command::ClipLength(prefs.seconds())));
         cx.keep("clips", &cx.layout.clips);
-        Task::none()
+        listed
     }
-}
 
-/// The clips saved, newest first.
-pub(in crate::settings) fn list(cx: &Cx<'_>) -> Vec<backcord_core::clips::Saved> {
-    cx.layout
-        .clips
-        .folder()
-        .map(|folder| backcord_core::clips::list(&folder))
-        .unwrap_or_default()
+    /// Reads the clips saved, newest first, once `gone`, if any, is deleted.
+    /// Off the window's thread: their folder can be a slow disk's or one on
+    /// the network.
+    pub(in crate::settings) fn list_clips(
+        &mut self,
+        cx: &Cx<'_>,
+        gone: Option<PathBuf>,
+    ) -> Task<Message> {
+        self.clips_asked += 1;
+        let asked = self.clips_asked;
+        let Some(folder) = cx.layout.clips.folder() else {
+            self.clip_list.clear();
+            self.clips_listing = false;
+            return Task::none();
+        };
+        self.clips_listing = true;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let undeleted =
+                        gone.and_then(|path| std::fs::remove_file(path).err())
+                            .map(|error| {
+                                tracing::warn!(%error, "couldn't delete a clip");
+                                backcord_iced_kit::i18n::t(format!(
+                                    "Couldn't delete the clip: {error}"
+                                ))
+                            });
+                    (backcord_core::clips::list(&folder), undeleted)
+                })
+                .await
+                .unwrap_or_default()
+            },
+            move |(clips, undeleted)| clips_message(ClipsEvent::Listed(asked, clips, undeleted)),
+        )
+    }
 }
 
 /// A clip's size, as the gallery shows it.
@@ -470,7 +502,14 @@ impl<'a> Page<'a> {
             gallery = gallery.push(form::error(theme, why.clone()));
         }
         if self.s.clip_list.is_empty() {
-            gallery = gallery.push(form::note(theme, tr("No clips yet.")));
+            gallery = gallery.push(form::note(
+                theme,
+                if self.s.clips_listing {
+                    tr("Loading…")
+                } else {
+                    tr("No clips yet.")
+                },
+            ));
         }
         for clip in &self.s.clip_list {
             let name = clip

@@ -99,6 +99,14 @@ pub fn network_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messag
             ],
         ));
     }
+    if crate::tunnel::slow() {
+        return Some(line(
+            ctx,
+            Icon::Clock,
+            backcord_iced_kit::i18n::tr(crate::tunnel::OPENING).to_owned(),
+            vec![button("Connect directly", Kind::Plain, Event::Direct)],
+        ));
+    }
     let (words, closed) = crate::tunnel::notice(&ctx.layout.prefs)?;
     let buttons = if crate::chatwin::is_child() {
         // The way on is the main window's.

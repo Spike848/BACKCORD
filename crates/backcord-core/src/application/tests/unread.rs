@@ -1459,6 +1459,32 @@ fn reminders_ring_on_time_while_discord_is_offline() {
     assert!(rung(&app.reminders_due(now + 130_000)).is_empty());
 }
 
+/// The window looks for a reminder only as it nears, and the wait after a
+/// while without looks is over before it's due: it rings on time.
+#[test]
+#[cfg(feature = "discord")]
+fn a_reminder_rings_on_time_after_no_looks_for_long() {
+    let mut app = connected();
+    app.apply(unread_channel(false, 110));
+    let now = crate::clock::now_ms();
+    let due = now + 3_600_000;
+    let later = reminder_of("d:104", "later", due + 600_000);
+    let first = reminder_of("d:103", "first", due);
+    app.apply(Event::Bookmarks(Ok(vec![later, first])));
+    assert_eq!(app.state.next_reminder(), Some(due), "the soonest");
+    assert!(rung(&app.reminders_due(now + 1_000)).is_empty());
+    let mut rang = None;
+    for at in (now + 11_000..due + 60_000).step_by(10_000) {
+        let next = app.state.next_reminder().expect("one ahead");
+        if crate::application::reminder_near(next, at) && !rung(&app.reminders_due(at)).is_empty() {
+            assert_eq!(rang.replace(at), None, "once");
+        }
+    }
+    let rang = rang.expect("it rings");
+    assert!((due..due + 10_000).contains(&rang), "on time");
+    assert_eq!(app.state.next_reminder(), Some(due + 600_000));
+}
+
 /// As the computer wakes, the connection still looks alive: reminders wait
 /// for what a resumed session brings.
 #[test]

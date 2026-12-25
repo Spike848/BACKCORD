@@ -232,6 +232,20 @@ pub fn key_button<'a, M: Clone + 'a>(
         .wrap(button)
 }
 
+/// A plain button that's a row of its own to tick or choose, as
+/// [`key_button`]: its `role` says which, and whether it is.
+pub fn key_row<'a, M: Clone + 'a>(
+    words: impl Into<String>,
+    role: Role,
+    ring: Color,
+    message: Option<M>,
+    button: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
+    press(words, role, ring, message)
+        .round(6.0, -1.0)
+        .wrap(button)
+}
+
 impl<M: Clone> Press<M> {
     /// What's said once the arrow that moved a slider is let go of, as when
     /// the mouse lets go: by the view made with where it is then, as the

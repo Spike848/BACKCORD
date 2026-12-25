@@ -911,7 +911,7 @@ pub(crate) fn home_face(
             // A video's shows once it's ready to move (`Backdrop::moving_icon`).
             .or_insert_with(|| {
                 (!crate::backdrop::is_video(file))
-                    .then(|| square_picture(file, side))
+                    .then(|| home_square(file, side))
                     .flatten()
             })
             .clone()
@@ -919,19 +919,102 @@ pub(crate) fn home_face(
     made.or_else(|| theme_logo(theme, side))
 }
 
+/// The DM home's own picture as [`read_home_icon`] made it ready.
+struct Ready {
+    file: String,
+    /// When the file was written: another chosen has the same name.
+    written: Option<std::time::SystemTime>,
+    square: Option<image::RgbaImage>,
+}
+
+static READY: std::sync::Mutex<Option<Ready>> = std::sync::Mutex::new(None);
+/// How large it's kept, at most: more than any face is drawn at.
+const READY_SIDE: u32 = 512;
+
+fn ready_home_icon() -> std::sync::MutexGuard<'static, Option<Ready>> {
+    READY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn written(file: &str) -> Option<std::time::SystemTime> {
+    std::fs::metadata(file).ok()?.modified().ok()
+}
+
+/// Reads the DM home's own picture before it's drawn, off the window's
+/// thread: a photo takes a tenth of a second and more to decode, which held
+/// the window up at each start and each choice.
+pub(crate) fn read_home_icon(file: &str) {
+    if crate::backdrop::is_video(file) {
+        return;
+    }
+    // Held while it's read, so a face drawn meanwhile waits for what's left
+    // of it rather than read it again.
+    let mut ready = ready_home_icon();
+    *ready = Some(Ready {
+        file: file.to_owned(),
+        written: written(file),
+        square: cut_square(file).map(|square| {
+            if square.width() > READY_SIDE {
+                image::imageops::resize(
+                    &square,
+                    READY_SIDE,
+                    READY_SIDE,
+                    image::imageops::FilterType::Lanczos3,
+                )
+            } else {
+                square
+            }
+        }),
+    });
+}
+
+/// [`read_home_icon`] on a thread of its own, as the window opens.
+pub(crate) fn read_home_icon_ahead(prefs: &crate::layout::Prefs) {
+    let Some(file) = prefs.home_icon.clone() else {
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("backcord-home-icon".into())
+        .spawn(move || read_home_icon(&file));
+    if let Err(error) = spawned {
+        tracing::debug!(%error, "the DM home's picture is read as it's drawn");
+    }
+}
+
+/// The DM home's own picture, `side` pixels: from what was made ready, or
+/// from its file.
+fn home_square(file: &str, side: u32) -> Option<iced::advanced::image::Handle> {
+    if side <= READY_SIDE
+        && let Some(ready) = ready_home_icon().as_ref()
+        && ready.file == file
+        && ready.written == written(file)
+    {
+        return ready.square.as_ref().map(|square| fitted(square, side));
+    }
+    square_picture(file, side)
+}
+
 /// The picture at `file`, cut square at its middle and `side` pixels.
 pub(crate) fn square_picture(file: &str, side: u32) -> Option<iced::advanced::image::Handle> {
+    cut_square(file).map(|square| fitted(&square, side))
+}
+
+fn cut_square(file: &str) -> Option<image::RgbaImage> {
     let picture = image::open(file).ok()?.to_rgba8();
     let (width, height) = picture.dimensions();
     let cut = width.min(height);
-    let square =
+    Some(
         image::imageops::crop_imm(&picture, (width - cut) / 2, (height - cut) / 2, cut, cut)
-            .to_image();
-    let fitted =
-        image::imageops::resize(&square, side, side, image::imageops::FilterType::Lanczos3);
+            .to_image(),
+    )
+}
+
+fn fitted(square: &image::RgbaImage, side: u32) -> iced::advanced::image::Handle {
+    let fitted = image::imageops::resize(square, side, side, image::imageops::FilterType::Lanczos3);
     let mut pixels = fitted.into_raw();
     crate::paint::to_native(&mut pixels);
-    Some(iced::advanced::image::Handle::from_rgba(side, side, pixels))
+    iced::advanced::image::Handle::from_rgba(side, side, pixels)
 }
 
 /// BACKCORD's logo, `side` pixels square, as the DM home's face: made

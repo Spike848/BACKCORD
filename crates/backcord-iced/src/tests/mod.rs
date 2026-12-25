@@ -176,6 +176,29 @@ fn interact(app: &mut App, act: impl FnOnce(&mut Simulator<'_, Message>)) {
     }
 }
 
+/// Waits for the message `wanted` picks among those `task` brings, as work
+/// off the window's thread ends with, and hands it to the window.
+#[track_caller]
+fn bring(app: &mut App, task: iced::Task<Message>, wanted: impl Fn(&Message) -> bool) {
+    use iced::futures::StreamExt;
+    let mut actions = iced_runtime::task::into_stream(task).expect("a task");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let message = runtime.block_on(async {
+        while let Some(action) = actions.next().await {
+            if let iced_runtime::Action::Output(message) = action
+                && wanted(&message)
+            {
+                return Some(message);
+            }
+        }
+        None
+    });
+    let _ = app.update(message.expect("the message waited for"));
+}
+
 /// Whether the window shows `text`: some text reading it is inside the
 /// window and the lists it's in, and no dimmed layer drawn after it (a
 /// dialog's, a settings card's) lies over it.
@@ -206,6 +229,23 @@ fn shows(app: &App, text: &str) -> bool {
         None::<()>
     });
     found.iter().any(|(_, under)| !under)
+}
+
+/// How tall the text reading `text` is laid out, all its lines.
+fn text_height(app: &App, text: &str) -> f32 {
+    let mut ui = Simulator::with_size(Settings::default(), app.shell.frame, app.view());
+    let mut tall: Option<f32> = None;
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        if let Candidate::Text {
+            content, bounds, ..
+        } = candidate
+            && content == text
+        {
+            tall = Some(bounds.height);
+        }
+        None::<()>
+    });
+    tall.unwrap_or_else(|| panic!("{text:?} isn't there"))
 }
 
 /// Whether the window holds `text` anywhere, shown or not: in a list

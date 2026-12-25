@@ -25,7 +25,11 @@ use crate::{
     profile::{Mode, Shown},
     style::{faded, rounded},
     theme::rgb,
-    widgets::{Pic, PlateRow, scroll_view},
+    widgets::{
+        Pic, PlateRow,
+        press::{self, Role},
+        scroll_view,
+    },
 };
 
 use super::{Editor, Event, message};
@@ -169,9 +173,9 @@ pub(super) fn pictures(
 /// `picked`, over its picture, and with a lock on one of the shop's.
 fn tile<'a>(
     ctx: crate::ctx::Ctx<'a>,
+    (words, role): (&str, Role),
     face: Element<'a, Message>,
     size: Size,
-    picked: bool,
     locked: bool,
     press: Message,
 ) -> Element<'a, Message> {
@@ -179,18 +183,22 @@ fn tile<'a>(
     let theme = ctx.look.theme;
     let (ground, hover, accent) = (theme.raised, theme.hover, theme.accent);
     let mut layers = stack![
-        button(container(face).center(Length::Fill).clip(true))
-            .padding(0)
-            .width(size.width)
-            .height(size.height)
-            .clip(true)
-            .on_press(press)
-            .style(move |_, status| {
-                let fill = if lights(status) { hover } else { ground };
-                let mut style = button::Style::default().with_background(fill);
-                style.border = crate::style::round(RADIUS);
-                style
-            })
+        press::press(words, role, accent, Some(press.clone()),)
+            .round(RADIUS, -1.0)
+            .wrap(
+                button(container(face).center(Length::Fill).clip(true))
+                    .padding(0)
+                    .width(size.width)
+                    .height(size.height)
+                    .clip(true)
+                    .on_press(press)
+                    .style(move |_, status| {
+                        let fill = if lights(status) { hover } else { ground };
+                        let mut style = button::Style::default().with_background(fill);
+                        style.border = crate::style::round(RADIUS);
+                        style
+                    }),
+            )
     ];
     if locked {
         let lock = ctx
@@ -200,7 +208,7 @@ fn tile<'a>(
             .style(|_| rounded(faded(Color::BLACK, 0.6), 10));
         layers = layers.push(placed(lock, size.width - 24.0, 4.0));
     }
-    if picked {
+    if role == (Role::Option { chosen: true }) {
         layers = layers.push(
             container(Space::new())
                 .width(size.width)
@@ -224,7 +232,7 @@ fn word_tile<'a>(
     icon: Icon,
     word: &'static str,
     kind: CollectibleKind,
-    picked: bool,
+    role: Role,
     press: Message,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
@@ -243,7 +251,8 @@ fn word_tile<'a>(
     } else {
         TILE
     };
-    tile(ctx, face.into(), size, picked, false, press)
+    let words = backcord_iced_kit::i18n::tr(word);
+    tile(ctx, (words, role), face.into(), size, false, press)
 }
 
 /// A member nobody is, as Discord's rows of nameplates show one: a blank
@@ -538,11 +547,12 @@ pub(super) fn view<'a>(
         let sku = item.sku.as_str();
         let pointed = editor.pointed.as_deref() == Some(sku);
         let point = |entered| message(Event::Point(item.sku.clone(), entered));
+        let chosen = picked == Some(sku);
         let tile = mouse_area(tile(
             ctx,
+            (item.name.as_str(), Role::Option { chosen }),
             picture(ctx, item, pointed),
             if plates { PLATE } else { TILE },
-            picked == Some(sku),
             locked,
             message(Event::Choose(kind, Some(item.sku.clone()))),
         ))
@@ -582,7 +592,9 @@ pub(super) fn view<'a>(
                 Icon::Ban,
                 "None",
                 kind,
-                picked.is_none(),
+                Role::Option {
+                    chosen: picked.is_none(),
+                },
                 message(Event::Choose(kind, None)),
             );
             let store = word_tile(
@@ -590,7 +602,7 @@ pub(super) fn view<'a>(
                 Icon::Shop,
                 "Shop",
                 kind,
-                false,
+                Role::Button,
                 message(Event::Shop(None)),
             );
             let mine = owned.into_iter().map(|item| item_tile(item, false));
@@ -840,6 +852,8 @@ fn confirmation<'a>(
     opaque(stack![
         mouse_area(
             container(Space::new())
+                // Tab stays in the question (`app::focus`).
+                .id(iced::widget::Id::new(controls::DIMMED))
                 .width(width)
                 .height(height)
                 .style(move |_| rounded(dim, 16))

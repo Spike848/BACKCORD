@@ -324,17 +324,27 @@ impl<'a> View<'a> {
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let (line, ring) = (theme.line, theme.accent);
-        let face = button(Space::new())
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .on_press_maybe(
+        let face =
+            crate::widgets::press::press(
+                tr(name),
+                crate::widgets::press::Role::Option { chosen },
+                theme.accent,
                 choice.map(|choice| message(Event::Choose(SettingsChoice::ProfileBanner(choice)))),
             )
-            .style(move |_, _| button::Style {
-                background: Some(cover(colour)),
-                border: edge(line, 8),
-                ..Default::default()
-            });
+            .round(8.0, -1.0)
+            .wrap(
+                button(Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .on_press_maybe(choice.map(|choice| {
+                        message(Event::Choose(SettingsChoice::ProfileBanner(choice)))
+                    }))
+                    .style(move |_, _| button::Style {
+                        background: Some(cover(colour)),
+                        border: edge(line, 8),
+                        ..Default::default()
+                    }),
+            );
         // The chosen one stands in a ring, a gap between them.
         let face = container(face)
             .padding(if chosen { 4 } else { 0 })
@@ -375,10 +385,17 @@ impl<'a> View<'a> {
             ready.then_some(move |text| message(Event::Write(SettingsText::Trait(index), text))),
         );
         let small = |face: Element<'a, Message>, side: f32, tip: String, event: Event| {
-            let face = button(container(face).center(side))
-                .padding(0)
-                .on_press_maybe(ready.then(|| message(event)))
-                .style(controls::lit_style(None, theme.hover, 4.0));
+            let press = ready.then(|| message(event));
+            let face = crate::widgets::press::key_button(
+                tip.as_str(),
+                theme.accent,
+                4.0,
+                press.clone(),
+                button(container(face).center(side))
+                    .padding(0)
+                    .on_press_maybe(press)
+                    .style(controls::lit_style(None, theme.hover, 4.0)),
+            );
             tooltip(face, controls::tip(theme, tip), tooltip::Position::Top).gap(6)
         };
         let face = self
@@ -511,14 +528,21 @@ impl<'a> View<'a> {
                 .center(ICON)
                 .style(|_| rounded(faded(Color::BLACK, 0.4), 18))
                 .into();
-        let icon = button(Hover::new(icon, over))
-            .padding(0)
-            .on_press_maybe(
-                (!core.saving && core.reading.is_none())
-                    .then(|| message(Event::Pick(ServerPicture::Icon))),
-            )
-            .style(|_, _| button::Style::default());
-        let top = card_top(cover(ground), icon.into(), raised);
+        let icon = crate::widgets::press::key_button(
+            tr("Change Server Icon"),
+            theme.accent,
+            18.0,
+            (!core.saving && core.reading.is_none())
+                .then(|| message(Event::Pick(ServerPicture::Icon))),
+            button(Hover::new(icon, over))
+                .padding(0)
+                .on_press_maybe(
+                    (!core.saving && core.reading.is_none())
+                        .then(|| message(Event::Pick(ServerPicture::Icon))),
+                )
+                .style(|_, _| button::Style::default()),
+        );
+        let top = card_top(cover(ground), icon, raised);
         let known = self.known(core);
         let tag = known.and_then(|known| known.tag.as_ref()).map(|tag| {
             self.cx.tag_chip(
@@ -1201,9 +1225,14 @@ impl<'a> View<'a> {
                 tr("Click to learn more"),
             )
         };
-        let face = face
-            .padding(0)
-            .style(controls::ink_style(theme.secondary, theme.text));
+        let face = crate::widgets::press::key_button(
+            format!("{name}: {tip}"),
+            theme.accent,
+            4.0,
+            (!unlocked).then(|| message(Event::BoostServer)),
+            face.padding(0)
+                .style(controls::ink_style(theme.secondary, theme.text)),
+        );
         row![
             text(name).size(16).font(MEDIUM).color(theme.text),
             tooltip(face, controls::tip(theme, tip), tooltip::Position::Top).gap(6)
@@ -1222,21 +1251,26 @@ impl<'a> View<'a> {
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        button(
-            container(face)
-                .height(Length::Fill)
-                .align_y(Alignment::Center),
+        crate::widgets::press::key_button(
+            tr("Unlock with Boosting"),
+            self.cx.look.theme.accent,
+            6.0,
+            Some(message(Event::BoostServer)),
+            button(
+                container(face)
+                    .height(Length::Fill)
+                    .align_y(Alignment::Center),
+            )
+            .padding([0, 16])
+            .height(36)
+            .on_press(message(Event::BoostServer))
+            .style(|_, status| button::Style {
+                background: Some(boosting(90.0, controls::lights(status))),
+                text_color: Color::WHITE,
+                border: iced::Border::default().rounded(6),
+                ..Default::default()
+            }),
         )
-        .padding([0, 16])
-        .height(36)
-        .on_press(message(Event::BoostServer))
-        .style(|_, status| button::Style {
-            background: Some(boosting(90.0, controls::lights(status))),
-            text_color: Color::WHITE,
-            border: iced::Border::default().rounded(6),
-            ..Default::default()
-        })
-        .into()
     }
 
     /// The Custom Invite Link: what it is, then on a card its code after
@@ -1341,11 +1375,16 @@ impl<'a> View<'a> {
     /// Learn more, which opens a `page` of Discord's help.
     fn learn(self, page: &'static str) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        button(text(tr("Learn more")).size(14))
-            .padding(0)
-            .on_press(message(Event::Help(page)))
-            .style(controls::ink_style(theme.link, theme.text))
-            .into()
+        crate::widgets::press::key_button(
+            tr("Learn more"),
+            theme.accent,
+            4.0,
+            Some(message(Event::Help(page))),
+            button(text(tr("Learn more")).size(14))
+                .padding(0)
+                .on_press(message(Event::Help(page)))
+                .style(controls::ink_style(theme.link, theme.text)),
+        )
     }
 
     /// A banner or invite background: its name, words and Upload (or
@@ -1376,12 +1415,16 @@ impl<'a> View<'a> {
             self.unlock()
         };
         let remove = filled.then(|| {
-            container(
+            container(crate::widgets::press::key_button(
+                tr("Remove"),
+                theme.accent,
+                4.0,
+                ready.then(|| message(Event::Remove(kind))),
                 button(text(tr("Remove")).size(14).font(SEMIBOLD))
                     .padding(0)
                     .on_press_maybe(ready.then(|| message(Event::Remove(kind))))
                     .style(controls::ink_style(theme.secondary, theme.text)),
-            )
+            ))
             .center_x(Length::Fill)
         });
         columns(
@@ -1463,11 +1506,16 @@ impl<'a> View<'a> {
                 .center_y(PICTURE)
                 .style(|_| rounded(faded(Color::BLACK, 0.5), 8))
                 .into();
-        button(Hover::new(face, over))
-            .padding(0)
-            .on_press_maybe(press)
-            .style(|_, _| button::Style::default())
-            .into()
+        crate::widgets::press::key_button(
+            hint,
+            self.cx.look.theme.accent,
+            8.0,
+            press.clone(),
+            button(Hover::new(face, over))
+                .padding(0)
+                .on_press_maybe(press)
+                .style(|_, _| button::Style::default()),
+        )
     }
 }
 

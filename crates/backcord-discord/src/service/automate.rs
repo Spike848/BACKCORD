@@ -1446,8 +1446,12 @@ fn on_voice(
     }
     let banned = config.voice_banned.iter().any(|known| known == user);
     let rejoined = config.rejoins.is_some_and(|most| {
+        // Everyone's: someone who never comes back would stay for good.
+        state.joins.retain(|_, joins| {
+            joins.retain(|at| now.saturating_sub(*at) < REJOIN_WINDOW_MS);
+            !joins.is_empty()
+        });
         let joins = state.joins.entry(key.clone()).or_default();
-        joins.retain(|at| now.saturating_sub(*at) < REJOIN_WINDOW_MS);
         joins.push(now);
         let over = joins.len() as u32 >= most.max(2);
         if over {
@@ -2540,6 +2544,24 @@ mod tests {
             on(&config, &mut state, event, &join("u1", None), at);
         }
         assert_eq!(shut, 2, "the third join");
+    }
+
+    /// Everyone who ever joined this account's channel used to stay in
+    /// Rejoin Guard's joins until BACKCORD closed.
+    #[test]
+    fn rejoin_guard_forgets_joins_past_its_window() {
+        let config = Config {
+            rejoins: Some(3),
+            ..Config::default()
+        };
+        let mut state = State::new();
+        let event = &Event::VoiceStateUpdate;
+        for person in 0..50u64 {
+            let join =
+                json!({"guild_id": "g", "user_id": format!("p{person}"), "channel_id": "v1"});
+            on(&config, &mut state, event, &join, person * REJOIN_WINDOW_MS);
+        }
+        assert_eq!(state.joins.len(), 1, "the last one's");
     }
 
     #[test]

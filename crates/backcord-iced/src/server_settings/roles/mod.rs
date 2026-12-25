@@ -362,11 +362,16 @@ pub(super) fn link<'a>(
     } else {
         (theme.faint, theme.faint)
     };
-    button(text(label).size(14).font(crate::fonts::MEDIUM))
-        .padding(0)
-        .on_press_maybe(press)
-        .style(controls::ink_style(rest, lit))
-        .into()
+    crate::widgets::press::key_button(
+        label,
+        theme.accent,
+        4.0,
+        press.clone(),
+        button(text(label).size(14).font(crate::fonts::MEDIUM))
+            .padding(0)
+            .on_press_maybe(press)
+            .style(controls::ink_style(rest, lit)),
+    )
 }
 
 /// A box that says something about the page: an icon and its words, in the

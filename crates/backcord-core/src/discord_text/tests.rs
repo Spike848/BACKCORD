@@ -3036,6 +3036,38 @@ fn failed_previews_are_asked_for_again() {
     assert!(!open.retry_failed(), "nothing failed since");
 }
 
+/// A reply's or forward's original an outage failed stayed unknown until the
+/// channel was opened again, and a forward's for as long as BACKCORD ran.
+#[test]
+fn failed_originals_are_asked_for_again() {
+    use backcord_discord::message::Reply;
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    let reply = Message {
+        reply: Some(Reply::Unknown { id: "1".into() }),
+        ..message("5", None)
+    };
+    open.loaded(Load::Latest, shown(vec![reply]));
+    open.visible(vec!["d:5".into()]);
+    assert_eq!(open.originals_wanted(), ["1"]);
+    open.original("1", Err("the connection broke".into()));
+    open.source("2", ForwardAuthor::Failed);
+    open.source("3", ForwardAuthor::Unsaid);
+    open.source("4", ForwardAuthor::By("ann".into()));
+    open.rendered.insert(5, Arc::default());
+    assert!(open.retry_failed());
+    assert!(open.rendered.is_empty(), "it no longer says it couldn't");
+    assert_eq!(open.originals_wanted(), ["1"]);
+    assert!(!open.sources.contains_key("2"), "asked again");
+    assert_eq!(open.sources["3"], ForwardAuthor::Unsaid, "a refusal lasts");
+    assert_eq!(open.sources["4"], ForwardAuthor::By("ann".into()));
+
+    // One that fails once the channel closed is asked for as it opens.
+    open.sources.insert("6".into(), ForwardAuthor::Asked);
+    open.shelve();
+    open.source("6", ForwardAuthor::Failed);
+    assert!(!open.sources.contains_key("6"));
+}
+
 /// A preview scrolled past, or of a channel closed, stops downloading, so it
 /// holds no turn those on screen wait for.
 #[tokio::test]

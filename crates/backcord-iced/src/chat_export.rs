@@ -24,6 +24,7 @@ use crate::{
     ctx::{Ctx, Cx, Focus, Request},
     dialog::buttons,
     form,
+    widgets::press::{Role, key_row},
 };
 
 /// The dialog's width, and its choices' inside its padding.
@@ -192,40 +193,41 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
         ),
     }
     let tick = |ticked: bool, label: &'static str, event: Event| {
-        button(
-            row![
-                container(cx.look.checkbox(ticked, false)).padding(iced::Padding {
-                    top: 1.0,
-                    ..iced::Padding::ZERO
-                }),
-                text(tr(label))
-                    .size(14)
-                    .color(theme.secondary)
-                    .width(Length::Fill)
-            ]
-            .spacing(10),
+        let press = message(event);
+        key_row(
+            tr(label),
+            Role::Switch(ticked),
+            theme.accent,
+            Some(press.clone()),
+            button(
+                row![
+                    container(cx.look.checkbox(ticked, false)).padding(iced::Padding {
+                        top: 1.0,
+                        ..iced::Padding::ZERO
+                    }),
+                    text(tr(label))
+                        .size(14)
+                        .color(theme.secondary)
+                        .width(Length::Fill)
+                ]
+                .spacing(10),
+            )
+            .padding(0)
+            .width(Length::Fill)
+            .on_press(press)
+            .style(|_, _| button::Style::default()),
         )
-        .padding(0)
-        .width(Length::Fill)
-        .on_press(message(event))
-        .style(|_, _| button::Style::default())
     };
-    body.push(
-        tick(
-            dialog.attachments,
-            "Include attachments as links",
-            Event::ToggleAttachments,
-        )
-        .into(),
-    );
-    body.push(
-        tick(
-            dialog.save_files,
-            "Download every file and picture into a folder beside it",
-            Event::ToggleFiles,
-        )
-        .into(),
-    );
+    body.push(tick(
+        dialog.attachments,
+        "Include attachments as links",
+        Event::ToggleAttachments,
+    ));
+    body.push(tick(
+        dialog.save_files,
+        "Download every file and picture into a folder beside it",
+        Event::ToggleFiles,
+    ));
     let ended = match &dialog.ended {
         Some(ExportEnd::Saved(path)) => Some((
             t(format!(

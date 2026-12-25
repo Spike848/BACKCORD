@@ -13,12 +13,13 @@ use iced::{
 
 use crate::{
     app::Message,
-    controls::{self, Check, Item, Light},
+    controls::{self, Check, Item},
     elide::elide,
     form,
     pictures::Icon,
     popover::{Popover, Side, Width},
     style::{faded, rounded},
+    widgets::press::Role,
 };
 
 use super::{Editor, Event, Pop, TAG_SEARCH, message, server_id};
@@ -136,15 +137,25 @@ fn recent_avatars<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Elem
     for three in avatars.chunks(3) {
         let mut line = row![];
         for avatar in three {
-            let face = button(ctx.avatar(Some(&avatar.picture), "", FACE, FACE / 2.0, 1.0))
-                .padding(0)
-                .width(FACE)
-                .height(FACE)
-                .on_press(message(Event::RecentAvatar(avatar.id.clone())))
-                .style(controls::lit_style(None, theme.hover, FACE / 2.0));
+            let face = crate::widgets::press::key_button(
+                if avatar.description.is_empty() {
+                    tr("Avatar")
+                } else {
+                    avatar.description.as_str()
+                },
+                theme.accent,
+                FACE / 2.0,
+                Some(message(Event::RecentAvatar(avatar.id.clone()))),
+                button(ctx.avatar(Some(&avatar.picture), "", FACE, FACE / 2.0, 1.0))
+                    .padding(0)
+                    .width(FACE)
+                    .height(FACE)
+                    .on_press(message(Event::RecentAvatar(avatar.id.clone())))
+                    .style(controls::lit_style(None, theme.hover, FACE / 2.0)),
+            );
             // Its file and when it was added, where Discord's client said.
             let face: Element<'a, Message> = if avatar.description.is_empty() {
-                face.into()
+                face
             } else {
                 iced::widget::tooltip(
                     face,
@@ -154,16 +165,24 @@ fn recent_avatars<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Elem
                 .into()
             };
             let remove = iced::widget::tooltip(
-                button(ctx.look.glyph(Icon::X, 12, theme.text).boxed(20))
-                    .padding(0)
-                    .width(20)
-                    .height(20)
-                    .on_press_maybe(
-                        core.deleting_avatar
-                            .is_none()
-                            .then(|| message(Event::ForgetAvatar(avatar.id.clone()))),
-                    )
-                    .style(controls::lit_style(Some(theme.raised), theme.danger, 10.0)),
+                crate::widgets::press::key_button(
+                    tr("Remove from recent avatars"),
+                    theme.accent,
+                    10.0,
+                    core.deleting_avatar
+                        .is_none()
+                        .then(|| message(Event::ForgetAvatar(avatar.id.clone()))),
+                    button(ctx.look.glyph(Icon::X, 12, theme.text).boxed(20))
+                        .padding(0)
+                        .width(20)
+                        .height(20)
+                        .on_press_maybe(
+                            core.deleting_avatar
+                                .is_none()
+                                .then(|| message(Event::ForgetAvatar(avatar.id.clone()))),
+                        )
+                        .style(controls::lit_style(Some(theme.raised), theme.danger, 10.0)),
+                ),
                 controls::tip(theme, tr("Remove from recent avatars")),
                 iced::widget::tooltip::Position::Top,
             );
@@ -197,7 +216,10 @@ fn menu_panel<'a>(
 ) -> Element<'a, Message> {
     let mut list = column![].spacing(2);
     for (entry, pressed) in rows {
-        list = list.push(ctx.look.menu_item(entry, Light::Pointer, pressed));
+        list = list.push(
+            ctx.look
+                .choice_item(entry, Role::Option { chosen: false }, pressed),
+        );
     }
     if let Some(foot) = foot {
         list = list.push(foot);
@@ -269,20 +291,39 @@ pub(super) fn tag_picker<'a>(
     let ink = inks.ink;
     // A button lays its content at its top: the row as tall as the chip
     // centres it.
-    let chip = button(face.height(Length::Fill))
-        .padding(Padding {
-            left: 7.0,
-            right: 10.0,
-            top: 0.0,
-            bottom: 0.0,
-        })
-        .height(24)
-        .on_press(message(Event::Pop(Some(Pop::Tag))))
-        .style(controls::lit_style(
-            Some(faded(ink, 0.07)),
-            faded(ink, 0.12),
-            7.0,
-        ));
+    let chip = crate::widgets::press::press(
+        match tag {
+            Some(tag) => format!(
+                "{}: {}",
+                backcord_iced_kit::i18n::tr("Server Tag"),
+                tag.text
+            ),
+            None => backcord_iced_kit::i18n::tr("Server Tag").to_owned(),
+        },
+        crate::widgets::press::Role::List {
+            open: editor.pop == Some(Pop::Tag),
+        },
+        ctx.look.theme.accent,
+        Some(message(Event::Pop(Some(Pop::Tag)))),
+    )
+    .round(7.0, -1.0)
+    .closes((editor.pop == Some(Pop::Tag)).then(|| message(Event::Pop(None))))
+    .wrap(
+        button(face.height(Length::Fill))
+            .padding(Padding {
+                left: 7.0,
+                right: 10.0,
+                top: 0.0,
+                bottom: 0.0,
+            })
+            .height(24)
+            .on_press(message(Event::Pop(Some(Pop::Tag))))
+            .style(controls::lit_style(
+                Some(faded(ink, 0.07)),
+                faded(ink, 0.12),
+                7.0,
+            )),
+    );
     let list = (editor.pop == Some(Pop::Tag)).then(|| tag_list(ctx, editor));
     Popover::new(chip, list, Side::Below)
         .width(Width::Own(270.0))
@@ -302,13 +343,13 @@ pub(super) fn tag_list<'a>(ctx: crate::ctx::Ctx<'a>, editor: &'a Editor) -> Elem
         .and_then(|core| core.chosen_tag.clone())
         .flatten();
     let query = editor.tag_query.trim().to_lowercase();
-    let mut rows = column![ctx.look.menu_item(
+    let mut rows = column![ctx.look.choice_item(
         item(
             backcord_iced_kit::i18n::tr("No Server Tag").into(),
             None,
             false
         ),
-        Light::Pointer,
+        Role::Option { chosen: false },
         message(Event::Tag(String::new())),
     )]
     .spacing(2);
@@ -335,9 +376,10 @@ pub(super) fn tag_list<'a>(ctx: crate::ctx::Ctx<'a>, editor: &'a Editor) -> Elem
         if chosen.as_deref() == Some(id) {
             entry.check = Check::Current;
         }
-        rows = rows.push(ctx.look.menu_item(
+        let chosen = entry.check == Check::Current;
+        rows = rows.push(ctx.look.choice_item(
             entry,
-            Light::Pointer,
+            Role::Option { chosen },
             message(Event::Tag(id.to_owned())),
         ));
     }
@@ -387,16 +429,28 @@ pub(super) fn profile_switch<'a>(
     ]
     .spacing(8)
     .align_y(Alignment::Center);
-    let chip = button(face.height(Length::Fill))
-        .padding([0, 12])
-        .height(32)
-        .on_press(message(Event::Pop(Some(Pop::Profiles))))
-        .style(controls::lit_style(
-            Some(theme.raised),
-            faded(theme.text, 0.12),
-            8.0,
-        ));
-    container(profiles_popover(ctx, editor, core, chip.into()))
+    let chip = crate::widgets::press::press(
+        profile_label(core),
+        crate::widgets::press::Role::List {
+            open: editor.pop == Some(Pop::Profiles),
+        },
+        theme.accent,
+        Some(message(Event::Pop(Some(Pop::Profiles)))),
+    )
+    .round(8.0, -1.0)
+    .closes((editor.pop == Some(Pop::Profiles)).then(|| message(Event::Pop(None))))
+    .wrap(
+        button(face.height(Length::Fill))
+            .padding([0, 12])
+            .height(32)
+            .on_press(message(Event::Pop(Some(Pop::Profiles))))
+            .style(controls::lit_style(
+                Some(theme.raised),
+                faded(theme.text, 0.12),
+                8.0,
+            )),
+    );
+    container(profiles_popover(ctx, editor, core, chip))
         .width(Length::Fill)
         .align_x(Alignment::Start)
         .into()
@@ -424,11 +478,23 @@ pub(super) fn side_switch<'a>(
     ]
     .spacing(6)
     .align_y(Alignment::Center);
-    let chip = button(face)
-        .padding([4, 6])
-        .on_press(message(Event::Pop(Some(Pop::Profiles))))
-        .style(controls::lit_style(None, faded(theme.text, 0.08), 6.0));
-    profiles_popover(ctx, editor, core, chip.into())
+    let chip = crate::widgets::press::press(
+        profile_label(core),
+        crate::widgets::press::Role::List {
+            open: editor.pop == Some(Pop::Profiles),
+        },
+        theme.accent,
+        Some(message(Event::Pop(Some(Pop::Profiles)))),
+    )
+    .round(6.0, -1.0)
+    .closes((editor.pop == Some(Pop::Profiles)).then(|| message(Event::Pop(None))))
+    .wrap(
+        button(face)
+            .padding([4, 6])
+            .on_press(message(Event::Pop(Some(Pop::Profiles))))
+            .style(controls::lit_style(None, faded(theme.text, 0.08), 6.0)),
+    );
+    profiles_popover(ctx, editor, core, chip)
 }
 
 /// The profile edited, by name.
@@ -458,12 +524,14 @@ fn profiles_popover<'a>(
         if shown.is_none() {
             entry.check = Check::Current;
         }
-        let mut rows =
-            column![
-                ctx.look
-                    .menu_item(entry, Light::Pointer, message(Event::Profile(None)))
-            ]
-            .spacing(2);
+        let mut rows = column![ctx.look.choice_item(
+            entry,
+            Role::Option {
+                chosen: shown.is_none()
+            },
+            message(Event::Profile(None))
+        )]
+        .spacing(2);
         for server in &ctx.state.servers {
             let mut entry = item(server.name.as_str().into(), None, false);
             let side = 2 * crate::controls::ITEM_ICON;
@@ -473,12 +541,13 @@ fn profiles_popover<'a>(
                 .and_then(|icon| ctx.picture(icon, side, side, false));
             entry.slot = entry.picture.is_none();
             // Both by the window's id, `discord:` and all.
-            if shown == Some(server.id.as_str()) {
+            let chosen = shown == Some(server.id.as_str());
+            if chosen {
                 entry.check = Check::Current;
             }
-            rows = rows.push(ctx.look.menu_item(
+            rows = rows.push(ctx.look.choice_item(
                 entry,
-                Light::Pointer,
+                Role::Option { chosen },
                 message(Event::Profile(Some(server.id.clone()))),
             ));
         }

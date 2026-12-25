@@ -1341,3 +1341,23 @@ fn the_croppers_words_stay_inside_its_card() {
         }
     }
 }
+
+/// Tab reaches the card's own texts and pictures, each by its name.
+#[test]
+fn tab_reaches_what_the_editors_card_opens() {
+    let app = open();
+    for words in [
+        "Change Avatar",
+        "Change Banner",
+        "Display Name: Alice",
+        "Set a custom status",
+        "Add Connection",
+    ] {
+        let met = super::keyed(&app);
+        assert!(
+            met.iter()
+                .any(|(said, _, topmost)| *topmost && said.contains(words)),
+            "{words}: {met:?}"
+        );
+    }
+}

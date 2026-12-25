@@ -95,6 +95,7 @@ pub(super) fn customize<'a>(
         };
     let nameplate = cell(
         ctx,
+        backcord_iced_kit::i18n::tr("Nameplate"),
         nameplate_face,
         42.0,
         None,
@@ -102,6 +103,7 @@ pub(super) fn customize<'a>(
     );
     let avatar = cell(
         ctx,
+        backcord_iced_kit::i18n::tr("Change Avatar"),
         face(72.0),
         100.0,
         None,
@@ -109,6 +111,7 @@ pub(super) fn customize<'a>(
     );
     let decoration = cell(
         ctx,
+        backcord_iced_kit::i18n::tr("Avatar Decoration"),
         if profile.decoration.is_some() {
             crate::profile::body::profile_avatar(
                 ctx,
@@ -137,6 +140,7 @@ pub(super) fn customize<'a>(
     let name_size = (180.0 / (name.chars().count().max(1) as f32 * 0.62)).clamp(11.0, 24.0);
     let style = cell(
         ctx,
+        backcord_iced_kit::i18n::tr("Display Name Style"),
         crate::profile::body::profile_name_cut(
             ctx,
             shown,
@@ -153,7 +157,14 @@ pub(super) fn customize<'a>(
     // the card's banner has it.
     let accent = crate::profile::banner_ground(ctx, shown).map(hex);
     let theme_fill = profile.theme.map(|[top, bottom]| (hex(top), hex(bottom)));
-    let mut theme_cell = stack![cell(ctx, Space::new().into(), 100.0, theme_fill, None)];
+    let mut theme_cell = stack![cell(
+        ctx,
+        backcord_iced_kit::i18n::tr("Theme"),
+        Space::new().into(),
+        100.0,
+        theme_fill,
+        None
+    )];
     if look_enabled {
         // Without a theme, empty handles.
         let [top, bottom] = profile
@@ -209,6 +220,7 @@ pub(super) fn customize<'a>(
         .or(accent.map(|accent| (accent, accent)));
     let banner = cell(
         ctx,
+        backcord_iced_kit::i18n::tr("Change Banner"),
         banner_face,
         100.0,
         banner_fill,
@@ -216,6 +228,7 @@ pub(super) fn customize<'a>(
     );
     let effect = cell(
         ctx,
+        backcord_iced_kit::i18n::tr("Profile Effect"),
         crate::profile::cosmetic::effect_tile(ctx, shown, Size::new(TILE, 100.0))
             .unwrap_or_else(plus),
         100.0,
@@ -224,6 +237,7 @@ pub(super) fn customize<'a>(
     );
     let frame = cell(
         ctx,
+        backcord_iced_kit::i18n::tr("Profile Frame"),
         crate::profile::cosmetic::frame_tile(ctx, shown, Size::new(TILE, 100.0))
             .unwrap_or_else(plus),
         100.0,
@@ -242,6 +256,7 @@ pub(super) fn customize<'a>(
     }
     let badges = cell(
         ctx,
+        backcord_iced_kit::i18n::tr("Badges"),
         if profile.badges.is_empty() {
             plus()
         } else {
@@ -277,6 +292,7 @@ pub(super) fn customize<'a>(
     let banner_group = if core.may_write(ProfileText::Colour) {
         let well = cell(
             ctx,
+            backcord_iced_kit::i18n::tr("Banner Color"),
             Space::new().into(),
             42.0,
             accent.map(|accent| (accent, accent)),
@@ -316,6 +332,7 @@ pub(super) fn customize<'a>(
     // Basic) the tile does nothing and says so.
     let mut typing = column![cell(
         ctx,
+        backcord_iced_kit::i18n::tr("Typing Indicator"),
         crate::profile::typing_style::tile_face(
             ctx,
             core.typing_style.as_ref(),
@@ -445,24 +462,30 @@ fn nitro_offer<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Element
     } else {
         backcord_iced_kit::i18n::tr("Unlock with Nitro")
     };
-    let button = button(
-        container(
-            elide(label)
-                .size(14)
-                .font(SEMIBOLD)
-                .color(theme.on_accent)
-                .centred(),
-        )
-        .center_y(34),
-    )
-    .padding([0, 8])
-    .width(Length::Fill)
-    .on_press(message(Event::Nitro))
-    .style(controls::lit_style(
-        Some(theme.accent),
-        crate::style::faded(theme.accent, 0.85),
+    let button = crate::widgets::press::key_button(
+        label,
+        theme.accent,
         8.0,
-    ));
+        Some(message(Event::Nitro)),
+        button(
+            container(
+                elide(label)
+                    .size(14)
+                    .font(SEMIBOLD)
+                    .color(theme.on_accent)
+                    .centred(),
+            )
+            .center_y(34),
+        )
+        .padding([0, 8])
+        .width(Length::Fill)
+        .on_press(message(Event::Nitro))
+        .style(controls::lit_style(
+            Some(theme.accent),
+            crate::style::faded(theme.accent, 0.85),
+            8.0,
+        )),
+    );
     container(
         column![
             container(lock)
@@ -494,9 +517,11 @@ fn nitro_offer<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Element
 }
 
 /// A tile of the styles column: raised, lit under the pointer while it
-/// does something, filled with a colour or a gradient's two.
+/// does something, filled with a colour or a gradient's two; `words` say
+/// to a screen reader what it changes.
 pub(super) fn cell<'a>(
     ctx: crate::ctx::Ctx<'a>,
+    words: &str,
     content: Element<'a, Message>,
     height: f32,
     fill: Option<(Color, Color)>,
@@ -504,48 +529,59 @@ pub(super) fn cell<'a>(
 ) -> Element<'a, Message> {
     let (raised, hover) = (ctx.look.theme.raised, ctx.look.theme.hover);
     let enabled = pressed.is_some();
-    button(container(content).center(Length::Fill).clip(true))
-        .padding(0)
-        .width(Length::Fill)
-        .height(height)
-        .on_press_maybe(pressed)
-        .style(move |_, status| button::Style {
-            background: Some(match fill {
-                Some((top, bottom)) => {
-                    iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI))
-                        .add_stop(0.0, top)
-                        .add_stop(1.0, bottom)
-                        .into()
-                }
-                None => if enabled && lights(status) {
-                    hover
-                } else {
-                    raised
-                }
-                .into(),
+    crate::widgets::press::key_button(
+        words,
+        ctx.look.theme.accent,
+        6.0,
+        pressed.clone(),
+        button(container(content).center(Length::Fill).clip(true))
+            .padding(0)
+            .width(Length::Fill)
+            .height(height)
+            .on_press_maybe(pressed)
+            .style(move |_, status| button::Style {
+                background: Some(match fill {
+                    Some((top, bottom)) => {
+                        iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI))
+                            .add_stop(0.0, top)
+                            .add_stop(1.0, bottom)
+                            .into()
+                    }
+                    None => if enabled && lights(status) {
+                        hover
+                    } else {
+                        raised
+                    }
+                    .into(),
+                }),
+                border: crate::style::round(6),
+                ..Default::default()
             }),
-            border: crate::style::round(6),
-            ..Default::default()
-        })
-        .into()
+    )
 }
 
 /// Show Styles: a tab on the card's left edge once the column has gone.
 pub(super) fn show_styles<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let edge = ctx.look.theme.edge;
-    let face = button(ctx.look.glyph(Icon::Brush, 18, Color::WHITE).boxed(36))
-        .padding(Padding {
-            left: 7.0,
-            ..Padding::ZERO
-        })
-        .width(42)
-        .height(36)
-        .on_press(message(Event::Side(true)))
-        .style(move |_, _| button::Style {
-            background: Some(Color::BLACK.into()),
-            border: crate::style::edge(edge, 10.0),
-            ..Default::default()
-        });
+    let face = crate::widgets::press::key_button(
+        backcord_iced_kit::i18n::tr("Show Styles"),
+        ctx.look.theme.accent,
+        10.0,
+        Some(message(Event::Side(true))),
+        button(ctx.look.glyph(Icon::Brush, 18, Color::WHITE).boxed(36))
+            .padding(Padding {
+                left: 7.0,
+                ..Padding::ZERO
+            })
+            .width(42)
+            .height(36)
+            .on_press(message(Event::Side(true)))
+            .style(move |_, _| button::Style {
+                background: Some(Color::BLACK.into()),
+                border: crate::style::edge(edge, 10.0),
+                ..Default::default()
+            }),
+    );
     iced::widget::tooltip(
         face,
         controls::tip(ctx.look.theme, backcord_iced_kit::i18n::tr("Show Styles")),

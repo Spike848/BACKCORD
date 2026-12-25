@@ -91,6 +91,11 @@ fn the_shop_shows_prices_and_its_checkout_the_total_before_buy() {
     assert!(shows(&app, "Ghost"));
     assert!(shows(&app, "€5.99 or 1,200 Orbs"));
     assert!(shows(&app, "Owned"), "Wisp is the account's");
+    let met = super::keyed(&app);
+    assert!(
+        met.iter().any(|(words, _, _)| words.contains("Ghost")),
+        "a card is a button to the keyboard: {met:?}"
+    );
     // The filters narrow it.
     app.client
         .dispatch(Action::Shop(ShopInput::Filter(ShopFilter::Bundles)));

@@ -259,44 +259,56 @@ fn sound_button<'a>(
     );
     let (rest, lit) = (theme.button_default, theme.button_default_hover);
     let opacity = if enabled { 1.0 } else { 0.5 };
-    let base = button(
-        container(face)
-            .align_y(Alignment::Center)
-            .clip(true)
-            .style(move |_| container::Style {
-                text_color: None,
-                ..Default::default()
-            }),
-    )
-    .padding([9, 10])
-    .width(width)
-    .on_press_maybe(press)
-    .style(move |_, status| button::Style {
-        background: Some(
-            crate::style::faded(
-                if enabled && controls::lights(status) {
-                    lit
-                } else {
-                    rest
-                },
-                opacity,
-            )
-            .into(),
-        ),
-        border: crate::style::round(8),
-        ..Default::default()
-    });
-    let small = |icon, label: String, tint, ground: Color, message| {
-        let face = button(ctx.look.glyph(icon, 15, tint).boxed(26))
-            .padding(0)
-            .width(26)
-            .height(26)
-            .on_press(message)
-            .style(move |_, _| button::Style {
-                background: Some(ground.into()),
-                border: crate::style::round(6),
-                ..Default::default()
-            });
+    let base = crate::widgets::press::key_button(
+        sound.name.as_str(),
+        theme.accent,
+        8.0,
+        press.clone(),
+        button(
+            container(face)
+                .align_y(Alignment::Center)
+                .clip(true)
+                .style(move |_| container::Style {
+                    text_color: None,
+                    ..Default::default()
+                }),
+        )
+        .padding([9, 10])
+        .width(width)
+        .on_press_maybe(press)
+        .style(move |_, status| button::Style {
+            background: Some(
+                crate::style::faded(
+                    if enabled && controls::lights(status) {
+                        lit
+                    } else {
+                        rest
+                    },
+                    opacity,
+                )
+                .into(),
+            ),
+            border: crate::style::round(8),
+            ..Default::default()
+        }),
+    );
+    let small = |icon, label: String, tint, ground: Color, message: Message| {
+        let face = crate::widgets::press::key_button(
+            label.clone(),
+            theme.accent,
+            6.0,
+            Some(message.clone()),
+            button(ctx.look.glyph(icon, 15, tint).boxed(26))
+                .padding(0)
+                .width(26)
+                .height(26)
+                .on_press(message)
+                .style(move |_, _| button::Style {
+                    background: Some(ground.into()),
+                    border: crate::style::round(6),
+                    ..Default::default()
+                }),
+        );
         iced::widget::tooltip(
             face,
             controls::tip(theme, label),
@@ -335,13 +347,13 @@ fn sound_button<'a>(
             .align_y(Alignment::Center)
     };
     if !extras {
-        return base.into();
+        return base;
     }
     // A favourite's star stays.
     let base: Element<'a, Message> = if sound.favorite {
         iced::widget::stack![base, corner(star(rest).into())].into()
     } else {
-        base.into()
+        base
     };
     // With the soundboard's volume at zero nothing would be heard, and
     // the button says so, as Discord's.
@@ -522,26 +534,32 @@ pub(super) fn quick_sounds<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message>
     let theme = ctx.look.theme;
     let voice = &ctx.state.voice;
     let note = why_not(voice);
-    let see_all = button(
-        text(backcord_iced_kit::i18n::tr("See All"))
-            .size(14)
-            .font(BOLD)
-            .color(theme.text),
-    )
-    .padding([4, 10])
-    .on_press(Message::Call(Event::Open(Popup::Soundboard)))
-    .style(move |_, status| button::Style {
-        background: Some(
-            if controls::lights(status) {
-                theme.button_default_hover
-            } else {
-                theme.button_default
-            }
-            .into(),
-        ),
-        border: crate::style::round(8),
-        ..Default::default()
-    });
+    let see_all = crate::widgets::press::key_button(
+        backcord_iced_kit::i18n::tr("See All"),
+        theme.accent,
+        8.0,
+        Some(Message::Call(Event::Open(Popup::Soundboard))),
+        button(
+            text(backcord_iced_kit::i18n::tr("See All"))
+                .size(14)
+                .font(BOLD)
+                .color(theme.text),
+        )
+        .padding([4, 10])
+        .on_press(Message::Call(Event::Open(Popup::Soundboard)))
+        .style(move |_, status| button::Style {
+            background: Some(
+                if controls::lights(status) {
+                    theme.button_default_hover
+                } else {
+                    theme.button_default
+                }
+                .into(),
+            ),
+            border: crate::style::round(8),
+            ..Default::default()
+        }),
+    );
     let mut body = column![
         row![
             text(backcord_iced_kit::i18n::tr("Suggested Sounds"))
@@ -647,21 +665,27 @@ pub(crate) fn echoes<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
         }
         let press =
             (may && offered(&sound.id)).then(|| Message::Call(Event::Play(sound.id.clone())));
-        let pill = button(face)
-            .padding([6, 12])
-            .on_press_maybe(press)
-            .style(move |_, status| button::Style {
-                background: Some(
-                    if controls::lights(status) {
-                        theme.button_default_hover
-                    } else {
-                        theme.button_default
-                    }
-                    .into(),
-                ),
-                border: crate::style::round(16),
-                ..Default::default()
-            });
+        let pill = crate::widgets::press::key_button(
+            sound.name.as_str(),
+            theme.accent,
+            16.0,
+            press.clone(),
+            button(face)
+                .padding([6, 12])
+                .on_press_maybe(press)
+                .style(move |_, status| button::Style {
+                    background: Some(
+                        if controls::lights(status) {
+                            theme.button_default_hover
+                        } else {
+                            theme.button_default
+                        }
+                        .into(),
+                    ),
+                    border: crate::style::round(16),
+                    ..Default::default()
+                }),
+        );
         let names: Vec<String> = echo
             .players
             .iter()
@@ -1088,21 +1112,30 @@ fn rail<'a>(
     let lit = theme.button_default_hover;
     let rest = Color::TRANSPARENT;
     let entry = |face: Element<'a, Message>, label: String, on: bool, group: Option<String>| {
-        let face = button(container(face).center(RAIL_ICON))
-            .padding(0)
-            .on_press(Message::Call(Event::BoardGroup(group)))
-            .style(move |_, status| button::Style {
-                background: Some(
-                    if on || controls::lights(status) {
-                        lit
-                    } else {
-                        rest
-                    }
-                    .into(),
-                ),
-                border: crate::style::round(10),
-                ..Default::default()
-            });
+        let face = crate::widgets::press::press(
+            label.clone(),
+            crate::widgets::press::Role::Option { chosen: on },
+            theme.accent,
+            Some(Message::Call(Event::BoardGroup(group.clone()))),
+        )
+        .round(10.0, -1.0)
+        .wrap(
+            button(container(face).center(RAIL_ICON))
+                .padding(0)
+                .on_press(Message::Call(Event::BoardGroup(group)))
+                .style(move |_, status| button::Style {
+                    background: Some(
+                        if on || controls::lights(status) {
+                            lit
+                        } else {
+                            rest
+                        }
+                        .into(),
+                    ),
+                    border: crate::style::round(10),
+                    ..Default::default()
+                }),
+        );
         iced::widget::tooltip(
             face,
             controls::tip(theme, label),
@@ -1201,16 +1234,22 @@ fn volume_button<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         Icon::Volume
     };
     let lit = theme.button_default_hover;
-    let face = button(ctx.look.glyph(icon, 18, theme.text).boxed(30))
-        .padding(0)
-        .width(30)
-        .height(30)
-        .on_press(Message::Call(Event::BoardVolumeOpen(!open)))
-        .style(move |_, status| button::Style {
-            background: (open || controls::lights(status)).then(|| lit.into()),
-            border: crate::style::round(8),
-            ..Default::default()
-        });
+    let face = crate::widgets::press::key_button(
+        backcord_iced_kit::i18n::tr("Soundboard volume"),
+        theme.accent,
+        8.0,
+        Some(Message::Call(Event::BoardVolumeOpen(!open))),
+        button(ctx.look.glyph(icon, 18, theme.text).boxed(30))
+            .padding(0)
+            .width(30)
+            .height(30)
+            .on_press(Message::Call(Event::BoardVolumeOpen(!open)))
+            .style(move |_, status| button::Style {
+                background: (open || controls::lights(status)).then(|| lit.into()),
+                border: crate::style::round(8),
+                ..Default::default()
+            }),
+    );
     let face = iced::widget::tooltip(
         face,
         controls::tip(theme, backcord_iced_kit::i18n::tr("Soundboard volume")),

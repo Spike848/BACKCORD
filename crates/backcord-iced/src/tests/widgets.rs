@@ -172,3 +172,86 @@ fn a_card_that_fits_neither_below_nor_above_a_pointer_at_the_edge_opens_beside_i
         );
     }
 }
+
+/// A button that shows only under the pointer shows, and takes Enter, while
+/// it has the keys: Tab reached it before without either.
+#[test]
+fn a_button_shown_under_the_pointer_takes_enter_from_the_keys() {
+    use crate::widgets::{Hover, press};
+    use iced::{
+        advanced::widget::{Operation, operation::Focusable},
+        keyboard::{self, key},
+    };
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    /// Gives the first control it meets the keys.
+    struct First(bool);
+
+    impl Operation for First {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn focusable(
+            &mut self,
+            _: Option<&iced::advanced::widget::Id>,
+            _: Rectangle,
+            state: &mut dyn Focusable,
+        ) {
+            if !self.0 {
+                self.0 = true;
+                state.focus();
+            }
+        }
+    }
+
+    let speed = || Message::Clip(crate::playback::Clip::Speed);
+    let over = press::key_button(
+        "Speed",
+        Color::WHITE,
+        4.0,
+        Some(speed()),
+        container(text("1x")).width(40).height(20),
+    );
+    let tile = Hover::new(container(text("tile")).width(80).height(40), over);
+    let mut renderer = iced::futures::executor::block_on(
+        <iced::Renderer as iced::advanced::renderer::Headless>::new(
+            iced::Font::with_name("Fira Sans"),
+            iced::Pixels(16.0),
+            None,
+        ),
+    )
+    .expect("a renderer");
+    let mut ui = UserInterface::build(
+        tile,
+        Size::new(100.0, 60.0),
+        Cache::default(),
+        &mut renderer,
+    );
+    let mut first = First(false);
+    ui.operate(&renderer, &mut first);
+    assert!(first.0, "Tab meets it");
+    let enter = keyboard::Key::Named(key::Named::Enter);
+    let mut messages = Vec::new();
+    let _ = ui.update(
+        &[iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: enter.clone(),
+            modified_key: enter,
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::default(),
+            repeat: false,
+            text: None,
+        })],
+        iced::mouse::Cursor::Unavailable,
+        &mut renderer,
+        &mut iced::advanced::clipboard::Null,
+        &mut messages,
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, Message::Clip(crate::playback::Clip::Speed))),
+        "Enter presses the speed button"
+    );
+}

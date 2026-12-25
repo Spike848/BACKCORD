@@ -1348,6 +1348,11 @@ pub(crate) fn send_gated(
     if hold.is_some() && !backcord_core::extras::send_queue() {
         return Task::none();
     }
+    // Double Send Guard and Wrong Channel Guard, in Plugins: before the list
+    // moves, as what's read stays while they ask.
+    if !commanding && let Some(asks) = crate::mp1::gate(app, passed) {
+        return asks;
+    }
     // Sending goes to the newest message, as Discord does, so the sent
     // one shows; from a window of older messages, once the newest have
     // replaced it.
@@ -1358,10 +1363,6 @@ pub(crate) fn send_gated(
         } else {
             to_end = crate::timeline::scroll::go_to_end(app);
         }
-    }
-    // Double Send Guard and Wrong Channel Guard, in Plugins.
-    if !commanding && let Some(asks) = crate::mp1::gate(app, passed) {
-        return asks;
     }
     // Undo Send, in Plugins: the message waits under its bar.
     let held = if commanding {

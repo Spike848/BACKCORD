@@ -168,6 +168,15 @@ fn summaries_and_the_hub_show_what_discord_answers() {
     assert!(shows(&app, "GAMING LEADERBOARD"));
     assert!(shows(&app, "2h 0m played · Starfall"));
     assert!(shows(&app, "Welcome in"));
+
+    // Closed, its answers go: every server's and channel's used to stay
+    // until BACKCORD closed.
+    let _ = app.update(Message::Mq8b(Mq8bEvent::Close));
+    assert!(
+        app.client.state().mq8b_reads.is_empty(),
+        "{:?}",
+        app.client.state().mq8b_reads.keys()
+    );
 }
 
 /// Local Roles shows on the account's own profile and name in the open

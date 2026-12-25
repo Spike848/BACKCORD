@@ -649,32 +649,38 @@ impl<'a> View<'a> {
         let theme = self.cx.look.theme;
         let (rest, lit) = (faded(theme.text, controls::INPUT_EDGE), theme.muted);
         let (accent, hover) = (theme.accent, theme.hover);
-        let tile = button(
-            container(face)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill),
-        )
-        .padding(0)
-        .width(TILE)
-        .height(TILE)
-        .on_press_maybe(press)
-        .style(move |_, status| button::Style {
-            background: lights(status).then(|| hover.into()),
-            border: iced::Border {
-                width: if chosen { 2.0 } else { 1.0 },
-                ..edge(
-                    if chosen {
-                        accent
-                    } else if lights(status) {
-                        lit
-                    } else {
-                        rest
-                    },
-                    6.0,
-                )
-            },
-            ..Default::default()
-        });
+        let tile = crate::widgets::press::key_row(
+            name.as_str(),
+            crate::widgets::press::Role::Option { chosen },
+            accent,
+            press.clone(),
+            button(
+                container(face)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            )
+            .padding(0)
+            .width(TILE)
+            .height(TILE)
+            .on_press_maybe(press)
+            .style(move |_, status| button::Style {
+                background: lights(status).then(|| hover.into()),
+                border: iced::Border {
+                    width: if chosen { 2.0 } else { 1.0 },
+                    ..edge(
+                        if chosen {
+                            accent
+                        } else if lights(status) {
+                            lit
+                        } else {
+                            rest
+                        },
+                        6.0,
+                    )
+                },
+                ..Default::default()
+            }),
+        );
         tooltip(tile, controls::tip(theme, name), tooltip::Position::Top)
             .gap(6)
             .into()
@@ -691,22 +697,27 @@ impl<'a> View<'a> {
         let look = self.cx.look;
         let theme = look.theme;
         let hover = theme.hover;
-        button(
-            row![
-                text(words).size(14).font(MEDIUM).color(theme.text),
-                look.glyph(chevron, 16, theme.text)
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center),
+        crate::widgets::press::key_button(
+            words,
+            theme.accent,
+            8.0,
+            ready.then(|| message(Event::Tag(TagEvent::Locked(shows)))),
+            button(
+                row![
+                    text(words).size(14).font(MEDIUM).color(theme.text),
+                    look.glyph(chevron, 16, theme.text)
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 12])
+            .on_press_maybe(ready.then(|| message(Event::Tag(TagEvent::Locked(shows)))))
+            .style(move |_, status| button::Style {
+                background: lights(status).then(|| hover.into()),
+                border: crate::style::round(8),
+                ..Default::default()
+            }),
         )
-        .padding([6, 12])
-        .on_press_maybe(ready.then(|| message(Event::Tag(TagEvent::Locked(shows)))))
-        .style(move |_, status| button::Style {
-            background: lights(status).then(|| hover.into()),
-            border: crate::style::round(8),
-            ..Default::default()
-        })
-        .into()
     }
 
     /// Something to know before going on, in a box, with where it leads.
@@ -717,10 +728,16 @@ impl<'a> View<'a> {
         container(
             column![
                 text(words).size(14).color(theme.text).width(Length::Fill),
-                button(text(link).size(14).font(MEDIUM).color(ink))
-                    .padding(0)
-                    .on_press(press)
-                    .style(|_, _| button::Style::default()),
+                crate::widgets::press::key_button(
+                    link,
+                    theme.accent,
+                    4.0,
+                    Some(press.clone()),
+                    button(text(link).size(14).font(MEDIUM).color(ink))
+                        .padding(0)
+                        .on_press(press)
+                        .style(|_, _| button::Style::default()),
+                ),
             ]
             .spacing(4),
         )

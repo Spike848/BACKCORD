@@ -372,41 +372,50 @@ fn said(name: &str, word: &str) -> String {
 /// a message.
 fn chip<'a>(
     ctx: crate::ctx::Ctx<'a>,
-    label: impl text::IntoFragment<'a>,
+    label: impl Into<std::borrow::Cow<'a, str>>,
     chosen: bool,
     pressed: Option<Message>,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let (raised, hover, accent) = (theme.raised, theme.hover, theme.accent);
+    let label = label.into();
     let enabled = pressed.is_some();
     let ink = if enabled { theme.text } else { theme.muted };
-    button(
-        text(label)
-            .size(14)
-            .color(ink)
-            .wrapping(text::Wrapping::None),
+    crate::widgets::press::press(
+        label.clone(),
+        crate::widgets::press::Role::Option { chosen },
+        accent,
+        pressed.clone(),
     )
-    .padding([6, 12])
-    .on_press_maybe(pressed)
-    .style(move |_, status| button::Style {
-        background: Some(
-            if chosen {
-                faded(accent, 0.16)
-            } else if enabled && lights(status) {
-                hover
-            } else {
-                raised
-            }
-            .into(),
-        ),
-        border: Border {
-            color: accent,
-            width: if chosen { 2.0 } else { 0.0 },
-            radius: 12.0.into(),
-        },
-        ..Default::default()
-    })
-    .into()
+    .round(12.0, -1.0)
+    .wrap(
+        button(
+            text(label)
+                .size(14)
+                .color(ink)
+                .wrapping(text::Wrapping::None),
+        )
+        .padding([6, 12])
+        .on_press_maybe(pressed)
+        .style(move |_, status| button::Style {
+            background: Some(
+                if chosen {
+                    faded(accent, 0.16)
+                } else if enabled && lights(status) {
+                    hover
+                } else {
+                    raised
+                }
+                .into(),
+            ),
+            border: Border {
+                color: accent,
+                width: if chosen { 2.0 } else { 0.0 },
+                radius: 12.0.into(),
+            },
+            ..Default::default()
+        }),
+    )
 }
 
 /// The window over the editor dimmed by half; a click on the dim
@@ -441,10 +450,16 @@ pub(super) fn typing_style_view<'a>(
             None => ctx.look.glyph(Icon::Smile, 24, theme.muted).into(),
         };
         iced::widget::tooltip(
-            button(container(face).center(SLOT))
-                .padding(0)
-                .on_press(message(Event::Slot(at)))
-                .style(controls::lit_style(Some(theme.raised), theme.hover, 8.0)),
+            crate::widgets::press::key_button(
+                format!("{} {}", backcord_iced_kit::i18n::tr("Add an emoji"), at + 1),
+                theme.accent,
+                8.0,
+                Some(message(Event::Slot(at))),
+                button(container(face).center(SLOT))
+                    .padding(0)
+                    .on_press(message(Event::Slot(at)))
+                    .style(controls::lit_style(Some(theme.raised), theme.hover, 8.0)),
+            ),
             controls::tip(theme, backcord_iced_kit::i18n::tr("Add an emoji")),
             iced::widget::tooltip::Position::Top,
         )

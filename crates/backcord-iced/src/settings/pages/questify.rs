@@ -156,32 +156,47 @@ fn swatches<'a>(
     choose: impl Fn(Option<u32>) -> Message,
 ) -> Element<'a, Message> {
     let ring = theme.text;
-    let swatch = |fill: iced::Color, lit: bool, message: Message| {
-        button(Space::new().width(22).height(22))
-            .padding(0)
-            .on_press(message)
-            .style(move |_, _| iced::widget::button::Style {
-                background: Some(fill.into()),
-                border: Border {
-                    color: if lit {
-                        ring
-                    } else {
-                        iced::Color::from_rgba(0.5, 0.5, 0.5, 0.4)
+    let swatch = |words: String, fill: iced::Color, lit: bool, message: Message| {
+        crate::widgets::press::press(
+            words,
+            crate::widgets::press::Role::Option { chosen: lit },
+            theme.accent,
+            Some(message.clone()),
+        )
+        .round(11.0, -1.0)
+        .wrap(
+            button(Space::new().width(22).height(22))
+                .padding(0)
+                .on_press(message)
+                .style(move |_, _| iced::widget::button::Style {
+                    background: Some(fill.into()),
+                    border: Border {
+                        color: if lit {
+                            ring
+                        } else {
+                            iced::Color::from_rgba(0.5, 0.5, 0.5, 0.4)
+                        },
+                        width: if lit { 2.0 } else { 1.0 },
+                        radius: 11.0.into(),
                     },
-                    width: if lit { 2.0 } else { 1.0 },
-                    radius: 11.0.into(),
-                },
-                ..Default::default()
-            })
+                    ..Default::default()
+                }),
+        )
     };
     let mut swatches = row![].spacing(8);
     if none {
-        swatches = swatches.push(swatch(theme.danger, chosen.is_none(), choose(None)));
+        swatches = swatches.push(swatch(
+            tr("Default").to_owned(),
+            theme.danger,
+            chosen.is_none(),
+            choose(None),
+        ));
     }
     let mut colours = vec![own];
     colours.extend(SWATCHES.iter().copied().filter(|colour| *colour != own));
     for colour in colours {
         swatches = swatches.push(swatch(
+            format!("#{colour:06x}"),
             crate::questify::hex(colour),
             chosen == Some(colour),
             choose(Some(colour)),

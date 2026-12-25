@@ -95,16 +95,25 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
         subscriptions.push(iced::time::every(every).map(|_| Message::Mp6(Event::StatusDue)));
     }
     // World Clock's line in the title bar, moved on while the window
-    // shows: in the tray nothing draws it.
+    // shows, once a minute: in the tray nothing draws it.
     if on(prefs, Mp6::WorldClock)
         && app.window_shows()
         && !zones(plugins::text_of(prefs, plugins::CLOCK_ZONES)).is_empty()
     {
         subscriptions.push(
-            iced::time::every(Duration::from_secs(20)).map(|_| Message::Mp6(Event::ClockTick)),
+            iced::time::every(Duration::from_secs(20))
+                .with(minute())
+                .filter_map(|(shown, _)| {
+                    (minute() != shown).then_some(Message::Mp6(Event::ClockTick))
+                }),
         );
     }
     subscriptions
+}
+
+/// The minutes since 1970, which the places' clocks all turn with.
+fn minute() -> u64 {
+    backcord_core::clock::now_ms() / 60_000
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {

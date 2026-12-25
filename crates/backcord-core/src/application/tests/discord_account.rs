@@ -2,6 +2,26 @@
 
 use super::*;
 
+/// Conversation Summaries' and Server Hub's answers read with one account
+/// used to stay for the next, and one still on its way came to it.
+#[test]
+#[cfg(feature = "discord")]
+fn an_unlinked_accounts_summaries_go_with_it() {
+    let mut app = connected();
+    let came = |key: &str| Event::Mq8bRead {
+        key: key.into(),
+        body: Ok(serde_json::json!({"summaries": []})),
+    };
+    for key in ["summaries:11", "summaries:12"] {
+        app.state.mq8b_reads.insert(key.into(), None);
+    }
+    app.apply(came("summaries:11"));
+    assert!(app.state.mq8b_reads["summaries:11"].is_some());
+    app.forget_discord();
+    app.apply(came("summaries:12"));
+    assert!(app.state.mq8b_reads.is_empty());
+}
+
 /// The account's avatar, asked for while no Discord was there to fetch it,
 /// is asked for again once the account is in.
 #[test]

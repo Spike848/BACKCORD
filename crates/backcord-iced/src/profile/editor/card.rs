@@ -22,7 +22,10 @@ use crate::{
     pictures::Icon,
     popover::{Popover, Side, Width},
     style::{corners, rounded},
-    widgets::{Hover, Pic},
+    widgets::{
+        Hover, Pic,
+        press::{Role, press},
+    },
 };
 
 use super::{
@@ -89,7 +92,7 @@ pub(super) fn editor_middle<'a>(
         body = body.push(
             column![
                 heading(main, backcord_iced_kit::i18n::tr("Connections"), inks),
-                add_connection(inks.ink2),
+                add_connection(inks.ink2, theme.accent),
             ]
             .spacing(6),
         );
@@ -101,6 +104,10 @@ pub(super) fn editor_middle<'a>(
                     inks
                 ),
                 hover_edit(
+                    (
+                        backcord_iced_kit::i18n::tr("Click to add a note").to_owned(),
+                        theme.accent,
+                    ),
                     text(backcord_iced_kit::i18n::tr("Click to add a note"))
                         .size(16)
                         .color(inks.ink3)
@@ -249,19 +256,25 @@ pub(super) fn editor_top<'a>(
                 ..Padding::ZERO
             }),
         ];
-        let face = button(Hover::new(banner, over))
-            .padding(0)
-            .on_press_maybe(
-                banner_editable.then(|| message(Event::Picture(ProfilePicture::Banner))),
-            )
-            .style(|_, _| button::Style::default());
-        crate::profile::editor::menus::picture_menu(
-            ctx,
-            editor,
-            core,
-            ProfilePicture::Banner,
-            face.into(),
+        let face = crate::widgets::press::press(
+            backcord_iced_kit::i18n::tr("Change Banner"),
+            crate::widgets::press::Role::List {
+                open: editor.pop == Some(Pop::Banner),
+            },
+            ctx.look.theme.accent,
+            banner_editable.then(|| message(Event::Picture(ProfilePicture::Banner))),
         )
+        .round(0.0, -1.0)
+        .closes((editor.pop == Some(Pop::Banner)).then(|| message(Event::Pop(None))))
+        .wrap(
+            button(Hover::new(banner, over))
+                .padding(0)
+                .on_press_maybe(
+                    banner_editable.then(|| message(Event::Picture(ProfilePicture::Banner))),
+                )
+                .style(|_, _| button::Style::default()),
+        );
+        crate::profile::editor::menus::picture_menu(ctx, editor, core, ProfilePicture::Banner, face)
     } else {
         banner.into()
     };
@@ -307,22 +320,28 @@ pub(super) fn editor_top<'a>(
             16.0,
             16.0,
         ));
-        let close = button(ctx.look.glyph(Icon::X, 18, Color::WHITE).boxed(36))
-            .padding(0)
-            .width(36)
-            .height(36)
-            .on_press(message(Event::Close))
-            .style(|_, status| button::Style {
-                background: Some(
-                    Color {
-                        a: if lights(status) { 0.85 } else { 0.7 },
-                        ..Color::BLACK
-                    }
-                    .into(),
-                ),
-                border: crate::style::round(18),
-                ..Default::default()
-            });
+        let close = crate::widgets::press::key_button(
+            backcord_iced_kit::i18n::tr("Close"),
+            ctx.look.theme.accent,
+            18.0,
+            Some(message(Event::Close)),
+            button(ctx.look.glyph(Icon::X, 18, Color::WHITE).boxed(36))
+                .padding(0)
+                .width(36)
+                .height(36)
+                .on_press(message(Event::Close))
+                .style(|_, status| button::Style {
+                    background: Some(
+                        Color {
+                            a: if lights(status) { 0.85 } else { 0.7 },
+                            ..Color::BLACK
+                        }
+                        .into(),
+                    ),
+                    border: crate::style::round(18),
+                    ..Default::default()
+                }),
+        );
         let close = iced::widget::tooltip(
             close,
             crate::controls::tip(ctx.look.theme, backcord_iced_kit::i18n::tr("Close")),
@@ -400,19 +419,25 @@ pub(super) fn editor_avatar<'a>(
     } else {
         face
     };
-    let face = button(face)
-        .padding(0)
-        .width(ring)
-        .height(ring)
-        .on_press_maybe(editable.then(|| message(Event::Picture(ProfilePicture::Avatar))))
-        .style(|_, _| button::Style::default());
-    crate::profile::editor::menus::picture_menu(
-        ctx,
-        editor,
-        core,
-        ProfilePicture::Avatar,
-        face.into(),
+    let face = crate::widgets::press::press(
+        backcord_iced_kit::i18n::tr("Change Avatar"),
+        crate::widgets::press::Role::List {
+            open: editor.pop == Some(Pop::Avatar),
+        },
+        ctx.look.theme.accent,
+        editable.then(|| message(Event::Picture(ProfilePicture::Avatar))),
     )
+    .round(ring / 2.0, -1.0)
+    .closes((editor.pop == Some(Pop::Avatar)).then(|| message(Event::Pop(None))))
+    .wrap(
+        button(face)
+            .padding(0)
+            .width(ring)
+            .height(ring)
+            .on_press_maybe(editable.then(|| message(Event::Picture(ProfilePicture::Avatar))))
+            .style(|_, _| button::Style::default()),
+    );
+    crate::profile::editor::menus::picture_menu(ctx, editor, core, ProfilePicture::Avatar, face)
 }
 
 /// The custom status as a thought beside the avatar, or the offer to set
@@ -449,14 +474,27 @@ pub(super) fn status_thought<'a>(
         );
     }
     // Two lines at most: a long status would go on over the name.
-    let face = button(container(words).max_height(37.0).clip(true))
-        .padding([9, 13])
-        .on_press(message(Event::Status))
-        .style(move |_, _| button::Style {
-            background: Some(bubble.into()),
-            border: crate::style::edge(edge, 16.0),
-            ..Default::default()
-        });
+    let face = crate::widgets::press::key_button(
+        match thought.filter(|_| set) {
+            Some(thought) => format!(
+                "{}: {}",
+                backcord_iced_kit::i18n::tr("Set a custom status"),
+                thought.words
+            ),
+            None => backcord_iced_kit::i18n::tr("Set a custom status").to_owned(),
+        },
+        ctx.look.theme.accent,
+        16.0,
+        Some(message(Event::Status)),
+        button(container(words).max_height(37.0).clip(true))
+            .padding([9, 13])
+            .on_press(message(Event::Status))
+            .style(move |_, _| button::Style {
+                background: Some(bubble.into()),
+                border: crate::style::edge(edge, 16.0),
+                ..Default::default()
+            }),
+    );
     crate::profile::body::thought(
         inks,
         [(x + 2.0, y + 38.0, 10.0), (x + 16.0, y + 45.0, 20.0)],
@@ -514,6 +552,14 @@ pub(super) fn editor_names<'a>(
         let pencil = ctx.look.glyph(Icon::Pen, 15, inks.ink3);
         let enabled = ready && core.may_write(ProfileText::Name);
         names = names.push(hover_edit(
+            (
+                format!(
+                    "{}: {}",
+                    backcord_iced_kit::i18n::tr("Display Name"),
+                    profile.name
+                ),
+                theme.accent,
+            ),
             row![name, Hover::new(Space::new().width(15), pencil)]
                 .spacing(12)
                 .align_y(Alignment::Center),
@@ -570,6 +616,10 @@ pub(super) fn editor_names<'a>(
             }
         };
         line = line.push(hover_edit(
+            (
+                format!("{}: {words}", backcord_iced_kit::i18n::tr("Pronouns")),
+                theme.accent,
+            ),
             text(words)
                 .size(14)
                 .font(font)
@@ -622,14 +672,19 @@ pub(super) fn own_actions<'a>(
     editor: &'a Editor,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let square = |icon: Icon, label: &'static str, pressed: Message| {
+    let square = |icon: Icon, label: &'static str, role: Role, pressed: Message| {
         let (ground, lit) = (theme.raised, theme.hover);
-        let face = button(ctx.look.glyph(icon, 18, theme.text).boxed(34))
-            .padding(0)
-            .width(34)
-            .height(34)
-            .on_press(pressed)
-            .style(crate::controls::lit_style(Some(ground), lit, 8.0));
+        let face = press(label, role, theme.accent, Some(pressed.clone()))
+            .round(8.0, -1.0)
+            .closes((role == Role::List { open: true }).then(|| message(Event::Pop(None))))
+            .wrap(
+                button(ctx.look.glyph(icon, 18, theme.text).boxed(34))
+                    .padding(0)
+                    .width(34)
+                    .height(34)
+                    .on_press(pressed)
+                    .style(crate::controls::lit_style(Some(ground), lit, 8.0)),
+            );
         iced::widget::tooltip(
             face,
             crate::controls::tip(theme, label),
@@ -654,6 +709,9 @@ pub(super) fn own_actions<'a>(
         square(
             Icon::Ellipsis,
             backcord_iced_kit::i18n::tr("More"),
+            Role::List {
+                open: editor.pop == Some(Pop::More),
+            },
             message(Event::Pop(Some(Pop::More))),
         ),
         more,
@@ -672,6 +730,7 @@ pub(super) fn own_actions<'a>(
         square(
             Icon::Shop,
             backcord_iced_kit::i18n::tr("Shop"),
+            Role::Button,
             message(Event::Shop(None))
         ),
         more,
@@ -883,6 +942,7 @@ pub(super) fn editor_bio<'a>(
             None => text(placeholder).size(14).color(inks.ink3).into(),
         };
         let shown = hover_edit(
+            (backcord_iced_kit::i18n::tr("Bio").to_owned(), theme.accent),
             container(shown).width(width),
             ready && enabled,
             message(Event::Edit(Some(Text::Bio))),
@@ -899,20 +959,25 @@ pub(super) fn editor_bio<'a>(
 }
 
 /// Add Connection, which opens Discord's connections, a plus before it.
-fn add_connection<'a>(ink: Color) -> Element<'a, Message> {
-    button(
-        row![
-            text("+").size(16).color(ink),
-            text(backcord_iced_kit::i18n::tr("Add Connection"))
-                .size(14)
-                .font(MEDIUM)
-                .color(ink),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
+fn add_connection<'a>(ink: Color, ring: Color) -> Element<'a, Message> {
+    crate::widgets::press::key_button(
+        backcord_iced_kit::i18n::tr("Add Connection"),
+        ring,
+        4.0,
+        Some(Message::Link(CONNECTIONS.into(), Point::ORIGIN)),
+        button(
+            row![
+                text("+").size(16).color(ink),
+                text(backcord_iced_kit::i18n::tr("Add Connection"))
+                    .size(14)
+                    .font(MEDIUM)
+                    .color(ink),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .on_press(Message::Link(CONNECTIONS.into(), Point::ORIGIN))
+        .style(|_, _| button::Style::default()),
     )
-    .padding(0)
-    .on_press(Message::Link(CONNECTIONS.into(), Point::ORIGIN))
-    .style(|_, _| button::Style::default())
-    .into()
 }

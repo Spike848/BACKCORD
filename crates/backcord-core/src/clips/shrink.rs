@@ -5,7 +5,7 @@
 //! frames a second and no larger than that bitrate shows well, with its
 //! sound as stereo Opus at 64 kbps, in an MP4 as BACKCORD's clips are.
 
-use std::{io::Cursor, sync::Arc, time::Instant};
+use std::{fs::File, io::BufReader, path::Path, sync::Arc, time::Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use backcord_discord::rtp::Codec;
@@ -68,19 +68,18 @@ pub fn picture(data: &[u8], budget: u64) -> Result<Vec<u8>> {
     // Its sides shrink by this much each round once quality can't help.
     let mut scale = 1.0f64;
     for _ in 0..12 {
-        let resized = if scale < 1.0 {
+        let smaller = (scale < 1.0).then(|| {
             image.resize(
                 ((f64::from(width) * scale) as u32).max(1),
                 ((f64::from(height) * scale) as u32).max(1),
                 image::imageops::FilterType::Lanczos3,
             )
-        } else {
-            image.clone()
-        };
+        });
+        let resized = smaller.as_ref().unwrap_or(&image);
         for quality in [88, 78, 68] {
             let mut out = Vec::new();
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
-                .encode_image(&resized)
+                .encode_image(resized)
                 .context("could not write the picture")?;
             if out.len() as u64 <= budget {
                 return Ok(out);
@@ -91,11 +90,12 @@ pub fn picture(data: &[u8], budget: u64) -> Result<Vec<u8>> {
     bail!("the picture doesn't fit even made smaller")
 }
 
-/// A video as an MP4 of at most `budget` bytes: tried at 90% of what fits,
-/// then less, as the encoder can go over.
-pub fn video(data: &[u8], budget: u64) -> Result<Vec<u8>> {
+/// The video at `path` as an MP4 of at most `budget` bytes: tried at 90% of
+/// what fits, then less, as the encoder can go over. It's read from the disk
+/// as it decodes, never whole: a recording can be of gigabytes.
+pub fn video(path: &Path, budget: u64) -> Result<Vec<u8>> {
     for share in [0.9, 0.7, 0.5] {
-        let out = encoded(data, budget, share)?;
+        let out = encoded(path, budget, share)?;
         if out.len() as u64 <= budget {
             return Ok(out);
         }
@@ -112,9 +112,10 @@ fn fitted(width: u32, height: u32, tallest: u32) -> (u32, u32) {
 }
 
 /// The video encoded once, for `share` of `budget`.
-fn encoded(data: &[u8], budget: u64, share: f64) -> Result<Vec<u8>> {
+fn encoded(path: &Path, budget: u64, share: f64) -> Result<Vec<u8>> {
     use crate::encode::{Colours, Effort, Encoder};
-    let mut video = Video::try_open(Cursor::new(data), true)
+    let file = File::open(path).context("could not read the video")?;
+    let mut video = Video::try_open(BufReader::new(file), true)
         .map_err(|why| anyhow!("not a video BACKCORD can read ({why:?})"))?;
     let duration = video
         .duration_ms
@@ -229,6 +230,8 @@ fn encoded(data: &[u8], budget: u64, share: f64) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use super::*;
 
     #[test]
@@ -317,11 +320,16 @@ mod tests {
         out
     }
 
+    /// It's read from its file: a 2 GB recording used to take 2 GB of
+    /// memory for as long as it was compressed.
     #[test]
     fn a_video_gets_under_its_budget() {
         let original = movie();
         let budget = original.len() as u64 / 3;
-        let made = video(&original, budget).expect("smaller");
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("movie.mp4");
+        std::fs::write(&path, &original).unwrap();
+        let made = video(&path, budget).expect("smaller");
         assert!(made.len() as u64 <= budget, "{} > {budget}", made.len());
         let back = Video::try_open(Cursor::new(made.as_slice()), false).expect("it plays");
         assert!(back.width <= 640 && back.height <= 480);

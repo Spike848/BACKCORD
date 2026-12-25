@@ -569,7 +569,7 @@ impl std::fmt::Display for Stalled {
 impl std::error::Error for Stalled {}
 
 /// A request to read that Discord took and never answered, given up after
-/// [`SILENCE`].
+/// [`SILENCE`], or any whose answer stopped halfway for [`STALL`].
 #[derive(Debug)]
 struct Silent;
 
@@ -619,7 +619,7 @@ const STALL: std::time::Duration = std::time::Duration::from_secs(20);
 /// How long a GET may wait for its answer to begin. The connection's pings
 /// tell a dead one, not a server that takes the request and says nothing:
 /// a channel's messages then loaded until BACKCORD closed. An answer that
-/// began may take as long as it needs.
+/// began may take as long as it needs, while its bytes come.
 const SILENCE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Discord's own code and words for a refusal, in its error's chain: `{:#}`
@@ -653,8 +653,8 @@ pub enum Lost {
     /// The connection broke, or no answer came in time: Discord may have
     /// taken it.
     Unsure,
-    /// It broke while a message's files went, before the message did:
-    /// Discord has no message.
+    /// It broke, or the storage failed, while a message's files went, before
+    /// the message did: Discord has no message.
     Upload,
 }
 
@@ -681,7 +681,16 @@ pub(crate) fn unposted(error: anyhow::Error) -> anyhow::Error {
 /// Discord's answer, and whether Discord may have got it all the same.
 pub fn lost(error: &anyhow::Error) -> Option<Lost> {
     let upload = error.is::<Unposted>();
-    if upload && error.is::<Stalled>() {
+    // A storage, or Discord before it, that failed rather than refused may
+    // take them the next time: a message with files failed at once.
+    let failed = || {
+        error
+            .downcast_ref::<Refused>()
+            .is_some_and(|Refused(status)| {
+                status.is_server_error() || *status == StatusCode::REQUEST_TIMEOUT
+            })
+    };
+    if upload && (error.is::<Stalled>() || error.is::<Silent>() || failed()) {
         return Some(Lost::Upload);
     }
     if error.is::<Silent>() {
@@ -728,6 +737,8 @@ pub fn may_work_later(error: &anyhow::Error) -> bool {
 
 pub struct Api {
     http: crate::fresh_http::FreshHttp,
+    /// The client files go to Discord's storage with, made for the first.
+    uploads: std::sync::OnceLock<crate::fresh_http::FreshHttp>,
     /// Empty without a login; Discord may refresh it in READY.
     token: RwLock<String>,
     /// The API's base URL: Discord's, or the test server's.
@@ -787,6 +798,23 @@ fn redirects() -> reqwest::redirect::Policy {
     })
 }
 
+/// What every client of the account's requests, or a bot's, is made with.
+fn connecting(bot: bool) -> reqwest::ClientBuilder {
+    let http = if bot {
+        crate::net::configure(Client::builder()).user_agent(crate::botlogin::user_agent())
+    } else {
+        crate::net::configure(Client::builder())
+            .user_agent(client::user_agent())
+            .cookie_provider(crate::cookies::jar())
+    };
+    http.redirect(redirects())
+        .connect_timeout(std::time::Duration::from_secs(15))
+        // Requests to a host share one HTTP/2 connection. While some are
+        // waiting, a ping that goes unanswered closes it, so the next
+        // request opens a new one rather than waiting on a lost one.
+        .http2_keep_alive_interval(std::time::Duration::from_secs(10))
+}
+
 impl Api {
     pub fn new(token: String) -> Result<Self> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -794,20 +822,7 @@ impl Api {
         // none of the cookies Discord gave this device's people.
         let bot = crate::botlogin::is_bot(&token);
         let http = crate::fresh_http::FreshHttp::new(move || {
-            let http = if bot {
-                crate::net::configure(Client::builder()).user_agent(crate::botlogin::user_agent())
-            } else {
-                crate::net::configure(Client::builder())
-                    .user_agent(client::user_agent())
-                    .cookie_provider(crate::cookies::jar())
-            };
-            http.redirect(redirects())
-                .connect_timeout(std::time::Duration::from_secs(15))
-                // Requests to a host share one HTTP/2 connection. While some
-                // are waiting, a ping that goes unanswered closes it, so the
-                // next request opens a new one rather than waiting on a lost
-                // one.
-                .http2_keep_alive_interval(std::time::Duration::from_secs(10))
+            connecting(bot)
                 .http2_keep_alive_timeout(std::time::Duration::from_secs(10))
                 // Kept open, and pinged, while nothing is asked, as a browser
                 // keeps its connection to Discord: the next channel opened
@@ -824,6 +839,7 @@ impl Api {
         };
         Ok(Self {
             http,
+            uploads: std::sync::OnceLock::new(),
             token: RwLock::new(token),
             base,
             limits: Limits::default(),
@@ -1195,7 +1211,7 @@ impl Api {
             .send_checked(with_json(request, &form), solved.is_none(), false)
             .await?;
         let status = response.status();
-        let answer = body(response).await;
+        let answer = body(response, self.stall).await;
         if status.is_success() {
             return login_token(&answer);
         }
@@ -3179,6 +3195,24 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
+    /// The client to send files with now. A ping waits behind the file's own
+    /// bytes, and a storage says nothing until it has them all: on a slow or
+    /// lossy line the ten seconds other requests give it cut the file off,
+    /// which then went again from its start.
+    fn uploading(&self) -> Result<Client> {
+        if let Some(uploads) = self.uploads.get() {
+            return Ok(uploads.now());
+        }
+        let bot = crate::botlogin::is_bot(&self.token());
+        let made = crate::fresh_http::FreshHttp::new(move || {
+            connecting(bot)
+                .http2_keep_alive_timeout(crate::upload_progress::STALL)
+                .build()
+                .context("could not set up HTTPS")
+        })?;
+        Ok(self.uploads.get_or_init(|| made).now())
+    }
+
     /// Uploads a file to Discord's storage, as the official client does
     /// before sending a message with it.
     pub async fn upload(
@@ -3219,8 +3253,7 @@ impl Api {
         );
         // The upload URL is signed, so it takes no login.
         let sending = self
-            .http
-            .now()
+            .uploading()?
             .put(url)
             .header(header::CONTENT_LENGTH, length)
             .body(reqwest::Body::wrap(body))
@@ -3234,7 +3267,9 @@ impl Api {
             }
         };
         if !response.status().is_success() {
-            bail!("Discord's file storage answered {}.", response.status());
+            let status = response.status();
+            return Err(anyhow::Error::new(Refused(status))
+                .context(format!("Discord's file storage answered {status}.")));
         }
         Ok(Upload {
             filename: filename.to_owned(),
@@ -5803,11 +5838,13 @@ impl Api {
         if response.content_length().is_some_and(|size| size > limit) {
             return Err(TooLarge.into());
         }
-        let version = version(response.headers());
-        let mut size = 0;
-        // The breaks since the file last got further by a good part.
+        let mut version = version(response.headers());
+        let mut size = 0u64;
+        // The breaks since the file last got further by a good part, and how
+        // far that was: one that starts over and breaks there again got no
+        // further, or it would start over for good.
         let mut breaks = 0;
-        let mut since = 0;
+        let mut since = 0u64;
         loop {
             let error = match self.next_chunk(&mut response).await {
                 Ok(Some(chunk)) => {
@@ -5821,10 +5858,10 @@ impl Api {
                 Ok(None) => break,
                 Err(error) => error,
             };
-            if size - since >= FURTHER {
+            if size >= since + FURTHER {
                 breaks = 0;
             }
-            since = size;
+            since = size.max(since);
             let goes_on;
             (response, goes_on) = self
                 .rest(url, version.as_ref(), size, &mut breaks, CONTINUES, error)
@@ -5833,7 +5870,8 @@ impl Api {
                 file.set_len(0)
                     .and_then(|()| file.rewind())
                     .context("could not keep the file")?;
-                (size, since) = (0, 0);
+                size = 0;
+                version = self::version(response.headers());
             }
         }
         file.flush().context("could not keep the file")?;
@@ -6039,7 +6077,7 @@ impl Api {
     /// person hears how long to wait instead.
     async fn json_once(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.send_request(request, false).await?;
-        let body = noted_bytes(response)
+        let body = noted_bytes(response, self.stall)
             .await
             .context("could not read Discord's answer")?;
         serde_json::from_slice(&body).context("could not understand Discord's answer")
@@ -6047,7 +6085,7 @@ impl Api {
 
     pub(crate) async fn json(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.execute(request).await?;
-        let body = noted_bytes(response)
+        let body = noted_bytes(response, self.stall)
             .await
             .context("could not read Discord's answer")?;
         serde_json::from_slice(&body).context("could not understand Discord's answer")
@@ -6061,7 +6099,7 @@ impl Api {
     /// `null`.
     async fn json_or_null(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.execute(request).await?;
-        let body = noted_bytes(response)
+        let body = noted_bytes(response, self.stall)
             .await
             .context("could not read Discord's answer")?;
         if body.is_empty() {
@@ -6074,7 +6112,7 @@ impl Api {
     /// solution goes with it (`solved`): Discord takes a solution once.
     async fn json_unless_solved(&self, request: RequestBuilder, solved: bool) -> Result<Value> {
         let response = self.send_request(request, !solved).await?;
-        let body = noted_bytes(response)
+        let body = noted_bytes(response, self.stall)
             .await
             .context("could not read Discord's answer")?;
         if body.is_empty() {
@@ -6101,7 +6139,7 @@ impl Api {
     async fn purchase_once(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.send_checked(request, false, false).await?;
         let status = response.status();
-        let answer = body(response).await;
+        let answer = body(response, self.stall).await;
         if status.is_success() {
             return Ok(answer);
         }
@@ -6125,6 +6163,7 @@ impl Api {
         again: bool,
         check: bool,
     ) -> Result<Response> {
+        crate::net::tunnel_opened().await;
         let (client, request) = request.build_split();
         let mut request = request.context("could not build the request")?;
         let route = limits::route(request.method(), request.url().path());
@@ -6278,7 +6317,7 @@ impl Api {
                 self.refusals.answered(status);
             }
             if status == StatusCode::UNAUTHORIZED && linked {
-                let body = body(response).await;
+                let body = body(response, self.stall).await;
                 // Discord's answer to a login it no longer takes, rather than
                 // to one request.
                 let current = !replaced_login(sent_with.as_deref(), &self.token());
@@ -6316,10 +6355,10 @@ impl Api {
                 if !check {
                     return Ok(response);
                 }
-                return checked(response).await;
+                return checked(response, self.stall).await;
             }
             let headers = response.headers().clone();
-            let body = body(response).await;
+            let body = body(response, self.stall).await;
             self.limits.limited(&route, &headers, &body);
             let Some(next) = again else {
                 // A 429 without Discord's JSON says the wait in its header.
@@ -6356,22 +6395,38 @@ pub(crate) enum GameList {
 }
 
 /// Turns Discord's refusals into errors a person can act on.
-async fn checked(response: Response) -> Result<Response> {
+async fn checked(response: Response, stall: std::time::Duration) -> Result<Response> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
     }
-    Err(refusal(status, &body(response).await))
+    Err(refusal(status, &body(response, stall).await))
 }
 
 /// An answer's bytes, noted for Devtools with the request they answer:
-/// refusals too, which are when the body matters most.
-async fn noted_bytes(response: Response) -> reqwest::Result<bytes::Bytes> {
+/// refusals too, which are when the body matters most. One that stops for
+/// `stall` gives up: HTTP/1.1, as through some proxies, has no ping to tell
+/// that its connection died, and a channel then loaded until BACKCORD closed.
+async fn noted_bytes(mut response: Response, stall: std::time::Duration) -> Result<bytes::Bytes> {
     let noted = response
         .extensions()
         .get::<crate::devtools::RequestId>()
         .copied();
-    let body = response.bytes().await?;
+    let mut parts = Vec::new();
+    while let Some(part) = tokio::time::timeout(stall, response.chunk())
+        .await
+        .map_err(|_| Silent)??
+    {
+        parts.push(part);
+    }
+    let body = match parts.pop() {
+        Some(only) if parts.is_empty() => only,
+        Some(last) => {
+            parts.push(last);
+            parts.concat().into()
+        }
+        None => bytes::Bytes::new(),
+    };
     if let Some(crate::devtools::RequestId(noted)) = noted {
         crate::devtools::answered(noted, |request| {
             request.bytes = Some(body.len() as u64);
@@ -6382,8 +6437,8 @@ async fn noted_bytes(response: Response) -> reqwest::Result<bytes::Bytes> {
 }
 
 /// An answer's JSON body, or null.
-async fn body(response: Response) -> Value {
-    match noted_bytes(response).await {
+async fn body(response: Response, stall: std::time::Duration) -> Value {
+    match noted_bytes(response, stall).await {
         Ok(body) => serde_json::from_slice(&body).unwrap_or_default(),
         Err(_) => Value::Null,
     }
@@ -7007,6 +7062,83 @@ mod tests {
         assert_eq!(super::lost(&refused), None);
     }
 
+    /// A storage that failed for a moment had the message fail with its
+    /// files; one that refused them still does.
+    #[tokio::test]
+    async fn files_the_storage_failed_to_take_go_again() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for (answer, lost) in [
+            ("503 Service Unavailable", Some(super::Lost::Upload)),
+            ("403 Forbidden", None),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let storage = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                // The whole file: a socket closed on bytes unread takes its
+                // answer with it.
+                let mut request = Vec::new();
+                while !request.ends_with(b"hello") {
+                    let got = socket.read_buf(&mut request).await.unwrap();
+                    assert!(got > 0, "the file was cut short");
+                }
+                let answer = format!("HTTP/1.1 {answer}\r\ncontent-length: 0\r\n\r\n");
+                socket.write_all(answer.as_bytes()).await.unwrap();
+                std::future::pending::<()>().await;
+            });
+            let target = format!(
+                r#"{{"attachments":[{{"upload_url":"{storage}/up","upload_filename":"a/b"}}]}}"#
+            );
+            let target: &'static str = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{target}",
+                target.len()
+            )
+            .leak();
+            let mut api = super::Api::anonymous().unwrap();
+            api.base = breaks_off(vec![target]).await.0;
+            let error = api
+                .upload("1", "a.txt", b"hello".to_vec(), None)
+                .await
+                .map(drop)
+                .map_err(super::unposted)
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("Discord's file storage answered {answer}.")
+            );
+            assert_eq!(super::lost(&error), lost);
+            // Of the message itself, Discord may have taken it.
+            let message = super::refusal(super::StatusCode::BAD_GATEWAY, &super::Value::Null);
+            assert_eq!(super::lost(&message), None);
+        }
+    }
+
+    /// An answer whose connection stays open and sends no more was waited
+    /// for until BACKCORD closed.
+    #[tokio::test]
+    async fn an_answer_that_stops_halfway_gives_up() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut api = super::Api::anonymous().unwrap();
+        api.base = format!("http://{}", listener.local_addr().unwrap());
+        api.stall = std::time::Duration::from_millis(200);
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 4096]).await.unwrap();
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"id\"")
+                .await
+                .unwrap();
+            std::future::pending::<()>().await;
+        });
+        let asked = api.json(api.request(super::Method::GET, "/x"));
+        let error = tokio::time::timeout(std::time::Duration::from_secs(10), asked)
+            .await
+            .expect("it gives up")
+            .unwrap_err();
+        assert_eq!(super::lost(&error), Some(super::Lost::Unsure));
+    }
+
     /// An answer that breaks off halfway leaves it unsure whether Discord
     /// did what was asked.
     #[tokio::test]
@@ -7301,6 +7433,28 @@ mod tests {
         let mut file = tempfile::tempfile().unwrap();
         let url = format!("{base}/a.zip");
         assert!(api.fill(&url, &mut file, 1 << 10).await.is_err());
+    }
+
+    /// Where no ranges are taken each answer is the whole file, and one that
+    /// broke past its first MiB each time was downloaded again for good.
+    #[tokio::test]
+    async fn a_download_that_only_starts_over_gives_up() {
+        let part = "a".repeat(super::FURTHER as usize + 1);
+        let whole: &'static str = format!(
+            "HTTP/1.1 200 OK\r\netag: \"a\"\r\ncontent-length: {}\r\n\r\n{part}",
+            super::FURTHER * 2
+        )
+        .leak();
+        // One more than it may ask for.
+        let answers = vec![whole; super::CONTINUES as usize + 2];
+        let api = super::Api::anonymous().unwrap();
+        let (base, asked) = breaks_off(answers).await;
+        let mut file = tempfile::tempfile().unwrap();
+        let url = format!("{base}/a.zip");
+        let filled = api.fill(&url, &mut file, super::FURTHER * 4).await;
+        assert!(filled.is_err());
+        assert!(!asked.is_finished(), "it was asked for again and again");
+        asked.abort();
     }
 
     /// A preview whose connection broke near its end was downloaded again

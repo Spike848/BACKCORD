@@ -63,7 +63,10 @@ BACKCORD follows the rules Discord documents for every client:
 - **HTTP rate limits.** Each request's route maps to the bucket Discord names in
   `X-RateLimit-Bucket`. Discord counts a bucket apart for each major ID, the
   channel, server or webhook, so BACKCORD keys its count by both: sending in one
-  channel doesn't hold back another. BACKCORD waits for an empty bucket to reset
+  channel doesn't hold back another. An invite's code or a stream's key isn't
+  one: they share their route's bucket. An answer counts only the requests
+  Discord had by then, so those still on their way stay counted beside it
+  (`Bucket::answered`). BACKCORD waits for an empty bucket to reset
   before it asks again. It also waits after a global 429, marked so in the
   headers or the body. If Discord still answers 429, BACKCORD waits the body's
   `retry_after`, or `Retry-After`, or a second when Discord names neither, and
@@ -184,8 +187,10 @@ BACKCORD follows the rules Discord documents for every client:
   comes whole again); a refusal isn't asked again. A GET to Discord's API whose
   connection breaks before any answer goes once more, within the rate limits;
   nothing else does, as Discord may have done it already. A GET that Discord
-  doesn't begin to answer within 30 seconds gives up (`SILENCE`); a slow
-  answer that began doesn't, nor does anything but a GET. A preview or picture
+  doesn't begin to answer within 30 seconds gives up (`SILENCE`); nothing
+  but a GET does. A slow answer that began is waited for as long as its bytes
+  come, whatever was asked, and given up once they stop for 20 seconds
+  (`STALL`). A preview or picture
   that breaks off goes on from its bytes once, after a second, before its own
   tries start it over.
 

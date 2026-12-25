@@ -158,6 +158,9 @@ pub struct Renderer {
     image_cache: std::cell::RefCell<image::Cache>,
 
     staging_belt: crate::belt::StagingBelt,
+    /// BACKCORD port: the size and scale the layers were last prepared at,
+    /// with nothing drawn in them since.
+    prepared: Option<(Size<u32>, f32)>,
     /// BACKCORD port: when its last frame was drawn for the window.
     presented: Option<std::time::Instant>,
     /// BACKCORD port: where the frames that change little are drawn, when
@@ -180,6 +183,7 @@ impl Renderer {
             triangle: None,
             text: text::State::new(),
             text_viewport: engine.text_pipeline.create_viewport(&engine.device),
+            prepared: None,
             presented: None,
             canvas: canvas::wanted().then(canvas::Canvas::default),
 
@@ -198,6 +202,12 @@ impl Renderer {
 
             engine,
         }
+    }
+
+    /// BACKCORD port: the layer to draw in, and how.
+    fn layer(&mut self) -> (&mut Layer, Transformation) {
+        self.prepared = None;
+        self.layers.current_mut()
     }
 
     fn draw(
@@ -338,6 +348,7 @@ impl Renderer {
     /// which iced draws anew, uploads again what it draws.
     pub(crate) fn release(&mut self) {
         self.layers = layer::Stack::new();
+        self.prepared = None;
         self.quad = quad::State::new();
         self.triangle = None;
         if let Some(canvas) = &mut self.canvas {
@@ -488,6 +499,11 @@ impl Renderer {
             viewport.physical_size(),
         ));
 
+        // BACKCORD port: only pictures and parts were put in them since: the
+        // letters are as they were.
+        let now = Some((viewport.physical_size(), scale_factor));
+        let still = std::mem::replace(&mut self.prepared, now) == now;
+
         self.layers.merge();
 
         for layer in self.layers.iter() {
@@ -589,6 +605,7 @@ impl Renderer {
                     &layer.text,
                     layer.bounds,
                     Transformation::scale(scale_factor),
+                    still,
                 );
 
                 prepare_span.finish();
@@ -1030,12 +1047,13 @@ impl core::Renderer for Renderer {
         // BACKCORD port: Appearance's corner roundness.
         let mut quad = quad;
         quad.border.radius = corners::corners(quad.border.radius, quad.bounds);
-        let (layer, transformation) = self.layers.current_mut();
+        let (layer, transformation) = self.layer();
         layer.draw_quad(quad, background, transformation);
     }
 
     fn reset(&mut self, new_bounds: Rectangle) {
         self.layers.reset(new_bounds);
+        self.prepared = None;
         // BACKCORD port: it's drawn anew.
         if let Some(canvas) = &mut self.canvas {
             canvas.anew();
@@ -1093,7 +1111,7 @@ impl core::text::Renderer for Renderer {
                 clip_bounds,
             )
         });
-        let (layer, transformation) = self.layers.current_mut();
+        let (layer, transformation) = self.layer();
 
         layer.draw_paragraph(
             text,
@@ -1111,7 +1129,7 @@ impl core::text::Renderer for Renderer {
         color: Color,
         clip_bounds: Rectangle,
     ) {
-        let (layer, transformation) = self.layers.current_mut();
+        let (layer, transformation) = self.layer();
         layer.draw_editor(editor, position, color, clip_bounds, transformation);
     }
 
@@ -1125,14 +1143,14 @@ impl core::text::Renderer for Renderer {
         ghost::note(|| {
             ghost::Command::Text(text.clone(), position, color, clip_bounds)
         });
-        let (layer, transformation) = self.layers.current_mut();
+        let (layer, transformation) = self.layer();
         layer.draw_text(text, position, color, clip_bounds, transformation);
     }
 }
 
 impl graphics::text::Renderer for Renderer {
     fn fill_raw(&mut self, raw: graphics::text::Raw) {
-        let (layer, transformation) = self.layers.current_mut();
+        let (layer, transformation) = self.layer();
         layer.draw_text_raw(raw, transformation);
     }
 }
@@ -1165,7 +1183,7 @@ impl core::image::Renderer for Renderer {
         ghost::note(|| {
             ghost::Command::Image(image.clone(), bounds, clip_bounds)
         });
-        let (layer, transformation) = self.layers.current_mut();
+        let (layer, transformation) = self.layer();
         layer.draw_raster(image, bounds, clip_bounds, transformation);
     }
 }
@@ -1182,7 +1200,7 @@ impl core::svg::Renderer for Renderer {
         bounds: Rectangle,
         clip_bounds: Rectangle,
     ) {
-        let (layer, transformation) = self.layers.current_mut();
+        let (layer, transformation) = self.layer();
         layer.draw_svg(svg, bounds, clip_bounds, transformation);
     }
 }
@@ -1199,12 +1217,12 @@ impl graphics::mesh::Renderer for Renderer {
             "Mesh indices length must be a multiple of 3"
         );
 
-        let (layer, transformation) = self.layers.current_mut();
+        let (layer, transformation) = self.layer();
         layer.draw_mesh(mesh, transformation);
     }
 
     fn draw_mesh_cache(&mut self, cache: mesh::Cache) {
-        let (layer, transformation) = self.layers.current_mut();
+        let (layer, transformation) = self.layer();
         layer.draw_mesh_cache(cache, transformation);
     }
 }
@@ -1219,7 +1237,7 @@ impl graphics::geometry::Renderer for Renderer {
     }
 
     fn draw_geometry(&mut self, geometry: Self::Geometry) {
-        let (layer, transformation) = self.layers.current_mut();
+        let (layer, transformation) = self.layer();
 
         match geometry {
             Geometry::Live {
@@ -1256,7 +1274,7 @@ impl graphics::geometry::Renderer for Renderer {
 
 impl primitive::Renderer for Renderer {
     fn draw_primitive(&mut self, bounds: Rectangle, primitive: impl Primitive) {
-        let (layer, transformation) = self.layers.current_mut();
+        let (layer, transformation) = self.layer();
         layer.draw_primitive(bounds, primitive, transformation);
     }
 }

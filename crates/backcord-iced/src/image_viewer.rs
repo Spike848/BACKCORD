@@ -840,16 +840,22 @@ impl<'a> View<'a> {
     /// picture.
     fn step_buttons(self) -> Element<'a, Message> {
         let step = |icon: Icon, label: &'static str, by: isize| {
-            let face = button(self.cx.look.glyph(icon, 28, Color::WHITE).boxed(STEP))
-                .padding(0)
-                .width(STEP)
-                .height(STEP)
-                .on_press(Message::Image(Event::Step(by)))
-                .style(crate::controls::lit_style(
-                    Some(STEP_GROUND),
-                    STEP_LIT,
-                    STEP / 2.0,
-                ));
+            let face = crate::widgets::press::key_button(
+                label,
+                self.cx.look.theme.accent,
+                STEP / 2.0,
+                Some(Message::Image(Event::Step(by))),
+                button(self.cx.look.glyph(icon, 28, Color::WHITE).boxed(STEP))
+                    .padding(0)
+                    .width(STEP)
+                    .height(STEP)
+                    .on_press(Message::Image(Event::Step(by)))
+                    .style(crate::controls::lit_style(
+                        Some(STEP_GROUND),
+                        STEP_LIT,
+                        STEP / 2.0,
+                    )),
+            );
             iced::widget::tooltip(
                 face,
                 crate::controls::tip(self.cx.look.theme, label),

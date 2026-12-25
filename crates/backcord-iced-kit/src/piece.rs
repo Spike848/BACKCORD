@@ -378,6 +378,9 @@ struct State {
     paragraph: Paragraph,
     /// Where an elided line is cut, and the ellipsis drawn there.
     cut: Option<(f32, Paragraph)>,
+    /// Where each span's text is, by the span's place, in order: worked out
+    /// once as it's shaped, as every redraw asks for it.
+    regions: Vec<(usize, Rectangle)>,
     /// The last place reported while dragging, so moving within a glyph
     /// reports nothing.
     reported: Option<Mark>,
@@ -442,6 +445,47 @@ impl State {
     fn seen(&self, bounds: Rectangle) -> f32 {
         self.cut.as_ref().map_or(bounds.width, |(at, _)| *at)
     }
+
+    /// Where the span at `index` is, from the piece's top left: a region
+    /// for each of its lines.
+    fn regions(&self, index: usize) -> impl Iterator<Item = Rectangle> {
+        let start = self.regions.partition_point(|(span, _)| *span < index);
+        self.regions[start..]
+            .iter()
+            .take_while(move |(span, _)| *span == index)
+            .map(|(_, region)| *region)
+    }
+}
+
+/// Where each span's glyphs are, by the span's place, in one walk of the
+/// text. iced's own `span_bounds` walks it all for each span, which a
+/// message of a thousand code spans made of every frame, and takes glyphs
+/// to run rightwards: those of a right-to-left line, which come right to
+/// left, got a region beside them, and a span that's in two places on a
+/// line, as mixed directions leave one, only its first.
+fn span_regions(paragraph: &Paragraph) -> Vec<(usize, Rectangle)> {
+    let mut regions: Vec<(usize, Rectangle)> = Vec::new();
+    for run in paragraph.buffer().layout_runs() {
+        // The glyphs before in the same span and line go on in its region.
+        let line = regions.len();
+        for glyph in run.glyphs {
+            let here = Rectangle::new(
+                Point::new(glyph.x, run.line_top + glyph.y),
+                Size::new(glyph.w, glyph.line_height_opt.unwrap_or(run.line_height)),
+            );
+            match regions[line..].last_mut() {
+                Some((span, region)) if *span == glyph.metadata && region.y == here.y => {
+                    let end = (region.x + region.width).max(here.x + here.width);
+                    region.x = region.x.min(here.x);
+                    region.width = end - region.x;
+                }
+                _ => regions.push((glyph.metadata, here)),
+            }
+        }
+    }
+    // Stable: a span's own regions stay in their lines' order.
+    regions.sort_by_key(|(span, _)| *span);
+    regions
 }
 
 /// `content` on one line in the piece's own font, never wrapped.
@@ -498,6 +542,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             width: -1.0,
             paragraph: Paragraph::default(),
             cut: None,
+            regions: Vec::new(),
             reported: None,
             titled: None,
         })
@@ -542,6 +587,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         }
         let bounds = state.paragraph.min_bounds();
         if !same {
+            state.regions = span_regions(&state.paragraph);
             state.cut = (self.elided && bounds.width > width + 0.5).then(|| {
                 let tail = one_line("…", self.size, self.line_height);
                 let at = cut_across(&state.paragraph, width, tail.min_width());
@@ -581,7 +627,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             joined.clear();
             let text = self.spans.iter().enumerate();
             joined.extend(
-                text.filter(|(index, _)| !self.pads.contains(index))
+                text.filter(|(index, _)| self.pads.binary_search(index).is_err())
                     .map(|(_, span)| &*span.text),
             );
             operation.text(None, layout.bounds(), joined);
@@ -614,12 +660,10 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                             let local = Point::ORIGIN + (at - bounds.position());
                             if let Some(region) =
                                 state.paragraph.hit_span(local).and_then(|index| {
-                                    let regions = state.paragraph.span_bounds(index);
-                                    regions
-                                        .iter()
+                                    state
+                                        .regions(index)
                                         .find(|region| region.contains(local))
-                                        .or(regions.first())
-                                        .copied()
+                                        .or_else(|| state.regions(index).next())
                                 })
                             {
                                 // From the press, which the window knows the
@@ -652,7 +696,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             Event::Window(iced::window::Event::RedrawRequested(now)) => {
                 let seen = state.seen(bounds);
                 for (index, moving) in &self.moving {
-                    for region in state.paragraph.span_bounds(*index) {
+                    for region in state.regions(*index) {
                         if region.x >= seen {
                             continue;
                         }
@@ -816,9 +860,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                 None => bounds.expand(4.0),
             };
             let regions: Vec<Rectangle> = state
-                .paragraph
-                .span_bounds(index)
-                .into_iter()
+                .regions(index)
                 .filter_map(|region| {
                     (region + translation)
                         .intersection(&shown)
@@ -891,7 +933,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             renderer.fill_paragraph(&state.paragraph, bounds.position(), self.color, *viewport);
         }
         for (index, picture) in &self.pictures {
-            for region in state.paragraph.span_bounds(*index) {
+            for region in state.regions(*index) {
                 if region.x >= seen {
                     continue;
                 }
@@ -900,7 +942,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             }
         }
         for (index, moving) in &self.moving {
-            for region in state.paragraph.span_bounds(*index) {
+            for region in state.regions(*index) {
                 if region.x >= seen {
                     continue;
                 }
@@ -920,7 +962,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         let (_, ground, ink) = self.titles?;
         let state = tree.state.downcast_ref::<State>();
         let (index, title) = state.titled.as_ref()?;
-        let region = state.paragraph.span_bounds(*index).into_iter().next()?;
+        let region = state.regions(*index).next()?;
         let anchor = region + (layout.bounds().position() - Point::ORIGIN) + translation;
         Some(iced::advanced::overlay::Element::new(Box::new(Title {
             text: title.clone(),
@@ -1156,6 +1198,75 @@ mod tests {
         assert_eq!(without_pads(&spans, &pads, 1, 2), 1, "in the pad");
         assert_eq!(with_pads(&spans, &pads, 0, 1), 1, "another line");
         assert_eq!(with_pads(&spans, &pads, 1, usize::MAX), usize::MAX);
+    }
+
+    /// `words` shaped as spans, in `room`.
+    fn spanned(words: &[&'static str], room: f32) -> Paragraph {
+        let spans: Vec<Span<'_, (), Font>> = words.iter().map(|word| Span::new(*word)).collect();
+        Paragraph::with_spans(text::Text {
+            content: spans.as_slice(),
+            bounds: Size::new(room, f32::INFINITY),
+            size: Pixels(14.0),
+            line_height: LineHeight::Absolute(Pixels(18.0)),
+            font: REGULAR,
+            align_x: text::Alignment::Default,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: text::Shaping::Advanced,
+            wrapping: Wrapping::WordOrGlyph,
+        })
+    }
+
+    /// Left to right they're iced's own, a region for each line.
+    #[test]
+    fn each_spans_regions_are_where_iced_has_them() {
+        let paragraph = spanned(
+            &["some ", "words that wrap more than once", "\nand", " on"],
+            90.0,
+        );
+        let regions = span_regions(&paragraph);
+        for span in 0..4 {
+            let own: Vec<Rectangle> = regions
+                .iter()
+                .filter(|(place, _)| *place == span)
+                .map(|(_, region)| *region)
+                .collect();
+            let iced = paragraph.span_bounds(span);
+            assert_eq!(own.len(), iced.len(), "span {span}");
+            for (own, iced) in own.iter().zip(&iced) {
+                assert_eq!(own.position(), iced.position(), "span {span}");
+                assert!((own.width - iced.width).abs() < 0.05, "{own:?} {iced:?}");
+                assert_eq!(own.height, iced.height, "span {span}");
+            }
+        }
+        assert!(regions.iter().filter(|(span, _)| *span == 1).count() > 1);
+        assert!(regions.is_sorted_by_key(|(span, _)| *span));
+    }
+
+    /// A right-to-left line's glyphs come from its right: a spoiler's cover
+    /// or a code's ground lay to the right of its words, past the line.
+    #[test]
+    fn a_right_to_left_spans_region_is_over_its_words() {
+        let paragraph = spanned(&["שלום ", "עולם גדול", " טוב"], 400.0);
+        let regions = span_regions(&paragraph);
+        for span in 0..3 {
+            let (mut left, mut right) = (f32::MAX, f32::MIN);
+            for run in paragraph.buffer().layout_runs() {
+                assert!(run.rtl);
+                for glyph in run.glyphs.iter().filter(|glyph| glyph.metadata == span) {
+                    left = left.min(glyph.x);
+                    right = right.max(glyph.x + glyph.w);
+                }
+            }
+            let found: Vec<_> = regions.iter().filter(|(place, _)| *place == span).collect();
+            let [(_, region)] = found[..] else {
+                panic!("one region for span {span}: {found:?}");
+            };
+            assert!((region.x - left).abs() < 0.05, "{region:?} from {left}");
+            assert!(
+                (region.x + region.width - right).abs() < 0.05,
+                "{region:?} to {right}"
+            );
+        }
     }
 
     /// The room is as wide as its size says, and goes to the next line

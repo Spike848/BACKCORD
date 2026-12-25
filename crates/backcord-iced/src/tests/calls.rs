@@ -163,6 +163,127 @@ fn a_mute_outlives_its_call_and_is_its_accounts_own() {
     assert_eq!(crate::account::silenced(&app), (false, false));
 }
 
+/// Muted and deafened from the card, then speaking and hearing in the call:
+/// the next one starts as that one was left, not as the card had it before.
+#[test]
+fn how_a_call_was_left_outlives_what_the_card_said_before_it() {
+    let (mut app, _folder) = lounge_to_join();
+    crate::call::toggle_on_join(&mut app, false);
+    crate::call::toggle_on_join(&mut app, true);
+    assert_eq!(crate::account::silenced(&app), (true, true));
+    lounge_says(&mut app, true, false, false);
+    lounge_says(&mut app, true, true, false);
+    lounge_says(&mut app, false, false, false);
+    change(&mut app, |state| state.voice = voice::State::default());
+    assert_eq!(crate::account::silenced(&app), (false, false));
+}
+
+/// Rejoined from a file that doesn't say how the account was left, a call is
+/// muted, and deafened too when the card said so.
+#[test]
+fn an_older_files_deafening_counts_as_it_joins_again() {
+    let kept = killed_in_lounge((false, false, false));
+    let (mut app, _folder) = lounge_to_join();
+    app.layout.hushed.clear();
+    app.layout.deafen_on_join = true;
+    app.layout.last_voice = kept.last_voice;
+    app.client.sent.clear();
+    let _ = app.sync();
+    assert_eq!(told_the_call(&mut app), ["join"]);
+    assert_eq!(crate::account::silenced(&app), (true, true));
+    lounge_says(&mut app, true, false, false);
+    assert_eq!(told_the_call(&mut app), ["deafen"]);
+}
+
+/// A mic test deafens the call while it runs: left or killed meanwhile, the
+/// next one doesn't start deafened. What's done once it's over is kept.
+#[test]
+fn a_mic_tests_deafening_isnt_kept() {
+    let left = |app: &App| app.layout.joins(Some("1"));
+    let (mut app, _folder) = lounge_to_join();
+    lounge_says(&mut app, true, false, false);
+    lounge_says(&mut app, false, false, false);
+    let _ = crate::call::update(&mut app, Event::MicTest);
+    assert_eq!(told_the_call(&mut app).last(), Some(&"deafen"));
+    lounge_says(&mut app, true, true, true);
+    assert_eq!(left(&app), (true, false));
+    // Over, the call says so a moment later.
+    let _ = crate::call::update(&mut app, Event::MicTest);
+    assert_eq!(told_the_call(&mut app), ["undeafen"]);
+    let _ = app.sync();
+    assert_eq!(left(&app), (true, false));
+    lounge_says(&mut app, false, false, false);
+    lounge_says(&mut app, true, true, true);
+    assert_eq!(left(&app), (true, true), "deafened by hand");
+    lounge_says(&mut app, false, false, false);
+    let _ = crate::call::update(&mut app, Event::MicTest);
+    lounge_says(&mut app, true, true, true);
+    change(&mut app, |state| state.voice = voice::State::default());
+    assert_eq!(crate::account::silenced(&app), (false, false));
+}
+
+/// Muted in the main window with a chat window open, a call in that one
+/// opened the microphone; and what was muted there was forgotten.
+#[test]
+fn a_mute_is_kept_across_the_chat_windows() {
+    use crate::{app::Message, chatwin};
+    let (mut main, folder) = lounge_to_join();
+    main.layout.prefs.chatwin = Some(true);
+    let room = "discord:10:11".to_owned();
+    let _ = main.update(Message::ChatWin(chatwin::Event::Open(room.clone())));
+    chatwin::TOLD.with_borrow_mut(Vec::clear);
+    crate::call::toggle_on_join(&mut main, false);
+    let _ = main.update(Message::Nothing);
+    let _ = main.update(Message::Nothing);
+    let mut told = chatwin::TOLD.take();
+    told.retain(|line| line.starts_with("hushed "));
+    assert_eq!(
+        told,
+        [r#"hushed ["1",{"muted":true,"deafened":false}]"#],
+        "once"
+    );
+
+    let (mut chat, _folder) = lounge_to_join();
+    chatwin::set_child(Some(&room));
+    let muted = crate::layout::Hushed {
+        muted: true,
+        deafened: false,
+    };
+    let told = chatwin::Event::Hushed("1".into(), muted);
+    let _ = chat.update(Message::ChatWin(told));
+    chat.client.sent.clear();
+    lounge_says(&mut chat, true, false, false);
+    assert!(told_the_call(&mut chat).is_empty(), "no microphone");
+    lounge_says(&mut chat, false, false, false);
+    lounge_says(&mut chat, true, true, true);
+    chatwin::set_child(None);
+
+    assert_eq!(crate::account::silenced(&main), (true, false));
+    chatwin::hear_asked();
+    let _ = main.sync();
+    assert_eq!(crate::account::silenced(&main), (true, true));
+    assert_eq!(main.layout.joins(Some("1")), (true, true));
+    crate::layout::flush(folder.path());
+    let kept = crate::layout::Layout::read(folder.path());
+    assert_eq!(kept.joins(Some("1")), (true, true), "for the next start");
+}
+
+/// With no Discord account linked, a Matrix call's mute is kept as well, by
+/// the Matrix account.
+#[test]
+fn a_matrix_calls_mute_outlives_it_too() {
+    let (mut app, _folder) = lounge_to_join();
+    app.client.app.state.discord_user = None;
+    app.client.app.state.account = Some("@me:test".into());
+    lounge_says(&mut app, true, false, false);
+    lounge_says(&mut app, false, false, false);
+    lounge_says(&mut app, true, false, false);
+    change(&mut app, |state| state.voice = voice::State::default());
+    assert_eq!(crate::account::silenced(&app), (true, false));
+    crate::call::toggle_on_join(&mut app, false);
+    assert_eq!(app.layout.joins(Some("@me:test")), (true, false));
+}
+
 /// Whatever restarts BACKCORD says so when that ends a call, as the updater
 /// does: Safe Mode's button, its banner's and the command palette's.
 #[test]
@@ -3279,6 +3400,9 @@ fn the_arrows_step_through_the_soundboards_sounds() {
     );
     assert_eq!(step(&[], Some(0), Way::Down), None);
     let (mut app, _folder) = soundboard_open();
+    for sound in ["Airhorn", "Toot"] {
+        assert!(super::tabs_to(&app, sound), "Tab reaches {sound} too");
+    }
     let press = |named| {
         crate::app::Message::Key(keyboard::Key::Named(named), keyboard::Modifiers::default())
     };

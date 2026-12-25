@@ -281,6 +281,7 @@ impl<'a> View<'a> {
         } else {
             theme.text
         };
+        let said = title.clone();
         let mut names = column![text(title).size(14).font(SEMIBOLD).color(ink)].spacing(2);
         let under = match lock {
             Some(CommandLock::Application) => {
@@ -316,25 +317,30 @@ impl<'a> View<'a> {
             16,
             theme.muted,
         ));
-        button(face)
-            .padding([8, 12])
-            .width(Length::Fill)
-            .on_press_maybe(
-                (lock.is_none() && !commands.busy)
-                    .then(|| input(CommandInput::Open(entry.to_owned()))),
-            )
-            .style(controls::outlined_lit_style(
-                theme.sunken,
-                if lock.is_none() {
-                    theme.hover
-                } else {
-                    theme.sunken
-                },
-                theme.line,
-                theme.line,
-                8.0,
-            ))
-            .into()
+        crate::widgets::press::key_button(
+            said,
+            theme.accent,
+            8.0,
+            (lock.is_none() && !commands.busy).then(|| input(CommandInput::Open(entry.to_owned()))),
+            button(face)
+                .padding([8, 12])
+                .width(Length::Fill)
+                .on_press_maybe(
+                    (lock.is_none() && !commands.busy)
+                        .then(|| input(CommandInput::Open(entry.to_owned()))),
+                )
+                .style(controls::outlined_lit_style(
+                    theme.sunken,
+                    if lock.is_none() {
+                        theme.hover
+                    } else {
+                        theme.sunken
+                    },
+                    theme.line,
+                    theme.line,
+                    8.0,
+                )),
+        )
     }
 
     /// What Command Permissions opens over the settings: the editor, and
@@ -605,21 +611,30 @@ impl<'a> View<'a> {
             let (rest, lit) = (on.then_some(fill), theme.hover);
             let enabled = press.is_some();
             tooltip(
-                button(look.glyph(icon, 16, ink).boxed(Length::Fill))
-                    .padding(0)
-                    .width(HALF)
-                    .height(HALVES)
-                    .on_press_maybe(press)
-                    .style(move |_, status| button::Style {
-                        background: rest
-                            .or((enabled && controls::lights(status)).then_some(lit))
-                            .map(Into::into),
-                        border: iced::Border {
-                            radius: crate::style::corners(round),
+                crate::widgets::press::press(
+                    label,
+                    crate::widgets::press::Role::Option { chosen: on },
+                    theme.accent,
+                    press.clone(),
+                )
+                .round(4.0, -1.0)
+                .wrap(
+                    button(look.glyph(icon, 16, ink).boxed(Length::Fill))
+                        .padding(0)
+                        .width(HALF)
+                        .height(HALVES)
+                        .on_press_maybe(press)
+                        .style(move |_, status| button::Style {
+                            background: rest
+                                .or((enabled && controls::lights(status)).then_some(lit))
+                                .map(Into::into),
+                            border: iced::Border {
+                                radius: crate::style::corners(round),
+                                ..Default::default()
+                            },
                             ..Default::default()
-                        },
-                        ..Default::default()
-                    }),
+                        }),
+                ),
                 controls::tip(theme, label),
                 tooltip::Position::Top,
             )
@@ -695,24 +710,33 @@ impl<'a> View<'a> {
             };
             let mark = self.command_mark(commands, marks, candidate.kind, &candidate.id, &name);
             list = list.push(
-                button(
-                    container(
-                        row![
-                            look.checkbox(ticked, false),
-                            mark,
-                            elide(name).size(16).color(theme.text)
-                        ]
-                        .spacing(form::TIGHT)
+                crate::widgets::press::press(
+                    name.as_str(),
+                    crate::widgets::press::Role::Switch(ticked),
+                    theme.accent,
+                    Some(input(CommandInput::Pick(candidate.id.clone()))),
+                )
+                .round(4.0, -1.0)
+                .wrap(
+                    button(
+                        container(
+                            row![
+                                look.checkbox(ticked, false),
+                                mark,
+                                elide(name).size(16).color(theme.text)
+                            ]
+                            .spacing(form::TIGHT)
+                            .align_y(Alignment::Center),
+                        )
+                        .height(Length::Fill)
                         .align_y(Alignment::Center),
                     )
-                    .height(Length::Fill)
-                    .align_y(Alignment::Center),
-                )
-                .padding([0, 8])
-                .width(Length::Fill)
-                .height(PICK_ROW)
-                .on_press(input(CommandInput::Pick(candidate.id)))
-                .style(controls::lit_style(None, theme.hover, 4.0)),
+                    .padding([0, 8])
+                    .width(Length::Fill)
+                    .height(PICK_ROW)
+                    .on_press(input(CommandInput::Pick(candidate.id)))
+                    .style(controls::lit_style(None, theme.hover, 4.0)),
+                ),
             );
         }
         if none {

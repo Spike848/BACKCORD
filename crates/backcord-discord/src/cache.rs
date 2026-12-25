@@ -1211,6 +1211,16 @@ pub fn scheduled_messages<T: DeserializeOwned>() -> Option<T> {
     read_sealed(&scheduled_messages_file()?, "the scheduled messages")
 }
 
+/// [`scheduled_messages`], none kept being an empty queue, or none when there
+/// may be some that can't be read now.
+pub fn read_scheduled_messages<T: DeserializeOwned + Default>() -> Option<T> {
+    let read = scheduled_messages();
+    if read.is_none() && scheduled_messages_file().is_some_and(|file| unread(&mine(&file))) {
+        return None;
+    }
+    Some(read.unwrap_or_default())
+}
+
 /// Keeps Scheduled Messages' queue for this login, encrypted; none
 /// deletes the file.
 pub fn keep_scheduled_messages(queue: Option<&impl Serialize>) {
@@ -1265,22 +1275,27 @@ pub fn hold_scheduled(user: &str) -> ScheduledHold {
 }
 
 /// Keeps a file of a message Message Logger logged, encrypted, as `name`
-/// (digits and `-` alone) in its folder; whether it was kept.
-pub fn keep_logged_file(name: &str, data: &[u8]) -> bool {
-    let Some(folder) = message_log_folder().filter(|_| logged_name(name)) else {
-        return false;
-    };
-    let kept = write_sealed_with(&folder.join(name), false, |sealing| {
+/// (digits and `-` alone) in its folder, or, where another account kept its
+/// own of the same message, with a number after it; the name it was kept as.
+pub fn keep_logged_file(name: &str, data: &[u8]) -> Option<String> {
+    /// The most names tried: one for each account here that logged it.
+    const NAMES: usize = 100;
+    let folder = message_log_folder().filter(|_| logged_name(name) && keeps_files())?;
+    let name = std::iter::once(name.to_owned())
+        .chain((1..NAMES).map(|more| format!("{name}-{more}")))
+        .find(|name| {
+            let file = folder.join(name);
+            !file.exists() || this_logins(&file)
+        })?;
+    let kept = write_sealed_with(&folder.join(&name), false, |sealing| {
         sealing.write_all(data)?;
         Ok(())
     });
-    match kept {
-        Ok(()) => keeps_files(),
-        Err(error) => {
-            tracing::warn!(%error, "could not keep a logged message's file");
-            false
-        }
+    if let Err(error) = kept {
+        tracing::warn!(%error, "could not keep a logged message's file");
+        return None;
     }
+    Some(name)
 }
 
 /// A file [`keep_logged_file`] kept, as it was.
@@ -1309,40 +1324,62 @@ fn this_logins(file: &Path) -> bool {
 }
 
 /// Deletes this login's logged files not named in `kept`, then the oldest
-/// until those left take at most `size` bytes; the names of those left.
-/// Those `waiting` neither go nor count: the log on disk still names them.
+/// until those left take at most `size` bytes; the names of those left, or
+/// none when that can't be told now. One that can't be read now, as while an
+/// antivirus holds it, is left, or its entry would forget it and the next
+/// look delete it. Those `waiting` neither go nor count: the log on disk still
+/// names them.
 pub fn retain_logged_files(
     kept: &std::collections::HashSet<String>,
     waiting: &std::collections::HashSet<String>,
     size: u64,
-) -> Vec<String> {
-    let Some(folder) = message_log_folder() else {
-        return vec![];
+) -> Option<Vec<String>> {
+    let folder = message_log_folder().filter(|_| keeps_files())?;
+    let entries = match std::fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(vec![]),
+        Err(error) => {
+            tracing::warn!(%error, "could not look at the logged messages' files");
+            return None;
+        }
     };
-    let Ok(entries) = std::fs::read_dir(&folder) else {
-        return vec![];
-    };
-    let mut left: Vec<_> = entries
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            let name = entry.file_name().to_str()?.to_owned();
-            let path = entry.path();
+    let login = current_login()?;
+    let mut held = Vec::new();
+    let mut left = Vec::new();
+    for entry in entries {
+        // The rest of the folder isn't known.
+        let entry = entry.ok()?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if waiting.contains(&name) {
+            continue;
+        }
+        let path = entry.path();
+        match sealed::owner(&path) {
+            Ok(owner) if owner == login => {}
+            Err(error) if passing(&error) => {
+                if kept.contains(&name) {
+                    held.push(name);
+                }
+                continue;
+            }
             // Another account's, kept with its log until it's switched back
-            // to, or one that can't be read now, which may be.
-            if !this_logins(&path) {
-                return None;
-            }
-            if waiting.contains(&name) {
-                return None;
-            }
-            if !kept.contains(&name) {
-                let _ = std::fs::remove_file(&path);
-                return None;
-            }
-            let metadata = entry.metadata().ok()?;
-            Some((metadata.modified().ok()?, metadata.len(), name, path))
-        })
-        .collect();
+            // to, or damaged.
+            _ => continue,
+        }
+        if !kept.contains(&name) {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
+        match entry
+            .metadata()
+            .and_then(|metadata| Ok((metadata.modified()?, metadata.len())))
+        {
+            Ok((modified, length)) => left.push((modified, length, name, path)),
+            Err(_) => held.push(name),
+        }
+    }
     let mut total: u64 = left.iter().map(|(_, length, ..)| length).sum();
     left.sort();
     let mut at = 0;
@@ -1353,7 +1390,8 @@ pub fn retain_logged_files(
         at += 1;
     }
     left.drain(..at);
-    left.into_iter().map(|(_, _, name, _)| name).collect()
+    let left = left.into_iter().map(|(_, _, name, _)| name);
+    Some(left.chain(held).collect())
 }
 
 /// Deletes Message Logger's log for this login, what waits to go back into it
@@ -2834,7 +2872,8 @@ fn find(url: &str) -> Option<(Arc<media::Media>, media::Found)> {
 
 /// Whether the picture at `url` is kept on disk, without reading it: what a
 /// prefetch checks before asking for one again. One whose file is being
-/// written counts.
+/// written counts. It looks at the disk for one the index lacks, so never
+/// on the window's thread for a list of them.
 pub fn picture_is_kept(url: &str) -> bool {
     being_written(url).is_some() || find(url).is_some()
 }
@@ -3887,7 +3926,7 @@ fn wake_keeper() {
             .name("backcord-own".into())
             .spawn(move || {
                 loop {
-                    let idle = lock(&OWN_CHANGES).is_empty();
+                    let idle = lock(&OWN_CHANGES).is_empty() && lock(&OWN_WAITING).is_empty();
                     let asked_to = if idle {
                         asked.recv().is_ok()
                     } else {
@@ -4070,7 +4109,8 @@ impl OwnSeen {
     }
 }
 
-/// Writes every file [`keep_own`] was given that isn't written yet.
+/// Writes every file [`keep_own`] was given that isn't written yet. One that
+/// can't be stays for the next try.
 fn write_waiting() {
     /// Held by the one writing, so an older one never lands last.
     static WRITING: Mutex<()> = Mutex::new(());
@@ -4079,6 +4119,11 @@ fn write_waiting() {
     for (file, data) in waiting {
         if let Err(error) = write_own(&file, &data) {
             tracing::warn!(%error, file = %file.display(), "could not keep one's own file");
+            // A full disk may have room later. Over one that couldn't be read
+            // it's never written, and what's there is wanted again.
+            if !lock(&UNREAD_OWN).contains(&file) {
+                continue;
+            }
         }
         // One that came meanwhile waits for its own turn.
         let mut waiting = lock(&OWN_WAITING);
@@ -4522,9 +4567,10 @@ mod tests {
         assert!(keep_message_log(Some(&["entry"])));
         assert!(!message_log_latest_file().unwrap().exists());
         keep_message_log_latest(Some(&["newer"]));
-        assert!(!keep_logged_file("../x", b"no"));
-        assert!(keep_logged_file("5-0", b"picture"));
-        assert!(keep_logged_file("6-0", b"another"));
+        let keep = |name: &str, data: &[u8]| keep_logged_file(name, data).unwrap_or_default();
+        assert_eq!(keep_logged_file("../x", b"no"), None);
+        assert_eq!(keep("5-0", b"picture"), "5-0");
+        assert_eq!(keep("6-0", b"another"), "6-0");
         let folder = message_log_folder().unwrap();
         assert_ne!(std::fs::read(folder.join("5-0")).unwrap(), b"picture");
         assert_eq!(logged_file("5-0").as_deref(), Some(&b"picture"[..]));
@@ -4535,11 +4581,32 @@ mod tests {
         // One the log on disk still names waits for it to be written.
         let none = std::collections::HashSet::new();
         let waiting = std::collections::HashSet::from(["6-0".to_owned()]);
-        assert_eq!(retain_logged_files(&named, &waiting, u64::MAX), ["5-0"]);
+        let retain =
+            |kept: &_, waiting: &_, size| retain_logged_files(kept, waiting, size).unwrap();
+        assert_eq!(retain(&named, &waiting, u64::MAX), ["5-0"]);
         assert!(logged_file("6-0").is_some());
-        assert_eq!(retain_logged_files(&named, &none, u64::MAX), ["5-0"]);
+        assert_eq!(retain(&named, &none, u64::MAX), ["5-0"]);
         assert_eq!(logged_file("6-0"), None);
-        assert!(retain_logged_files(&named, &none, 0).is_empty());
+        // Its own of a message the other account logged too goes beside it.
+        assert_eq!(keep("8-0", b"mine"), "8-0-1");
+        assert_eq!(keep("8-0", b"mine too"), "8-0-1");
+        assert_eq!(logged_file("8-0-1").as_deref(), Some(&b"mine too"[..]));
+        assert_eq!(retain(&named, &none, u64::MAX), ["5-0"]);
+        // One that can't be read now, here a folder in its place, is still
+        // there for the log; a folder that can't be listed says nothing.
+        let held = folder.with_extension("held");
+        std::fs::rename(folder.join("5-0"), &held).unwrap();
+        std::fs::create_dir(folder.join("5-0")).unwrap();
+        assert_eq!(retain(&named, &none, u64::MAX), ["5-0"]);
+        std::fs::remove_dir(folder.join("5-0")).unwrap();
+        std::fs::rename(&held, folder.join("5-0")).unwrap();
+        let away = folder.with_extension("away");
+        std::fs::rename(&folder, &away).unwrap();
+        std::fs::write(&folder, b"").unwrap();
+        assert_eq!(retain_logged_files(&named, &none, u64::MAX), None);
+        std::fs::remove_file(&folder).unwrap();
+        std::fs::rename(&away, &folder).unwrap();
+        assert!(retain(&named, &none, 0).is_empty());
         // The log is all there only when each of its files read, or isn't
         // there.
         assert!(Halves::MessageLog.all_read([true, true]));
@@ -4557,7 +4624,7 @@ mod tests {
         write_sealed(&log, &["entry"]).unwrap();
         assert!(Halves::MessageLog.whole_is_newer());
         assert!(others.exists());
-        assert!(keep_logged_file("7-0", b"kept"));
+        assert_eq!(keep("7-0", b"kept"), "7-0");
         // Their thumbnails, made from a download or written.
         let (gif, video) = (
             "https://media.tenor.com/a.gif",
@@ -4797,10 +4864,10 @@ mod tests {
         };
         load("ann", Some(KEY));
         keep_drafts(&secret("1", "ann's"));
-        assert!(keep_logged_file("9-0", b"ann's"));
+        assert_eq!(keep("9-0", b"ann's"), "9-0");
         load("token", Some(KEY));
         keep_drafts(&secret("1", "mine"));
-        assert!(keep_logged_file("10-0", b"mine"));
+        assert_eq!(keep("10-0", b"mine"), "10-0");
         let late = current_session();
         forget(Some("token"));
         assert!(!badge_farm_file().unwrap().exists(), "unlinking deletes it");
@@ -4874,6 +4941,15 @@ mod tests {
         assert_eq!(drafts(), secret("1", "one's, later"));
         assert_eq!(super::waiting::<String>(), ["one's"]);
         assert!(queued().is_empty());
+        // A queue that can't be read now, here a folder in its place, isn't
+        // an empty one.
+        let kept = read_scheduled_messages::<Vec<String>>;
+        assert_eq!(kept(), Some(vec![]));
+        let file = scheduled_messages_file().unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(kept(), None);
+        std::fs::remove_dir(&file).unwrap();
+        assert_eq!(kept(), Some(vec![]));
 
         // Written for a login switched away from meanwhile, it goes with its
         // files; for one refreshed meanwhile, it's the new one's.
@@ -5207,6 +5283,16 @@ mod tests {
         write_waiting();
         assert_eq!(std::fs::read(&file).unwrap(), b"50");
         assert!(!lock(&OWN_WAITING).contains_key(&file), "written");
+        // One that can't be written, as on a full disk, waits for room rather
+        // than be lost: here a folder is in its place.
+        let taken = folder.path().join("taken.json");
+        std::fs::create_dir_all(taken.join("inside")).unwrap();
+        keep_own(&taken, b"51".to_vec());
+        write_waiting();
+        assert_eq!(read_own(&taken).as_deref(), Some(&b"51"[..]));
+        std::fs::remove_dir_all(&taken).unwrap();
+        write_waiting();
+        assert_eq!(std::fs::read(&taken).unwrap(), b"51");
     }
 
     /// A chat window and the main one each wrote their whole copy, erasing

@@ -93,7 +93,11 @@ pub struct Magnet {
     pub hash: String,
 }
 
-/// The magnet links in `body`.
+/// The most cards or buttons one message's links make here: a message of
+/// bare "magnet:?x" would be hundreds of cards tall.
+const MOST: usize = 10;
+
+/// The first [`MOST`] magnet links in `body`.
 pub fn magnets(body: &str) -> Vec<Magnet> {
     addresses(body)
         .filter(|word| {
@@ -102,6 +106,7 @@ pub fn magnets(body: &str) -> Vec<Magnet> {
                     .get(..8)
                     .is_some_and(|scheme| scheme.eq_ignore_ascii_case("magnet:?"))
         })
+        .take(MOST)
         .map(|link| {
             let mut name = String::new();
             let mut size = None;
@@ -194,6 +199,7 @@ pub fn song_links(body: &str) -> Vec<&str> {
         })
         .collect();
     found.dedup();
+    found.truncate(MOST);
     found
 }
 
@@ -333,8 +339,15 @@ fn magnet_card<'a>(ctx: crate::ctx::Ctx<'a>, magnet: Magnet) -> Element<'a, Mess
         row![
             ctx.look.glyph(Icon::Download, 24, theme.muted),
             column![
-                text(name).size(14).font(SEMIBOLD).color(theme.text),
-                text(about.join(" · ")).size(11).color(theme.muted),
+                text(name)
+                    .size(14)
+                    .font(SEMIBOLD)
+                    .color(theme.text)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+                text(about.join(" · "))
+                    .size(11)
+                    .color(theme.muted)
+                    .wrapping(text::Wrapping::WordOrGlyph),
                 row![
                     link_button(
                         "Copy",
@@ -390,6 +403,7 @@ mod tests {
         // A word whose 8th byte is inside an emoji, and a `%` before
         // an accented letter, used to panic the view.
         assert!(magnets("hahahah😂 magnet:é").is_empty());
+        assert_eq!(magnets(&"magnet:?x ".repeat(400)).len(), MOST);
         let found = magnets("magnet:?dn=50%sé%4a&xt=urn:btih:X");
         assert_eq!(found[0].name, "50%séJ");
         assert_eq!(decoded("%zz%4"), "%zz%4");

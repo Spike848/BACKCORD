@@ -38,6 +38,7 @@ use crate::{
     pictures::Icon,
     server_settings::roles::role_colour,
     style::rounded,
+    widgets::press::{Role, key_row},
 };
 
 mod call_sound;
@@ -1059,7 +1060,9 @@ impl<'a> View<'a> {
         let (title, lands) = match &activity {
             Some(name) => (
                 t(format!("Invite friends to {name}")),
-                t(format!("{place} in {}", invite.server)),
+                tr("{place} in {server}")
+                    .replace("{place}", &place)
+                    .replace("{server}", &invite.server),
             ),
             None => (
                 if invite.event.is_some() {
@@ -1769,7 +1772,11 @@ impl<'a> View<'a> {
         for (kind, icon, title, about) in kinds {
             let on = kind == chosen;
             let ground = on.then(|| theme.wash(0.08));
-            list = list.push(
+            list = list.push(key_row(
+                title,
+                Role::Option { chosen: on },
+                theme.accent,
+                Some(message(Event::ChannelType(kind))),
                 button(
                     row![
                         look.glyph(icon, 24, if on { theme.text } else { theme.muted }),
@@ -1791,7 +1798,7 @@ impl<'a> View<'a> {
                 .width(Length::Fill)
                 .on_press(message(Event::ChannelType(kind)))
                 .style(controls::lit_style(ground, theme.hover, 6.0)),
-            );
+            ));
         }
         list.into()
     }
@@ -1810,17 +1817,25 @@ impl<'a> View<'a> {
         let ready = !asked.saving;
         let close = message(Event::CloseChannel);
         let input = |input: AccessInput| message(Event::ChannelAccess(input));
-        let entry = |face: Element<'a, Message>, name: Element<'a, Message>, on, press| {
-            button(
-                row![face, name, look.checkbox(on, false)]
-                    .spacing(10)
-                    .align_y(Alignment::Center),
-            )
-            .padding([6, 8])
-            .width(Length::Fill)
-            .on_press_maybe(ready.then_some(press))
-            .style(controls::lit_style(None, theme.hover, 4.0))
-        };
+        let entry =
+            |face: Element<'a, Message>, said: &str, name: Element<'a, Message>, on, press| {
+                let press = ready.then_some(press);
+                key_row(
+                    said,
+                    Role::Switch(on),
+                    theme.accent,
+                    press.clone(),
+                    button(
+                        row![face, name, look.checkbox(on, false)]
+                            .spacing(10)
+                            .align_y(Alignment::Center),
+                    )
+                    .padding([6, 8])
+                    .width(Length::Fill)
+                    .on_press_maybe(press)
+                    .style(controls::lit_style(None, theme.hover, 4.0)),
+                )
+            };
         let query = access.query.trim().to_lowercase();
         let roles: Vec<_> = self
             .cx
@@ -1854,6 +1869,7 @@ impl<'a> View<'a> {
                 .style(move |_| rounded(colour, ACCESS_DOT / 2.0));
             list = list.push(entry(
                 dot.into(),
+                &role.name.clone(),
                 elide(role.name).size(16).color(theme.text).into(),
                 on,
                 input(AccessInput::Role(role.id)),
@@ -1880,6 +1896,7 @@ impl<'a> View<'a> {
                 .width(Length::Fill);
             list = list.push(entry(
                 picture,
+                &member.name,
                 name.into(),
                 picked(&member.id),
                 input(AccessInput::Member(member.clone())),
@@ -2022,7 +2039,13 @@ impl<'a> View<'a> {
             )),
         }
         if leave.group {
-            body.push(
+            let silent = tr("Leave without notifying other members");
+            let toggle = ready.then(|| message(Event::ToggleSilent));
+            body.push(key_row(
+                silent,
+                Role::Switch(leave.silent),
+                theme.accent,
+                toggle.clone(),
                 button(
                     row![
                         container(self.cx.look.checkbox(leave.silent, false)).padding(
@@ -2031,21 +2054,18 @@ impl<'a> View<'a> {
                                 ..iced::Padding::ZERO
                             }
                         ),
-                        text(backcord_iced_kit::i18n::tr(
-                            "Leave without notifying other members"
-                        ))
-                        .size(14)
-                        .color(theme.secondary)
-                        .width(Length::Fill)
+                        text(silent)
+                            .size(14)
+                            .color(theme.secondary)
+                            .width(Length::Fill)
                     ]
                     .spacing(10),
                 )
                 .padding(0)
                 .width(Length::Fill)
-                .on_press_maybe(ready.then(|| message(Event::ToggleSilent)))
-                .style(|_, _| button::Style::default())
-                .into(),
-            );
+                .on_press_maybe(toggle)
+                .style(|_, _| button::Style::default()),
+            ));
         }
         if let Some(error) = &leave.error {
             body.push(form::note_in(

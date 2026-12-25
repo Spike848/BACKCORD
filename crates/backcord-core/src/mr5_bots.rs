@@ -506,6 +506,20 @@ impl Manager {
         }
     }
 
+    /// Whether [`Self::poll`] at `now` has something to do: a bot ended, one
+    /// asked to stop didn't, or one's wait after a crash is over.
+    pub fn needs_poll(&mut self, now: Instant) -> bool {
+        self.bots.values_mut().any(|bot| match &mut bot.child {
+            Some(child) => {
+                !matches!(child.try_wait(), Ok(None))
+                    || bot
+                        .stop_asked
+                        .is_some_and(|asked| now.saturating_duration_since(asked) >= STOP_GRACE)
+            }
+            None => bot.again_at.is_some_and(|at| now >= at),
+        })
+    }
+
     /// Watches the bots at `now`: which ended and how, ending by force
     /// those asked to stop that didn't, and starting again those whose wait
     /// after a crash is over.
@@ -817,6 +831,26 @@ mod tests {
                 .back()
                 .is_some_and(|line| line.len() <= LINE_MAX + 3)
         );
+    }
+
+    /// The window is woken for a bot only as it ends and as it's to start
+    /// again.
+    #[test]
+    fn a_bot_needs_a_poll_only_as_it_ends_or_starts_again() {
+        let mut manager = Manager::new(None);
+        assert!(!manager.needs_poll(Instant::now()));
+        let mut bot = spec("Crasher", "exit 3");
+        bot.restart = true;
+        manager.start(&bot).expect("it starts");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !manager.needs_poll(Instant::now()) {
+            assert!(Instant::now() < deadline, "its end is noticed");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ended = Instant::now();
+        assert_eq!(manager.poll(ended).len(), 1, "it crashed");
+        assert!(manager.busy() && !manager.needs_poll(ended), "it waits");
+        assert!(manager.needs_poll(ended + BACKOFF_MAX), "its wait is over");
     }
 
     #[cfg(unix)]

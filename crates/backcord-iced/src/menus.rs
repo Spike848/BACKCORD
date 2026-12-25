@@ -1819,7 +1819,10 @@ pub fn act(
             focus,
             crate::look_plugins::update(app, crate::look_plugins::Event::Scan(item)),
         ]),
-        MenuAct::QuoteImage => Task::batch([focus, crate::quote::quote(app, &item)]),
+        MenuAct::QuoteImage => {
+            let drawing = crate::quote::quote(app, &item);
+            Task::batch([focus, drawing, crate::composer::refocus(app)])
+        }
         MenuAct::Mention => {
             let Some(sender) = app
                 .client

@@ -588,7 +588,7 @@ pub fn menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 } else {
                     None
                 };
-                list = list.push(ctx.look.menu_item(
+                list = list.push(ctx.look.choice_item(
                     backcord_iced_kit::controls::Item {
                         picture: None,
                         label: std::borrow::Cow::Borrowed(listed.name.as_str()),
@@ -599,7 +599,7 @@ pub fn menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                         subtitle,
                         check: backcord_iced_kit::controls::Check::None,
                     },
-                    backcord_iced_kit::controls::Light::Pointer,
+                    crate::widgets::press::Role::Option { chosen: false },
                     if state.starting.is_some() {
                         Message::Nothing
                     } else {

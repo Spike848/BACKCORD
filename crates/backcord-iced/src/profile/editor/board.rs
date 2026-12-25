@@ -218,21 +218,27 @@ fn removable<'a>(
     enabled: bool,
 ) -> Element<'a, Message> {
     let face = cover(ctx, &editor.shown, game, size, inks);
-    let remove = button(ctx.look.glyph(Icon::X, 12, Color::WHITE).boxed(22))
-        .padding(0)
-        .width(22)
-        .height(22)
-        .on_press_maybe(
-            enabled.then(|| message(super::Event::Board(Event::Remove(list, game.id.clone())))),
-        )
-        .style(controls::lit_style(
-            Some(Color {
-                a: 0.7,
-                ..Color::BLACK
-            }),
-            ctx.look.theme.danger,
-            11.0,
-        ));
+    let remove = crate::widgets::press::key_button(
+        format!("{} {}", backcord_iced_kit::i18n::tr("Remove"), game.name),
+        ctx.look.theme.accent,
+        11.0,
+        enabled.then(|| message(super::Event::Board(Event::Remove(list, game.id.clone())))),
+        button(ctx.look.glyph(Icon::X, 12, Color::WHITE).boxed(22))
+            .padding(0)
+            .width(22)
+            .height(22)
+            .on_press_maybe(
+                enabled.then(|| message(super::Event::Board(Event::Remove(list, game.id.clone())))),
+            )
+            .style(controls::lit_style(
+                Some(Color {
+                    a: 0.7,
+                    ..Color::BLACK
+                }),
+                ctx.look.theme.danger,
+                11.0,
+            )),
+    );
     let remove = iced::widget::tooltip(
         remove,
         controls::tip(ctx.look.theme, backcord_iced_kit::i18n::tr("Remove")),
@@ -243,20 +249,26 @@ fn removable<'a>(
 
 /// The tile that adds a game to a list, as large as a cover.
 fn add_tile<'a>(ctx: Ctx<'a>, list: BoardList, size: Size, inks: &Inks) -> Element<'a, Message> {
-    let tile = button(
-        container(ctx.look.glyph(Icon::Plus, 24, inks.ink2))
-            .center_x(Length::Fill)
-            .center_y(Length::Fill),
-    )
-    .padding(0)
-    .width(size.width)
-    .height(size.height)
-    .on_press(message(super::Event::Board(Event::Open(Some(list)))))
-    .style(controls::lit_style(
-        Some(crate::style::faded(inks.ink, 0.07)),
-        crate::style::faded(inks.ink, 0.14),
+    let tile = crate::widgets::press::key_button(
+        adding(list),
+        ctx.look.theme.accent,
         8.0,
-    ));
+        Some(message(super::Event::Board(Event::Open(Some(list))))),
+        button(
+            container(ctx.look.glyph(Icon::Plus, 24, inks.ink2))
+                .center_x(Length::Fill)
+                .center_y(Length::Fill),
+        )
+        .padding(0)
+        .width(size.width)
+        .height(size.height)
+        .on_press(message(super::Event::Board(Event::Open(Some(list)))))
+        .style(controls::lit_style(
+            Some(crate::style::faded(inks.ink, 0.07)),
+            crate::style::faded(inks.ink, 0.14),
+            8.0,
+        )),
+    );
     iced::widget::tooltip(
         tile,
         controls::tip(ctx.look.theme, adding(list)),
@@ -281,18 +293,27 @@ fn tag_choices<'a>(
             (crate::style::faded(inks.ink, 0.07), inks.ink)
         };
         chips = chips.push(
-            button(text(backcord_iced_kit::i18n::tr(name)).size(12).color(ink))
-                .padding([4, 10])
-                .on_press_maybe(enabled.then(|| message(super::Event::Board(Event::Tag(key)))))
-                .style(controls::lit_style(
-                    Some(ground),
-                    if on {
-                        ground
-                    } else {
-                        crate::style::faded(inks.ink, 0.14)
-                    },
-                    12.0,
-                )),
+            crate::widgets::press::press(
+                backcord_iced_kit::i18n::tr(name),
+                crate::widgets::press::Role::Switch(on),
+                ctx.look.theme.accent,
+                enabled.then(|| message(super::Event::Board(Event::Tag(key)))),
+            )
+            .round(12.0, -1.0)
+            .wrap(
+                button(text(backcord_iced_kit::i18n::tr(name)).size(12).color(ink))
+                    .padding([4, 10])
+                    .on_press_maybe(enabled.then(|| message(super::Event::Board(Event::Tag(key)))))
+                    .style(controls::lit_style(
+                        Some(ground),
+                        if on {
+                            ground
+                        } else {
+                            crate::style::faded(inks.ink, 0.14)
+                        },
+                        12.0,
+                    )),
+            ),
         );
     }
     column![
@@ -507,12 +528,19 @@ fn game_row<'a>(
     ]
     .spacing(12)
     .align_y(Alignment::Center);
-    button(content)
-        .padding([6, 8])
-        .width(Length::Fill)
-        .on_press_maybe(enabled.then(|| message(super::Event::Board(Event::Toggle(game.clone())))))
-        .style(controls::lit_style(None, theme.hover, 6.0))
-        .into()
+    crate::widgets::press::key_row(
+        game.name.as_str(),
+        crate::widgets::press::Role::Switch(chosen),
+        theme.accent,
+        enabled.then(|| message(super::Event::Board(Event::Toggle(game.clone())))),
+        button(content)
+            .padding([6, 8])
+            .width(Length::Fill)
+            .on_press_maybe(
+                enabled.then(|| message(super::Event::Board(Event::Toggle(game.clone())))),
+            )
+            .style(controls::lit_style(None, theme.hover, 6.0)),
+    )
 }
 
 /// The window that adds games to a list, over the editor.

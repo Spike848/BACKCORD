@@ -312,26 +312,35 @@ impl<'a> Page<'a> {
             Some(icon) => look.glyph(icon, 24, theme.text).into(),
             None => Space::new().into(),
         };
-        let tile = button(container(drawn).center(Length::Fill))
-            .padding(0)
-            .width(TILE)
-            .height(TILE)
-            .on_press(message(event))
-            .style(move |_, status| button::Style {
-                background: Some(ground),
-                border: Border {
-                    color: if current {
-                        accent
-                    } else if lights(status) {
-                        lit_edge
-                    } else {
-                        edge
+        let tile = crate::widgets::press::press(
+            name,
+            crate::widgets::press::Role::Option { chosen: current },
+            accent,
+            Some(message(event.clone())),
+        )
+        .round(8.0, -1.0)
+        .wrap(
+            button(container(drawn).center(Length::Fill))
+                .padding(0)
+                .width(TILE)
+                .height(TILE)
+                .on_press(message(event))
+                .style(move |_, status| button::Style {
+                    background: Some(ground),
+                    border: Border {
+                        color: if current {
+                            accent
+                        } else if lights(status) {
+                            lit_edge
+                        } else {
+                            edge
+                        },
+                        width: if current { 3.0 } else { 1.0 },
+                        radius: 8.0.into(),
                     },
-                    width: if current { 3.0 } else { 1.0 },
-                    radius: 8.0.into(),
-                },
-                ..Default::default()
-            });
+                    ..Default::default()
+                }),
+        );
         // The tick over its top right corner, so the blend shows whole; always
         // a stack, so a tile chosen keeps its button's state.
         let tile = stack![
@@ -363,21 +372,29 @@ impl<'a> Page<'a> {
                 .map(|(at, colour)| -> Element<'a, Message> {
                     let (ground, picked) = (crate::themes::color(*colour), at == draft.picked);
                     let edge = if picked { theme.accent } else { theme.outline };
-                    button(Space::new())
-                        .padding(0)
-                        .width(SWATCH)
-                        .height(SWATCH)
-                        .on_press(message(Event::Pick(at)))
-                        .style(move |_, _| button::Style {
-                            background: Some(ground.into()),
-                            border: Border {
-                                color: edge,
-                                width: if picked { 3.0 } else { 1.0 },
-                                radius: 10.0.into(),
-                            },
-                            ..Default::default()
-                        })
-                        .into()
+                    crate::widgets::press::press(
+                        format!("#{:06x}", colour.argb() & 0xff_ffff),
+                        crate::widgets::press::Role::Option { chosen: picked },
+                        theme.accent,
+                        Some(message(Event::Pick(at))),
+                    )
+                    .round(10.0, -1.0)
+                    .wrap(
+                        button(Space::new())
+                            .padding(0)
+                            .width(SWATCH)
+                            .height(SWATCH)
+                            .on_press(message(Event::Pick(at)))
+                            .style(move |_, _| button::Style {
+                                background: Some(ground.into()),
+                                border: Border {
+                                    color: edge,
+                                    width: if picked { 3.0 } else { 1.0 },
+                                    radius: 10.0.into(),
+                                },
+                                ..Default::default()
+                            }),
+                    )
                 });
         let title = |label: &'a str| -> Element<'a, Message> {
             text(label)

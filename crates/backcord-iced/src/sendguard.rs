@@ -708,9 +708,7 @@ pub fn view<'a>(guard: &'a Sendguard, cx: Ctx<'a>) -> Option<Element<'a, Message
             (tr("Mention everyone?"), lines)
         }
     };
-    let mut body = column![text(title).size(20).font(BOLD).color(theme.text)]
-        .spacing(12)
-        .padding(20);
+    let mut body = column![text(title).size(20).font(BOLD).color(theme.text)];
     for line in lines {
         body = body.push(text(line).size(16).color(theme.secondary));
     }
@@ -739,7 +737,8 @@ pub fn view<'a>(guard: &'a Sendguard, cx: Ctx<'a>) -> Option<Element<'a, Message
     }
     Some(dialog(
         theme,
-        body.push(buttons).into(),
+        // What's found, or the roles mentioned, can be many.
+        crate::dialog::footed(body, buttons, 12.0, 20.0),
         CONFIRM_WIDTH,
         say(Event::Back),
     ))

@@ -224,7 +224,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                             && let Some(settings) = value.get_mut("settings")
                         {
                             without_paths(settings);
-                            let mine = crate::settings::backup::export(&root);
+                            let mine = crate::settings::backup::export(&root)
+                                .map_err(|error| error.to_string())?;
                             without_private(settings, mine.get("settings"));
                             bytes = value.to_string().into_bytes();
                         }
@@ -487,8 +488,8 @@ fn without_private(settings: &mut serde_json::Value, mine: Option<&serde_json::V
 
 /// The setup to share, as Settings Backup writes it, without webhooks, the
 /// paths on this computer and, unless `pictures`, without the picture and sound files.
-pub fn share_value(root: &Path, pictures: bool) -> serde_json::Value {
-    let mut value = crate::settings::backup::export(root);
+pub fn share_value(root: &Path, pictures: bool) -> std::io::Result<serde_json::Value> {
+    let mut value = crate::settings::backup::export(root)?;
     if !pictures && let Some(keys) = value.as_object_mut() {
         keys.insert("pictures".into(), serde_json::json!({}));
         keys.insert("sounds".into(), serde_json::json!({}));
@@ -498,14 +499,14 @@ pub fn share_value(root: &Path, pictures: bool) -> serde_json::Value {
         without_paths(settings);
         without_private(settings, None);
     }
-    value
+    Ok(value)
 }
 
 fn share_file(root: &Path, pictures: bool) -> Result<PathBuf, String> {
     let folder = root.join(SHARE_FOLDER);
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
     let path = folder.join(SHARE_FILE);
-    let value = share_value(root, pictures);
+    let value = share_value(root, pictures).map_err(|error| error.to_string())?;
     let bytes = serde_json::to_vec_pretty(&value).map_err(|error| error.to_string())?;
     std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
     Ok(path)

@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     app::{App, Message},
-    layout::{Layout, Prefs},
+    layout::{Hushed, Layout, Prefs},
     pictures::Icon,
 };
 
@@ -116,11 +116,14 @@ pub enum Event {
     /// A chat window: the custom plug-ins' commands, which run in the main
     /// window.
     Commands(Vec<String>),
+    /// A chat window: how the account was left muted and deafened, in the
+    /// main window or another chat window, which its next call starts as.
+    Hushed(String, Hushed),
 }
 
-/// What a chat window asks the main one to do, which has the custom plug-ins
-/// and the messages to delete. It goes as JSON, on one line whatever was
-/// typed in it.
+/// What a chat window asks the main one to do, which has the custom plug-ins,
+/// the messages to delete and `layout.json`. It goes as JSON, on one line
+/// whatever was typed in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Ask {
     /// The next message in `channel` is a timed one, or it wasn't sent.
@@ -137,11 +140,22 @@ enum Ask {
         room: String,
         text: String,
     },
+    /// The account was muted or deafened here, or no longer is: kept for its
+    /// next call, whichever window it's in.
+    Hushed {
+        user: String,
+        left: Hushed,
+    },
 }
 
+/// What the chat windows said of how an account was left ([`Ask::Hushed`]),
+/// until the window's thread takes it in.
+type Left = Mutex<Vec<(String, Hushed)>>;
+
 impl Ask {
-    /// Whether it's one a chat window asks: a channel is an id, and nothing
-    /// goes at once or waits longer than the plug-in offers.
+    /// Whether it's one a chat window asks: a channel is an id, nothing goes
+    /// at once or waits longer than the plug-in offers, and an account is a
+    /// Discord or a Matrix one.
     fn sound(&self) -> bool {
         match self {
             Self::Timed {
@@ -155,11 +169,13 @@ impl Ask {
             }
             Self::Untimed { channel } => is_snowflake(channel),
             Self::Command { text, .. } => text.trim_start().starts_with('/'),
+            Self::Hushed { user, .. } => is_snowflake(user) || user.starts_with('@'),
         }
     }
 
-    /// Does it, for the chat window numbered `window`.
-    fn run(&self, window: u64) {
+    /// Does it, for the chat window numbered `window`; how an account was
+    /// left waits in `left`.
+    fn run(&self, window: u64, left: &Left) {
         match self {
             Self::Timed {
                 channel,
@@ -169,6 +185,13 @@ impl Ask {
             Self::Untimed { channel } => disarm_timed_for(window, Some(channel)),
             Self::Command { room, text } => {
                 backcord_core::plugins::run_command(text, room);
+            }
+            Self::Hushed { user, left: now } => {
+                let mut left = left
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                left.retain(|(of, _)| of != user);
+                left.push((user.clone(), *now));
             }
         }
     }
@@ -415,6 +438,51 @@ pub fn tell_guards() {
     }
 }
 
+/// Tells the chat windows how the account was left muted and deafened when
+/// that changed: each reads it only as it opens, and a call begun there
+/// opened a microphone muted here since.
+pub fn tell_hushed(app: &App) {
+    if is_child() || WINDOWS.with_borrow(HashMap::is_empty) {
+        return;
+    }
+    let Some(user) = crate::account::whose(app.client.state()) else {
+        return;
+    };
+    let Some(&left) = app.layout.hushed.get(user) else {
+        return;
+    };
+    let known = HUSHED.with_borrow(|told| {
+        told.as_ref()
+            .is_some_and(|(of, was)| of == user && *was == left)
+    });
+    if !known {
+        let now = (user.to_owned(), left);
+        tell_all(&json_line("hushed", &now));
+        HUSHED.set(Some(now));
+    }
+}
+
+/// A chat window has the main one keep how `user` was left.
+pub fn hand_hushed(user: String, left: Hushed) {
+    if !ask_main(&Ask::Hushed { user, left }) {
+        tracing::warn!("the main window can't be told of a mute; it lasts until this one closes");
+    }
+}
+
+/// The main window keeps how the account was left in the chat windows.
+pub fn take_hushed(app: &mut App) {
+    let left = LEFT.with(|left| {
+        std::mem::take(
+            &mut *left
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    });
+    for (user, left) in left {
+        crate::call::keep_left(app, user, left);
+    }
+}
+
 /// Tells the chat windows the custom plug-ins' commands when they changed.
 fn tell_commands() {
     if WINDOWS.with_borrow(HashMap::is_empty) {
@@ -535,6 +603,10 @@ fn told_line(line: &str) -> Option<Event> {
         "guards" => return Some(serde_json::from_str(json).map_or(Event::Close, Event::Guards)),
         "lockset" => return serde_json::from_str(json).ok().map(Event::LockSet),
         "commands" => return serde_json::from_str(json).ok().map(Event::Commands),
+        "hushed" => {
+            let told: Option<(String, Hushed)> = serde_json::from_str(json).ok();
+            return told.map(|(user, left)| Event::Hushed(user, left));
+        }
         _ => {}
     }
     let mut words = line.trim().splitn(3, ' ');
@@ -587,6 +659,10 @@ thread_local! {
     static LOCK_SET: RefCell<Option<LockSet>> = const { RefCell::new(None) };
     /// The custom plug-ins' commands as they were last told them.
     static COMMANDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// How the account was left, as they were last told it.
+    static HUSHED: RefCell<Option<(String, Hushed)>> = const { RefCell::new(None) };
+    /// What they said of it, which outlives the window that did.
+    static LEFT: Arc<Left> = Arc::default();
     /// Discord was told, since it last connected, of the servers of the chat
     /// windows open now.
     static HEARD: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
@@ -613,6 +689,7 @@ pub fn forget_start() {
     ACCOUNT.set(None);
     WINDOWS.with_borrow_mut(HashMap::clear);
     LOCK_SET.set(None);
+    HUSHED.set(None);
     HEARD.set(true);
 }
 
@@ -673,6 +750,8 @@ fn chat_layout(layout: &mut Layout) {
     layout.keybinds.clear();
     layout.channel_tabs = Default::default();
     layout.placement = None;
+    // Rejoin Voice is the main window's: joined here, its call would leave it.
+    layout.last_voice = None;
     let prefs = &mut layout.prefs;
     prefs.collapsible_ui = Some(true);
     prefs.collapse_channels = Some(true);
@@ -904,6 +983,8 @@ fn open_window(
         }
         windows.insert(room.to_owned(), open);
         HEARD.set(false);
+        // Told after this message, as `layout.json` may be behind.
+        HUSHED.set(None);
         update_kept(root, |kept| {
             if !kept.open.iter().any(|open| open == room) {
                 kept.open.push(room.to_owned());
@@ -965,6 +1046,7 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
     let calling = Arc::new(AtomicBool::new(false));
     if let Some(told) = child.stdout.take() {
         let (focused, calling) = (focused.clone(), calling.clone());
+        let left = LEFT.with(Arc::clone);
         let heard = std::thread::Builder::new()
             .name("backcord-chatwin".into())
             .stack_size(256 * 1024)
@@ -972,7 +1054,7 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
                 /// The windows opened, each with a number of its own.
                 static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
                 let window = OPENED.fetch_add(1, Ordering::Relaxed);
-                hear(told, &word, window, &focused, &calling);
+                hear(told, &word, window, &focused, &calling, &left);
                 focused.store(false, Ordering::Relaxed);
                 calling.store(false, Ordering::Relaxed);
                 // What it armed and never sent mustn't take a later message.
@@ -1109,14 +1191,21 @@ fn each_line(told: impl Read, mut heard: impl FnMut(&str)) {
 /// Follows what the chat window numbered `window` tells until it ends: its
 /// focus, its call, and what it asks with its `word`. The rest, as its log,
 /// is let by.
-fn hear(told: impl Read, word: &str, window: u64, focused: &AtomicBool, calling: &AtomicBool) {
+fn hear(
+    told: impl Read,
+    word: &str,
+    window: u64,
+    focused: &AtomicBool,
+    calling: &AtomicBool,
+    left: &Left,
+) {
     each_line(told, |line| {
         if let Some(front) = focus_line(line) {
             focused.store(front, Ordering::Relaxed);
         } else if let Some(call) = called_line(word, line) {
             calling.store(call, Ordering::Relaxed);
         } else if let Some(ask) = asked_line(word, line) {
-            ask.run(window);
+            ask.run(window, left);
         }
     });
 }
@@ -1298,6 +1387,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             OWN.with_borrow_mut(|own| own.commands = commands);
             Task::none()
         }
+        Event::Hushed(user, left) if is_child() => {
+            app.layout.hushed.insert(user, left);
+            app.sync()
+        }
         Event::Front
         | Event::ParentGone
         | Event::Close
@@ -1307,7 +1400,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         | Event::LockSet(_)
         | Event::Secret(_)
         | Event::Guards(_)
-        | Event::Commands(_) => Task::none(),
+        | Event::Commands(_)
+        | Event::Hushed(..) => Task::none(),
         Event::OnTop(on_top) => {
             if !is_child() {
                 return Task::none();
@@ -1556,6 +1650,17 @@ thread_local! {
     pub static PLUGINS_STARTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Hands the main window, on this test's thread too, what a chat window
+/// asked it.
+#[cfg(test)]
+pub fn hear_asked() {
+    let flag = AtomicBool::new(false);
+    for ask in ASKED.take() {
+        let line = ask_line("word", &ask) + "\n";
+        LEFT.with(|left| hear(line.as_bytes(), "word", 96, &flag, &flag, left));
+    }
+}
+
 /// Starts the custom plug-ins, in the main window alone: run in each, they
 /// answered a message twice and wrote over each other's
 /// `backcord.store`, and one turned off went on in the chat windows.
@@ -1760,7 +1865,14 @@ mod tests {
         );
         let (focused, calling) = (AtomicBool::new(false), AtomicBool::new(false));
         let told = format!("INFO a log's line\n{untimed}\nfocus 1\nask nonsense\n");
-        hear(told.as_bytes(), "word", 98, &focused, &calling);
+        hear(
+            told.as_bytes(),
+            "word",
+            98,
+            &focused,
+            &calling,
+            &Left::default(),
+        );
         assert!(focused.load(Ordering::Relaxed), "the rest is let by");
     }
 
@@ -1770,7 +1882,14 @@ mod tests {
     fn a_chat_windows_call_is_heard_until_it_ends_or_the_window_does() {
         let (focused, calling) = (AtomicBool::new(false), AtomicBool::new(false));
         let tell = |told: String| {
-            hear(told.as_bytes(), "word", 97, &focused, &calling);
+            hear(
+                told.as_bytes(),
+                "word",
+                97,
+                &focused,
+                &calling,
+                &Left::default(),
+            );
             calling.load(Ordering::Relaxed)
         };
         assert!(!tell("call 1\ncall other 1\ncall word\n".into()));
@@ -1867,6 +1986,10 @@ mod tests {
     fn a_chat_windows_layout_shows_the_conversation_alone_and_runs_nothing() {
         let mut layout = Layout::default();
         layout.prefs.risky_on.insert("auto_reply".into(), true);
+        layout.last_voice = Some(crate::layout::LastVoice {
+            user: "1".into(),
+            room: "discord:10:14".into(),
+        });
         layout.prefs.chatwin = Some(true);
         layout.prefs.status_alerts = Some(true);
         layout.prefs.sysplus_keep_awake = Some(true);
@@ -1878,6 +2001,7 @@ mod tests {
         let saved_groups = crate::settings::mq3_plugins::Mq3::SavedGroups.key();
         layout.prefs.mq3_on.insert(saved_groups.into(), true);
         chat_layout(&mut layout);
+        assert_eq!(layout.last_voice, None, "the main window's call stays its");
         // Each would write its whole file over the main window's.
         assert_eq!(layout.prefs.send_trail, Some(false));
         assert_eq!(layout.prefs.mutual_scanner, Some(false));

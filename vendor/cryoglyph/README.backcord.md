@@ -6,7 +6,7 @@ benchmarks, examples and samples. `vendor/iced_wgpu` draws the iced client's
 text with it; the root `Cargo.toml` patches it in through
 `[patch.crates-io]`.
 
-Four changes, marked `BACKCORD port` in the source:
+Five changes, marked `BACKCORD port` in the source:
 
 1. `src/lib.rs`, `src/text_render.rs`, `src/cache.rs`, `src/shader.wgsl`:
    `TextArea::stretch` draws a text's glyphs larger or smaller than they were
@@ -28,3 +28,5 @@ Four changes, marked `BACKCORD port` in the source:
    staging belt, and are written in room all of an atlas's renderers share.
    Stock, each renderer had a belt and room of its own: a list with its edges
    apart, and each group of text in the window, held several.
+5. `src/text_render.rs` `TextRenderer::area`: where all its glyphs are, for a
+   frame drawn again only in part to leave out the text that's elsewhere.

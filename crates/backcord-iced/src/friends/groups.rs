@@ -16,6 +16,7 @@ use crate::{
     controls::{Kind, action, field, lit_style},
     dialog::dialog,
     fonts::BOLD,
+    widgets::press::{Role, key_row},
 };
 
 use super::Event;
@@ -63,7 +64,12 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let mut list = column![].spacing(2);
     for friend in friends {
         let ticked = draft.users.contains(&friend.id);
-        list = list.push(
+        let pick = Message::Friends(Event::GroupMember(friend.id.clone()));
+        list = list.push(key_row(
+            friend.name.as_str(),
+            Role::Switch(ticked),
+            theme.accent,
+            Some(pick.clone()),
             button(
                 row![
                     ctx.look.checkbox(ticked, false),
@@ -76,9 +82,9 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             )
             .padding([6, 8])
             .width(Length::Fill)
-            .on_press(Message::Friends(Event::GroupMember(friend.id.clone())))
+            .on_press(pick)
             .style(lit_style(None, theme.hover, 6.0)),
-        );
+        ));
     }
     let mut buttons = row![].spacing(8).align_y(Alignment::Center);
     if draft.id.is_some() {

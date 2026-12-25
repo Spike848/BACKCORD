@@ -119,7 +119,8 @@ pub struct Layout {
     pub focus_view: bool,
     /// Copy ID shows in menus, as Discord's Developer Mode.
     pub developer_mode: bool,
-    /// How calls are joined: unmuted unless turned off, and deafened.
+    /// How calls are joined by an account [`Self::hushed`] doesn't have:
+    /// unmuted unless turned off, and deafened.
     pub unmute_on_join: Option<bool>,
     pub deafen_on_join: bool,
     /// The Discord server voice channel this account was in when BACKCORD
@@ -2358,15 +2359,14 @@ impl Layout {
 }
 
 impl Layout {
-    /// How `user`'s next call starts: unmuted, and deafened. Muted or
-    /// deafened when either the choice for calls or how the account was left
-    /// says so.
+    /// How `user`'s next call starts: unmuted, and deafened, as the account
+    /// was left, in a call or by the card's toggles out of one; one never
+    /// left any way starts as those toggles were last set by whoever.
     pub fn joins(&self, user: Option<&str>) -> (bool, bool) {
-        let left = user.and_then(|user| self.hushed.get(user));
-        (
-            self.unmute_on_join.unwrap_or(true) && left.is_none_or(|left| !left.muted),
-            self.deafen_on_join || left.is_some_and(|left| left.deafened),
-        )
+        match user.and_then(|user| self.hushed.get(user)) {
+            Some(left) => (!left.muted, left.deafened),
+            None => (self.unmute_on_join.unwrap_or(true), self.deafen_on_join),
+        }
     }
 
     /// Reads `layout.json`; a missing or unreadable file keeps nothing. A
@@ -2444,12 +2444,23 @@ impl Layout {
         Self::deserialize(&serde_json::Value::Object(kept)).unwrap_or_default()
     }
 
+    /// Keeps the layout just read from `root` for the window about to
+    /// open there, whose [`Layout::open`], on this thread, takes it rather
+    /// than read, parse and unseal the file again. Nothing may change the
+    /// settings in between.
+    pub fn hand_over(self, root: &Path) {
+        HANDED.set(Some((root.to_owned(), self)));
+    }
+
     /// Reads `layout.json` as the window opens: a fresh install keeps the
     /// version it has met, so no setting there now is NEW to it, and an
     /// older layout without one has met the release before NEW tags.
     pub fn open(root: &Path, running: &str) -> Self {
         let fresh = !root.join(LAYOUT).exists();
-        let mut layout = Self::read(root);
+        let mut layout = HANDED
+            .take()
+            .filter(|(read, _)| read == root)
+            .map_or_else(|| Self::read(root), |(_, layout)| layout);
         if layout.first_version.is_none() {
             let first = backcord_core::new_tags::first_version(fresh, running);
             if fresh {
@@ -2466,9 +2477,15 @@ impl Layout {
     }
 }
 
+thread_local! {
+    /// What [`Layout::hand_over`] left for the window.
+    static HANDED: std::cell::RefCell<Option<(PathBuf, Layout)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Seals the secrets an earlier version left in the clear in `root`'s
-/// `layout.json`, before this start's copies of it are made.
-fn seal_kept(root: &Path) {
+/// `layout.json`, before a copy of it is made.
+pub(crate) fn seal_kept(root: &Path) {
     if cfg!(test) || !on_disk(root).is_some_and(|layout| kept_secrets::has_plain(&layout)) {
         return;
     }
@@ -2530,7 +2547,8 @@ fn keep_last(root: &Path) {
         return;
     };
     let last = root.join(LAST);
-    if layout_of(&bytes).is_none() || std::fs::read(&last).is_ok_and(|kept| kept == bytes) {
+    // Most starts read the same file as the one before: nothing to parse.
+    if std::fs::read(&last).is_ok_and(|kept| kept == bytes) || layout_of(&bytes).is_none() {
         return;
     }
     let beside = root.join("layout.json.last.tmp");
@@ -2976,6 +2994,25 @@ mod writing {
         );
         assert_eq!(take_recovered(root), Some(Recovered::Restored));
         assert_eq!(take_recovered(root), None, "told once");
+    }
+
+    #[test]
+    fn a_start_reads_its_settings_once() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let first = r#"{"theme": "sakura", "first_version": "1.0.0"}"#;
+        std::fs::write(root.join(LAYOUT), first).expect("the layout");
+        Layout::read(root).hand_over(root);
+        // Another file, to tell the layout read first from one read again.
+        let other = r#"{"theme": "discord", "first_version": "1.0.0"}"#;
+        std::fs::write(root.join(LAYOUT), other).expect("the layout");
+        let theme = |root: &Path| Layout::open(root, "1.0.0").theme;
+        assert_eq!(theme(root).as_deref(), Some("sakura"));
+        assert_eq!(theme(root).as_deref(), Some("discord"), "taken once");
+        // One read from another folder is no window's here.
+        let elsewhere = tempfile::tempdir().expect("a folder");
+        Layout::read(elsewhere.path()).hand_over(elsewhere.path());
+        assert_eq!(theme(root).as_deref(), Some("discord"));
     }
 
     #[test]

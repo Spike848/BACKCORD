@@ -472,6 +472,16 @@ impl Slot {
         }
     }
 
+    /// Whether what it holds, prepared for this very group in the frame
+    /// before, is good for this one.
+    fn stays(&self, text: &[Text], place: Place, since: Since) -> bool {
+        self.kept.as_ref().is_some_and(|kept| {
+            kept.place == place
+                && kept.since == since
+                && kept.text.len() == text.len()
+        }) && !text.iter().any(|text| matches!(text, Text::Raw { .. }))
+    }
+
     /// Whether what it holds is this group's, maybe scrolled or changed: in
     /// the same layer, with its first or its last text.
     fn holds(&self, text: &[Text], place: Place) -> bool {
@@ -486,6 +496,25 @@ impl Slot {
                     })
         })
     }
+}
+
+/// BACKCORD port: whether any of what `renderer` has, moved by this many
+/// pixels, is drawn in `bounds`.
+fn reaches(
+    renderer: &cryoglyph::TextRenderer,
+    (x, y): (i32, i32),
+    bounds: Rectangle<u32>,
+) -> bool {
+    #[cfg(test)]
+    if crate::layer::EVERYTHING.get() {
+        return true;
+    }
+    let [left, top, right, bottom] = renderer.area();
+    let (x, y) = (x as f32, y as f32);
+    left + x < (bounds.x + bounds.width) as f32
+        && right + x > bounds.x as f32
+        && top + y < (bounds.y + bounds.height) as f32
+        && bottom + y > bounds.y as f32
 }
 
 fn text_renderer(
@@ -1197,6 +1226,7 @@ impl State {
         batch: &Batch,
         layer_bounds: Rectangle,
         layer_transformation: Transformation,
+        still: bool,
     ) {
         let mut shared = pipeline.atlas.write().expect("Write to text atlas");
         let Shared { atlas, upkeep } = &mut *shared;
@@ -1232,6 +1262,10 @@ impl State {
                     upkeep.drawn += text.len();
                     let at = self.prepare_layer;
                     self.prepare_layer += 1;
+                    if still && self.slots[at].stays(text, place, since) {
+                        self.reused += 1;
+                        continue;
+                    }
                     self.find_slot(at, text, place, atlas, device);
                     let slot = &mut self.slots[at];
 
@@ -1472,20 +1506,24 @@ impl State {
                     };
                     let (x, y) = (slot.shift.0, slot.shift.1 - slot.lowered);
                     let moved = (x, y) != (0, 0);
-                    if moved {
+                    let shows = reaches(&slot.renderer, (x, y), bounds);
+                    if moved && shows {
                         render_pass.set_viewport(
                             x as f32, y as f32, width, tallness, 0.0, 1.0,
                         );
                     }
-                    slot.renderer
-                        .render(&shared.atlas, &within.0, render_pass)
-                        .expect("Render text");
-                    if moved {
+                    if shows {
+                        slot.renderer
+                            .render(&shared.atlas, &within.0, render_pass)
+                            .expect("Render text");
+                    }
+                    if moved && shows {
                         render_pass
                             .set_viewport(0.0, 0.0, width, height, 0.0, 1.0);
                     }
                     if slot.edge_shown
                         && let Some(edge) = &slot.edge
+                        && reaches(edge, (0, 0), bounds)
                     {
                         edge.render(&shared.atlas, &viewport.0, render_pass)
                             .expect("Render text at the edges");
@@ -1505,6 +1543,12 @@ impl State {
         }
 
         layer_count
+    }
+
+    /// Whether any group is drawn elsewhere than it was prepared.
+    #[cfg(test)]
+    pub fn moved(&self) -> bool {
+        self.slots.iter().any(|slot| slot.shift != (0, 0))
     }
 
     /// BACKCORD port: gives back what the groups were prepared in. The words

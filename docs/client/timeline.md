@@ -200,7 +200,8 @@ again, which hides it from then on (`layout.json`'s
   playing (Messages' Animate holding it still, or the window not in front) and isn't
   pointed at, covered or loading, as Discord's does, the star taking its place
   under the pointer. A message's own picture with a description (alt text)
-  wears Discord's "ALT" mark in its bottom left, unless covered, and the
+  wears Discord's "ALT" mark in its bottom left, unless covered, Image
+  Filename's name coming after it, and the
   pointer on it shows the description under "Image Description (Alt
   Text)". A spoiler's
   picture is blurred under a cover until clicked, and so is one Discord marked

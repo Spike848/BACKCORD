@@ -63,6 +63,15 @@ static SHOW_ALL: AtomicBool = AtomicBool::new(false);
 /// The picture last copied in, by its file's name, read once already: its
 /// `Chosen` puts it in place without reading the file again.
 static PICKED: Mutex<Option<(String, Custom)>> = Mutex::new(None);
+/// The pictures still to be read off the window's thread, by their icon's
+/// name, with their files: one chosen or put back meanwhile leaves.
+static WAITING: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+fn waiting() -> std::sync::MutexGuard<'static, BTreeMap<String, String>> {
+    WAITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// The preset `prefs` keeps.
 pub fn pack(prefs: &crate::layout::Prefs) -> Pack {
@@ -191,24 +200,54 @@ fn plain_name(file: &str) -> bool {
     !file.is_empty() && file != ".." && file != "." && !file.contains(['/', '\\', ':'])
 }
 
-/// Puts the pictures `prefs` keeps in place of their icons, as BACKCORD
-/// starts; one that won't read keeps the icon's own.
-pub fn apply(root: &Path, kept: &BTreeMap<String, String>) {
-    for (name, file) in kept {
-        let Some(icon) = by_name(name) else {
-            continue;
-        };
-        if !plain_name(file) {
-            tracing::warn!(name, "a custom icon's picture isn't in BACKCORD's folder");
-            continue;
-        }
-        match std::fs::read(root.join(FOLDER).join(file))
-            .map_err(|error| error.to_string())
-            .and_then(|data| read(&data))
-        {
-            Ok(custom) => backcord_iced_kit::icons::set_custom(icon, Some(custom)),
-            Err(why) => tracing::warn!(why, name, "a custom icon's picture wasn't taken"),
-        }
+/// Puts the pictures `kept` in place of their icons, as BACKCORD starts;
+/// one that won't read keeps the icon's own. They're read on a thread that
+/// starts at once, as one that moves can take seconds, and the task has the
+/// window draw them once they're in place.
+pub fn apply(root: &Path, kept: &BTreeMap<String, String>) -> Task<Message> {
+    if kept.is_empty() {
+        return Task::none();
+    }
+    waiting().extend(kept.clone());
+    let (root, kept) = (root.to_owned(), kept.clone());
+    let (done, read) = tokio::sync::oneshot::channel();
+    let spawned = std::thread::Builder::new()
+        .name("backcord-icons".into())
+        .spawn(move || {
+            for (name, file) in &kept {
+                put(&root, name, file);
+            }
+            done.send(()).ok();
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "the custom icons weren't read");
+        return Task::none();
+    }
+    Task::perform(read, |_| message(Event::Tick))
+}
+
+/// Reads the picture `file` and puts it in place of the icon `name`, while
+/// it still waits for it.
+fn put(root: &Path, name: &str, file: &str) {
+    let Some(icon) = by_name(name) else {
+        return;
+    };
+    if !plain_name(file) {
+        tracing::warn!(name, "a custom icon's picture isn't in BACKCORD's folder");
+        return;
+    }
+    let custom = std::fs::read(root.join(FOLDER).join(file))
+        .map_err(|error| error.to_string())
+        .and_then(|data| read(&data));
+    // Held as it's put in place, so a Reset comes before or after.
+    let mut waiting = waiting();
+    if waiting.get(name).is_none_or(|waits| waits != file) {
+        return;
+    }
+    waiting.remove(name);
+    match custom {
+        Ok(custom) => backcord_iced_kit::icons::set_custom(icon, Some(custom)),
+        Err(why) => tracing::warn!(why, name, "a custom icon's picture wasn't taken"),
     }
 }
 
@@ -267,6 +306,7 @@ fn keep(app: &App) {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let root = app.client.root().to_owned();
+    let mut reading = Task::none();
     match event {
         Event::Tick => {}
         Event::Pack(key) => {
@@ -323,16 +363,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take_if(|(picked, _)| *picked == file);
+            waiting().remove(&name);
             match (picked, by_name(&name)) {
                 (Some((_, custom)), Some(icon)) => {
                     backcord_iced_kit::icons::set_custom(icon, Some(custom));
                 }
-                _ => apply(&root, &BTreeMap::from([(name.clone(), file.clone())])),
+                _ => reading = apply(&root, &BTreeMap::from([(name.clone(), file.clone())])),
             }
             app.layout.prefs.custom_icons.insert(name, file);
             keep(app);
         }
         Event::Reset(name) => {
+            waiting().remove(&name);
             if let Some(icon) = by_name(&name) {
                 backcord_iced_kit::icons::set_custom(icon, None);
             }
@@ -341,6 +383,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             keep(app);
         }
         Event::ResetAll => {
+            waiting().clear();
             for name in std::mem::take(&mut app.layout.prefs.custom_icons).into_keys() {
                 if let Some(icon) = by_name(&name) {
                     backcord_iced_kit::icons::set_custom(icon, None);
@@ -350,7 +393,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             keep(app);
         }
     }
-    Task::none()
+    reading
 }
 
 /// A tick while some icon's picture moves and pictures play (the window
@@ -570,9 +613,13 @@ mod tests {
         std::fs::write(&picture, gif(&[[1, 2, 3, 255], [4, 5, 6, 255]])).unwrap();
         let file = copy_in(folder.path(), "Gavel", &picture).unwrap();
         assert_eq!(file, "Gavel.gif");
-        apply(folder.path(), &BTreeMap::from([("Gavel".to_owned(), file)]));
+        waiting().insert("Gavel".to_owned(), file.clone());
+        put(folder.path(), "Gavel", &file);
         assert!(backcord_iced_kit::icons::custom(Icon::Gavel).is_some());
         backcord_iced_kit::icons::set_custom(Icon::Gavel, None);
+        // Reset while it was being read: it stays away.
+        put(folder.path(), "Gavel", &file);
+        assert!(backcord_iced_kit::icons::custom(Icon::Gavel).is_none());
         assert_eq!(by_name("Gavel"), Some(Icon::Gavel));
         assert_eq!(by_name("nothing"), None);
         let not_a_picture = folder.path().join("notes.txt");

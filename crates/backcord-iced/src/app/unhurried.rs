@@ -20,20 +20,30 @@ use backcord_core::{
     chat::Event,
 };
 
+use super::App;
+
 /// The least time between two batches when the second holds nothing but
 /// what can wait: as long as the presences of the member list on screen
 /// gather. Anything else that comes ends the wait.
 const PAUSE: Duration = Duration::from_millis(150);
 
-/// The same while no window can be seen.
+/// The same while nobody looks at the window ([`looked_at`]).
 const UNSEEN_PAUSE: Duration = Duration::from_millis(500);
 
 static SEEN: Seen = Seen::new();
 
+/// Whether someone may be looking at the window: it's in front, and nothing
+/// hides it. Minimized, in the tray or behind other programs' windows it
+/// isn't, and each batch of what friends are up to would build and draw all
+/// of it.
+pub fn looked_at(app: &App) -> bool {
+    app.shell.focused && !(app.shell.unseen && !app.others_show())
+}
+
 /// What can be seen.
 struct Seen {
     unseen: AtomicBool,
-    /// A window can be seen again: what waited longer for it goes on.
+    /// The window is looked at again: what waited longer for it goes on.
     back: Notify,
     /// The member list is closed, so its rows show nowhere.
     members_closed: AtomicBool,
@@ -74,7 +84,7 @@ pub fn pause() -> Duration {
     SEEN.pause()
 }
 
-/// Ends as a window can be seen again after this was asked for.
+/// Ends as the window is looked at again after this was asked for.
 pub fn back() -> impl Future<Output = ()> {
     SEEN.back.notified()
 }

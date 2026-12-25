@@ -305,9 +305,7 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
     let mut body = column![
         text(title).size(20).font(BOLD).color(theme.text),
         text(question).size(16).color(theme.secondary),
-    ]
-    .spacing(12)
-    .padding(16);
+    ];
     if let MessageAsk::GameInvites { name, .. } = &asked.ask {
         body = body.push(text(name.clone()).size(16).font(BOLD).color(theme.text));
     }
@@ -387,23 +385,21 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
             .spacing(2),
         );
     }
-    body = body.push(
-        row![
-            Space::new().width(Length::Fill),
-            action(
-                theme,
-                no,
-                Kind::Ghost,
-                Some(Message::Dialog(Event::Answer(false)))
-            ),
-            action(theme, yes, kind, Some(Message::Dialog(Event::Answer(true))))
-                .ring(!comes_unasked),
-        ]
-        .spacing(8),
-    );
+    let foot = row![
+        Space::new().width(Length::Fill),
+        action(
+            theme,
+            no,
+            Kind::Ghost,
+            Some(Message::Dialog(Event::Answer(false)))
+        ),
+        action(theme, yes, kind, Some(Message::Dialog(Event::Answer(true)))).ring(!comes_unasked),
+    ]
+    .spacing(8);
     Some(dialog(
         theme,
-        body.into(),
+        // An Activity may ask for more than fits.
+        crate::dialog::footed(body, foot, 12.0, 16.0),
         CONFIRM_WIDTH,
         Message::Dialog(Event::Answer(false)),
     ))
@@ -463,21 +459,27 @@ pub fn leaving_view<'a>(
         .max_height(160)
         .width(Length::Fill)
         .style(move |_| crate::style::rounded(sunken, 6)),
-        iced::widget::button(
-            row![
-                cx.look.checkbox(trust, false),
-                text(trusts)
-                    .size(14)
-                    .color(theme.secondary)
-                    .width(Length::Fill),
-            ]
-            .spacing(10)
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(0)
-        .width(Length::Fill)
-        .on_press(Message::Dialog(Event::TrustSite))
-        .style(|_, _| iced::widget::button::Style::default()),
+        crate::widgets::press::key_row(
+            trusts.clone(),
+            crate::widgets::press::Role::Switch(trust),
+            theme.accent,
+            Some(Message::Dialog(Event::TrustSite)),
+            iced::widget::button(
+                row![
+                    cx.look.checkbox(trust, false),
+                    text(trusts)
+                        .size(14)
+                        .color(theme.secondary)
+                        .width(Length::Fill),
+                ]
+                .spacing(10)
+                .align_y(iced::Alignment::Center),
+            )
+            .padding(0)
+            .width(Length::Fill)
+            .on_press(Message::Dialog(Event::TrustSite))
+            .style(|_, _| iced::widget::button::Style::default()),
+        ),
         row![
             Space::new().width(Length::Fill),
             action(

@@ -25,6 +25,7 @@ use crate::{
     fonts::BOLD,
     form,
     pictures::Icon,
+    widgets::press::{Role, key_row},
 };
 
 /// The dialog's width.
@@ -278,21 +279,27 @@ fn element_view<'a>(
                     words = words.push(text(about.as_str()).size(13).color(theme.secondary));
                 }
                 let (element, name) = (element.name.clone(), choice.name.clone());
-                button(
-                    row![
-                        container(cx.look.checkbox(ticked, false)).padding(iced::Padding {
-                            top: 1.0,
-                            ..iced::Padding::ZERO
-                        }),
-                        words.width(Length::Fill)
-                    ]
-                    .spacing(10),
+                let toggle = (!locked).then(|| message(Event::Toggle { element, name }));
+                key_row(
+                    choice.label.as_str(),
+                    Role::Switch(ticked),
+                    theme.accent,
+                    toggle.clone(),
+                    button(
+                        row![
+                            container(cx.look.checkbox(ticked, false)).padding(iced::Padding {
+                                top: 1.0,
+                                ..iced::Padding::ZERO
+                            }),
+                            words.width(Length::Fill)
+                        ]
+                        .spacing(10),
+                    )
+                    .padding(0)
+                    .width(Length::Fill)
+                    .on_press_maybe(toggle)
+                    .style(|_, _| button::Style::default()),
                 )
-                .padding(0)
-                .width(Length::Fill)
-                .on_press_maybe((!locked).then(|| message(Event::Toggle { element, name })))
-                .style(|_, _| button::Style::default())
-                .into()
             })
             .collect(),
         ReportElementKind::Dropdown { title, options } => {

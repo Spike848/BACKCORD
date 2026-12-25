@@ -1,6 +1,8 @@
 //! Quote as Image: a picture of a message, the author's avatar beside
 //! their name and the text, drawn with the interface's font, ready to send.
 
+use std::path::PathBuf;
+
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use iced::Task;
 use image::{Rgba, RgbaImage};
@@ -19,7 +21,7 @@ const NAME_INK: [u8; 3] = [0xf2, 0xf3, 0xf5];
 const BODY_INK: [u8; 3] = [0xdb, 0xde, 0xe1];
 
 /// The message `item`'s picture, staged in the composer.
-pub fn quote(app: &mut App, item: &str) -> Task<Message> {
+pub fn quote(app: &App, item: &str) -> Task<Message> {
     let state = app.client.state();
     let Some(message) = state.message(item) else {
         return Task::none();
@@ -27,14 +29,51 @@ pub fn quote(app: &mut App, item: &str) -> Task<Message> {
     let link = crate::theme::rgb(app.theme.mention);
     let text =
         crate::markdown::parse(&message.body, &message.mentions, link, item, |_| true).plain();
+    let (author, color) = (message.author.clone(), message.color);
+    let Some(room) = state.selected.clone() else {
+        return Task::none();
+    };
     let avatar = message
         .avatar
         .as_deref()
         .and_then(|url| state.pictures.get(url))
         .map(|picture| (picture.width, picture.height, picture.rgba.to_vec()));
-    let Some(png) = picture(&message.author, message.color, &text, avatar.as_ref()) else {
-        tracing::warn!("Quote as Image couldn't draw the message");
+    // Drawing and compressing a long message's takes several frames.
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || kept(&author, color, &text, avatar.as_ref()))
+                .await
+                .ok()
+                .flatten()
+        },
+        move |path| Message::Quoted(room, path),
+    )
+}
+
+/// The picture drawn, staged where the message was quoted, though another
+/// conversation was opened meanwhile.
+pub fn quoted(app: &mut App, room: String, path: Option<PathBuf>) -> Task<Message> {
+    let Some(path) = path else {
         return Task::none();
+    };
+    app.client
+        .dispatch(backcord_core::application::Action::StageIn {
+            room,
+            paths: vec![path],
+        });
+    app.sync()
+}
+
+/// The picture drawn and written to the temporary folder; its file.
+fn kept(
+    author: &str,
+    color: Option<u32>,
+    text: &str,
+    avatar: Option<&(u32, u32, Vec<u8>)>,
+) -> Option<PathBuf> {
+    let Some(png) = picture(author, color, text, avatar) else {
+        tracing::warn!("Quote as Image couldn't draw the message");
+        return None;
     };
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -44,11 +83,9 @@ pub fn quote(app: &mut App, item: &str) -> Task<Message> {
     let written = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, png));
     if let Err(error) = written {
         tracing::warn!(%error, "Quote as Image couldn't keep its picture");
-        return Task::none();
+        return None;
     }
-    app.client
-        .dispatch(backcord_core::application::Action::Stage(vec![path]));
-    Task::batch([app.sync(), crate::composer::refocus(app)])
+    Some(path)
 }
 
 /// The picture as a PNG: `avatar` as (width, height, RGBA), `color` the

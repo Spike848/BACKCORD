@@ -97,8 +97,14 @@ fn double_send_guard_asks_before_the_same_message_goes_twice() {
     });
     assert!(app.sendguard.ask.is_none());
     assert_eq!(app.client.state().draft(), "hello twice");
+    // Asked while earlier messages are read, the list isn't taken to be at
+    // its end: it hasn't moved.
+    app.timeline.at_end = false;
+    app.timeline.from_end = 120.0;
     enter_again(&mut app);
     assert!(app.sendguard.ask.is_some(), "asked again");
+    assert!(!app.timeline.at_end);
+    assert_eq!(app.timeline.from_end, 120.0);
     interact(&mut app, |ui| {
         ui.click("Send Anyway").expect("Send Anyway");
     });

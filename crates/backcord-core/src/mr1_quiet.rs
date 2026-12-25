@@ -71,6 +71,13 @@ impl Meter {
         self.quiet
     }
 
+    /// Whether a call began or ended, or the window was hidden or came back
+    /// in one, since the last reading: time for another ([`Self::note`]).
+    /// Between those, one long stretch measures as well as many short ones.
+    pub fn turned(&self, in_call: bool, hidden: bool) -> bool {
+        self.mark.is_some() != in_call || self.quiet != (in_call && hidden)
+    }
+
     /// A reading at `now`, at CPU time `cpu`: whether a call goes on and
     /// whether the window is hidden or minimized. The time since the last
     /// reading counts as it was then. Gives the new state when it changes.
@@ -231,11 +238,18 @@ mod tests {
         let cpu = Duration::from_millis;
         let mut meter = Meter::default();
         // No call: nothing counts, never quiet.
+        assert!(!meter.turned(false, true));
         assert_eq!(meter.note(false, true, at(0), cpu(0)), None);
         // A call with the window showing, then minimized.
+        assert!(meter.turned(true, false), "a call began");
         assert_eq!(meter.note(true, false, at(10), cpu(1_000)), None);
+        assert!(!meter.turned(true, false), "it goes on");
+        assert!(meter.turned(true, true), "minimized");
         assert_eq!(meter.note(true, true, at(20), cpu(3_000)), Some(true));
         assert!(meter.quiet());
+        assert!(!meter.turned(true, true), "it stays so");
+        assert!(meter.turned(true, false), "back");
+        assert!(meter.turned(false, true), "the call ended");
         assert_eq!(meter.shown_time, Duration::from_secs(10));
         assert_eq!(meter.shown_cpu, cpu(2_000));
         assert_eq!(meter.note(true, true, at(30), cpu(3_500)), None);

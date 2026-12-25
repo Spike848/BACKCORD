@@ -167,10 +167,18 @@ impl App {
             );
         }
         // Auto Theme Switcher: the day's or the night's theme, as the clock
-        // says.
-        if crate::settings::Tweak::AutoTheme.on(&self.layout.prefs) {
-            subscriptions
-                .push(iced::time::every(Duration::from_secs(30)).map(|_| Message::AutoTheme));
+        // says. It wakes the window only once the other is due.
+        if let Some(due) =
+            crate::settings::auto_theme_due(&self.layout.prefs, self.themes.chosen_id())
+        {
+            subscriptions.push(
+                iced::time::every(Duration::from_secs(30))
+                    .with(due)
+                    .filter_map(|((from, to), _)| {
+                        let now = backcord_core::clock::local_minute();
+                        crate::settings::within_minutes(from, to, now).then_some(Message::AutoTheme)
+                    }),
+            );
         }
         // An era theme's wallpaper being made: the window again now and then
         // until it's there.
@@ -402,11 +410,16 @@ impl App {
             );
         }
         // A reminder notifies as it comes due: a look every few seconds
-        // while one is still to come.
-        if self.client.state().reminders_ahead() {
+        // once the next one is near.
+        if let Some(next) = self.client.state().next_reminder() {
             subscriptions.push(
                 iced::time::every(Duration::from_secs(10))
-                    .map(|_| Message::Dialog(crate::dialogs::Event::RemindersDue)),
+                    .with(next)
+                    .filter_map(|(next, _)| {
+                        let now = backcord_core::clock::now_ms();
+                        backcord_core::application::reminder_near(next, now)
+                            .then_some(Message::Dialog(crate::dialogs::Event::RemindersDue))
+                    }),
             );
         }
         // A slowmode's countdown, or Send Queue's, a second at a time while

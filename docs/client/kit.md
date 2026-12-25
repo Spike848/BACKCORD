@@ -103,7 +103,9 @@ and the app uses them with its one `Message`, so nothing is mapped:
 - `dialog::dialog`: the frame of every dialog over the dimmed window;
   `dialog::panel` a dialog of a width (and height) of its own on the
   chat's ground, as Roles' questions and Add members are, a click on the
-  dimmed window sending its own message.
+  dimmed window sending its own message; `dialog::footed` a dialog's parts
+  over its foot, which has its height first: in a short window the parts
+  scroll and the buttons stay (a column gives its last ones no height).
 - `reorder::Reorder`: a list of rows that dragging reorders: a row taken
   by the strip at its left (its handle, for those that may move) follows
   the pointer, lifted on a ground of its own, the rows between pushing
@@ -388,7 +390,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   other theme, orange in BACKDOOR too.
 - `style::seen`: a colour that's the same in every theme, deepened on a light
   one as far as it needs to read.
-- `widgets::Hover`: a layer shown over its child only under the pointer.
+- `widgets::Hover`: a layer shown over its child only under the pointer, or
+  while one of its controls has the keys.
 - `widgets::Selectable`: text that selects on its own, as a read-only
   field does (a profile's name and username): a press and drag select,
   a double press a word and a triple the line (a drag after either goes

@@ -197,13 +197,20 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
         .settings
         .get()
         .and_then(|settings| settings.mq11_extra());
-    let bots = on(prefs, Mr5::BotManager)
-        && !crate::chatwin::is_child()
-        && (mr5_bots::manager().busy()
-            || dialog == Some(crate::settings::Extra::Mr5(Mr5::BotManager)));
+    let bots = on(prefs, Mr5::BotManager) && !crate::chatwin::is_child();
+    let shown = bots && dialog == Some(crate::settings::Extra::Mr5(Mr5::BotManager));
     let portal = on(prefs, Mr5::DevPortal) && waiting();
-    if bots || portal {
-        vec![iced::time::every(Duration::from_secs(1)).map(|_| Message::Mr5(Event::Tick))]
+    let every = iced::time::every(Duration::from_secs(1));
+    if shown || portal {
+        vec![every.map(|_| Message::Mr5(Event::Tick))]
+    } else if bots && mr5_bots::manager().busy() {
+        // Nothing shows them: the window wakes only for one that ended or
+        // is to start again.
+        vec![every.filter_map(|_| {
+            mr5_bots::manager()
+                .needs_poll(Instant::now())
+                .then_some(Message::Mr5(Event::Tick))
+        })]
     } else {
         Vec::new()
     }

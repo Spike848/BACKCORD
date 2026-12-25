@@ -157,11 +157,14 @@ impl Application {
         let long = self
             .message_limit(&room)
             .filter(|limit| body.chars().count() > *limit);
+        let packs = self.state.packs_in(&room);
         let Some(post) = self.state.new_post_mut() else {
             return vec![];
         };
         let title = post.title.trim().to_owned();
-        let problem = if title.is_empty() {
+        let problem = if packs {
+            Some(super::compose::PACKING.to_owned())
+        } else if title.is_empty() {
             Some("A title is required".to_owned())
         } else if body.is_empty() && files.is_empty() {
             Some("A message is required".to_owned())

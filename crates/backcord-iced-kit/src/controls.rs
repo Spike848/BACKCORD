@@ -16,7 +16,7 @@ use crate::{
     theme::Theme,
     widgets::{
         level::{Paint, Track, Typed, Typing, stepped},
-        press::{Role, press},
+        press::{Role, key_row, press},
     },
 };
 
@@ -799,6 +799,20 @@ impl crate::look::Look<'_> {
         press: M,
     ) -> Element<'a, M> {
         self.menu_item_sized(item, light, press, ITEM)
+    }
+
+    /// A menu row as a dialog lists its choices, lit by the pointer: one of
+    /// the places Tab goes, `role` saying whether it's chosen.
+    pub fn choice_item<'a, M: Clone + 'a>(
+        self,
+        item: Item<'a>,
+        role: Role,
+        press: M,
+    ) -> Element<'a, M> {
+        let words = item.label.clone().into_owned();
+        let keys = (!item.disabled).then(|| press.clone());
+        let row = self.menu_item(item, Light::Pointer, press);
+        key_row(words, role, self.theme.accent, keys, row)
     }
 
     /// A context menu's row as Discord draws them: 32 px, 34 with an arrow,

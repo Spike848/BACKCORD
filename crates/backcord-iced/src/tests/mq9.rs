@@ -51,7 +51,9 @@ fn the_mq9_plugins_start_off_in_their_sections_and_are_kept() {
     let kept = crate::layout::Layout::read(folder.path());
     assert!(mq9_plugins::is_on(&kept.prefs, Mq9::GiveawayJoiner));
     // The model's key never goes in a shared setup.
-    let shared = crate::mq9::share_value(folder.path(), false).to_string();
+    let shared = crate::mq9::share_value(folder.path(), false)
+        .expect("the setup")
+        .to_string();
     assert!(!shared.contains("sk-secret"), "{shared}");
     assert!(shared.contains("giveaway_joiner"), "the switches go");
 }
@@ -130,7 +132,7 @@ fn a_shared_setup_goes_into_the_message_box() {
         messages: Vec::new(),
     });
     let _ = app.sync();
-    let path = crate::mq9::share_value(folder.path(), false);
+    let path = crate::mq9::share_value(folder.path(), false).expect("the setup");
     assert_eq!(path["format"], "backcord-settings");
     let file = folder.path().join("setup.json");
     std::fs::write(&file, path.to_string()).expect("the file");
@@ -150,6 +152,8 @@ fn a_shared_setup_has_no_private_notes() {
     let folder = tempfile::tempdir().expect("a folder");
     let layout = serde_json::json!({ "notes_by_room": { "discord:1:2": "SECRET" } });
     std::fs::write(folder.path().join("layout.json"), layout.to_string()).expect("written");
-    let shared = crate::mq9::share_value(folder.path(), false).to_string();
+    let shared = crate::mq9::share_value(folder.path(), false)
+        .expect("the setup")
+        .to_string();
     assert!(!shared.contains("SECRET"), "{shared}");
 }

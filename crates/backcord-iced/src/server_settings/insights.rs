@@ -80,7 +80,13 @@ impl<'a> View<'a> {
             } else {
                 (theme.button_default, theme.button_default_hover, theme.text)
             };
-            tabs = tabs.push(
+            tabs = tabs.push(crate::widgets::press::key_row(
+                tr(tab.name()),
+                crate::widgets::press::Role::Option {
+                    chosen: tab == page.tab,
+                },
+                theme.accent,
+                Some(insights(InsightsInput::Tab(tab))),
                 button(words(tr(tab.name()), 14, ink).font(BOLD))
                     .padding([8, 14])
                     .on_press(insights(InsightsInput::Tab(tab)))
@@ -101,7 +107,7 @@ impl<'a> View<'a> {
                         border: iced::Border::default().rounded(6),
                         ..button::Style::default()
                     }),
-            );
+            ));
         }
         let mut parts = column![
             form::headline(theme, tr("Server Insights")),

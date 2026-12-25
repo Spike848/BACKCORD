@@ -688,6 +688,32 @@ fn a_pictures_long_name_is_cut_inside_it_and_a_video_shows_none() {
     );
 }
 
+/// The name under the pointer lay over the ALT mark, in the same corner,
+/// so a described picture's description couldn't be read there.
+#[test]
+fn a_described_pictures_name_comes_after_its_alt_mark() {
+    let (mut app, _folder) = preview();
+    let corner = a_sent_picture(
+        &mut app,
+        Attachment {
+            description: Some("A cat asleep".into()),
+            ..picture_at(LONG_NAME, 200, Placement::Message, false)
+        },
+    );
+    app.pointed.message = Some("i0".into());
+    assert!(shows(&app, "ALT"));
+    let shown = texts_from(&app, "v26044");
+    let [(_, bounds)] = shown.as_slice() else {
+        panic!("one name: {shown:?}");
+    };
+    // The mark is 6 px in and 32 across.
+    assert!(bounds.x >= corner.x + 38.0, "{bounds:?} from {corner:?}");
+    assert!(
+        bounds.x + bounds.width <= corner.x + 200.0,
+        "{bounds:?} from {corner:?}"
+    );
+}
+
 #[test]
 fn a_messages_gif_has_a_star_that_makes_it_a_favourite() {
     let (mut app, _folder) = preview();
@@ -1633,4 +1659,24 @@ fn an_activity_and_a_checkpoint_stay_inside_a_narrow_card() {
     let area = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(room, 2000.0));
     let spilt = super::shop::spilling(&mut ui, area);
     assert!(spilt.is_empty(), "{spilt:#?}");
+}
+
+/// Tab goes among a full-screen video's own controls and a picture's, never
+/// to what's under them.
+#[test]
+fn tab_goes_among_the_controls_of_a_video_or_a_picture_full_screen() {
+    let (mut app, _folder) = preview();
+    a_video_full_screen(&mut app);
+    for words in ["Playback speed: 1x", "Exit full screen"] {
+        assert!(super::tabs_to(&app, words), "{words}");
+    }
+    let under = super::keyed(&app);
+    assert!(
+        under.iter().all(|(_, role, topmost)| !*topmost
+            || !matches!(role, crate::widgets::press::Role::Row { .. })),
+        "{under:?}"
+    );
+    let (mut app, _folder) = preview();
+    viewing(&mut app);
+    assert!(super::tabs_to(&app, "Close"), "{:?}", super::keyed(&app));
 }

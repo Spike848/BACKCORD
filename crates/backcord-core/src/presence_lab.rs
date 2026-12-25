@@ -901,6 +901,7 @@ fn read(me: &str) {
 /// Reads the lab kept for the account `me`, unless it was; what was
 /// logged meanwhile goes after it. Another account's goes.
 fn load(me: &str) {
+    let session = cache::current_session();
     let halves = cache::Halves::PresenceLab;
     let older = halves.whole_is_newer();
     let (whole, latest): (Option<Filed>, Option<Filed>) =
@@ -916,6 +917,11 @@ fn load(me: &str) {
     };
     kept.rewrite |= fold;
     {
+        let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = cache::current_session();
+        if !crate::send_trail::still_asked(&mut asked, me, session, now) {
+            return;
+        }
         let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
         let store = store.get_or_insert_with(|| Store {
             lab: Lab::default(),
@@ -973,6 +979,8 @@ pub fn flush() {
 /// Writes the lab and lets go of it, as BACKCORD leaves its account: a
 /// write still waiting would keep it as the next account's.
 pub(crate) fn leave_account() {
+    // First, so one still being read isn't put here after.
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
     {
         let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         #[cfg(feature = "test-fixtures")]
@@ -989,7 +997,6 @@ pub(crate) fn leave_account() {
             part.keep();
         }
     }
-    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
     *LAST.lock().unwrap_or_else(PoisonError::into_inner) = None;
     *EARLY.lock().unwrap_or_else(PoisonError::into_inner) = None;
     VERSION.fetch_add(1, Ordering::Relaxed);

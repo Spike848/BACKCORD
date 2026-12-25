@@ -1185,30 +1185,37 @@ const OUTLINE_PAD: [f32; 2] = [4.0, 7.0];
 
 /// What says a text can be changed: an outline around it while pointed at,
 /// as Discord's editor draws it (1 px of 17% of the card's ink, white on a
-/// dark card, 7 px round).
+/// dark card, 7 px round); `words` say to a screen reader what it changes,
+/// and `ring` is round it while the keys are on it.
 fn hover_edit<'a>(
+    (words, ring): (String, Color),
     content: impl Into<Element<'a, Message>>,
     enabled: bool,
     pressed: Message,
     ink: Color,
 ) -> Element<'a, Message> {
     let outline = Color { a: 0.17, ..ink };
-    button(content)
-        .padding(OUTLINE_PAD)
-        .on_press_maybe(enabled.then_some(pressed))
-        .style(move |_, status| button::Style {
-            background: None,
-            border: crate::style::edge(
-                if enabled && lights(status) {
-                    outline
-                } else {
-                    Color::TRANSPARENT
-                },
-                7.0,
-            ),
-            ..Default::default()
-        })
-        .into()
+    crate::widgets::press::key_button(
+        words,
+        ring,
+        7.0,
+        enabled.then(|| pressed.clone()),
+        button(content)
+            .padding(OUTLINE_PAD)
+            .on_press_maybe(enabled.then_some(pressed))
+            .style(move |_, status| button::Style {
+                background: None,
+                border: crate::style::edge(
+                    if enabled && lights(status) {
+                        outline
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                    7.0,
+                ),
+                ..Default::default()
+            }),
+    )
 }
 
 /// The pictures the editor's card shows.

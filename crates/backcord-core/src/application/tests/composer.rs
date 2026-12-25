@@ -505,6 +505,60 @@ fn files_made_ready_late_go_to_the_room_they_were_chosen_in() {
     assert_eq!(app.state.staged().len(), 1);
 }
 
+/// Encrypted Archives: a message whose file is still being packed doesn't
+/// go, as the file would in the clear; the ZIP takes its place, one too
+/// large for the room leaves it, and one for a file taken out goes nowhere.
+#[test]
+fn a_file_being_encrypted_never_goes_in_the_clear() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str, size: u64| {
+        let path = folder.path().join(name);
+        std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+        path
+    };
+    let mut app = connected();
+    let zip = |job| Action::ZipStaged {
+        aside: false,
+        index: 0,
+        job,
+    };
+    app.dispatch(Action::Stage(vec![file("notes.txt", 10)]));
+    app.dispatch(zip(1));
+    assert!(app.dispatch(Action::Send).is_empty(), "it waits");
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Not sent yet: a file is still being encrypted. Send it again once it's ready.")
+    );
+    app.dispatch(Action::StagedZipped {
+        job: 1,
+        made: Ok(file("large.zip", 51 * 1024 * 1024)),
+    });
+    assert_eq!(app.state.staged()[0].name, "notes.txt");
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("large.zip is 51 MB; files here can be up to 50 MB.")
+    );
+    app.dispatch(zip(2));
+    let archive = file("notes.zip", 200);
+    app.dispatch(Action::StagedZipped {
+        job: 2,
+        made: Ok(archive.clone()),
+    });
+    assert_eq!(app.state.staged()[0].size, 200);
+    app.dispatch(zip(3));
+    app.dispatch(Action::Unstage(0));
+    app.dispatch(Action::StagedZipped {
+        job: 3,
+        made: Ok(archive.clone()),
+    });
+    assert!(app.state.staged().is_empty());
+    app.dispatch(Action::Stage(vec![archive.clone()]));
+    let Command::Send { files, .. } = send_command(app.dispatch(Action::Send)) else {
+        unreachable!()
+    };
+    assert_eq!(files, vec![archive.into()]);
+}
+
 #[test]
 fn files_wait_in_the_composer_until_sent() {
     let folder = tempfile::tempdir().unwrap();

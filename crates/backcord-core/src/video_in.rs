@@ -53,11 +53,16 @@ impl Freezes {
             let gap = now.saturating_duration_since(last);
             match self.usual {
                 _ if gap >= STALE => {}
-                Some(usual) if gap >= (usual * 3).max(FREEZE) => {
-                    self.count += 1;
-                    self.total += gap;
+                Some(usual) => {
+                    if gap >= (usual * 3).max(FREEZE) {
+                        self.count += 1;
+                        self.total += gap;
+                    }
+                    // A freeze's gap too: a video that slows for good, as a
+                    // shared screen that stops moving, froze at each picture
+                    // from then on.
+                    self.usual = Some((usual * 7 + gap) / 8);
                 }
-                Some(usual) => self.usual = Some((usual * 7 + gap) / 8),
                 None => self.usual = Some(gap),
             }
         }
@@ -388,6 +393,20 @@ mod tests {
         assert_eq!(freezes.count, 0);
         freezes.shown(start + Duration::from_millis(2300 + 900));
         assert_eq!(freezes.count, 1);
+    }
+
+    #[test]
+    fn video_that_slows_for_good_stops_counting_as_frozen() {
+        let mut freezes = Freezes::default();
+        let start = Instant::now();
+        for frame in 0..30 {
+            freezes.shown(start + Duration::from_millis(frame * 33));
+        }
+        // 4 frames a second for 25 s.
+        for frame in 1..=100 {
+            freezes.shown(start + Duration::from_millis(29 * 33 + frame * 250));
+        }
+        assert!((1..=5).contains(&freezes.count), "{}", freezes.count);
     }
 
     #[test]

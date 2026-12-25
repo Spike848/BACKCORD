@@ -320,6 +320,9 @@ pub enum Message {
     /// (`settings/pages/risky_plugins.rs`).
     RiskyJob(crate::settings::RiskyJob),
     RiskyNotice(String),
+    /// Quote as Image's picture, drawn, and the conversation it's for
+    /// (`quote.rs`).
+    Quoted(String, Option<std::path::PathBuf>),
     /// A tool's job (`settings/pages/tool_plugins.rs`).
     ToolJob(crate::settings::ToolJob),
     /// The small tools' clocks, answers and buttons (`mp6.rs`).

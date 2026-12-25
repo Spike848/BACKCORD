@@ -1255,14 +1255,10 @@ impl Application {
             .servers
             .iter()
             .filter_map(|server| server.icon.as_ref())
-            .filter_map(|url| {
-                if url.is_empty() || prefetched.contains(url) {
-                    return None;
-                }
-                prefetched.insert(url.clone());
-                (!backcord_discord::cache::picture_is_kept(url)).then(|| url.clone())
-            })
+            .filter(|url| !url.is_empty() && !prefetched.contains(*url))
+            .cloned()
             .collect();
+        prefetched.extend(icons.iter().cloned());
         (!icons.is_empty()).then_some(Effect::Backend(Command::Discord(
             DiscordCommand::PrefetchPictures(icons),
         )))
@@ -1469,6 +1465,8 @@ impl Application {
         // Developer Portal's applications and teams, and a change whose
         // answer won't come now.
         self.state.mr5_dev.clear();
+        // Summaries and hubs of servers the next account may not be in.
+        self.state.mq8b_reads.clear();
         // My Account's pages, and what the account was asked to do. They
         // used to stay: after unlinking, or a login Discord refused, My
         // Account showed the old account's email and devices, and an

@@ -1328,33 +1328,41 @@ impl<'a> View<'a> {
         };
         let mark = container(mark).center(OVERWRITE_MARK);
         let (active, hover) = (theme.active, theme.hover);
-        button(
-            container(
-                row![
-                    mark,
-                    elide(name).size(14).color(if selected {
-                        theme.text
-                    } else {
-                        theme.secondary
-                    })
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .height(Length::Fill)
-            .align_y(Alignment::Center)
-            .clip(true),
+        crate::widgets::press::press(
+            name.as_str(),
+            crate::widgets::press::Role::Option { chosen: selected },
+            theme.accent,
+            Some(input(ChannelInput::Select(overwrite.id.clone()))),
         )
-        .padding([0, 8])
-        .width(Length::Fill)
-        .height(OVERWRITE_ROW)
-        .on_press(input(ChannelInput::Select(overwrite.id.clone())))
-        .style(controls::lit_style(
-            selected.then_some(active),
-            if selected { active } else { hover },
-            4.0,
-        ))
-        .into()
+        .round(4.0, -1.0)
+        .wrap(
+            button(
+                container(
+                    row![
+                        mark,
+                        elide(name).size(14).color(if selected {
+                            theme.text
+                        } else {
+                            theme.secondary
+                        })
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .height(Length::Fill)
+                .align_y(Alignment::Center)
+                .clip(true),
+            )
+            .padding([0, 8])
+            .width(Length::Fill)
+            .height(OVERWRITE_ROW)
+            .on_press(input(ChannelInput::Select(overwrite.id.clone())))
+            .style(controls::lit_style(
+                selected.then_some(active),
+                if selected { active } else { hover },
+                4.0,
+            )),
+        )
     }
 
     /// What Permissions asks before removing an overwrite or syncing, or
@@ -1493,6 +1501,7 @@ impl<'a> View<'a> {
         for role in roles {
             list = list.push(
                 self.add_row(
+                    role.name.clone(),
                     row![
                         dot(role_colour(role.color.unwrap_or(0))),
                         elide(role.name).size(16).color(theme.text)
@@ -1532,6 +1541,7 @@ impl<'a> View<'a> {
             }
             list = list.push(
                 self.add_row(
+                    member.name.clone(),
                     row![
                         self.cx.avatar(
                             Some(member.avatar.as_str()).filter(|url| !url.is_empty()),
@@ -1591,25 +1601,32 @@ impl<'a> View<'a> {
         crate::dialog::panel(theme, body.into(), ADD_WIDTH, Some(height), close)
     }
 
-    /// A row of Add's picker, lit under the pointer.
+    /// A row of Add's picker, lit under the pointer; `words` name it to a
+    /// screen reader.
     fn add_row(
         self,
+        words: String,
         face: Element<'a, Message>,
         height: f32,
         padding: Padding,
         press: Message,
     ) -> Element<'a, Message> {
-        button(
-            container(face)
-                .height(Length::Fill)
-                .align_y(Alignment::Center),
+        crate::widgets::press::key_button(
+            words,
+            self.cx.look.theme.accent,
+            4.0,
+            Some(press.clone()),
+            button(
+                container(face)
+                    .height(Length::Fill)
+                    .align_y(Alignment::Center),
+            )
+            .padding(padding)
+            .width(Length::Fill)
+            .height(height)
+            .on_press(press)
+            .style(controls::lit_style(None, self.cx.look.theme.hover, 4.0)),
         )
-        .padding(padding)
-        .width(Length::Fill)
-        .height(height)
-        .on_press(press)
-        .style(controls::lit_style(None, self.cx.look.theme.hover, 4.0))
-        .into()
     }
 }
 

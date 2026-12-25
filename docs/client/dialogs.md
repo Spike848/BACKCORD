@@ -4,7 +4,10 @@ Over the dimmed window, in the frame `dialog::dialog` draws; Escape or a
 click outside closes
 each, and what each lists or makes is the core's. The frame stays 24 px
 inside the window each way, and a dialog built of parts (`Look::framed`)
-scrolls them when the window is shorter than they are. Tab and Shift+Tab go
+scrolls them when the window is shorter than they are; one that can be long
+(a poll, an app's form, a ban, the custom status with its presets, a camera's
+preview, Forward) scrolls them over its foot (`dialog::footed`,
+`widgets::beside::footed`), so what went wrong and its buttons stay in sight. Tab and Shift+Tab go
 among its fields and its controls, never to one behind it; Space and Enter
 press the control they're on, and Page Up and Page Down move a slider four
 steps at once.

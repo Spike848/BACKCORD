@@ -172,6 +172,42 @@ fn a_lasting_drop_says_the_call_is_reconnecting() {
     assert_eq!(connected_phase(Some(since)), Phase::Reconnecting);
 }
 
+/// A server named again without a move isn't where a later move goes; and a
+/// call whose old connection ended before Discord said of the move asks
+/// where it is, once, rather than end.
+#[test]
+fn a_moved_call_goes_to_its_own_server_or_asks_where_it_is() {
+    let server = |token: &str| VoiceServer {
+        user_id: "1".into(),
+        session_id: "session".into(),
+        token: token.into(),
+        endpoint: "voice.test".into(),
+    };
+    let mut moving = Moving {
+        named: Some(server("old")),
+        ..Default::default()
+    };
+    assert!(moving.ended().is_none(), "not moved");
+    moving = Moving::to_channel();
+    let named = moving.ended().expect("it follows");
+    assert!(named.is_none(), "it asks Discord");
+    assert!(!moving.asks(false), "and only once");
+
+    moving = Moving::to_channel();
+    moving.named = Some(server("new"));
+    let named = moving.ended().flatten().expect("the one named since");
+    assert_eq!(named.token, "new");
+
+    // The connection's end came first.
+    moving = Moving::default();
+    assert!(moving.ended().is_none());
+    moving = Moving::to_channel();
+    assert!(moving.asks(true));
+    assert!(!moving.asks(false));
+    moving = Moving::default();
+    assert!(moving.asks(false) && !moving.asks(true), "the network's");
+}
+
 /// Back after the gateway dropped, the call asks for its place again only
 /// when Discord doesn't count this session in it.
 #[test]

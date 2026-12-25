@@ -218,24 +218,24 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
             "Pops up preview modal every time you turn on video",
         ))
         .view(app.look()),
-        row![
-            Space::new().width(Length::Fill),
-            Element::from(controls::action(
-                theme,
-                backcord_iced_kit::i18n::tr("Cancel"),
-                Kind::Ghost,
-                Some(message(Event::Cancel)),
-            )),
-            Element::from(controls::action(
-                theme,
-                backcord_iced_kit::i18n::tr("Turn On Camera"),
-                Kind::Primary,
-                Some(message(Event::Confirm)),
-            )),
-        ]
-        .spacing(8),
+    ];
+    let foot = row![
+        Space::new().width(Length::Fill),
+        Element::from(controls::action(
+            theme,
+            backcord_iced_kit::i18n::tr("Cancel"),
+            Kind::Ghost,
+            Some(message(Event::Cancel)),
+        )),
+        Element::from(controls::action(
+            theme,
+            backcord_iced_kit::i18n::tr("Turn On Camera"),
+            Kind::Primary,
+            Some(message(Event::Confirm)),
+        )),
     ]
-    .spacing(16)
-    .padding(PADDING);
-    Some(dialog(theme, body.into(), width, message(Event::Cancel)))
+    .spacing(8);
+    // The picture is taller than a small window leaves it.
+    let body = crate::dialog::footed(body, foot, 16.0, PADDING);
+    Some(dialog(theme, body, width, message(Event::Cancel)))
 }

@@ -175,17 +175,15 @@ fn cells<'a>(
         }
         // Discord's ALT mark on a picture that has a description: its
         // popout, "Image Description (Alt Text)", says it.
-        if !covered
-            && embed.is_none()
-            && let Some(description) = attachment
-                .description
-                .as_deref()
-                .filter(|description| !description.trim().is_empty())
-        {
+        let described = attachment
+            .description
+            .as_deref()
+            .filter(|description| !covered && embed.is_none() && !description.trim().is_empty());
+        if let Some(description) = described {
             shot = stack![
                 shot,
                 container(alt_badge(ctx, description))
-                    .padding(6)
+                    .padding(ALT_INSET)
                     .height(Length::Fill)
                     .align_y(Alignment::End),
             ]
@@ -209,9 +207,17 @@ fn cells<'a>(
         // a tooltip under it would lie over the composer when the picture
         // reaches the bottom of the list. One line cut with "…" to the
         // picture's width, so a long name never spills out of it; never on
-        // a video, whose controls take that corner.
+        // a video, whose controls take that corner. The ALT mark keeps its
+        // place, the name after it.
+        let left = if described.is_some() {
+            ALT_INSET + ALT_MARK + ALT_INSET
+        } else {
+            PICTURE_INSET
+        };
+        let room = filename_room(cell.size().width, left);
         if pointed
             && !covered
+            && (described.is_none() || room >= ALT_MARK)
             && ctx.layout.prefs.image_filename.unwrap_or(true)
             && let Some(label) = filename_label(attachment)
         {
@@ -219,10 +225,10 @@ fn cells<'a>(
             let tip = container(backcord_iced_kit::elide::elide(label).size(13).color(ink))
                 .padding([4, 8])
                 .width(Length::Shrink)
-                .max_width(filename_room(cell.size().width))
+                .max_width(room)
                 .style(move |_| rounded(ground, 6));
             let corner = container(tip)
-                .padding(PICTURE_INSET)
+                .padding(Padding::new(PICTURE_INSET).left(left))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(iced::alignment::Horizontal::Left)
@@ -248,15 +254,18 @@ fn filename_label(attachment: &Attachment) -> Option<String> {
     (!label.trim().is_empty()).then_some(label)
 }
 
-/// The widest the name's pill may be on a picture `width` across: the
-/// picture less its inset on both sides, and at most 360.
-fn filename_room(width: f32) -> f32 {
-    (width - 2.0 * PICTURE_INSET).clamp(0.0, 360.0)
+/// The widest the name's pill may be on a picture `width` across, `left`
+/// from its left edge: what's left less its inset, and at most 360.
+fn filename_room(width: f32, left: f32) -> f32 {
+    (width - left - PICTURE_INSET).clamp(0.0, 360.0)
 }
 
 /// A Save button's side over a picture, and its inset from the corner.
 const SAVE_BUTTON: f32 = 32.0;
 const PICTURE_INSET: f32 = 8.0;
+/// The ALT mark's width, and its inset from the corner.
+const ALT_MARK: f32 = 32.0;
+const ALT_INSET: f32 = 6.0;
 /// A gallery picture's corners, as Discord's client rounds them.
 const CELL_RADIUS: f32 = 4.0;
 
@@ -276,7 +285,7 @@ fn gif_badge<'a>() -> Element<'a, Message> {
 fn alt_badge<'a>(ctx: crate::ctx::Ctx<'a>, description: &'a str) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let badge = container(text("ALT").size(13).font(BOLD).color(Color::WHITE))
-        .center_x(32)
+        .center_x(ALT_MARK)
         .center_y(22)
         .style(|_| rounded(Color::from_rgba8(0x00, 0x02, 0x05, 0xb3 as f32 / 255.0), 4));
     let (ground, ink, title) = (theme.raised, theme.text, theme.secondary);

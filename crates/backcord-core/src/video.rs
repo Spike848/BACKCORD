@@ -179,6 +179,13 @@ impl<T: AsRef<[u8]> + Send> Source for std::io::Cursor<T> {
     }
 }
 
+/// A file on disk, read as FFmpeg asks for it.
+impl Source for std::io::BufReader<std::fs::File> {
+    fn size(&mut self) -> Option<u64> {
+        self.get_ref().metadata().ok().map(|file| file.len())
+    }
+}
+
 impl Source for AnimationReader {
     fn size(&mut self) -> Option<u64> {
         match self {

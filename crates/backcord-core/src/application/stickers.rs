@@ -503,10 +503,8 @@ impl Application {
                 wanted.push(sticker.picture.clone());
             }
         }
-        // What the disk already holds needs no download: the check is a stat,
-        // and keeps a cache that lost a picture from staying short one.
-        #[cfg(feature = "discord")]
-        wanted.retain(|url| !backcord_discord::cache::picture_is_kept(url));
+        // Those the disk already holds are left out as their turn comes, off
+        // the window's thread (`discord::Prefetch`).
         (!wanted.is_empty())
             .then_some(Effect::Backend(Command::Discord(
                 DiscordCommand::PrefetchPictures(wanted),

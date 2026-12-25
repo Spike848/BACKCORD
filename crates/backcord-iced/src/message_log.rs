@@ -219,6 +219,10 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Open => {
+            // The log kept shows before any message comes, logging or not.
+            if let Some(me) = app.client.state().discord_user.as_deref() {
+                message_log::start_reading(me);
+            }
             let mut shown = Shown::default();
             shown.read();
             app.message_log = Some(shown);

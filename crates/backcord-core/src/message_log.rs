@@ -313,12 +313,16 @@ impl Log {
     }
 }
 
-/// The log, and whose it is: the account it was read from disk for, and
-/// the cache's session then. After a switch the files are another login's.
+/// The log, and whose it is: the account it was read from disk for, none
+/// before it was, and the cache's session it's of. After a switch the files
+/// are another login's, and so is what's logged from then on ([`Self::turn`]).
 struct Store {
     log: Log,
     owner: Option<String>,
     session: u64,
+    /// The log of the session before, until it's known whose this one is: the
+    /// same account may be linked again.
+    left: Option<Left>,
     /// All that was kept was read: until it is, there are files on disk whose
     /// entries aren't here.
     whole: bool,
@@ -327,24 +331,96 @@ struct Store {
     named: Option<HashSet<String>>,
 }
 
+/// A log whose session ended, with what [`Store`] knew of it.
+struct Left {
+    log: Log,
+    owner: String,
+    whole: bool,
+    named: Option<HashSet<String>>,
+}
+
 impl Store {
+    const fn new() -> Self {
+        Self {
+            log: Log {
+                entries: Vec::new(),
+                kept: 0,
+                rewrite: false,
+            },
+            owner: None,
+            session: 0,
+            left: None,
+            whole: false,
+            named: None,
+        }
+    }
+
     /// Whether the files on disk are those of this log.
     fn on_disk(&self) -> bool {
-        self.owner.is_some() && self.session == cache::current_session()
+        self.owner.is_some()
+    }
+
+    /// Starts a log of its own for `session`, unless it's this one's: another
+    /// account's was shown, and got what the next one caught, until that
+    /// one's was read. Whether it did.
+    fn turn(&mut self, session: u64) -> bool {
+        let before = std::mem::replace(&mut self.session, session);
+        // Nothing is logged before the first session, but in tests.
+        if before == session || before == 0 {
+            return false;
+        }
+        let log = std::mem::take(&mut self.log);
+        let (whole, named) = (std::mem::take(&mut self.whole), self.named.take());
+        // What was caught before its log was read is nobody's here.
+        if let Some(owner) = self.owner.take() {
+            self.left = Some(Left {
+                log,
+                owner,
+                whole,
+                named,
+            });
+        }
+        true
+    }
+
+    /// Goes on with the log left, if it's all of `me`'s, linked again, with
+    /// what was caught since after it; whether it was.
+    fn take_back(&mut self, me: &str) -> bool {
+        let ours = |left: &mut Left| left.whole && left.owner == me;
+        let Some(left) = self.left.take_if(ours) else {
+            return false;
+        };
+        let caught = std::mem::replace(&mut self.log, left.log);
+        for entry in caught.entries {
+            self.log.put(entry);
+        }
+        // Logged out of in between, its files went.
+        self.log.rewrite = true;
+        self.owner = Some(left.owner);
+        self.whole = true;
+        self.named = left.named;
+        true
+    }
+
+    /// Takes in the log `kept` on disk for `me`, all of it or not, what was
+    /// caught meanwhile after it.
+    fn take_in(&mut self, me: &str, kept: Log, whole: bool, named: HashSet<String>) {
+        let caught = std::mem::replace(&mut self.log, kept);
+        let left = self.left.take().filter(|left| left.owner == me);
+        let left = left.map(|left| left.log.entries).unwrap_or_default();
+        for entry in left.into_iter().chain(caught.entries) {
+            // One here is newer than the same as it was kept.
+            self.log.put(entry);
+        }
+        self.whole = whole;
+        self.named = Some(named);
+        self.owner = Some(me.to_owned());
     }
 }
 
-static STORE: Mutex<Store> = Mutex::new(Store {
-    log: Log {
-        entries: Vec::new(),
-        kept: 0,
-        rewrite: false,
-    },
-    owner: None,
-    session: 0,
-    whole: false,
-    named: None,
-});
+static STORE: Mutex<Store> = Mutex::new(Store::new());
+/// The account whose log was asked to be read, and the cache's session then.
+static ASKED: Mutex<Option<(String, u64)>> = Mutex::new(None);
 /// Held by the one writing or emptying the log on disk, so an older one never
 /// lands last.
 static WRITING: Mutex<()> = Mutex::new(());
@@ -365,8 +441,13 @@ thread_local! {
 /// go before its entry names it: a purge deletes many messages at once.
 static FILES: Mutex<()> = Mutex::new(());
 
+/// The log of the cache's session now.
 fn store() -> std::sync::MutexGuard<'static, Store> {
-    STORE.lock().unwrap_or_else(PoisonError::into_inner)
+    let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    if store.turn(cache::current_session()) {
+        VERSION.fetch_add(1, Ordering::Relaxed);
+    }
+    store
 }
 
 /// About what the log takes in memory, and its entries: a sample, evenly
@@ -443,8 +524,9 @@ pub fn keeps_in_chat(guild: &str, channel: &str, author: &str, bot: bool) -> boo
         && !with_settings(|settings| settings.ignores(guild, channel, author, bot))
 }
 
-/// Counts the log's changes.
+/// Counts the log's changes, a switch to another account's among them.
 pub fn version() -> u64 {
+    drop(store());
     VERSION.load(Ordering::Relaxed)
 }
 
@@ -455,30 +537,41 @@ pub fn entries() -> Vec<Entry> {
 
 /// Whether the log was read for the account `me`.
 pub fn read_for(me: &str) -> bool {
-    let store = store();
-    store.owner.as_deref() == Some(me) && store.on_disk()
+    store().owner.as_deref() == Some(me)
+}
+
+/// Reads the log kept for `me` once, on a thread of its own: as the first
+/// message comes, or as the window opens, logging or not.
+pub fn start_reading(me: &str) {
+    if !cache::keeps_files() {
+        return;
+    }
+    let now = (me.to_owned(), cache::current_session());
+    let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+    if asked.as_ref() == Some(&now) {
+        return;
+    }
+    *asked = Some(now);
+    let me = me.to_owned();
+    std::thread::spawn(move || load(&me));
 }
 
 /// Reads the log kept for the account `me`, unless it was; those caught
-/// meanwhile go after it. Another account's go. It reads the disk, so the
-/// async side calls it off its threads.
-pub fn load(me: &str) {
+/// meanwhile go after it. It reads the disk, so nobody waits for it.
+fn load(me: &str) {
     if read_for(me) || !cache::keeps_files() {
         return;
     }
     let session = cache::current_session();
-    {
-        // The same account's, linked again. What couldn't be read the last
-        // time may be now.
-        let mut store = store();
-        if store.owner.as_deref() == Some(me) && store.whole {
-            store.session = session;
-            // Logged out of in between, its files went.
-            store.log.rewrite = true;
-            drop(store);
-            write();
-            return;
-        }
+    // The same account's, linked again. What couldn't be read the last time
+    // may be now.
+    let back = store().take_back(me);
+    if back {
+        VERSION.fetch_add(1, Ordering::Relaxed);
+        write();
+        // Logged out of in between, the files it names are gone.
+        tidy_files();
+        return;
     }
     let mut named = HashSet::new();
     let (kept, read) = if with_settings(|settings| settings.keep) {
@@ -495,21 +588,12 @@ pub fn load(me: &str) {
     let whole = cache::Halves::MessageLog.all_read(read);
     {
         let mut store = store();
-        let ours = store.owner.as_deref() == Some(me);
-        if ours && store.session == session {
+        // Read already, or switched away from while it was: what was read may
+        // be either account's.
+        if store.owner.is_some() || store.session != session {
             return;
         }
-        let caught = std::mem::replace(&mut store.log, kept);
-        if store.owner.is_none() || ours {
-            for entry in caught.entries {
-                // One here is newer than the same as it was kept.
-                store.log.put(entry);
-            }
-        }
-        store.whole = whole;
-        store.named = Some(named);
-        store.owner = Some(me.to_owned());
-        store.session = session;
+        store.take_in(me, kept, whole, named);
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
     // BACKCORD ended without closing: what was written apart goes in the whole
@@ -526,11 +610,13 @@ pub fn record(entry: Entry) {
     changed();
 }
 
-/// Keeps a deleted message's file on disk as `name`, and notes it in the
-/// message's entry.
-pub fn keep_file(id: &str, at: u64, index: usize, name: String, data: &[u8]) {
+/// Keeps a deleted message's file on disk, named after `name`, and notes it
+/// in the message's entry.
+pub fn keep_file(id: &str, at: u64, index: usize, name: &str, data: &[u8]) {
     let _one = FILES.lock().unwrap_or_else(PoisonError::into_inner);
-    if cache::keep_logged_file(&name, data) && store().log.saved(id, at, index, name) {
+    if let Some(name) = cache::keep_logged_file(name, data)
+        && store().log.saved(id, at, index, name)
+    {
         changed();
     }
 }
@@ -547,10 +633,14 @@ pub fn remove(id: &str, at: u64) {
 
 /// Empties the log, on disk too, with its files.
 pub fn clear() {
-    store().log = Log {
-        rewrite: true,
-        ..Log::default()
-    };
+    {
+        let mut store = store();
+        store.left = None;
+        store.log = Log {
+            rewrite: true,
+            ..Log::default()
+        };
+    }
     VERSION.fetch_add(1, Ordering::Relaxed);
     if cache::keeps_files() {
         std::thread::spawn(|| {
@@ -601,9 +691,10 @@ pub fn tidy_files() {
             0
         }
     });
-    let left: HashSet<String> = cache::retain_logged_files(&names, &waiting, budget)
-        .into_iter()
-        .collect();
+    let Some(left) = cache::retain_logged_files(&names, &waiting, budget) else {
+        return;
+    };
+    let left: HashSet<String> = left.into_iter().collect();
     if store().log.retain_files(&left) {
         changed();
     }
@@ -800,6 +891,115 @@ mod tests {
         // In both after a crash, it keeps the file only one names.
         let read = Log::read(vec![named], vec![entry("4", 4)]);
         assert_eq!(read.file_names(), HashSet::from(["4-0".to_owned()]));
+    }
+
+    /// What the log's folder holds, as BACKCORD 1.9.8 and this one leave it.
+    #[derive(Default)]
+    struct Folder {
+        whole: Vec<Entry>,
+        latest: Vec<Entry>,
+        files: HashSet<String>,
+    }
+
+    impl Folder {
+        /// BACKCORD 1.9.8 opened on it, logging `new`: it reads and writes the
+        /// whole log alone, and deletes the files that doesn't name.
+        fn older(&mut self, new: Entry) {
+            // Its log is a plain list, which reads there and here alike.
+            let json = serde_json::to_string(&self.whole).unwrap();
+            self.whole = serde_json::from_str(&json).unwrap();
+            let named: HashSet<String> = saved_files(&self.whole).cloned().collect();
+            self.files.retain(|file| named.contains(file));
+            self.files
+                .extend(saved_files(std::slice::from_ref(&new)).cloned());
+            self.whole.push(new);
+        }
+
+        fn write(&mut self, log: &mut Log) {
+            match log.part() {
+                Part::Whole(entries) => {
+                    (self.whole, self.latest) = (entries, Vec::new());
+                }
+                Part::Latest(entries) => self.latest = entries,
+            }
+        }
+
+        fn read(&self) -> Log {
+            Log::read(self.whole.clone(), self.latest.clone())
+        }
+    }
+
+    /// An older BACKCORD on the folder after this one ended without closing,
+    /// then this one again: no entry nor file is lost or doubled.
+    #[test]
+    fn a_folder_shared_with_1_9_8_loses_nothing() {
+        let with_file = |id: &str, at| {
+            let mut entry = entry(id, at);
+            entry.files[0].saved = Some(format!("{id}-0"));
+            entry
+        };
+        let mut folder = Folder::default();
+        folder.older(with_file("1", 1));
+        let mut log = folder.read();
+        log.add(entry("2", 2));
+        folder.files.insert("2-0".into());
+        assert!(log.saved("2", 2, 0, "2-0".into()));
+        folder.write(&mut log);
+        // This one only in what's apart, as BACKCORD is killed.
+        log.add(entry("3", 3));
+        folder.write(&mut log);
+        assert_eq!(folder.latest.len(), 1);
+        for (id, at) in [("4", 4), ("5", 5)] {
+            folder.older(with_file(id, at));
+        }
+        let mut log = folder.read();
+        assert!(log.fold());
+        folder.write(&mut log);
+        let ids: Vec<&str> = folder.whole.iter().map(|entry| &*entry.id).collect();
+        assert_eq!(ids, ["1", "2", "3", "4", "5"]);
+        assert!(folder.latest.is_empty());
+        assert_eq!(folder.files, log.file_names());
+        assert_eq!(folder.files.len(), 4);
+        // Closed as it should, the older one has all of it.
+        folder.older(entry("6", 6));
+        assert_eq!((folder.whole.len(), folder.files.len()), (6, 4));
+    }
+
+    #[test]
+    fn another_account_never_gets_the_log_before_its_own() {
+        let ids = |store: &Store| -> Vec<String> {
+            let entries = store.log.entries.iter();
+            entries.map(|entry| entry.id.clone()).collect()
+        };
+        let none = HashSet::new;
+        let mut store = Store::new();
+        assert!(!store.turn(1));
+        store.take_in("ann", Log::read(vec![entry("1", 1)], vec![]), true, none());
+        store.log.add(entry("2", 2));
+        assert!(!store.turn(1), "the same session");
+        // Switched to Bob: Ann's log neither shows nor takes what he catches
+        // before his is read.
+        assert!(store.turn(2));
+        assert!(ids(&store).is_empty() && !store.on_disk());
+        store.log.add(entry("8", 8));
+        assert!(!store.take_back("bob"));
+        store.take_in("bob", Log::read(vec![entry("7", 7)], vec![]), true, none());
+        assert_eq!(ids(&store), ["7", "8"]);
+        assert!(store.left.is_none(), "Ann's is read from disk again");
+        // Bob linked again: his goes on, and is written whole.
+        assert!(store.turn(3));
+        store.log.add(entry("9", 9));
+        assert!(store.take_back("bob"));
+        assert_eq!(ids(&store), ["7", "8", "9"]);
+        assert_eq!(written(&mut store.log), (3, true));
+        // One that wasn't all read is read again, under what it caught.
+        store.whole = false;
+        store.log = Log::default();
+        store.log.add(entry("10", 10));
+        assert!(store.turn(4));
+        assert!(!store.take_back("bob"));
+        store.take_in("bob", Log::read(vec![entry("7", 7)], vec![]), true, none());
+        assert_eq!(ids(&store), ["7", "10"]);
     }
 
     #[test]

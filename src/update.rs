@@ -491,6 +491,8 @@ fn words_for(status: Option<u16>) -> &'static str {
 pub async fn check() -> Result<Vec<Release>, String> {
     /// The most the list may be; GitHub's is a fraction of it.
     const MOST: usize = 16 << 20;
+    // As BACKCORD starts, VLESS Tunnel may still be opening.
+    backcord_core::backcord_discord::net::tunnel_opened().await;
     let mut response = client()?
         .get(RELEASES)
         .header("Accept", "application/vnd.github+json")

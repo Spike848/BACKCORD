@@ -103,6 +103,9 @@ its standard output:
   ends it, rather than have it send in the clear;
 - `commands`, with their names as JSON, says which commands the custom
   plug-ins have, as the window opens and as they change;
+- `hushed`, with the account's id and JSON, says how it was last left muted
+  and deafened, as the window opens and as that changes
+  (`chatwin::tell_hushed`): a call begun in the window starts so;
 - `close` ends it: the main window is on another Discord account now
   (`chatwin::close_others`), and the chat window is the one's before. What
   it was sending goes first, as when BACKCORD quits. The list of windows open
@@ -124,9 +127,11 @@ its standard output:
 - the window writes `ask`, a word made for it as it was started and a line of
   JSON (`chatwin::Ask`) for what only the main window does: a custom
   plug-in's command typed here (`Command`), and a timed message about to be
-  sent or not sent after all (`Timed`, `Untimed`). A line without the word,
-  past 64 KB, or with anything but a channel's id and a time Timed Messages
-  offers, does nothing.
+  sent or not sent after all (`Timed`, `Untimed`), and how a call here left
+  the account muted and deafened (`Hushed`), which the main window keeps and
+  tells the other windows. A line without the word, past 64 KB, or with
+  anything but a channel's id and a time Timed Messages offers, or an
+  account's id, does nothing.
 
 The custom plug-ins run, and the messages of Auto Delete and Timed Messages
 wait and go, in the main window alone; a chat window never reads or writes
@@ -160,7 +165,8 @@ as after `ended`, and the main window alone signs out and shows the sign-in.
 - Each chat window is a gateway session and a client's worth of memory.
 - A call answered or started in a chat window lives in that process and ends
   with the window. An incoming call shows in the main window and in each
-  chat window.
+  chat window. Rejoin Voice is the main window's: a chat window opened during
+  its call doesn't take the call over.
 - Where the desktop doesn't let a program raise its own window (Wayland
   without an activation token, Windows' focus rules), asking again for an
   open chat window may only mark it as wanting attention.

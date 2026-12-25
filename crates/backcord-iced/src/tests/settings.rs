@@ -24,6 +24,22 @@ fn open(app: &mut App, section: Section) {
     let _ = app.update(Message::Settings(Event::Open(section)));
 }
 
+/// Whether a message brings the Clips Gallery's clips.
+fn clips_listed(message: &Message) -> bool {
+    matches!(
+        message,
+        Message::Settings(Event::Clips(crate::settings::ClipsEvent::Listed(..)))
+    )
+}
+
+/// Settings on Clips, its folder read.
+fn open_clips(app: &mut App) {
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(app);
+    let task = app.update(Message::Settings(Event::Open(Section::Clips)));
+    super::bring(app, task, clips_listed);
+}
+
 fn stored(folder: &tempfile::TempDir) -> serde_json::Value {
     serde_json::from_slice(&{
         crate::layout::flush(folder.path());
@@ -350,6 +366,10 @@ fn discords_themes_have_a_section_of_their_own() {
         "BACKDOOR",
     ] {
         assert!(shows(&app, words), "{words}");
+    }
+    // Each theme is a choice Tab reaches, and so is every part's colour.
+    for words in ["Discord Onyx", "BACKDOOR", "More options"] {
+        assert!(super::tabs_to(&app, words), "Tab reaches {words}");
     }
 }
 
@@ -3430,7 +3450,7 @@ fn a_settings_backup_shows_what_it_changes_and_applies() {
     }
     let made = tempfile::tempdir_in(super::local()).expect("a folder");
     std::fs::write(made.path().join("layout.json"), r#"{"compact": true}"#).expect("a layout");
-    let file = backup::export(made.path()).to_string();
+    let file = backup::export(made.path()).expect("exported").to_string();
     let restore = backup::read(folder.path(), file.as_bytes()).expect("a backup");
     let count = restore.changes.len();
     let read = |read| Message::Settings(Event::Backup(backup::Event::Read(Some(read))));
@@ -3500,6 +3520,34 @@ fn each_spark_theme_shows_its_own_logo() {
         mine,
         id(theme_logo("inferno-red", 40)),
         "the person's own wins"
+    );
+    // Made ready off the window's thread, then another chosen under the same
+    // name: the one drawn is the file's.
+    let pixel = |shown: Option<iced::advanced::image::Handle>| match shown {
+        Some(iced::advanced::image::Handle::Rgba { pixels, .. }) => pixels[..4].to_vec(),
+        _ => panic!("a picture"),
+    };
+    let path = file.to_string_lossy().into_owned();
+    crate::rail::read_home_icon(&path);
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 200, 200, 255]))
+        .save(&file)
+        .unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+    crate::rail::forget_home_icon();
+    assert_eq!(
+        pixel(home_face(&prefs, "inferno-red", 40)),
+        [200, 200, 200, 255]
+    );
+    crate::rail::read_home_icon(&path);
+    crate::rail::forget_home_icon();
+    assert_eq!(
+        pixel(home_face(&prefs, "inferno-red", 40)),
+        [200, 200, 200, 255]
     );
 }
 
@@ -3976,6 +4024,11 @@ fn clips_turn_on_with_a_keybind_and_the_gallery_lists_and_deletes() {
     std::fs::write(clips.join("Clip 2026-01-01 10-00-00.mp4"), b"mp4").unwrap();
     app.layout.clips.folder = Some(clips.clone());
     open(&mut app, Section::Clips);
+    assert!(
+        shows(&app, "Loading…"),
+        "a slow folder doesn't hold the window"
+    );
+    open_clips(&mut app);
     assert!(!app.layout.clips.enabled);
     assert!(shows(&app, "Clip 2026-01-01 10-00-00"));
     assert!(shows(&app, "Allow my voice to be recorded in Clips"));
@@ -4027,10 +4080,13 @@ fn clips_turn_on_with_a_keybind_and_the_gallery_lists_and_deletes() {
     interact(&mut app, |ui| {
         ui.click("Delete").expect("the clip's Delete");
     });
-    interact(&mut app, |ui| {
-        ui.click("Delete it for good").expect("the answer");
-    });
-    assert!(!clips.join("Clip 2026-01-01 10-00-00.mp4").exists());
+    assert!(shows(&app, "Delete it for good"));
+    let clip = clips.join("Clip 2026-01-01 10-00-00.mp4");
+    let task = app.update(Message::Settings(Event::Clips(
+        crate::settings::ClipsEvent::Delete(clip.clone()),
+    )));
+    super::bring(&mut app, task, clips_listed);
+    assert!(!clip.exists());
     assert!(shows(&app, "No clips yet."));
 }
 
@@ -4083,7 +4139,7 @@ fn a_clip_opens_in_the_editor_and_back_returns_to_the_list() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     app.layout.clips.folder = Some(clips);
-    open(&mut app, Section::Clips);
+    open_clips(&mut app);
     assert!(shows(&app, "Edit Clip"), "the gallery's button");
     let clip = std::sync::Arc::new(Clip::open(&path).unwrap());
     let _ = app.update(crate::app::Message::Settings(
@@ -4623,10 +4679,13 @@ fn themes_icons_take_a_picture_of_ones_own() {
     let icons = folder.path().join(crate::icon_skins::FOLDER);
     std::fs::create_dir_all(&icons).unwrap();
     std::fs::write(icons.join("Settings.png"), &png).unwrap();
-    let _ = app.update(Message::IconSkins(crate::icon_skins::Event::Chosen(
+    let task = app.update(Message::IconSkins(crate::icon_skins::Event::Chosen(
         "Settings".into(),
         Some(Ok("Settings.png".into())),
     )));
+    super::bring(&mut app, task, |message| {
+        matches!(message, Message::IconSkins(crate::icon_skins::Event::Tick))
+    });
     assert!(backcord_iced_kit::icons::custom(Icon::Settings).is_some());
     assert_eq!(
         stored(&folder)["custom_icons"]["Settings"],

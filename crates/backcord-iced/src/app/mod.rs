@@ -23,7 +23,7 @@ mod message;
 mod screens;
 mod settle;
 mod subscription;
-mod unhurried;
+pub(crate) mod unhurried;
 mod view;
 #[cfg(test)]
 pub(crate) use view::CHOSEN_FACE;
@@ -537,10 +537,14 @@ impl App {
         crate::settings::custom_activity(&layout.prefs);
         crate::settings::music_presence(&layout.prefs);
         crate::settings::ignored_activities(&layout.prefs);
+        crate::rail::read_home_icon_ahead(&layout.prefs);
         // The proxy, VLESS Tunnel and encrypted DNS, before anything connects.
-        crate::tunnel::begin(client.root(), &mut layout.prefs, client.state().preview);
-        // Bot Manager's bots that start with BACKCORD (`mr5.rs`).
-        crate::mr5::start(client.root(), &layout.prefs, client.state().preview);
+        let way = crate::tunnel::begin(client.root(), &mut layout.prefs, client.state().preview);
+        // Bot Manager's bots that start with BACKCORD (`mr5.rs`); with VLESS
+        // Tunnel opening, once it has.
+        if !way.opens() {
+            crate::mr5::start(client.root(), &layout.prefs, client.state().preview);
+        }
         // Voice Relay and Microphone VST Plugins (`mr1.rs`).
         crate::mr1::start(client.root(), &layout.prefs);
         // Share Permissions: the uses its grants had before a restart, and
@@ -560,11 +564,13 @@ impl App {
         );
         // The platform Emulate Platforms says, before Discord connects.
         crate::settings::emulate_platform(&layout.prefs);
-        // The restored account, being read meanwhile, may connect.
-        backcord_core::backcord_discord::net::release();
-        // Custom Icons' pictures, before anything is drawn.
+        // The restored account, being read meanwhile, may connect: with VLESS
+        // Tunnel on, once it's open.
+        let connects = way.go(client.root(), client.state().preview);
+        // Custom Icons: the preset before anything is drawn, and the
+        // pictures, read meanwhile.
         crate::icon_skins::apply_pack(&layout.prefs);
-        crate::icon_skins::apply(client.root(), &layout.prefs.custom_icons);
+        let icons = crate::icon_skins::apply(client.root(), &layout.prefs.custom_icons);
         // The window opens at its size in the desktop's pixels whatever the
         // zoom, and its layout gets fewer.
         // The system's text size until a zoom is chosen here.
@@ -755,7 +761,9 @@ impl App {
         let backdrop = crate::backdrop::start(&mut app);
         (
             app,
-            Task::batch([sync, frames, focus, away, talk, backdrop, lock]),
+            Task::batch([
+                sync, frames, focus, away, talk, backdrop, lock, icons, connects,
+            ]),
         )
     }
 
@@ -794,7 +802,10 @@ impl App {
         let unseen = self.shell.unseen && !self.others_show();
         self.video.set_unseen(unseen);
         crate::call::lights::set_unseen(unseen);
-        unhurried::set_seen(unseen, crate::header::members_shown(self));
+        unhurried::set_seen(
+            !unhurried::looked_at(self),
+            crate::header::members_shown(self),
+        );
         // The bar comes and goes with full screen, and the room under it
         // with it.
         crate::window_bar::fit_window(self);
@@ -1144,6 +1155,7 @@ impl App {
                     .dispatch(backcord_core::application::Action::Notice(notice));
                 self.sync()
             }
+            Message::Quoted(room, path) => crate::quote::quoted(self, room, path),
             Message::Thread(event) => crate::thread::update(self, event),
             Message::Popover(event) => crate::header_popovers::popover_event(self, event),
             Message::Modal(event) => {

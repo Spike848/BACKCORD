@@ -449,7 +449,36 @@ impl AppState {
     /// empty, or why it can't be sent. The wording is BACKCORD's: Discord's
     /// own is not documented.
     fn option_value(&self, option: &OptionDraft) -> Result<Option<Value>, String> {
-        self.option_value_among(option, &OnceCell::new())
+        self.option_sent(option, &OnceCell::new())
+    }
+
+    /// [`Self::option_value_among`], as it goes to the app: text written in
+    /// an option names people, roles, channels and emoji in Discord's form,
+    /// as a message's does. A choice goes as the app gave it.
+    fn option_sent(
+        &self,
+        option: &OptionDraft,
+        known: &OnceCell<Vec<Candidate>>,
+    ) -> Result<Option<Value>, String> {
+        let value = self.option_value_among(option, known)?;
+        let chosen = option
+            .chosen
+            .as_ref()
+            .is_some_and(|(text, _)| *text == option.text);
+        if option.kind != STRING || chosen || !list(&option.spec, "choices").is_empty() {
+            return Ok(value);
+        }
+        Ok(value.map(|value| match value {
+            Value::String(typed) => {
+                let named = if typed.contains(['@', '#']) {
+                    mention::wire(&typed, known.get_or_init(|| self.mention_candidates()))
+                } else {
+                    typed
+                };
+                Value::String(crate::emoji::unicode(&named))
+            }
+            value => value,
+        }))
     }
 
     /// [`Self::option_value`], with the people, roles and channels a
@@ -1299,7 +1328,7 @@ impl Application {
                     None => continue,
                 }
             } else {
-                match self.state.option_value_among(option, &known) {
+                match self.state.option_sent(option, &known) {
                     Ok(Some(value)) => value,
                     _ => continue,
                 }

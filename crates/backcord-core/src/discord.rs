@@ -2573,6 +2573,16 @@ impl Prefetch {
             // between that check and the await cannot strand work.
             ready.as_mut().enable();
             if let Some((pending, registration)) = self.next(loads) {
+                // Asked here, off the window's thread: it used to look on
+                // disk for every picture a server opened might want, and the
+                // rest asked for ahead was read whole only to be let go of.
+                let url = pending.url.clone();
+                let kept = tokio::task::spawn_blocking(move || {
+                    backcord_discord::cache::picture_is_kept(&url)
+                });
+                if pending.ahead_done(kept.await.unwrap_or(false)) {
+                    continue;
+                }
                 let _ = Abortable::new(loads.fetch(discord, pending), registration).await;
             } else {
                 ready.await;
@@ -2607,6 +2617,12 @@ impl Pending {
             pending.remove(&self.url);
         }
         events
+    }
+
+    /// Whether nothing is left to do for a picture asked for ahead: the disk
+    /// has it (`kept`), and nobody asked to see it meanwhile.
+    fn ahead_done(&self, kept: bool) -> bool {
+        kept && self.events().is_none()
     }
 
     /// Cancellation and replacement may happen while a blocking decode runs.
@@ -3050,6 +3066,28 @@ mod tests {
         assert_eq!(active.batch.load(Ordering::Relaxed), 7);
         drop(active);
         assert!(locked(&loads.pending).is_empty());
+    }
+
+    #[test]
+    fn a_picture_kept_on_disk_is_only_read_for_someone_to_see() {
+        let loads = PictureLoads::new();
+        let prefetch = Prefetch::default();
+        let url = "picture".to_owned();
+        prefetch.enqueue(&loads, vec![url.clone()]);
+        let (ahead, _registration) = prefetch.next(&loads).unwrap();
+        assert!(!ahead.ahead_done(false), "one the disk lacks downloads");
+        assert_eq!(locked(&loads.pending).len(), 1);
+        assert!(ahead.ahead_done(true), "one it has isn't read");
+        assert!(locked(&loads.pending).is_empty());
+        drop(ahead);
+
+        // Asked for as the disk was looked at: it's read, and shows.
+        prefetch.enqueue(&loads, vec![url.clone()]);
+        let (ahead, _registration) = prefetch.next(&loads).unwrap();
+        let (events, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        assert!(loads.register(url, 1, Some(events)).is_none());
+        assert!(!ahead.ahead_done(true));
+        assert_eq!(locked(&loads.pending).len(), 1);
     }
 
     #[tokio::test]

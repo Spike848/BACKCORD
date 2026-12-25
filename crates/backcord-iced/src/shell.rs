@@ -737,10 +737,8 @@ impl App {
         let any = shown || self.others_show();
         if std::mem::replace(&mut self.shell.told_shown, any) != any {
             backcord_core::mr1_quiet::window_shown(any);
-            if any {
-                crate::mr1::window_back(self);
-            }
         }
+        crate::mr1::follow_quiet(self);
         // Told each time, as a start to the tray shows no window first.
         backcord_core::backcord_discord::service::set_window_hidden(!shown);
     }
@@ -1399,6 +1397,7 @@ impl App {
         self.win.menu = None;
         crate::call::popups::person::keep_left_volume(self);
         crate::call::popups::close_popup(self);
+        crate::tunnel::give_up();
         // Undo Send: what it holds goes first, and has a moment to leave.
         if let Some(leaving) = crate::sendguard::quit(self) {
             return leaving;

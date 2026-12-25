@@ -85,6 +85,8 @@ pub struct State {
     gradients: Gathered<Gradient>,
     /// Where each layer's solid quads begin, and its gradients.
     layers: Vec<(usize, usize)>,
+    /// How many pixels a unit is.
+    scale: f32,
 }
 
 impl State {
@@ -100,6 +102,7 @@ impl State {
                 INITIAL_GRADIENTS,
             ),
             layers: Vec::new(),
+            scale: 1.0,
         }
     }
 
@@ -123,6 +126,7 @@ impl State {
         if self.layers.is_empty() {
             return;
         }
+        self.scale = scale;
 
         self.constants
             .get_or_insert_with(|| {
@@ -154,34 +158,50 @@ impl State {
             bounds.height,
         );
 
-        let mut solid_offset = solids;
-        let mut gradient_offset = gradients;
+        // BACKCORD port: of those that follow one another, only from the
+        // first that reaches `bounds` to the last.
+        let place = crate::layer::place(bounds, self.scale);
+        let (mut solid, mut gradient) = (0, 0);
 
         for (kind, count) in &quads.order {
             match kind {
                 Kind::Solid => {
-                    if let Some(instances) = self.solids.slice() {
+                    let seen = reaching(
+                        &quads.solids[solid..solid + count],
+                        |solid| solid.quad.extent().intersects(&place),
+                    );
+                    if let (Some(instances), Some(seen)) =
+                        (self.solids.slice(), seen)
+                    {
+                        let first = solids + solid;
                         pipeline.solid.render(
                             render_pass,
                             &constants.bind_group,
                             instances,
-                            solid_offset..(solid_offset + count),
+                            first + seen.start..first + seen.end,
                         );
                     }
 
-                    solid_offset += count;
+                    solid += count;
                 }
                 Kind::Gradient => {
-                    if let Some(instances) = self.gradients.slice() {
+                    let seen = reaching(
+                        &quads.gradients[gradient..gradient + count],
+                        |gradient| gradient.quad.extent().intersects(&place),
+                    );
+                    if let (Some(instances), Some(seen)) =
+                        (self.gradients.slice(), seen)
+                    {
+                        let first = gradients + gradient;
                         pipeline.gradient.render(
                             render_pass,
                             &constants.bind_group,
                             instances,
-                            gradient_offset..(gradient_offset + count),
+                            first + seen.start..first + seen.end,
                         );
                     }
 
-                    gradient_offset += count;
+                    gradient += count;
                 }
             }
         }
@@ -190,6 +210,16 @@ impl State {
     pub fn trim(&mut self) {
         self.layers.clear();
     }
+}
+
+/// BACKCORD port: from the first of `all` that `reaches` to the last.
+fn reaching<T>(
+    all: &[T],
+    reaches: impl Fn(&T) -> bool,
+) -> Option<std::ops::Range<usize>> {
+    let first = all.iter().position(&reaches)?;
+    let last = all.iter().rposition(&reaches)?;
+    Some(first..last + 1)
 }
 
 impl Pipeline {

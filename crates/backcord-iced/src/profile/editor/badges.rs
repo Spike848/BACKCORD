@@ -189,7 +189,15 @@ fn tile<'a>(
     } else {
         area = area.interaction(iced::mouse::Interaction::Pointer);
     }
-    area.into()
+    // The keys only pick it: its arrows beside the row move it.
+    crate::widgets::press::press(
+        badge.name.as_str(),
+        crate::widgets::press::Role::Option { chosen: selected },
+        accent,
+        Some(message(Event::BadgeGrab(id, false))),
+    )
+    .round(8.0, -1.0)
+    .wrap(area)
 }
 
 /// The window over the editor.
@@ -475,6 +483,8 @@ fn confirmation<'a>(ctx: crate::ctx::Ctx<'a>, width: f32, height: f32) -> Elemen
     opaque(stack![
         mouse_area(
             container(Space::new())
+                // Tab stays in the question (`app::focus`).
+                .id(iced::widget::Id::new(controls::DIMMED))
                 .width(width)
                 .height(height)
                 .style(move |_| rounded(dim, 16))

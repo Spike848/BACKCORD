@@ -8,9 +8,9 @@
 
 use std::{
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     process::Child,
-    sync::Mutex,
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -231,29 +231,94 @@ pub fn xray_config(link: &Link, door: &Door) -> Value {
 const CONFIG: &str = "vless-tunnel.json";
 
 /// The Xray BACKCORD started.
-static XRAY: Mutex<Option<Child>> = Mutex::new(None);
+static XRAY: Mutex<Running> = Mutex::new(Running {
+    child: None,
+    config: None,
+    closed: false,
+});
+
+struct Running {
+    /// From the moment it starts, its door open or not.
+    child: Option<Child>,
+    /// Its config, until it has read it.
+    config: Option<PathBuf>,
+    /// BACKCORD ends: none starts any more.
+    closed: bool,
+}
+
+impl Running {
+    fn end(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        // It names the person's server and the door's login.
+        if let Some(config) = self.config.take() {
+            let _ = std::fs::remove_file(config);
+        }
+    }
+}
+
+fn running() -> MutexGuard<'static, Running> {
+    XRAY.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 fn listening(port: u16) -> bool {
     let address = SocketAddr::from(([127, 0, 0, 1], port));
     TcpStream::connect_timeout(&address, Duration::from_millis(150)).is_ok()
 }
 
-/// Starts Xray as VLESS Tunnel's fields say, `link` the person's server,
-/// `port` the door's (empty for a free one) and `xray` the program (empty
-/// for the one on the PATH), and gives the proxy address to use.
+/// A tunnel about to open: its door's address is known before Xray runs, so
+/// what connects can be set to go through it at once.
+pub struct Opening {
+    xray: PathBuf,
+    config: Value,
+    door: Door,
+}
+
+impl Opening {
+    /// As VLESS Tunnel's fields say, `link` the person's server, `port` the
+    /// door's (empty for a free one) and `xray` the program (empty for the
+    /// one on the PATH). Starts nothing.
+    pub fn new(link: &str, port: &str, xray: &str) -> Result<Self, String> {
+        let link = parse(link)?;
+        let door = Door::new(port)?;
+        let xray = match xray.trim() {
+            "" => "xray",
+            path => path.trim_matches('"'),
+        };
+        Ok(Self {
+            xray: xray.into(),
+            config: xray_config(&link, &door),
+            door,
+        })
+    }
+
+    /// The proxy address to use, once it's open.
+    pub fn proxy(&self) -> String {
+        self.door.proxy()
+    }
+
+    /// Starts Xray and waits for its door, [`OPENS_WITHIN`] at most: never
+    /// on the window's thread.
+    pub fn open(self, root: &Path) -> Result<(), String> {
+        let config_file = root.join(CONFIG);
+        let started = start(&self.xray, &config_file, &self.config, self.door.port);
+        // Xray has read it.
+        if let Some(config) = running().config.take() {
+            let _ = std::fs::remove_file(config);
+        }
+        started
+    }
+}
+
+/// Opens the tunnel and gives the proxy address to use, for a start without
+/// a window; the fields as [`Opening::new`] takes them.
 pub fn open(root: &Path, link: &str, port: &str, xray: &str) -> Result<String, String> {
-    let link = parse(link)?;
-    let door = Door::new(port)?;
-    let xray = match xray.trim() {
-        "" => "xray",
-        path => path.trim_matches('"'),
-    };
-    let config = xray_config(&link, &door);
-    let config_file = root.join(CONFIG);
-    let started = start(Path::new(xray), &config_file, &config, door.port);
-    // Xray has read it; it names the person's server and the door's login.
-    let _ = std::fs::remove_file(&config_file);
-    started.map(|()| door.proxy())
+    let opening = Opening::new(link, port, xray)?;
+    let proxy = opening.proxy();
+    opening.open(root).map(|()| proxy)
 }
 
 /// Writes `config` for this account of the computer alone.
@@ -274,10 +339,9 @@ fn write_config(file: &Path, config: &Value) -> std::io::Result<()> {
 
 /// Writes `config` and starts `xray` with it, waiting for its door to open.
 /// One that ends, as when it can't have its port, or doesn't open it in time
-/// is an error, and isn't left running.
+/// is an error, and isn't left running. [`stop`] ends the wait.
 fn start(xray: &Path, config_file: &Path, config: &Value, port: u16) -> Result<(), String> {
-    stop();
-    write_config(config_file, config).map_err(|error| error.to_string())?;
+    const CLOSING: &str = "BACKCORD is closing";
     let mut command = std::process::Command::new(xray);
     command
         .arg("run")
@@ -292,40 +356,50 @@ fn start(xray: &Path, config_file: &Path, config: &Value, port: u16) -> Result<(
         // CREATE_NO_WINDOW: no console flashes up.
         command.creation_flags(0x0800_0000);
     }
-    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    {
+        // Held from the look at `closed` to the child kept, so one started as
+        // BACKCORD ends is ended too.
+        let mut running = running();
+        running.end();
+        if running.closed {
+            return Err(CLOSING.to_owned());
+        }
+        running.config = Some(config_file.to_owned());
+        write_config(config_file, config).map_err(|error| error.to_string())?;
+        running.child = Some(command.spawn().map_err(|error| error.to_string())?);
+    }
     let since = Instant::now();
     let mut answered = false;
     while since.elapsed() < OPENS_WITHIN {
         // Looked at after the door too: another program that took the port
         // first answers there while Xray ends.
-        if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!("Xray ended at once ({status})"));
+        {
+            let mut running = running();
+            let Some(child) = &mut running.child else {
+                return Err(CLOSING.to_owned());
+            };
+            if let Ok(Some(status)) = child.try_wait() {
+                running.child = None;
+                return Err(format!("Xray ended at once ({status})"));
+            }
         }
         if answered {
-            *XRAY
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(child);
             tracing::info!(port, "VLESS Tunnel: Xray is up");
             return Ok(());
         }
         answered = listening(port);
         std::thread::sleep(Duration::from_millis(100));
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    running().end();
     Err("Xray started but didn't open its local port".to_owned())
 }
 
-/// Stops the Xray BACKCORD started, if one runs.
+/// Stops the Xray BACKCORD started, its door open yet or not, as BACKCORD
+/// ends: none starts after it.
 pub fn stop() {
-    if let Some(mut child) = XRAY
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take()
-    {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
+    let mut running = running();
+    running.closed = true;
+    running.end();
 }
 
 #[cfg(test)]
@@ -353,6 +427,29 @@ mod tests {
         assert!(Door::new(&port.to_string()).is_err());
         assert!(Door::new("70000").is_err());
         assert!(Door::new("0").is_err());
+    }
+
+    /// Closed while its tunnel was still to open, BACKCORD starts no Xray
+    /// that would outlive it, and leaves no config behind.
+    #[test]
+    fn no_tunnel_opens_once_backcord_ends() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let missing = folder.path().join("no-xray-here");
+        let opening = Opening::new(
+            "vless://id@example.org:443",
+            "",
+            &missing.display().to_string(),
+        )
+        .expect("read");
+        assert!(opening.proxy().starts_with("socks5h://"));
+        stop();
+        assert_eq!(
+            opening.open(folder.path()),
+            Err("BACKCORD is closing".to_owned())
+        );
+        // For the tests beside it.
+        running().closed = false;
+        assert!(!folder.path().join(CONFIG).exists());
     }
 
     /// An Xray that isn't there is an error, and leaves no config behind.

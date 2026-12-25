@@ -987,6 +987,7 @@ fn a_reactions_tooltip_and_window_ask_for_who_reacted() {
         ..Default::default()
     };
     reacted.reactions = vec![reaction("👍", 2), reaction("🎉", 5)];
+    reacted.reactions[1].mine = true;
     app.apply(Event::Timeline {
         room: "dm".into(),
         messages: timeline(vec![reacted]),
@@ -1115,6 +1116,48 @@ fn super_reactions_list_their_own_people() {
         [Effect::Backend(Command::Reactors { key, after: None, .. })] if *key == supers
     ));
     assert!(app.state.more_reactors());
+}
+
+/// One's own reaction taken back elsewhere while the window lists it: its X
+/// there toggled it, which gave it again.
+#[test]
+fn a_reaction_taken_back_elsewhere_isnt_given_again_from_the_window() {
+    use crate::chat::Reactor;
+    let mut app = connected();
+    let reacted = |mine| {
+        let mut reacted = message("e:$bob", false);
+        reacted.reactions = vec![Reaction {
+            key: "🎉".into(),
+            count: 2,
+            mine,
+            ..Default::default()
+        }];
+        Event::Timeline {
+            room: "dm".into(),
+            messages: timeline(vec![reacted]),
+        }
+    };
+    app.apply(reacted(true));
+    app.dispatch(Action::ShowReactions {
+        item: "e:$bob".into(),
+        key: None,
+    });
+    app.apply(Event::Reactors {
+        room: "dm".into(),
+        item: "e:$bob".into(),
+        key: "🎉".into(),
+        after: None,
+        limit: 100,
+        result: Ok(vec![Reactor {
+            id: "me".into(),
+            me: true,
+            ..Default::default()
+        }]),
+    });
+    app.apply(reacted(false));
+    assert!(app.dispatch(Action::RemoveReactor("me".into())).is_empty());
+    let window = app.state.reactions.as_ref().expect("still open");
+    assert!(window.people.is_empty(), "no longer listed");
 }
 
 /// The last person listed removed while the next page is on its way: the

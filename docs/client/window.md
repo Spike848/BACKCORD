@@ -124,7 +124,9 @@ message box (`main::tell_failed_start`), which offers to open the folder
 of `backcord.log`; when it's that another BACKCORD has the data folder and
 doesn't answer, it says to end that one. The log has the whole error.
 
-Each start keeps a copy of `layout.json` as it read it
+A start reads `layout.json` once for the renderer, the app's icon and the
+window (`Layout::hand_over`); one whose GPU failed reads it again, as that
+changed it. Each start keeps a copy of it as it read it
 (`layout.json.last`). A `layout.json` that isn't a JSON object is set aside
 as `layout.json.unread` and that copy put back, or, without one, BACKCORD
 starts with the defaults (`layout::recover`); a banner says which, until

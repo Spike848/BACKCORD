@@ -28,6 +28,7 @@ use crate::{
     form,
     pictures::Icon,
     style::rounded,
+    widgets::press::{Role, key_row},
 };
 
 /// The fields, for focus.
@@ -1332,12 +1333,16 @@ impl<'a> View<'a> {
             );
         }
         if friend {
-            line = line.push(
+            line = line.push(key_row(
+                person.name.as_str(),
+                Role::Switch(ticked),
+                theme.accent,
+                tick.clone(),
                 button(self.cx.look.checkbox::<Message>(ticked, false))
                     .padding(7)
                     .on_press_maybe(tick.clone())
                     .style(controls::lit_style(None, theme.wash(0.08), 6.0)),
-            );
+            ));
         }
         let hover = theme.hover;
         button(line)
@@ -1430,16 +1435,16 @@ impl<'a> View<'a> {
             },
             ..Default::default()
         });
-        form = form.push(
+        let multiple = backcord_iced_kit::i18n::tr("Allow Multiple Answers");
+        form = form.push(key_row(
+            multiple,
+            Role::Switch(ticked),
+            accent,
+            Some(edit(PollEdit::Multiselect(!ticked))),
             button(
-                row![
-                    tick,
-                    text(backcord_iced_kit::i18n::tr("Allow Multiple Answers"))
-                        .size(16)
-                        .color(theme.text)
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
+                row![tick, text(multiple).size(16).color(theme.text)]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
             )
             .padding(Padding {
                 top: 4.0,
@@ -1447,7 +1452,7 @@ impl<'a> View<'a> {
             })
             .on_press(edit(PollEdit::Multiselect(!ticked)))
             .style(|_, _| button::Style::default()),
-        );
+        ));
         let mut foot = column![].spacing(8).padding(Padding {
             top: 12.0,
             ..Padding::ZERO
@@ -1478,15 +1483,17 @@ impl<'a> View<'a> {
             .spacing(8),
         );
         let room = (self.cx.look.window.height - 48.0 - 40.0 - 40.0 - 60.0).max(120.0);
+        // Its answers scroll over what's wrong and Post, which stay in sight.
         let body = column![
             head,
-            scroll_view(form.padding(Padding {
-                top: 12.0,
-                right: 12.0,
-                ..Padding::ZERO
-            }))
-            .height(Length::Shrink),
-            foot,
+            crate::widgets::beside::footed(
+                scroll_view(form.padding(Padding {
+                    top: 12.0,
+                    right: 12.0,
+                    ..Padding::ZERO
+                })),
+                foot,
+            ),
         ]
         .padding(20);
         let body = container(body).max_height(room + 140.0);

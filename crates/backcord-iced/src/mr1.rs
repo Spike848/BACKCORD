@@ -40,9 +40,8 @@ pub enum Event {
     VstBrowse,
     VstPicked(Option<String>),
     VstFlip(usize, VstFlip),
-    /// Quiet Call's check, and whether the window is minimized.
+    /// Quiet Call's reading, for its measurements while Settings shows them.
     QuietTick,
-    QuietMinimized(Option<bool>),
     /// An account window looks for a voice channel handed over.
     JoinCheck,
 }
@@ -212,15 +211,17 @@ pub fn switched(cx: &Cx<'_>, plugin: Mr1) {
     }
 }
 
-/// Quiet Call's check while a call goes on, or while it's quiet; an
-/// account window's look for a voice channel handed over.
+/// Quiet Call's readings while Settings, which shows them, is open in a
+/// call; an account window's look for a voice channel handed over.
 pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     let mut subscriptions = Vec::new();
     if crate::chatwin::is_child() {
         return subscriptions;
     }
     if on(&app.layout.prefs, Mr1::QuietCall)
-        && (app.client.state().voice.active() || quiet_meter().quiet())
+        && app.client.state().voice.active()
+        && app.window_shows()
+        && app.win.settings.is_open()
     {
         subscriptions.push(
             iced::time::every(Duration::from_secs(3)).map(|_| Message::Mr1(Event::QuietTick)),
@@ -273,11 +274,23 @@ fn quiet_note(in_call: bool, hidden: bool) {
     }
 }
 
-/// The window shows again: Quiet Call gives its thread back at once,
-/// rather than at its next check.
-pub fn window_back(app: &App) {
-    if quiet_meter().quiet() {
-        quiet_note(app.client.state().voice.active(), false);
+/// Whether a call goes on, and whether every window is out of sight.
+fn quiet_now(app: &App) -> (bool, bool) {
+    (
+        app.client.state().voice.active(),
+        !app.window_shows() && !app.others_show(),
+    )
+}
+
+/// After each message: Quiet Call hears at once of a call begun or ended and
+/// of the window hidden or back, so no clock builds the window in a call.
+pub fn follow_quiet(app: &App) {
+    if crate::chatwin::is_child() || !on(&app.layout.prefs, Mr1::QuietCall) {
+        return;
+    }
+    let (in_call, hidden) = quiet_now(app);
+    if quiet_meter().turned(in_call, hidden) {
+        quiet_note(in_call, hidden);
     }
 }
 
@@ -306,25 +319,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::VstPicked(Some(path)) => add_vst(app, path),
         Event::VstFlip(index, flip) => flip_vst(app, index, flip),
         Event::QuietTick => {
-            if !on(&app.layout.prefs, Mr1::QuietCall) {
-                return Task::none();
-            }
-            match app.shell.window {
-                // In the tray: hidden.
-                None => {
-                    quiet_note(app.client.state().voice.active(), !app.others_show());
-                    Task::none()
-                }
-                Some(id) => iced::window::is_minimized(id)
-                    .map(|minimized| Message::Mr1(Event::QuietMinimized(minimized))),
-            }
-        }
-        Event::QuietMinimized(minimized) => {
             if on(&app.layout.prefs, Mr1::QuietCall) {
-                quiet_note(
-                    app.client.state().voice.active(),
-                    minimized.unwrap_or(false) && !app.others_show(),
-                );
+                let (in_call, hidden) = quiet_now(app);
+                quiet_note(in_call, hidden);
             }
             Task::none()
         }

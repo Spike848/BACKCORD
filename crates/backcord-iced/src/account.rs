@@ -117,10 +117,15 @@ impl Account {
     }
 }
 
+/// Whose mute and deafening are kept ([`crate::layout::Hushed`]): the
+/// Discord account's, or with none linked the Matrix one's.
+pub(crate) fn whose(state: &AppState) -> Option<&str> {
+    state.discord_user.as_deref().or(state.account.as_deref())
+}
+
 /// How this account's next call starts: unmuted, and deafened.
 pub(crate) fn joins(app: &App) -> (bool, bool) {
-    let user = app.client.state().discord_user.as_deref();
-    app.layout.joins(user)
+    app.layout.joins(whose(app.client.state()))
 }
 
 /// How this account shows muted and deafened: as it is in the call, or how
@@ -472,7 +477,7 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
             .interaction(iced::mouse::Interaction::Pointer),
         None => names,
     };
-    let join = ctx.layout.joins(ctx.state.discord_user.as_deref());
+    let join = ctx.layout.joins(whose(ctx.state));
     let (mic, mic_label) = if account.shown_muted(join) {
         (
             Icon::MicOff,

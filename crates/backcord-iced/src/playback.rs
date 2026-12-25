@@ -869,20 +869,30 @@ pub fn voice_card<'a>(
     {
         let tuning = state.voice_tuning;
         let (rest, lit, text_ink) = (theme.raised, theme.hover, theme.text);
-        let speed = button(
-            container(text(format!("{}x", tuning.speed)).size(12).font(BOLD))
-                .padding([0, 6])
-                .height(22)
-                .align_y(Alignment::Center),
-        )
-        .padding(0)
-        .on_press(Message::Voice(Event::Speed))
-        .style(move |_, status| button::Style {
-            background: Some(if lights(status) { lit } else { rest }.into()),
-            text_color: text_ink,
-            border: crate::style::round(11),
-            ..button::Style::default()
-        });
+        let speed = crate::widgets::press::key_button(
+            format!(
+                "{}: {}x",
+                backcord_iced_kit::i18n::tr("Playback speed"),
+                tuning.speed
+            ),
+            theme.accent,
+            11.0,
+            Some(Message::Voice(Event::Speed)),
+            button(
+                container(text(format!("{}x", tuning.speed)).size(12).font(BOLD))
+                    .padding([0, 6])
+                    .height(22)
+                    .align_y(Alignment::Center),
+            )
+            .padding(0)
+            .on_press(Message::Voice(Event::Speed))
+            .style(move |_, status| button::Style {
+                background: Some(if lights(status) { lit } else { rest }.into()),
+                text_color: text_ink,
+                border: crate::style::round(11),
+                ..button::Style::default()
+            }),
+        );
         let mute = mute_button(ctx, item.clone());
         // Voice Download: the recording saved as a file.
         let save = ctx.layout.prefs.voice_download.unwrap_or(true).then(|| {
@@ -1034,30 +1044,35 @@ fn play_button<'a>(
         Color::WHITE,
     ))
     .center(side);
-    button(face)
-        .padding(0)
-        .width(side)
-        .height(side)
-        .on_press_maybe(enabled.then_some(toggle))
-        .style(move |_, status| {
-            let opacity = match (enabled, lights(status)) {
-                (false, _) => 0.5,
-                (true, true) => 0.9,
-                (true, false) => 1.0,
-            };
-            button::Style {
-                background: Some(Background::Gradient(
-                    gradient::Linear::new(std::f32::consts::FRAC_PI_4 * 3.0)
-                        .add_stop(0.0, faded(light, opacity))
-                        .add_stop(1.0, faded(accent, opacity))
-                        .into(),
-                )),
-                border: crate::style::round(side / 2.0),
-                text_color: Color::WHITE,
-                ..button::Style::default()
-            }
-        })
-        .into()
+    crate::widgets::press::key_button(
+        backcord_iced_kit::i18n::tr(if playing { "Pause" } else { "Play" }),
+        accent,
+        side / 2.0,
+        enabled.then(|| toggle.clone()),
+        button(face)
+            .padding(0)
+            .width(side)
+            .height(side)
+            .on_press_maybe(enabled.then_some(toggle))
+            .style(move |_, status| {
+                let opacity = match (enabled, lights(status)) {
+                    (false, _) => 0.5,
+                    (true, true) => 0.9,
+                    (true, false) => 1.0,
+                };
+                button::Style {
+                    background: Some(Background::Gradient(
+                        gradient::Linear::new(std::f32::consts::FRAC_PI_4 * 3.0)
+                            .add_stop(0.0, faded(light, opacity))
+                            .add_stop(1.0, faded(accent, opacity))
+                            .into(),
+                    )),
+                    border: crate::style::round(side / 2.0),
+                    text_color: Color::WHITE,
+                    ..button::Style::default()
+                }
+            }),
+    )
 }
 
 /// The speaker for how loud something plays: struck through when muted,
@@ -1386,19 +1401,28 @@ const SPEED_BUTTON: f32 = 40.0;
 /// A video's speed, as "1.5x", on a button that goes to the next of
 /// [`SPEEDS`], with Discord's tip.
 fn speed_button<'a>(ctx: crate::ctx::Ctx<'a>, speed: f32) -> Element<'a, Message> {
-    let face = button(
-        container(text(format!("{speed}x")).size(12).font(BOLD))
-            .center_x(SPEED_BUTTON)
-            .center_y(CLIP_BUTTON),
-    )
-    .padding(0)
-    .on_press(Message::Clip(Clip::Speed))
-    .style(|_, status| button::Style {
-        background: lights(status).then(|| faded(Color::WHITE, 0.15).into()),
-        text_color: Color::WHITE,
-        border: crate::style::round(6),
-        ..button::Style::default()
-    });
+    let face = crate::widgets::press::key_button(
+        format!(
+            "{}: {speed}x",
+            backcord_iced_kit::i18n::tr("Playback speed")
+        ),
+        ctx.look.theme.accent,
+        6.0,
+        Some(Message::Clip(Clip::Speed)),
+        button(
+            container(text(format!("{speed}x")).size(12).font(BOLD))
+                .center_x(SPEED_BUTTON)
+                .center_y(CLIP_BUTTON),
+        )
+        .padding(0)
+        .on_press(Message::Clip(Clip::Speed))
+        .style(|_, status| button::Style {
+            background: lights(status).then(|| faded(Color::WHITE, 0.15).into()),
+            text_color: Color::WHITE,
+            border: crate::style::round(6),
+            ..button::Style::default()
+        }),
+    );
     iced::widget::tooltip(
         face,
         backcord_iced_kit::controls::tip(

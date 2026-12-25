@@ -13,9 +13,9 @@ use iced::{
 use super::Popup;
 use crate::{
     app::{App, Message, NOBODY},
-    controls::{Check, Item, Light, menu_panel},
+    controls::{Check, Item, menu_panel},
     pictures::Icon,
-    widgets::{Anchor, Place},
+    widgets::{Anchor, Place, press::Role},
 };
 
 pub mod camera;
@@ -265,7 +265,7 @@ pub fn call_popup_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
     )
 }
 
-/// A row of a popup, lit under the pointer.
+/// A row of a popup, lit under the pointer, which Tab and the arrows reach.
 fn popup_row<'a>(
     ctx: crate::ctx::Ctx<'a>,
     label: impl Into<Cow<'a, str>>,
@@ -284,6 +284,13 @@ fn popup_row<'a>(
         subtitle,
         check,
     };
+    let role = match check {
+        Check::Box(on) => Role::Switch(on),
+        Check::Submenu | Check::Fold(_) => Role::Button,
+        Check::None | Check::Current => Role::Option {
+            chosen: check == Check::Current,
+        },
+    };
     ctx.look
-        .menu_item(item, Light::Pointer, press.unwrap_or(Message::Nothing))
+        .choice_item(item, role, press.unwrap_or(Message::Nothing))
 }

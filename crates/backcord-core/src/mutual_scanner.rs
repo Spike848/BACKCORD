@@ -574,15 +574,23 @@ pub fn observe(snapshot: &Snapshot) {
         .map(|marked| (marked.server.id.clone(), marked.server.name.clone()))
         .collect();
     std::thread::spawn(move || {
+        let session = cache::current_session();
         load(&me);
-        // The profiles opened before it was on, as BACKCORD kept them.
-        learn_kept(kept_profiles(&servers));
+        // The profiles opened before it was on, as BACKCORD kept them. They
+        // take a while to read: an account left meanwhile has no more to learn.
+        let found = kept_profiles(&servers);
+        let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = cache::current_session();
+        if crate::send_trail::still_asked(&mut asked, &me, session, now) {
+            learn_kept(found);
+        }
     });
 }
 
 /// Reads what's kept for the account `me`, unless it was; what was learned
 /// meanwhile goes on top. Another account's goes.
 fn load(me: &str) {
+    let session = cache::current_session();
     let halves = cache::Halves::MutualScanner;
     let older = halves.whole_is_newer();
     let (whole, latest): (Option<Kept>, Option<Kept>) =
@@ -598,6 +606,11 @@ fn load(me: &str) {
     };
     read.rewrite |= fold;
     {
+        let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = cache::current_session();
+        if !crate::send_trail::still_asked(&mut asked, me, session, now) {
+            return;
+        }
         let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
         let store = store.get_or_insert_with(|| Store {
             kept: Kept::default(),
@@ -625,6 +638,8 @@ fn load(me: &str) {
 /// Writes what's kept and lets go of it, as BACKCORD leaves its account: a
 /// write still waiting would keep it as the next account's.
 pub(crate) fn leave_account() {
+    // First, so one still being read isn't put here after.
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
     {
         let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         let left = STORE.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -634,7 +649,6 @@ pub(crate) fn leave_account() {
             left.kept.part().keep();
         }
     }
-    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
     VERSION.fetch_add(1, Ordering::Relaxed);
 }
 

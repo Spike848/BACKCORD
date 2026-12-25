@@ -87,18 +87,22 @@ struct InFlight {
     edits: Option<String>,
 }
 
-/// What keeps the account's queue this window's, and when that was last asked
-/// while another had it.
+/// What keeps the account's queue this window's, and when it was last asked
+/// for while another had it, or read while it couldn't be.
 #[derive(Default)]
 pub(super) struct Hold {
     /// Only held.
     #[cfg(feature = "discord")]
     _file: Option<std::fs::File>,
+    /// It's this window's: asked for again, it would seem another's.
+    #[cfg(feature = "discord")]
+    here: bool,
     #[cfg(feature = "discord")]
     asked: Option<std::time::Instant>,
 }
 
-/// How long after another window had the queue it's asked for again.
+/// How long after another window had the queue, or it couldn't be read, it's
+/// asked for again.
 #[cfg(feature = "discord")]
 const HOLD_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -219,8 +223,15 @@ impl Application {
             return;
         }
         #[cfg(feature = "discord")]
-        let list: Vec<ScheduledMessage> =
-            backcord_discord::cache::scheduled_messages().unwrap_or_default();
+        let list: Vec<ScheduledMessage> = {
+            // Taken as empty, what waits in it wouldn't go until BACKCORD
+            // starts again.
+            let Some(list) = backcord_discord::cache::read_scheduled_messages() else {
+                self.scheduled_hold.asked = Some(std::time::Instant::now());
+                return;
+            };
+            list
+        };
         #[cfg(not(feature = "discord"))]
         let list = Vec::new();
         let since = !self.state.scheduled.list.is_empty();
@@ -246,6 +257,9 @@ impl Application {
         {
             return false;
         }
+        if self.scheduled_hold.here {
+            return true;
+        }
         let user = self
             .discord_real
             .as_ref()
@@ -256,10 +270,12 @@ impl Application {
         self.scheduled_hold = match held {
             ScheduledHold::Here(file) => Hold {
                 _file: file,
+                here,
                 asked: None,
             },
             ScheduledHold::Elsewhere => Hold {
                 _file: None,
+                here,
                 asked: Some(std::time::Instant::now()),
             },
         };

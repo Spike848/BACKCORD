@@ -22,7 +22,10 @@ use crate::{
     dialog::buttons,
     form,
     style::rounded,
-    widgets::Pic,
+    widgets::{
+        Pic,
+        press::{Role, key_row},
+    },
 };
 
 /// The fields' ids, one for each of a form's at most five.
@@ -529,24 +532,30 @@ impl<'a> View<'a> {
         on: Message,
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        button(
-            row![
-                container(self.cx.look.checkbox(ticked, false)).padding(iced::Padding {
-                    top: 1.0,
-                    ..iced::Padding::ZERO
-                }),
-                text(words)
-                    .size(14)
-                    .color(theme.secondary)
-                    .width(Length::Fill),
-            ]
-            .spacing(10),
+        let words = words.into_fragment();
+        key_row(
+            words.to_string(),
+            Role::Switch(ticked),
+            theme.accent,
+            Some(on.clone()),
+            button(
+                row![
+                    container(self.cx.look.checkbox(ticked, false)).padding(iced::Padding {
+                        top: 1.0,
+                        ..iced::Padding::ZERO
+                    }),
+                    text(words)
+                        .size(14)
+                        .color(theme.secondary)
+                        .width(Length::Fill),
+                ]
+                .spacing(10),
+            )
+            .padding(0)
+            .width(Length::Fill)
+            .on_press(on)
+            .style(|_, _| button::Style::default()),
         )
-        .padding(0)
-        .width(Length::Fill)
-        .on_press(on)
-        .style(|_, _| button::Style::default())
-        .into()
     }
 
     /// A question's choice: its box, emoji, title and what it says,
@@ -594,10 +603,17 @@ impl<'a> View<'a> {
             words = words.push(text(description.as_str()).size(14).color(theme.muted));
         }
         line = line.push(words);
-        button(line)
+        let choose = message(Event::MemberChoice(question, option.id.clone()));
+        let role = if single {
+            Role::Option { chosen }
+        } else {
+            Role::Switch(chosen)
+        };
+        let press = Some(choose.clone());
+        let face = button(line)
             .padding([10.0, 12.0])
             .width(Length::Fill)
-            .on_press(message(Event::MemberChoice(question, option.id.clone())))
+            .on_press(choose)
             .style(move |_, status| {
                 let ground = match status {
                     button::Status::Hovered | button::Status::Pressed => theme.selection,
@@ -612,8 +628,8 @@ impl<'a> View<'a> {
                     },
                     ..button::Style::default()
                 }
-            })
-            .into()
+            });
+        key_row(option.title.as_str(), role, theme.accent, press, face)
     }
 }
 

@@ -1164,7 +1164,16 @@ pub(crate) fn calendar<'a>(
             if open {
                 cell_button = cell_button.on_press(on_day(day));
             }
-            days = days.push(cell_button);
+            days = days.push(
+                crate::widgets::press::press(
+                    day.format("%Y-%m-%d").to_string(),
+                    crate::widgets::press::Role::Button,
+                    accent,
+                    open.then(|| on_day(day)),
+                )
+                .round(4.0, -1.0)
+                .wrap(cell_button),
+            );
         }
         weeks = weeks.push(days);
     }

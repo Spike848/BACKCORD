@@ -13,7 +13,7 @@ use iced_test::simulator::click;
 
 use super::{
     at_top, centred_in_button, change, drawn, interact, long_history, now_ms, numbered, present,
-    preview, right_click, scroll_up, shows, starting,
+    preview, right_click, scroll_up, shows, starting, text_height,
 };
 use crate::{app::Message, composer::COMPOSER};
 
@@ -2160,6 +2160,49 @@ fn who_used_an_apps_command_opens_their_card_and_the_command_is_written_in_the_c
     });
     assert_eq!(app.client.state().draft(), "/ping");
     assert_eq!(app.composer.draft.text(), "/ping");
+}
+
+/// The line is one line tall: a name longer than the row wrapped to a
+/// second, and the line, clipped round its middle, cut both in half.
+#[test]
+fn a_long_name_over_an_apps_answer_stays_on_one_line() {
+    let (mut app, _folder) = preview();
+    let name = "Someone with quite a name ".repeat(20);
+    alter(&mut app, "Yep. I should be free after dinner.", |message| {
+        message.used = Some(backcord_core::chat::UsedCommand {
+            user: name.clone(),
+            sender: String::new(),
+            avatar: None,
+            color: None,
+            name: "/ping".into(),
+            slash: None,
+            target: None,
+        });
+    });
+    let tall = text_height(&app, &name);
+    assert!(tall < 22.0, "one line, {tall}");
+}
+
+/// What a message said before an edit, for Message Logger: its spoilers
+/// showed in the clear over the message that covers them, and a long link
+/// ran out of the row.
+#[test]
+fn an_edited_messages_versions_cover_their_spoilers_and_break_long_links() {
+    let (mut app, _folder) = preview();
+    let link = format!("https://example.com/{}", "x".repeat(600));
+    let said = "||Bruce dies|| at the end";
+    alter(&mut app, "Yep. I should be free after dinner.", |message| {
+        message.spoilers = true;
+        message.history = vec![link.clone(), said.into()];
+    });
+    let tall = text_height(&app, &link);
+    assert!(tall > 30.0, "on more lines than one, {tall}");
+    assert!(!present(&app, said), "covered");
+    interact(&mut app, |ui| {
+        ui.click("(spoiler) at the end")
+            .expect("the covered version");
+    });
+    assert!(present(&app, said), "a click shows it");
 }
 
 /// Escape, as the window's keys hand it to the app.

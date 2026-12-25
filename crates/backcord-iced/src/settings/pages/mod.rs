@@ -67,7 +67,6 @@ pub use clip_editor::{ClipEditor, EditorEvent};
 mod clips;
 mod data_privacy;
 pub use clips::ClipsEvent;
-pub(super) use clips::list as clips_list;
 pub use data_privacy::DataEvent;
 mod games;
 pub use games::ignored_activities;
@@ -115,6 +114,7 @@ pub(crate) mod ui_tweaks;
 pub use notify_plugins::Setting as NotifySetting;
 pub use notify_plugins::{
     People, listed_person, mark_person, notify_rules, offered as notify_menus, quiet_now,
+    within as within_minutes,
 };
 mod privacy;
 pub use privacy::PrivacyEvent;
@@ -127,7 +127,7 @@ pub use security::network;
 pub mod mp5_plugins;
 mod sysplus_system;
 mod tweaks;
-pub use tweaks::{Tweak, auto_theme, clean_name};
+pub use tweaks::{Tweak, auto_theme, auto_theme_due, clean_name};
 
 /// The choices of Messages' animations, of the date's order, of the sound
 /// set and of the text's size, in the order they show.

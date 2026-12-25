@@ -7,21 +7,25 @@
 //!
 //! It takes the window's size in the graphics card's memory, four bytes a
 //! pixel, so it's there only while such frames follow one another, and goes
-//! [`KEPT`] after the last. A frame that changes over a [`WHOLE`]th of the
-//! window, or draws it anew, goes to the screen as without it.
+//! [`KEPT`] after the last, or as the window closes or is minimized. A
+//! thread makes it and lets go of it: until it's there, and whenever it
+//! can't be made or copied to the screen, the frame goes to the screen as
+//! without it. So does one that changes over a [`WHOLE`]th of the window, or
+//! draws it anew.
 //!
-//! Off unless the environment has `BACKCORD_CANVAS=1`.
+//! The environment's `BACKCORD_CANVAS=0` has it off.
 
 use crate::Renderer;
 use crate::core::{Color, Rectangle, Size};
 use crate::graphics::Viewport;
 
 use std::cell::Cell;
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 /// How many frames in a row have to change little before it's made: until
-/// then nothing says that more come, and the first on it is drawn whole.
+/// then nothing says that more come.
 const FIRST: u32 = 3;
 
 /// A frame that changes more than one part in this many of the window is
@@ -31,6 +35,10 @@ const WHOLE: u64 = 3;
 /// How long it stays after the last frame drawn on it.
 const KEPT: Duration = Duration::from_secs(3);
 
+/// How long none is asked for after one couldn't be made: the card may have
+/// no memory left for it.
+const REFUSED: Duration = Duration::from_secs(60);
+
 /// How many places a frame is drawn in at most: each goes through every
 /// layer that reaches it.
 const PLACES: usize = 12;
@@ -39,11 +47,11 @@ const PLACES: usize = 12;
 /// one when what lies between them is less.
 const PLACE: u64 = 128 * 128;
 
-/// Whether the environment asks for it. Read once.
+/// Whether windows have one: unless the environment says no. Read once.
 pub(crate) fn wanted() -> bool {
     static WANTED: OnceLock<bool> = OnceLock::new();
     *WANTED.get_or_init(|| {
-        std::env::var_os("BACKCORD_CANVAS").is_some_and(|value| value == "1")
+        std::env::var_os("BACKCORD_CANVAS").is_none_or(|value| value != "0")
     })
 }
 
@@ -76,30 +84,51 @@ struct Pace {
     row: u32,
     /// The frame the canvas holds is the window's last.
     held: Option<Seen>,
+    /// The next frame is drawn anew.
+    fresh: bool,
+    /// The last frame went on the canvas, and only moved on.
+    warm: bool,
 }
 
 impl Pace {
     /// The window's layers aren't the last frame's any more.
     fn anew(&mut self) {
-        *self = Self::default();
+        self.row = 0;
+        self.held = None;
+        self.fresh = true;
     }
 
     /// The way of a frame that changes `little` of the last one, or not,
     /// with a `canvas` there or without.
+    ///
+    /// A window whose pictures move is still drawn anew now and then: that
+    /// frame goes on the canvas too, for the next to be drawn where they
+    /// change. Another after it doesn't: a list that scrolls has no use for
+    /// a canvas.
     fn next(&mut self, seen: Seen, little: bool, canvas: bool) -> Way {
+        let fresh = std::mem::take(&mut self.fresh);
+        let warm = std::mem::take(&mut self.warm);
         if !little {
-            self.anew();
+            self.row = 0;
+            self.held = None;
             return Way::Screen;
         }
         self.row = self.row.saturating_add(1);
         if canvas && self.held == Some(seen) {
+            self.warm = true;
             return Way::Changed;
         }
-        if self.row < FIRST {
+        let ready = if canvas {
+            warm || !fresh
+        } else {
+            self.row >= FIRST
+        };
+        if !ready {
             self.held = None;
             return Way::Screen;
         }
         self.held = Some(seen);
+        self.warm = !fresh;
         Way::Whole
     }
 }
@@ -145,14 +174,21 @@ pub(crate) fn said() -> Option<String> {
     })
 }
 
-/// What a thread beside the window lets go of or makes.
+/// What the window and the thread beside it share.
 #[derive(Default)]
 struct Held {
     canvas: Option<wgpu::Texture>,
+    /// When a frame was last drawn on it, or it was made.
     used: Option<Instant>,
     ground: Option<Arc<Ground>>,
-    /// A thread makes `ground`, or did.
-    asked: bool,
+    /// The size of the one being made.
+    asked: Option<Size<u32>>,
+    /// When one couldn't be.
+    refused: Option<Instant>,
+    /// A thread has it in hand.
+    tended: bool,
+    /// Which of the window's threads, one after another, does.
+    turn: u32,
 }
 
 /// A window's canvas.
@@ -160,6 +196,10 @@ struct Held {
 pub(crate) struct Canvas {
     pace: Pace,
     held: Arc<Mutex<Held>>,
+    /// Wakes the thread; let go of, it ends the thread, which holds the
+    /// device: Direct3D 12 makes no new one on a card while a lost one is
+    /// held.
+    thread: Option<Sender<()>>,
 }
 
 fn lock(held: &Mutex<Held>) -> std::sync::MutexGuard<'_, Held> {
@@ -174,8 +214,13 @@ impl Canvas {
 
     /// Lets go of it, as the window shows no more.
     pub(crate) fn release(&mut self) {
-        self.pace.anew();
-        lock(&self.held).canvas = None;
+        self.pace = Pace::default();
+        self.thread = None;
+        let mut held = lock(&self.held);
+        held.canvas = None;
+        held.asked = None;
+        held.tended = false;
+        held.turn += 1;
     }
 
     /// The way of the frame `seen`, and the canvas and what fills its ground
@@ -198,41 +243,37 @@ impl Canvas {
         if way == Way::Screen {
             return None;
         }
-        let Some(ground) = held.ground.clone() else {
-            // Its shader is compiled beside the window: the frames go to
-            // the screen meanwhile.
-            self.pace.held = None;
-            if !std::mem::replace(&mut held.asked, true) {
-                Ground::make(engine, Arc::downgrade(&self.held));
+        if let (Some(canvas), Some(ground)) = (&held.canvas, &held.ground) {
+            let kept = (way, canvas.clone(), ground.clone());
+            held.used = Some(Instant::now());
+            return Some(kept);
+        }
+        // It's made beside the window, whose frames go to the screen
+        // meanwhile.
+        self.pace.held = None;
+        let refused = held.refused.is_some_and(|at| at.elapsed() < REFUSED);
+        if refused || held.asked == Some(seen.size) {
+            return None;
+        }
+        held.asked = Some(seen.size);
+        if held.tended {
+            if let Some(thread) = &self.thread {
+                let _ = thread.send(());
             }
             return None;
-        };
-        held.used = Some(Instant::now());
-        let canvas = match &held.canvas {
-            Some(canvas) => canvas.clone(),
-            None => {
-                let canvas =
-                    engine.device.create_texture(&wgpu::TextureDescriptor {
-                        label: Some("backcord canvas"),
-                        size: extent(seen.size),
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: engine.format,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::COPY_SRC,
-                        view_formats: &[],
-                    });
-                held.canvas = Some(canvas.clone());
-                watch(
-                    engine.device.clone(),
-                    engine.queue.clone(),
-                    Arc::downgrade(&self.held),
-                );
-                canvas
-            }
-        };
-        Some((way, canvas, ground))
+        }
+        held.tended = true;
+        held.turn += 1;
+        let turn = held.turn;
+        drop(held);
+        self.thread = tend(engine, Arc::downgrade(&self.held), turn);
+        if self.thread.is_none() {
+            let mut held = lock(&self.held);
+            held.asked = None;
+            held.tended = false;
+            held.refused = Some(Instant::now());
+        }
+        None
     }
 }
 
@@ -244,43 +285,141 @@ fn extent(size: Size<u32>) -> wgpu::Extent3d {
     }
 }
 
-/// Lets go of the canvas just made [`KEPT`] after the last frame on it: in a
-/// still window no frame comes to look. The thread ends with it.
-fn watch(device: wgpu::Device, queue: wgpu::Queue, held: Weak<Mutex<Held>>) {
-    let watching = std::thread::Builder::new()
+/// A texture to draw a window of `size` on.
+fn texture(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    size: Size<u32>,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("backcord canvas"),
+        size: extent(size),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+/// Starts the thread that has `held` in hand for its `turn`: what wakes it,
+/// or none when it couldn't start.
+fn tend(
+    engine: &crate::Engine,
+    held: Weak<Mutex<Held>>,
+    turn: u32,
+) -> Option<Sender<()>> {
+    let (wake, woken) = channel();
+    let (device, queue) = (engine.device.clone(), engine.queue.clone());
+    let format = engine.format;
+    std::thread::Builder::new()
         .name("backcord-gpu-canvas".to_owned())
         .spawn(move || {
-            let mut left = KEPT;
+            let mut after = 0;
             loop {
-                std::thread::sleep(left);
-                let Some(held) = held.upgrade() else { return };
-                let mut held = lock(&held);
-                // Another canvas, of another size, has a thread of its own;
-                // the first to find it unused lets go of it for both.
-                if held.canvas.is_none() {
+                let wait = match step(&device, format, &held, turn, after) {
+                    Step::Again(wait) => {
+                        after = 0;
+                        wait
+                    }
+                    // NVIDIA's driver gives the memory back once commands
+                    // come.
+                    Step::GiveBack => {
+                        let nothing = || crate::nothing(&device, &queue);
+                        if crate::errors::beside(nothing).is_none() {
+                            return;
+                        }
+                        after += 1;
+                        crate::GiveBack::APART
+                    }
+                    Step::End => return,
+                };
+                let woke = woken.recv_timeout(wait);
+                if woke == Err(RecvTimeoutError::Disconnected) {
                     return;
                 }
-                let used = held.used.map_or(KEPT, |used| used.elapsed());
-                left = KEPT.saturating_sub(used);
-                if !left.is_zero() {
-                    continue;
-                }
-                held.canvas = None;
-                break;
             }
-            // NVIDIA's driver gives the memory back once commands come.
-            for _ in 0..crate::GiveBack::AFTER {
-                if crate::errors::device_lost()
-                    || crate::errors::beside(|| crate::nothing(&device, &queue))
-                        .is_none()
-                {
-                    return;
-                }
-                std::thread::sleep(crate::GiveBack::APART);
+        })
+        .inspect_err(|error| {
+            log::warn!("no thread to make the canvas on: {error}");
+        })
+        .ok()
+        .map(|_| wake)
+}
+
+/// What the thread does next.
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// Looks again after this long, or once woken.
+    Again(Duration),
+    /// Nothing is in hand any more: sends commands that do nothing.
+    GiveBack,
+    /// It's done, or the window is done with it.
+    End,
+}
+
+/// Makes what's asked for, or lets go of what wasn't used for [`KEPT`]: in a
+/// still window no frame comes to look. `after` is how many times it gave
+/// back since.
+fn step(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    held: &Weak<Mutex<Held>>,
+    turn: u32,
+    after: u32,
+) -> Step {
+    let (asked, ground) = {
+        let Some(held) = held.upgrade() else {
+            return Step::End;
+        };
+        let mut held = lock(&held);
+        if held.turn != turn || crate::errors::device_lost() {
+            return Step::End;
+        }
+        let Some(asked) = held.asked else {
+            let used = held.used.map_or(KEPT, |used| used.elapsed());
+            let left = KEPT.saturating_sub(used);
+            if held.canvas.is_some() && !left.is_zero() {
+                return Step::Again(left);
             }
-        });
-    if let Err(error) = watching {
-        log::warn!("no thread to let go of the canvas on: {error}");
+            held.canvas = None;
+            if after < crate::GiveBack::AFTER {
+                return Step::GiveBack;
+            }
+            held.tended = false;
+            return Step::End;
+        };
+        (asked, held.ground.clone())
+    };
+    let made = crate::errors::tried(|| {
+        let ground =
+            ground.unwrap_or_else(|| Arc::new(Ground::new(device, format)));
+        (texture(device, format, asked), ground)
+    });
+
+    let Some(held) = held.upgrade() else {
+        return Step::End;
+    };
+    let mut held = lock(&held);
+    if held.turn != turn {
+        return Step::End;
+    }
+    // Resized since, the window asked for another.
+    if held.asked != Some(asked) {
+        return Step::Again(Duration::ZERO);
+    }
+    held.asked = None;
+    if let Some((canvas, ground)) = made {
+        held.canvas = Some(canvas);
+        held.ground = Some(ground);
+        held.used = Some(Instant::now());
+        held.refused = None;
+        Step::Again(KEPT)
+    } else {
+        held.refused = Some(Instant::now());
+        Step::GiveBack
     }
 }
 
@@ -368,22 +507,6 @@ impl Ground {
             pipeline,
             colour,
             constants,
-        }
-    }
-
-    /// Makes it on a thread, for the canvas `held` is of.
-    fn make(engine: &crate::Engine, held: Weak<Mutex<Held>>) {
-        let (device, format) = (engine.device.clone(), engine.format);
-        let making = std::thread::Builder::new()
-            .name("backcord-gpu-shaders".to_owned())
-            .spawn(move || {
-                let made = crate::errors::beside(|| Self::new(&device, format));
-                if let (Some(made), Some(held)) = (made, held.upgrade()) {
-                    lock(&held).ground = Some(Arc::new(made));
-                }
-            });
-        if let Err(error) = making {
-            log::warn!("no thread to make the canvas's shader on: {error}");
         }
     }
 
@@ -579,15 +702,15 @@ impl Renderer {
         });
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        if way == Way::Changed {
-            self.render_places(
+        let done = way == Way::Changed
+            && self.render_places(
                 encoder,
                 &view,
                 &filling,
                 viewport,
                 &damage.places,
             );
-        } else {
+        if !done {
             // The same ground everywhere as the places drawn after get.
             filling.set(&self.engine.queue, ground);
             filling.fill(&mut pass(
@@ -606,7 +729,8 @@ impl Renderer {
     }
 
     /// Draws the layers anew in each of `places`, over the window's own
-    /// colour, as `render` draws them everywhere.
+    /// colour, as `render` draws them everywhere. False when a shader there
+    /// needs a pass of its own, which only `render` gives it.
     fn render_places(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -614,9 +738,9 @@ impl Renderer {
         ground: &Ground,
         viewport: &Viewport,
         places: &[Rectangle<u32>],
-    ) {
+    ) -> bool {
         if places.is_empty() {
-            return;
+            return true;
         }
         let scale = viewport.scale_factor();
         let window = Rectangle::<f32>::from(Rectangle::with_size(
@@ -678,9 +802,9 @@ impl Renderer {
                             at.x, at.y, at.width, at.height, 0.0, 1.0,
                         );
                         scissor(&mut pass, seen);
-                        // One that needs a pass of its own draws nothing
-                        // here; BACKCORD has none.
-                        let _ = instance.primitive.draw(&storage, &mut pass);
+                        if !instance.primitive.draw(&storage, &mut pass) {
+                            return false;
+                        }
                     }
                     pass.set_viewport(
                         0.0,
@@ -720,6 +844,7 @@ impl Renderer {
                 }
             }
         }
+        true
     }
 }
 

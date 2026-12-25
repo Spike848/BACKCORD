@@ -34,7 +34,7 @@ pub fn split_message(body: &str, limit: usize) -> Vec<String> {
         }
         let window = limit - FENCE_ROOM;
         let end = byte_at(&text, window);
-        let cut = cut_at(&text, end, prefix.len());
+        let cut = before_fence(&text, cut_at(&text, end, prefix.len()), prefix.len());
         let (part, after) = text.split_at(cut);
         let mut part = part.trim_end().to_owned();
         let open = open_fence(&part);
@@ -85,6 +85,26 @@ fn cut_at(text: &str, end: usize, from: usize) -> usize {
         })
         .unwrap_or(end);
     unbroken(text, cut, from)
+}
+
+/// `cut` moved back before a code block's opening that ends the part, which
+/// would show it there as an empty block, unless that leaves nothing before
+/// it.
+fn before_fence(text: &str, cut: usize, from: usize) -> usize {
+    let head = &text[..cut];
+    match head.rfind("```") {
+        Some(at)
+            if at > from
+                && head[at..].ends_with('\n')
+                && head[at..].trim_end().lines().count() == 1
+                && head[at + 3..].trim().len() <= LANGUAGE_MOST
+                && !head[at + 3..].trim().contains(char::is_whitespace)
+                && open_fence(head).is_some() =>
+        {
+            at
+        }
+        _ => cut,
+    }
 }
 
 /// `cut` moved back before a `<...>` or a link it falls inside, unless
@@ -209,6 +229,19 @@ mod tests {
             assert_eq!(part.matches("```").count() % 2, 0, "balanced: {part}");
         }
         assert!(parts[1].starts_with("```rust\n"));
+    }
+
+    /// A block that opens where a part ends goes whole in the next: its
+    /// opening alone showed as an empty block.
+    #[test]
+    fn a_block_opening_at_the_cut_goes_in_the_next_part() {
+        let code = format!("let x = \"{}\";", "a".repeat(200));
+        let body = format!("{}\n```rust\n{code}\n```", "word ".repeat(380));
+        let parts = split_message(&body, 2000);
+        fits(&parts, 2000);
+        assert_eq!(parts.len(), 2);
+        assert!(!parts[0].contains("```"), "{}", parts[0]);
+        assert_eq!(parts[1], format!("```rust\n{code}\n```"));
     }
 
     #[test]

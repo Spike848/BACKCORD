@@ -1,6 +1,6 @@
 //! The plugins of `settings/pages/mr2_plugins.rs` and `mr2.rs`.
 
-use super::{preview, shows};
+use super::{change, preview, shows, text_height};
 use crate::{
     app::{App, Message},
     mr2::Event as Mr2Event,
@@ -152,6 +152,38 @@ fn page_preview_offers_links_and_shows_their_card() {
         crate::mr2::reading("https://blog.example.com/post"),
         "asked again"
     );
+    set(&mut app, Setting::On(Mr2::PagePreview, false));
+}
+
+/// The cards under a message made of what its author wrote: a page's title
+/// and a torrent's name with no spaces ran out of theirs.
+#[test]
+fn a_page_cards_and_a_magnet_cards_long_words_break_in_them() {
+    let (mut app, _folder) = preview();
+    set(&mut app, Setting::On(Mr2::PagePreview, true));
+    app.layout.prefs.magnet_cards = Some(true);
+    let (title, name) = ("t".repeat(300), "n".repeat(300));
+    let link = "https://blog.example.com/long";
+    let body = format!("{link} magnet:?xt=urn:btih:ABC123&dn={name}");
+    change(&mut app, |state| {
+        let messages = std::sync::Arc::make_mut(&mut state.messages);
+        let message = messages.last_mut().expect("a message");
+        std::sync::Arc::make_mut(message).body = body;
+    });
+    crate::mr2::set_read(
+        link,
+        backcord_core::mr2_page::PagePreview {
+            title: title.clone(),
+            site: "The Blog".into(),
+            description: String::new(),
+            paragraphs: vec!["The first paragraph.".into()],
+            picture: None,
+        },
+    );
+    for words in [title, name] {
+        let tall = text_height(&app, &words);
+        assert!(tall > 30.0, "on more lines than one, {tall}");
+    }
     set(&mut app, Setting::On(Mr2::PagePreview, false));
 }
 

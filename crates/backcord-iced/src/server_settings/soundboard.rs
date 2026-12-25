@@ -275,27 +275,38 @@ impl<'a> View<'a> {
                 .center_y(Length::Fill),
         );
         let name = tooltip(
-            button(name)
-                .padding([8, 0])
-                .on_press(message(Settings::PlaySound(known.id.clone(), known.volume)))
-                .style(bare),
+            crate::widgets::press::key_button(
+                format!("{}: {}", tr("Preview sound"), known.name),
+                theme.accent,
+                4.0,
+                Some(message(Settings::PlaySound(known.id.clone(), known.volume))),
+                button(name)
+                    .padding([8, 0])
+                    .on_press(message(Settings::PlaySound(known.id.clone(), known.volume)))
+                    .style(bare),
+            ),
             controls::tip(theme, tr("Preview sound")),
             tooltip::Position::Top,
         );
         let by: Option<Element<'a, Message>> = known.user.as_ref().map(|user| {
-            button(
-                row![
-                    face(self.cx, &user.avatar, &user.name, UPLOADER),
-                    elide(user.name.as_str()).size(14).color(theme.text),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
+            crate::widgets::press::key_button(
+                user.name.as_str(),
+                theme.accent,
+                4.0,
+                Some(message(Settings::Profile(user.id.clone()))),
+                button(
+                    row![
+                        face(self.cx, &user.avatar, &user.name, UPLOADER),
+                        elide(user.name.as_str()).size(14).color(theme.text),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding(0)
+                .width(Length::Fill)
+                .on_press(message(Settings::Profile(user.id.clone())))
+                .style(bare),
             )
-            .padding(0)
-            .width(Length::Fill)
-            .on_press(message(Settings::Profile(user.id.clone())))
-            .style(bare)
-            .into()
         });
         let line = row![
             container(emoji).width(EMOJI_COLUMN),
@@ -402,7 +413,7 @@ impl<'a> View<'a> {
             )
         };
         let tag = draft.emoji_id.as_deref().unwrap_or(&draft.emoji);
-        let mut body = column![
+        let body = column![
             form::headline(
                 theme,
                 if new {
@@ -435,13 +446,12 @@ impl<'a> View<'a> {
                 sound(SoundInput::Volume(u8::try_from(volume).unwrap_or(100)))
             },)
             .view(theme),
-        ]
-        .spacing(form::GAP)
-        .padding(24);
+        ];
+        let mut foot = column![].spacing(form::GAP);
         if let Some(error) = &page.error {
-            body = body.push(form::error(theme, t(error)));
+            foot = foot.push(form::error(theme, t(error)));
         }
-        body = body.push(dialog::buttons([
+        foot = foot.push(dialog::buttons([
             action(
                 theme,
                 tr("Never mind"),
@@ -458,7 +468,13 @@ impl<'a> View<'a> {
             .into(),
         ]));
         let outside = self.beside_form(sound(SoundInput::Close));
-        dialog::panel(theme, body.into(), DIALOG, None, outside)
+        dialog::panel(
+            theme,
+            dialog::footed(body, foot, form::GAP, 24.0),
+            DIALOG,
+            None,
+            outside,
+        )
     }
 
     fn sound_delete(self, page: &'a SoundsPage, id: &str) -> Option<Element<'a, Message>> {

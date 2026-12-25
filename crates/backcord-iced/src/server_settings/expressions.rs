@@ -337,11 +337,16 @@ fn link<'a>(
     words: &'static str,
     page: &'static str,
 ) -> Element<'a, Message> {
-    button(text(words).size(14))
-        .padding(0)
-        .on_press(message(Settings::Help(page)))
-        .style(controls::ink_style(theme.link, theme.text))
-        .into()
+    crate::widgets::press::key_button(
+        words,
+        theme.accent,
+        4.0,
+        Some(message(Settings::Help(page))),
+        button(text(words).size(14))
+            .padding(0)
+            .on_press(message(Settings::Help(page)))
+            .style(controls::ink_style(theme.link, theme.text)),
+    )
 }
 
 /// An error under a dialog's fields.
@@ -1330,23 +1335,29 @@ impl<'a> View<'a> {
         let theme = self.cx.look.theme;
         let lit = theme.wash(0.05);
         tooltip(
-            button(
-                container(
-                    self.cx
-                        .look
-                        .glyph(Icon::StickerSlot, TILE_WIDTH as u32, theme.muted),
+            crate::widgets::press::key_button(
+                tr("Upload a sticker"),
+                theme.accent,
+                8.0,
+                Some(sticker(StickerInput::Upload)),
+                button(
+                    container(self.cx.look.glyph(
+                        Icon::StickerSlot,
+                        TILE_WIDTH as u32,
+                        theme.muted,
+                    ))
+                    .center(Length::Fill),
                 )
-                .center(Length::Fill),
-            )
-            .padding(0)
-            .width(TILE_WIDTH)
-            .height(TILE_HEIGHT)
-            .on_press(sticker(StickerInput::Upload))
-            .style(move |_, status| button::Style {
-                background: lights(status).then(|| lit.into()),
-                border: crate::style::round(8),
-                ..Default::default()
-            }),
+                .padding(0)
+                .width(TILE_WIDTH)
+                .height(TILE_HEIGHT)
+                .on_press(sticker(StickerInput::Upload))
+                .style(move |_, status| button::Style {
+                    background: lights(status).then(|| lit.into()),
+                    border: crate::style::round(8),
+                    ..Default::default()
+                }),
+            ),
             controls::tip(theme, tr("Upload a sticker")),
             tooltip::Position::Top,
         )
@@ -1395,23 +1406,29 @@ impl<'a> View<'a> {
             theme.text
         };
         let (sunken, line, lit) = (theme.sunken, theme.line, theme.secondary);
-        let pick = button(
-            row![shown, elide(name).size(16).color(ink)]
-                .spacing(8)
-                .height(Length::Fill)
-                .align_y(Alignment::Center),
-        )
-        .padding([0, 12])
-        .width(Length::Fill)
-        .height(FIELD)
-        .on_press_maybe(enabled.then(|| message(Settings::PickEmoji)))
-        .style(move |_, status| button::Style {
-            background: Some(sunken.into()),
-            border: edge(if lights(status) { lit } else { line }, 8.0),
-            ..Default::default()
-        });
+        let pick = crate::widgets::press::key_button(
+            format!("{}: {name}", tr("Related Emoji")),
+            theme.accent,
+            8.0,
+            enabled.then(|| message(Settings::PickEmoji)),
+            button(
+                row![shown, elide(name).size(16).color(ink)]
+                    .spacing(8)
+                    .height(Length::Fill)
+                    .align_y(Alignment::Center),
+            )
+            .padding([0, 12])
+            .width(Length::Fill)
+            .height(FIELD)
+            .on_press_maybe(enabled.then(|| message(Settings::PickEmoji)))
+            .style(move |_, status| button::Style {
+                background: Some(sunken.into()),
+                border: edge(if lights(status) { lit } else { line }, 8.0),
+                ..Default::default()
+            }),
+        );
         if tag.is_empty() || !enabled {
-            return pick.into();
+            return pick;
         }
         let clear = self
             .cx

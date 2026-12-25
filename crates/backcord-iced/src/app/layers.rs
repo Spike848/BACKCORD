@@ -462,9 +462,9 @@ impl Layer {
 
     /// Whether it's a dialog or a screen whose fields and controls Tab goes
     /// among, a popover of buttons (the account's, a profile card, the inbox)
-    /// or a call full screen; the switcher's moves its rows instead, a menu
-    /// and the picker have their own keys, and Delete's confirmation has its
-    /// own two buttons.
+    /// or a call, a video or a picture full screen; the switcher's moves its
+    /// rows instead, a menu and the picker have their own keys, and Delete's
+    /// confirmation has its own two buttons.
     fn tabs_fields(self) -> bool {
         matches!(
             self,
@@ -497,11 +497,11 @@ impl Layer {
                 | Layer::BackyActivity
                 | Layer::FullCall
                 | Layer::Theatre
+                | Layer::Viewer
+                | Layer::IconViewer
+                | Layer::ClipFull
         ) || (self.field_keeps_escape()
-            && !matches!(
-                self,
-                Layer::TtsPanel | Layer::Switcher | Layer::Search | Layer::TagsMenu
-            ))
+            && !matches!(self, Layer::TtsPanel | Layer::Switcher | Layer::Search))
     }
 
     /// Whether a field in it keeps Escape to itself, only letting go of the
@@ -638,7 +638,7 @@ impl App {
             Layer::Card => self.profiles.card.is_some() || self.profiles.shown.is_some(),
             Layer::RoleCard => state.role.is_some(),
             Layer::Selection => self.timeline.selection.is_some(),
-            Layer::TagsMenu => self.forum_post.tags_menu,
+            Layer::TagsMenu => self.forum_post.tags_menu || self.forum_post.sort_menu,
             Layer::Search => crate::search::search_shown(self),
             Layer::Editing => self.composer.editing.is_some(),
             Layer::Compose => state.compose().is_some(),
@@ -1494,7 +1494,10 @@ impl App {
                 self.timeline.selection = None;
                 Task::none()
             }
-            Layer::TagsMenu => crate::forum::update(self, crate::forum::Event::TagsMenu(false)),
+            Layer::TagsMenu => {
+                self.forum_post.sort_menu = false;
+                crate::forum::update(self, crate::forum::Event::TagsMenu(false))
+            }
             Layer::Search => {
                 let mut cx = crate::ctx::cx!(self);
                 self.searching.update(crate::search::Event::Clear, &mut cx)
@@ -1544,6 +1547,9 @@ mod tests {
             Layer::CallPopup,
             Layer::RoleCard,
             Layer::Theatre,
+            Layer::Viewer,
+            Layer::ClipFull,
+            Layer::TagsMenu,
         ] {
             assert!(layer.tabs_fields(), "{layer:?}");
         }

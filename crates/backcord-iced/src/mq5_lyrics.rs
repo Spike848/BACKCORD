@@ -179,8 +179,46 @@ pub fn mark_written(prefs: &crate::layout::Prefs) -> &str {
     }
 }
 
+/// Until when, in Unix milliseconds, [`tick`] has nothing to do as things
+/// are at `now_ms`: what else changes comes as a message, after which the
+/// clock is asked for again.
+pub fn rests_until(app: &App, now_ms: u64) -> u64 {
+    let state = app.client.state();
+    let lyrics = &app.mq5.lyrics;
+    if !state.discord_online {
+        return u64::MAX;
+    }
+    if lyrics.before.is_some() {
+        if lyrics.account != state.discord_user {
+            return 0;
+        }
+    } else if kept_before(app).is_some() {
+        return 0;
+    }
+    let Some(song) = song(&state.discord_activities).filter(|song| now_ms < song.end) else {
+        return 0;
+    };
+    if lyrics.song.as_deref() != Some(song.key().as_str()) {
+        return 0;
+    }
+    let Some(Ok(lines)) = &lyrics.lines else {
+        return song.end;
+    };
+    let at = now_ms.saturating_sub(song.start);
+    let status = core::status(
+        mark_written(&app.layout.prefs),
+        core::line_at(lines, at).unwrap_or_default(),
+    );
+    if !status.is_empty() && lyrics.shown.as_deref() != Some(status.as_str()) {
+        return 0;
+    }
+    core::next_begins(lines, at).map_or(song.end, |begins| {
+        song.end.min(song.start.saturating_add(begins))
+    })
+}
+
 /// Its clock: each second while a song plays or a status is to give back,
-/// in the main window.
+/// in the main window, which it wakes only for the next line or the end.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     if !crate::mq5::on(&app.layout.prefs, Mq5::LyricStatus) || crate::chatwin::is_child() {
         return None;
@@ -190,7 +228,13 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
         || app.mq5.lyrics.before.is_some()
         || app.mq5.lyrics.song.is_some()
         || kept_before(app).is_some())
-    .then(|| iced::time::every(Duration::from_secs(1)).map(|_| Message::Mq5(Event::LyricsTick)))
+    .then(|| {
+        iced::time::every(Duration::from_secs(1))
+            .with(rests_until(app, backcord_core::clock::now_ms()))
+            .filter_map(|(until, _)| {
+                (backcord_core::clock::now_ms() >= until).then_some(Message::Mq5(Event::LyricsTick))
+            })
+    })
 }
 
 fn say(app: &mut App, said: String) {

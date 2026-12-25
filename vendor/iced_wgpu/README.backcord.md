@@ -53,18 +53,27 @@ Changes, marked `BACKCORD port` in the source:
   layers are presented again. A quad of such a part that shows nothing keeps
   its place. A recording (`src/ghost.rs`) holds the part, and goes on from
   what it showed last.
-- `src/canvas.rs` (new), `draw` and `present` in `src/lib.rs`: a trial, off
-  unless the environment has `BACKCORD_CANVAS=1` as the client starts. A
-  window whose frames only swap pictures or parts (`src/swap.rs`) three times
-  in a row is drawn on a texture of its size that stays, only where they
-  changed (`swap::apply` says where, a shader's own box always), and copied to
-  the screen's, whose textures hold nothing once shown. Drawn as without it: a
-  window drawn anew, a frame that changes over a third of it, one with
-  meshes. The texture takes four bytes a pixel and goes three seconds after
-  the last such frame, or as the window is minimized. Its ground is filled by
-  a shader (`src/shader/ground.wgsl`), as a pass clears all or nothing.
+- `src/canvas.rs` (new), `draw` and `present` in `src/lib.rs`: a window
+  whose frames only swap pictures or parts (`src/swap.rs`) three times in a
+  row is drawn on a texture of its size that stays, only where they changed
+  (`swap::apply` says where, a shader's own box always), and copied to the
+  screen's, whose textures hold nothing once shown. Drawn whole on the
+  screen, as without it: a frame that changes over a third of the window, one
+  with meshes, a window drawn anew but for the first time after a frame on
+  the canvas, and every frame while there's no canvas. The texture takes four
+  bytes a pixel and goes three seconds after the last frame on it, or as the
+  window is minimized or closes. A thread (`backcord-gpu-canvas`) makes it
+  and its shader and lets go of it; one that can't be made spoils no frame
+  (`errors::tried`), and is asked for again after a minute. A screen that
+  can't be copied to has none. Its ground is filled by a shader
+  (`src/shader/ground.wgsl`), as a pass clears all or nothing.
+  `BACKCORD_CANVAS=0` as the client starts has it off.
   `cargo test -p iced_wgpu -- --ignored canvas` compares the pixels with
   whole frames' on the graphics card.
+- `src/quad.rs`, `src/text.rs` `render`: boxes and letters that don't reach
+  the place being drawn are left out.
+  `src/text.rs` `stays`: while nothing was drawn in the window's layers since
+  the last frame, its letters aren't compared with that frame's.
 - `src/window/compositor.rs` `MEMORY_BLOCK`: the card's memory is asked for
   4 MiB at a time, not 8, so less of it waits half empty. Measured on NVIDIA's
   driver, each byte of the card's a process holds is also a byte of its own

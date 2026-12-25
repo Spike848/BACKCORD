@@ -26,7 +26,7 @@ use iced::{
 use super::{Drop, Event, Screen, View, message};
 use crate::{
     app::Message,
-    controls::{self, Check, Item, Kind, Light, action},
+    controls::{self, Check, Item, Kind, action},
     dialog,
     field::{self, Draft},
     fonts::{BOLD, MEDIUM, SEMIBOLD},
@@ -489,7 +489,7 @@ impl<'a> View<'a> {
         let kept =
             rule.kind == AutomodKind::MentionSpam && self.cx.app.community_server(&core.server);
         let item = |label: &'static str, danger: bool, press: AutomodInput| {
-            look.menu_item(
+            look.choice_item(
                 Item {
                     label: tr(label).into(),
                     icon: None,
@@ -500,7 +500,7 @@ impl<'a> View<'a> {
                     check: Check::None,
                     picture: None,
                 },
-                Light::Pointer,
+                crate::widgets::press::Role::Option { chosen: false },
                 automod(press),
             )
         };

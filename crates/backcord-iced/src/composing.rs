@@ -294,7 +294,10 @@ pub fn subscriptions(app: &App) -> impl Iterator<Item = Subscription<Message>> {
         .map(|due| {
             let near = due <= backcord_core::clock::now_ms() + 15_000;
             let every = std::time::Duration::from_secs(if near { 1 } else { 10 });
-            iced::time::every(every).map(|_| Message::Composing(Event::ScheduleTick))
+            iced::time::every(every).with(due).filter_map(|(due, _)| {
+                let near = due <= backcord_core::clock::now_ms() + 15_000;
+                near.then_some(Message::Composing(Event::ScheduleTick))
+            })
         });
     keys.into_iter().chain(clock)
 }

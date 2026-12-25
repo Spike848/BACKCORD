@@ -607,6 +607,7 @@ impl<'a> View<'a> {
         };
         let mut cells = vec![super::selection::tick(
             self,
+            backcord_iced_kit::i18n::tr("Select all in view"),
             page.page_selected(),
             member(MemberInput::SelectPage),
         )];
@@ -861,6 +862,7 @@ impl<'a> View<'a> {
         let mut cells = vec![
             super::selection::tick(
                 self,
+                &person.name,
                 place.selected,
                 member(MemberInput::Select(person.id.clone())),
             ),
@@ -969,23 +971,29 @@ impl<'a> View<'a> {
             Event::Menu(person.id.clone()),
         ));
         let id = person.id.as_str();
-        let face = button(
-            container(columns(
-                cells,
-                place.gap,
-                container(actions).width(actions_width(place.roomy)).into(),
-            ))
-            .center_y(Length::Fill),
-        )
-        .padding(0)
-        .width(Length::Fill)
-        .height(ROW)
-        .on_press(local(Event::Open(person.id.clone())))
-        .style(controls::lit_style(
-            place.selected.then(|| theme.wash(0.1)),
-            theme.wash(0.06),
+        let face = crate::widgets::press::key_button(
+            person.name.as_str(),
+            look.theme.accent,
             8.0,
-        ));
+            Some(local(Event::Open(person.id.clone()))),
+            button(
+                container(columns(
+                    cells,
+                    place.gap,
+                    container(actions).width(actions_width(place.roomy)).into(),
+                ))
+                .center_y(Length::Fill),
+            )
+            .padding(0)
+            .width(Length::Fill)
+            .height(ROW)
+            .on_press(local(Event::Open(person.id.clone())))
+            .style(controls::lit_style(
+                place.selected.then(|| theme.wash(0.1)),
+                theme.wash(0.06),
+                8.0,
+            )),
+        );
         RightPress::new(face, move |_| local(Event::Menu(id.to_owned()))).into()
     }
 
@@ -1013,10 +1021,22 @@ impl<'a> View<'a> {
             let toggle = message(Settings::Drop(drop));
             let list = (self.s.open == Some(drop)).then(|| role_list(theme, &held));
             let face = tooltip(
-                button(more_chip(theme, more, 1.0))
-                    .padding(0)
-                    .on_press(toggle.clone())
-                    .style(|_, _| button::Style::default()),
+                crate::widgets::press::press(
+                    backcord_iced_kit::i18n::tr("View All Roles"),
+                    crate::widgets::press::Role::List {
+                        open: self.s.open == Some(drop),
+                    },
+                    theme.accent,
+                    Some(toggle.clone()),
+                )
+                .round(4.0, -1.0)
+                .closes((self.s.open == Some(drop)).then(|| toggle.clone()))
+                .wrap(
+                    button(more_chip(theme, more, 1.0))
+                        .padding(0)
+                        .on_press(toggle.clone())
+                        .style(|_, _| button::Style::default()),
+                ),
                 controls::tip(theme, backcord_iced_kit::i18n::tr("View All Roles")),
                 tooltip::Position::Top,
             )
@@ -1143,23 +1163,32 @@ impl<'a> View<'a> {
                 theme.faint
             };
             line = line.push(
-                button(
-                    container(
-                        text((number + 1).to_string())
-                            .size(14)
-                            .font(MEDIUM)
-                            .color(ink),
-                    )
-                    .center_y(Length::Fill),
+                crate::widgets::press::press(
+                    (number + 1).to_string(),
+                    crate::widgets::press::Role::Option { chosen: shown },
+                    theme.accent,
+                    press.clone(),
                 )
-                .padding([0, 9])
-                .height(BUTTON)
-                .on_press_maybe(press)
-                .style(controls::lit_style(
-                    shown.then_some(theme.accent),
-                    theme.wash(0.08),
-                    BUTTON / 2.0,
-                )),
+                .round(BUTTON / 2.0, -1.0)
+                .wrap(
+                    button(
+                        container(
+                            text((number + 1).to_string())
+                                .size(14)
+                                .font(MEDIUM)
+                                .color(ink),
+                        )
+                        .center_y(Length::Fill),
+                    )
+                    .padding([0, 9])
+                    .height(BUTTON)
+                    .on_press_maybe(press)
+                    .style(controls::lit_style(
+                        shown.then_some(theme.accent),
+                        theme.wash(0.08),
+                        BUTTON / 2.0,
+                    )),
+                ),
             );
         }
         let next = page.page + 1;

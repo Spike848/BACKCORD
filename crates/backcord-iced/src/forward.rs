@@ -23,6 +23,7 @@ use crate::{
     fonts::{BOLD, MEDIUM},
     pictures::Icon,
     style::rounded,
+    widgets::press::{Role, key_button, key_row},
 };
 
 /// The dialog's fields, for focus.
@@ -138,10 +139,16 @@ impl<'a> View<'a> {
         let theme = self.cx.look.theme;
         let chosen = forwarding.chosen.len();
         let send = |event| Message::Forward(event);
-        let close = button(container(self.cx.look.glyph(Icon::X, 18, theme.secondary)).center(28))
-            .padding(0)
-            .on_press(send(Event::Close))
-            .style(crate::controls::lit_style(None, theme.hover, 6.0));
+        let close = key_button(
+            backcord_iced_kit::i18n::tr("Close"),
+            theme.accent,
+            6.0,
+            Some(send(Event::Close)),
+            button(container(self.cx.look.glyph(Icon::X, 18, theme.secondary)).center(28))
+                .padding(0)
+                .on_press(send(Event::Close))
+                .style(crate::controls::lit_style(None, theme.hover, 6.0)),
+        );
         let heading = row![
             column![
                 text(backcord_iced_kit::i18n::tr("Forward To"))
@@ -232,9 +239,9 @@ impl<'a> View<'a> {
         )
         .on_input(|note| Message::Forward(Event::Note(note)))
         .on_submit(send(Event::Send));
-        let mut body = column![heading, search, list, container(quote).clip(true), note]
+        let mut foot = column![container(quote).clip(true), note]
             .spacing(12)
-            .padding(20);
+            .padding(iced::Padding::ZERO.top(12));
         // As Discord's client warns, the message added doesn't go where
         // slowmode would hold it.
         let slowed: Vec<String> = forwarding
@@ -254,10 +261,10 @@ impl<'a> View<'a> {
                     many.join(", ")
                 )),
             };
-            body = body.push(text(words).size(14).color(theme.secondary));
+            foot = foot.push(text(words).size(14).color(theme.secondary));
         }
         if let Some(error) = &forwarding.error {
-            body = body.push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)));
+            foot = foot.push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)));
         }
         // Up to FORWARD_LIMIT, as Discord's button counts them.
         let label = match chosen {
@@ -267,7 +274,7 @@ impl<'a> View<'a> {
             4 => backcord_iced_kit::i18n::tr("Send (4)"),
             _ => backcord_iced_kit::i18n::tr("Send (5)"),
         };
-        body = body.push(
+        foot = foot.push(
             row![
                 Space::new().width(Length::Fill),
                 action(
@@ -279,6 +286,10 @@ impl<'a> View<'a> {
             ]
             .width(Length::Fill),
         );
+        // In a short window the list gives way, so Send stays in sight.
+        let body = column![heading, search, crate::widgets::beside::footed(list, foot)]
+            .spacing(12)
+            .padding(20);
         Some(dialog(theme, body.into(), WIDTH, send(Event::Close)))
     }
 
@@ -342,6 +353,7 @@ impl<'a> View<'a> {
         refused: bool,
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
+        let words = format!("{name}, {place}");
         let (accent, faint) = (theme.accent, theme.faint);
         let tick = container(if ticked {
             Element::from(self.cx.look.glyph(Icon::Check, 16, theme.on_accent))
@@ -376,16 +388,22 @@ impl<'a> View<'a> {
         .height(Length::Fill);
         let can = ticked || (chosen < FORWARD_LIMIT && !refused);
         let hover = theme.hover;
-        button(line)
-            .padding([0, 8])
-            .height(ROW)
-            .width(Length::Fill)
-            .on_press_maybe(can.then(|| Message::Forward(Event::Choose(id))))
-            .style(move |_, status| button::Style {
-                background: (can && crate::controls::lights(status)).then(|| hover.into()),
-                border: crate::style::round(6),
-                ..Default::default()
-            })
-            .into()
+        let choose = can.then(|| Message::Forward(Event::Choose(id)));
+        key_row(
+            words,
+            Role::Switch(ticked),
+            accent,
+            choose.clone(),
+            button(line)
+                .padding([0, 8])
+                .height(ROW)
+                .width(Length::Fill)
+                .on_press_maybe(choose)
+                .style(move |_, status| button::Style {
+                    background: (can && crate::controls::lights(status)).then(|| hover.into()),
+                    border: crate::style::round(6),
+                    ..Default::default()
+                }),
+        )
     }
 }

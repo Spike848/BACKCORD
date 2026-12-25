@@ -225,14 +225,38 @@ const NIGHT_FROM: &str = "19:00";
 /// the day's from its start to the night's, else the night's; none while
 /// it's off, either theme isn't chosen or a time isn't one.
 pub fn auto_theme(prefs: &Prefs, now: u16) -> Option<&str> {
-    use super::notify_plugins::{minutes, within};
-    if !Tweak::AutoTheme.on(prefs) {
-        return None;
-    }
+    use super::notify_plugins::within;
+    let (from, to) = day_hours(prefs)?;
     let (day, night) = (prefs.day_theme.as_deref()?, prefs.night_theme.as_deref()?);
-    let from = minutes(prefs.day_from.as_deref().unwrap_or(DAY_FROM))?;
-    let to = minutes(prefs.night_from.as_deref().unwrap_or(NIGHT_FROM))?;
     Some(if within(from, to, now) { day } else { night })
+}
+
+/// When Auto Theme Switcher's day and night start, minutes into the day,
+/// while it's on.
+fn day_hours(prefs: &Prefs) -> Option<(u16, u16)> {
+    use super::notify_plugins::minutes;
+    Tweak::AutoTheme.on(prefs).then_some(())?;
+    Some((
+        minutes(prefs.day_from.as_deref().unwrap_or(DAY_FROM))?,
+        minutes(prefs.night_from.as_deref().unwrap_or(NIGHT_FROM))?,
+    ))
+}
+
+/// When Auto Theme Switcher has another theme to show than `chosen`: from
+/// and to which minutes of the day, for the window's clock to wait for with
+/// no message; none while it has nothing to do whatever the time.
+pub fn auto_theme_due(prefs: &Prefs, chosen: &str) -> Option<(u16, u16)> {
+    let (from, to) = day_hours(prefs)?;
+    let (day, night) = (prefs.day_theme.as_deref()?, prefs.night_theme.as_deref()?);
+    match (day == chosen, night == chosen) {
+        (true, true) => None,
+        // Starting together, the day has no hours, and night is all of it.
+        _ if from == to => (night != chosen).then_some((0, 24 * 60)),
+        // The day's shows: due by night, and the other way round.
+        (true, false) => Some((to, from)),
+        (false, true) => Some((from, to)),
+        (false, false) => Some((0, 24 * 60)),
+    }
 }
 
 /// Invite Defaults' choices, as the invite dialog words them, in the
@@ -546,6 +570,23 @@ mod tests {
         assert_eq!(auto_theme(&prefs, 7 * 60), Some("discord-light"));
         assert_eq!(auto_theme(&prefs, 19 * 60), Some("backdoor"));
         assert_eq!(auto_theme(&prefs, 3 * 60), Some("backdoor"));
+        // The window's clock has something to do only by the other's hours.
+        let due = |prefs: &Prefs, chosen: &str, now: u16| {
+            auto_theme_due(prefs, chosen)
+                .is_some_and(|(from, to)| crate::settings::within_minutes(from, to, now))
+        };
+        for now in [0, 3 * 60, 7 * 60, 12 * 60, 19 * 60, 24 * 60 - 1] {
+            for chosen in ["discord-light", "backdoor", "another"] {
+                assert_eq!(
+                    due(&prefs, chosen, now),
+                    auto_theme(&prefs, now) != Some(chosen),
+                    "{chosen} at {now}"
+                );
+            }
+        }
+        prefs.night_from = Some(DAY_FROM.into());
+        assert!(due(&prefs, "discord-light", 12 * 60), "no day at all");
+        assert!(!due(&prefs, "backdoor", 12 * 60));
         prefs.night_from = Some("late".into());
         assert_eq!(auto_theme(&prefs, 3 * 60), None, "not a time");
         prefs.night_from = None;

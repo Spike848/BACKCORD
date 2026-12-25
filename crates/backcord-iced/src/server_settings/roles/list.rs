@@ -20,7 +20,7 @@ use crate::server_settings::Screen;
 use crate::server_settings::View;
 use crate::{
     app::Message,
-    controls::{self, Check, Item, Kind, Light, action},
+    controls::{self, Check, Item, Kind, action},
     elide::elide,
     fonts::{MEDIUM, SEMIBOLD},
     form,
@@ -223,17 +223,23 @@ impl<'a> View<'a> {
             name = name.push(self.role_lock(lock));
         }
         let holders = tooltip(
-            button(
-                row![
-                    text(role.members.to_string()).size(16),
-                    self.cx.look.glyph(Icon::User, 20, theme.secondary)
-                ]
-                .spacing(4)
-                .align_y(Alignment::Center),
-            )
-            .padding(0)
-            .on_press(local(Event::Members(role.id.clone())))
-            .style(controls::ink_style(theme.secondary, theme.text)),
+            crate::widgets::press::key_button(
+                format!("{}: {}", tr("View members"), role.members),
+                theme.accent,
+                4.0,
+                Some(local(Event::Members(role.id.clone()))),
+                button(
+                    row![
+                        text(role.members.to_string()).size(16),
+                        self.cx.look.glyph(Icon::User, 20, theme.secondary)
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .padding(0)
+                .on_press(local(Event::Members(role.id.clone())))
+                .style(controls::ink_style(theme.secondary, theme.text)),
+            ),
             controls::tip(theme, tr("View members")),
             tooltip::Position::Top,
         );
@@ -510,7 +516,7 @@ impl<'a> View<'a> {
         let theme = look.theme;
         let item =
             |label: &'static str, icon: Icon, danger: bool, enabled: bool, press: Message| {
-                look.menu_item(
+                look.choice_item(
                     Item {
                         picture: None,
                         label: label.into(),
@@ -521,7 +527,7 @@ impl<'a> View<'a> {
                         subtitle: None,
                         check: Check::None,
                     },
-                    Light::Pointer,
+                    crate::widgets::press::Role::Option { chosen: false },
                     press,
                 )
             };

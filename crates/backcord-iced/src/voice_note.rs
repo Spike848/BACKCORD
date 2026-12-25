@@ -125,6 +125,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if !crate::signin::workspace(app) || app.win.settings.is_open() {
                 return Task::none();
             }
+            forget_lost(app);
             match &app.composer.voice {
                 None => update(app, Event::Start),
                 Some(VoiceNote::Recording { room, .. })
@@ -139,6 +140,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let Some(room) = voice_room(app.client.state()).map(str::to_owned) else {
                 return Task::none();
             };
+            forget_lost(app);
             if app.composer.voice.is_some() {
                 return Task::none();
             }
@@ -191,6 +193,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.client.app.state.notice = Some(why);
                 return Task::none();
             }
+            forget_lost(app);
             let microphone = app.client.state().voice.microphone.clone();
             app.composer.voice = Some(VoiceNote::Recording {
                 room,
@@ -331,6 +334,36 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     }
 }
 
+/// Another room opened: a recording going in the one left stops, and waits
+/// there to go. Its bar shows only there, so the microphone stayed open with
+/// nothing on screen to say so.
+pub fn moved_room(app: &mut App) -> Task<Message> {
+    let left = matches!(&app.composer.voice, Some(VoiceNote::Recording { room, .. })
+        if app.client.state().selected.as_deref() != Some(room.as_str()));
+    if left {
+        update(app, Event::Stop)
+    } else {
+        Task::none()
+    }
+}
+
+/// Whether a voice message is being recorded or waits in a room still
+/// listed. One whose room is gone, as a direct message closed, can't be
+/// reached: it used to keep every other room from recording one.
+fn taken(voice: Option<&VoiceNote>, state: &backcord_core::application::AppState) -> bool {
+    voice.is_some_and(|note| state.rooms.iter().any(|room| room.id == note.room()))
+}
+
+/// Throws away a voice message whose room is gone, as another is made.
+fn forget_lost(app: &mut App) {
+    if taken(app.composer.voice.as_ref(), app.client.state()) {
+        return;
+    }
+    if let Some(VoiceNote::Recorded { path, .. }) = app.composer.voice.take() {
+        throw_away(&path);
+    }
+}
+
 /// What the composer shows of a recording stopped in `room`, once its file
 /// is written.
 fn kept(room: String, made: Kept) -> Option<VoiceNote> {
@@ -385,7 +418,8 @@ fn from_file(path: &std::path::Path) -> Result<Option<(PathBuf, VoiceClip)>, Str
 /// Whether the composer's + menu offers a voice message from a file: where
 /// this account may send one and none is waiting.
 pub fn offers_file(app: &App) -> bool {
-    app.composer.voice.is_none() && voice_room(app.client.state()).is_some()
+    !taken(app.composer.voice.as_ref(), app.client.state())
+        && voice_room(app.client.state()).is_some()
 }
 
 /// Deletes a recording thrown away, and its folder.
@@ -409,7 +443,7 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
 /// nothing is recorded yet; greyed, saying so in Discord's words, in a
 /// channel it may write in that turns them off.
 pub fn button<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
-    if ctx.composer.voice.is_some() {
+    if taken(ctx.composer.voice.as_ref(), ctx.state) {
         return None;
     }
     if voice_room(ctx.state).is_none() {

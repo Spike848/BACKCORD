@@ -1282,9 +1282,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         .await?;
                     let path = file.path().to_owned();
                     Some(
-                        tokio::task::spawn_blocking(move || copy_as(&root, &path, ICON_FILE))
-                            .await
-                            .unwrap_or_else(|error| Err(error.to_string())),
+                        tokio::task::spawn_blocking(move || {
+                            let copied = copy_as(&root, &path, ICON_FILE);
+                            if let Ok(file) = &copied {
+                                crate::rail::read_home_icon(file);
+                            }
+                            copied
+                        })
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string())),
                     )
                 },
                 |picked| message(Event::IconPicked(picked)),

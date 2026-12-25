@@ -586,6 +586,30 @@ fn only_the_open_servers_emoji_are_fetched_ahead_once() {
     );
 }
 
+/// The application runs on the window's thread: opening a server asked the
+/// disk there for each of its emoji and stickers, some hundreds of looks
+/// before the channel drew. The fetcher asks, off that thread.
+#[test]
+fn the_window_never_looks_on_disk_for_pictures_fetched_ahead() {
+    fn walk(path: &std::path::Path, found: &mut Vec<String>) {
+        if path.ends_with("tests") {
+            return;
+        }
+        if path.is_dir() {
+            for entry in std::fs::read_dir(path).expect("a folder").flatten() {
+                walk(&entry.path(), found);
+            }
+        } else if std::fs::read_to_string(path).is_ok_and(|text| text.contains("picture_is_kept")) {
+            found.push(path.display().to_string());
+        }
+    }
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found = Vec::new();
+    walk(&source.join("application.rs"), &mut found);
+    walk(&source.join("application"), &mut found);
+    assert!(found.is_empty(), "{found:?}");
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn server_icons_are_fetched_ahead_once_for_the_pickers_rails() {

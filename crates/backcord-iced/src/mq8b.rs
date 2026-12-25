@@ -837,6 +837,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Close => {
             app.mq8b.panel = None;
+            // Opened again it asks again: what it showed would only stay in
+            // memory, a hub's whole answers for each server looked at.
+            app.client
+                .app
+                .state
+                .mq8b_reads
+                .retain(|_, read| read.is_none());
             Task::none()
         }
         Event::Previewed(room, messages) => {

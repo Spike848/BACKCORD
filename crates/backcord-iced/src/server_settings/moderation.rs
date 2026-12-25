@@ -1197,7 +1197,7 @@ impl<'a> View<'a> {
         let user = &ban_.user;
         // Discord's title is the username alone.
         let name = user.username.as_deref().unwrap_or(&user.name);
-        let mut body = column![
+        let body = column![
             crate::elide::elide(name)
                 .size(20)
                 .font(BOLD)
@@ -1218,14 +1218,16 @@ impl<'a> View<'a> {
                 .wrapping(text::Wrapping::WordOrGlyph),
             ]
             .spacing(4),
-        ]
-        .spacing(12)
-        .padding(16);
+        ];
+        // A reason can be many lines long, which scroll over these.
+        let may_lift = self.cx.app.may(&core.server, Permission::Ban);
+        let footed = may_lift || page.open_error.is_some();
+        let mut foot = column![].spacing(12);
         if let Some(error) = &page.open_error {
-            body = body.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
+            foot = foot.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
         }
-        if self.cx.app.may(&core.server, Permission::Ban) {
-            body = body.push(
+        if may_lift {
+            foot = foot.push(
                 row![
                     Space::new().width(Length::Fill),
                     action(
@@ -1250,7 +1252,13 @@ impl<'a> View<'a> {
         }
         Some(dialog::panel(
             theme,
-            body.into(),
+            if footed {
+                dialog::footed(body, foot, 12.0, 16.0)
+            } else {
+                crate::widgets::scroll_view(body.spacing(12).padding(16))
+                    .width(Length::Fill)
+                    .into()
+            },
             BAN_DIALOG,
             None,
             ban(BanInput::Close),

@@ -17,11 +17,12 @@ click on the channel, or its line in the dock, does that. Discord's client goes
 to the channel as it joins only when its chat has a mention, where it opens the
 chat, and from buttons that say so, such as Join Voice on a voice channel's
 popout, which BACKCORD doesn't have. Calls start with the microphone on unless
-the account card turned that off or the account was last muted or deafened in a
-call: as in Discord's client, that outlives the call, a restart, a crash and a
-kill (`Layout::hushed` in `layout.json`, by account, written as it changes), and
-the card shows it before any call. Rejoin Voice joins so too, and muted from a
-file that doesn't say. Mute and deafen show in Discord, and a voice gate
+the account was last muted or deafened, in a call or from the account card out
+of one, whichever came last: as in Discord's client, that outlives the call, a
+restart, a crash and a kill (`Layout::hushed` in `layout.json`, by account,
+written as it changes), and the card shows it before any call. The chat
+windows of Pop Out Chat share it both ways, and a mic test's deafening isn't
+kept. Rejoin Voice joins so too, and muted from a file that doesn't say. Mute and deafen show in Discord, and a voice gate
 sends audio only during speech. Audio goes through `audio_io.rs`, PulseAudio
 on Linux and WASAPI on Windows, and libwebrtc's processing module; see the
 [Windows guide](../windows-beta.md#discord-voice-on-windows) for what's been checked there.
@@ -778,6 +779,14 @@ millisecond a frame. The network bunches a frame's packets, so frames came
 10 ms apart, then 60, and movement looked jerky; on a steady connection
 nothing waits.
 
+A camera whose tile comes back into sight starts from the first packet to
+come: those the server held back meanwhile aren't lost, nor asked for. A
+decoder's wish for a keyframe, said once, waits until another may be asked
+for. This account's camera keeps its numbering for as long as its SSRC
+lasts, also turned off and on (`call_video::Numbering`); a new connection's
+SSRC starts a new one and measures the uplink's delay afresh. One turned
+off while the call reconnects is told of once it resumes.
+
 Not confirmed anywhere public: the quality 50 layer's size and bitrate, the
 quality ladder op 15 maps to, and the playout delay Discord's clients send.
 
@@ -1411,8 +1420,9 @@ Four plug-ins in Plugins → Voice, each off until turned on
 - **Quiet Call.** In a call with the window minimized or in the tray, and no
   overlay, Picture in Picture or popped-out video showing, the
   window's thread runs at EcoQoS (`mr1_quiet.rs`) and unused memory is
-  trimmed; the call's threads keep `FullSpeed`. The process's CPU time is
-  measured while quiet and while shown, for its dialog.
+  trimmed, at once as it's hidden, with no clock; the call's threads keep
+  `FullSpeed`. The process's CPU time is measured while quiet and while
+  shown, for its dialog.
 - **Voice Relay.** `backcord-discord/src/mr1_relay.rs`: a SOCKS5 UDP
   ASSOCIATE with the relay's server, or Security's proxy when it is a
   SOCKS5 one (VLESS Tunnel's Xray relays UDP). The call's socket is

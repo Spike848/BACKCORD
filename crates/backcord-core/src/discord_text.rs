@@ -151,12 +151,11 @@ pub enum Done {
         id: String,
         result: Result<Option<DiscordReply>, String>,
     },
-    /// Who wrote a forward's original, by its id: none when Discord
-    /// didn't say.
+    /// Who wrote a forward's original, by its id.
     Source {
         room: String,
         id: String,
-        author: Option<String>,
+        said: open_channel::ForwardAuthor,
     },
     Sent {
         room: String,

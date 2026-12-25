@@ -89,6 +89,9 @@ pub fn block() {
 /// aren't: see [`hold`].
 static HELD: Mutex<bool> = Mutex::new(false);
 static RELEASED: Condvar = Condvar::new();
+/// Whether what's held waits for VLESS Tunnel to open its door
+/// ([`hold_for_tunnel`]).
+static OPENING: AtomicBool = AtomicBool::new(false);
 
 /// Keeps what connects as BACKCORD starts waiting until [`release`]: the
 /// account's files are read beside the window's settings, and a client made
@@ -103,8 +106,30 @@ pub fn hold() -> Held {
     Held(())
 }
 
+/// As [`hold`], while VLESS Tunnel's door, set as the proxy already, opens:
+/// the window is up meanwhile, and nothing it asks for goes to a door that
+/// isn't there yet, nor around it. Dropped while still held, as when the
+/// thread that opens it dies, nothing connects any more.
+pub fn hold_for_tunnel() -> Held {
+    OPENING.store(true, Ordering::SeqCst);
+    hold()
+}
+
+/// Whether VLESS Tunnel's door is still to open.
+pub fn opening() -> bool {
+    OPENING.load(Ordering::SeqCst)
+}
+
+/// Waits while VLESS Tunnel's door opens; at once when none does.
+pub async fn tunnel_opened() {
+    while opening() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// The settings are in place: what waited connects as they say.
 pub fn release() {
+    OPENING.store(false, Ordering::SeqCst);
     *HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = false;
     RELEASED.notify_all();
 }
@@ -145,6 +170,12 @@ pub fn proxied() -> bool {
 pub(crate) fn open_network() -> io::Result<()> {
     if blocked() {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, CLOSED));
+    }
+    if opening() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "the tunnel set in BACKCORD is still starting",
+        ));
     }
     Ok(())
 }
@@ -223,7 +254,23 @@ pub fn valid_proxy(address: &str) -> bool {
 /// request log is on. Only then: any proxy added turns off reqwest's use
 /// of the system's, which BACKCORD otherwise keeps.
 pub(crate) fn configure(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
-    configure_as(builder, proxy().as_deref(), blocked())
+    configure_as(until_opened(builder), proxy().as_deref(), blocked())
+}
+
+/// `builder` for a client that may be made while VLESS Tunnel's door opens
+/// and lives on: until it's open its requests fail, before the door's
+/// address is asked, which another program could answer at.
+fn until_opened(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    if !opening() {
+        return builder;
+    }
+    builder.proxy(dead_while(|| opening() || blocked()))
+}
+
+/// The proxy nothing answers at while `shut`; the next one a client was
+/// given after.
+fn dead_while(shut: impl Fn() -> bool + Send + Sync + 'static) -> reqwest::Proxy {
+    reqwest::Proxy::custom(move |_| shut().then(|| url::Url::parse(DEAD).expect("a fixed address")))
 }
 
 /// [`configure`] with `address` as the proxy, or with the network closed.
@@ -797,7 +844,7 @@ fn doh_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(8));
+        let mut builder = until_opened(reqwest::Client::builder().timeout(Duration::from_secs(8)));
         if blocked() {
             builder = builder.proxy(dead());
         } else if let Some(address) = proxy() {
@@ -1109,6 +1156,37 @@ mod tests {
         assert!(client.get(host).send().await.is_err());
         let reached = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
         assert!(reached.is_err(), "nothing connected to it");
+    }
+
+    /// A client made while VLESS Tunnel's door opens asks nothing at the
+    /// door's port until it's open, and goes through it from then on.
+    #[tokio::test]
+    async fn a_client_waits_for_the_tunnels_door() {
+        static SHUT: AtomicBool = AtomicBool::new(true);
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let door = format!("http://{}", listener.local_addr().unwrap());
+        let client = configure_as(
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .proxy(dead_while(|| SHUT.load(Ordering::SeqCst))),
+            Some(&door),
+            false,
+        )
+        .build()
+        .unwrap();
+        assert!(client.get("http://discord.invalid/").send().await.is_err());
+        let reached = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(reached.is_err(), "nothing knocked before it opened");
+        SHUT.store(false, Ordering::SeqCst);
+        let asked = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut line = [0u8; 27];
+            stream.read_exact(&mut line).await.unwrap();
+            line
+        });
+        let _ = client.get("http://discord.invalid/").send().await;
+        assert_eq!(&asked.await.unwrap(), b"GET http://discord.invalid/");
     }
 
     #[test]

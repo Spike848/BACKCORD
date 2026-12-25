@@ -934,34 +934,41 @@ pub fn screen(ctx: Ctx<'_>) -> Element<'_, Message> {
 fn chip<'a>(ctx: Ctx<'a>, label: &'a str, on: bool, message: Message) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let (lit, hover, accent) = (theme.wash(0.1), theme.hover, theme.accent);
-    button(
-        text(label)
-            .size(14)
-            .font(MEDIUM)
-            .color(if on { theme.text } else { theme.secondary }),
+    crate::widgets::press::press(
+        label,
+        crate::widgets::press::Role::Switch(on),
+        accent,
+        Some(message.clone()),
     )
-    .padding([4, 12])
-    .on_press(message)
-    .style(move |_, status| {
-        let fill = if on {
-            lit
-        } else if controls::lights(status) {
-            hover
+    .round(16.0, -1.0)
+    .wrap(
+        button(text(label).size(14).font(MEDIUM).color(if on {
+            theme.text
         } else {
-            iced::Color::TRANSPARENT
-        };
-        let face = outlined(
-            fill,
-            if on { accent } else { iced::Color::TRANSPARENT },
-            16.0,
-        );
-        button::Style {
-            background: face.background,
-            border: face.border,
-            ..button::Style::default()
-        }
-    })
-    .into()
+            theme.secondary
+        }))
+        .padding([4, 12])
+        .on_press(message)
+        .style(move |_, status| {
+            let fill = if on {
+                lit
+            } else if controls::lights(status) {
+                hover
+            } else {
+                iced::Color::TRANSPARENT
+            };
+            let face = outlined(
+                fill,
+                if on { accent } else { iced::Color::TRANSPARENT },
+                16.0,
+            );
+            button::Style {
+                background: face.background,
+                border: face.border,
+                ..button::Style::default()
+            }
+        }),
+    )
 }
 
 fn catalog_view<'a>(ctx: Ctx<'a>, catalog: &'a ShopCatalog) -> Element<'a, Message> {
@@ -1268,23 +1275,32 @@ fn swatches<'a>(
         let chosen = one.sku == product.sku;
         let fill = variant.colour.map_or(theme.faint, crate::style::hex);
         let edge = if chosen { theme.text } else { theme.wash(0.25) };
-        let swatch = button(Space::new())
-            .padding(0)
-            .width(side)
-            .height(side)
-            .on_press(input(ShopInput::Variant(one.sku.clone())))
-            .style(move |_, status| {
-                let lit = chosen || controls::lights(status);
-                button::Style {
-                    background: Some(fill.into()),
-                    border: iced::Border {
-                        color: edge,
-                        width: if lit { 2.0 } else { 1.0 },
-                        radius: (side / 2.0).into(),
-                    },
-                    ..button::Style::default()
-                }
-            });
+        let swatch = crate::widgets::press::press(
+            variant.label.as_str(),
+            crate::widgets::press::Role::Switch(chosen),
+            theme.accent,
+            Some(input(ShopInput::Variant(one.sku.clone()))),
+        )
+        .round(side / 2.0, -1.0)
+        .wrap(
+            button(Space::new())
+                .padding(0)
+                .width(side)
+                .height(side)
+                .on_press(input(ShopInput::Variant(one.sku.clone())))
+                .style(move |_, status| {
+                    let lit = chosen || controls::lights(status);
+                    button::Style {
+                        background: Some(fill.into()),
+                        border: iced::Border {
+                            color: edge,
+                            width: if lit { 2.0 } else { 1.0 },
+                            radius: (side / 2.0).into(),
+                        },
+                        ..button::Style::default()
+                    }
+                }),
+        );
         row.push(
             iced::widget::tooltip(
                 swatch,
@@ -1351,26 +1367,32 @@ fn card<'a>(
     .spacing(4)
     .padding(8);
     let (ground, hover) = (theme.raised, theme.hover);
-    let card = button(face)
-        .width(Length::Fill)
-        .height(CARD_HEIGHT)
-        .padding(0)
-        .on_press(input(ShopInput::Details(Some(product.sku.clone()))))
-        .style(move |_, status| {
-            let fill = if controls::lights(status) {
-                hover
-            } else {
-                ground
-            };
-            let mut style = button::Style::default().with_background(fill);
-            style.border = iced::Border {
-                radius: 8.0.into(),
-                ..Default::default()
-            };
-            style
-        });
+    let card = crate::widgets::press::key_button(
+        product.name.as_str(),
+        theme.accent,
+        8.0,
+        Some(input(ShopInput::Details(Some(product.sku.clone())))),
+        button(face)
+            .width(Length::Fill)
+            .height(CARD_HEIGHT)
+            .padding(0)
+            .on_press(input(ShopInput::Details(Some(product.sku.clone()))))
+            .style(move |_, status| {
+                let fill = if controls::lights(status) {
+                    hover
+                } else {
+                    ground
+                };
+                let mut style = button::Style::default().with_background(fill);
+                style.border = iced::Border {
+                    radius: 8.0.into(),
+                    ..Default::default()
+                };
+                style
+            }),
+    );
     let Some((swatches, _)) = swatches else {
-        return card.into();
+        return card;
     };
     // Over the card, not in it: a press on one isn't the card's.
     let swatches = container(row(swatches).spacing(SWATCH_GAP).align_y(Alignment::Center))
@@ -1917,7 +1939,11 @@ fn methods<'a>(
         }
         let (ground, hover, accent) = (theme.sunken, theme.hover, theme.accent);
         let dot = if chosen { Icon::Check } else { Icon::Square };
-        list = list.push(
+        list = list.push(crate::widgets::press::key_row(
+            words.clone(),
+            crate::widgets::press::Role::Option { chosen },
+            accent,
+            (!method.invalid && !sending).then(|| input(ShopInput::Source(method.id.clone()))),
             button(
                 row![
                     ctx.look
@@ -1961,7 +1987,7 @@ fn methods<'a>(
                     ..button::Style::default()
                 }
             }),
-        );
+        ));
     }
     list = list.push(controls::action(
         theme,
@@ -2045,7 +2071,11 @@ fn friends<'a>(ctx: Ctx<'a>, checkout: &'a Checkout) -> Element<'a, Message> {
     for friend in &ctx.state.friends {
         let chosen = checkout.gift_to.as_deref() == Some(friend.id.as_str());
         let (lit, hover) = (theme.wash(0.1), theme.hover);
-        list = list.push(
+        list = list.push(crate::widgets::press::key_row(
+            friend.name.as_str(),
+            crate::widgets::press::Role::Option { chosen },
+            theme.accent,
+            (!sending).then(|| input(ShopInput::GiftTo(friend.id.clone()))),
             button(
                 row![
                     ctx.avatar(friend.avatar.as_deref(), &friend.name, 24.0, 12.0, 1.0),
@@ -2067,7 +2097,7 @@ fn friends<'a>(ctx: Ctx<'a>, checkout: &'a Checkout) -> Element<'a, Message> {
                 };
                 button::Style::default().with_background(fill)
             }),
-        );
+        ));
     }
     if ctx.state.friends.is_empty() {
         list = list.push(paragraph(tr("No friends yet"), 14, theme.muted));

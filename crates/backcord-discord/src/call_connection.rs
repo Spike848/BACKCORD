@@ -250,7 +250,7 @@ async fn run(
                         unless_called(Connection::open(&to, codecs(), &[]), &mut orders, &mut held)
                             .await;
                     for order in held {
-                        media.keep(order, &connection);
+                        media.keep(order, connection.video);
                     }
                     match opened {
                         Ok(Ok(moved)) => {
@@ -339,7 +339,7 @@ async fn run(
                     Err(called) => next = Some(*called),
                 }
                 for order in held {
-                    media.keep(order, &connection);
+                    media.keep(order, connection.video);
                 }
             }
         }
@@ -565,6 +565,11 @@ struct Media {
     encrypting: Option<bool>,
     /// This account's camera, while it films, and everyone else's.
     filming: Option<call_video::Sending>,
+    /// Where the numbering of the camera that stopped got to, for the next
+    /// on this connection; and whether the voice server hasn't been told it
+    /// stopped, as when that was with no connection.
+    numbering: Option<call_video::Numbering>,
+    untold: bool,
     watching: Receiving,
     /// How the connection is doing, for BACKCORD to show, and what Discord's
     /// last receiver reports said about this account's packets.
@@ -737,6 +742,8 @@ impl Media {
             dropped: HashMap::new(),
             encrypting: None,
             filming: None,
+            numbering: None,
+            untold: false,
             watching: Receiving::new(video),
             stats,
             reported: Reported::default(),
@@ -761,6 +768,8 @@ impl Media {
         self.flags = 0;
         crate::priority::clear();
         self.watching.reset();
+        self.numbering = None;
+        self.untold = false;
         self.reported.reset();
         self.lossy = Lossy::default();
         self.receipts = crate::transport_cc::Receipts::default();
@@ -799,6 +808,7 @@ impl Media {
         // second each way; delaying them sent and played two thirds of that.
         ticks.set_missed_tick_behavior(MissedTickBehavior::Burst);
         let mut keepalive = tokio::time::interval(KEEPALIVE);
+        keepalive.set_missed_tick_behavior(MissedTickBehavior::Delay);
         // Transport feedback on its own clock rather than the audio tick's,
         // whose 20 ms steps would stretch 50 ms to 60.
         let mut feedbacks = tokio::time::interval(crate::transport_cc::FEEDBACK_EVERY);
@@ -808,7 +818,10 @@ impl Media {
             // wanted of others'.
             if let Some(filming) = self.filming.as_mut() {
                 filming.announce(connection).await?;
+            } else if self.untold {
+                call_video::Sending::clear(connection).await?;
             }
+            self.untold = false;
             self.watching.ask(connection).await?;
             loop {
                 // While a camera frame goes out paced, when its next packet
@@ -823,14 +836,21 @@ impl Media {
                         Some(Order::Film(Some(camera))) => match self.filming.as_mut() {
                             Some(filming) => filming.replace(camera, connection).await?,
                             None => {
-                                let mut filming = call_video::Sending::new(camera, connection);
+                                // Kept before it's told of: were the
+                                // connection to drop here, it's announced on
+                                // the next.
+                                let filming = self.filming.insert(call_video::Sending::new(
+                                    camera,
+                                    connection.video,
+                                    self.numbering.take(),
+                                ));
                                 filming.announce(connection).await?;
-                                self.filming = Some(filming);
                             }
                         },
                         Some(Order::Film(None)) => {
-                            if self.filming.take().is_some() {
+                            if self.stop_filming() {
                                 call_video::Sending::clear(connection).await?;
+                                self.untold = false;
                             }
                         }
                         Some(Order::Want(wants)) => {
@@ -847,8 +867,9 @@ impl Media {
                         (Some(frame), Some(filming)) => filming.send(connection, frame).await?,
                         // The camera closed.
                         _ => {
-                            self.filming = None;
+                            self.stop_filming();
                             call_video::Sending::clear(connection).await?;
+                            self.untold = false;
                         }
                     },
                     () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
@@ -995,7 +1016,7 @@ impl Media {
                 order = orders.recv() => match order {
                     None | Some(Order::Leave) => return Some(Ended::Left),
                     Some(Order::Move(to, reply)) => return Some(Ended::Moved(to, reply)),
-                    Some(order) => self.keep(order, connection),
+                    Some(order) => self.keep(order, connection.video),
                 },
                 () = &mut given_up => return None,
             }
@@ -1005,18 +1026,35 @@ impl Media {
     /// Takes an order about cameras heard with no connection, announced
     /// once there is one. A camera filming already goes on with its
     /// numbering: the call may resume on the same SSRC, where a new
-    /// numbering would look like old packets and freeze the picture.
-    fn keep(&mut self, order: Order, connection: &Connection) {
+    /// numbering would look like old packets and freeze the picture. `video`
+    /// is the last connection's SSRC for the camera.
+    fn keep(&mut self, order: Order, video: u32) {
         match order {
             Order::Film(Some(camera)) => match self.filming.as_mut() {
                 Some(filming) => filming.change(camera),
-                None => self.filming = Some(call_video::Sending::new(camera, connection)),
+                None => {
+                    let numbering = self.numbering.take();
+                    self.filming = Some(call_video::Sending::new(camera, video, numbering));
+                }
             },
-            Order::Film(None) => self.filming = None,
+            Order::Film(None) => {
+                self.stop_filming();
+            }
             Order::Want(wants) => self.watching.want(wants),
             // Heard where the waiting is.
             Order::Move(..) | Order::Leave => {}
         }
+    }
+
+    /// Stops filming, keeping where the numbering got to; the voice server
+    /// is still to be told. Says whether a camera filmed.
+    fn stop_filming(&mut self) -> bool {
+        let Some(filming) = self.filming.take() else {
+            return false;
+        };
+        self.numbering = Some(filming.stop());
+        self.untold = true;
+        true
     }
 
     /// Notes whether frames leave end-to-end encrypted, its members' keys
@@ -2166,6 +2204,22 @@ mod tests {
             &json!({"user_id": "9", "audio_ssrc": 0, "video_ssrc": 0}),
         );
         assert_eq!(media.users, HashMap::from([(100, 7), (200, 8)]));
+    }
+
+    /// A camera turned off while the call reconnected was still announced
+    /// once it resumed, and the others kept a tile of it that never moved.
+    #[test]
+    fn a_camera_turned_off_with_no_connection_is_told_of_on_the_next() {
+        let (video, _) = call_video::video(1);
+        let mut media = Media::new(video, Arc::default()).unwrap();
+        media.keep(Order::Film(None), 7);
+        assert!(!media.untold, "none filmed");
+        let (_sender, camera) = call_video::camera(1280, 720, 30, 2500);
+        media.keep(Order::Film(Some(camera)), 7);
+        assert!(media.filming.is_some());
+        media.keep(Order::Film(None), 7);
+        assert!(media.filming.is_none() && media.untold);
+        assert!(media.numbering.is_some(), "for one turned on again");
     }
 
     /// Someone who leaves while they speak with priority kept the others

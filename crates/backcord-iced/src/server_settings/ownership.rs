@@ -19,6 +19,7 @@ use crate::{
     form,
     pictures::Icon,
     style::{faded, rounded},
+    widgets::press::{Role, key_button, key_row},
 };
 
 /// The dialogs' width, the two owners' avatars, and the arrow between.
@@ -224,18 +225,20 @@ impl<'a> View<'a> {
                     .color(crate::style::good(theme))
                     .into()
             } else {
-                button(
-                    text(backcord_iced_kit::i18n::tr(
-                        "Didn’t receive a code or it expired? Resend it.",
-                    ))
-                    .size(14),
+                let words =
+                    backcord_iced_kit::i18n::tr("Didn’t receive a code or it expired? Resend it.");
+                let again =
+                    (!ask.sending && !ask.resending).then(|| answer(OwnershipInput::Resend));
+                key_button(
+                    words,
+                    theme.accent,
+                    4.0,
+                    again.clone(),
+                    button(text(words).size(14))
+                        .padding(0)
+                        .on_press_maybe(again)
+                        .style(ink_style(theme.link, theme.accent_hover)),
                 )
-                .padding(0)
-                .on_press_maybe(
-                    (!ask.sending && !ask.resending).then(|| answer(OwnershipInput::Resend)),
-                )
-                .style(ink_style(theme.link, theme.accent_hover))
-                .into()
             };
             body.push(part.push(resend).into());
         } else {
@@ -311,15 +314,24 @@ impl<'a> View<'a> {
                 .width(Length::Fill),
             ]
             .spacing(10);
-            body.push(
+            let agree = (!ask.verified && !ask.sending).then(|| answer(OwnershipInput::Agree));
+            let said = format!(
+                "{}{tag}{}",
+                backcord_iced_kit::i18n::tr(
+                    "I acknowledge that by transferring ownership of this server to "
+                ),
+                backcord_iced_kit::i18n::tr(", it officially belongs to them."),
+            );
+            body.push(key_row(
+                said,
+                Role::Switch(ask.agreed),
+                theme.accent,
+                agree.clone(),
                 button(acknowledgement)
                     .padding(0)
-                    .on_press_maybe(
-                        (!ask.verified && !ask.sending).then(|| answer(OwnershipInput::Agree)),
-                    )
-                    .style(|_, _| button::Style::default())
-                    .into(),
-            );
+                    .on_press_maybe(agree)
+                    .style(|_, _| button::Style::default()),
+            ));
             if let Some(error) = &ask.error {
                 body.push(form::error(theme, backcord_iced_kit::i18n::t(error)).into());
             }

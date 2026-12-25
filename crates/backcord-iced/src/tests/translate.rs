@@ -9,7 +9,7 @@ use iced::{
     widget::Id,
 };
 
-use super::{interact, preview, right_click, shows};
+use super::{interact, preview, right_click, shows, text_height};
 use crate::{
     app::{App, Message},
     composer::COMPOSER,
@@ -103,6 +103,26 @@ fn translate_waits_for_a_service_then_shows_the_translation_under_the_message() 
     assert!(shows(&app, refused));
     let _ = app.update(Message::Translate(Event::Revert(item)));
     assert!(!shows(&app, refused));
+}
+
+/// A translation keeps the message's links: a long one ran out of the row.
+#[test]
+fn a_long_link_in_a_translation_breaks_in_its_row() {
+    let (mut app, _folder) = preview();
+    with_google(&mut app);
+    let item = rileys_item(&app);
+    let _asked = app.update(Message::Translate(Event::Toggle(item.clone())));
+    let link = format!("https://example.com/{}", "x".repeat(600));
+    let _ = app.update(Message::Translate(Event::Translated(
+        item,
+        RILEYS.into(),
+        Ok(Translated {
+            text: link.clone(),
+            from: Some("en".into()),
+        }),
+    )));
+    let tall = text_height(&app, &link);
+    assert!(tall > 30.0, "on more lines than one, {tall}");
 }
 
 /// Riley's message edited, as Discord tells of it: the same message with

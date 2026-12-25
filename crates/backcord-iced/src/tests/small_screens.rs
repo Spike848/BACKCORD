@@ -16,7 +16,7 @@ use backcord_core::{
 use backcord_iced_kit::i18n;
 
 use super::{
-    interact, preview,
+    install_fonts, interact, preview,
     server::{discord_server, load, open_settings},
     shows,
 };
@@ -411,6 +411,214 @@ fn mod_view_fits_the_smallest_window_in_italian() {
         }),
     });
     fits_in_italian(&mut app, "Mod View", Some("Mod View"));
+}
+
+/// `app` at its smallest: the topmost dialog shows each of `labels` whole,
+/// its buttons and what went wrong, with nothing scrolled.
+fn foot_in_sight(app: &mut App, dialog: &str, labels: &[&str]) {
+    small(app);
+    interact(app, |ui| {
+        let dimmed = Id::new(crate::controls::DIMMED);
+        let window = Rectangle::with_size(SMALLEST);
+        let mut seen: Vec<(String, Rectangle)> = Vec::new();
+        let _ = ui.find(|candidate: Candidate<'_>| {
+            match candidate {
+                Candidate::Text {
+                    content,
+                    visible_bounds: Some(shown),
+                    ..
+                } => {
+                    if let Some(shown) = shown.intersection(&window) {
+                        seen.push((content.to_owned(), shown));
+                    }
+                }
+                Candidate::Container { id: Some(id), .. } if *id == dimmed => seen.clear(),
+                _ => {}
+            }
+            None::<()>
+        });
+        for label in labels {
+            assert!(
+                seen.iter()
+                    .any(|(content, shown)| content == label && shown.height > 10.0),
+                "{dialog}: no {label:?} in {seen:?}"
+            );
+        }
+    });
+}
+
+/// A dialog's parts over its foot: laid out as one column while there's
+/// room, and in a short window the foot whole at its end.
+#[test]
+fn a_dialogs_foot_stays_in_a_short_window() {
+    use iced::widget::{column, container, text};
+    let parts = |count: usize| {
+        (0..count).fold(column![], |parts, at| {
+            parts.push(text(format!("part {at}")).size(14))
+        })
+    };
+    let foot = || text("the foot").size(14);
+    let shown = |view: Element<'_, Message>| {
+        let view: Element<'_, Message> = container(view).width(300).max_height(200).into();
+        let mut ui = Simulator::with_size(Settings::default(), Size::new(400.0, 400.0), view);
+        words(&mut ui)
+    };
+    install_fonts();
+    let plain = shown(parts(3).push(foot()).spacing(12).padding(20).into());
+    let footed = shown(crate::dialog::footed(parts(3), foot(), 12.0, 20.0));
+    assert_eq!(footed.len(), 4);
+    for (plain, footed) in plain.iter().zip(&footed) {
+        assert_eq!(plain.0, footed.0);
+        assert!((plain.1.y - footed.1.y).abs() < 0.5, "{plain:?} {footed:?}");
+        assert!((plain.1.x - footed.1.x).abs() < 0.5, "{plain:?} {footed:?}");
+    }
+    let long = shown(crate::dialog::footed(parts(30), foot(), 12.0, 20.0));
+    let (_, foot) = long.last().expect("the foot");
+    assert!(
+        foot.height > 10.0 && foot.y + foot.height <= 180.5,
+        "{foot:?}"
+    );
+}
+
+#[test]
+fn a_long_polls_post_stays_in_the_smallest_window() {
+    use backcord_core::application::PollEdit;
+    let (mut app, _folder) = super::writing::in_general(permission::SEND_POLLS);
+    app.client.app.state.discord_online = true;
+    app.client.dispatch(Action::OpenPollDraft);
+    for _ in 0..8 {
+        app.client.dispatch(Action::EditPoll(PollEdit::AddAnswer));
+    }
+    let draft = app.client.state().poll_draft.as_ref().expect("the poll");
+    assert_eq!(draft.answers.len(), 10);
+    foot_in_sight(&mut app, "a poll", &["Cancel", "Post"]);
+}
+
+#[test]
+fn a_long_forms_submit_stays_in_the_smallest_window() {
+    let (mut app, _folder) = preview();
+    let fields: Vec<_> = (0..5)
+        .map(|at| {
+            serde_json::json!({"type": 1, "components": [{"type": 4, "style": 2,
+                "custom_id": format!("f{at}"), "label": format!("Question {at}")}]})
+        })
+        .collect();
+    app.client
+        .apply(CoreEvent::InteractionModal(serde_json::json!({
+            "id": "42", "channel_id": "7", "guild_id": "10", "custom_id": "report",
+            "application": {"id": "3"}, "title": "Report", "components": fields
+        })));
+    let form = app.client.state().interaction_modal.as_ref();
+    assert_eq!(form.expect("the form").fields.len(), 5);
+    foot_in_sight(&mut app, "an app's form", &["Cancel", "Submit"]);
+}
+
+#[test]
+fn a_bans_answer_stays_in_the_smallest_window() {
+    use backcord_core::application::{PersonAsk, PersonDialog};
+    let (mut app, _folder) = moderated();
+    app.client.app.state.person_dialog = Some(PersonDialog {
+        user: "50".into(),
+        name: "Mallory".into(),
+        ask: PersonAsk::Ban,
+        location: "ContextMenu",
+        text: Some(String::new()),
+        saving: false,
+        error: Some("Discord said no.".into()),
+        server: Some("discord:10".into()),
+        choice: 0,
+        length: String::new(),
+        others: Vec::new(),
+        pending: 0,
+    });
+    foot_in_sight(&mut app, "a ban", &["Discord said no.", "Cancel", "Ban"]);
+}
+
+#[test]
+fn the_custom_statuss_save_stays_under_its_presets() {
+    use crate::status::Event as StatusEvent;
+    let (mut app, _folder) = preview();
+    app.layout.prefs.status_presets_on = Some(true);
+    app.layout.prefs.status_presets = (0..20).map(|at| (None, format!("status {at}"))).collect();
+    super::change(&mut app, |state| state.discord_user = Some("42".into()));
+    let _ = app.update(Message::Status(StatusEvent::CustomStatus));
+    foot_in_sight(&mut app, "the custom status", &["Cancel", "Save"]);
+}
+
+#[test]
+fn the_cameras_preview_keeps_its_answer_in_the_smallest_window() {
+    let (mut app, _folder) = preview();
+    app.client.dispatch(Action::SelectRoom("lounge".into()));
+    let _ = app.sync();
+    let _ = crate::call::update(&mut app, crate::call::Event::Camera);
+    app.client.app.state.voice.cameras = vec![backcord_core::voice::Device {
+        id: "1".into(),
+        name: "Webcam".into(),
+    }];
+    let labels = ["Cancel", "Turn On Camera"];
+    foot_in_sight(&mut app, "the camera's preview", &labels);
+}
+
+#[test]
+fn a_sounds_form_keeps_its_buttons_in_the_smallest_window() {
+    use backcord_core::{
+        application::{SettingsPage, SoundInput},
+        chat::ServerSound,
+    };
+    let (mut app, _folder) = discord_server(permission::CREATE_GUILD_EXPRESSIONS, |_, _| {});
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Soundboard").expect("Soundboard");
+    });
+    load(
+        &mut app,
+        SettingsSection::Soundboard,
+        ServerSettingsPage::Soundboard(Vec::new()),
+    );
+    app.client.apply(CoreEvent::SoundsLoaded {
+        server: "discord:10".into(),
+        result: Ok(vec![ServerSound {
+            id: "7".into(),
+            name: "bell".into(),
+            volume: 100,
+            emoji: None,
+            emoji_id: None,
+            user_id: Some("1".into()),
+            user: None,
+        }]),
+    });
+    let _ = app.sync();
+    assert!(super::tabs_to(&app, "Preview sound: bell"));
+    let edit = crate::server_settings::Event::Sound(SoundInput::Edit("7".into()));
+    let _ = app.update(Message::ServerSettings(edit));
+    let settings = app.client.app.state.server_settings.as_mut();
+    let Some(SettingsPage::Soundboard(page)) = settings.and_then(|open| open.page.as_mut()) else {
+        panic!("not Soundboard");
+    };
+    assert!(page.form.is_some());
+    page.error = Some("Discord didn't take the sound, and says why at length. ".repeat(4));
+    foot_in_sight(&mut app, "a sound's form", &["Never mind", "Save"]);
+}
+
+/// To an Activity, the line under the title says where in Italian too, the
+/// names as they are.
+#[test]
+fn an_activitys_invite_says_where_in_italian() {
+    let (mut app, _folder) = moderated();
+    super::change(&mut app, |state| {
+        state.invite = Some(backcord_core::application::InviteDialog {
+            server: "Search".into(),
+            room: "discord:10:14".into(),
+            channel: "Lounge".into(),
+            voice: true,
+            activity: Some("1".into()),
+            ..Default::default()
+        });
+    });
+    assert!(shows(&app, "Lounge in Search"));
+    let _italian = i18n::italian_here();
+    let _ = app.sync();
+    assert!(shows(&app, "Lounge su Search"));
 }
 
 /// The buttons under words they'd leave no room, beside short ones.

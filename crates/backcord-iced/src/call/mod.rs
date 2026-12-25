@@ -228,9 +228,11 @@ pub struct Call {
     /// The call was connected as the window last looked: it unmutes or
     /// deafens on joining once.
     pub ready: bool,
-    /// Whose call it is, by Discord user id, and how they were muted and
-    /// deafened as last seen in it.
+    /// Whose call it is ([`crate::account::whose`]), and how they were
+    /// muted and deafened as last seen in it.
     pub hushed: Option<(String, crate::layout::Hushed)>,
+    /// A mic test deafened the call, until it's seen to hear again.
+    pub tested: bool,
     /// The microphone's level while the input menu shows it, read as
     /// its meter is drawn.
     pub meter: Option<InputMeter>,
@@ -1193,6 +1195,7 @@ pub fn call_sync(app: &mut App) {
     for sound in app.client.take_sounds() {
         play(app, sound);
     }
+    crate::chatwin::take_hushed(app);
     activity_sounds(app);
     talk_sounds(app);
     ask_previews(app);
@@ -1238,12 +1241,8 @@ pub fn call_sync(app: &mut App) {
     if ready && !app.call.ready {
         let (unmuted, deafened) = crate::account::joins(app);
         let (not_sharing, quality) = (voice.sharing.is_none(), voice.quality);
-        app.call.hushed = app
-            .client
-            .state()
-            .discord_user
-            .clone()
-            .map(|user| (user, crate::layout::Hushed::of(voice)));
+        app.call.hushed = crate::account::whose(app.client.state())
+            .map(|user| (user.to_owned(), crate::layout::Hushed::of(voice)));
         if deafened {
             if !voice.deafened {
                 app.client.dispatch(Action::DeafenOnJoin { unmuted });
@@ -1343,13 +1342,27 @@ fn activity_sounds(app: &mut App) {
 
 /// Keeps how the account in the call is muted and deafened as that changes,
 /// for its next call and the next start. How it joined, muted until told
-/// otherwise, is no change; nor is the call's end, which mutes it.
+/// otherwise, is no change; nor is the call's end, which mutes it, nor a mic
+/// test, which deafens the call only while it runs: a call left meanwhile
+/// had the next ones start deafened.
 fn keep_hushed(app: &mut App) {
     if !app.call.ready {
         app.call.hushed = None;
+        app.call.tested = false;
         return;
     }
     let now = crate::layout::Hushed::of(&app.client.state().voice);
+    let testing = app.call.mic_test_deafened
+        || app
+            .win
+            .settings
+            .get()
+            .is_some_and(|settings| settings.voice.test_deafened);
+    // The test over, the call says it hears a moment later.
+    app.call.tested = testing || (app.call.tested && now.deafened);
+    if app.call.tested {
+        return;
+    }
     let Some((user, seen)) = &mut app.call.hushed else {
         return;
     };
@@ -1357,7 +1370,19 @@ fn keep_hushed(app: &mut App) {
         return;
     }
     *seen = now;
-    if app.layout.hushed.insert(user.clone(), now) != Some(now) {
+    let user = user.clone();
+    keep_left(app, user, now);
+}
+
+/// Keeps how `user` was left, for their next call and the next start; a
+/// chat window's main window keeps it, and tells the other windows.
+pub(crate) fn keep_left(app: &mut App, user: String, left: crate::layout::Hushed) {
+    if app.layout.hushed.insert(user.clone(), left) == Some(left) {
+        return;
+    }
+    if crate::chatwin::is_child() {
+        crate::chatwin::hand_hushed(user, left);
+    } else {
         crate::layout::store_now(app.client.root(), "hushed", &app.layout.hushed);
     }
 }
@@ -1433,8 +1458,9 @@ pub(crate) fn disable_all_sounds(
 /// connects, that one, which starts so once it has. Unmuting undeafens, as
 /// in a call.
 pub fn toggle_on_join(app: &mut App, deafen: bool) {
+    crate::chatwin::take_hushed(app);
     let (unmuted, deafened) = crate::account::joins(app);
-    let user = app.client.state().discord_user.clone();
+    let user = crate::account::whose(app.client.state()).map(str::to_owned);
     let layout = &mut app.layout;
     let mut left = crate::layout::Hushed {
         muted: !unmuted,
@@ -1457,12 +1483,11 @@ pub fn toggle_on_join(app: &mut App, deafen: bool) {
         layout.unmute_on_join = Some(!unmuted);
         if unmuted { Sound::Mute } else { Sound::Unmute }
     };
-    let root = app.client.root();
     // The account's own too, which another account's choice leaves alone.
     if let Some(user) = user {
-        app.layout.hushed.insert(user, left);
-        crate::layout::store_now(root, "hushed", &app.layout.hushed);
+        keep_left(app, user, left);
     }
+    let root = app.client.root();
     crate::layout::store(root, "deafen_on_join", app.layout.deafen_on_join);
     crate::layout::store(root, "unmute_on_join", app.layout.unmute_on_join);
     play(app, sound);

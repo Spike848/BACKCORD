@@ -26,7 +26,7 @@ use super::{
 };
 use crate::{
     app::Message,
-    controls::{self, Check, Item, Kind, Light, action},
+    controls::{self, Check, Item, Kind, action},
     dialog,
     elide::elide,
     fonts::{BOLD, MEDIUM, SEMIBOLD},
@@ -71,13 +71,19 @@ fn members(count: usize) -> String {
     }
 }
 
-/// A ticked box that sends `press`, as a row's selection.
-pub fn tick<'a>(view: View<'a>, ticked: bool, press: Message) -> Element<'a, Message> {
-    button(view.cx.look.checkbox(ticked, false))
-        .padding(3)
-        .on_press(press)
-        .style(|_, _| button::Style::default())
-        .into()
+/// A ticked box that sends `press`, as a row's selection; `words` name
+/// it to a screen reader.
+pub fn tick<'a>(view: View<'a>, words: &str, ticked: bool, press: Message) -> Element<'a, Message> {
+    crate::widgets::press::key_row(
+        words,
+        crate::widgets::press::Role::Switch(ticked),
+        view.cx.look.theme.accent,
+        Some(press.clone()),
+        button(view.cx.look.checkbox(ticked, false))
+            .padding(3)
+            .on_press(press)
+            .style(|_, _| button::Style::default()),
+    )
 }
 
 /// A button for what asks for a second thought: the neutral face, its
@@ -93,25 +99,30 @@ pub(super) fn critical<'a>(
     } else {
         (36.0, 16.0, 15.0)
     };
-    button(
-        container(
-            text(label)
-                .size(size)
-                .font(BOLD)
-                .color(theme.danger_text)
-                .wrapping(text::Wrapping::None),
-        )
-        .center_y(Length::Fill),
-    )
-    .padding([0.0, side])
-    .height(height)
-    .on_press_maybe(press)
-    .style(controls::lit_style(
-        Some(theme.button_default),
-        theme.button_default_hover,
+    crate::widgets::press::key_button(
+        label,
+        theme.accent,
         6.0,
-    ))
-    .into()
+        press.clone(),
+        button(
+            container(
+                text(label)
+                    .size(size)
+                    .font(BOLD)
+                    .color(theme.danger_text)
+                    .wrapping(text::Wrapping::None),
+            )
+            .center_y(Length::Fill),
+        )
+        .padding([0.0, side])
+        .height(height)
+        .on_press_maybe(press)
+        .style(controls::lit_style(
+            Some(theme.button_default),
+            theme.button_default_hover,
+            6.0,
+        )),
+    )
 }
 
 /// How a menu's row shows whether it's chosen: one of several, or the one.
@@ -131,6 +142,11 @@ fn pick_row<'a>(
     press: Option<Message>,
 ) -> Element<'a, Message> {
     let theme = look.theme;
+    let label = label.into();
+    let role = match pick {
+        Pick::Box(ticked) => crate::widgets::press::Role::Switch(ticked),
+        Pick::Radio(chosen) => crate::widgets::press::Role::Option { chosen },
+    };
     let end: Element<'a, Message> = match pick {
         Pick::Box(ticked) => look.checkbox(ticked, false),
         Pick::Radio(on) => {
@@ -163,19 +179,25 @@ fn pick_row<'a>(
     if let Some(mark) = mark {
         face = face.push(mark);
     }
-    button(
-        container(
-            face.push(container(elide(label).size(14).font(MEDIUM).color(ink)).width(Length::Fill))
-                .push(end),
+    crate::widgets::press::press(label.as_ref(), role, theme.accent, press.clone())
+        .round(4.0, -1.0)
+        .wrap(
+            button(
+                container(
+                    face.push(
+                        container(elide(label).size(14).font(MEDIUM).color(ink))
+                            .width(Length::Fill),
+                    )
+                    .push(end),
+                )
+                .center_y(Length::Fill),
+            )
+            .padding([0, 8])
+            .width(Length::Fill)
+            .height(PICK)
+            .on_press_maybe(press)
+            .style(controls::lit_style(None, theme.wash(0.08), 4.0)),
         )
-        .center_y(Length::Fill),
-    )
-    .padding([0, 8])
-    .width(Length::Fill)
-    .height(PICK)
-    .on_press_maybe(press)
-    .style(controls::lit_style(None, theme.wash(0.08), 4.0))
-    .into()
 }
 
 /// A menu's panel round its rows, scrolled past [`MENU_HEIGHT`].
@@ -465,21 +487,30 @@ impl<'a> View<'a> {
         } else {
             theme.muted
         };
-        let mut face: Element<'a, Message> = button(
-            row![
-                elide(backcord_iced_kit::i18n::tr(heading.label))
-                    .size(heading.size)
-                    .font(MEDIUM)
-                    .color(ink),
-                look.glyph(Icon::Filter, 14, mark),
-            ]
-            .spacing(3)
-            .align_y(Alignment::Center),
+        let mut face: Element<'a, Message> = crate::widgets::press::press(
+            backcord_iced_kit::i18n::tr(heading.label),
+            crate::widgets::press::Role::List { open },
+            theme.accent,
+            Some(toggle.clone()),
         )
-        .padding([6, 0])
-        .on_press(toggle.clone())
-        .style(|_, _| button::Style::default())
-        .into();
+        .round(4.0, -1.0)
+        .closes(open.then(|| toggle.clone()))
+        .wrap(
+            button(
+                row![
+                    elide(backcord_iced_kit::i18n::tr(heading.label))
+                        .size(heading.size)
+                        .font(MEDIUM)
+                        .color(ink),
+                    look.glyph(Icon::Filter, 14, mark),
+                ]
+                .spacing(3)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 0])
+            .on_press(toggle.clone())
+            .style(|_, _| button::Style::default()),
+        );
         // The tip would lie over the open menu's own.
         if let Some(tip) = tip.filter(|_| !open) {
             face = tooltip(
@@ -514,21 +545,27 @@ impl<'a> View<'a> {
         let may = |permission| app.may(&core.server, permission);
         let bulk = |kind: BulkKind| Some(member(MemberInput::Bulk(kind)));
         let (muted, text_ink) = (theme.secondary, theme.text);
-        let clear = button(
-            text(backcord_iced_kit::i18n::tr("Clear selection"))
-                .size(14)
-                .font(MEDIUM),
-        )
-        .padding(0)
-        .on_press(member(MemberInput::ClearSelection))
-        .style(move |_, status| button::Style {
-            text_color: if controls::lights(status) {
-                text_ink
-            } else {
-                muted
-            },
-            ..Default::default()
-        });
+        let clear = crate::widgets::press::key_button(
+            backcord_iced_kit::i18n::tr("Clear selection"),
+            theme.accent,
+            4.0,
+            Some(member(MemberInput::ClearSelection)),
+            button(
+                text(backcord_iced_kit::i18n::tr("Clear selection"))
+                    .size(14)
+                    .font(MEDIUM),
+            )
+            .padding(0)
+            .on_press(member(MemberInput::ClearSelection))
+            .style(move |_, status| button::Style {
+                text_color: if controls::lights(status) {
+                    text_ink
+                } else {
+                    muted
+                },
+                ..Default::default()
+            }),
+        );
         let mut bar = row![
             look.glyph(Icon::User, 24, theme.secondary),
             text(backcord_iced_kit::i18n::t(format!(
@@ -571,7 +608,7 @@ impl<'a> View<'a> {
             let toggle = message(Settings::Drop(Drop::BulkMore));
             let list = (self.s.open == Some(Drop::BulkMore)).then(|| {
                 let choice = |label: &'static str, danger: bool, kind: BulkKind| {
-                    look.menu_item(
+                    look.choice_item(
                         Item {
                             picture: None,
                             label: backcord_iced_kit::i18n::tr(label).into(),
@@ -582,7 +619,7 @@ impl<'a> View<'a> {
                             subtitle: None,
                             check: Check::None,
                         },
-                        Light::Pointer,
+                        crate::widgets::press::Role::Option { chosen: false },
                         member(MemberInput::Bulk(kind)),
                     )
                 };
@@ -735,7 +772,7 @@ impl<'a> View<'a> {
                 )]
                 .spacing(2);
                 for (index, reason) in BAN_REASONS.iter().enumerate() {
-                    reasons = reasons.push(look.menu_item(
+                    reasons = reasons.push(look.choice_item(
                         Item {
                             picture: None,
                             label: backcord_iced_kit::i18n::tr(reason).into(),
@@ -746,7 +783,9 @@ impl<'a> View<'a> {
                             subtitle: None,
                             check: Check::Box(bulk.preset == Some(index)),
                         },
-                        Light::Pointer,
+                        crate::widgets::press::Role::Option {
+                            chosen: bulk.preset == Some(index),
+                        },
                         member(MemberInput::BulkPreset(index)),
                     ));
                 }

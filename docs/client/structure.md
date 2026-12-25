@@ -33,8 +33,8 @@ what costs is kept out of the view:
   (`Message::Fitted`). Snapshots that say no more than what friends are up
   to, or who came and went in voice channels this account isn't in, gather
   for 150 ms, or until anything else comes (`app/unhurried.rs`), and so do
-  the member list's rows while it's closed; with no window in sight they
-  gather for 500 ms, or until one is again. While something in the window moves
+  the member list's rows while it's closed; with the window behind others, minimized
+  or out of sight they gather for 500 ms, or until it's in front again. While something in the window moves
   (`perf::moving`), a batch is taken in for about 2 ms at a time and the
   rest after a frame (`App::take_left`), in order. Each batch says which backend it's from
   (`backend_generation`), and `App::take_in` drops one from a backend since
@@ -277,16 +277,20 @@ Buttons, switches, dropdowns, sliders and rows of choices are among those
 fields: `widgets::press` wraps each with its words and its `Role`, draws the
 ring while the keys are on it, and has Space and Enter press it (the arrows,
 in a slider or a row of choices). The kit's own come wrapped; a plain
-`button` of iced's takes `press::key_button` round it, or Tab passes it by.
+`button` of iced's takes `press::key_button` round it, or Tab passes it by; a
+dialog's row to tick or choose takes `press::key_row`, or as a menu's row
+`Look::choice_item`, which say whether it's ticked too.
 The account's popover, a profile, server, role or expression card, the inbox,
-the header's popovers and the call's are such places too: each begins with
-the container `popover::POPUP` names (`controls::outside` has it), and its
-`Layer` is in `tabs_fields`; a call full screen begins with `focus::START`. A
-context menu's layer (`controls::MENU`) takes the keys from what's under it.
-The mouse never gives one the keys, and a press of it takes them away. One
-pressed with a key has them again once what it opened closes: in a dialog by
-`focus::back`, anywhere once Escape closed it by `focus::home`, which goes by
-the press (`press::last_pressed`, noted with the layer in `note_pressed`).
+the header's popovers, a forum's Sort & View and the call's are such places
+too: each begins with the container `popover::POPUP` names
+(`controls::outside` has it), and its `Layer` is in `tabs_fields`; a call full
+screen begins with `focus::START`, a video or a picture full screen with its
+dimmed ground. A context menu's layer (`controls::MENU`) takes the keys from
+what's under it. The mouse never gives one the keys, and a press of it takes
+them away. One pressed with a key has them again once what it opened closes: in
+a dialog by `focus::back` (a row chosen by key gives them back so too, through
+`focus::settled`), anywhere once Escape closed it by `focus::home`, which goes
+by the press (`press::last_pressed`, noted with the layer in `note_pressed`).
 
 The Menu key and Shift+F10 on a control find where it shows (`focus::menu`)
 and have the window's next frame press the right button there

@@ -96,6 +96,13 @@ pub fn line_at(lines: &[Line], position_ms: u64) -> Option<&str> {
         .map(|(_, words)| words.as_str())
 }
 
+/// When the line after the one sung at a point of the song begins, if one
+/// does.
+pub fn next_begins(lines: &[Line], position_ms: u64) -> Option<u64> {
+    let after = lines.partition_point(|(time, _)| *time <= position_ms);
+    lines.get(after).map(|(time, _)| *time)
+}
+
 /// A line as the status shows it: after the mark, cut to what a status
 /// holds; a break shows the mark alone.
 pub fn status(mark: &str, words: &str) -> String {

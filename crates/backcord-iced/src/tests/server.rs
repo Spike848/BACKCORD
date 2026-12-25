@@ -168,6 +168,9 @@ fn server_settings_open_from_the_menu_and_hold_their_changes_until_saved() {
         SettingsPage::Profile(page) => assert!(page.description.starts_with("Hi")),
         _ => panic!("not Server Profile"),
     }
+    for words in ["Change Server Icon", "Add emoji for trait 1"] {
+        assert!(super::tabs_to(&app, words), "Tab reaches {words}");
+    }
     // Its description stays in its 96 px box, over what's left under it.
     interact(&mut app, |ui| {
         let field = ui.find(Id::new("server-description")).expect("the field");
@@ -256,6 +259,10 @@ fn roles_lock_what_ranks_above_her_and_the_permissions_she_lacks() {
     interact(&mut app, |ui| {
         ui.click("Crew").expect("Crew's row");
     });
+    // Its tabs and its colours are the keyboard's too.
+    for words in ["Permissions", "Links", "Custom Color"] {
+        assert!(super::tabs_to(&app, words), "Tab reaches {words}");
+    }
     interact(&mut app, |ui| {
         ui.click("Permissions").expect("the Permissions tab");
     });

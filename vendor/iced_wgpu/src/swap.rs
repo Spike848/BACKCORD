@@ -154,6 +154,13 @@ pub(crate) fn newest_part(number: u64) -> Option<Arc<[Shape]>> {
     })
 }
 
+/// The window they were for couldn't be presented: what [`next`] and
+/// [`next_parts`] were given isn't for the next one that is.
+pub(crate) fn forget() {
+    NEXT.set(HashMap::new());
+    NEXT_PARTS.set(HashMap::new());
+}
+
 /// Puts what [`next`] and [`next_parts`] were given in `layers`. `changed`
 /// gets where what's drawn may differ now, in units.
 pub(crate) fn apply<'a>(
@@ -190,8 +197,7 @@ pub(crate) fn apply<'a>(
 /// A window is about to be drawn whole at `now`: nothing waits to be put in
 /// its last frame's layers, and what only older recordings hold goes.
 pub fn begins(now: Instant) {
-    NEXT.set(HashMap::new());
-    NEXT_PARTS.set(HashMap::new());
+    forget();
     SINCE.with_borrow_mut(|since| {
         // From the last whole frame, however long ago: what closes a popup
         // in a still window is drawn from a recording as old as that.
@@ -448,6 +454,18 @@ mod tests {
         let (old, new, still) = (frame(1), frame(2), frame(3));
         next(HashMap::from([(old.id(), new)]));
         begins(Instant::now());
+        let kept = drawn(&old, &still);
+        apply(kept.iter(), None);
+        assert_eq!(held(&kept), held(&drawn(&old, &still)));
+    }
+
+    /// What a window that couldn't be presented was given is never put in
+    /// another's layers.
+    #[test]
+    fn a_window_takes_none_of_one_never_presented() {
+        let (old, new, still) = (frame(1), frame(2), frame(3));
+        next(HashMap::from([(old.id(), new)]));
+        forget();
         let kept = drawn(&old, &still);
         apply(kept.iter(), None);
         assert_eq!(held(&kept), held(&drawn(&old, &still)));

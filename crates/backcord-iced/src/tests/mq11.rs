@@ -151,9 +151,16 @@ fn a_later_start_runs_a_command_only_while_its_switch_is_on() {
 #[test]
 fn the_integrity_check_puts_a_broken_settings_file_back() {
     let (mut app, folder) = preview();
+    let copied = |message: &Message| matches!(message, Message::Mq11(Mq11Event::Copied(_)));
     set(&mut app, Setting::On(Mq11::Integrity, true));
-    crate::layout::flush(folder.path());
-    let _ = app.update(Message::Mq11(Mq11Event::IntegrityBackup));
+    // Made off the window's thread, which says so meanwhile.
+    let copying = app.update(Message::Mq11(Mq11Event::IntegrityBackup));
+    let said = |app: &App| {
+        mq11_plugins::text_of(&app.layout.prefs, crate::mq11::INTEGRITY_SAID).to_owned()
+    };
+    assert_eq!(said(&app), "Making a copy…");
+    super::bring(&mut app, copying, copied);
+    assert!(said(&app).starts_with("Copy made at"), "{}", said(&app));
     assert!(folder.path().join("layout.json.copy").exists());
     std::fs::write(folder.path().join("layout.json"), b"{broken").unwrap();
     let kept = crate::layout::Layout::read(folder.path());
@@ -161,8 +168,13 @@ fn the_integrity_check_puts_a_broken_settings_file_back() {
         mq11_plugins::is_on(&kept.prefs, Mq11::Integrity),
         "read from the copy"
     );
+    // Turned off while one is made: it goes, and nothing says it's there.
+    let copying = app.update(Message::Mq11(Mq11Event::IntegrityBackup));
     set(&mut app, Setting::On(Mq11::Integrity, false));
+    super::bring(&mut app, copying, copied);
+    crate::mq11::finish_copy();
     assert!(!folder.path().join("layout.json.copy").exists());
+    assert_eq!(said(&app), "");
 }
 
 /// Memory Ceiling checks only with a ceiling, and says the peak.

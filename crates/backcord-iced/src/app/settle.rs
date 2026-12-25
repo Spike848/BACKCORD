@@ -277,6 +277,8 @@ impl App {
         }
         // App Lock's settings changed: the chat windows lock by them too.
         crate::chatwin::tell_lock_set(self);
+        // How the account was left muted, for a call begun in one of them.
+        crate::chatwin::tell_hushed(self);
         // An update that waited for the call to end finishes now.
         if self.update_waits && !crate::updates::in_call(self.client.state()) {
             self.update_waits = false;
@@ -344,6 +346,7 @@ impl App {
                         ));
                     }
                     Request::StopDevice(device) => crate::hardening::stop_device(self, device),
+                    Request::CopySettings => tasks.push(crate::mq11::copy_now(self)),
                 }
             }
         }

@@ -291,6 +291,34 @@ fn a_command_with_missing_required_options_does_not_send() {
     assert_eq!(app.state.draft(), "");
 }
 
+/// A person named in a text option reached the app as the letters typed,
+/// and an emoji as its name.
+#[test]
+fn a_text_option_names_people_and_emoji_as_a_message_does() {
+    let (mut app, room) = in_discord_channel();
+    app.dispatch(Action::SetDraft("/".into()));
+    app.apply(Event::CommandIndex {
+        room,
+        index: Ok(command_index()),
+    });
+    let mut said = |text: &str| {
+        app.dispatch(Action::SetDraft("/echo".into()));
+        app.dispatch(Action::PickCommand(0));
+        app.dispatch(Action::SetDraft(text.into()));
+        app.dispatch(Action::Send)
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Backend(Command::Discord(DiscordCommand::RunCommand(run))) => {
+                    Some(run.options[0]["value"].clone())
+                }
+                _ => None,
+            })
+            .expect("the command runs")
+    };
+    assert_eq!(said("thank @Bob :sob:"), "thank <@2> 😭");
+    assert_eq!(said("`@Bob` a@Bob"), "`@Bob` a@Bob");
+}
+
 #[test]
 fn a_sent_command_shows_until_its_answer_and_a_failed_one_retries() {
     let (mut app, room) = in_discord_channel();
