@@ -225,6 +225,7 @@ impl Cache {
         use crate::image::raster::Memory;
 
         self.receive();
+        self.forget_written_over();
 
         let memory = load_image(
             &mut self.raster.cache,
@@ -236,9 +237,15 @@ impl Cache {
         )?;
 
         if let Memory::Device {
-            entry, bind_group, ..
+            entry,
+            page,
+            bind_group,
+            ..
         } = memory
         {
+            if page.is_none() {
+                self.frames.draws(handle.id());
+            }
             return Some((entry, bind_group));
         }
 
@@ -345,6 +352,7 @@ impl Cache {
         #[cfg(feature = "image")]
         {
             self.receive();
+            self.forget_written_over();
             self.raster.cache.trim(now, |id, page, entry, _bind_group| {
                 if let Some(page) = page {
                     self.pages.remove(page, entry, now);
@@ -357,12 +365,27 @@ impl Cache {
                 self.worker.drop(_bind_group.clone());
             });
             self.frames.trim(now);
+
+            if let Some(sparse) = self.pages.sparse(now) {
+                self.raster.cache.leave(sparse, |entry| {
+                    self.pages.remove(sparse, entry, now);
+                });
+            }
         }
 
         #[cfg(feature = "svg")]
         self.vector.trim(&mut self.pages, now); // TODO: Concurrency
 
         self.pages.trim(now);
+    }
+
+    /// BACKCORD port: a video's last frame, whose texture its next one took,
+    /// is uploaded again if it's ever drawn again.
+    #[cfg(feature = "image")]
+    fn forget_written_over(&mut self) {
+        while let Some(id) = self.frames.written_over() {
+            self.raster.cache.forget(id);
+        }
     }
 
     #[cfg(feature = "image")]

@@ -154,6 +154,14 @@ pub fn handle(mut canvas: Canvas) -> Handle {
     Handle::from_rgba(canvas.width, canvas.height, canvas.pixels)
 }
 
+/// The bytes of a handle's pixels, for DevTools' memory table.
+pub fn pixels(handle: &Handle) -> usize {
+    match handle {
+        Handle::Rgba { pixels, .. } => pixels.len(),
+        _ => 0,
+    }
+}
+
 /// A handle on decoded pixels (straight RGBA), in the renderer's format:
 /// given to iced as they are, the CPU draws them with red and blue swapped.
 pub fn straight_handle(width: u32, height: u32, mut rgba: Vec<u8>) -> Handle {

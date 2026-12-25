@@ -5,6 +5,8 @@ use guillotiere::{AtlasAllocator, Size};
 pub struct Allocator {
     raw: AtlasAllocator,
     allocations: usize,
+    /// BACKCORD port: the pixels the pictures on it take, padding included.
+    used: u32,
 }
 
 impl Allocator {
@@ -17,6 +19,7 @@ impl Allocator {
         Allocator {
             raw,
             allocations: 0,
+            used: 0,
         }
     }
 
@@ -33,6 +36,9 @@ impl Allocator {
             if pad_width { padded_width } else { width } as i32,
             if pad_height { padded_height } else { height } as i32,
         ))?;
+
+        let taken = allocation.rectangle.size();
+        self.used += taken.width as u32 * taken.height as u32;
 
         if pad_width {
             allocation.rectangle.min.x += Self::PADDING as i32;
@@ -59,6 +65,17 @@ impl Allocator {
         self.raw.deallocate(region.allocation.id);
 
         self.allocations = self.allocations.saturating_sub(1);
+
+        let size = region.size();
+        let padding = region.padding();
+        self.used = self.used.saturating_sub(
+            (size.width + padding.width * 2)
+                * (size.height + padding.height * 2),
+        );
+    }
+
+    pub fn used(&self) -> u32 {
+        self.used
     }
 
     pub fn is_empty(&self) -> bool {

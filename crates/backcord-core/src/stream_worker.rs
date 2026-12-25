@@ -964,6 +964,37 @@ fn log_encoder(encoder: &Encoder) {
 }
 
 impl Sink {
+    /// Draws `picture` in the preview, scaled down to fit; the copy that took,
+    /// if it did.
+    fn draw_preview(&mut self, picture: &mut I420Buffer) -> Option<I420Buffer> {
+        self.previewed = Some(Instant::now());
+        let (width, height) = (picture.width(), picture.height());
+        let preview = fit(width, height, PREVIEW_WIDTH, PREVIEW_HEIGHT);
+        let smaller =
+            (preview != (width, height)).then(|| picture.scale(preview.0 as i32, preview.1 as i32));
+        let shown = smaller.as_ref().unwrap_or(picture);
+        let colours = Colours::of_stream(height);
+        self.writer.write(preview.0, preview.1, |pixels| {
+            to_rgba(shown, pixels, colours);
+        });
+        smaller
+    }
+
+    /// Draws the last picture taken while nobody saw the preview (`hidden`),
+    /// once somebody does or its second is over: with nothing moving in what's
+    /// shared, no other may come. It goes once drawn.
+    fn draw_hidden(&mut self, hidden: &mut Option<I420Buffer>) {
+        if hidden.is_none() || self.writer.unseen() {
+            return;
+        }
+        if let Some(mut picture) = hidden.take() {
+            if self.blur {
+                picture = blurred(&mut picture);
+            }
+            self.draw_preview(&mut picture);
+        }
+    }
+
     /// Takes a frame at the size it's sent: the preview shows it, scaled
     /// down to fit, and Discord gets it once the stream has a server.
     fn frame(&mut self, picture: &mut I420Buffer, captured: Instant) -> Result<()> {
@@ -991,18 +1022,12 @@ impl Sink {
             .is_none_or(|at| at.elapsed() >= PREVIEW_EVERY)
             && !self.writer.unseen();
         if drawn || thumbnail_due {
-            self.previewed = Some(Instant::now());
-            let preview = fit(width, height, PREVIEW_WIDTH, PREVIEW_HEIGHT);
-            let mut smaller = (preview != (width, height))
-                .then(|| picture.scale(preview.0 as i32, preview.1 as i32));
+            let mut smaller = self.draw_preview(picture);
             let shown = match smaller.as_mut() {
                 Some(smaller) => smaller,
                 None => &mut *picture,
             };
             let colours = Colours::of_stream(height);
-            self.writer.write(preview.0, preview.1, |pixels| {
-                to_rgba(shown, pixels, colours);
-            });
             if thumbnail_due && !is_black(shown) {
                 match thumbnail(shown, colours) {
                     Ok(thumbnail) => self.thumbnail = Some(thumbnail),
@@ -2064,6 +2089,9 @@ struct Captured {
     failed: Option<String>,
     /// How far into itself a video file is, in milliseconds.
     place: u64,
+    /// The last picture of a screen or window, while nobody sees the preview
+    /// ([`Sink::draw_hidden`]).
+    hidden: Option<I420Buffer>,
 }
 
 fn capture_screen(
@@ -2100,7 +2128,13 @@ fn capture_screen(
         if due_now > frame + 1 {
             frame = due_now;
         }
-        let seen = capture.seen();
+        let mut seen = capture.seen();
+        if seen.hidden.is_some() {
+            // In this order, as the capturer takes them.
+            sink.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .draw_hidden(&mut seen.hidden);
+        }
         if let Some(failure) = &seen.failed {
             bail!(if reported.is_none() && portal_picks() {
                 "Screen sharing was cancelled, or this desktop has no screen sharing dialog."
@@ -2317,14 +2351,16 @@ impl Capture {
                     let mut picture = backcord_discord::timing::time("convert", || {
                         picture_sent(&frame, max_width, max_height, &mut scratch)
                     });
-                    let taken = into
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .frame(&mut picture, captured);
+                    let (taken, unseen) = {
+                        let mut sink = into.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let taken = sink.frame(&mut picture, captured);
+                        (taken, sink.writer.unseen())
+                    };
                     match taken {
                         Ok(()) => seen.size = Some((picture.width(), picture.height())),
                         Err(error) => seen.failed = Some(format!("{error:#}")),
                     }
+                    seen.hidden = unseen.then_some(picture);
                 }
                 // While the dialog is open, or between frames.
                 Err(CaptureError::Temporary) => {}
@@ -4625,6 +4661,15 @@ mod tests {
         assert!(frames.take(|_, _, _| ()).is_some());
         sink.frame(&mut picture, Instant::now()).unwrap();
         assert!(sink.previewed.is_some(), "drawn once it's seen again");
+        // With nothing new to take, the last one taken meanwhile is.
+        let mut hidden = Some(picture);
+        sink.previewed = None;
+        sink.writer.unread_for(Duration::from_secs(5));
+        sink.draw_hidden(&mut hidden);
+        assert!(hidden.is_some() && sink.previewed.is_none(), "not yet");
+        assert!(frames.take(|_, _, _| ()).is_some());
+        sink.draw_hidden(&mut hidden);
+        assert!(hidden.is_none() && sink.previewed.is_some());
     }
 
     #[test]

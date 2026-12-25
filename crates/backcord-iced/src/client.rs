@@ -130,6 +130,15 @@ impl Client {
         }
     }
 
+    /// Asks the backend what its memory is taken by: it adds that to the
+    /// sheet when it gets to it. One that isn't there holds nothing.
+    pub fn weigh(&self, sheet: &backcord_core::held::Sheet) {
+        use backcord_core::chat::{Command, DiscordCommand};
+        if let Some(backend) = &self.backend {
+            drop(backend.send(Command::Discord(DiscordCommand::Weigh(sheet.clone()))));
+        }
+    }
+
     /// The backend's runtime, for what runs beside the window.
     pub fn runtime(&self) -> &BackgroundRuntime {
         &self.runtime

@@ -155,6 +155,71 @@ fn tiles_read(app: &App) -> bool {
             .is_some_and(|sharing| sharing.phase == backcord_core::voice::SharePhase::Live)
 }
 
+/// What the stage's tiles draw of the details with no tile pointed at: the
+/// size of each picture coming in, by which one that came smaller is told,
+/// and this account's live screen's notices, as the network and the encoder
+/// give them.
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct Glance {
+    videos: Vec<(String, bool, u32, u32)>,
+    sending: Option<(bool, bool)>,
+}
+
+impl Glance {
+    fn of(stats: &LinkStats) -> Self {
+        Self {
+            videos: stats
+                .incoming
+                .iter()
+                .map(|video| (video.user.clone(), video.stream, video.width, video.height))
+                .collect(),
+            sending: stats
+                .stream
+                .as_ref()
+                .map(|stream| (held_back(stream), on_the_cpu(stream))),
+        }
+    }
+}
+
+/// The network's estimate is well under what the live screen aims for.
+fn held_back(stream: &backcord_core::voice::StreamStats) -> bool {
+    stream
+        .pacing
+        .as_ref()
+        .and_then(|pacing| pacing.estimate_kbps)
+        .is_some_and(|estimate| estimate * 10 < stream.target_kbps * 8)
+}
+
+fn on_the_cpu(stream: &backcord_core::voice::StreamStats) -> bool {
+    words::encoder(&stream.engine).ends_with("on the CPU")
+}
+
+/// The call whose details show, and what the tiles drew of them last.
+#[derive(Clone, Hash)]
+struct Reading(backcord_core::voice::Link, Option<Glance>);
+
+/// Each second the details are read again, while they or the signal's
+/// tooltip show ([`link_shown`]). Where only the stage's tiles read them,
+/// with none pointed at, a second in which nothing they draw changed sends
+/// no message, which would build the window again.
+pub fn seconds(app: &App) -> iced::Subscription<Message> {
+    let every = iced::time::every(std::time::Duration::from_secs(1));
+    let details = &app.call.details;
+    let figures = app.call.popup == Some(Popup::Link) || details.pointed;
+    match &app.client.state().voice.link {
+        Some(link) if !figures && app.call.pointed.is_none() => every
+            .with(Reading(
+                link.clone(),
+                details.stats.as_ref().map(Glance::of),
+            ))
+            .filter_map(|(Reading(link, drawn), _)| {
+                (drawn.as_ref() != Some(&Glance::of(&link.read())))
+                    .then_some(Message::Call(Event::Second))
+            }),
+        _ => every.map(|_| Message::Call(Event::Second)),
+    }
+}
+
 /// The details read again from the call, while they show; with Privacy
 /// showing, the verification codes not made yet are.
 pub(super) fn read_link(app: &mut App) {
@@ -248,17 +313,10 @@ pub fn sending_info(app: &App) -> Option<(String, Vec<&'static str>)> {
         stream.width, stream.height, stream.fps, stream.codec
     );
     let mut notices = Vec::new();
-    if stream
-        .pacing
-        .as_ref()
-        .and_then(|pacing| pacing.estimate_kbps)
-        .is_some_and(|estimate| estimate * 10 < stream.target_kbps * 8)
-    {
+    if held_back(stream) {
         notices.push(NETWORK_REDUCING);
     }
-    if app.layout.voice.gpu_encoding.unwrap_or(true)
-        && words::encoder(&stream.engine).ends_with("on the CPU")
-    {
+    if app.layout.voice.gpu_encoding.unwrap_or(true) && on_the_cpu(stream) {
         notices.push(NO_HARDWARE);
     }
     Some((said, notices))
@@ -950,7 +1008,7 @@ fn local_sections(ctx: crate::ctx::Ctx<'_>) -> Vec<Section> {
     let detected = voice
         .participants
         .iter()
-        .any(|person| person.local && person.speaking);
+        .any(|person| person.local && person.speaking.told());
     vec![
         words::audio_setup(
             &named(&voice.microphones, &voice.microphone),
@@ -1790,4 +1848,43 @@ fn privacy_code(ctx: crate::ctx::Ctx<'_>) -> Option<Vec<String>> {
     let others = ctx.state.voice.participants.len() > 1;
     let code = ctx.call.details.stats.as_ref()?.privacy_code.as_deref()?;
     (others && !code.is_empty()).then(|| words::groups(code))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use backcord_core::voice::{IncomingVideo, Pacing, StreamStats};
+
+    /// The figures that change each second built the window again though no
+    /// tile showed them.
+    #[test]
+    fn only_what_the_tiles_draw_changes_a_glance() {
+        let stats = |height, fps, estimate| {
+            Glance::of(&LinkStats {
+                incoming: vec![IncomingVideo {
+                    user: "bob".into(),
+                    stream: true,
+                    width: 1280,
+                    height,
+                    fps,
+                    kbps: fps * 100,
+                    ..Default::default()
+                }],
+                stream: Some(StreamStats {
+                    fps,
+                    target_kbps: 4000,
+                    pacing: Some(Pacing {
+                        estimate_kbps: Some(estimate),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        };
+        let drawn = stats(720, 30, 6000);
+        assert_eq!(stats(720, 28, 5900), drawn, "figures no tile shows");
+        assert_ne!(stats(480, 30, 6000), drawn, "it came smaller");
+        assert_ne!(stats(720, 30, 2000), drawn, "the network holds it back");
+    }
 }

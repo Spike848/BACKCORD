@@ -236,8 +236,60 @@ impl Default for RuntimeParams {
 
 pub type TractModel = TypedSimpleState;
 
+/// BACKCORD: the three networks of a model, planned for a number of channels
+/// and hops: the weights, which are most of what a [`DfTract`] holds and
+/// which running never changes. Several can run on the same ones, each with
+/// its own state and on its own thread.
+pub struct Networks {
+    config: Ini,
+    ch: usize,
+    frames: usize,
+    reduce_mask: ReduceMask,
+    enc: Arc<TypedSimplePlan>,
+    erb_dec: Arc<TypedSimplePlan>,
+    df_dec: Arc<TypedSimplePlan>,
+}
+
+impl Networks {
+    /// Reads and plans `dfp`'s networks for the channels, hops and mask
+    /// reduction of `rp`; the rest of `rp` is each [`DfTract`]'s own.
+    pub fn new(dfp: DfParams, rp: &RuntimeParams) -> Result<Self> {
+        let config = dfp.config;
+        let model_cfg = config.section(Some("deepfilternet")).unwrap();
+        let df_cfg = config.section(Some("df")).unwrap();
+        let (ch, frames) = (rp.n_ch, rp.frames);
+        let enc = init_encoder_from_read(&mut Cursor::new(dfp.enc), df_cfg, ch, frames)?;
+        let erb_dec = init_erb_decoder_from_read(
+            &mut Cursor::new(dfp.erb_dec),
+            model_cfg,
+            df_cfg,
+            ch,
+            Some(rp.reduce_mask.clone()),
+            frames,
+        )?;
+        let df_dec =
+            init_df_decoder_from_read(&mut Cursor::new(dfp.df_dec), model_cfg, df_cfg, ch, frames)?;
+        let (enc, erb_dec, df_dec) = (
+            enc.into_runnable()?,
+            erb_dec.into_runnable()?,
+            df_dec.into_runnable()?,
+        );
+        Ok(Self {
+            config,
+            ch,
+            frames,
+            reduce_mask: rp.reduce_mask.clone(),
+            enc,
+            erb_dec,
+            df_dec,
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct DfTract {
+    /// BACKCORD: kept so that who shares them finds them while one runs.
+    networks: Arc<Networks>,
     enc: TractModel,
     erb_dec: TractModel,
     df_dec: TractModel,
@@ -288,28 +340,26 @@ impl Default for DfTract {
 
 impl DfTract {
     pub fn new(dfp: DfParams, rp: &RuntimeParams) -> Result<Self> {
+        Self::on(Arc::new(Networks::new(dfp, rp)?), rp)
+    }
+
+    /// BACKCORD: runs on `networks`, which others may run on too; `rp` has
+    /// the channels, hops and mask reduction they were planned for.
+    pub fn on(networks: Arc<Networks>, rp: &RuntimeParams) -> Result<Self> {
         #[cfg(feature = "timings")]
         let t0 = Instant::now();
-        let config = dfp.config;
+        let (ch, frames) = (networks.ch, networks.frames);
+        ensure!(
+            (ch, frames) == (rp.n_ch, rp.frames)
+                && networks.reduce_mask.clone() as i32 == rp.reduce_mask.clone() as i32,
+            "the networks were planned for other parameters"
+        );
+        let config = &networks.config;
         let model_cfg = config.section(Some("deepfilternet")).unwrap();
         let df_cfg = config.section(Some("df")).unwrap();
-        let ch = rp.n_ch;
-
-        let frames = rp.frames;
-        let enc = init_encoder_from_read(&mut Cursor::new(dfp.enc), df_cfg, ch, frames)?;
-        let erb_dec = init_erb_decoder_from_read(
-            &mut Cursor::new(dfp.erb_dec),
-            model_cfg,
-            df_cfg,
-            ch,
-            Some(rp.reduce_mask.clone()),
-            frames,
-        )?;
-        let df_dec =
-            init_df_decoder_from_read(&mut Cursor::new(dfp.df_dec), model_cfg, df_cfg, ch, frames)?;
-        let enc = SimpleState::new(&enc.into_runnable()?)?;
-        let erb_dec = SimpleState::new(&erb_dec.into_runnable()?)?;
-        let df_dec = SimpleState::new(&df_dec.into_runnable()?)?;
+        let enc = SimpleState::new(&networks.enc)?;
+        let erb_dec = SimpleState::new(&networks.erb_dec)?;
+        let df_dec = SimpleState::new(&networks.df_dec)?;
         #[cfg(feature = "timings")]
         let t1 = Instant::now();
 
@@ -377,6 +427,7 @@ impl DfTract {
         let df_states = vec![state];
 
         let mut m = Self {
+            networks: networks.clone(),
             enc,
             erb_dec,
             df_dec,
@@ -421,6 +472,11 @@ impl DfTract {
         );
 
         Ok(m)
+    }
+
+    /// BACKCORD: the networks it runs on, for another to share.
+    pub fn networks(&self) -> &Arc<Networks> {
+        &self.networks
     }
 
     pub fn set_pf_beta(&mut self, beta: f32) {

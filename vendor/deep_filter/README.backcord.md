@@ -43,5 +43,13 @@ Several hops per network call, marked `BACKCORD:` too:
   and synthesis gets a kept scratch buffer, rather than three new tensors
   a hop.
 
+Networks shared by several users, marked `BACKCORD:` too:
+
+- `Networks` holds a model's config and its three planned networks (the
+  weights, most of what a `DfTract` takes); `DfTract::on` runs on ones
+  already planned, with a state and buffers of its own, and
+  `DfTract::networks` gives them for another to share. `DfTract::new` plans
+  its own, as before.
+
 Update by copying a newer commit's `libDF` over these and porting the changes
 again.

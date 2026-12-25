@@ -7,6 +7,7 @@
 //! own primitives (a video, frosted glass) aren't in it.
 
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 
 use crate::core::renderer::Quad;
 use crate::core::{
@@ -15,6 +16,7 @@ use crate::core::{
 };
 use crate::fade::{fade, set_fade};
 use crate::graphics::text::Paragraph;
+use crate::swap::{self, Shape};
 
 /// Something drawn. A layer or a transformation is noted as it starts and
 /// as it ends.
@@ -29,6 +31,8 @@ pub(crate) enum Command {
     Text(Text, Point, Color, Rectangle),
     #[cfg(feature = "image")]
     Image(Image, Rectangle, Rectangle),
+    /// A part that moves by itself, by its number.
+    Part(u64, Arc<[Shape]>),
 }
 
 /// Laid out words, held: the renderer only borrows its widget's, which go
@@ -64,9 +68,10 @@ thread_local! {
     static NOTED: RefCell<Vec<(Command, f32)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Notes what's drawn, while anything is recorded.
+/// Notes what's drawn, while anything is recorded. A moving part's shapes
+/// are noted as one, before they're drawn.
 pub(crate) fn note(command: impl FnOnce() -> Command) {
-    if DEPTH.get() > 0 {
+    if DEPTH.get() > 0 && swap::part().is_none() {
         let command = (command(), fade());
         NOTED.with_borrow_mut(|noted| noted.push(command));
     }
@@ -119,7 +124,17 @@ where
             }
             #[cfg(feature = "image")]
             Command::Image(image, bounds, clip) => {
-                renderer.draw_image(image.clone(), *bounds, *clip);
+                let mut image = image.clone();
+                // Its newest frame, if new ones went in the window since.
+                if let Some(newest) = crate::swap::newest(&image.handle) {
+                    image.handle = newest;
+                }
+                renderer.draw_image(image, *bounds, *clip);
+            }
+            Command::Part(number, shapes) => {
+                // As it moved on to since, too.
+                let newest = swap::newest_part(*number);
+                swap::draw(renderer, newest.as_ref().unwrap_or(shapes));
             }
         }
     }

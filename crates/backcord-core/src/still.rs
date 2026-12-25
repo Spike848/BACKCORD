@@ -2,15 +2,59 @@
 //! phone writes a photo taken upright, and in the screen's colours
 //! (`icc.rs`). Browsers, and Discord's client in one, show it so.
 
+use std::sync::{Condvar, Mutex, PoisonError};
+
 use image::{DynamicImage, ImageDecoder as _, RgbaImage, metadata::Orientation};
 
 use crate::{decode_limits, icc::ToSrgb};
+
+/// A picture whose pixels take more than this as its file has them waits for
+/// [`Room`]: about five megapixels, over which only photos and originals are.
+const LARGE: u64 = 16 * 1024 * 1024;
+/// What the large pictures decoding at once take together: two photos of 12
+/// megapixels. One larger than that decodes alone.
+const ROOM: u64 = 72 * 1024 * 1024;
+
+/// The bytes the large pictures decoding now take.
+static DECODING: Mutex<u64> = Mutex::new(0);
+static ROOM_LEFT: Condvar = Condvar::new();
+
+/// A large picture's part of [`ROOM`], from before it's decoded until it's
+/// shrunk: ten photos dropped on the window at once would otherwise all be
+/// held at their own size.
+struct Room(u64);
+
+impl Room {
+    /// Room for `bytes`, waiting for it; none is needed for a small picture.
+    fn take(bytes: u64) -> Option<Self> {
+        if bytes <= LARGE {
+            return None;
+        }
+        let mut taken = DECODING.lock().unwrap_or_else(PoisonError::into_inner);
+        while *taken > 0 && *taken + bytes > ROOM {
+            taken = ROOM_LEFT
+                .wait(taken)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *taken += bytes;
+        Some(Self(bytes))
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        *DECODING.lock().unwrap_or_else(PoisonError::into_inner) -= self.0;
+        ROOM_LEFT.notify_all();
+    }
+}
 
 /// A picture as its file has it, and what to do to it.
 struct Still {
     picture: DynamicImage,
     turn: Orientation,
     colours: Option<ToSrgb>,
+    /// Kept while `picture` is.
+    room: Option<Room>,
 }
 
 impl Still {
@@ -22,10 +66,12 @@ impl Still {
             .ok()
             .flatten()
             .and_then(|icc| ToSrgb::read(&icc));
+        let room = Room::take(decoder.total_bytes());
         Ok(Self {
             picture: DynamicImage::from_decoder(decoder)?,
             turn,
             colours,
+            room,
         })
     }
 
@@ -80,12 +126,14 @@ pub(crate) fn fitted(data: &[u8], width: u32, height: u32) -> Option<RgbaImage> 
         picture,
         turn,
         colours,
+        room,
     } = still;
     let small = if picture.width() > width || picture.height() > height {
         crate::chat::shrunk(picture, width, height)
     } else {
         picture.into_rgba8()
     };
+    drop(room);
     Some(finished(small, turn, colours.as_ref()))
 }
 
@@ -180,6 +228,33 @@ pub(crate) mod tests {
         );
         let plain = fitted(&jpeg(&red, &[]), 16, 16).expect("decoded");
         assert!(plain.get_pixel(8, 8)[1] > 40, "without one it stays");
+    }
+
+    /// Photos dropped on the window together were all decoded at once, each
+    /// held at its own size.
+    #[test]
+    fn large_pictures_decode_a_few_at_a_time_and_small_ones_at_once() {
+        let file = |side: u32| {
+            let mut data = std::io::Cursor::new(Vec::new());
+            image::RgbImage::new(side, side)
+                .write_to(&mut data, image::ImageFormat::Bmp)
+                .expect("a picture");
+            data.into_inner()
+        };
+        let (small, large) = (file(64), file(2400));
+        let others = Room::take(ROOM).expect("a large one's");
+        let (done, decoded) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            done.send(fitted(&small, 16, 16).is_some()).expect("sent");
+            done.send(fitted(&large, 16, 16).is_some()).expect("sent");
+        });
+        let long = std::time::Duration::from_secs(60);
+        assert_eq!(decoded.recv_timeout(long), Ok(true), "a small one goes");
+        let short = std::time::Duration::from_millis(100);
+        assert!(decoded.recv_timeout(short).is_err(), "a large one waits");
+        drop(others);
+        assert_eq!(decoded.recv_timeout(long), Ok(true));
+        thread.join().expect("ended");
     }
 
     #[test]

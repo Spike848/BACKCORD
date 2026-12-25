@@ -527,7 +527,7 @@ fn votes_count_live_and_last_through_an_update_without_them() {
         ..Default::default()
     };
     let asked = |poll| Message {
-        poll: Some(poll),
+        poll: Some(Box::new(poll)),
         ..message("5", None)
     };
     let votes = |open: &OpenChannel| -> Vec<(usize, bool)> {
@@ -1064,6 +1064,26 @@ fn nothing_waits_to_be_saved_once_it_was() {
     channels.close();
     channels.follow(&Live::Created(message("4", None)));
     assert!(channels.unsaved(), "a live message is");
+}
+
+/// Each of the channels kept held the picture the pointer last came onto in
+/// it, decoded at the viewer's size.
+#[tokio::test]
+async fn closing_lets_the_picture_fetched_ahead_go() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    let picture = Arc::new(Picture::default());
+    let weak = Arc::downgrade(&picture);
+    let task = open.tasks.spawn(std::future::pending());
+    *open.ahead.lock().unwrap() = Some(super::open_channel::Ahead {
+        item: "d:1".into(),
+        index: 0,
+        picture: Some(picture),
+        wanted: Arc::default(),
+        now: Arc::default(),
+        task,
+    });
+    open.shelve();
+    assert!(weak.upgrade().is_none());
 }
 
 #[test]
@@ -3659,7 +3679,7 @@ async fn an_apps_answer_says_who_used_which_command() {
         .find(|server| server.id == FAKE_GUILD)
         .map(|server| &*server.server);
     let answer = |interaction: Interaction| Message {
-        interaction: Some(interaction),
+        interaction: Some(Box::new(interaction)),
         ..message("9", None)
     };
     // Names come from the server, not the interaction's own copy.

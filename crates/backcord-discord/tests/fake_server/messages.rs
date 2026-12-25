@@ -499,12 +499,12 @@ async fn sends_edits_and_deletes_messages() {
             vec![
                 backcord_discord::api::NewFile {
                     name: "a.txt".into(),
-                    data: b"a".to_vec(),
+                    data: b"a".to_vec().into(),
                     description: Some("The letter a".into()),
                 },
                 backcord_discord::api::NewFile {
                     name: "b.txt".into(),
-                    data: b"b".to_vec(),
+                    data: b"b".to_vec().into(),
                     description: None,
                 },
             ],
@@ -550,7 +550,7 @@ async fn sends_edits_and_deletes_messages() {
             &kept.attachment_ids,
             vec![backcord_discord::api::NewFile {
                 name: "c.txt".into(),
-                data: b"c".to_vec(),
+                data: b"c".to_vec().into(),
                 description: Some("The letter c".into()),
             }],
         )
@@ -2001,7 +2001,7 @@ async fn solo_media_and_solo_testo_delete_what_a_chat_does_not_keep() {
         let files = if file {
             vec![backcord_discord::api::NewFile {
                 name: "a.png".into(),
-                data: b"a".to_vec(),
+                data: b"a".to_vec().into(),
                 description: None,
             }]
         } else {

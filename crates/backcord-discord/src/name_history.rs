@@ -22,7 +22,8 @@ struct Book {
     names: HashMap<u64, Vec<Seen>>,
     dirty: bool,
     written: Option<Instant>,
-    /// Counts the copies taken to write, so an older one never lands last.
+    /// Counts the times it's made into its file, so an older one never lands
+    /// last.
     copies: u64,
 }
 
@@ -135,47 +136,48 @@ pub(crate) fn saw(user: u64, name: Option<&str>, username: Option<&str>) {
     }
     book.dirty = true;
     if book.written.is_none_or(|at| at.elapsed() >= EVERY) {
-        let (copy, kept) = take_dirty(&mut book);
+        // Marked now, so nobody else starts a write; what's seen until the
+        // thread reads the names goes with them.
+        book.written = Some(Instant::now());
         drop(book);
-        std::thread::spawn(move || write(copy, &kept));
+        std::thread::spawn(flush);
     }
 }
 
-/// Writes the names seen since the last write, as BACKCORD ends: those
-/// within [`EVERY`] of it were only marked.
+/// Writes the names seen since the last write: at most every [`EVERY`], and
+/// as BACKCORD ends, when those seen within it were only marked.
 pub fn flush() {
     let mut book = BOOK.lock().unwrap_or_else(PoisonError::into_inner);
     if !book.dirty {
         return;
     }
-    let (copy, kept) = take_dirty(&mut book);
+    let (copy, json) = take_dirty(&mut book);
     drop(book);
-    write(copy, &kept);
+    if let Some(json) = json {
+        write(copy, &json);
+    }
 }
 
-/// What's to write, and which copy it is, marking it written now.
-fn take_dirty(book: &mut Book) -> (u64, HashMap<String, Vec<Seen>>) {
+/// The file's bytes, and which copy they are, marking it written now. Made
+/// from the names where they are: a copy of 20,000 people's first took
+/// several times the file, each minute.
+fn take_dirty(book: &mut Book) -> (u64, Option<Vec<u8>>) {
     book.written = Some(Instant::now());
     book.dirty = false;
     book.copies += 1;
-    let kept = book
-        .names
-        .iter()
-        .map(|(user, seen)| (user.to_string(), seen.clone()))
-        .collect();
-    (book.copies, kept)
+    // JSON's keys are text, as which it writes the ids.
+    (book.copies, serde_json::to_vec(&book.names).ok())
 }
 
-/// Writes `kept`, unless a newer copy was written already.
-fn write(copy: u64, kept: &HashMap<String, Vec<Seen>>) {
+/// Writes `json`, unless a newer copy was written already.
+fn write(copy: u64, json: &[u8]) {
     let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
     if copy <= *written {
         return;
     }
     *written = copy;
     if let Some(file) = file()
-        && let Ok(json) = serde_json::to_vec(kept)
-        && let Err(error) = crate::cache::write_own(&file, &json)
+        && let Err(error) = crate::cache::write_own(&file, json)
     {
         tracing::warn!(%error, "could not keep the name history");
     }
@@ -184,6 +186,26 @@ fn write(copy: u64, kept: &HashMap<String, Vec<Seen>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The file is made from the names themselves, not a copy keyed by text:
+    /// it has to read as it always did.
+    #[test]
+    fn the_file_keeps_its_form() {
+        let seen: Seen = ("Bob".into(), "bob".into(), 5);
+        let mut book = Book {
+            loaded: true,
+            names: HashMap::from([(9, vec![seen.clone()])]),
+            dirty: true,
+            written: None,
+            copies: 0,
+        };
+        let (copy, json) = take_dirty(&mut book);
+        let json = json.unwrap();
+        assert_eq!((copy, book.dirty), (1, false));
+        assert_eq!(json, br#"{"9":[["Bob","bob",5]]}"#);
+        let read: HashMap<String, Vec<Seen>> = serde_json::from_slice(&json).unwrap();
+        assert_eq!(read["9"], [seen]);
+    }
 
     /// Everyone met was kept for good, and the file grew with them. Whoever
     /// changed names isn't what goes to make room.

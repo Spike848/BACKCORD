@@ -60,7 +60,11 @@ The call's views and what they do are in `call/`.
   tile's glow fades out to nothing within 24 px, never cut: the stage
   draws it in a layer above all its tiles (`tile::Glows`), outside the
   tile only (the tile draws it within, round its corners:
-  `Tile::glow_within`), so it fades out over the tiles beside it. The tile keeps
+  `Tile::glow_within`), so it fades out over the tiles beside it. Who speaks
+  is a light each person of the call has (`voice::Light`), not part of the
+  state a call publishes: the ring, the glow and the voice rows read it as
+  they're drawn (`call::lights::lamp`), so a change only redraws the windows
+  that showed it (`call::lights::follow`), with no view built. The tile keeps
   the theme's corners. At its foot, as Phoenix's, the name sits in a pill
   of dark glass as wide as it (`tile::chip`: 32 px high, its words 16 px, 12 px in
   from the tile's edges, 8 px on one under 160 px tall), on every tile, camera and
@@ -103,7 +107,9 @@ The call's views and what they do are in `call/`.
   though Settings choose the GPU's encoder (`sending_info`). Under the
   pointer, each says its size, frame rate and codec, as the details
   measure them; the details are read each second while a stream is
-  watched or shared, or a tile is under the pointer.
+  watched or shared, or a tile is under the pointer. With no tile under it,
+  the window is built again only when what the tiles draw of them changed
+  (`call::details::seconds`).
   A double click goes full screen too, the stage over the whole window and the window
   full screen on the desktop until Escape, the button, a double click, or
   the tile or the call going (`call::fit_screen`, after every update). A
@@ -759,7 +765,9 @@ frame) the window's frame missed the screen's and the video jerked, in
 full screen most, where cameras come largest (the owner's log of 19
 December 2026). The log says each size's scale and cost. Its passes are built the
 first time a source is smoothed, on a thread of their own, the nearer
-frame showing on each tick meanwhile; an error the GPU reports in them,
+frame showing on each tick meanwhile; a minute after the last smoothed
+source went their weights go, about 21 MB, and are made again on that
+thread as the next one comes, the compiled passes kept; an error the GPU reports in them,
 or passes that couldn't be built, lets them go with every source's
 frames and builds them again 2 s later (4, 8... up to 64 s after more
 errors), the log saying why; it used to stop AI Smoothness for the run.
@@ -865,7 +873,8 @@ Lock hold it back too, and it comes translated as the desktop's. One of
 Questify's shows only with its notification on, not with its sound alone.
 
 With it on, the overlay opens as a call starts and closes as it ends. It
-lists who is in the call, a ring round whoever speaks, mute and deafen
+lists who is in the call, a ring round whoever speaks (read as it's drawn;
+only Only While Speaking has the view built again as they start and stop), mute and deafen
 marks, and new messages' notifications for eight seconds, three at most.
 Toggle Overlay hides it and shows it again; Toggle Overlay Lock lets the
 pointer onto it (Overlay unlocked, with Lock, and a drag moves it) and

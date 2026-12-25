@@ -328,6 +328,25 @@ impl Batch {
         self.order.clear();
     }
 
+    /// BACKCORD port: how many solid quads and gradients it has, which is
+    /// where the next ones go.
+    pub fn place(&self) -> [usize; 2] {
+        [self.solids.len(), self.gradients.len()]
+    }
+
+    /// BACKCORD port: puts the quads of `new` in place of as many of the
+    /// same kinds from `place` on.
+    pub fn replace(&mut self, [solids, gradients]: [usize; 2], new: &Batch) {
+        fn put<T: Copy>(all: &mut [T], from: usize, new: &[T]) {
+            if let Some(old) = all.get_mut(from..from + new.len()) {
+                old.copy_from_slice(new);
+            }
+        }
+
+        put(&mut self.solids, solids, &new.solids);
+        put(&mut self.gradients, gradients, &new.gradients);
+    }
+
     pub fn append(&mut self, batch: &mut Batch) {
         self.solids.append(&mut batch.solids);
         self.gradients.append(&mut batch.gradients);

@@ -10,7 +10,7 @@ use std::{
     sync::{LazyLock, RwLock},
 };
 
-use crate::voice_compressor::rung_out;
+use crate::voice_compressor::{rung_out, sample};
 
 static ON: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
 /// Where each person is, by Discord user id: left -1 to right 1, front -1
@@ -137,13 +137,8 @@ impl Room {
             let (low_left, low_right) = &mut voice.muffled;
             *low_left += (heard_left - *low_left) * (1.0 - muffle);
             *low_right += (heard_right - *low_right) * (1.0 - muffle);
-            let clip = |sample: f32| {
-                sample
-                    .round()
-                    .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
-            };
-            out.push(clip(*low_left * left * gain));
-            out.push(clip(*low_right * right * gain));
+            out.push(sample(*low_left * left * gain));
+            out.push(sample(*low_right * right * gain));
         }
         let keep = mono.len().min(MOST_DELAY);
         voice.history.clear();
@@ -269,7 +264,7 @@ impl Reverb {
         let dry = 1.0 - amount * 0.35;
         for pair in frame.chunks_exact_mut(2) {
             let input = (f32::from(pair[0]) + f32::from(pair[1])) * 0.015;
-            for (ear, sample) in pair.iter_mut().enumerate() {
+            for (ear, value) in pair.iter_mut().enumerate() {
                 let mut out: f32 = self.combs[ear]
                     .iter_mut()
                     .map(|comb| comb.process(input, feedback, damp))
@@ -277,11 +272,7 @@ impl Reverb {
                 for pass in &mut self.passes[ear] {
                     out = pass.process(out);
                 }
-                let mixed = f32::from(*sample) * dry + out * wet;
-                *sample = mixed
-                    .round()
-                    .clamp(f32::from(i16::MIN), f32::from(i16::MAX))
-                    as i16;
+                *value = sample(f32::from(*value) * dry + out * wet);
             }
         }
     }

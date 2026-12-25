@@ -751,6 +751,11 @@ pub fn outgoing_file(name: &str, data: Vec<u8>) -> Result<(String, Vec<u8>), Str
     } else {
         (name.to_owned(), data)
     };
+    Ok((outgoing_name(name), data))
+}
+
+/// The name a file goes by, as the settings for files sent have it.
+fn outgoing_name(name: String) -> String {
     let name = match crate::extras::fix_file_extensions()
         .then(|| crate::extras::fixed_extension(&name))
         .flatten()
@@ -758,12 +763,37 @@ pub fn outgoing_file(name: &str, data: Vec<u8>) -> Result<(String, Vec<u8>), Str
         Some(fixed) => fixed,
         None => name,
     };
-    let name = if anonymous_names() {
+    if anonymous_names() {
         anonymous_name(&name)
     } else {
         name
-    };
-    Ok((name, data))
+    }
+}
+
+/// The file at `path`, `name` in its message, as [`outgoing_file`] has it.
+/// It's read whole only when these features change its bytes; any other is
+/// read from the disk as it goes, however large. It reads the disk: not for
+/// the window's thread.
+#[cfg(feature = "discord")]
+pub fn outgoing_contents(
+    name: &str,
+    path: &std::path::Path,
+) -> Result<(String, backcord_discord::upload_progress::Contents), String> {
+    use backcord_discord::upload_progress::Contents;
+    use std::io::Read as _;
+    let unread = |_: std::io::Error| format!("BACKCORD could not read {name}.");
+    // The first bytes say whether it's a picture, whatever its name says.
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(12).read_to_end(&mut head))
+        .map_err(unread)?;
+    let picture = cleanable(&head) || tells_its_place(name, &head);
+    if (strip_metadata() && picture) || crate::extras::auto_zips(name) {
+        let data = std::fs::read(path).map_err(unread)?;
+        return outgoing_file(name, data).map(|(name, data)| (name, data.into()));
+    }
+    let contents = Contents::open(path).map_err(unread)?;
+    Ok((outgoing_name(name.to_owned()), contents))
 }
 
 /// Whether a file is a picture of a format that can say where it was taken,
@@ -1339,6 +1369,27 @@ mod file_privacy_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A recording of hundreds of megabytes was read whole to be sent.
+    #[cfg(feature = "discord")]
+    #[test]
+    fn a_large_file_nothing_changes_goes_from_the_disk() {
+        use backcord_discord::upload_progress::Contents;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("recording.sample");
+        let length = 64 * 1024 * 1024;
+        std::fs::File::create(&path)
+            .and_then(|file| file.set_len(length))
+            .unwrap();
+        let (_, contents) = outgoing_contents("recording.sample", &path).unwrap();
+        assert!(matches!(contents, Contents::OnDisk(_, size) if size == length));
+        assert_eq!(
+            outgoing_contents("gone.sample", &folder.path().join("gone.sample"))
+                .err()
+                .as_deref(),
+            Some("BACKCORD could not read gone.sample.")
+        );
+    }
 
     #[cfg(feature = "discord")]
     #[test]

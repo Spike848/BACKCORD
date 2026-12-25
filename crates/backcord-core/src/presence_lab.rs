@@ -20,7 +20,7 @@
 //! [`version`]; `Application::show_snapshot` hands it each snapshot.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -38,6 +38,8 @@ pub const MOST: usize = 20_000;
 pub const DAYS: usize = 14;
 /// How long changes rest before the lab is written: one write for a burst.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
+/// The most sessions written beside the whole lab before it's written again.
+const LATEST: usize = 250;
 
 /// Someone followed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,20 +142,160 @@ pub struct Place {
 }
 
 /// The people followed and their sessions, oldest first.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default)]
 pub struct Lab {
     pub people: Vec<Person>,
     pub sessions: Vec<Session>,
     /// The next session's id.
-    #[serde(default)]
     next: u64,
     /// Each person's status and activity as last heard, so only changes
     /// are logged; not kept on disk.
-    #[serde(skip)]
     last: HashMap<String, (String, Option<String>)>,
+    /// How often the whole lab was written.
+    stamp: u64,
+    /// The sessions the whole lab on disk hasn't as they are, by id.
+    fresh: HashSet<u64>,
+    /// One it has went, or it isn't this one, or some of it is only apart.
+    rewrite: bool,
+}
+
+/// The lab on disk: whole, or the people and the sessions that changed
+/// since it was, which name the whole one they go with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Filed {
+    people: Vec<Person>,
+    sessions: Vec<Session>,
+    #[serde(default)]
+    next: u64,
+    #[serde(default)]
+    stamp: u64,
+}
+
+/// What a write puts on disk.
+#[derive(Debug, PartialEq, Eq)]
+enum Part {
+    Whole(Filed),
+    Latest(Filed),
+}
+
+impl Part {
+    /// Writes it; whether it's kept.
+    fn keep(&self) -> bool {
+        match self {
+            Self::Whole(lab) => cache::keep_presence_lab(Some(lab)),
+            Self::Latest(changes) => {
+                cache::keep_presence_lab_latest(changes);
+                true
+            }
+        }
+    }
 }
 
 impl Lab {
+    /// The lab as it was on disk: the whole one, with what changed since on
+    /// top, unless the whole one was written after it.
+    fn read(whole: Option<Filed>, latest: Option<Filed>) -> Self {
+        // A BACKCORD before 1.9.9 wrote it, without a stamp.
+        if whole.as_ref().is_some_and(|whole| whole.stamp == 0)
+            && latest.as_ref().is_some_and(|latest| latest.stamp > 0)
+        {
+            return Self::read_older(whole, latest);
+        }
+        let whole = whole.unwrap_or_default();
+        let after = |sessions: &[Session]| {
+            let last = sessions.iter().map(|session| session.id).max();
+            last.map_or(0, |id| id.saturating_add(1))
+        };
+        let mut lab = Self {
+            next: whole.next.max(after(&whole.sessions)),
+            people: whole.people,
+            sessions: whole.sessions,
+            stamp: whole.stamp,
+            ..Self::default()
+        };
+        if let Some(latest) = latest.filter(|latest| latest.stamp >= lab.stamp) {
+            // The one they go with isn't there.
+            lab.rewrite = latest.stamp > lab.stamp;
+            lab.stamp = latest.stamp;
+            lab.people = latest.people;
+            lab.next = lab.next.max(latest.next).max(after(&latest.sessions));
+            for session in latest.sessions {
+                lab.put(session);
+            }
+        }
+        lab
+    }
+
+    /// As [`Self::read`], the whole one written after the changes by a BACKCORD
+    /// before 1.9.9, which neither read nor deleted them: the lab has what
+    /// either says, the people as the whole one, written later, has them.
+    fn read_older(whole: Option<Filed>, latest: Option<Filed>) -> Self {
+        let mut latest = latest.unwrap_or_default();
+        let whole = whole.unwrap_or_default();
+        let mut people = whole.people.clone();
+        for person in std::mem::take(&mut latest.people) {
+            if !people.iter().any(|known| known.id == person.id) {
+                people.push(person);
+            }
+        }
+        latest.people = people;
+        latest.stamp = latest.stamp.max(1);
+        let stamp = latest.stamp;
+        let mut lab = Self::read(Some(Filed { stamp, ..whole }), Some(latest));
+        lab.sessions.sort_by_key(|session| session.start);
+        lab.rewrite = true;
+        lab
+    }
+
+    /// Adds a session read, in place of the same one there.
+    fn put(&mut self, session: Session) {
+        let same = self.sessions.iter().rposition(|known| {
+            known.id == session.id && known.start == session.start && known.user == session.user
+        });
+        if let Some(same) = same {
+            self.fresh.insert(session.id);
+            self.sessions[same] = session;
+        } else if self.sessions.iter().any(|known| known.id == session.id) {
+            self.push(session);
+        } else {
+            self.append(session);
+        }
+    }
+
+    /// Empties it. How often it was written goes on: changes still on disk are
+    /// older than the next whole lab, and stay out.
+    fn empty(&mut self) {
+        *self = Self {
+            stamp: self.stamp,
+            rewrite: true,
+            ..Self::default()
+        };
+    }
+
+    /// What's to be written now: only what changed, unless that's more than
+    /// [`LATEST`] sessions or one written went. A whole lab counts as
+    /// written from here on.
+    fn part(&mut self) -> Part {
+        if !self.rewrite && self.fresh.len() <= LATEST {
+            let fresh = |session: &&Session| self.fresh.contains(&session.id);
+            return Part::Latest(Filed {
+                people: self.people.clone(),
+                sessions: self.sessions.iter().filter(fresh).cloned().collect(),
+                next: self.next,
+                stamp: self.stamp,
+            });
+        }
+        self.stamp += 1;
+        self.fresh.clear();
+        self.rewrite = false;
+        Part::Whole(Filed {
+            people: self.people.clone(),
+            sessions: self.sessions.clone(),
+            next: self.next,
+            stamp: self.stamp,
+        })
+    }
+
     pub fn person(&self, user: &str) -> Option<&Person> {
         self.people.iter().find(|person| person.id == user)
     }
@@ -175,7 +317,7 @@ impl Lab {
     pub fn unfollow(&mut self, user: &str) -> bool {
         let before = self.people.len();
         self.people.retain(|person| person.id != user);
-        self.sessions.retain(|session| session.user != user);
+        self.retain_sessions(|session| session.user != user);
         self.last.remove(user);
         self.people.len() != before
     }
@@ -212,10 +354,25 @@ impl Lab {
         let id = self.next;
         self.next += 1;
         session.id = id;
+        self.append(session);
+        id
+    }
+
+    /// Adds `session` with the id it has; the oldest past [`MOST`] go.
+    fn append(&mut self, session: Session) {
+        self.fresh.insert(session.id);
         self.sessions.push(session);
         let over = self.sessions.len().saturating_sub(MOST);
         self.sessions.drain(..over);
-        id
+    }
+
+    /// Lets go of the sessions `keep` isn't true of; whether any went.
+    fn retain_sessions(&mut self, keep: impl FnMut(&Session) -> bool) -> bool {
+        let before = self.sessions.len();
+        self.sessions.retain(keep);
+        let gone = self.sessions.len() != before;
+        self.rewrite |= gone;
+        gone
     }
 
     /// Ends the voice sessions going on at `at`: `user`'s, or everyone's.
@@ -227,6 +384,7 @@ impl Lab {
             .filter(|session| session.ongoing() && user.is_none_or(|user| session.user == user))
         {
             session.duration = Some(at.saturating_sub(session.start));
+            self.fresh.insert(session.id);
             ended = true;
         }
         ended
@@ -310,9 +468,7 @@ impl Lab {
 
     /// Takes out the session `id`, as its Remove on the page does.
     pub fn remove_session(&mut self, id: u64) -> bool {
-        let before = self.sessions.len();
-        self.sessions.retain(|session| session.id != id);
-        self.sessions.len() != before
+        self.retain_sessions(|session| session.id != id)
     }
 
     /// Adds a session written in by hand for `user`, followed: none for
@@ -512,13 +668,30 @@ struct Store {
 }
 
 impl Store {
-    /// Ends the voice sessions going on and writes the lab, unless it
-    /// wasn't read yet.
-    fn finish(&mut self) {
-        if self.owner.is_some() {
-            self.lab.end_voice(None, crate::clock::now_ms());
-            cache::keep_presence_lab(Some(&self.lab));
-        }
+    /// Ends the voice sessions going on, and what's then to be written,
+    /// unless the lab wasn't read yet: all of it, for the next BACKCORD may be
+    /// one that doesn't read what changed apart.
+    fn finish(&mut self) -> Option<Part> {
+        self.owner.as_ref()?;
+        self.lab.end_voice(None, crate::clock::now_ms());
+        self.lab.rewrite = true;
+        Some(self.lab.part())
+    }
+}
+
+/// Held by the one writing, so an older one never lands last; [`STORE`]
+/// isn't held meanwhile, which the window reads.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// Writes what `take` says is to be written.
+fn write_part(take: impl FnOnce(&mut Store) -> Option<Part>) {
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let part = {
+        let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+        store.as_mut().and_then(take)
+    };
+    if part.is_some_and(|part| !part.keep()) {
+        with(|lab| lab.rewrite = true);
     }
 }
 
@@ -606,10 +779,19 @@ pub fn change(act: impl FnOnce(&mut Lab) -> bool) -> bool {
 
 /// Empties the lab, on disk too. Discord is told nothing.
 pub fn clear() {
-    with(|lab| *lab = Lab::default());
+    with(Lab::empty);
     VERSION.fetch_add(1, Ordering::Relaxed);
     if cache::keeps_files() {
-        std::thread::spawn(|| cache::keep_presence_lab(None::<&()>));
+        std::thread::spawn(|| {
+            {
+                let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+                cache::keep_presence_lab(None::<&()>);
+                // Those logged meanwhile may have been written, and gone.
+                with(|lab| lab.rewrite = true);
+            }
+            // Written over, should a file not have let itself be deleted.
+            changed();
+        });
     }
 }
 
@@ -719,7 +901,20 @@ fn read(me: &str) {
 /// Reads the lab kept for the account `me`, unless it was; what was
 /// logged meanwhile goes after it. Another account's goes.
 fn load(me: &str) {
-    let kept: Lab = cache::presence_lab().unwrap_or_default();
+    let halves = cache::Halves::PresenceLab;
+    let older = halves.whole_is_newer();
+    let (whole, latest): (Option<Filed>, Option<Filed>) =
+        (cache::presence_lab(), cache::presence_lab_latest());
+    // What was written apart goes in the whole lab at once, when BACKCORD ended
+    // without closing; and one without a stamp gets it.
+    let fold = halves.all_read([whole.is_some(), latest.is_some()])
+        && (latest.is_some() || whole.as_ref().is_some_and(|whole| whole.stamp == 0));
+    let mut kept = if older && whole.as_ref().is_some_and(|whole| whole.stamp == 0) {
+        Lab::read_older(whole, latest)
+    } else {
+        Lab::read(whole, latest)
+    };
+    kept.rewrite |= fold;
     {
         let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
         let store = store.get_or_insert_with(|| Store {
@@ -749,6 +944,9 @@ fn load(me: &str) {
         }
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
+    if fold {
+        write();
+    }
     catch_up();
 }
 
@@ -769,25 +967,26 @@ fn changed() {
 /// Ends the voice sessions going on and writes the lab at once, as BACKCORD
 /// closes: left open, the next start would end them only then.
 pub fn flush() {
-    let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(store) = store.as_mut() {
-        store.finish();
-    }
+    write_part(Store::finish);
 }
 
 /// Writes the lab and lets go of it, as BACKCORD leaves its account: a
 /// write still waiting would keep it as the next account's.
 pub(crate) fn leave_account() {
     {
-        let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+        let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         #[cfg(feature = "test-fixtures")]
         let ours = CHANGED.get();
         #[cfg(not(feature = "test-fixtures"))]
         let ours = true;
         // One not read from disk yet is dropped unwritten: left here, it
         // would go into the next account's as that one is read.
-        if let Some(mut left) = store.take_if(|store| store.owner.is_some() || ours) {
-            left.finish();
+        let left = STORE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|store| store.owner.is_some() || ours);
+        if let Some(part) = left.and_then(|mut left| left.finish()) {
+            part.keep();
         }
     }
     *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -796,14 +995,9 @@ pub(crate) fn leave_account() {
     VERSION.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Writes the lab, unless it wasn't read yet.
+/// Writes what changed of the lab, unless it wasn't read yet.
 fn write() {
-    let store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(store) = store.as_ref()
-        && store.owner.is_some()
-    {
-        cache::keep_presence_lab(Some(&store.lab));
-    }
+    write_part(|store| store.owner.is_some().then(|| store.lab.part()));
 }
 
 #[cfg(test)]
@@ -1069,6 +1263,148 @@ mod tests {
         change(|lab| lab.follow(person("970041", true)));
         leave_account();
         assert!(!followed(), "not the next account's");
+    }
+
+    /// Each session wrote all 20,000 again, with the lab locked meanwhile.
+    #[test]
+    fn only_what_changed_is_written_until_something_written_goes() {
+        let mut lab = Lab::default();
+        lab.follow(person("970050", true));
+        for at in 0..=LATEST as u64 {
+            lab.push(Session {
+                user: "970050".into(),
+                start: at,
+                // Over: someone is in one voice channel at a time.
+                duration: Some(1),
+                ..Session::default()
+            });
+        }
+        let Part::Whole(whole) = lab.part() else {
+            panic!("past so many, the whole lab");
+        };
+        // A session starts, another ends, someone gets a note.
+        assert!(lab.voice("970050", Some(&lounge()), 1000));
+        assert!(lab.voice("970050", None, 3000));
+        assert!(lab.set_notes("970050", "a friend"));
+        let Part::Latest(latest) = lab.part() else {
+            panic!("only what changed");
+        };
+        assert_eq!(latest.sessions.len(), 1);
+        let same = |read: &Lab| {
+            assert_eq!(read.sessions, lab.sessions);
+            assert_eq!(read.people, lab.people);
+            assert_eq!(read.next, lab.next);
+        };
+        let mut read = Lab::read(Some(whole), Some(latest.clone()));
+        same(&read);
+        assert_eq!(read.part(), Part::Latest(latest.clone()), "still to go");
+        // One written going has the whole lab written without it...
+        let gone = lab.sessions[0].id;
+        assert!(lab.remove_session(gone));
+        let Part::Whole(newer) = lab.part() else {
+            panic!("the whole lab");
+        };
+        assert!(newer.sessions.iter().all(|session| session.id != gone));
+        // ...and the changes before it are its already, after a crash too.
+        let read = Lab::read(Some(newer.clone()), Some(latest));
+        assert_eq!(read.sessions, newer.sessions);
+        assert_eq!(read.people, newer.people);
+    }
+
+    /// BACKCORD 1.9.8 knows only the whole lab: started in between, it writes
+    /// that anew, without a stamp, beside changes it never saw.
+    #[test]
+    fn what_changed_outlives_an_older_backcord() {
+        let mut lab = Lab::default();
+        lab.follow(person("970052", true));
+        lab.rewrite = true;
+        let Part::Whole(whole) = lab.part() else {
+            panic!("the whole lab");
+        };
+        lab.follow(person("970053", true));
+        assert!(lab.voice("970053", Some(&lounge()), 1000));
+        assert!(lab.voice("970053", None, 2000));
+        let Part::Latest(latest) = lab.part() else {
+            panic!("only what changed");
+        };
+        let mut older = Filed { stamp: 0, ..whole };
+        older.people[0].notes = "a friend".into();
+        older.sessions.push(Session {
+            id: older.next,
+            user: "970052".into(),
+            start: 5000,
+            duration: Some(10),
+            ..Session::default()
+        });
+        older.next += 1;
+        // The changes, stamped or from a lab never written whole.
+        for stamp in [latest.stamp, 0] {
+            let latest = Filed {
+                stamp,
+                ..latest.clone()
+            };
+            let mut read = Lab::read_older(Some(older.clone()), Some(latest));
+            assert_eq!(read.people.len(), 2);
+            assert_eq!(read.people[0].notes, "a friend");
+            let starts: Vec<u64> = read.sessions.iter().map(|session| session.start).collect();
+            assert_eq!(starts, [1000, 5000], "oldest first");
+            assert_ne!(read.sessions[0].id, read.sessions[1].id);
+            assert!(matches!(read.part(), Part::Whole(whole) if whole.stamp > 0));
+        }
+        let read = Lab::read(Some(older), Some(latest));
+        assert_eq!(read.sessions.len(), 2, "told by the stamp alone");
+    }
+
+    #[test]
+    fn an_emptied_lab_stays_so_beside_the_changes_before() {
+        let mut lab = Lab::default();
+        lab.follow(person("970054", true));
+        lab.rewrite = true;
+        assert!(matches!(lab.part(), Part::Whole(_)));
+        assert!(lab.voice("970054", Some(&lounge()), 1000));
+        let Part::Latest(latest) = lab.part() else {
+            panic!("only what changed");
+        };
+        lab.empty();
+        let Part::Whole(whole) = lab.part() else {
+            panic!("the whole lab");
+        };
+        let read = Lab::read(Some(whole), Some(latest));
+        assert!(read.people.is_empty() && read.sessions.is_empty());
+    }
+
+    /// The next BACKCORD may be one that reads only the whole lab.
+    #[test]
+    fn as_backcord_closes_the_whole_lab_has_all() {
+        let mut store = Store {
+            lab: Lab::default(),
+            owner: None,
+        };
+        store.lab.follow(person("970055", true));
+        assert_eq!(store.finish(), None, "not read yet");
+        store.owner = Some("1".into());
+        assert!(store.lab.voice("970055", Some(&lounge()), 1000));
+        let Some(Part::Whole(whole)) = store.finish() else {
+            panic!("the whole lab");
+        };
+        assert_eq!(whole.people.len(), 1);
+        assert!(!whole.sessions[0].ongoing());
+    }
+
+    /// The whole lab couldn't be read, or was never written.
+    #[test]
+    fn what_changed_is_read_without_the_whole_lab() {
+        let mut lab = Lab::default();
+        lab.follow(person("970051", true));
+        assert!(lab.voice("970051", Some(&lounge()), 1000));
+        let Part::Latest(latest) = lab.part() else {
+            panic!("a small lab is written apart");
+        };
+        assert_eq!(Lab::read(None, Some(latest.clone())).sessions, lab.sessions);
+        let later = Filed { stamp: 3, ..latest };
+        let mut read = Lab::read(None, Some(later));
+        assert_eq!(read.sessions, lab.sessions);
+        assert!(matches!(read.part(), Part::Whole(whole) if whole.stamp == 4));
     }
 
     #[test]

@@ -289,7 +289,8 @@ uncover it, by the filters of the conversation it's from
   Zoom In, Save and Close above, round buttons and the arrow keys
   stepping through them, the next one the way last stepped fetched once the
 picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note while the full one loads or why it
-  can't; Escape, Close or a click outside closes it, and the core lets go
+  can't; beside the one shown the two a step away stay, and others while
+  they take no more than 48 MiB (`Viewer::keep`); Escape, Close or a click outside closes it, and the core lets go
   of it. It zooms as Discord's does: + and - (and the buttons) by a
   quarter about the middle, the wheel at the pointer, a click on the
   fitted picture to twice at that point and a click on a zoomed one back

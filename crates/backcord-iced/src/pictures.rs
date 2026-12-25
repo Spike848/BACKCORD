@@ -280,6 +280,50 @@ impl Pictures {
         self.fitter.borrow_mut().forget();
     }
 
+    /// What they take, for DevTools' memory table. The previews aren't here:
+    /// their pixels are the core's.
+    pub fn held(&self) -> Vec<backcord_core::held::Row> {
+        use backcord_core::held::Row;
+        let row = |name: &'static str, (bytes, count): (usize, usize)| {
+            Row::new("Window's pictures", name, bytes as u64, count)
+        };
+        let sizes = |sizes: Vec<usize>| (sizes.iter().sum::<usize>(), sizes.len());
+        let scaled = self.scaled.borrow();
+        let copies = scaled
+            .values()
+            .flat_map(|copies| copies.held.values())
+            .map(|(_, copy)| crate::canvas::pixels(copy))
+            .collect();
+        let halos = self.halos.borrow();
+        let halos = halos
+            .values()
+            .flat_map(|halos| halos.held.values())
+            .filter_map(|(_, halo)| halo.as_ref())
+            .map(crate::canvas::pixels)
+            .collect();
+        let (marks, emoji) = (self.marks.borrow(), self.emoji.borrow());
+        let small = marks
+            .values()
+            .chain(emoji.values().flatten())
+            .map(crate::canvas::pixels)
+            .collect();
+        let fitter = self.fitter.borrow();
+        let fitted = fitter
+            .done
+            .values()
+            .map(|(_, copy)| crate::canvas::pixels(copy))
+            .collect();
+        let [playing, resting] = self.players.held();
+        vec![
+            row("Copies at the sizes shown", sizes(copies)),
+            row("Copies in messages", sizes(fitted)),
+            row("Neon halos", sizes(halos)),
+            row("Marks and small emoji", sizes(small)),
+            row("Frames of moving pictures", playing),
+            row("Frames of those off screen", resting),
+        ]
+    }
+
     /// Whether nothing is kept: no image, copy, mark or player.
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
@@ -310,7 +354,9 @@ pub(crate) mod budget;
 mod decoding;
 mod tape;
 use decoding::{Decoding, Ready};
-pub(crate) use decoding::{spent as decode_spent, threads as decode_threads};
+pub(crate) use decoding::{
+    later as decode_later, spent as decode_spent, threads as decode_threads,
+};
 
 /// Plays a moving picture at its own delays, each frame in the renderer's
 /// byte order and fitted to the size it's drawn at. The frames are decoded a
@@ -547,6 +593,12 @@ impl Player {
             Frames::Waiting { .. } | Frames::Reeled => 0,
         };
         self.picture.rgba.len() + reel + ahead
+    }
+
+    /// The bytes of the frames it keeps and has ready, without its
+    /// picture's.
+    pub fn frame_bytes(&self) -> usize {
+        self.bytes().saturating_sub(self.picture.rgba.len())
     }
 
     /// Playing `picture` from a reel of its frames already drawn at `to`:
@@ -998,9 +1050,9 @@ pub struct Face<'a> {
     pub dotted: bool,
     /// Round whatever the roundness of avatars says.
     pub round: bool,
-    /// The speaking ring, top and foot colours: over the picture's edge
-    /// and under its decoration, as Discord's.
-    pub ring: Option<(iced::Color, iced::Color)>,
+    /// The speaking ring, top and foot colours, and when it's lit: over the
+    /// picture's edge and under its decoration, as Discord's.
+    pub ring: Option<((iced::Color, iced::Color), backcord_iced_kit::tile::Lamp)>,
     /// The picture itself, for one with no address yet: just picked in the
     /// profile editor, and not saved.
     pub picked: Option<Arc<Picture>>,
@@ -1027,7 +1079,10 @@ impl<'a> Face<'a> {
     }
 
     /// The speaking ring, over the picture's edge, under the decoration.
-    pub fn ring(self, ring: Option<(iced::Color, iced::Color)>) -> Self {
+    pub fn ring(
+        self,
+        ring: Option<((iced::Color, iced::Color), backcord_iced_kit::tile::Lamp)>,
+    ) -> Self {
         Self { ring, ..self }
     }
 
@@ -1830,8 +1885,9 @@ impl<'a> crate::ctx::Ctx<'a> {
                 stack![self.avatar_tinted(url, name, key.unwrap_or(name), size, radius, opacity)]
             }
         };
-        if let Some((top, bottom)) = ring {
-            let ring = backcord_iced_kit::tile::Ring::new(2.0, size / 2.0, Some((top, bottom)));
+        if let Some((colours, lamp)) = ring {
+            let ring =
+                backcord_iced_kit::tile::Ring::new(2.0, size / 2.0, Some(colours)).lamp(lamp);
             layers = layers.push(iced::widget::container(ring).width(size).height(size));
         }
         if let Some(decoration) = decoration {

@@ -12,6 +12,7 @@
 
 use std::{
     f32::consts::TAU,
+    rc::Rc,
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -21,10 +22,14 @@ use iced::{
     advanced::{Shell, renderer},
     gradient, window,
 };
+use iced_wgpu::swap::Shape;
 
 use crate::{
     app::Message,
-    widgets::{At, Hooks, Inner, Wrap},
+    widgets::{
+        At, Hooks, Inner, Wrap,
+        parts::{self, Painted},
+    },
 };
 
 type Renderer = iced::Renderer;
@@ -111,6 +116,39 @@ pub fn glow<'a>(chip: Element<'a, Message>, radius: f32, moving: bool) -> Elemen
     Wrap::new(chip, Glow { radius, moving }).into()
 }
 
+/// The glow round a chip in `chip`, its corners `radius` round, `t` of the
+/// way through its cycle.
+fn shapes(chip: Rectangle, radius: f32, t: f32) -> Vec<Shape> {
+    let ring = chip.expand(RING);
+    let border = Border::default().rounded(radius + RING);
+    // The soft light round it, in the hue of the moment.
+    let light = hue(t);
+    let soft = renderer::Quad {
+        bounds: ring,
+        border,
+        shadow: Shadow {
+            color: Color { a: 0.55, ..light },
+            offset: Vector::ZERO,
+            blur_radius: BLUR,
+        },
+        ..Default::default()
+    };
+    // The rainbow edge, turning as its hues flow.
+    let edge = (0..STOPS).fold(gradient::Linear::new(Radians(t * TAU)), |edge, stop| {
+        let at = f32::from(stop) / f32::from(STOPS - 1);
+        edge.add_stop(at, hue(t + at))
+    });
+    let rainbow = renderer::Quad {
+        bounds: ring,
+        border,
+        ..Default::default()
+    };
+    vec![
+        Shape::Quad(soft, light.into()),
+        Shape::Quad(rainbow, Background::Gradient(edge.into())),
+    ]
+}
+
 /// A super reaction's chip with its glow (see the module).
 struct Glow {
     radius: f32,
@@ -118,11 +156,11 @@ struct Glow {
 }
 
 impl Hooks<Message> for Glow {
-    type State = crate::widgets::Stateless;
+    type State = parts::Key;
 
     fn update(
         &mut self,
-        _state: &mut crate::widgets::Stateless,
+        key: &mut parts::Key,
         event: &iced::Event,
         at: At,
         shell: &mut Shell<'_, Message>,
@@ -131,50 +169,26 @@ impl Hooks<Message> for Glow {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
             && let Some(next) = next_frame(self.moving, at.child, at.viewport, *now)
         {
-            shell.request_redraw_at(next);
+            parts::asks(key, shell, *now, next);
         }
         child.update(shell);
     }
 
     fn draw(
         &self,
-        _state: &crate::widgets::Stateless,
+        key: &parts::Key,
         renderer: &mut Renderer,
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        use iced::advanced::Renderer as _;
+        let (chip, radius) = (at.child, self.radius);
         let t = phase(self.moving, Instant::now());
-        let ring = at.child.expand(RING);
-        let border = Border::default().rounded(self.radius + RING);
-        // The soft light round it, in the hue of the moment.
-        let light = hue(t);
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds: ring,
-                border,
-                shadow: Shadow {
-                    color: Color { a: 0.55, ..light },
-                    offset: Vector::ZERO,
-                    blur_radius: BLUR,
-                },
-                ..Default::default()
-            },
-            light,
-        );
-        // The rainbow edge, turning as its hues flow.
-        let edge = (0..STOPS).fold(gradient::Linear::new(Radians(t * TAU)), |edge, stop| {
-            let at = f32::from(stop) / f32::from(STOPS - 1);
-            edge.add_stop(at, hue(t + at))
+        parts::draw(key, renderer, shapes(chip, radius, t), || {
+            Rc::new(move |now| Painted {
+                shapes: shapes(chip, radius, phase(true, now)),
+                due: parts::due(now, crate::video::next_frame(now)),
+            })
         });
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds: ring,
-                border,
-                ..Default::default()
-            },
-            Background::Gradient(edge.into()),
-        );
         child(renderer);
     }
 }
@@ -182,6 +196,16 @@ impl Hooks<Message> for Glow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whatever its hue, it's a quad and a gradient: each frame of it takes
+    /// the last one's place in the window.
+    #[test]
+    fn its_frames_take_each_others_place() {
+        let chip = Rectangle::with_size(iced::Size::new(40.0, 20.0));
+        let (now, later) = (shapes(chip, 8.0, 0.1), shapes(chip, 8.0, 0.4));
+        assert_eq!(now.len(), 2);
+        assert!(now != later && iced_wgpu::swap::alike(&now, &later));
+    }
 
     #[test]
     fn the_hue_goes_round_the_colour_wheel() {

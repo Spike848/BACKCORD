@@ -38,6 +38,34 @@ fn the_requests_screen_stands_in_for_a_conversation() {
     );
 }
 
+/// Where a room was last found is only where it's looked for first.
+#[test]
+fn rooms_are_found_where_they_are_now() {
+    let mut app = connected();
+    let state = &mut app.state;
+    let id = |room: Option<&Arc<ChatRoom>>| room.map(|room| room.id.clone());
+    assert_eq!(id(state.room("games")).as_deref(), Some("games"));
+    state.rooms.reverse();
+    assert_eq!(id(state.room("games")).as_deref(), Some("games"));
+    state.rooms.retain(|room| room.id != "games");
+    assert_eq!(id(state.room("games")), None);
+
+    assert_eq!(id(state.dm_room("bob")), None);
+    for room in &mut state.rooms {
+        if room.id == "dm" {
+            Arc::make_mut(room).person = Some("bob".into());
+        }
+    }
+    state.list_changes += 1;
+    assert_eq!(
+        id(state.dm_room("bob")).as_deref(),
+        Some("dm"),
+        "a DM since"
+    );
+    state.rooms.reverse();
+    assert_eq!(id(state.dm_room("bob")).as_deref(), Some("dm"));
+}
+
 #[test]
 fn locked_channels_show_without_asking_for_their_messages() {
     let mut app = Application::default();

@@ -117,6 +117,11 @@ pub struct Boomerang {
 }
 
 impl Boomerang {
+    /// The bytes of its pictures that stay in memory.
+    pub fn in_memory(&self) -> usize {
+        self.frames.memory
+    }
+
     /// The pictures of `file`, within `width` by `height`, each changed by
     /// `each` (as RGBA, with its size); none for a still, or what can't be
     /// read. It takes seconds: not for the window's thread.
@@ -182,9 +187,30 @@ impl Boomerang {
         if self.whole {
             return Some(bytes.into_owned());
         }
-        let picture = image::load_from_memory(&bytes).ok()?;
-        Some(picture.into_rgba8().into_raw())
+        unpacked(&bytes)
     }
+}
+
+/// The pixels of a picture as [`packed`], as RGBA. A JPEG's are decoded
+/// straight into it: through the `image` crate they'd come without their
+/// alpha, in a buffer of their own, to be gone over again, for each picture
+/// a moving background shows.
+fn unpacked(bytes: &[u8]) -> Option<Vec<u8>> {
+    use zune_jpeg::zune_core::{
+        bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions,
+    };
+    if !bytes.starts_with(&[0xff, 0xd8]) {
+        let picture = image::load_from_memory(bytes).ok()?;
+        return Some(picture.into_rgba8().into_raw());
+    }
+    // As the `image` crate asks for it, but for the alpha.
+    let options = DecoderOptions::default()
+        .set_strict_mode(false)
+        .jpeg_set_out_colorspace(ColorSpace::RGBA);
+    zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options)
+        .decode()
+        .inspect_err(|error| tracing::debug!(%error, "could not read a background's picture"))
+        .ok()
 }
 
 fn packed(rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
@@ -279,6 +305,57 @@ mod tests {
             kept += 1;
         }
         assert_eq!((kept, shelf.memory), (8, WITHOUT_FILE));
+    }
+
+    /// Pixels that vary in every way, `alpha` see-through.
+    fn varied(width: u32, height: u32, alpha: u8) -> Vec<u8> {
+        (0..width * height)
+            .flat_map(|at| {
+                let (x, y) = (at % width, at / width);
+                let grain = (at.wrapping_mul(2_654_435_761) >> 27) as u8;
+                [
+                    (x * 255 / width) as u8,
+                    ((x / 8 + y / 8) % 2 * 200) as u8 + grain,
+                    (y * 255 / height) as u8,
+                    alpha,
+                ]
+            })
+            .collect()
+    }
+
+    /// A picture read straight into RGBA is, to the byte, the one the
+    /// `image` crate reads, whatever its width.
+    #[test]
+    fn a_picture_is_read_as_the_image_crate_reads_it() {
+        for (width, height) in [(1280, 720), (640, 360), (359, 201), (17, 9), (7, 5)] {
+            for alpha in [255, 100] {
+                let data = packed(&varied(width, height, alpha), width, height).expect("packed");
+                let picture = image::load_from_memory(&data).expect("read");
+                let ours = unpacked(&data).expect("read");
+                assert!(ours == picture.into_rgba8().into_raw(), "{width}x{height}");
+            }
+        }
+    }
+
+    /// Measures reading a background's picture both ways.
+    /// `cargo test --profile measure -p backcord-core --lib measure_a_background -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn measure_a_background() {
+        let data = packed(&varied(1280, 720, 255), 1280, 720).expect("packed");
+        let time = |read: &dyn Fn() -> usize| {
+            let began = std::time::Instant::now();
+            for _ in 0..200 {
+                assert_eq!(std::hint::black_box(read()), 1280 * 720 * 4);
+            }
+            began.elapsed() / 200
+        };
+        let image = time(&|| {
+            let picture = image::load_from_memory(&data).expect("read");
+            picture.into_rgba8().into_raw().len()
+        });
+        let straight = time(&|| unpacked(&data).expect("read").len());
+        println!("a 1280 by 720 picture: {image:?} through image, {straight:?} straight");
     }
 
     #[test]

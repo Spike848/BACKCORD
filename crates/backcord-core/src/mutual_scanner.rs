@@ -17,7 +17,7 @@
 //! matches.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -34,6 +34,8 @@ pub const MOST_PROFILES: usize = 5_000;
 pub const MOST_RUNS: usize = 50;
 /// How long changes rest before they're written: one write for a burst.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
+/// The most profiles written beside the whole before it's written again.
+const LATEST: usize = 250;
 
 /// What a profile opened said this account shares with someone: servers
 /// and friends, each by id and name.
@@ -142,11 +144,149 @@ pub fn scan(
 }
 
 /// What's kept: the profiles' mutuals by user id, and the runs, oldest
-/// first.
-#[derive(Debug, Default, Serialize, Deserialize)]
+/// first. On disk it's whole, or the runs and the profiles learned since it
+/// was, which name the whole one they go with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Kept {
     learned: HashMap<String, Learned>,
     runs: Vec<Run>,
+    /// How often it was written whole.
+    #[serde(default)]
+    stamp: u64,
+    /// The profiles the whole on disk hasn't as they are.
+    #[serde(skip)]
+    fresh: HashSet<String>,
+    /// The whole on disk isn't this one's.
+    #[serde(skip)]
+    rewrite: bool,
+    /// A run it hasn't was noted, or some of this is only apart.
+    #[serde(skip)]
+    apart: bool,
+}
+
+/// What a write puts on disk.
+#[derive(Debug, PartialEq, Eq)]
+enum Part {
+    Whole(Kept),
+    Latest(Kept),
+}
+
+impl Part {
+    /// Writes it; whether it's kept.
+    fn keep(&self) -> bool {
+        match self {
+            Self::Whole(kept) => cache::keep_mutual_scanner(Some(kept)),
+            Self::Latest(changes) => {
+                cache::keep_mutual_scanner_latest(changes);
+                true
+            }
+        }
+    }
+}
+
+impl Kept {
+    /// What's kept as it was on disk: the whole, with what changed since on
+    /// top, unless the whole was written after it.
+    fn read(whole: Option<Self>, latest: Option<Self>) -> Self {
+        // A BACKCORD before 1.9.9 wrote it, without a stamp.
+        if whole.as_ref().is_some_and(|whole| whole.stamp == 0)
+            && latest.as_ref().is_some_and(|latest| latest.stamp > 0)
+        {
+            return Self::read_older(whole, latest);
+        }
+        let mut kept = whole.unwrap_or_default();
+        kept.apart = latest.is_some();
+        if let Some(latest) = latest.filter(|latest| latest.stamp >= kept.stamp) {
+            // The one it goes with isn't there.
+            kept.rewrite = latest.stamp > kept.stamp;
+            kept.stamp = latest.stamp;
+            kept.runs = latest.runs;
+            for (user, learned) in latest.learned {
+                kept.put(user, learned);
+            }
+        }
+        kept
+    }
+
+    /// As [`Self::read`], the whole written after the changes by a BACKCORD
+    /// before 1.9.9, which neither read nor deleted them: what either says is
+    /// kept, each profile as it was opened last.
+    fn read_older(whole: Option<Self>, latest: Option<Self>) -> Self {
+        let mut kept = whole.unwrap_or_default();
+        let latest = latest.unwrap_or_default();
+        kept.stamp = kept.stamp.max(latest.stamp);
+        kept.rewrite = true;
+        for run in latest.runs {
+            if !kept.runs.contains(&run) {
+                kept.runs.push(run);
+            }
+        }
+        kept.runs.sort_by_key(|run| run.at);
+        let over = kept.runs.len().saturating_sub(MOST_RUNS);
+        kept.runs.drain(..over);
+        for (user, learned) in latest.learned {
+            let known = kept.learned.get(&user);
+            if known.is_none_or(|known| known.at < learned.at) {
+                kept.put(user, learned);
+            }
+        }
+        kept
+    }
+
+    /// Empties it. How often it was written goes on: changes still on disk are
+    /// older than the next whole, and stay out.
+    fn empty(&mut self) {
+        *self = Self {
+            stamp: self.stamp,
+            rewrite: true,
+            ..Self::default()
+        };
+    }
+
+    /// Has the next write be the whole if it hasn't some of this yet; whether
+    /// that is so.
+    fn fold(&mut self) -> bool {
+        self.rewrite |= self.apart || !self.fresh.is_empty();
+        self.rewrite
+    }
+
+    /// Keeps what a profile said, the longest since opened going past
+    /// [`MOST_PROFILES`].
+    fn put(&mut self, user: String, learned: Learned) {
+        if self.learned.len() >= MOST_PROFILES
+            && !self.learned.contains_key(&user)
+            && let Some(oldest) = self
+                .learned
+                .iter()
+                .min_by_key(|(_, known)| known.at)
+                .map(|(id, _)| id.clone())
+        {
+            self.learned.remove(&oldest);
+            self.fresh.remove(&oldest);
+        }
+        self.fresh.insert(user.clone());
+        self.learned.insert(user, learned);
+    }
+
+    /// What's to be written now: only what changed, unless that's more than
+    /// [`LATEST`] profiles. A whole counts as written from here on.
+    fn part(&mut self) -> Part {
+        if !self.rewrite && self.fresh.len() <= LATEST {
+            self.apart = true;
+            let fresh = |user: &String| Some((user.clone(), self.learned.get(user)?.clone()));
+            return Part::Latest(Self {
+                learned: self.fresh.iter().filter_map(fresh).collect(),
+                runs: self.runs.clone(),
+                stamp: self.stamp,
+                ..Self::default()
+            });
+        }
+        self.stamp += 1;
+        self.fresh.clear();
+        self.rewrite = false;
+        self.apart = false;
+        Part::Whole(self.clone())
+    }
 }
 
 struct Store {
@@ -155,6 +295,9 @@ struct Store {
 }
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
+/// Held by the one writing, so an older one never lands last; [`STORE`]
+/// isn't held meanwhile, which the window reads.
+static WRITING: Mutex<()> = Mutex::new(());
 static VERSION: AtomicU64 = AtomicU64::new(0);
 static SAVING: AtomicBool = AtomicBool::new(false);
 /// Mutual Scanner is on, as Settings say: off unless turned on.
@@ -203,17 +346,7 @@ pub fn learn(user: &str, servers: Vec<(String, String)>, friends: Vec<(String, S
         if same {
             return false;
         }
-        if kept.learned.len() >= MOST_PROFILES
-            && !kept.learned.contains_key(user)
-            && let Some(oldest) = kept
-                .learned
-                .iter()
-                .min_by_key(|(_, known)| known.at)
-                .map(|(id, _)| id.clone())
-        {
-            kept.learned.remove(&oldest);
-        }
-        kept.learned.insert(user.to_owned(), learned);
+        kept.put(user.to_owned(), learned);
         true
     });
     if new {
@@ -255,7 +388,7 @@ pub fn learn_kept(found: impl IntoIterator<Item = (String, Learned)>) -> usize {
                 break;
             }
             if user.parse::<u64>().is_ok() && !kept.learned.contains_key(&user) {
-                kept.learned.insert(user, learned);
+                kept.put(user, learned);
                 taken += 1;
             }
         }
@@ -395,6 +528,7 @@ pub fn runs() -> Vec<Run> {
 pub fn note_run(run: Run) {
     with(|kept| {
         kept.runs.push(run);
+        kept.apart = true;
         let over = kept.runs.len().saturating_sub(MOST_RUNS);
         kept.runs.drain(..over);
     });
@@ -403,10 +537,19 @@ pub fn note_run(run: Run) {
 
 /// Forgets the runs and what profiles said, on disk too.
 pub fn clear() {
-    with(|kept| *kept = Kept::default());
+    with(Kept::empty);
     VERSION.fetch_add(1, Ordering::Relaxed);
     if cache::keeps_files() {
-        std::thread::spawn(|| cache::keep_mutual_scanner(None::<&()>));
+        std::thread::spawn(|| {
+            {
+                let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+                cache::keep_mutual_scanner(None::<&()>);
+                // Those learned meanwhile may have been written, and gone.
+                with(|kept| kept.rewrite = true);
+            }
+            // Written over, should a file not have let itself be deleted.
+            changed();
+        });
     }
 }
 
@@ -440,7 +583,20 @@ pub fn observe(snapshot: &Snapshot) {
 /// Reads what's kept for the account `me`, unless it was; what was learned
 /// meanwhile goes on top. Another account's goes.
 fn load(me: &str) {
-    let read: Kept = cache::mutual_scanner().unwrap_or_default();
+    let halves = cache::Halves::MutualScanner;
+    let older = halves.whole_is_newer();
+    let (whole, latest): (Option<Kept>, Option<Kept>) =
+        (cache::mutual_scanner(), cache::mutual_scanner_latest());
+    // What was written apart goes in the whole at once, when BACKCORD ended
+    // without closing; and one without a stamp gets it.
+    let fold = halves.all_read([whole.is_some(), latest.is_some()])
+        && (latest.is_some() || whole.as_ref().is_some_and(|whole| whole.stamp == 0));
+    let mut read = if older && whole.as_ref().is_some_and(|whole| whole.stamp == 0) {
+        Kept::read_older(whole, latest)
+    } else {
+        Kept::read(whole, latest)
+    };
+    read.rewrite |= fold;
     {
         let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
         let store = store.get_or_insert_with(|| Store {
@@ -452,20 +608,31 @@ fn load(me: &str) {
         }
         let caught = std::mem::replace(&mut store.kept, read);
         if store.owner.is_none() {
-            store.kept.learned.extend(caught.learned);
+            for (user, learned) in caught.learned {
+                store.kept.put(user, learned);
+            }
+            store.kept.apart |= !caught.runs.is_empty();
             store.kept.runs.extend(caught.runs);
         }
         store.owner = Some(me.to_owned());
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
+    if fold {
+        write();
+    }
 }
 
 /// Writes what's kept and lets go of it, as BACKCORD leaves its account: a
 /// write still waiting would keep it as the next account's.
 pub(crate) fn leave_account() {
-    let left = STORE.lock().unwrap_or_else(PoisonError::into_inner).take();
-    if let Some(left) = left.filter(|left| left.owner.is_some()) {
-        cache::keep_mutual_scanner(Some(&left.kept));
+    {
+        let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        let left = STORE.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(mut left) = left.filter(|left| left.owner.is_some())
+            && left.kept.fold()
+        {
+            left.kept.part().keep();
+        }
     }
     *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
     VERSION.fetch_add(1, Ordering::Relaxed);
@@ -485,20 +652,30 @@ fn changed() {
     }
 }
 
-/// Writes what's kept at once if a write is waiting, as BACKCORD closes.
+/// Writes what the whole on disk hasn't into it at once, as BACKCORD closes: the
+/// next BACKCORD may be one that reads nothing else.
 pub fn flush() {
-    if SAVING.swap(false, Ordering::AcqRel) {
-        write();
-    }
+    save(true);
 }
 
-/// Writes what's kept, unless it wasn't read yet.
+/// Writes what changed of what's kept.
 fn write() {
-    let store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(store) = store.as_ref()
-        && store.owner.is_some()
-    {
-        cache::keep_mutual_scanner(Some(&store.kept));
+    save(false);
+}
+
+/// Writes what changed of what's kept, unless it wasn't read yet. To `fold`
+/// is to write all of it when some isn't in the whole, and nothing otherwise.
+fn save(fold: bool) {
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let part = {
+        let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+        store
+            .as_mut()
+            .filter(|store| store.owner.is_some())
+            .and_then(|store| (!fold || store.kept.fold()).then(|| store.kept.part()))
+    };
+    if part.is_some_and(|part| !part.keep()) {
+        with(|kept| kept.rewrite = true);
     }
 }
 
@@ -516,6 +693,102 @@ mod tests {
                 .collect(),
             ..Member::default()
         }
+    }
+
+    /// Each profile opened wrote all 5,000 again, with them locked meanwhile.
+    #[test]
+    fn only_what_was_learned_since_is_written() {
+        let learned = |at: u64| Learned {
+            at,
+            ..Learned::default()
+        };
+        let mut kept = Kept::default();
+        for user in 0..MOST_PROFILES as u64 {
+            kept.put(user.to_string(), learned(user));
+        }
+        let Part::Whole(whole) = kept.part() else {
+            panic!("past so many, all of it");
+        };
+        // Someone new, for whom the oldest goes; someone opened again.
+        kept.put("9000".into(), learned(9000));
+        kept.put("7".into(), learned(9001));
+        kept.runs.push(Run {
+            at: 9002,
+            ..Run::default()
+        });
+        let Part::Latest(latest) = kept.part() else {
+            panic!("only what changed");
+        };
+        assert_eq!(latest.learned.len(), 2);
+        // On disk and back, as serde writes them.
+        let disk = |kept: &Kept| -> Kept {
+            serde_json::from_str(&serde_json::to_string(kept).unwrap()).unwrap()
+        };
+        let mut read = Kept::read(Some(disk(&whole)), Some(disk(&latest)));
+        assert_eq!(read.learned, kept.learned);
+        assert_eq!(read.runs, kept.runs);
+        assert_eq!(read.part(), Part::Latest(latest.clone()), "still to go");
+        // Changes a later whole has already are left out.
+        read.rewrite = true;
+        let Part::Whole(newer) = read.part() else {
+            panic!("all of it");
+        };
+        let emptied = Kept {
+            runs: vec![],
+            ..newer
+        };
+        assert!(
+            Kept::read(Some(emptied), Some(latest.clone()))
+                .runs
+                .is_empty()
+        );
+        // And without the whole, they're what's left.
+        assert_eq!(Kept::read(None, Some(latest)).learned.len(), 2);
+    }
+
+    /// BACKCORD 1.9.8 knows only the whole: started in between, it writes that
+    /// anew, without a stamp, beside changes it never saw.
+    #[test]
+    fn what_changed_goes_in_the_whole_and_outlives_an_older_backcord() {
+        let learned = |at: u64| Learned {
+            at,
+            ..Learned::default()
+        };
+        let run = |at: u64| Run {
+            at,
+            ..Run::default()
+        };
+        let mut kept = Kept::default();
+        assert!(!kept.fold(), "nothing to write");
+        kept.put("1".into(), learned(1));
+        assert!(matches!(kept.part(), Part::Latest(_)));
+        // As BACKCORD closes, all goes in the whole.
+        assert!(kept.fold());
+        let Part::Whole(whole) = kept.part() else {
+            panic!("all of it");
+        };
+        assert!(whole.learned.contains_key("1"));
+        assert!(!kept.fold(), "it's all there");
+        kept.put("2".into(), learned(2));
+        kept.runs.push(run(2));
+        let Part::Latest(latest) = kept.part() else {
+            panic!("only what changed");
+        };
+        let mut older = Kept { stamp: 0, ..whole };
+        older.learned.insert("3".into(), learned(3));
+        older.runs.push(run(3));
+        let mut read = Kept::read(Some(older), Some(latest.clone()));
+        assert_eq!(read.learned.len(), 3);
+        let runs: Vec<u64> = read.runs.iter().map(|run| run.at).collect();
+        assert_eq!(runs, [2, 3]);
+        assert!(matches!(read.part(), Part::Whole(whole) if whole.stamp > latest.stamp));
+        // Emptied, changes still on disk stay out.
+        kept.empty();
+        let Part::Whole(emptied) = kept.part() else {
+            panic!("all of it");
+        };
+        let read = Kept::read(Some(emptied), Some(latest));
+        assert!(read.learned.is_empty());
     }
 
     #[test]

@@ -475,7 +475,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         let timeout = voice
             .room
             .as_deref()
-            .and_then(|id| state.rooms.iter().find(|room| room.id == id))
+            .and_then(|id| state.room(id))
             .and_then(|room| room.timed_out_until)
             .filter(|until| *until > backcord_core::clock::now_ms());
         if let Some(until) = timeout {

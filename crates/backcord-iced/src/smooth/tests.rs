@@ -848,6 +848,14 @@ fn the_window_draws_a_smoothed_sources_frames_and_pictures() {
     let drawn = draw_smoothed(gpu, &mut pipeline, &b, pixels, Show::Real(b.id()));
     assert!(most_apart(&drawn, &second) <= 1, "then the frame");
     pipeline.trim();
+    // Its window minimized, no frame ends any more: asked to rest, it lets
+    // go of the frames, and of the weights a minute later.
+    let start = Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
+    assert!(pipeline.rest_at(after(3)) && !pipeline.keeps("test"));
+    assert!(pipeline.smoother().ready(), "the weights wait");
+    assert!(!pipeline.rest_at(after(64)));
+    assert!(!pipeline.smoother().ready());
 }
 
 /// A sender that films smaller or larger, keeping its shape, is smoothed

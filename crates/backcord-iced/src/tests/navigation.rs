@@ -784,7 +784,7 @@ fn the_account_cards_avatar_rings_while_its_microphone_carries_voice() {
             deafened: false,
             server_muted: false,
             server_deafened: false,
-            speaking: true,
+            speaking: true.into(),
             connected: true,
             problem: None,
             streaming: false,

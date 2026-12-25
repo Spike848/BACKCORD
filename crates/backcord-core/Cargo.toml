@@ -51,6 +51,9 @@ pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
 # Discord's large badge pictures are SVGs; the window's kit builds it too.
 resvg = { version = "0.49", default-features = false }
+# A moving background's pictures read straight into RGBA (`boomerang.rs`);
+# the version the image crate decodes with.
+zune-jpeg = "0.5.15"
 # An animated GIF's frame timings, read without decoding its pictures; the
 # version the image crate decodes with.
 gif = "0.14"

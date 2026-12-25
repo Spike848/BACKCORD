@@ -613,6 +613,7 @@ dependencies = [
  "x264-src",
  "zbus",
  "zip 9.9.0",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -701,6 +702,7 @@ name = "backcord-iced-kit"
 version = "0.1.0"
 dependencies = [
  "iced",
+ "iced_runtime",
  "iced_test",
  "iced_tiny_skia",
  "iced_wgpu",
@@ -3876,8 +3878,6 @@ dependencies = [
 [[package]]
 name = "iced_futures"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c0c85ccad42dfbec7293c36c018af0ea0dbcc52d137a4a9a0b0f6822a3fdf0a"
 dependencies = [
  "futures",
  "iced_core",
@@ -4019,8 +4019,6 @@ dependencies = [
 [[package]]
 name = "iced_winit"
 version = "0.14.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7589888c8e951899cc688247a69933bb7a0511f0b4b2e122ac3fcd5dacb37f72"
 dependencies = [
  "iced_debug",
  "iced_program",

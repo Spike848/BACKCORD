@@ -37,7 +37,7 @@ fn on_stage(topic: Option<&str>, owner: bool, audience: bool, requested: bool) -
         deafened: false,
         server_muted: false,
         server_deafened: false,
-        speaking: false,
+        speaking: false.into(),
         connected: true,
         problem: None,
         streaming: false,

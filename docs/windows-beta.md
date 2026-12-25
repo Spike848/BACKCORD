@@ -59,10 +59,14 @@ says so in the window and turns the setting off
 The program's manifest (`packaging/windows/backcord.manifest`, built in by
 `backcord.rc`) gives it the segment heap, on Windows 10 2004 and later: with
 a real account it keeps about 25–30 MB less private memory than the default
-heap did, at the same processor time. What the heap keeps free for later goes
-back to Windows 15 s after each connection to Discord and once the window has
-been minimized for 5 s (`backcord_core::memory::free_unused`); nothing in use
-is paged out.
+heap did, at the same processor time. By itself that heap keeps the
+pages of nearly every small block freed and about 50 MB of larger ones', so
+BACKCORD has it give them back
+(`backcord_core::memory::free_unused`): 15 s after each connection to
+Discord, 30 s after a channel closes, 5 s after a call ends or the window is
+minimized, and from the first of these on every 30 s while there's something
+to give back, down to every 2 minutes at rest. Nothing in use is paged out,
+and it runs on a thread of its own.
 
 ## First two-machine check
 

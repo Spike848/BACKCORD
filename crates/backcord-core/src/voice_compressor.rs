@@ -93,6 +93,30 @@ pub(crate) fn rung_out(value: f32) -> f32 {
     if value.abs() < 1e-15 { 0.0 } else { value }
 }
 
+/// As [`rung_out`], a filter's state.
+pub(crate) fn rung_out_f64(value: f64) -> f64 {
+    if value.abs() < 1e-15 { 0.0 } else { value }
+}
+
+/// `value` as the nearest sample, halves away from 0, and the loudest one
+/// past what a sample holds. `f32::round` would be a call into the C library
+/// for each sample on the processors BACKCORD is built for; adding just under
+/// a half and cutting the rest off gives the same number.
+pub(crate) fn sample(value: f32) -> i16 {
+    (value + 0.499_999_97_f32.copysign(value)) as i16
+}
+
+/// As [`sample`], from an `f64`.
+pub(crate) fn sample_f64(value: f64) -> i16 {
+    (value + 0.499_999_999_999_999_94_f64.copysign(value)) as i16
+}
+
+/// The full scale gain of `decibels`: 10^(dB/20), by the exponential, which
+/// takes less than `powf`.
+pub(crate) fn gain(decibels: f32) -> f32 {
+    (decibels * (std::f32::consts::LN_10 / 20.0)).exp()
+}
+
 impl Compressor {
     /// Compresses `samples`, 48 kHz interleaved stereo, in place, both
     /// channels by the same gain.
@@ -107,26 +131,31 @@ impl Compressor {
         let detection = coefficient(DETECTION);
         let attack = coefficient(attack);
         let release = coefficient(release);
+        // The power the knee starts at: a voice under it isn't turned down,
+        // whatever its level is.
+        let quiet = 10f32.powf((threshold - KNEE / 2.0) / 10.0);
         for pair in samples.chunks_exact_mut(2) {
             let peak = f32::from(pair[0].unsigned_abs().max(pair[1].unsigned_abs())) / 32768.0;
             self.power += (peak * peak - self.power) * detection;
-            let level = 10.0 * (self.power + 1e-12).log10();
-            let target = reduction(level, threshold, ratio);
+            let target = if self.power < quiet {
+                0.0
+            } else {
+                let level = self.power.ln() * (10.0 / std::f32::consts::LN_10);
+                reduction(level, threshold, ratio)
+            };
             let step = if target < self.reduction {
                 attack
             } else {
                 release
             };
             self.reduction += (target - self.reduction) * step;
-            let gain = 10f32.powf((self.reduction + makeup) / 20.0);
-            for sample in pair {
-                *sample = (f32::from(*sample) * gain)
-                    .round()
-                    .clamp(f32::from(i16::MIN), f32::from(i16::MAX))
-                    as i16;
+            let gain = gain(self.reduction + makeup);
+            for value in pair {
+                *value = sample(f32::from(*value) * gain);
             }
         }
         self.power = rung_out(self.power);
+        self.reduction = rung_out(self.reduction);
     }
 }
 
@@ -212,6 +241,64 @@ mod tests {
         for (out, sample) in output[tail..].iter().zip(&input[tail..]) {
             assert!((f32::from(*out) - f32::from(*sample) * share).abs() < 300.0);
         }
+    }
+
+    #[test]
+    fn a_sample_is_the_nearest_as_round_gives_it() {
+        let mut values: Vec<f32> = (-70_000..70_000).map(|half| half as f32 / 2.0).collect();
+        let around: Vec<f32> = values
+            .iter()
+            .flat_map(|value| [value.next_down(), value.next_up()])
+            .collect();
+        values.extend(around);
+        values.extend([-0.0, 1e9, -1e9, f32::NAN, f32::INFINITY]);
+        for value in values {
+            let rounded = value.round().clamp(-32768.0, 32767.0) as i16;
+            assert_eq!(sample(value), rounded, "{value}");
+            let value = f64::from(value);
+            for value in [value.next_down(), value, value.next_up()] {
+                let rounded = value.round().clamp(-32768.0, 32767.0) as i16;
+                assert_eq!(sample_f64(value), rounded, "{value}");
+            }
+        }
+    }
+
+    /// The voice comes out as the level in dB, worked out for each sample
+    /// whatever it is, makes it.
+    #[test]
+    fn it_compresses_as_its_levels_in_decibels_say() {
+        let mut input = Vec::new();
+        for amplitude in [30.0, 600.0, 1_500.0, 30_000.0, 0.0, 9_000.0, 200.0] {
+            input.extend(tone(amplitude, 4_800));
+        }
+        for preset in Preset::ALL {
+            let mut output = input.clone();
+            Compressor::default().process_with(&mut output, preset);
+            let (threshold, ratio, attack, release) = preset.shape();
+            let (attack, release) = (coefficient(attack), coefficient(release));
+            let (mut power, mut down) = (0f32, 0f32);
+            for (pair, out) in input.chunks_exact(2).zip(output.chunks_exact(2)) {
+                let peak = f32::from(pair[0].unsigned_abs()) / 32768.0;
+                power += (peak * peak - power) * coefficient(DETECTION);
+                let target = reduction(10.0 * (power + 1e-12).log10(), threshold, ratio);
+                down += (target - down) * if target < down { attack } else { release };
+                let gain = 10f32.powf((down + preset.makeup()) / 20.0);
+                let expected = (f32::from(pair[0]) * gain).round().clamp(-32768.0, 32767.0);
+                assert!((f32::from(out[0]) - expected).abs() <= 1.0, "{preset:?}");
+            }
+        }
+    }
+
+    /// A quiet voice that goes on for long leaves no gain change so small
+    /// that the processor slows down on it.
+    #[test]
+    fn the_gain_change_comes_to_rest() {
+        let mut compressor = Compressor::default();
+        compressor.process(&mut tone(30_000.0, 9_600));
+        for _ in 0..400 {
+            compressor.process(&mut tone(100.0, 960));
+        }
+        assert_eq!(compressor.reduction, 0.0);
     }
 
     #[test]

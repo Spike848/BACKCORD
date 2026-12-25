@@ -147,9 +147,14 @@ at most eight threads they share (`pictures/decoding.rs`), three to eight ahead 
 the one showing, the picture nearest running out first; a pass of 1 MiB or less
 (6 MiB in the Shop) is kept as drawn and replayed without decoding, within a
 bound for all of them (`Room` in `pictures.rs`). A larger one that loops is kept as
-what changes from frame to frame (`pictures/tape.rs`), 4 MiB each and 48 MiB in all
-at most, and holds only a tenth of a second ready, three frames at the least; past that it decodes each pass. A player no view shows any more rests at its
-frame for 30 seconds, 32 MiB in all, and goes on from there when it shows again. One
+what changes from frame to frame, packed without loss (`pictures/tape.rs`), 4 MiB each and 48 MiB in all
+at most, and holds only 160 ms ready, four frames at the least; past that it decodes each pass. A thread
+is woken once a picture is down to about half its frames ready, with 80 ms and two frames left
+at the least, and fills up all of its pictures. Small ones share a thread rather than each
+waking its own; one whose frames take 8 ms or more to decode waits there until the quick ones are full, and
+no new one joins it while another thread has room. A player no view shows any more rests at its
+frame for 30 seconds, 32 MiB in all, and goes on from there when it shows again; one of those threads lets
+go of it then, though the window stands still or is in the tray. One
 view copies about 32,000 pixels of small pictures itself (`VIEW_FIT_PIXELS`);
 the rest show from their own pixels until the fitter's thread has made their copies. Frames are made at the
 display's pixels where the picture has them. A moving picture decodes only its first

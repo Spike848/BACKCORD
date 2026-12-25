@@ -26,15 +26,15 @@ use crate::{
     pictures::{Face, Icon},
     style::{faded, fill, hex, rounded},
     theme::rgb,
-    tile::{self, GLASS, Tile},
+    tile::{self, GLASS, Lamp, Tile},
     video::{self, Video},
     widgets::{Spot, press::key_button},
 };
 
 mod layout;
 pub use layout::{
-    CORNER, Focus, Pip, Slot, Stage, fake_muted, on_stage, problem, share_status, shown_at,
-    speaking, tiles,
+    CORNER, Focus, Pip, Slot, Stage, fake_muted, light, on_stage, problem, share_status, shown_at,
+    tiles,
 };
 
 /// The room a voice channel's stage leaves for the line over it and the
@@ -493,12 +493,12 @@ pub fn focus_tile(app: &mut App, place: Option<usize>) {
 }
 
 /// A frame by its key, fitted into its tile with `corners` cut round
-/// on `behind` (none full screen).
+/// on `behind` (none full screen), and ringed while the lamp is lit.
 pub fn frame<'a>(
     app: &'a App,
     key: &str,
     corners: Option<(u32, u32)>,
-    ringed: bool,
+    ringed: Option<Lamp>,
 ) -> Option<Element<'a, Message>> {
     frame_with(app, key, corners, ringed, true)
 }
@@ -508,7 +508,7 @@ pub fn frame_with<'a>(
     app: &'a App,
     key: &str,
     corners: Option<(u32, u32)>,
-    ringed: bool,
+    ringed: Option<Lamp>,
     pan: bool,
 ) -> Option<Element<'a, Message>> {
     frame_in(app, key, corners, ringed, pan, app.device_scale())
@@ -519,7 +519,7 @@ pub(crate) fn frame_in<'a>(
     app: &'a App,
     key: &str,
     corners: Option<(u32, u32)>,
-    ringed: bool,
+    ringed: Option<Lamp>,
     pan: bool,
     scale: f32,
 ) -> Option<Element<'a, Message>> {
@@ -1074,18 +1074,19 @@ fn slot_key(voice: &voice::State, slot: Slot) -> String {
     }
 }
 
-/// The speaking ring of the tile at `slot`, top and foot, while they
-/// speak: green, or with Speaking lights in profile colours their
-/// profile's, as neon. None while the wheel has their picture zoomed.
-fn ring(app: &App, slot: Slot) -> Option<(Color, Color)> {
+/// The speaking ring of the tile at `slot`, top and foot, and its lamp, lit
+/// while they speak: green, or with Speaking lights in profile colours their
+/// profile's, as neon. None while they're muted or the wheel has their
+/// picture zoomed.
+fn ring(app: &App, slot: Slot) -> Option<((Color, Color), Lamp)> {
     let Slot::Person(index) = slot else {
         return None;
     };
     let person = &on_stage(&app.client.state().voice)[index];
-    (speaking(person) && !app.video.zoomed(&person.id)).then(|| {
-        super::lights::colours(app.ctx(), &person.person, person.avatar.as_deref())
-            .unwrap_or((app.theme.live, app.theme.live))
-    })
+    let light = light(person).filter(|_| !app.video.zoomed(&person.id))?;
+    let colours = super::lights::colours(app.ctx(), &person.person, person.avatar.as_deref())
+        .unwrap_or((app.theme.live, app.theme.live));
+    Some((colours, super::lights::lamp(light)))
 }
 
 /// One tile on the stage, its avatar sized for a tile `tall` high.
@@ -1133,7 +1134,7 @@ fn stage_tile(
                 info = pointed.then_some(said);
             }
             let status = share_status(voice);
-            let framed = frame(app, OWN_SCREEN, corners, false);
+            let framed = frame(app, OWN_SCREEN, corners, None);
             let note = (!live && framed.is_some()).then_some(status);
             viewers = sharing.and_then(|sharing| stream_viewers(app, &sharing.viewers, None));
             let content =
@@ -1171,7 +1172,7 @@ fn stage_tile(
                 viewers = watch_viewers(&person.id);
                 stop_user = Some(person.id.clone());
                 stream_right = Some(person.id.clone());
-                let content = frame(app, &format!("stream:{}", person.id), corners, false)
+                let content = frame(app, &format!("stream:{}", person.id), corners, None)
                     .unwrap_or_else(|| tile::note(app.look(), None, watch_status(app, &person.id)));
                 (content, Color::BLACK)
             } else {
@@ -1205,7 +1206,9 @@ fn stage_tile(
                 && crate::call::popups::person::video_hidden(app, &person.person);
             let filmed = person.video.as_ref().filter(|_| !video_off).and_then(|_| {
                 // Speaking, its tile glows round its ring (below).
-                let ringed = speaking(person) && !app.video.zoomed(&person.id);
+                let ringed = light(person)
+                    .filter(|_| !app.video.zoomed(&person.id))
+                    .map(super::lights::lamp);
                 frame(app, &person.id, corners, ringed)
             });
             if filmed.is_some()
@@ -1308,7 +1311,10 @@ fn stage_tile(
             let live = person.streaming && person.local;
             // While the wheel has the picture zoomed, no ring or name over it.
             let zoomed = app.video.zoomed(&person.id);
-            let mut tile = Tile::new(size, content, ground).ring_gradient(ring(app, slot));
+            let (colours, lamp) = ring(app, slot).unzip();
+            let mut tile = Tile::new(size, content, ground)
+                .ring_gradient(colours)
+                .lamp(lamp.unwrap_or_default());
             if let Some((top, bottom)) = theme_colours {
                 tile = tile.gradient(top, bottom);
             }
@@ -1559,7 +1565,7 @@ fn tile_name<'a>(
         .voice
         .room
         .as_deref()
-        .and_then(|room| state.rooms.iter().find(|listed| listed.id == room))
+        .and_then(|room| state.room(room))
         .and_then(|room| room.people.iter().find(|listed| listed.id == person.id))
         .and_then(|listed| listed.style.as_deref());
     let look = crate::looks::name_look(
@@ -1600,9 +1606,7 @@ fn tile_color(app: &App, person: &voice::Participant) -> Option<Color> {
     let state = app.client.state();
     let room = state.voice.room.as_deref()?;
     let color = state
-        .rooms
-        .iter()
-        .find(|listed| listed.id == room)?
+        .room(room)?
         .people
         .iter()
         .find(|listed| listed.id == person.id || listed.id == person.person)?
@@ -1697,11 +1701,7 @@ pub fn game<'a>(
     if let Some(friend) = state.friends.iter().find(|friend| friend.id == id) {
         return playing(&friend.activities);
     }
-    state
-        .rooms
-        .iter()
-        .find(|room| room.person.as_deref() == Some(id))
-        .and_then(|room| playing(&room.activities))
+    state.dm_room(id).and_then(|room| playing(&room.activities))
 }
 
 /// What someone plays, in its pill beside their name: the game's icon,

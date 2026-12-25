@@ -2613,6 +2613,8 @@ pub struct Picture {
 /// copy; until then, and without a UI, they're a plain vector.
 pub struct Pixels {
     buffer: Box<dyn PixelBuffer>,
+    /// Counts them while they live ([`crate::held`]); none for no picture's.
+    _held: Option<crate::held::Held>,
 }
 
 /// Memory a picture's RGBA pixels live in.
@@ -2643,7 +2645,11 @@ impl Pixels {
             Some(make) => make(width, height, rgba),
             None => Box::new(rgba),
         };
-        Self { buffer }
+        let held = Some(crate::held::PICTURES.hold(buffer.bytes().len()));
+        Self {
+            buffer,
+            _held: held,
+        }
     }
 
     /// The buffer the pixels are in, when it's a `T`.
@@ -2656,6 +2662,7 @@ impl Default for Pixels {
     fn default() -> Self {
         Self {
             buffer: Box::new(Vec::new()),
+            _held: None,
         }
     }
 }
@@ -5836,6 +5843,9 @@ pub enum DiscordCommand {
     /// [`DiscordCommand::Pictures`], that haven't come yet: nothing will show
     /// them.
     CancelPictures(Vec<String>),
+    /// Adds what the Discord side's memory is taken by to the sheet, each
+    /// part when it's worked out; no event follows. See [`crate::held`].
+    Weigh(crate::held::Sheet),
     /// A Discord wishlist by its id; [`Event::Wishlist`] follows.
     Wishlist {
         id: String,
@@ -10718,10 +10728,28 @@ pub enum OwnNotice {
 enum Wake {
     Command(Option<Command>),
     Voice(bool),
+    /// Who speaks in the call changed.
+    #[cfg(feature = "discord")]
+    Speakers,
     #[cfg(feature = "matrix")]
     Matrix(crate::matrix_chat::Wake),
     #[cfg(feature = "discord")]
     Discord(crate::discord_text::Wake),
+}
+
+/// The call as RPC programs, such as Streamkit, show it: who speaks too.
+#[cfg(feature = "discord")]
+fn rpc_voice(state: &voice::State) -> backcord_discord::service::RpcVoice {
+    backcord_discord::service::RpcVoice {
+        mute: state.muted,
+        deaf: state.deafened,
+        speaking: state
+            .participants
+            .iter()
+            .filter(|participant| participant.speaking.now())
+            .map(|participant| participant.person.clone())
+            .collect(),
+    }
 }
 
 /// Runs the chat actor once, without starting it again when it stops:
@@ -10902,6 +10930,8 @@ pub(crate) async fn run_once(
         allow(unused_mut, reason = "only a Discord start that failed sets it")
     )]
     let mut ended = Ended::Done;
+    #[cfg(feature = "discord")]
+    let mut speakers = voice::turns();
     // The actor waits on network events rather than polling the account or the UI.
     loop {
         #[cfg(feature = "matrix")]
@@ -10921,6 +10951,15 @@ pub(crate) async fn run_once(
             };
             #[cfg(not(feature = "discord"))]
             let discord_wake = std::future::pending::<Wake>();
+            #[cfg(feature = "discord")]
+            let speakers_wake = async {
+                match speakers.changed().await {
+                    Ok(()) => Wake::Speakers,
+                    Err(_) => std::future::pending().await,
+                }
+            };
+            #[cfg(not(feature = "discord"))]
+            let speakers_wake = std::future::pending::<Wake>();
             // Without a voice worker, or once its states end, voice never wakes it.
             let voice_wake = async {
                 match voice.as_mut() {
@@ -10933,6 +10972,7 @@ pub(crate) async fn run_once(
             tokio::select! {
                 command = commands.recv() => Wake::Command(command),
                 wake = voice_wake => wake,
+                wake = speakers_wake => wake,
                 wake = matrix_wake => wake,
                 wake = discord_wake => wake,
             }
@@ -11063,6 +11103,8 @@ pub(crate) async fn run_once(
                         let _ = events.send(Event::AccountSwitched { restart, failed });
                         break;
                     }
+                    // Nothing is held for an account that isn't linked.
+                    Command::Discord(DiscordCommand::Weigh(_)) if discord.is_none() => {}
                     command => match discord.as_mut() {
                         Some(discord) => discord.command(command, &events),
                         None => crate::discord_text::without(
@@ -11098,23 +11140,19 @@ pub(crate) async fn run_once(
             Wake::Voice(changed) => {
                 if changed && let Some(voice) = voice.as_mut() {
                     let state = voice.states.borrow_and_update().clone();
-                    // RPC programs, such as Streamkit, show who speaks.
                     #[cfg(feature = "discord")]
                     if let Some(discord) = discord.as_ref() {
-                        discord
-                            .service()
-                            .rpc_voice(backcord_discord::service::RpcVoice {
-                                mute: state.muted,
-                                deaf: state.deafened,
-                                speaking: state
-                                    .participants
-                                    .iter()
-                                    .filter(|participant| participant.speaking)
-                                    .map(|participant| participant.person.clone())
-                                    .collect(),
-                            });
+                        discord.service().rpc_voice(rpc_voice(&state));
                     }
                     let _ = events.send(Event::Voice(state));
+                }
+            }
+            // The window reads the lights themselves.
+            #[cfg(feature = "discord")]
+            Wake::Speakers => {
+                if let (Some(discord), Some(voice)) = (discord.as_ref(), voice.as_ref()) {
+                    let call = rpc_voice(&voice.states.borrow());
+                    discord.service().rpc_voice(call);
                 }
             }
             #[cfg(feature = "matrix")]

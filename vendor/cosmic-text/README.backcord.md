@@ -30,3 +30,6 @@ Changes, marked `BACKCORD port` in the source:
    after a written line break stay. A cursor among those left out is at the
    end of the line they hang from (`Buffer::layout_cursor`), not at the
    paragraph's start.
+4. `src/font/system.rs` `FontSystem::held`, `src/shape_run_cache.rs`
+   `ShapeRunCache::held`: about the bytes and the count of the fonts and the
+   shaped runs kept, for DevTools' memory table.

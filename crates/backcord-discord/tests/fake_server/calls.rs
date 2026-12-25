@@ -360,14 +360,11 @@ async fn streams_gpu_codec_until_a_viewer_cant_decode_it(
     chosen(gpu).await.expect("Discord chose the GPU's codec");
     assert!(sender.take_keyframe_request());
     let send = |codec, from: usize| {
-        for (index, data) in recording(codec).into_iter().take(3).enumerate() {
-            sender.send(Frame {
-                data,
-                codec,
-                timestamp: (from + index) as u32 * 3000,
-                keyframe: index == 0,
-                captured: None,
-            });
+        let sender = &sender;
+        async move {
+            for (index, data) in recording(codec).into_iter().take(3).enumerate() {
+                queue_frame(sender, codec, from + index, index == 0, data).await;
+            }
         }
     };
     let received = |frames| async move {
@@ -393,7 +390,7 @@ async fn streams_gpu_codec_until_a_viewer_cant_decode_it(
         .await
         .unwrap_or_else(|_| panic!("the fake didn't get {frames} frames"))
     };
-    send(gpu, 0);
+    send(gpu, 0).await;
     let video = received(3).await;
     assert_eq!(
         (
@@ -419,8 +416,8 @@ async fn streams_gpu_codec_until_a_viewer_cant_decode_it(
     chosen(Codec::H264).await.expect("Discord switched to H264");
     assert!(sender.take_keyframe_request(), "the new codec starts whole");
     // Frames still in the GPU's codec are dropped rather than sent as H264.
-    send(gpu, 3);
-    send(Codec::H264, 6);
+    send(gpu, 3).await;
+    send(Codec::H264, 6).await;
     let video = received(6).await;
     assert_eq!(
         (
@@ -471,6 +468,31 @@ async fn wait_for_stream_video(
     .unwrap_or_else(|_| panic!("the fake didn't receive the expected frames for {stream_key}"))
 }
 
+/// Queues a frame, again while the queue is full: a computer busy with other
+/// tests leaves the sender's thread late, and a real encoder would answer a
+/// dropped frame with a keyframe, which a recording can't.
+async fn queue_frame(
+    sender: &StreamSender,
+    codec: Codec,
+    place: usize,
+    keyframe: bool,
+    data: Vec<u8>,
+) {
+    timeout(WAIT, async {
+        while !sender.send(Frame {
+            data: data.clone(),
+            codec,
+            timestamp: place as u32 * 3000,
+            keyframe,
+            captured: None,
+        }) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the sender takes the frame");
+}
+
 async fn send_recording(sender: &StreamSender, codec: Codec, from: usize, count: usize) {
     let frames = recording(codec);
     assert!(
@@ -478,13 +500,7 @@ async fn send_recording(sender: &StreamSender, codec: Codec, from: usize, count:
         "not enough {codec:?} recording frames"
     );
     for (index, data) in frames.into_iter().take(count).enumerate() {
-        sender.send(Frame {
-            data,
-            codec,
-            timestamp: (from + index) as u32 * 3000,
-            keyframe: index == 0,
-            captured: None,
-        });
+        queue_frame(sender, codec, from + index, index == 0, data).await;
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
 }

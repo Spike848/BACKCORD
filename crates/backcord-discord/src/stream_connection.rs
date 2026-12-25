@@ -534,11 +534,14 @@ impl StreamSender {
     }
 
     /// Queues a frame. A full queue drops it and asks for a keyframe, so
-    /// viewers recover once the network catches up.
-    pub fn send(&self, frame: Frame) {
-        if self.frames.try_send(frame).is_err() {
+    /// viewers recover once the network catches up. Says whether it was
+    /// queued.
+    pub fn send(&self, frame: Frame) -> bool {
+        let queued = self.frames.try_send(frame).is_ok();
+        if !queued {
             self.shared.keyframe.store(true, Ordering::Relaxed);
         }
+        queued
     }
 
     /// Announces a new frame size with the next frame.
@@ -947,6 +950,8 @@ async fn sending(
     let mut reported = Instant::now() - SENDER_REPORTS;
     // For the log: whether frames went out encrypted, and what came back.
     let mut encrypted = None;
+    // Frames were dropped, as none could be encrypted.
+    let mut withheld = false;
     let mut sent = Sent::default();
     let mut log = tokio::time::interval_at(Instant::now() + LOG_EVERY, LOG_EVERY);
     // The sound's RTP numbering and sender report counts, on the audio SSRC.
@@ -1018,8 +1023,13 @@ async fn sending(
                 packetizer.set_codec(frame.codec);
                 let encrypting = std::time::Instant::now();
                 let Some(payload) = connection.dave.encrypt(frame.codec, &frame.data) else {
+                    withheld = true;
                     continue;
                 };
+                // It builds on frames nobody got: the next starts anew.
+                if std::mem::take(&mut withheld) && !frame.keyframe {
+                    shared.keyframe.store(true, Ordering::Relaxed);
+                }
                 let packetizing = std::time::Instant::now();
                 crate::timing::record("DAVE encrypt", packetizing - encrypting);
                 sent.frames += 1;

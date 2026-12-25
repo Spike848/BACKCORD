@@ -652,10 +652,21 @@ fn choice(sound: &Sound, favorite: bool) -> SoundChoice {
 }
 
 /// The files this call downloaded, the latest last.
-#[derive(Default)]
 struct Files {
     kept: VecDeque<(String, Arc<[u8]>)>,
     size: usize,
+    /// Tells what they take ([`crate::held`]).
+    held: crate::held::Held,
+}
+
+impl Default for Files {
+    fn default() -> Self {
+        Self {
+            kept: VecDeque::new(),
+            size: 0,
+            held: crate::held::SOUNDS.hold(0),
+        }
+    }
 }
 
 impl Files {
@@ -678,6 +689,7 @@ impl Files {
         {
             self.size -= gone.len();
         }
+        self.held.set(self.size);
     }
 }
 

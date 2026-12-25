@@ -305,6 +305,34 @@ fn active() -> usize {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+/// The recorders of this process, for [`held`]; those of streams in a worker
+/// process are in its own memory.
+static RECORDERS: Mutex<Vec<std::sync::Weak<Recorder>>> = Mutex::new(Vec::new());
+
+/// The bytes of the frames and sound kept for clips in this process, and how
+/// many streams and voices they're of.
+pub(crate) fn held() -> (u64, usize) {
+    let recorders: Vec<Arc<Recorder>> = {
+        let mut recorders = lock(&RECORDERS);
+        recorders.retain(|recorder| recorder.strong_count() > 0);
+        recorders
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+            .collect()
+    };
+    let rings: usize = recorders
+        .iter()
+        .map(|recorder| {
+            let ring = lock(&recorder.ring);
+            let sound: usize = ring.sound.iter().map(|(_, opus)| opus.len()).sum();
+            ring.bytes + sound
+        })
+        .sum();
+    let voice = voice::held();
+    let count = recorders.len() + usize::from(voice > 0);
+    ((rings + voice) as u64, count)
+}
+
 /// Counts a stream recorded in a worker process as active here, where the
 /// microphone is, while it lives.
 pub(crate) struct Recorded(());
@@ -391,13 +419,18 @@ impl Recorder {
     /// A recorder keeping `seconds`, or nothing with 0.
     pub fn new(seconds: u32) -> Arc<Self> {
         ACTIVE.fetch_add(1, Ordering::Relaxed);
-        Arc::new(Self {
+        let recorder = Arc::new(Self {
             seconds: AtomicU32::new(seconds),
             ring: Mutex::default(),
             results: Mutex::default(),
             voice: Mutex::default(),
             saving: Mutex::default(),
-        })
+        });
+        let mut recorders = lock(&RECORDERS);
+        recorders.retain(|recorder| recorder.strong_count() > 0);
+        recorders.push(Arc::downgrade(&recorder));
+        drop(recorders);
+        recorder
     }
 
     /// Notes the thread a save goes on, or why it couldn't start.

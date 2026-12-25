@@ -8,11 +8,13 @@
 //! built into the executable: 57x44 pixels each, drawn a pixel to a pixel
 //! without smoothing, so whole pixels at any whole scale. It steps on the
 //! window's redraws (`SCHEDULE`), with no message and no rebuild of the
-//! view, and holds its frame while the flames hold still
+//! view, with the GPU drawing nothing else for it (`widgets::parts`), and
+//! holds its frame while the flames hold still
 //! (`pictures::flames_move`). It takes no pointer.
 
 use std::{
     cell::Cell,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -24,6 +26,9 @@ use iced::{
     },
     window,
 };
+use iced_wgpu::swap::Shape;
+
+use crate::widgets::parts::{self, Painted};
 
 type Renderer = iced::Renderer;
 
@@ -86,7 +91,34 @@ pub struct Backy {
 
 /// The frame it shows, held while it doesn't move.
 #[derive(Default)]
-struct Shown(Cell<usize>);
+struct Shown {
+    frame: Rc<Cell<usize>>,
+    key: parts::Key,
+}
+
+/// The `frame`th in `bounds`, cut to `viewport`.
+fn shapes(frame: usize, bounds: Rectangle, viewport: Rectangle) -> Vec<Shape> {
+    let Some(handle) = frames().get(frame) else {
+        return Vec::new();
+    };
+    let picture = image::Image {
+        handle: handle.clone(),
+        filter_method: image::FilterMethod::Nearest,
+        rotation: iced::Radians(0.0),
+        border_radius: iced::border::Radius::default(),
+        opacity: 1.0,
+        snap: true,
+    };
+    vec![Shape::Image(picture, bounds, viewport)]
+}
+
+/// When its next frame is due, at `now`.
+fn next(now: Instant) -> Instant {
+    let start = clock();
+    let (_, next) = frame_at(now.saturating_duration_since(start));
+    let wait = (start + next).saturating_duration_since(now);
+    now + backcord_iced_kit::widgets::paced(wait)
+}
 
 /// One clock for every Backy, so a new one (the dock built again) carries
 /// on where the last was.
@@ -130,7 +162,7 @@ impl<M> Widget<M, Theme, Renderer> for Backy {
 
     fn update(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         event: &iced::Event,
         _layout: Layout<'_>,
         _cursor: mouse::Cursor,
@@ -142,10 +174,9 @@ impl<M> Widget<M, Theme, Renderer> for Backy {
         if self.moving
             && let iced::Event::Window(window::Event::RedrawRequested(now)) = event
         {
-            let start = clock();
-            let (_, next) = frame_at(now.saturating_duration_since(start));
-            let wait = (start + next).saturating_duration_since(*now);
-            shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(wait));
+            let shown = tree.state.downcast_ref::<Shown>();
+            let due = window::RedrawRequest::At(next(*now));
+            parts::asks(&shown.key, shell, *now, due);
         }
     }
 
@@ -159,26 +190,21 @@ impl<M> Widget<M, Theme, Renderer> for Backy {
         _cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        use iced::advanced::image::Renderer as _;
-        let Shown(shown) = tree.state.downcast_ref::<Shown>();
+        let Shown { frame, key } = tree.state.downcast_ref::<Shown>();
         if self.moving {
-            shown.set(frame_at(clock().elapsed()).0);
+            frame.set(frame_at(clock().elapsed()).0);
         }
-        let Some(handle) = frames().get(shown.get()) else {
-            return;
-        };
-        renderer.draw_image(
-            image::Image {
-                handle: handle.clone(),
-                filter_method: image::FilterMethod::Nearest,
-                rotation: iced::Radians(0.0),
-                border_radius: iced::border::Radius::default(),
-                opacity: 1.0,
-                snap: true,
-            },
-            layout.bounds(),
-            *viewport,
-        );
+        let (bounds, viewport) = (layout.bounds(), *viewport);
+        parts::draw(key, renderer, shapes(frame.get(), bounds, viewport), || {
+            let frame = frame.clone();
+            Rc::new(move |now| {
+                frame.set(frame_at(now.saturating_duration_since(clock())).0);
+                Painted {
+                    shapes: shapes(frame.get(), bounds, viewport),
+                    due: Some(next(now)),
+                }
+            })
+        });
     }
 }
 
@@ -202,6 +228,12 @@ mod tests {
         );
         for frame in 0..FRAMES {
             assert!(SCHEDULE.iter().any(|&(shown, _)| shown == frame), "{frame}");
+        }
+        // Each takes the last one's place in the window.
+        let room = Rectangle::with_size(Size::new(WIDE, HIGH));
+        for frame in 1..FRAMES {
+            let (last, next) = (shapes(frame - 1, room, room), shapes(frame, room, room));
+            assert!(last != next && iced_wgpu::swap::alike(&last, &next));
         }
         let ms = Duration::from_millis;
         assert_eq!(frame_at(Duration::ZERO), (0, ms(110)));

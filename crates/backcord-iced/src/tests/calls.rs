@@ -2327,7 +2327,7 @@ fn a_stage_shows_its_topic_speakers_and_audience() {
             deafened: false,
             server_muted: false,
             server_deafened: false,
-            speaking: false,
+            speaking: false.into(),
             connected: true,
             problem: None,
             streaming: false,
@@ -2412,7 +2412,7 @@ fn a_stages_audience_searches_counts_hands_and_welcomes() {
             deafened: false,
             server_muted: false,
             server_deafened: false,
-            speaking: false,
+            speaking: false.into(),
             connected: true,
             problem: None,
             streaming: false,
@@ -4065,7 +4065,7 @@ fn a_themed_tile_glows_as_a_plain_one_does() {
     let speaking = |app: &mut App, speaking: bool| {
         super::change(app, |state| {
             let first = &mut state.voice.participants[0];
-            first.speaking = speaking;
+            first.speaking = speaking.into();
             first.muted = false;
             first.connected = true;
             first.video = None;
@@ -4097,6 +4097,63 @@ fn a_themed_tile_glows_as_a_plain_one_does() {
     );
 }
 
+/// Someone who starts or stops speaking shows on their tile and their row
+/// in the view already built: a redraw is all it takes. Only what's made
+/// from who speaks asks for the view again. The one test that turns lights,
+/// as what they ask for is kept for the whole process.
+#[test]
+fn who_speaks_shows_with_only_a_redraw() {
+    let (mut app, _folder, room) = in_call();
+    super::green_rings(&mut app);
+    // Their row is there at once: gliding in, it wouldn't be drawn yet.
+    crate::widgets::motion::set_reduce_motion(true);
+    super::change(&mut app, |state| {
+        let you = &mut state.voice.participants[0];
+        you.speaking = false.into();
+        you.muted = false;
+        you.connected = true;
+        you.video = None;
+        let person = backcord_core::chat::VoicePerson {
+            id: you.person.clone(),
+            name: you.user.clone(),
+            ..Default::default()
+        };
+        let lounge = state
+            .rooms
+            .iter_mut()
+            .find(|listed| listed.id == room)
+            .expect("Lounge");
+        std::sync::Arc::make_mut(lounge).people = vec![person];
+    });
+    crate::widgets::motion::set_reduce_motion(false);
+    let light = app.client.state().voice.participants[0].speaking.clone();
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let (width, height, quiet) = super::drawn(&mut ui);
+    voice::changed();
+    voice::turn([(&light, true)]);
+    assert_eq!(voice::changed(), voice::Asks::Redraw);
+    let (_, _, loud) = super::drawn(&mut ui);
+    // How many pixels changed over the account's card, in the channel list
+    // and on the stage; the picture is twice the window's size.
+    let foot = height - 2 * 140;
+    let changed = |from: u32, to: u32| {
+        (0..foot)
+            .flat_map(|y| (from..to).map(move |x| ((y * width + x) * 4) as usize))
+            .filter(|at| quiet[*at..at + 4] != loud[*at..at + 4])
+            .count()
+    };
+    assert!(changed(0, 2 * 300) > 50, "their row in the channel list");
+    assert!(changed(2 * 450, width) > 500, "their tile on the stage");
+    drop(ui);
+    // Fake Mute Detector's mark comes and goes, so the view is made again.
+    let mut muted = app.client.state().voice.participants[0].clone();
+    (muted.local, muted.muted) = (false, true);
+    assert!(crate::call::stage::fake_muted(&muted));
+    voice::turn([(&light, false)]);
+    assert_eq!(voice::changed(), voice::Asks::View);
+}
+
 /// A speaking tile's glow fades out to nothing, never cut: above the top
 /// row, where the stage's edge is, and over the tile beside it, which is
 /// drawn after it, at the strongest glow.
@@ -4120,7 +4177,7 @@ fn a_speaking_tiles_glow_fades_out_and_is_never_cut() {
             state.voice.participants.push(other);
         }
         for (index, person) in state.voice.participants.iter_mut().enumerate() {
-            person.speaking = index == 0;
+            person.speaking = (index == 0).into();
             person.muted = false;
             person.connected = true;
             person.video = None;
@@ -4155,7 +4212,7 @@ fn a_speaking_tiles_glow_fades_out_and_is_never_cut() {
     };
     let (tiles, (width, _, loud)) = draw(&app);
     super::change(&mut app, |state| {
-        state.voice.participants[0].speaking = false;
+        state.voice.participants[0].speaking = false.into();
     });
     let (_, (_, _, quiet)) = draw(&app);
     let first = *tiles
@@ -4243,7 +4300,7 @@ fn a_speaking_avatars_glow_fades_out_in_the_list_and_on_the_card() {
     let speak = |app: &mut App, speaking: bool| {
         super::change(app, |state| {
             for person in &mut state.voice.participants {
-                person.speaking = speaking;
+                person.speaking = speaking.into();
                 person.muted = false;
                 person.connected = true;
                 person.video = None;
@@ -4355,7 +4412,7 @@ fn speaking_lights_take_their_profile_colours() {
     let speak = |app: &mut App, speaking: bool| {
         super::change(app, |state| {
             for person in &mut state.voice.participants {
-                person.speaking = speaking;
+                person.speaking = speaking.into();
                 person.muted = false;
                 person.connected = true;
                 person.video = None;

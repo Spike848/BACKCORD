@@ -16,6 +16,10 @@ use tokio::sync::{mpsc, watch};
 #[cfg(feature = "matrix")]
 use crate::session::SessionLease;
 
+mod light;
+
+pub use light::{Asks, Light, changed, light_of, turn, turns};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Phase {
     #[default]
@@ -48,7 +52,9 @@ pub struct Participant {
     /// and `deafened` say so too.
     pub server_muted: bool,
     pub server_deafened: bool,
-    pub speaking: bool,
+    /// Whether they speak, which changes with nothing published: a Discord
+    /// call's worker turns the light everyone holds.
+    pub speaking: Light,
     /// False after this participant's media connection disappeared, for
     /// example when their client crashed. Their membership stays listed until
     /// it expires. A participant who never unmuted shows no media connection.
@@ -552,6 +558,13 @@ impl Link {
         if let Some(make) = &self.1 {
             make();
         }
+    }
+}
+
+/// By which call's it is, not by what it reads.
+impl std::hash::Hash for Link {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.0).cast::<()>().hash(state);
     }
 }
 

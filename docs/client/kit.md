@@ -253,6 +253,9 @@ and the app uses them with its one `Message`, so nothing is mapped:
   saying its `Tone` (rest, on, danger), whether it moves, its corners and
   the `seed` its fire, cracks and wear come from; `flames::ink` and
   `flames::ground` its icon's and its ground's colours.
+- `widgets::parts`: a widget's own moving shapes, painted again with nothing
+  else of the window updated or drawn (a `Key` in its state, `asks` at a
+  redraw, `draw`); `widgets::part_gauge` is a `gauge` that is one.
 - `widgets::gauge` and `widgets::live_text`: a box painted from what it
   reads as it's drawn (a meter) and a line of text read so (a clock),
   each drawn again every so often while it's in view, with no message; a
@@ -298,7 +301,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   picture and a DM's call: its face (a frame, an avatar or a note), a ring
   (`tile::Ring`, in one colour or running from a top one to a foot one,
   which the voice list's speaking avatars use too) and its glow
-  (`style::glows`), chips at its corners, `glass_button`s over the video
+  (`style::glows`), both shown only while their `tile::Lamp` is lit, which
+  is asked as they're drawn, chips at its corners, `glass_button`s over the video
   and `pill`s.
 - `viewer::Viewer`: something shown large over the whole window on a
   ground (a title bar with its buttons and a `subtitle`, the content

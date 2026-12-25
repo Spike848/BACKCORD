@@ -354,10 +354,7 @@ pub fn post_author(state: &AppState) -> Option<&str> {
     let room = state.selected_room()?;
     let parent = room.parent.as_deref()?;
     if room.network != backcord_core::network::Network::Discord
-        || !state
-            .rooms
-            .iter()
-            .any(|found| found.id == parent && found.forum)
+        || !state.room(parent).is_some_and(|found| found.forum)
     {
         return None;
     }

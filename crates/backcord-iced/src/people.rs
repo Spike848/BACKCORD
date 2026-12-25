@@ -5,7 +5,7 @@
 //! requests, the profile's mutual friends, Active Now and who reacted all
 //! draw their people with these.
 
-use std::{borrow::Cow, collections::HashMap};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap};
 
 use backcord_core::{application::AppState, chat::ChatRoom};
 use iced::{
@@ -339,6 +339,17 @@ impl<'a> crate::ctx::Ctx<'a> {
     }
 }
 
+// With the bytes they take together.
+thread_local! {
+    static STYLED: RefCell<(HashMap<String, crate::paint::NamePicture>, usize)> =
+        RefCell::new((HashMap::new(), 0));
+}
+
+/// The bytes of the styled names kept, and how many there are.
+pub fn styled_held() -> (usize, usize) {
+    STYLED.with_borrow(|(kept, bytes)| (*bytes, kept.len()))
+}
+
 /// `name` painted in `style` at `size`, at `opacity`: each painted once
 /// and kept, as a list draws the same names every frame.
 fn styled_picture<'a>(
@@ -348,21 +359,15 @@ fn styled_picture<'a>(
     weight: u16,
     opacity: f32,
 ) -> Element<'a, Message> {
-    use std::{cell::RefCell, collections::HashMap};
     /// The most bytes of names kept: at a large size on a sharp display
     /// one takes fifty kilobytes.
     const MOST_BYTES: usize = 8 * 1024 * 1024;
-    // With the bytes they take together.
-    thread_local! {
-        static KEPT: RefCell<(HashMap<String, crate::paint::NamePicture>, usize)> =
-            RefCell::new((HashMap::new(), 0));
-    }
     let version = iced::advanced::graphics::text::font_system()
         .read()
         .expect("font system")
         .version();
     let key = format!("{name}\u{0}{size}\u{0}{weight}\u{0}{version:?}\u{0}{style:?}");
-    KEPT.with(|kept| {
+    STYLED.with(|kept| {
         let (kept, bytes) = &mut *kept.borrow_mut();
         if !kept.contains_key(&key) {
             // A few hundred names at most: forget them all past that.

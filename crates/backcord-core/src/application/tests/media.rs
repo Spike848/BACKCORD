@@ -377,7 +377,7 @@ fn the_viewer_keeps_a_few_large_pictures() {
         ..Default::default()
     };
     for index in [0, 1, 2, 3] {
-        viewer.keep(index, large());
+        viewer.keep(index, 4, large());
     }
     let mut kept: Vec<usize> = viewer.pictures.keys().copied().collect();
     kept.sort_unstable();

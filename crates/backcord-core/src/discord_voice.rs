@@ -1,7 +1,7 @@
 //! Discord voice: a call over BACKCORD's voice connection with its own audio, from asking
 //! Discord to join until leaving.
 use backcord_discord::devtools::Kind;
-use std::{future::Future, path::Path, pin::Pin, sync::Arc, time::Duration};
+use std::{collections::HashMap, future::Future, path::Path, pin::Pin, sync::Arc, time::Duration};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use backcord_discord::{
@@ -21,8 +21,9 @@ use crate::{
     soundboard::Soundboard,
     stream_worker::{self, Report, Worker},
     voice::{
-        CameraPhase, Chosen, ClipNote, Command, Link, LinkStats, Participant, Phase, Quality,
-        SharePhase, Sharing, State, StreamQuality, StreamStats, Watching, devices,
+        CameraPhase, Chosen, ClipNote, Command, Light, Link, LinkStats, Participant, Phase,
+        Quality, SharePhase, Sharing, State, StreamQuality, StreamStats, Watching, devices,
+        light_of,
     },
 };
 
@@ -875,6 +876,34 @@ enum WatchEvent {
     Report(Option<Report>),
 }
 
+/// Notes what a watched stream's worker measures each second, which the
+/// call's details read when they show and which changes nothing of the
+/// call's state: none is left of such a report, so nothing is published.
+fn beyond_measures(user: &str, report: Report) -> Option<Report> {
+    match report {
+        Report::Receiving {
+            width,
+            height,
+            fps,
+            kbps,
+            decoded,
+            inbound,
+        } => {
+            crate::video_in::stream_second(user, (width, height, fps, kbps), decoded, inbound);
+            None
+        }
+        Report::Traffic {
+            sent_kbps,
+            received_kbps,
+            tasks,
+        } => {
+            crate::video_in::worker_traffic(user, sent_kbps, received_kbps, tasks);
+            None
+        }
+        report => Some(report),
+    }
+}
+
 /// The next of the watched streams' events, with which stream it's of by
 /// its place; never without a watch.
 async fn watch_event(watches: &mut [Watch]) -> (usize, WatchEvent) {
@@ -1252,6 +1281,8 @@ pub(crate) async fn call(
         let mut renewing = false;
         // Since when the call lacks one of its connections.
         let mut trouble: Option<std::time::Instant> = None;
+        // Each person's, which shows whether they speak.
+        let mut lights = HashMap::new();
         let _required = crate::push_to_talk::Required;
         // Discord's state as it last had this account in the call: with the
         // gateway away it knows nobody in it, until the call is joined again.
@@ -1432,8 +1463,7 @@ pub(crate) async fn call(
                 &channel,
                 &me,
                 state,
-                &speaking,
-                talking,
+                &mut lights,
                 filming.as_ref().map(|filming| &filming.feed),
                 &cameras,
                 &call.stats().cameras(),
@@ -1445,6 +1475,15 @@ pub(crate) async fn call(
                 state.participants = participants;
                 snapshots.send_replace(state.clone());
             }
+            // Who speaks changes many times a second: their lights turn, and
+            // the call's state isn't said again.
+            crate::voice::turn(state.participants.iter().map(|person| {
+                let heard = |id: u64| speaking.binary_search(&id).is_ok();
+                let on = person.connected
+                    && ((person.local && talking && !state.muted)
+                        || person.id.parse().is_ok_and(heard));
+                (&person.speaking, on)
+            }));
             if let Some(groups) = soundboard.groups(&discord_states.borrow(), &me, guild, &channel) {
                 state.soundboard = groups;
                 state.played_sounds = soundboard.suggested(crate::clock::now_ms());
@@ -2143,6 +2182,13 @@ pub(crate) async fn call(
                 (index, event) = watch_event(&mut watches) => {
                     let mut stop = None;
                     let user = watches[index].user.clone();
+                    let event = match event {
+                        WatchEvent::Report(Some(report)) => match beyond_measures(&user, report) {
+                            Some(report) => WatchEvent::Report(Some(report)),
+                            None => continue,
+                        },
+                        event => event,
+                    };
                     match event {
                         WatchEvent::Opened(Ok(server)) => {
                             noted(Kind::Event, "stream_watch_started", &[("user_id", user.clone())]);
@@ -2171,17 +2217,13 @@ pub(crate) async fn call(
                                 watching.quality = Some((height, fps));
                             }
                         }
-                        WatchEvent::Report(Some(Report::Receiving { width, height, fps, kbps, decoded, inbound })) => {
-                            crate::video_in::stream_second(&user, (width, height, fps, kbps), decoded, inbound);
-                        }
-                        WatchEvent::Report(Some(Report::Traffic { sent_kbps, received_kbps, tasks })) => {
-                            crate::video_in::worker_traffic(&user, sent_kbps, received_kbps, tasks);
-                        }
                         WatchEvent::Report(Some(Report::Ended { error })) => stop = Some(error),
                         WatchEvent::Report(Some(Report::Clipped { path, error })) => clipped(state, path, error),
                         WatchEvent::Report(Some(
                             Report::Sharing { .. }
                             | Report::Sending(_)
+                            | Report::Receiving { .. }
+                            | Report::Traffic { .. }
                             | Report::Preview { .. }
                             | Report::Opened { .. }
                             | Report::Needs { .. }
@@ -2698,7 +2740,8 @@ fn open_microphone(
 
 /// Everyone in the Discord voice channel, this account first, with a feed
 /// for each camera on: this account's `own`, and the others' from
-/// `cameras`, which keeps one for each who films.
+/// `cameras`, which keeps one for each who films. Each keeps their light of
+/// `lights` for as long as they're there.
 #[allow(
     clippy::too_many_arguments,
     reason = "each says something about a different person"
@@ -2708,8 +2751,7 @@ fn discord_participants(
     channel: &str,
     me: &str,
     state: &State,
-    speaking: &[u64],
-    talking: bool,
+    lights: &mut HashMap<String, Light>,
     own: Option<&crate::picture::Feed>,
     cameras: &Cameras,
     announced: &[u64],
@@ -2764,11 +2806,7 @@ fn discord_participants(
                 },
                 server_muted: member.server_muted,
                 server_deafened: member.server_deafened,
-                speaking: (local && talking && !state.muted)
-                    || member
-                        .user_id
-                        .parse()
-                        .is_ok_and(|user: u64| speaking.contains(&user)),
+                speaking: light_of(lights, &member.user_id),
                 connected: true,
                 problem: None,
                 avatar: Some(member.avatar.clone()),
@@ -2809,7 +2847,7 @@ fn discord_participants(
                 deafened: false,
                 server_muted: false,
                 server_deafened: false,
-                speaking: false,
+                speaking: light_of(lights, &member.user_id),
                 connected: false,
                 problem: Some("Calling...".into()),
                 avatar: Some(member.avatar.clone()),
@@ -2822,6 +2860,9 @@ fn discord_participants(
         }
     }
     participants.sort_by_key(|person| std::cmp::Reverse(person.local));
+    if lights.len() > participants.len() {
+        lights.retain(|id, _| participants.iter().any(|person| person.id == *id));
+    }
     participants
 }
 

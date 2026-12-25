@@ -45,6 +45,34 @@ fn custom_emoji_are_requested_only_for_nearby_messages_and_stale_views_are_ignor
     assert!(asked(app.dispatch(Action::SetDraft("Hi".into()))).is_empty());
 }
 
+/// Stepping through an album goes round, so at its first picture the last is
+/// as near as the second; and an album no longer fills 96 MB.
+#[test]
+fn the_viewer_keeps_the_pictures_a_step_away_and_few_others() {
+    let picture = |megabytes: usize| {
+        Ok(Arc::new(Picture {
+            rgba: chat::Pixels::new(1, 1, vec![0; megabytes * 1024 * 1024]),
+            ..Default::default()
+        }))
+    };
+    let kept = |viewer: &Viewer| {
+        let mut kept: Vec<usize> = viewer.pictures.keys().copied().collect();
+        kept.sort_unstable();
+        kept
+    };
+    let mut viewer = Viewer::default();
+    for index in [5, 4, 3, 2, 1, 9, 0] {
+        viewer.keep(index, 10, picture(12));
+    }
+    assert_eq!(kept(&viewer), [0, 1, 2, 3, 9], "48 MB beside the one shown");
+    // On a sharp display two are more than that, and stay.
+    let mut viewer = Viewer::default();
+    for index in [0, 5, 1, 9] {
+        viewer.keep(index, 10, picture(30));
+    }
+    assert_eq!(kept(&viewer), [0, 1, 9]);
+}
+
 #[test]
 fn closed_channels_keep_metadata_without_pinning_previews() {
     let picture = Arc::new(Picture::default());
@@ -483,6 +511,28 @@ fn a_few_large_pictures_go_as_many_small_ones_do() {
     }
     assert_eq!(arrive("9.png".into()), 0, "nothing shows them");
     assert_eq!(arrive("10.png".into()), 1, "and it counts anew");
+}
+
+/// The same picture come again and again takes its place once: those off
+/// screen aren't let go of for it.
+#[test]
+fn a_picture_that_comes_again_counts_once() {
+    let mut app = connected();
+    for index in 0..20 {
+        for url in ["still.png".to_owned(), "again.png".to_owned()] {
+            if index > 0 && url == "still.png" {
+                continue;
+            }
+            app.requested_pictures.insert(url.clone());
+            app.apply(Event::Picture {
+                url,
+                picture: heavy(KEPT_PICTURE_BYTES / 8),
+            });
+        }
+    }
+    assert_eq!(app.state.pictures.len(), 2);
+    assert_eq!(app.picture_bytes, KEPT_PICTURE_BYTES / 4);
+    assert!(!app.pictures_crowded(0));
 }
 
 #[test]

@@ -28,6 +28,28 @@ upload large pictures in the frame, and on Windows draw with DX12 through
 DirectComposition, so a transparent window is. Each has a switch that keeps it
 from starting, for the GPU setting (`renderer::choose`).
 
+`vendor/iced_winit` and `vendor/iced_runtime` run the windows. Patched, a
+redraw that only moving pictures asked for updates and draws no widget: with
+the GPU, each picture's new frame takes its last one's place in the layers the
+renderer holds (`swaps.rs`, `iced_wgpu::swap`), which are drawn again. The
+window is drawn whole whenever anything else asked, after any message or
+event, when a picture was drawn in any way but as itself, and each second at
+least. A widget that draws a moving picture says so with `swaps::drew`, and
+asks for its next frame through `swaps::asks`; one that holds its child's
+redraws back runs it within `iced_runtime::pictures::without`. A widget whose
+own quads or pictures move (Flaming buttons, the eyes' glow, Backy, a super
+reaction's ring, the typing line) draws them with `widgets::parts` of the kit,
+and they're replaced the same way; Animated Background's shader is given its
+new time (`swaps::drew_shader`). A part must paint as many shapes of the same
+kinds each time, what doesn't show transparent, or the window is drawn whole;
+so it is when one that asked wasn't drawn as a part, or stops. A part due
+within half a frame of the screen goes with the frame being made, and a frame
+in which nothing changed isn't presented on Windows.
+
+`vendor/iced_futures` runs the subscriptions. Patched, an event listener's
+filter runs on the window's thread as the event comes, so it must be quick,
+and a thread is woken only for what it lets through.
+
 `vendor/cosmic-text` is the text shaper iced uses, cosmic-text 0.15.0,
 patched in the same way with its own `README.backcord.md`: the shaper hands
 the client each cluster its default, script and common fallbacks can't draw

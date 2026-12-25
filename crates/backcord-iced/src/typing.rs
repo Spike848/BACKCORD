@@ -4,11 +4,16 @@
 //! text, whose brightness breathes gently between half and full. The dots
 //! move and the words breathe inside their own widgets on the window's
 //! redraws, at each of the screen's frames, so they cost no message and no
-//! rebuild of the view, and only their few pixels are drawn again. While
+//! rebuild of the view; with the GPU no other widget is updated or drawn
+//! for them (`widgets::parts`), and the CPU draws only their few pixels
+//! again. While
 //! moving pictures don't play (`pictures::plays`) the dots stand level, the
 //! words hold still, and neither asks for frames.
 
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use iced::{
     Alignment, Color, Element, Length, Padding, Rectangle, Size, Theme,
@@ -19,11 +24,15 @@ use iced::{
     widget::{container, row},
     window,
 };
+use iced_wgpu::swap::Shape;
 
 use crate::{
     app::Message,
     fonts::MEDIUM,
-    widgets::{At, Hooks, Inner, Wrap},
+    widgets::{
+        At, Hooks, Inner, Wrap,
+        parts::{self, Painted},
+    },
 };
 
 type Renderer = iced::Renderer;
@@ -37,6 +46,7 @@ const EMOJIS_WAVE: Duration = Duration::from_millis(1000);
 
 /// Three dots in a row, rising in turn while `plays`, at `scale` of the
 /// typing line's.
+#[derive(Clone, Copy)]
 struct Dots {
     ink: Color,
     plays: bool,
@@ -56,6 +66,49 @@ impl Drawn {
     }
 }
 
+impl Dots {
+    /// The three of them in `bounds`, `turned` degrees round their wave.
+    fn shapes(self, bounds: Rectangle, turned: f32) -> Vec<Shape> {
+        let scale = self.scale;
+        let dot = |dot: u8| {
+            let dot = f32::from(dot);
+            let wave = if self.plays {
+                (turned - dot * 70.0).to_radians().sin()
+            } else {
+                0.0
+            };
+            let at = Rectangle::new(
+                iced::Point::new(
+                    bounds.x + (4.0 + dot * 9.0) * scale,
+                    bounds.y + ((LINE - 6.0) / 2.0 - 1.5 * wave) * scale,
+                ),
+                Size::new(6.0 * scale, 6.0 * scale),
+            );
+            let quad = renderer::Quad {
+                bounds: at,
+                border: iced::Border::default().rounded(3.0 * scale),
+                // Between the pixels too, or the wave, 3 px tall, would
+                // go up in steps.
+                snap: false,
+                ..Default::default()
+            };
+            let ink = Color {
+                a: self.ink.a * (0.6 + 0.4 * wave),
+                ..self.ink
+            };
+            Shape::Quad(quad, ink.into())
+        };
+        (0..3).map(dot).collect()
+    }
+}
+
+/// The state of [`Dots`].
+#[derive(Default)]
+struct Dotted {
+    drawn: Drawn,
+    key: parts::Key,
+}
+
 /// How far round a wave of `turn` is after `gone`, in degrees: as exact
 /// after days as at first.
 fn degrees(gone: Duration, turn: Duration) -> f32 {
@@ -72,11 +125,11 @@ impl Widget<Message, Theme, Renderer> for Dots {
     }
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Drawn>()
+        tree::Tag::of::<Dotted>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Drawn::default())
+        tree::State::new(Dotted::default())
     }
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
@@ -97,10 +150,11 @@ impl Widget<Message, Theme, Renderer> for Dots {
         let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
             return;
         };
-        tree.state.downcast_mut::<Drawn>().0 = Some(*now);
+        let state = tree.state.downcast_mut::<Dotted>();
+        state.drawn.0 = Some(*now);
         // Rows built in the margin around the viewport don't move.
         if self.plays && layout.bounds().intersects(viewport) {
-            shell.request_redraw_at(crate::video::next_frame(*now));
+            parts::asks(&state.key, shell, *now, crate::video::next_frame(*now));
         }
     }
 
@@ -114,38 +168,15 @@ impl Widget<Message, Theme, Renderer> for Dots {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        use iced::advanced::Renderer as _;
-        let turned = tree.state.downcast_ref::<Drawn>().degrees(DOTS_WAVE);
-        let bounds = layout.bounds();
-        let scale = self.scale;
-        for dot in 0..3 {
-            let wave = if self.plays {
-                (turned - dot as f32 * 70.0).to_radians().sin()
-            } else {
-                0.0
-            };
-            let at = Rectangle::new(
-                iced::Point::new(
-                    bounds.x + (4.0 + dot as f32 * 9.0) * scale,
-                    bounds.y + ((LINE - 6.0) / 2.0 - 1.5 * wave) * scale,
-                ),
-                Size::new(6.0 * scale, 6.0 * scale),
-            );
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: at,
-                    border: iced::Border::default().rounded(3.0 * scale),
-                    // Between the pixels too, or the wave, 3 px tall, would
-                    // go up in steps.
-                    snap: false,
-                    ..Default::default()
-                },
-                Color {
-                    a: self.ink.a * (0.6 + 0.4 * wave),
-                    ..self.ink
-                },
-            );
-        }
+        let state = tree.state.downcast_ref::<Dotted>();
+        let (dots, bounds) = (*self, layout.bounds());
+        let shapes = dots.shapes(bounds, state.drawn.degrees(DOTS_WAVE));
+        parts::draw(&state.key, renderer, shapes, || {
+            Rc::new(move |now| Painted {
+                shapes: dots.shapes(bounds, degrees(crate::video::loop_time(now), DOTS_WAVE)),
+                due: parts::due(now, crate::video::next_frame(now)),
+            })
+        });
     }
 }
 
@@ -367,6 +398,21 @@ struct Breathe {
 struct Breath {
     began: Option<Instant>,
     now: Option<Instant>,
+    key: parts::Key,
+}
+
+/// The veil of `ground` over the words in `bounds`, `elapsed` into their
+/// breathing.
+fn veil(ground: Color, bounds: Rectangle, elapsed: Duration) -> Vec<Shape> {
+    let quad = renderer::Quad {
+        bounds,
+        ..Default::default()
+    };
+    let veil = Color {
+        a: ground.a * (1.0 - breath(elapsed)),
+        ..ground
+    };
+    vec![Shape::Quad(quad, veil.into())]
 }
 
 /// How bright the words are `elapsed` into their breathing: between half
@@ -393,7 +439,7 @@ impl Hooks<Message> for Breathe {
         {
             state.began.get_or_insert(*now);
             state.now = Some(*now);
-            shell.request_redraw_at(crate::video::next_frame(*now));
+            parts::asks(&state.key, shell, *now, crate::video::next_frame(*now));
         }
         child.update(shell);
     }
@@ -410,20 +456,17 @@ impl Hooks<Message> for Breathe {
         let (true, Some(began), Some(now)) = (self.plays, state.began, state.now) else {
             return;
         };
-        let veil = 1.0 - breath(now.duration_since(began));
+        let (ground, bounds) = (self.ground, at.bounds);
+        let shapes = veil(ground, bounds, now.duration_since(began));
         // A layer of its own, so the veil goes over the text: within one
         // layer, quads are drawn before text.
         renderer.with_layer(at.bounds, |renderer| {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: at.bounds,
-                    ..Default::default()
-                },
-                Color {
-                    a: self.ground.a * veil,
-                    ..self.ground
-                },
-            );
+            parts::draw(&state.key, renderer, shapes, || {
+                Rc::new(move |now| Painted {
+                    shapes: veil(ground, bounds, now.saturating_duration_since(began)),
+                    due: parts::due(now, crate::video::next_frame(now)),
+                })
+            });
         });
     }
 }

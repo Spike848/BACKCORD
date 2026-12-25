@@ -1,8 +1,10 @@
 //! BACKCORD port: a large picture's own texture, kept for the next one of
 //! its size. A video is a new picture every frame: in the shared atlas, each
 //! took a layer (cut into pieces past its size), and a stream made it grow
-//! and copy itself. Here two textures of the video's exact size take turns:
-//! the one the last frame leaves is written over by the next.
+//! and copy itself. Here a texture of the video's exact size takes one frame
+//! after another: once a picture took another's place in the order they're
+//! drawn in, the next one there is written over it. Two pictures show to know
+//! that by, so a video has a second texture for its first frames alone.
 
 use crate::core::Size;
 use crate::core::image;
@@ -42,6 +44,18 @@ impl Frames {
         }
     }
 
+    /// The picture `id` is drawn in this frame, from its texture here if it
+    /// has one.
+    pub fn draws(&mut self, id: image::Id) {
+        self.pool.draws(id);
+    }
+
+    /// A picture that was written over since the last time asked: nothing is
+    /// left of it here.
+    pub fn written_over(&mut self) -> Option<image::Id> {
+        self.pool.written_over.pop()
+    }
+
     /// Uploads `pixels` to a texture of its own, with its bind group; none
     /// for a picture that goes in the atlas.
     pub fn upload(
@@ -64,19 +78,27 @@ impl Frames {
         }
 
         let size = Size::new(width, height);
-        let mut texture = self.pool.take(size).unwrap_or_else(|| {
-            Atlas::exactly(
-                device,
-                self.backend,
-                self.layout.clone(),
-                width,
-                height,
-            )
+        // The GPU has drawn the last frame from it before it copies this one
+        // in: they're in one queue, in this order.
+        let before = self.pool.before(size).map(|mut texture| {
+            texture.clear();
+            texture
         });
+        let moves = before.is_some();
+        let mut texture =
+            before.or_else(|| self.pool.take(size)).unwrap_or_else(|| {
+                Atlas::exactly(
+                    device,
+                    self.backend,
+                    self.layout.clone(),
+                    width,
+                    height,
+                )
+            });
         let entry =
             texture.upload(device, encoder, belt, width, height, pixels)?;
         let bind_group = texture.bind_group().clone();
-        self.pool.hold(id, size, texture);
+        self.pool.hold(id, size, texture, moves);
 
         Some((entry, bind_group))
     }
@@ -99,10 +121,28 @@ struct Waiting<T> {
     since: Instant,
 }
 
+/// A texture with a picture in it.
+struct Held<T> {
+    size: Size<u32>,
+    texture: T,
+    /// The frame it was made in, the last it was drawn in, and its place
+    /// among that one's large pictures.
+    made: u64,
+    drawn: u64,
+    turn: usize,
+    /// It took the place of another of its size, as a video's frames do: the
+    /// next one there is written over it.
+    moves: bool,
+}
+
 /// The textures pictures are in, and those waiting for one, oldest first.
 struct Pool<T> {
-    held: FxHashMap<image::Id, (Size<u32>, T)>,
+    held: FxHashMap<image::Id, Held<T>>,
     waiting: Vec<Waiting<T>>,
+    /// The frame being drawn, and how many of these pictures it drew so far.
+    frame: u64,
+    turn: usize,
+    written_over: Vec<image::Id>,
 }
 
 impl<T> Default for Pool<T> {
@@ -110,18 +150,63 @@ impl<T> Default for Pool<T> {
         Self {
             held: FxHashMap::default(),
             waiting: Vec::new(),
+            frame: 0,
+            turn: 0,
+            written_over: Vec::new(),
         }
     }
 }
 
 impl<T> Pool<T> {
+    fn draws(&mut self, id: image::Id) {
+        if let Some(held) = self.held.get_mut(&id)
+            && held.drawn != self.frame
+        {
+            held.drawn = self.frame;
+            held.turn = self.turn;
+            self.turn += 1;
+        }
+    }
+
+    /// The texture of the video's frame that was drawn where the next
+    /// picture is about to be, not drawn in this frame. Were it a picture
+    /// still to come in this frame, the order having changed, it's uploaded
+    /// again from its own pixels.
+    fn before(&mut self, size: Size<u32>) -> Option<T> {
+        let id = self.held.iter().find_map(|(id, held)| {
+            (held.moves
+                && held.size == size
+                && held.turn == self.turn
+                && held.drawn != self.frame)
+                .then_some(*id)
+        })?;
+        self.written_over.push(id);
+        self.held.remove(&id).map(|held| held.texture)
+    }
+
     fn take(&mut self, size: Size<u32>) -> Option<T> {
         let at = self.waiting.iter().position(|free| free.size == size)?;
         Some(self.waiting.remove(at).texture)
     }
 
-    fn hold(&mut self, id: image::Id, size: Size<u32>, texture: T) {
-        let _ = self.held.insert(id, (size, texture));
+    /// Keeps the `texture` the picture `id` was just written to, drawn next.
+    fn hold(
+        &mut self,
+        id: image::Id,
+        size: Size<u32>,
+        texture: T,
+        moves: bool,
+    ) {
+        let held = Held {
+            size,
+            texture,
+            made: self.frame,
+            drawn: self.frame,
+            turn: self.turn,
+            moves,
+        };
+        self.turn += 1;
+        let _ = self.held.insert(id, held);
     }
 
     fn give_back(
@@ -130,9 +215,22 @@ impl<T> Pool<T> {
         now: Instant,
         empty: impl FnOnce(&mut T),
     ) -> bool {
-        let Some((size, mut texture)) = self.held.remove(&id) else {
+        let Some(Held {
+            size,
+            mut texture,
+            turn,
+            ..
+        }) = self.held.remove(&id)
+        else {
             return false;
         };
+        // One made in this frame has its place.
+        for next in self.held.values_mut() {
+            if next.made == self.frame && next.size == size && next.turn == turn
+            {
+                next.moves = true;
+            }
+        }
         empty(&mut texture);
         self.waiting.push(Waiting {
             size,
@@ -142,13 +240,15 @@ impl<T> Pool<T> {
         true
     }
 
-    /// No more wait than there are pictures drawn, each video leaving one a
+    /// At a frame's end. No more wait than there are pictures drawn, each video leaving one a
     /// frame: a window dragged larger makes frames of a new size each time.
     fn trim(&mut self, now: Instant) {
         self.waiting
             .retain(|free| now.duration_since(free.since) < KEPT_FOR);
         let over = self.waiting.len().saturating_sub(self.held.len().max(1));
         drop(self.waiting.drain(..over));
+        self.frame += 1;
+        self.turn = 0;
     }
 }
 
@@ -158,6 +258,88 @@ mod tests {
 
     fn id() -> image::Id {
         image::Handle::from_rgba(1, 1, vec![0; 4]).id()
+    }
+
+    /// Draws `pictures` as a frame does, each from its texture or a new one,
+    /// and lets go of those it didn't draw; how many it uploaded.
+    fn frame(
+        pool: &mut Pool<u32>,
+        made: &mut u32,
+        pictures: &[(image::Id, Size<u32>)],
+        now: Instant,
+    ) -> usize {
+        let mut uploads = 0;
+        for (id, size) in pictures {
+            if pool.held.contains_key(id) {
+                pool.draws(*id);
+                continue;
+            }
+            uploads += 1;
+            let before = pool.before(*size);
+            let moves = before.is_some();
+            let texture =
+                before.or_else(|| pool.take(*size)).unwrap_or_else(|| {
+                    *made += 1;
+                    *made
+                });
+            pool.hold(*id, *size, texture, moves);
+        }
+        let gone: Vec<image::Id> = pool
+            .held
+            .keys()
+            .filter(|id| pictures.iter().all(|(drawn, _)| drawn != *id))
+            .copied()
+            .collect();
+        for id in gone {
+            assert!(pool.give_back(id, now, |_| {}));
+        }
+        pool.trim(now);
+        uploads
+    }
+
+    /// Two streams of one size beside a still: once they're under way, a
+    /// texture each, and none is ever uploaded twice.
+    #[test]
+    fn a_video_is_written_over_its_last_frame() {
+        let size = Size::new(1920, 1080);
+        let mut pool = Pool::<u32>::default();
+        let mut made = 0;
+        let mut now = Instant::now();
+        let still = (id(), size);
+        let mut streams = [(id(), size), (id(), size)];
+        for turn in 0..60 {
+            let next = turn % 2;
+            streams[next] = (id(), size);
+            let uploads = frame(
+                &mut pool,
+                &mut made,
+                &[streams[0], still, streams[1]],
+                now,
+            );
+            if turn > 0 {
+                assert_eq!(uploads, 1);
+            }
+            now += Duration::from_millis(100);
+        }
+        assert!(pool.waiting.is_empty(), "no second texture waits");
+        assert_eq!(pool.held.len(), 3);
+        assert!(pool.held[&streams[0].0].moves);
+        assert!(!pool.held[&still.0].moves);
+    }
+
+    /// Pictures of one size scrolled down a row, a new one on top: only that
+    /// one is uploaded, whoever was drawn first before.
+    #[test]
+    fn stills_scrolled_are_never_written_over() {
+        let size = Size::new(800, 600);
+        let mut pool = Pool::<u32>::default();
+        let mut made = 0;
+        let now = Instant::now();
+        let mut shown: Vec<_> = (0..5).map(|_| (id(), size)).collect();
+        assert_eq!(frame(&mut pool, &mut made, &shown, now), 5);
+        shown.insert(0, (id(), size));
+        assert_eq!(frame(&mut pool, &mut made, &shown, now), 1);
+        assert!(pool.written_over.is_empty());
     }
 
     #[test]
@@ -173,7 +355,7 @@ mod tests {
                 made
             });
             let next = id();
-            pool.hold(next, size, texture);
+            pool.hold(next, size, texture, false);
             if let Some(last) = shown.replace(next) {
                 assert!(pool.give_back(last, now, |_| {}));
             }
@@ -191,7 +373,7 @@ mod tests {
         // Dragged larger, each frame of another size.
         for width in 1..50 {
             let picture = id();
-            pool.hold(picture, Size::new(width, 9), width);
+            pool.hold(picture, Size::new(width, 9), width, false);
             assert!(pool.give_back(picture, now, |_| {}));
             pool.trim(now);
         }

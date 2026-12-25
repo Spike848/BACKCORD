@@ -16,6 +16,7 @@ use iced::{
 
 use crate::{
     app::{App, Message},
+    call::lights::lamp,
     controls::{self, bar, lights},
     fonts::BOLD,
     looks::{Status, one_line},
@@ -67,8 +68,9 @@ pub struct Account {
     /// The call is still connecting: mute and deafen say how it starts, as
     /// they do out of a call.
     pub joining: bool,
-    /// The microphone carries voice in the call.
-    pub speaking: bool,
+    /// Lit while the microphone carries voice in the call; none out of one,
+    /// or while it's muted there.
+    pub light: Option<voice::Light>,
     /// This account in the call, and its avatar there: whose profile's
     /// colours its ring takes with Speaking lights in profile colours.
     pub caller: Option<(String, Option<String>)>,
@@ -217,12 +219,13 @@ pub fn account(state: &AppState) -> Account {
         ),
         joining: state.voice.phase == voice::Phase::Joining,
         // As the account's own tile in the call rings.
-        speaking: state.voice.active()
-            && state
-                .voice
-                .participants
-                .iter()
-                .any(|person| person.local && crate::call::speaking(person)),
+        light: state
+            .voice
+            .participants
+            .iter()
+            .find(|person| person.local && state.voice.active())
+            .and_then(crate::call::light)
+            .cloned(),
         caller: state
             .voice
             .participants
@@ -388,7 +391,7 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
         // Round as the ring lit while speaking, whatever avatars' corners.
         Face::new(account.avatar.as_deref(), &account.name, AVATAR)
             .round()
-            .ring(speaking_ring(ctx, account))
+            .ring(speaking_ring(ctx, account).map(|(colours, light)| (colours, lamp(light))))
             .decoration(decoration, true)
             .dot(
                 account
@@ -740,24 +743,21 @@ fn device_pair<'a>(
     }
 }
 
-/// The speaking ring's colours while the microphone carries voice: green,
-/// or with Speaking lights in profile colours the profile's gradient or
-/// colour, as the call's ring takes them.
-fn speaking_ring(
+/// The speaking ring's colours, and the light it shows by, lit while the
+/// microphone carries voice: green, or with Speaking lights in profile
+/// colours the profile's gradient or colour, as the call's ring takes them.
+fn speaking_ring<'a>(
     ctx: crate::ctx::Ctx<'_>,
-    account: &Account,
-) -> Option<(iced::Color, iced::Color)> {
-    if !account.speaking {
-        return None;
-    }
+    account: &'a Account,
+) -> Option<((iced::Color, iced::Color), &'a voice::Light)> {
+    let light = account.light.as_ref()?;
     let live = ctx.look.theme.live;
-    Some(
-        account
-            .caller
-            .as_ref()
-            .and_then(|(user, avatar)| crate::call::lights::colours(ctx, user, avatar.as_deref()))
-            .unwrap_or((live, live)),
-    )
+    let colours = account
+        .caller
+        .as_ref()
+        .and_then(|(user, avatar)| crate::call::lights::colours(ctx, user, avatar.as_deref()))
+        .unwrap_or((live, live));
+    Some((colours, light))
 }
 
 /// The avatar in the green ring while the microphone carries voice, and,
@@ -773,7 +773,7 @@ fn ring_and_dot<'a>(
     // The speaking ring's glow under the face; the ring itself is the
     // face's, over the picture's edge and under its decoration.
     let mut layers = stack![];
-    if let Some((top, bottom)) = speaking_ring(ctx, account) {
+    if let Some(((top, bottom), light)) = speaking_ring(ctx, account) {
         let [upper, lower] = backcord_iced_kit::style::glows(top, bottom, AVATAR);
         let shadows = if top == bottom {
             vec![upper]
@@ -781,12 +781,19 @@ fn ring_and_dot<'a>(
             vec![upper, lower]
         };
         for shadow in shadows {
+            let light = light.clone();
             layers = layers.push(container(Space::new()).width(AVATAR).height(AVATAR).style(
-                move |_| iced::widget::container::Style {
-                    border:
-                        iced::Border::default().rounded(backcord_iced_kit::renderer::ALWAYS_ROUND),
-                    shadow,
-                    ..Default::default()
+                move |_| {
+                    // Read as it's drawn: nothing is built as it changes.
+                    if !crate::call::lights::drawn(&light) {
+                        return Default::default();
+                    }
+                    iced::widget::container::Style {
+                        border: iced::Border::default()
+                            .rounded(backcord_iced_kit::renderer::ALWAYS_ROUND),
+                        shadow,
+                        ..Default::default()
+                    }
                 },
             ));
         }

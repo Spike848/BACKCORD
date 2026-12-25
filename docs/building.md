@@ -142,6 +142,13 @@ dependency in Cargo.toml:
   never copied; two frames waiting for the screen at most, not one; and a
   primitive's shaders compiled on a thread for a client that asks
   (`primitive::ready`).
+- `iced_winit`: iced 0.14's window loop, 0.14.1, presenting new frames of
+  moving pictures without updating or drawing the window's widgets, and
+  redrawing one window rather than all.
+- `iced_runtime`: iced 0.14's runtime, 0.14.0: overlays laid out again as
+  they're drawn, and what `iced_winit` needs for frames of pictures alone.
+- `iced_futures`: iced 0.14's subscriptions, 0.14.0, waking a thread only for
+  an event its listener wants, not for each frame and move of the pointer.
 - `cosmic-text`: cosmic-text 0.15.0, the text shaper, telling
   the client which characters no loaded font has, so it can load a system
   font that covers them.

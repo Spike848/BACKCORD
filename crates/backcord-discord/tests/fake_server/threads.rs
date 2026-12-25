@@ -354,7 +354,7 @@ async fn posts_in_a_forum_as_discords_client_does() {
             "It closes.",
             vec![backcord_discord::api::NewFile {
                 name: "notes.txt".into(),
-                data: b"steps".to_vec(),
+                data: b"steps".to_vec().into(),
                 description: None,
             }],
         )

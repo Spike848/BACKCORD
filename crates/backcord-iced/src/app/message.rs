@@ -16,7 +16,7 @@ use crate::{
     signin,
 };
 
-use super::unhurried::Unhurried;
+use super::unhurried::{self, Unhurried};
 
 /// The open timeline's messages, as the core shares them.
 pub type Messages = Arc<Vec<Arc<ChatMessage>>>;
@@ -37,11 +37,6 @@ const FITTED_BATCH: usize = 256;
 /// what moves keeps most frames to itself. The first after a quiet while
 /// goes at once.
 const BATCH_PAUSE: Duration = Duration::from_millis(32);
-
-/// The least time between two batches when the second holds nothing but
-/// what can wait ([`Unhurried`]): as long as the presences of the member
-/// list on screen gather. Anything else that comes ends the wait.
-const UNHURRIED_PAUSE: Duration = Duration::from_millis(150);
 
 #[derive(Clone)]
 pub enum Message {
@@ -385,18 +380,18 @@ pub enum Message {
 }
 
 /// The backend's events, up to [`EVENT_BATCH`] at a time and
-/// [`BATCH_PAUSE`] apart, [`UNHURRIED_PAUSE`] where all of them can wait.
+/// [`BATCH_PAUSE`] apart, [`unhurried::pause`] where all of them can wait.
 pub fn batches(
     mut events: tokio::sync::mpsc::UnboundedReceiver<Event>,
 ) -> impl Stream<Item = Batch> + Send + 'static {
     use iced::futures::{StreamExt, stream};
     let events = stream::poll_fn(move |context| events.poll_recv(context));
-    let mut unhurried = Unhurried::default();
+    let mut told = Unhurried::default();
     gathered(
         events,
         EVENT_BATCH,
-        (BATCH_PAUSE, UNHURRIED_PAUSE),
-        move |event| unhurried.waits(event),
+        (BATCH_PAUSE, unhurried::pause),
+        move |event| told.waits(event),
     )
     .map(|batch| Arc::new(Mutex::new(batch)))
 }
@@ -417,51 +412,67 @@ fn paced<T: Send + 'static>(
     most: usize,
     pause: Duration,
 ) -> impl Stream<Item = Vec<T>> + Send + 'static {
-    gathered(source, most, (pause, pause), |_| false)
+    gathered(source, most, (pause, move || pause), |_| false)
 }
 
 /// As [`paced`], but a batch of nothing but what `waits` comes the second
 /// pause after the last, or as soon as something that doesn't wait comes,
-/// with it and in order. `waits` is asked once for each, in order.
+/// with it and in order. `waits` is asked once for each, in order, and the
+/// second pause again as a window comes back in sight.
 fn gathered<T: Send + 'static>(
     source: impl Stream<Item = T> + Send + 'static,
     most: usize,
-    (pause, unhurried): (Duration, Duration),
+    (pause, longer): (Duration, impl Fn() -> Duration + Clone + Send + 'static),
     waits: impl FnMut(&T) -> bool + Send + 'static,
 ) -> impl Stream<Item = Vec<T>> + Send + 'static {
-    use iced::futures::{FutureExt, StreamExt, stream};
+    use iced::futures::{FutureExt, StreamExt, future, stream};
+    use std::pin::pin;
     use tokio::time::Instant;
-    let start = (Box::pin(source.fuse()), waits, None::<(Instant, Instant)>);
-    stream::unfold(start, move |(mut source, mut waits, rests)| async move {
-        let first = source.next().await?;
-        if let Some((until, _)) = rests {
-            tokio::time::sleep_until(until).await;
-        }
-        let mut waiting = waits(&first);
-        let mut batch = vec![first];
-        loop {
-            while batch.len() < most {
-                let Some(Some(item)) = source.next().now_or_never() else {
+    let start = (
+        Box::pin(source.fuse()),
+        (waits, longer),
+        None::<(Instant, Instant)>,
+    );
+    stream::unfold(
+        start,
+        move |(mut source, (mut waits, longer), rests)| async move {
+            let first = source.next().await?;
+            if let Some((until, _)) = rests {
+                tokio::time::sleep_until(until).await;
+            }
+            let mut waiting = waits(&first);
+            let mut batch = vec![first];
+            loop {
+                while batch.len() < most {
+                    let Some(Some(item)) = source.next().now_or_never() else {
+                        break;
+                    };
+                    waiting &= waits(&item);
+                    batch.push(item);
+                }
+                let Some((_, last)) = rests.filter(|_| waiting && batch.len() < most) else {
+                    break;
+                };
+                // Asked for before the pause is, so no return is missed.
+                let back = pin!(unhurried::back());
+                let next = pin!(tokio::time::timeout_at(last + longer(), source.next()));
+                let came = match future::select(next, back).await {
+                    future::Either::Left((came, _)) => came,
+                    future::Either::Right(_) => continue,
+                };
+                // Its end, or the time's, ends the wait.
+                let Ok(Some(item)) = came else {
                     break;
                 };
                 waiting &= waits(&item);
                 batch.push(item);
             }
-            let Some((_, until)) = rests.filter(|_| waiting && batch.len() < most) else {
-                break;
-            };
-            // Its end, or the time's, ends the wait.
-            let Ok(Some(item)) = tokio::time::timeout_at(until, source.next()).await else {
-                break;
-            };
-            waiting &= waits(&item);
-            batch.push(item);
-        }
-        let rest = if batch.len() < most { pause } else { pause / 4 };
-        let now = Instant::now();
-        let rests = Some((now + rest, now + unhurried));
-        Some((batch, (source, waits, rests)))
-    })
+            let rest = if batch.len() < most { pause } else { pause / 4 };
+            let now = Instant::now();
+            let rests = Some((now + rest, now));
+            Some((batch, (source, (waits, longer), rests)))
+        },
+    )
 }
 
 #[cfg(test)]
@@ -499,7 +510,7 @@ mod tests {
     fn what_can_wait_gathers_until_something_that_cannot_comes() {
         let (send, receive) = iced::futures::channel::mpsc::unbounded();
         runtime().block_on(async move {
-            let pauses = (Duration::ZERO, LONG);
+            let pauses = (Duration::ZERO, || LONG);
             let mut batches = Box::pin(gathered(receive, 64, pauses, |each: &i32| each % 2 == 0));
             send.unbounded_send(2).expect("sent");
             assert_eq!(batches.next().await, Some(vec![2]), "the first at once");

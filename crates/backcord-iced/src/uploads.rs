@@ -602,8 +602,13 @@ pub fn attach(app: &App) -> Task<Message> {
     )
 }
 
+/// The staged pictures read and decoded at once: ten photos dropped
+/// together would each be held whole, file and pixels.
+static PREVIEWING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
 /// Makes the previews of staged pictures that have none yet, off the
-/// window's thread, and lets go of those of files no longer staged.
+/// window's thread, a few at a time, and lets go of those of files no longer
+/// staged.
 pub fn previews(app: &mut App) -> Task<Message> {
     let state = app.client.state();
     let (staged, aside) = (state.staged(), state.aside_staged());
@@ -621,6 +626,7 @@ pub fn previews(app: &mut App) -> Task<Message> {
             {
                 let path = path.clone();
                 async move {
+                    let _turn = PREVIEWING.acquire().await;
                     tokio::task::spawn_blocking(move || {
                         std::fs::read(&path)
                             .ok()

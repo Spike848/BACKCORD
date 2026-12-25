@@ -83,6 +83,24 @@ pub fn chip_top(tall: f32) -> f32 {
     tall - CHIP - inset(tall)
 }
 
+/// Whether what's drawn for someone speaking (a ring, its glow) is lit, read
+/// as it's drawn: their voice comes and goes many times a second, and only a
+/// redraw follows it, with nothing built or laid out. Always lit unless it's
+/// given something to read.
+#[derive(Clone, Default)]
+pub struct Lamp(Option<std::rc::Rc<dyn Fn() -> bool>>);
+
+impl Lamp {
+    /// Lit as `read` says at each draw.
+    pub fn new(read: impl Fn() -> bool + 'static) -> Self {
+        Self(Some(std::rc::Rc::new(read)))
+    }
+
+    pub fn lit(&self) -> bool {
+        self.0.as_ref().is_none_or(|read| read())
+    }
+}
+
 /// A tile being built.
 pub struct Tile<'a, M> {
     size: Size,
@@ -94,6 +112,8 @@ pub struct Tile<'a, M> {
     content: Element<'a, M>,
     /// The speaking ring's colours, top and foot (one colour twice).
     ring: Option<(Color, Color)>,
+    /// When it shows, and its glow.
+    lamp: Lamp,
     /// Its glow drawn only within its bounds, [`Glows`] drawing the rest.
     glow_within: bool,
     chip: Option<Element<'a, M>>,
@@ -119,6 +139,7 @@ impl<'a, M: Clone + 'a> Tile<'a, M> {
             gradient: None,
             content: content.into(),
             ring: None,
+            lamp: Lamp::default(),
             glow_within: false,
             chip: None,
             top_left: None,
@@ -156,6 +177,12 @@ impl<'a, M: Clone + 'a> Tile<'a, M> {
     /// round the tile ([`Ring`]), and its glow in the two.
     pub fn ring_gradient(mut self, colours: Option<(Color, Color)>) -> Self {
         self.ring = colours;
+        self
+    }
+
+    /// Its ring and glow show only while `lamp` is lit.
+    pub fn lamp(mut self, lamp: Lamp) -> Self {
+        self.lamp = lamp;
         self
     }
 
@@ -245,7 +272,7 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
             .unwrap_or_default();
         // The ring is there, unseen, while they're quiet, so what follows it
         // keeps its place as they start and stop speaking.
-        let mut over = stack![Ring::new(RING, radius, tile.ring)]
+        let mut over = stack![Ring::new(RING, radius, tile.ring).lamp(tile.lamp.clone())]
             .width(width)
             .height(height);
         if let Some(chip) = tile.chip {
@@ -295,6 +322,7 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
         // state lost) at every turn.
         let glow = Glow {
             shadows: glows,
+            lamp: tile.lamp,
             radius,
             within: tile.glow_within,
         };
@@ -332,6 +360,7 @@ pub struct Ring {
     width: f32,
     radius: f32,
     colours: Option<(Color, Color)>,
+    lamp: Lamp,
 }
 
 impl Ring {
@@ -340,7 +369,14 @@ impl Ring {
             width,
             radius,
             colours,
+            lamp: Lamp::default(),
         }
+    }
+
+    /// Drawn only while `lamp` is lit.
+    pub fn lamp(mut self, lamp: Lamp) -> Self {
+        self.lamp = lamp;
+        self
     }
 }
 
@@ -372,10 +408,14 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Ring {
         viewport: &iced::Rectangle,
     ) {
         use iced::advanced::{Renderer as _, renderer::Quad};
-        let Some((top, bottom)) = self.colours else {
+        let bounds = layout.bounds();
+        // Out of view it reads no lamp: what isn't seen asks for no redraw.
+        if !bounds.intersects(viewport) {
+            return;
+        }
+        let Some((top, bottom)) = self.colours.filter(|_| self.lamp.lit()) else {
             return;
         };
-        let bounds = layout.bounds();
         let ring = |renderer: &mut iced::Renderer, color: Color| {
             renderer.fill_quad(
                 Quad {
@@ -466,6 +506,7 @@ impl<'a, M: 'a> From<Ring> for Element<'a, M> {
 /// event.
 struct Glow {
     shadows: [iced::Shadow; 2],
+    lamp: Lamp,
     radius: f32,
     within: bool,
 }
@@ -517,7 +558,7 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glow {
         viewport: &iced::Rectangle,
     ) {
         use iced::advanced::Renderer as _;
-        if crate::style::glow_reach(&self.shadows) <= 0.0 {
+        if crate::style::glow_reach(&self.shadows) <= 0.0 || !self.lamp.lit() {
             return;
         }
         let bounds = layout.bounds();
@@ -554,6 +595,7 @@ struct Lit {
     bounds: iced::Rectangle,
     radius: f32,
     ring: (Color, Color),
+    lamp: Lamp,
     from: crate::widgets::tile_motion::Way,
     since: std::time::Instant,
 }
@@ -561,12 +603,12 @@ struct Lit {
 impl Glows {
     /// The glow of the tile at `bounds` (from the layer's top left), its
     /// corners `radius` round, ringed in `ring` (top and foot), gliding
-    /// `from` its way off `since` as the tile does.
+    /// `from` its way off `since` as the tile does, while the lamp is lit.
     pub fn push(
         &mut self,
         bounds: iced::Rectangle,
         radius: f32,
-        ring: (Color, Color),
+        (ring, lamp): ((Color, Color), Lamp),
         from: crate::widgets::tile_motion::Way,
         since: std::time::Instant,
     ) {
@@ -574,6 +616,7 @@ impl Glows {
             bounds,
             radius,
             ring,
+            lamp,
             from,
             since,
         });
@@ -612,7 +655,7 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glows {
             let size = lit.bounds.width.min(lit.bounds.height);
             let glows = crate::style::glows(top, bottom, size);
             let reach = crate::style::glow_reach(&glows);
-            if reach <= 0.0 {
+            if reach <= 0.0 || !lit.lamp.lit() {
                 continue;
             }
             let way = crate::widgets::tile_motion::glided(lit.from, lit.since, now);
@@ -876,6 +919,18 @@ mod tests {
             .ring_gradient(speaking.then_some(ring))
             .into();
         shape(&Tree::new(&tile))
+    }
+
+    /// A lamp is asked each time it's read; without one, a ring is lit.
+    #[test]
+    fn a_lamp_is_read_as_it_is_drawn() {
+        let on = std::rc::Rc::new(std::cell::Cell::new(false));
+        let read = std::rc::Rc::clone(&on);
+        let lamp = Lamp::new(move || read.get());
+        assert!(!lamp.lit());
+        on.set(true);
+        assert!(lamp.lit());
+        assert!(Lamp::default().lit());
     }
 
     /// A themed tile keeps its shape as its person starts and stops

@@ -221,7 +221,7 @@ pub fn popout_view(app: &App, id: window::Id) -> Element<'_, Message> {
         app,
         &popout.key,
         None,
-        false,
+        None,
         true,
         app.scale_in(popout.scale),
     )

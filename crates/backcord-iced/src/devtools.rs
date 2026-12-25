@@ -6,7 +6,8 @@
 //! any, Experiments. Everything comes from
 //! [`backcord_core::backcord_discord::devtools`], in memory only: nothing
 //! is sent anywhere or written down, and secrets were hidden as it was
-//! kept.
+//! kept. Stores' memory table (`memory_table.rs`), which names nobody, goes
+//! to the log too with its debug lines on.
 
 use std::collections::HashSet;
 
@@ -58,6 +59,8 @@ pub struct DevTools {
     pub chips: [bool; 3],
     pub expanded: Option<u64>,
     pub folded: HashSet<&'static str>,
+    /// Where the memory is, under Performance.
+    pub memory: crate::memory_table::Table,
 }
 
 #[derive(Clone, Debug)]
@@ -72,6 +75,7 @@ pub enum Event {
     Clear,
     Pause,
     Tick,
+    Memory(crate::memory_table::Event),
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -118,8 +122,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Pause => kept::set_paused(!kept::is_paused()),
         // Draws again with what came since.
         Event::Tick => {}
+        Event::Memory(event) => return crate::memory_table::update(app, event),
     }
-    Task::none()
+    crate::memory_table::follow(app, std::time::Instant::now())
 }
 
 /// Whether a key pressed toggles the panel: F12, or Ctrl+Shift+I.
@@ -613,11 +618,106 @@ pub fn stores(app: &App) -> Vec<(&'static str, Vec<(&'static str, String)>)> {
     sections
 }
 
+/// A section's heading, which folds it.
+fn heading<'a>(app: &App, title: &'static str) -> Element<'a, Message> {
+    let theme = &app.theme;
+    let folded = app.devtools.folded.contains(title);
+    let head = row![
+        text(if folded { "▸" } else { "▾" })
+            .size(14)
+            .color(theme.muted),
+        text(backcord_iced_kit::i18n::tr(title))
+            .size(14)
+            .font(BOLD)
+            .color(theme.text)
+            .width(Length::Fill)
+            .wrapping(text::Wrapping::WordOrGlyph),
+    ]
+    .spacing(6);
+    mouse_area(head)
+        .interaction(iced::mouse::Interaction::Pointer)
+        .on_press(Message::DevTools(Event::Fold(title)))
+        .into()
+}
+
+/// The memory table's title.
+const MEMORY: &str = "Where the memory is";
+
+/// Where the memory is ([`crate::memory_table`]): its heading and rows, those
+/// whose bytes are in another row too in the muted ink.
+fn memory_page(app: &App) -> Vec<Element<'_, Message>> {
+    let theme = &app.theme;
+    let tools = &app.devtools;
+    let tr = backcord_iced_kit::i18n::tr;
+    // The renderer's labels are among the names, and stay as they are.
+    let named = |row: &backcord_core::held::Row| backcord_iced_kit::i18n::t(row.name.to_string());
+    let whole = found(&tools.search, &[MEMORY, tr(MEMORY)]);
+    let rows: Vec<_> = tools
+        .memory
+        .rows
+        .iter()
+        .filter(|row| {
+            whole
+                || found(
+                    &tools.search,
+                    &[row.area, tr(row.area), &row.name, &named(row)],
+                )
+        })
+        .collect();
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let mut page = vec![heading(app, MEMORY)];
+    if tools.folded.contains(MEMORY) {
+        return page;
+    }
+    let line = |words: [String; 4], ink: iced::Color, bold: bool| -> Element<'_, Message> {
+        let [area, name, bytes, count] = words;
+        cells(
+            vec![(area, 3), (name, 6), (bytes, 2), (count, 2)],
+            ink,
+            bold,
+        )
+        .padding(iced::Padding::ZERO.left(16))
+        .into()
+    };
+    page.push(line(
+        ["Part", "What", "Size", "How many"].map(|head| tr(head).to_owned()),
+        theme.text,
+        true,
+    ));
+    for row in rows {
+        let words = [
+            tr(row.area).to_owned(),
+            named(row),
+            row.bytes.map_or_else(|| "–".to_owned(), size),
+            row.count.map(|count| count.to_string()).unwrap_or_default(),
+        ];
+        let ink = if row.part { theme.muted } else { theme.text };
+        page.push(line(words, ink, false));
+    }
+    page.push(
+        text(tr(
+            "Sizes are near ones. Those in grey are in another row too, or aren't in the heap.",
+        ))
+        .size(12)
+        .color(theme.muted)
+        .width(Length::Fill)
+        .wrapping(text::Wrapping::WordOrGlyph)
+        .into(),
+    );
+    page
+}
+
 fn stores_page(app: &App) -> Element<'_, Message> {
     let theme = &app.theme;
     let tools = &app.devtools;
     let mut page = column![].spacing(6);
-    for (title, lines) in stores(app) {
+    for (place, (title, lines)) in stores(app).into_iter().enumerate() {
+        // Right under the first, Performance.
+        if place == 1 {
+            page = page.extend(memory_page(app));
+        }
         let whole = found(&tools.search, &[title, backcord_iced_kit::i18n::tr(title)]);
         let lines: Vec<_> = lines
             .into_iter()
@@ -628,25 +728,8 @@ fn stores_page(app: &App) -> Element<'_, Message> {
         if lines.is_empty() {
             continue;
         }
-        let folded = tools.folded.contains(title);
-        let head = row![
-            text(if folded { "▸" } else { "▾" })
-                .size(14)
-                .color(theme.muted),
-            text(backcord_iced_kit::i18n::tr(title))
-                .size(14)
-                .font(BOLD)
-                .color(theme.text)
-                .width(Length::Fill)
-                .wrapping(text::Wrapping::WordOrGlyph),
-        ]
-        .spacing(6);
-        page = page.push(
-            mouse_area(head)
-                .interaction(iced::mouse::Interaction::Pointer)
-                .on_press(Message::DevTools(Event::Fold(title))),
-        );
-        if folded {
+        page = page.push(heading(app, title));
+        if tools.folded.contains(title) {
             continue;
         }
         for (label, value) in lines {

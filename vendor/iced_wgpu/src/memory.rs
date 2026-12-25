@@ -8,15 +8,37 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static WANTED: AtomicBool = AtomicBool::new(false);
-static LAST: Mutex<Option<String>> = Mutex::new(None);
+static LAST: Mutex<Option<GpuMemory>> = Mutex::new(None);
 
 /// The names listed, those that take most.
 const LISTED: usize = 6;
 
+/// What the renderer holds on the GPU, in bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GpuMemory {
+    /// What the allocator took of the GPU's memory, and what of it is used.
+    pub held: u64,
+    pub used: u64,
+    /// The buffers and textures by their labels, those that take most
+    /// first: how many have it, and their bytes.
+    pub named: Vec<(String, u32, u64)>,
+}
+
 /// What the renderer held on the GPU when last read, and has the next frame
 /// read it again: none until one did, or where the GPU's system doesn't tell.
 pub fn gpu_memory() -> Option<String> {
+    want_gpu_memory();
+    last_gpu_memory().as_ref().map(said)
+}
+
+/// Has the next frame read what the renderer holds.
+pub fn want_gpu_memory() {
     WANTED.store(true, Ordering::Relaxed);
+}
+
+/// What the renderer held when last read, every label, without having it
+/// read again.
+pub fn last_gpu_memory() -> Option<GpuMemory> {
     LAST.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
@@ -27,8 +49,8 @@ pub(crate) fn read(device: &wgpu::Device) {
     if !WANTED.swap(false, Ordering::Relaxed) {
         return;
     }
-    let said = device.generate_allocator_report().map(|report| {
-        said(
+    let read = device.generate_allocator_report().map(|report| {
+        by_name(
             report.total_reserved_bytes,
             report.total_allocated_bytes,
             report
@@ -37,15 +59,14 @@ pub(crate) fn read(device: &wgpu::Device) {
                 .map(|one| (one.name.as_str(), one.size)),
         )
     });
-    *LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = said;
+    *LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = read;
 }
 
-fn said<'a>(
+fn by_name<'a>(
     held: u64,
     used: u64,
     allocations: impl Iterator<Item = (&'a str, u64)>,
-) -> String {
-    let megabytes = |bytes: u64| bytes as f64 / 1_048_576.0;
+) -> GpuMemory {
     let mut names: BTreeMap<&str, (u32, u64)> = BTreeMap::new();
     for (name, size) in allocations {
         let name = if name.is_empty() { "unnamed" } else { name };
@@ -53,19 +74,28 @@ fn said<'a>(
         *count += 1;
         *total += size;
     }
-    let mut names: Vec<_> = names.into_iter().collect();
-    names.sort_by_key(|(_, (_, total))| std::cmp::Reverse(*total));
-    let listed: Vec<String> = names
+    let mut named: Vec<_> = names
+        .into_iter()
+        .map(|(name, (count, total))| (name.to_owned(), count, total))
+        .collect();
+    named.sort_by_key(|(_, _, total)| std::cmp::Reverse(*total));
+    GpuMemory { held, used, named }
+}
+
+fn said(memory: &GpuMemory) -> String {
+    let megabytes = |bytes: u64| bytes as f64 / 1_048_576.0;
+    let listed: Vec<String> = memory
+        .named
         .iter()
         .take(LISTED)
-        .map(|(name, (count, total))| {
+        .map(|(name, count, total)| {
             format!("{name} {count}x {:.1} MB", megabytes(*total))
         })
         .collect();
     format!(
         "{:.1} MB held, {:.1} MB used: {}",
-        megabytes(held),
-        megabytes(used),
+        megabytes(memory.held),
+        megabytes(memory.used),
         listed.join(", ")
     )
 }
@@ -77,7 +107,11 @@ mod tests {
         let megabyte = 1 << 20;
         let all = [("belt", megabyte), ("atlas", 3 * megabyte), ("belt", megabyte)];
         assert_eq!(
-            super::said(8 * megabyte, 5 * megabyte, all.into_iter()),
+            super::said(&super::by_name(
+                8 * megabyte,
+                5 * megabyte,
+                all.into_iter()
+            )),
             "8.0 MB held, 5.0 MB used: atlas 1x 3.0 MB, belt 2x 2.0 MB"
         );
     }

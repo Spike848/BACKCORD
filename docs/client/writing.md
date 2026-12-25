@@ -93,7 +93,7 @@ Plugins' Compress Large Files or Split Large Files on, those larger than the
 room takes are made smaller or cut in parts first, in the thread beside as in
 the channel (`uploads::split_first`); a picture made smaller is a JPEG,
 upright, its clear parts white. They wait over the text as
-tiles: a picture's preview (made off the window's thread at 240 px and
+tiles: a picture's preview (made off the window's thread, two at a time, at 240 px and
 let go with its file) or a file's icon, either under the SPOILER cover
 once marked, the name and size, the pencil, the spoiler button where the
 room has spoilers, and the X. The pencil opens Modify Attachment

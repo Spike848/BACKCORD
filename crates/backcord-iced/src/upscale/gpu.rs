@@ -1042,6 +1042,14 @@ impl Pipeline {
         matches!(self.ai, Networks::Ready(_))
     }
 
+    /// [`shader::Pipeline::rest`]'s work, at `now`.
+    pub fn rest_at(&mut self, now: Instant) -> bool {
+        self.slots
+            .retain(|_, slot| now.saturating_duration_since(slot.used) < KEPT);
+        let waits = self.smoother.rest(now);
+        waits || !self.slots.is_empty()
+    }
+
     /// Lets go of what [`let_go`] asked for.
     fn let_go(&mut self) {
         let asked = std::mem::take(
@@ -1205,6 +1213,13 @@ impl shader::Pipeline for Pipeline {
         self.slots
             .retain(|_, slot| now.saturating_duration_since(slot.used) < KEPT);
         self.smoother.trim();
+    }
+
+    /// The window was minimized: its videos' textures and frames, up to
+    /// 256 MB each with AI Smoothness, would wait there for a frame to end.
+    /// Another window's, drawn within [`KEPT`], stay.
+    fn rest(&mut self) -> bool {
+        self.rest_at(Instant::now())
     }
 }
 

@@ -11834,6 +11834,7 @@ Pings (ms, oldest first):	Ping (ms, dal meno recente):
 Redraws a second:	Ridisegni al secondo:
 Building the view:	Creazione della vista:
 Pictures fitted:	Immagini adattate:
+Frames of pictures alone, a second:	Fotogrammi di sole immagini, al secondo:
 Frames late:	Fotogrammi in ritardo:
 Puts 👏 between the words	Mette 👏 tra le parole
 Adds 'ington' to a word at random	Aggiunge 'ington' a una parola a caso
@@ -12728,3 +12729,60 @@ gave 1 boost.	ha dato 1 potenziamento.
 1 boost expired.	1 potenziamento scaduto.
 boost expiring	potenziamento in scadenza
 Couldn't read this server's Boosts: {}	Impossibile leggere i potenziamenti di questo server: {}
+Where the memory is	Dov'è la memoria
+Part	Parte
+What	Cosa
+How many	Quanti
+Sizes are near ones. Those in grey are in another row too, or aren't in the heap.	Le dimensioni sono approssimative. Quelle in grigio sono anche in un'altra riga o non sono nell'heap.
+Process	Processo
+Window's pictures	Immagini della finestra
+Logs	Registri
+Graphics card	Scheda grafica
+Private memory	Memoria privata
+Heap, in use	Heap, in uso
+Heap, in use by nothing listed here	Heap, in uso da nulla di elencato qui
+Heap, free but not given back	Heap, libero ma non restituito
+Graphics, write-combined	Grafica, write-combined
+Threads' stacks	Stack dei thread
+Private, of drivers and others	Privata, di driver e altro
+Program, fonts and models in it	Programma, con i suoi font e modelli
+Files mapped	File mappati
+Working set	Working set
+Decoded pictures	Immagini decodificate
+Video frames	Fotogrammi video
+Avatars and icons	Avatar e icone
+Moving pictures' stills	Primi fotogrammi delle immagini animate
+Picture viewer	Visualizzatore immagini
+Moving pictures' files	File delle immagini animate
+Previews of files	Anteprime dei file
+Copies at the sizes shown	Copie alle dimensioni mostrate
+Copies in messages	Copie nei messaggi
+Neon halos	Aloni neon
+Marks and small emoji	Segni ed emoji piccole
+Frames of moving pictures	Fotogrammi delle immagini animate
+Frames of those off screen	Fotogrammi di quelle fuori schermo
+Styled names	Nomi con stile
+Emoji of the picker	Emoji del selettore
+Server tag badges	Distintivi dei tag dei server
+Glass over the background	Vetro sopra lo sfondo
+Rows of the timeline	Righe della cronologia
+Shaped text	Testo impaginato
+Fonts, the program's among them	Font, compresi quelli del programma
+Messages as shown	Messaggi come mostrati
+Messages of the channels kept	Messaggi dei canali tenuti
+Channels kept	Canali tenuti
+Conversations listed	Conversazioni elencate
+Members listed	Membri elencati
+Servers and channels	Server e canali
+Conversations	Conversazioni
+Friends and blocked	Amici e bloccati
+People's names	Nomi delle persone
+Member lists	Liste dei membri
+Sound frames to use again	Blocchi audio da riusare
+Soundboard files	File della soundboard
+Noise suppression networks	Reti di soppressione del rumore
+Replay kept for clips	Replay tenuto per le clip
+DevTools' payloads	Payload dei DevTools
+Held by the renderer	Presi dal renderer
+Used of it	Di cui usati
+Others	Altri

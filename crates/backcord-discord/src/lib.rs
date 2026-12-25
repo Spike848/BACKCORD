@@ -49,6 +49,7 @@ pub mod gifs;
 pub mod gift;
 pub mod guild;
 pub mod guild_template;
+pub mod held;
 pub mod hench_react;
 pub mod henchman_profile;
 pub mod inbound;

@@ -47,6 +47,12 @@ impl Drawn {
 }
 
 impl Icons {
+    /// The bytes of the icons drawn, and how many there are.
+    pub fn held(&self) -> (usize, usize) {
+        let drawn = self.drawn.borrow();
+        (drawn.values().map(canvas::pixels).sum(), drawn.len())
+    }
+
     /// `icon` at `size` in `rgb`, drawn once.
     pub fn coloured(&self, icon: Icon, size: u32, rgb: u32) -> Handle {
         self.get(Drawn::Coloured(icon, size, rgb))

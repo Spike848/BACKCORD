@@ -124,10 +124,12 @@ impl Display {
         }
     }
 
-    fn shows(self, speaking: bool) -> bool {
+    /// Whether it shows for someone with this light; one that comes and goes
+    /// with it has the view made again as it turns.
+    fn shows(self, light: &backcord_core::voice::Light) -> bool {
         match self {
             Display::Always => true,
-            Display::OnlyWhileSpeaking => speaking,
+            Display::OnlyWhileSpeaking => light.told(),
             Display::Never => false,
         }
     }
@@ -407,13 +409,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     for person in voice
         .participants
         .iter()
-        .filter(|person| prefs.users.shows(person.speaking))
+        .filter(|person| prefs.users.shows(&person.speaking))
     {
-        let ring = if person.speaking {
-            theme.live
-        } else {
-            Color::TRANSPARENT
-        };
+        let (live, light) = (theme.live, person.speaking.clone());
         let face = container(ctx.avatar(
             person.avatar.as_deref(),
             &person.user,
@@ -424,14 +422,18 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .padding(2)
         .style(move |_| container::Style {
             border: Border {
-                color: ring,
+                color: if crate::call::lights::drawn(&light) {
+                    live
+                } else {
+                    Color::TRANSPARENT
+                },
                 width: 2.0,
                 radius: (size / 2.0 + 2.0).into(),
             },
             ..container::Style::default()
         });
         let mut line = row![face].spacing(8).align_y(Alignment::Center);
-        if prefs.names.shows(person.speaking) {
+        if prefs.names.shows(&person.speaking) {
             line = line.push(
                 container(
                     crate::elide::elide(person.user.as_str())

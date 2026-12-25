@@ -125,6 +125,13 @@ fn push_at(now: Instant, block: &[f32]) {
     }
 }
 
+/// The bytes of the voice kept.
+pub(super) fn held() -> usize {
+    let voice = lock();
+    let frames: usize = voice.frames.iter().map(|(_, opus)| opus.len()).sum();
+    frames + voice.pcm.capacity() * size_of::<f32>()
+}
+
 /// Opus frames, each with when it was said.
 pub(super) type Frames = Vec<(Instant, Arc<[u8]>)>;
 

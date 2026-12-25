@@ -70,7 +70,7 @@ fn in_call(id: &str, local: bool, streaming: bool) -> voice::Participant {
         deafened: false,
         server_muted: false,
         server_deafened: false,
-        speaking: false,
+        speaking: false.into(),
         connected: true,
         problem: None,
         streaming,
@@ -636,7 +636,7 @@ fn streams_sound_as_others_start_and_stop_watching() {
         deafened: false,
         server_muted: false,
         server_deafened: false,
-        speaking: false,
+        speaking: false.into(),
         connected: true,
         problem: None,
         streaming: false,
@@ -742,7 +742,7 @@ fn others_going_live_and_ending_sounds_but_not_as_anyone_comes_or_goes_streaming
         deafened: false,
         server_muted: false,
         server_deafened: false,
-        speaking: false,
+        speaking: false.into(),
         connected: true,
         problem: None,
         streaming,
@@ -804,7 +804,7 @@ fn camera_sounds_tell_of_cameras_turned_on_and_off() {
         deafened: false,
         server_muted: false,
         server_deafened: false,
-        speaking: false,
+        speaking: false.into(),
         connected: true,
         problem: None,
         streaming: false,
@@ -848,7 +848,7 @@ fn screen_share_alert_tells_who_started_sharing() {
         deafened: false,
         server_muted: false,
         server_deafened: false,
-        speaking: false,
+        speaking: false.into(),
         connected: true,
         problem: None,
         streaming,
@@ -904,7 +904,7 @@ fn calls_sound_as_people_come_and_go_but_not_while_reconnecting_or_ringing() {
         deafened: false,
         server_muted: false,
         server_deafened: false,
-        speaking: false,
+        speaking: false.into(),
         connected,
         problem: None,
         streaming: false,
@@ -1425,7 +1425,7 @@ fn anti_disconnect_never_gives_up() {
         rejoined += joins(&effects).len();
     }
     assert_eq!(rejoined, 8);
-    // A join again that failed is tried again as the window ticks, until
+    // A join again that failed is tried again as its time comes, until
     // it's back in the call.
     app.apply(call(Phase::Joining, "lounge", vec![]));
     app.apply(Event::Voice(voice::State {

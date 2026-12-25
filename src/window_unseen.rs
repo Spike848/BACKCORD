@@ -2,26 +2,39 @@
 //! minimized nor in the tray: on a virtual desktop that isn't shown Windows
 //! "cloaks" it, and behind the lock screen or with the display off nobody
 //! sees any window. What moves in it asks for no frames meanwhile
-//! (`Heard::Unseen`). Nothing is asked on a timer: Windows tells the window
-//! that hears the session's end (`session_end.rs`), on its thread.
+//! (`Heard::Unseen`). Windows tells the window that hears the session's end
+//! (`session_end.rs`), on its thread. While the window is taken for unseen,
+//! and only then, that thread also asks Windows every second whether it still
+//! is: a change that was never told would leave a window in view all but still.
 //!
 //! Other apps' windows over it don't count: Windows doesn't say whether one
 //! can be seen through.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{
+    Mutex, MutexGuard, PoisonError,
+    atomic::{AtomicIsize, Ordering},
+};
 
 use backcord_iced::{Heard, Tell};
 use windows_sys::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
         Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
-        System::Threading::GetCurrentProcessId,
+        System::{
+            RemoteDesktop::{
+                WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
+                WTS_SESSIONSTATE_UNLOCK, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW,
+                WTSSessionInfoEx,
+            },
+            Threading::GetCurrentProcessId,
+        },
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook},
             WindowsAndMessaging::{
                 DEVICE_NOTIFY_WINDOW_HANDLE, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED,
-                OBJID_WINDOW, PBT_POWERSETTINGCHANGE, WINEVENT_OUTOFCONTEXT, WM_POWERBROADCAST,
-                WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+                IsWindow, KillTimer, OBJID_WINDOW, PBT_POWERSETTINGCHANGE, PostMessageW, SetTimer,
+                WINEVENT_OUTOFCONTEXT, WM_APP, WM_POWERBROADCAST, WM_TIMER, WM_WTSSESSION_CHANGE,
+                WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
             },
         },
     },
@@ -33,6 +46,17 @@ use windows_sys::{
 const DISPLAY: GUID = GUID::from_u128(0x2b84c20e_ad23_4ddf_93db_05ffbd7efca5);
 /// What it says of a display that's off.
 const OFF: u8 = 0;
+
+/// Has the listener ask Windows from now on (`session_end.rs` has `WM_APP` + 1).
+const ASK: u32 = WM_APP + 2;
+/// The listener's timer while the window is taken for unseen.
+const ASKING: usize = 1;
+/// How often it asks, in milliseconds.
+const ASK_EVERY: u32 = 1000;
+/// The listener's handle, 0 before there's one.
+static LISTENER: AtomicIsize = AtomicIsize::new(0);
+/// What Windows gave for telling it of the display, 0 for nothing.
+static DISPLAY_TOLD: AtomicIsize = AtomicIsize::new(0);
 
 /// What a change of `DISPLAY` comes with (`POWERBROADCAST_SETTING`).
 #[repr(C)]
@@ -49,6 +73,7 @@ unsafe extern "system" {
         setting: *const GUID,
         flags: u32,
     ) -> *mut std::ffi::c_void;
+    fn UnregisterPowerSettingNotification(told: *mut std::ffi::c_void) -> windows_sys::core::BOOL;
 }
 
 /// What hides the window, and what the window was last told.
@@ -65,6 +90,12 @@ impl Seen {
     fn news(&mut self) -> Option<bool> {
         let unseen = self.cloaked || self.locked || self.off;
         (std::mem::replace(&mut self.told, unseen) != unseen).then_some(unseen)
+    }
+
+    /// Takes in what Windows answered; whether it's `locked` it may not say.
+    fn answered(&mut self, cloaked: bool, locked: Option<bool>) {
+        self.cloaked = cloaked;
+        self.locked = locked.unwrap_or(self.locked);
     }
 }
 
@@ -99,7 +130,88 @@ fn change(with: impl FnOnce(&mut Watched)) {
         && let Some(unseen) = watched.seen.news()
     {
         tell(Heard::Unseen(unseen));
+        let listener = LISTENER.load(Ordering::Relaxed);
+        if unseen && listener != 0 {
+            // SAFETY: the message carries no pointers; only the listener's
+            // thread sets its timers.
+            unsafe { PostMessageW(listener as HWND, ASK, 0, 0) };
+        }
     }
+}
+
+/// Asks Windows whether what hides the window still does, and stops asking
+/// once nothing does or the window is gone. On the listener's thread.
+fn ask(listener: HWND) {
+    let (window, told, off) = {
+        let watched = watched();
+        (watched.window as HWND, watched.seen.told, watched.seen.off)
+    };
+    // SAFETY: the timer is the listener's own, and a handle of a window gone
+    // is only looked up.
+    unsafe {
+        if !told || IsWindow(window) == 0 {
+            KillTimer(listener, ASKING);
+            return;
+        }
+    }
+    let (cloaked, locked) = (cloaked(window), locked());
+    change(|watched| {
+        if watched.window == window as isize {
+            watched.seen.answered(cloaked, locked);
+        }
+    });
+    if off {
+        // Windows says how the display is only as it's asked to tell of it.
+        hear_display(listener);
+    }
+}
+
+/// Whether Windows is locked, if it says.
+fn locked() -> Option<bool> {
+    let mut answer = std::ptr::null_mut();
+    let mut length = 0;
+    // SAFETY: Windows writes where its answer is and how long, which is read
+    // only when it's as long as the structure asked for, then freed.
+    unsafe {
+        if WTSQuerySessionInformationW(
+            WTS_CURRENT_SERVER_HANDLE,
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &mut answer,
+            &mut length,
+        ) == 0
+            || answer.is_null()
+        {
+            return None;
+        }
+        let state = (length as usize >= std::mem::size_of::<WTSINFOEXW>()).then(|| {
+            let info = answer.cast::<WTSINFOEXW>().read_unaligned();
+            (info.Level == 1).then_some(info.Data.WTSInfoExLevel1.SessionFlags as u32)
+        });
+        WTSFreeMemory(answer.cast());
+        match state.flatten() {
+            Some(WTS_SESSIONSTATE_LOCK) => Some(true),
+            Some(WTS_SESSIONSTATE_UNLOCK) => Some(false),
+            _ => None,
+        }
+    }
+}
+
+/// Has Windows tell `listener` of the display: how it is at once, then as it
+/// changes. Whether it will.
+fn hear_display(listener: HWND) -> bool {
+    // SAFETY: the listener is this thread's window, which lasts as long as
+    // BACKCORD runs, and the setting a constant; what's given back is what
+    // Windows gave the last time, once.
+    let told = unsafe {
+        let before = DISPLAY_TOLD.swap(0, Ordering::Relaxed);
+        if before != 0 {
+            UnregisterPowerSettingNotification(before as *mut std::ffi::c_void);
+        }
+        RegisterPowerSettingNotification(listener, &DISPLAY, DEVICE_NOTIFY_WINDOW_HANDLE)
+    };
+    DISPLAY_TOLD.store(told as isize, Ordering::Relaxed);
+    !told.is_null()
 }
 
 /// The main window was made: `tell` hears of it from now on. It takes
@@ -116,32 +228,40 @@ pub fn attach(window: HWND, tell: Tell) {
 /// Has Windows tell of the display to `listener` and of cloaked windows to
 /// this thread, which runs its messages.
 pub fn listen(listener: HWND) {
-    // SAFETY: the listener is this thread's window and the setting a
-    // constant; the hook's procedure is this module's, called as this thread
-    // takes its messages. Both last as long as BACKCORD runs.
-    let (display, hook) = unsafe {
-        (
-            RegisterPowerSettingNotification(listener, &DISPLAY, DEVICE_NOTIFY_WINDOW_HANDLE),
-            SetWinEventHook(
-                EVENT_OBJECT_CLOAKED,
-                EVENT_OBJECT_UNCLOAKED,
-                std::ptr::null_mut(),
-                Some(cloaking),
-                GetCurrentProcessId(),
-                0,
-                WINEVENT_OUTOFCONTEXT,
-            ),
+    LISTENER.store(listener as isize, Ordering::Relaxed);
+    let display = hear_display(listener);
+    // SAFETY: the hook's procedure is this module's, called as this thread
+    // takes its messages, and lasts as long as BACKCORD runs.
+    let hook = unsafe {
+        SetWinEventHook(
+            EVENT_OBJECT_CLOAKED,
+            EVENT_OBJECT_UNCLOAKED,
+            std::ptr::null_mut(),
+            Some(cloaking),
+            GetCurrentProcessId(),
+            0,
+            WINEVENT_OUTOFCONTEXT,
         )
     };
-    if display.is_null() || hook.is_null() {
+    if !display || hook.is_null() {
         tracing::warn!("Windows won't say when the window can't be seen");
     }
+    // The window may have been told it's unseen before there was a listener.
+    // SAFETY: the message carries no pointers.
+    unsafe { PostMessageW(listener, ASK, 0, 0) };
 }
 
-/// A message to the listener: Windows locked or unlocked, or the display
-/// off or on.
+/// A message to the listener: Windows locked or unlocked, the display off or
+/// on, or time to ask whether they still are.
 pub fn heard(message: u32, wparam: WPARAM, lparam: LPARAM) {
+    let listener = LISTENER.load(Ordering::Relaxed) as HWND;
     match (message, wparam as u32) {
+        (ASK, _) => {
+            // SAFETY: the listener is this thread's window; without a
+            // procedure the timer only sends it `WM_TIMER`.
+            unsafe { SetTimer(listener, ASKING, ASK_EVERY, None) };
+        }
+        (WM_TIMER, _) if wparam == ASKING => ask(listener),
         (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK) => change(|watched| watched.seen.locked = true),
         (WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK) => {
             change(|watched| watched.seen.locked = false);
@@ -208,6 +328,17 @@ mod tests {
         seen.locked = false;
         assert_eq!(seen.news(), None, "the display is still off");
         seen.off = false;
+        assert_eq!(seen.news(), Some(false));
+    }
+
+    #[test]
+    fn asking_heals_a_change_never_told() {
+        let mut seen = Seen::default();
+        seen.answered(true, Some(true));
+        assert_eq!(seen.news(), Some(true));
+        seen.answered(false, None);
+        assert_eq!(seen.news(), None, "still locked as far as it's known");
+        seen.answered(false, Some(false));
         assert_eq!(seen.news(), Some(false));
     }
 }

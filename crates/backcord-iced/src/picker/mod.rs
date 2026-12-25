@@ -20,7 +20,7 @@ mod stickers;
 use std::time::{Duration, Instant};
 
 use backcord_core::application::Action;
-pub use emoji::{drawn, forget_made};
+pub use emoji::{drawn, forget_made, made_held};
 use iced::{
     Color, Element, Length, Padding, Point, Size, Task,
     widget::{column, container, operation, scrollable::AbsoluteOffset, scrollable::Viewport},

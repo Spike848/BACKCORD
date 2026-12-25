@@ -77,7 +77,8 @@ impl<'a> super::View<'a> {
     /// their camera, LIVE (which watches their stream), and mic and
     /// headphone marks. In the call this account is in, `live` says who
     /// speaks, ringed and in the text colour, and who lost their
-    /// connection, faint; neither changes the row's size. A
+    /// connection, faint; neither changes the row's size, and who speaks is
+    /// read as the row's drawn. A
     /// right click opens their voice menu.
     pub(super) fn voice_person(
         self,
@@ -93,48 +94,57 @@ impl<'a> super::View<'a> {
         } else {
             1.0
         };
-        let speaking = live.is_some_and(crate::call::speaking);
+        let light = live.and_then(crate::call::light);
         // Role Colors Everywhere: their highest coloured role's, unless
         // they've lost their connection.
         let role = crate::access::role(person.color)
             .filter(|_| backcord_core::extras::role_colors_everywhere())
             .map(role_ink);
         // Mark User: the marked in bright red, over everything else.
-        let ink = if let Some(marked) = marked_ink(&person.id) {
-            marked
+        let own_ink = if let Some(marked) = marked_ink(&person.id) {
+            Some(marked)
         } else if live.is_some_and(|live| !live.connected) {
-            theme.muted
-        } else if let Some(role) = role {
-            role
-        } else if speaking {
-            theme.text
+            Some(theme.muted)
         } else {
-            theme.secondary
+            role
         };
+        // Without a colour of their own, their name lights as they speak.
+        let lit = light.filter(|_| own_ink.is_none()).cloned();
+        let (quiet_ink, lit_ink) = (
+            faded(own_ink.unwrap_or(theme.secondary), opacity),
+            faded(theme.text, opacity),
+        );
         let avatar = self
             .cx
             .avatar(person.avatar.as_deref(), &person.name, 22.0, 11.0, opacity);
         // The ring of someone speaking, over its edge, at the avatar's own
         // size, so nothing grows when it comes and goes: green, or with
         // Speaking lights in profile colours their profile's, as neon.
-        let avatar: Element<'a, Message> = if speaking {
+        let avatar: Element<'a, Message> = if let Some(light) = light {
             let (top, bottom) =
                 crate::call::lights::colours(self.cx, &person.id, person.avatar.as_deref())
                     .unwrap_or((theme.live, theme.live));
             // The neon glow under the avatar, showing around it: one box
             // per colour, as one box has one shadow.
             let glow = |shadow: iced::Shadow| {
+                let light = light.clone();
                 container(iced::widget::Space::new())
                     .width(22)
                     .height(22)
-                    .style(move |_| iced::widget::container::Style {
-                        border: iced::Border::default().rounded(11.0),
-                        shadow,
-                        ..Default::default()
+                    .style(move |_| {
+                        if !crate::call::lights::drawn(&light) {
+                            return Default::default();
+                        }
+                        iced::widget::container::Style {
+                            border: iced::Border::default().rounded(11.0),
+                            shadow,
+                            ..Default::default()
+                        }
                     })
             };
             let [upper, lower] = backcord_iced_kit::style::glows(top, bottom, 22.0);
-            let ring = backcord_iced_kit::tile::Ring::new(2.0, 11.0, Some((top, bottom)));
+            let ring = backcord_iced_kit::tile::Ring::new(2.0, 11.0, Some((top, bottom)))
+                .lamp(crate::call::lights::lamp(light));
             let mut layers: Vec<Element<'a, Message>> = vec![glow(upper).into()];
             if top != bottom {
                 layers.push(glow(lower).into());
@@ -164,13 +174,14 @@ impl<'a> super::View<'a> {
             ));
         }
         let mut name = row![
+            // In the colour of what it's in, below.
             elide(shown)
                 .size(16)
                 .font(match styled {
                     Some(_) => style_font(styled, 500),
                     None => MEDIUM,
                 })
-                .color(faded(ink, opacity))
+                .inherit()
         ]
         .spacing(6)
         .align_y(Alignment::Center);
@@ -213,7 +224,13 @@ impl<'a> super::View<'a> {
                 opacity,
             ));
         }
-        let name = container(name).width(Length::Fill);
+        let name = container(name).width(Length::Fill).style(move |_| {
+            let speaks = lit.as_ref().is_some_and(crate::call::lights::drawn);
+            iced::widget::container::Style {
+                text_color: Some(if speaks { lit_ink } else { quiet_ink }),
+                ..Default::default()
+            }
+        });
         // The name takes the room, its marks at the row's end.
         let mut face = row![avatar, name,]
             // The avatar's frame is 6 px wider than it, which this takes back.

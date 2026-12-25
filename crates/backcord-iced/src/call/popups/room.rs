@@ -201,13 +201,8 @@ pub(super) fn room_menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .get(&person.person)
             .copied()
             .unwrap_or_default();
-        let ring = if dragged == Some(person.person.as_str()) {
-            accent
-        } else if person.speaking {
-            theme.live
-        } else {
-            Color::TRANSPARENT
-        };
+        let held = dragged == Some(person.person.as_str());
+        let (live, light) = (theme.live, person.speaking.clone());
         let face = container(ctx.avatar(
             person.avatar.as_deref(),
             &person.user,
@@ -218,7 +213,13 @@ pub(super) fn room_menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .center(FACE)
         .style(move |_| container::Style {
             border: iced::Border {
-                color: ring,
+                color: if held {
+                    accent
+                } else if crate::call::lights::drawn(&light) {
+                    live
+                } else {
+                    Color::TRANSPARENT
+                },
                 width: 2.0,
                 radius: (FACE / 2.0).into(),
             },

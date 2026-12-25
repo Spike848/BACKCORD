@@ -392,6 +392,13 @@ impl Chat {
                 self.pictures.prefetch(&self.discord, urls);
                 return;
             }
+            Command::Discord(DiscordCommand::Weigh(sheet)) => {
+                sheet.add(self.channels.held());
+                // Some milliseconds on a large account: beside the messages.
+                let discord = self.discord.clone();
+                tokio::task::spawn_blocking(move || sheet.add(discord.held()));
+                return;
+            }
             Command::PlayVideo {
                 room,
                 item,

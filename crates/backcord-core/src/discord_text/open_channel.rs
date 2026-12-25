@@ -160,6 +160,24 @@ pub(super) struct Run {
 }
 
 impl Run {
+    /// About what its messages take, and how many there are: a few, evenly
+    /// apart, say what the others weigh, as it's asked on the thread new
+    /// messages come through.
+    pub(super) fn held(&self) -> (u64, usize) {
+        /// The messages weighed of each run.
+        const SAMPLE: usize = 10;
+        let count = self.messages.len();
+        let step = count.div_ceil(SAMPLE).max(1);
+        let (bytes, weighed) = self
+            .messages
+            .values()
+            .step_by(step)
+            .fold((0, 0u64), |(bytes, weighed), message| {
+                (bytes + crate::held::weigh(message), weighed + 1)
+            });
+        (bytes * count as u64 / weighed.max(1), count)
+    }
+
     /// The oldest message Discord sent, shown or not; earlier history is
     /// before it.
     fn earliest(&self) -> Option<u64> {
@@ -276,16 +294,16 @@ impl Load {
 /// An image fetched at viewing size ahead of the viewer: by its message's
 /// item and attachment, with its picture once decoded. One at a time, so it
 /// costs at most one picture.
-struct Ahead {
-    item: String,
-    index: usize,
-    picture: Option<Arc<Picture>>,
+pub(super) struct Ahead {
+    pub(super) item: String,
+    pub(super) index: usize,
+    pub(super) picture: Option<Arc<Picture>>,
     /// The viewer opened on it before it came, and gets it when it does.
-    wanted: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) wanted: Arc<std::sync::atomic::AtomicBool>,
     /// Has it start at once, rather than after [`AHEAD_WAIT`].
-    now: Arc<tokio::sync::Notify>,
+    pub(super) now: Arc<tokio::sync::Notify>,
     /// What fetches it, called off once the pointer is on another.
-    task: tokio::task::AbortHandle,
+    pub(super) task: tokio::task::AbortHandle,
 }
 
 pub struct OpenChannel {
@@ -354,7 +372,7 @@ pub struct OpenChannel {
     sources: HashMap<String, Option<String>>,
     pub(super) previews: SharedPreviews,
     /// The image fetched ahead for the viewer as the pointer came onto it.
-    ahead: Arc<Mutex<Option<Ahead>>>,
+    pub(super) ahead: Arc<Mutex<Option<Ahead>>>,
     /// The scale the loaded messages' previews are asked for at.
     scale: f64,
     /// Shown messages as the timeline last showed them, by snowflake, so a
@@ -740,6 +758,16 @@ impl OpenChannel {
         }
         self.visible.clear();
         self.originals.clear();
+        // The picture the pointer came onto last, at the viewer's size: each
+        // of the channels kept would hold its own.
+        if let Some(ahead) = self
+            .ahead
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            ahead.task.abort();
+        }
         // Rendered messages hold their previews; they render again on opening.
         self.rendered = HashMap::new();
     }
@@ -2375,7 +2403,10 @@ impl OpenChannel {
         let wanted: Vec<backcord_discord::message::ForwardSource> = self
             .visible
             .iter()
-            .filter_map(|order| self.shown.messages.get(order)?.forward_source.clone())
+            .filter_map(|order| {
+                let message = self.shown.messages.get(order)?;
+                message.forward_source.as_deref().cloned()
+            })
             .filter(|source| !self.sources.contains_key(&source.message))
             .collect();
         if wanted.is_empty() {
@@ -3707,13 +3738,13 @@ pub(super) async fn send_once(
     };
     let mut read = Vec::with_capacity(files.len());
     for (path, name, spoiler, description) in files {
-        let data = tokio::fs::read(path)
-            .await
-            .map_err(|_| Unsent::here(format!("BACKCORD could not read {name}.")))?;
         let (name, data) = if voice.is_some() {
-            (name.clone(), data)
+            let data = tokio::fs::read(path)
+                .await
+                .map_err(|_| Unsent::here(format!("BACKCORD could not read {name}.")))?;
+            (name.clone(), data.into())
         } else {
-            outgoing(name, data).await.map_err(Unsent::here)?
+            outgoing_from(name, path).await.map_err(Unsent::here)?
         };
         read.push(backcord_discord::api::NewFile {
             name: upload_name(&name, *spoiler),
@@ -3759,7 +3790,7 @@ pub(super) async fn send_once(
         .map_err(failed)
 }
 
-/// Files to add to a message, read as a new message's are: each under the
+/// Files to add to a message, as a new message's go: each under the
 /// name it goes by, a spoiler's marked, with its description.
 pub(super) async fn read_files(
     files: &[OutgoingFile],
@@ -3772,10 +3803,7 @@ pub(super) async fn read_files(
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let name = file.name.clone().unwrap_or(own);
-        let data = tokio::fs::read(&file.path)
-            .await
-            .map_err(|_| format!("BACKCORD could not read {name}."))?;
-        let (name, data) = outgoing(&name, data).await?;
+        let (name, data) = outgoing_from(&name, &file.path).await?;
         read.push(backcord_discord::api::NewFile {
             name: upload_name(&name, file.spoiler),
             data,
@@ -3791,6 +3819,19 @@ pub(super) async fn read_files(
 pub(super) async fn outgoing(name: &str, data: Vec<u8>) -> Result<(String, Vec<u8>), String> {
     let own = name.to_owned();
     tokio::task::spawn_blocking(move || crate::security::outgoing_file(&own, data))
+        .await
+        .map_err(|_| format!("BACKCORD could not read {name}."))?
+}
+
+/// The file at `path` as it goes with a message, as
+/// [`crate::security::outgoing_contents`] has it: from the disk as it's
+/// sent, unless a setting changes it.
+async fn outgoing_from(
+    name: &str,
+    path: &std::path::Path,
+) -> Result<(String, backcord_discord::upload_progress::Contents), String> {
+    let (own, path) = (name.to_owned(), path.to_owned());
+    tokio::task::spawn_blocking(move || crate::security::outgoing_contents(&own, &path))
         .await
         .map_err(|_| format!("BACKCORD could not read {name}."))?
 }

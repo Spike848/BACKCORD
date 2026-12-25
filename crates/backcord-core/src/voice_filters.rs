@@ -6,7 +6,7 @@
 //! high-pass is a second-order IIR filter, the gate follows the voice as it
 //! comes.
 
-use crate::voice_compressor::{coefficient, rung_out};
+use crate::voice_compressor::{coefficient, gain, rung_out, rung_out_f64, sample, sample_f64};
 
 /// The high-pass's cutoff, in Hz.
 pub const HIGH_PASS: f32 = 100.0;
@@ -18,8 +18,8 @@ const SAMPLE_RATE: f32 = 48_000.0;
 pub struct HighPass {
     b: [f64; 3],
     a: [f64; 2],
-    /// Each stage's and channel's last two inputs and outputs.
-    state: [[[f64; 4]; 2]; 2],
+    /// Each stage's last two inputs and outputs, of both channels.
+    state: [[[f64; 2]; 4]; 2],
     /// One stage, or two.
     stages: usize,
     cutoff: f32,
@@ -53,7 +53,7 @@ impl HighPass {
                 (1.0 + cos) / 2.0 / a0,
             ],
             a: [-2.0 * cos / a0, (1.0 - alpha) / a0],
-            state: [[[0.0; 4]; 2]; 2],
+            state: [[[0.0; 2]; 4]; 2],
             stages: if cutoff >= STEEP_FROM { 2 } else { 1 },
             cutoff,
         }
@@ -65,22 +65,23 @@ impl HighPass {
     /// Filters `samples`, 48 kHz interleaved stereo, in place.
     pub fn process(&mut self, samples: &mut [i16]) {
         for pair in samples.chunks_exact_mut(2) {
-            for (channel, sample) in pair.iter_mut().enumerate() {
-                let mut value = f64::from(*sample);
-                for stage in &mut self.state[..self.stages] {
-                    let state = &mut stage[channel];
-                    let [x1, x2, y1, y2] = *state;
-                    let x = value;
-                    value = self.b[0] * x + self.b[1] * x1 + self.b[2] * x2
-                        - self.a[0] * y1
-                        - self.a[1] * y2;
-                    *state = [x, x1, value, y1];
-                }
-                *sample = value
-                    .round()
-                    .clamp(f64::from(i16::MIN), f64::from(i16::MAX))
-                    as i16;
+            // Both channels side by side, so the processor can take them
+            // at once.
+            let mut values = [f64::from(pair[0]), f64::from(pair[1])];
+            for state in &mut self.state[..self.stages] {
+                let [x1, x2, y1, y2] = *state;
+                let x = values;
+                values = std::array::from_fn(|channel| {
+                    self.b[0] * x[channel] + self.b[1] * x1[channel] + self.b[2] * x2[channel]
+                        - self.a[0] * y1[channel]
+                        - self.a[1] * y2[channel]
+                });
+                *state = [x, x1, values, y1];
             }
+            pair.copy_from_slice(&values.map(sample_f64));
+        }
+        for value in self.state.as_flattened_mut().as_flattened_mut() {
+            *value = rung_out_f64(*value);
         }
     }
 }
@@ -142,8 +143,8 @@ impl Gate {
                 (0.0, closing)
             };
             self.gain += (target - self.gain) * step;
-            for sample in pair {
-                *sample = (f32::from(*sample) * self.gain).round() as i16;
+            for value in pair {
+                *value = sample(f32::from(*value) * self.gain);
             }
         }
         self.level = rung_out(self.level);
@@ -252,6 +253,74 @@ mod tests {
         assert!(20.0 * left.log10() < -25.0, "{left}");
     }
 
+    /// Each channel is filtered on its own, and after a voice silence leaves
+    /// nothing in it so small that the processor slows down on it.
+    #[test]
+    fn the_high_pass_takes_each_channel_alone_and_comes_to_rest() {
+        let (left, right) = (tone(9_000.0, 90.0, 4_800), tone(4_000.0, 700.0, 4_800));
+        for cutoff in [100.0, 300.0] {
+            let filtered = |samples: &[i16]| {
+                let mut samples = samples.to_vec();
+                HighPass::new(cutoff).process(&mut samples);
+                samples
+            };
+            let both: Vec<i16> = left
+                .chunks_exact(2)
+                .zip(right.chunks_exact(2))
+                .flat_map(|(left, right)| [left[0], right[0]])
+                .collect();
+            let (both, left, right) = (filtered(&both), filtered(&left), filtered(&right));
+            for (at, pair) in both.chunks_exact(2).enumerate() {
+                assert_eq!(pair, [left[at * 2], right[at * 2]]);
+            }
+        }
+        let mut filter = HighPass::new(300.0);
+        filter.process(&mut tone(9_000.0, 200.0, 960));
+        for _ in 0..100 {
+            filter.process(&mut [0; 1920]);
+        }
+        assert_eq!(filter.state, [[[0.0; 2]; 4]; 2]);
+    }
+
+    /// The gain follows the level in dB as worked out for each sample,
+    /// whatever it is.
+    #[test]
+    fn the_expander_follows_its_level_in_decibels() {
+        let mut expander = Expander::default();
+        let (mut level, mut hold, mut expected) = (0f32, 0u32, 1f32);
+        for amplitude in [20_000, 300, 40, 1_100, 0, 700, 20_000] {
+            for _ in 0..4_800 {
+                expander.process(&mut [amplitude, amplitude], -30.0);
+                let peak = f32::from(amplitude) / 32768.0;
+                level = if peak > level {
+                    peak
+                } else {
+                    level - coefficient(EXPANDER_LEVEL_FALL) * (level - peak)
+                };
+                let under = -30.0 - 20.0 * level.max(1.0e-6).log10();
+                let under = match under {
+                    under if under <= -2.0 => 0.0,
+                    under if under >= 2.0 => under,
+                    under => (under + 2.0).powi(2) / 8.0,
+                };
+                let target = 10f32.powf(-(under * EXPANDER_SLOPE).min(EXPANDER_RANGE) / 20.0);
+                if target >= expected {
+                    hold = (EXPANDER_HOLD * SAMPLE_RATE) as u32;
+                    expected += (target - expected) * coefficient(EXPANDER_UP);
+                } else if hold > 0 {
+                    hold -= 1;
+                } else {
+                    expected += (target - expected) * coefficient(EXPANDER_DOWN);
+                }
+                let gain = expander.gain;
+                assert!(
+                    (gain - expected).abs() < 5e-3,
+                    "{amplitude}: {gain} {expected}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_expander_turns_the_voice_down_and_up_gradually() {
         let mut expander = Expander::default();
@@ -318,6 +387,9 @@ impl Expander {
     pub fn process(&mut self, samples: &mut [i16], start: f32) {
         let fall = coefficient(EXPANDER_LEVEL_FALL);
         let (up, down) = (coefficient(EXPANDER_UP), coefficient(EXPANDER_DOWN));
+        // The level the knee ends at: a voice over it plays whole, however
+        // loud it is.
+        let whole = 10f32.powf((start + EXPANDER_KNEE / 2.0) / 20.0);
         for pair in samples.chunks_exact_mut(2) {
             let peak = pair
                 .iter()
@@ -328,17 +400,19 @@ impl Expander {
             } else {
                 self.level - fall * (self.level - peak)
             };
-            let db = 20.0 * self.level.max(1.0e-6).log10();
-            let under = start - db;
-            let under = if under <= -EXPANDER_KNEE / 2.0 {
-                0.0
-            } else if under >= EXPANDER_KNEE / 2.0 {
-                under
+            let target = if self.level >= whole {
+                1.0
             } else {
-                let x = under + EXPANDER_KNEE / 2.0;
-                x * x / (2.0 * EXPANDER_KNEE)
+                let db = self.level.max(1.0e-6).ln() * (20.0 / std::f32::consts::LN_10);
+                let under = start - db;
+                let under = if under >= EXPANDER_KNEE / 2.0 {
+                    under
+                } else {
+                    let x = (under + EXPANDER_KNEE / 2.0).max(0.0);
+                    x * x / (2.0 * EXPANDER_KNEE)
+                };
+                gain(-(under * EXPANDER_SLOPE).min(EXPANDER_RANGE))
             };
-            let target = 10f32.powf(-(under * EXPANDER_SLOPE).min(EXPANDER_RANGE) / 20.0);
             if target >= self.gain {
                 self.hold = (EXPANDER_HOLD * SAMPLE_RATE) as u32;
                 self.gain += (target - self.gain) * up;
@@ -347,8 +421,8 @@ impl Expander {
             } else {
                 self.gain += (target - self.gain) * down;
             }
-            for sample in pair.iter_mut() {
-                *sample = (f32::from(*sample) * self.gain).round() as i16;
+            for value in pair.iter_mut() {
+                *value = sample(f32::from(*value) * self.gain);
             }
         }
         self.level = rung_out(self.level);

@@ -33,6 +33,22 @@ impl ShapeRunCache {
         self.cache.insert(key, (self.age, glyphs));
     }
 
+    /// BACKCORD port: about the bytes the runs take, and how many there are,
+    /// for the app's memory table.
+    pub fn held(&self) -> (usize, usize) {
+        let entry = size_of::<(ShapeRunKey, (u64, Vec<ShapeGlyph>))>();
+        let runs: usize = self
+            .cache
+            .iter()
+            .map(|(key, (_, glyphs))| {
+                key.text.capacity()
+                    + key.attrs_spans.capacity() * size_of::<(Range<usize>, AttrsOwned)>()
+                    + glyphs.capacity() * size_of::<ShapeGlyph>()
+            })
+            .sum();
+        (self.cache.capacity() * entry + runs, self.cache.len())
+    }
+
     /// Remove anything in the cache with an age older than `keep_ages`
     pub fn trim(&mut self, keep_ages: u64) {
         self.cache

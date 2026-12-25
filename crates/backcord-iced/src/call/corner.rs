@@ -418,7 +418,7 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
     ));
     // A press on it opens the call, or moves it, zoomed or not.
     let content =
-        crate::call::stage::frame_with(app, &key, corners, false, false).unwrap_or_else(|| {
+        crate::call::stage::frame_with(app, &key, corners, None, false).unwrap_or_else(|| {
             container(text(status).size(14).color(NOTE).align_x(Alignment::Center))
                 .padding([0, 16])
                 .center(Length::Fill)
@@ -599,7 +599,7 @@ pub fn clip_viewer(app: &App) -> Option<Element<'_, Message>> {
             .height(size.height)
             .style(|_| crate::style::fill(Color::BLACK))
     ];
-    if let Some(frame) = crate::call::stage::frame(app, &key, None, false) {
+    if let Some(frame) = crate::call::stage::frame(app, &key, None, None) {
         screen = screen.push(frame);
     }
     if let Some(error) = &video.error {

@@ -808,7 +808,8 @@ and READY sends only what changed since:
 The unread state those versions describe (each channel's newest message, its
 read state and the notification settings, `unread::Unreads`) is saved in
 `discord-account.json` beside the snapshot, in the same write, so a version
-is never saved without what it describes (`service::ClientState`). The saver
+is never saved without what it describes (`service::ClientState`); a save of
+only what changed (`discord-account-latest.json`) has all of it too. The saver
 asks the session for a copy as it writes, and drops it after. A reconnect
 within one run uses what the session that ended had, without a copy. A cache
 from before, or none, identifies with an empty `client_state` and gets

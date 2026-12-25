@@ -8,7 +8,9 @@
 //!   Discord, saved with the servers whose versions go with it (see
 //!   [`crate::service::ClientState`]). Calls and who is in voice are left out, since they're over by
 //!   then. Compressed, and written at most every [`SAVE_DELAY`] while
-//!   connected, less often when it's large.
+//!   connected, less often when it's large. Most saves write only what
+//!   changed since the last whole one, to `discord-account-latest.json`,
+//!   which names the whole one it goes with.
 //! - `discord-messages/`: each channel shown lately, its newest
 //!   [`CHANNEL_MESSAGES`] messages, for the [`CHANNELS`] used last.
 //! - `discord-profiles/`: each profile shown lately, outside servers or in
@@ -37,13 +39,17 @@
 //!   messages, its newest entries, and the files of deleted ones, when
 //!   Settings keep them; see `backcord_core::message_log`.
 //! - `discord-send-trail.json`: Backy Scanner's Send Trail, the messages
-//!   this account sent while it recorded; see `backcord_core::send_trail`.
+//!   this account sent while it recorded, the newest in
+//!   `discord-send-trail-latest.json`; see `backcord_core::send_trail`.
 //! - `discord-presence-lab.json` and `discord-mutual-scanner.json`: Backy
 //!   Scanner's Presence Lab (the people this account chose to follow, its
 //!   notes on them and the sessions logged from what the gateway already
 //!   sent) and Mutual Scanner (the mutual servers and friends of the
-//!   profiles opened, and its runs); see `backcord_core::presence_lab` and
-//!   `backcord_core::mutual_scanner`.
+//!   profiles opened, and its runs), what changed since each was written
+//!   whole in `discord-presence-lab-latest.json` and
+//!   `discord-mutual-scanner-latest.json`; see `backcord_core::presence_lab`
+//!   and `backcord_core::mutual_scanner`. What's apart, of these and the two
+//!   above, goes in the whole one as BACKCORD closes ([`Halves`]).
 //! - `Stalking/`: Stalking's logs, a folder for each account and in it one
 //!   for each person stalked, plain JSON a day, as the Stalker plug-in it
 //!   ports writes them; see `backcord_core::stalking`.
@@ -97,7 +103,7 @@ use std::{
     fmt::Write as _,
     io::{Read, Seek, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::{Arc, Mutex, RwLock, Weak},
     time::Duration,
 };
 
@@ -192,6 +198,9 @@ static FORGOTTEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 
 #[derive(Deserialize)]
 struct Saved {
+    /// Which whole save it is, for [`Latest::base`]; 0 in one from before.
+    #[serde(default)]
+    stamp: u64,
     snapshot: Arc<Snapshot>,
     #[serde(default)]
     names: SavedNames,
@@ -207,10 +216,98 @@ struct Saved {
 /// copies of it.
 #[derive(Serialize)]
 struct Saving<'a> {
+    stamp: u64,
     snapshot: &'a Snapshot,
     names: LockedNames<'a>,
     lists: &'a [Arc<MemberList>],
     state: Option<&'a ClientState>,
+}
+
+/// What changed of the account since it was last saved whole
+/// ([`account_latest_file`]).
+#[derive(Deserialize)]
+struct Latest {
+    /// The [`Saved::stamp`] of the whole save it goes with.
+    base: u64,
+    /// The account now, with only the servers that changed.
+    snapshot: Arc<Snapshot>,
+    /// Every server, in order.
+    servers: Vec<PlacedServer>,
+    /// Those learned, changed or looked up since, whose names here are all
+    /// that's known of them.
+    people: Vec<u64>,
+    names: SavedNames,
+    lists: Vec<PlacedList>,
+    state: Option<ClientState>,
+}
+
+/// [`Latest`] as it's written.
+#[derive(Serialize)]
+struct SavingLatest<'a, N> {
+    base: u64,
+    snapshot: &'a Snapshot,
+    servers: Vec<PlacedServer>,
+    people: Vec<u64>,
+    names: N,
+    lists: Vec<PlacedList>,
+    state: Option<&'a ClientState>,
+}
+
+/// A server's place in [`Latest`]: itself in its snapshot if it changed, else
+/// as the whole save has it, with its marks here if they changed.
+#[derive(Serialize, Deserialize)]
+struct PlacedServer {
+    id: String,
+    marks: Option<Arc<crate::marked::ServerMarks>>,
+}
+
+/// A member list's place in [`Latest`].
+#[derive(Serialize, Deserialize)]
+enum PlacedList {
+    /// That of the whole save at this place.
+    Same(usize),
+    Now(Arc<MemberList>),
+}
+
+impl Saved {
+    /// It with what changed since, unless that goes with another whole save:
+    /// one written after it, or by another BACKCORD on this folder.
+    fn renewed(mut self, latest: Latest) -> Self {
+        if self.stamp == 0 || latest.base != self.stamp {
+            return self;
+        }
+        let mut snapshot = Arc::unwrap_or_clone(latest.snapshot);
+        let mut known: std::collections::HashMap<String, crate::marked::MarkedServer> = self
+            .snapshot
+            .servers
+            .iter()
+            .cloned()
+            .chain(std::mem::take(&mut snapshot.servers))
+            .map(|server| (server.id.clone(), server))
+            .collect();
+        for placed in latest.servers {
+            let Some(mut server) = known.remove(&placed.id) else {
+                tracing::warn!("what changed of the Discord account names a server it hasn't");
+                return self;
+            };
+            if let Some(marks) = placed.marks {
+                server.marks = marks;
+            }
+            snapshot.servers.push(server);
+        }
+        self.lists = latest
+            .lists
+            .into_iter()
+            .filter_map(|list| match list {
+                PlacedList::Same(place) => self.lists.get(place).cloned(),
+                PlacedList::Now(list) => Some(list),
+            })
+            .collect();
+        self.names.renew(&latest.people, latest.names);
+        self.snapshot = Arc::new(snapshot);
+        self.state = latest.state;
+        self
+    }
 }
 
 /// The names, read only while they're written and each list of them on its
@@ -823,6 +920,11 @@ pub fn keep_secret_chats(chats: &std::collections::HashMap<String, crate::secret
     }
 }
 
+/// What changed of the account since [`file`] was last written.
+fn account_latest_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-account-latest.json"))
+}
+
 fn message_log_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-message-log.json"))
 }
@@ -865,14 +967,19 @@ pub fn message_log_latest<T: DeserializeOwned>() -> Option<T> {
     )
 }
 
-/// Keeps Message Logger's whole log for this login, encrypted, and deletes
-/// the newest entries kept apart, which it has; none deletes both. Whether
-/// it's kept.
-pub fn keep_message_log(log: Option<&impl Serialize>) -> bool {
-    let (Some(file), Some(latest)) = (message_log_file(), message_log_latest_file()) else {
+/// Keeps `file` whole for this login, encrypted, and deletes `latest`, what
+/// changed since it was last written, which it has; none deletes both.
+/// Whether it's kept.
+fn keep_whole(
+    file: Option<PathBuf>,
+    latest: Option<PathBuf>,
+    value: Option<&impl Serialize>,
+    what: &str,
+) -> bool {
+    let (Some(file), Some(latest)) = (file, latest) else {
         return false;
     };
-    let Some(log) = log else {
+    let Some(value) = value else {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
         let _ = delete_mine(&latest);
@@ -882,12 +989,12 @@ pub fn keep_message_log(log: Option<&impl Serialize>) -> bool {
     let Some(owner) = Owner::now().filter(|_| keeps_files()) else {
         return false;
     };
-    if let Err(error) = write_sealed(&file, log) {
-        tracing::warn!(%error, "could not keep the message log");
+    if let Err(error) = write_sealed(&file, value) {
+        tracing::warn!(%error, "could not keep {what}");
         return false;
     }
-    // Only now, so a crash in between loses none: an entry in both is read
-    // once. After a switch the one in place is another account's.
+    // Only now, so a crash in between loses none: what reads them tells what
+    // is in both. After a switch the one in place is another account's.
     let _swapping = lock(&SWAPPING);
     if owner.here() {
         let _ = delete_mine_held(&latest);
@@ -895,19 +1002,41 @@ pub fn keep_message_log(log: Option<&impl Serialize>) -> bool {
     true
 }
 
-/// Keeps the entries logged since the whole log was last written
-/// ([`keep_message_log`]), encrypted; none deletes them.
-pub fn keep_message_log_latest(entries: Option<&impl Serialize>) {
-    let Some(file) = message_log_latest_file() else {
+/// Keeps `file`, what changed since its whole was last written
+/// ([`keep_whole`]), encrypted; none deletes it.
+fn keep_latest(file: Option<PathBuf>, value: Option<&impl Serialize>, what: &str) {
+    let Some(file) = file else {
         return;
     };
-    let Some(entries) = entries else {
+    let Some(value) = value else {
         let _ = delete_mine(&file);
         return;
     };
-    if let Err(error) = write_sealed(&file, entries) {
-        tracing::warn!(%error, "could not keep the message log's newest entries");
+    if let Err(error) = write_sealed(&file, value) {
+        tracing::warn!(%error, "could not keep {what}");
     }
+}
+
+/// Keeps Message Logger's whole log for this login, encrypted, and deletes
+/// the newest entries kept apart, which it has; none deletes both. Whether
+/// it's kept.
+pub fn keep_message_log(log: Option<&impl Serialize>) -> bool {
+    keep_whole(
+        message_log_file(),
+        message_log_latest_file(),
+        log,
+        "the message log",
+    )
+}
+
+/// Keeps the entries logged since the whole log was last written
+/// ([`keep_message_log`]), encrypted; none deletes them.
+pub fn keep_message_log_latest(entries: Option<&impl Serialize>) {
+    keep_latest(
+        message_log_latest_file(),
+        entries,
+        "the message log's newest entries",
+    );
 }
 
 fn send_trail_file() -> Option<PathBuf> {
@@ -921,20 +1050,38 @@ pub fn send_trail<T: DeserializeOwned>() -> Option<T> {
     read_sealed(&send_trail_file()?, "the send trail")
 }
 
-/// Keeps Send Trail for this login, encrypted; none deletes it.
-pub fn keep_send_trail(trail: Option<&impl Serialize>) {
-    let Some(file) = send_trail_file() else {
-        return;
-    };
-    let Some(trail) = trail else {
-        // Only a login whose files are read: without its key nothing was
-        // read, and "none" would delete what it kept.
-        let _ = delete_mine(&file);
-        return;
-    };
-    if let Err(error) = write_sealed(&file, trail) {
-        tracing::warn!(%error, "could not keep the send trail");
-    }
+/// The records added since [`send_trail_file`] was last written.
+fn send_trail_latest_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-send-trail-latest.json"))
+}
+
+/// Send Trail's newest records, as [`keep_send_trail_latest`] kept them.
+pub fn send_trail_latest<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(
+        &send_trail_latest_file()?,
+        "the send trail's newest records",
+    )
+}
+
+/// Keeps the whole Send Trail for this login, encrypted, in place of the
+/// newest records kept apart too; none deletes both. Whether it's kept.
+pub fn keep_send_trail(trail: Option<&impl Serialize>) -> bool {
+    keep_whole(
+        send_trail_file(),
+        send_trail_latest_file(),
+        trail,
+        "the send trail",
+    )
+}
+
+/// Keeps the records added since the whole trail was last written,
+/// encrypted; none deletes them.
+pub fn keep_send_trail_latest(records: Option<&impl Serialize>) {
+    keep_latest(
+        send_trail_latest_file(),
+        records,
+        "the send trail's newest records",
+    );
 }
 
 fn presence_lab_file() -> Option<PathBuf> {
@@ -947,20 +1094,39 @@ pub fn presence_lab<T: DeserializeOwned>() -> Option<T> {
     read_sealed(&presence_lab_file()?, "the presence lab")
 }
 
-/// Keeps Presence Lab for this login, encrypted; none deletes it.
-pub fn keep_presence_lab(lab: Option<&impl Serialize>) {
-    let Some(file) = presence_lab_file() else {
-        return;
-    };
-    let Some(lab) = lab else {
-        // Only a login whose files are read: without its key nothing was
-        // read, and "none" would delete what it kept.
-        let _ = delete_mine(&file);
-        return;
-    };
-    if let Err(error) = write_sealed(&file, lab) {
-        tracing::warn!(%error, "could not keep the presence lab");
-    }
+/// What changed since [`presence_lab_file`] was last written.
+fn presence_lab_latest_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-presence-lab-latest.json"))
+}
+
+/// What Presence Lab changed since it was last written whole, as
+/// [`keep_presence_lab_latest`] kept it.
+pub fn presence_lab_latest<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(
+        &presence_lab_latest_file()?,
+        "the presence lab's latest changes",
+    )
+}
+
+/// Keeps the whole Presence Lab for this login, encrypted, in place of what
+/// changed since too; none deletes both. Whether it's kept.
+pub fn keep_presence_lab(lab: Option<&impl Serialize>) -> bool {
+    keep_whole(
+        presence_lab_file(),
+        presence_lab_latest_file(),
+        lab,
+        "the presence lab",
+    )
+}
+
+/// Keeps what Presence Lab changed since it was last written whole,
+/// encrypted.
+pub fn keep_presence_lab_latest(changes: &impl Serialize) {
+    keep_latest(
+        presence_lab_latest_file(),
+        Some(changes),
+        "the presence lab's latest changes",
+    );
 }
 
 fn badge_farm_file() -> Option<PathBuf> {
@@ -994,20 +1160,39 @@ pub fn mutual_scanner<T: DeserializeOwned>() -> Option<T> {
     read_sealed(&mutual_scanner_file()?, "the mutual scanner")
 }
 
-/// Keeps Mutual Scanner for this login, encrypted; none deletes it.
-pub fn keep_mutual_scanner(kept: Option<&impl Serialize>) {
-    let Some(file) = mutual_scanner_file() else {
-        return;
-    };
-    let Some(kept) = kept else {
-        // Only a login whose files are read: without its key nothing was
-        // read, and "none" would delete what it kept.
-        let _ = delete_mine(&file);
-        return;
-    };
-    if let Err(error) = write_sealed(&file, kept) {
-        tracing::warn!(%error, "could not keep the mutual scanner");
-    }
+/// What changed since [`mutual_scanner_file`] was last written.
+fn mutual_scanner_latest_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-mutual-scanner-latest.json"))
+}
+
+/// What Mutual Scanner changed since it was last written whole, as
+/// [`keep_mutual_scanner_latest`] kept it.
+pub fn mutual_scanner_latest<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(
+        &mutual_scanner_latest_file()?,
+        "the mutual scanner's latest changes",
+    )
+}
+
+/// Keeps the whole Mutual Scanner for this login, encrypted, in place of
+/// what changed since too; none deletes both. Whether it's kept.
+pub fn keep_mutual_scanner(kept: Option<&impl Serialize>) -> bool {
+    keep_whole(
+        mutual_scanner_file(),
+        mutual_scanner_latest_file(),
+        kept,
+        "the mutual scanner",
+    )
+}
+
+/// Keeps what Mutual Scanner changed since it was last written whole,
+/// encrypted.
+pub fn keep_mutual_scanner_latest(changes: &impl Serialize) {
+    keep_latest(
+        mutual_scanner_latest_file(),
+        Some(changes),
+        "the mutual scanner's latest changes",
+    );
 }
 
 fn scheduled_messages_file() -> Option<PathBuf> {
@@ -1119,7 +1304,12 @@ fn this_logins(file: &Path) -> bool {
 
 /// Deletes this login's logged files not named in `kept`, then the oldest
 /// until those left take at most `size` bytes; the names of those left.
-pub fn retain_logged_files(kept: &std::collections::HashSet<String>, size: u64) -> Vec<String> {
+/// Those `waiting` neither go nor count: the log on disk still names them.
+pub fn retain_logged_files(
+    kept: &std::collections::HashSet<String>,
+    waiting: &std::collections::HashSet<String>,
+    size: u64,
+) -> Vec<String> {
     let Some(folder) = message_log_folder() else {
         return vec![];
     };
@@ -1134,6 +1324,9 @@ pub fn retain_logged_files(kept: &std::collections::HashSet<String>, size: u64) 
             // Another account's, kept with its log until it's switched back
             // to, or one that can't be read now, which may be.
             if !this_logins(&path) {
+                return None;
+            }
+            if waiting.contains(&name) {
                 return None;
             }
             if !kept.contains(&name) {
@@ -1177,19 +1370,63 @@ pub fn clear_message_log() {
             }
         }
     }
-    retain_logged_files(&std::collections::HashSet::new(), 0);
+    let none = std::collections::HashSet::new();
+    retain_logged_files(&none, &none, 0);
 }
 
-/// Whether Message Logger's log for this login is all there as it's read:
-/// not while one of its files won't read, nor while part of it waits beside to
-/// go back in. Until it is, the log doesn't name every file it kept.
-pub fn message_log_whole() -> bool {
-    [message_log_file(), message_log_latest_file()]
-        .into_iter()
-        .flatten()
-        .all(|file| {
-            !unread(&mine(&file)) && !beside(&file).iter().any(|waiting| this_logins(waiting))
+/// What's kept whole in one file and, as it changes, only what changed since
+/// in another ([`keep_whole`], [`keep_latest`]). A BACKCORD before 1.9.9 knows
+/// the first alone, so the changes go into it as BACKCORD closes or leaves the
+/// account, and at the next start when it couldn't.
+#[derive(Clone, Copy, Debug)]
+pub enum Halves {
+    MessageLog,
+    SendTrail,
+    PresenceLab,
+    MutualScanner,
+}
+
+impl Halves {
+    /// The whole one's file and the changes'.
+    fn files(self) -> Option<[PathBuf; 2]> {
+        let (whole, latest) = match self {
+            Self::MessageLog => (message_log_file(), message_log_latest_file()),
+            Self::SendTrail => (send_trail_file(), send_trail_latest_file()),
+            Self::PresenceLab => (presence_lab_file(), presence_lab_latest_file()),
+            Self::MutualScanner => (mutual_scanner_file(), mutual_scanner_latest_file()),
+        };
+        Some([whole?, latest?])
+    }
+
+    /// Whether all this login kept in them is there as they were read, the
+    /// whole one and the changes, each of which gave something or not
+    /// (`read`): not when one is there and didn't read, whatever the reason,
+    /// nor while part waits beside to go back in ([`take_back`]).
+    pub fn all_read(self, read: [bool; 2]) -> bool {
+        self.files().is_none_or(|files| {
+            files.into_iter().zip(read).all(|(file, read)| {
+                let kept = mine(&file);
+                let known = read
+                    || match sealed::owner(&kept) {
+                        Ok(owner) => current_login().is_some_and(|login| login != owner),
+                        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+                    };
+                known && !unread(&kept) && !beside(&file).iter().any(|waiting| this_logins(waiting))
+            })
         })
+    }
+
+    /// Whether the whole one was written after the changes, which go as it's
+    /// written: by a BACKCORD that doesn't know them, then.
+    pub fn whole_is_newer(self) -> bool {
+        let Some([whole, latest]) = self.files() else {
+            return false;
+        };
+        match (printed(&mine(&whole)), printed(&mine(&latest))) {
+            (Some((whole, _)), Some((latest, _))) => whole > latest,
+            _ => false,
+        }
+    }
 }
 
 fn favorite_gifs_file() -> Option<PathBuf> {
@@ -1732,9 +1969,10 @@ fn set_aside_folder(login: &str) -> Option<PathBuf> {
 /// The files that are one login's alone, beside the account's. Switch
 /// Accounts sets them aside, a refreshed login relabels them and unlinking
 /// deletes them, so a file left out of here is lost.
-fn login_files() -> [Option<PathBuf>; 14] {
+fn login_files() -> [Option<PathBuf>; 18] {
     [
         file(),
+        account_latest_file(),
         favorite_gifs_file(),
         auto_delete_file(),
         drafts_file(),
@@ -1742,8 +1980,11 @@ fn login_files() -> [Option<PathBuf>; 14] {
         message_log_file(),
         message_log_latest_file(),
         send_trail_file(),
+        send_trail_latest_file(),
         presence_lab_file(),
+        presence_lab_latest_file(),
         mutual_scanner_file(),
+        mutual_scanner_latest_file(),
         private_bookmarks_file(),
         secret_chats_file(),
         scheduled_messages_file(),
@@ -1989,6 +2230,12 @@ pub(crate) fn load(token: &str, key: Option<Key>) -> Loaded {
         file().and_then(|file| read_sealed::<Saved>(&file, "the saved Discord account"))
     else {
         return Loaded::default();
+    };
+    let latest = account_latest_file()
+        .and_then(|file| read_sealed::<Latest>(&file, "what changed of the Discord account"));
+    let saved = match latest {
+        Some(latest) => saved.renewed(latest),
+        None => saved,
     };
     let mut snapshot = Arc::unwrap_or_clone(saved.snapshot);
     snapshot.status = Status::Connecting;
@@ -2292,6 +2539,12 @@ pub(crate) fn keep_lists(lists: Vec<Arc<MemberList>>) {
     *lock(&LISTS) = lists;
 }
 
+/// Those lists, shared: what they take ([`crate::held`]) is worked out
+/// without holding them.
+pub(crate) fn kept_lists() -> Vec<Arc<MemberList>> {
+    lock(&LISTS).clone()
+}
+
 /// How long saving waits for the session's [`ClientState`].
 const STATE_WAIT: Duration = Duration::from_secs(5);
 
@@ -2366,6 +2619,7 @@ pub(crate) async fn keep(
     };
     let mut ended = false;
     let mut delay = SAVE_DELAY;
+    let mut base = None;
     while !ended {
         // What the session left, once it ended.
         let mut left = None;
@@ -2416,15 +2670,25 @@ pub(crate) async fn keep(
             login = current;
         }
         let (names, lists, login) = (names.clone(), lock(&LISTS).clone(), login.clone());
+        let mut since = base.take();
         let written = tokio::task::spawn_blocking(move || {
-            let saved = save_for(session, &login, &snapshot, &names, &lists, state.as_ref());
+            let saved = save_since(
+                &mut since,
+                session,
+                &login,
+                &snapshot,
+                &names,
+                &lists,
+                state.as_ref(),
+            );
             let size = file()
                 .and_then(|file| std::fs::metadata(file).ok())
                 .map_or(0, |kept| kept.len());
-            (saved, size)
+            (saved, size, since)
         })
         .await;
-        if let Ok((saved, size)) = written {
+        if let Ok((saved, size, since)) = written {
+            base = since;
             delay = save_delay(size);
             if let Err(error) = saved {
                 tracing::warn!(%error, "could not save the Discord account");
@@ -3229,7 +3493,7 @@ fn take_back(login: &str) {
                 Ok(owner) if owner == login && !unread(&file) => {}
                 _ => continue,
             }
-            if self::file().as_ref() == Some(&file) {
+            if [self::file(), account_latest_file()].contains(&Some(file.clone())) {
                 // Discord has it all: the one in place is newer.
                 delete_kept(&waiting);
                 continue;
@@ -3296,13 +3560,47 @@ fn merged(older: serde_json::Value, newer: serde_json::Value) -> serde_json::Val
     }
 }
 
+/// The last whole save of the account, as [`keep`] knows it: what's still the
+/// same as then isn't written again.
+struct Base {
+    stamp: u64,
+    /// The file as it was written: another BACKCORD on this folder may have
+    /// put its own there since.
+    kept: (std::time::SystemTime, u64),
+    /// [`Names::ticks`] as it began.
+    ticks: u64,
+    /// What it had, by address: nothing else takes an address while a weak
+    /// reference is held to it.
+    servers: std::collections::HashMap<
+        String,
+        (Weak<crate::ready::Server>, Weak<crate::marked::ServerMarks>),
+    >,
+    lists: Vec<Weak<MemberList>>,
+}
+
+/// When `file` was written and its size.
+fn printed(file: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let kept = std::fs::metadata(file).ok()?;
+    Some((kept.modified().ok()?, kept.len()))
+}
+
+/// Whether `now` is the very one `then` was.
+fn still<T>(then: &Weak<T>, now: &Arc<T>) -> bool {
+    std::ptr::eq(then.as_ptr(), Arc::as_ptr(now))
+}
+
 /// Saves the account of `session`, whose login is `login`: in place while
 /// it's the last session, else in the folder its files were set aside to,
 /// as when the session switched away from ends after the next one started.
 /// It's written as it goes, rather than all at once: as JSON in memory, with
 /// a copy of the names, saving took 7-11 MiB every 20 s on an account of
 /// 3,000 people.
-fn save_for(
+///
+/// With `base`, the last whole save, only what changed since goes to disk
+/// ([`account_latest_file`]), until that's over half of it: the servers, most
+/// of the file, and what's known of people seldom change.
+fn save_since(
+    base: &mut Option<Base>,
     session: u64,
     login: &str,
     snapshot: &Snapshot,
@@ -3332,6 +3630,7 @@ fn save_for(
     };
     // Servers as Discord has them: Local Edits stay local, else the next
     // start read the edited names as Discord's.
+    let shown = &snapshot.servers;
     let unedited;
     let snapshot = if snapshot
         .servers
@@ -3343,7 +3642,74 @@ fn save_for(
     } else {
         snapshot
     };
+    let since = base.take().filter(|base| {
+        // Read back from where it is, not from memory: a file someone deleted
+        // or replaced is written whole.
+        owner.here() && printed(&mine(&file)) == Some(base.kept)
+    });
+    if let Some(since) = since {
+        let Some(latest_file) = account_latest_file() else {
+            return Ok(());
+        };
+        let mut changed = snapshot.clone();
+        changed.servers.clear();
+        let servers = shown
+            .iter()
+            .zip(&snapshot.servers)
+            .map(|(shown, server)| {
+                let then = since.servers.get(&shown.id);
+                let marks = match then.filter(|(then, _)| still(then, &shown.server)) {
+                    Some((_, marks)) => (!still(marks, &shown.marks)).then(|| shown.marks.clone()),
+                    None => {
+                        changed.servers.push(server.clone());
+                        None
+                    }
+                };
+                PlacedServer {
+                    id: shown.id.clone(),
+                    marks,
+                }
+            })
+            .collect();
+        let lists = lists
+            .iter()
+            .map(|list| {
+                let same = since.lists.iter().position(|then| still(then, list));
+                same.map_or_else(|| PlacedList::Now(list.clone()), PlacedList::Same)
+            })
+            .collect();
+        let people = names
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .seen_since(since.ticks);
+        let saving = SavingLatest {
+            base: since.stamp,
+            snapshot: &changed,
+            servers,
+            people: people.iter().copied().collect(),
+            names: Names::saving_people(names, Some(people)),
+            lists,
+            state,
+        };
+        let written = write_partial(&latest_file, false, |writer| {
+            pack(writer, &key, &owner.login, &saving)
+        })?;
+        let size = printed(&written.0).map_or(u64::MAX, |(_, size)| size);
+        commit(&written, &latest_file, &owner)?;
+        if size <= since.kept.1 / 2 {
+            *base = Some(since);
+        }
+        return Ok(());
+    }
+    // Before any of them is written: whoever is learned meanwhile is written
+    // again with what changes.
+    let ticks = names
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .ticks();
+    let stamp = rand::random::<u64>().max(1);
     let saving = Saving {
+        stamp,
         snapshot,
         names: LockedNames(names),
         lists,
@@ -3354,7 +3720,33 @@ fn save_for(
     let written = write_partial(&file, false, |writer| {
         pack(writer, &key, &owner.login, &saving)
     })?;
-    commit(&written, &file, &owner)
+    let kept = printed(&written.0);
+    commit(&written, &file, &owner)?;
+    {
+        // After a switch the one in place is another account's.
+        let _swapping = lock(&SWAPPING);
+        if !owner.here() {
+            return Ok(());
+        }
+        // It has what changed before it, which names another save anyway.
+        if let Some(latest) = account_latest_file() {
+            let _ = delete_mine_held(&latest);
+        }
+    }
+    *base = kept.map(|kept| Base {
+        stamp,
+        kept,
+        ticks,
+        servers: shown
+            .iter()
+            .map(|known| {
+                let held = (Arc::downgrade(&known.server), Arc::downgrade(&known.marks));
+                (known.id.clone(), held)
+            })
+            .collect(),
+        lists: lists.iter().map(Arc::downgrade).collect(),
+    });
+    Ok(())
 }
 
 /// `snapshot` with each server Local Edits lie over as Discord has it,
@@ -3836,6 +4228,80 @@ mod tests {
         write_with(file, |writer| pack(writer, &KEY, login, value))
     }
 
+    /// Each save wrote the whole account again, for one message in a server.
+    /// Part of the test below.
+    fn only_what_changed_is_saved_between_two_whole_saves(snapshot: &Snapshot) {
+        let latest = account_latest_file().unwrap();
+        let known = |id: &str, name: &str| {
+            let user = json!({"id": id, "global_name": name});
+            json!({"user": user, "nick": name, "roles": ["30"]})
+        };
+        let mut names = Names::default();
+        names.learn_member("10", &known("2", "Bobby"));
+        let names = RwLock::new(names);
+        let mut base = None;
+        let mut save = |snapshot: &Snapshot| {
+            let session = current_session();
+            save_since(
+                &mut base,
+                session,
+                &hash("token"),
+                snapshot,
+                &names,
+                &[],
+                None,
+            )
+            .unwrap();
+        };
+        let mut now = snapshot.clone();
+        for id in 100..140 {
+            now.servers.push(MarkedServer::from(Server {
+                id: id.to_string(),
+                name: format!("Server {}", id * 7919),
+                ..Default::default()
+            }));
+        }
+        save(&now);
+        let whole = std::fs::read(file().unwrap()).unwrap();
+        assert!(!latest.exists());
+
+        // A mark changes, a server is renamed, another goes, someone new
+        // writes: the whole file stays, and all of it is read back.
+        now.servers[0].marks = Arc::default();
+        now.servers[1].server = Arc::new(Server {
+            id: "100".into(),
+            name: "Renamed".into(),
+            ..Default::default()
+        });
+        now.servers.remove(5);
+        now.servers.swap(2, 3);
+        names
+            .write()
+            .unwrap()
+            .learn_member("10", &known("3", "Cid"));
+        save(&now);
+        assert_eq!(std::fs::read(file().unwrap()).unwrap(), whole);
+        let changed = std::fs::read(&latest).unwrap();
+        assert!(!changed.windows(7).any(|window| window == b"Renamed"));
+        let shown = load("token", Some(KEY));
+        assert_eq!(shown.snapshot.servers, now.servers);
+        assert_eq!(shown.snapshot.account, now.account);
+        assert_eq!(shown.names.name("10", "2"), Some("Bobby"));
+        assert_eq!(shown.names.name("10", "3"), Some("Cid"));
+
+        // The file replaced meanwhile, as by another BACKCORD here: whole.
+        std::fs::write(file().unwrap(), b"another's").unwrap();
+        now.servers.truncate(3);
+        save(&now);
+        assert!(!latest.exists());
+        assert_eq!(load("token", Some(KEY)).snapshot.servers, now.servers);
+        // What changed before a whole save is never put over it, as after a
+        // crash between the two.
+        std::fs::write(&latest, &changed).unwrap();
+        assert_eq!(load("token", Some(KEY)).snapshot.servers, now.servers);
+        std::fs::remove_file(&latest).unwrap();
+    }
+
     #[test]
     fn keeps_the_account_messages_and_pictures_for_their_login() {
         let directory =
@@ -3901,7 +4367,8 @@ mod tests {
             &json!({"user": {"id": "2", "global_name": "Bob"}, "nick": "Bobby", "roles": ["30"]}),
         );
         let save = |name: &str, session, snapshot: &Snapshot, names| {
-            save_for(
+            save_since(
+                &mut None,
                 session,
                 &hash(name),
                 snapshot,
@@ -3923,6 +4390,7 @@ mod tests {
             "calls are over by now"
         );
         assert_eq!(shown.names.name("10", "2"), Some("Bobby"));
+        only_what_changed_is_saved_between_two_whole_saves(&snapshot);
         // Encrypted: not readable on disk, nor with another key.
         let written = std::fs::read(file().unwrap()).unwrap();
         assert!(!written.windows(5).any(|window| window == b"Alice"));
@@ -4018,7 +4486,7 @@ mod tests {
         assert!(hold_waiting().is_none());
         drop(hold);
         assert!(keep_waiting(&["Secret plan"]));
-        assert_eq!(waiting::<String>(), ["Secret plan"]);
+        assert_eq!(super::waiting::<String>(), ["Secret plan"]);
         let sealed = std::fs::read(waiting_file().unwrap()).unwrap();
         assert!(!sealed.windows(6).any(|window| window == b"Secret"));
         assert!(keep_waiting(&[""; 0]) && keep_waiting(&[""; 0]));
@@ -4051,9 +4519,30 @@ mod tests {
         // Another account's file stays, whatever this one's log names.
         let others = folder.join("8-0");
         write_sealed_for(&others, &hash("another"), &"theirs").unwrap();
-        assert_eq!(retain_logged_files(&named, u64::MAX), ["5-0"]);
+        // One the log on disk still names waits for it to be written.
+        let none = std::collections::HashSet::new();
+        let waiting = std::collections::HashSet::from(["6-0".to_owned()]);
+        assert_eq!(retain_logged_files(&named, &waiting, u64::MAX), ["5-0"]);
+        assert!(logged_file("6-0").is_some());
+        assert_eq!(retain_logged_files(&named, &none, u64::MAX), ["5-0"]);
         assert_eq!(logged_file("6-0"), None);
-        assert!(retain_logged_files(&named, 0).is_empty());
+        assert!(retain_logged_files(&named, &none, 0).is_empty());
+        // The log is all there only when each of its files read, or isn't
+        // there.
+        assert!(Halves::MessageLog.all_read([true, true]));
+        assert!(Halves::SendTrail.all_read([false, false]));
+        let log = message_log_file().unwrap();
+        let good = std::fs::read(&log).unwrap();
+        std::fs::write(&log, b"not a log").unwrap();
+        assert_eq!(message_log::<Vec<String>>(), None);
+        assert!(!Halves::MessageLog.all_read([false, true]));
+        std::fs::write(&log, good).unwrap();
+        // Written over by a BACKCORD that doesn't know what changed since.
+        keep_message_log_latest(Some(&["newer"]));
+        assert!(!Halves::MessageLog.whole_is_newer());
+        std::thread::sleep(Duration::from_millis(50));
+        write_sealed(&log, &["entry"]).unwrap();
+        assert!(Halves::MessageLog.whole_is_newer());
         assert!(others.exists());
         assert!(keep_logged_file("7-0", b"kept"));
         // Their thumbnails, made from a download or written.
@@ -4367,10 +4856,10 @@ mod tests {
         keep_drafts(&none);
         window("one");
         assert_eq!(drafts(), secret("1", "one's, later"));
-        assert_eq!(waiting::<String>(), ["one's"]);
+        assert_eq!(super::waiting::<String>(), ["one's"]);
         load("one", Some(KEY));
         assert_eq!(drafts(), secret("1", "one's, later"));
-        assert_eq!(waiting::<String>(), ["one's"]);
+        assert_eq!(super::waiting::<String>(), ["one's"]);
         assert!(queued().is_empty());
 
         // Written for a login switched away from meanwhile, it goes with its
@@ -4391,7 +4880,7 @@ mod tests {
         assert!(relogin("one", "one again"));
         commit(&written, &kept, &before).unwrap();
         assert_eq!(drafts(), secret("1", "refreshed"));
-        assert_eq!(waiting::<String>(), ["one's"]);
+        assert_eq!(super::waiting::<String>(), ["one's"]);
 
         // One that can't come back is where it was, and comes back later.
         load("two", Some(KEY));

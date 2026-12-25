@@ -250,9 +250,10 @@ pub struct Message {
     /// It mentions @everyone or @here, and its author may.
     #[serde(default)]
     pub mention_everyone: bool,
-    /// The thread started from it, or that a notice of one names.
+    /// The thread started from it, or that a notice of one names. Boxed, as
+    /// all few messages have: thousands are kept, each with room for it.
     #[serde(default)]
-    pub thread: Option<ThreadLink>,
+    pub thread: Option<Box<ThreadLink>>,
     /// Among its channel's pinned messages.
     #[serde(default)]
     pub pinned: bool,
@@ -263,7 +264,7 @@ pub struct Message {
     /// Where a forward's original is, as its reference names it: Discord
     /// says nothing of who wrote it.
     #[serde(default)]
-    pub forward_source: Option<ForwardSource>,
+    pub forward_source: Option<Box<ForwardSource>>,
     /// Can be forwarded, as Discord's client decides from the message
     /// alone: written, and without a poll, a call or an activity.
     #[serde(default)]
@@ -278,10 +279,10 @@ pub struct Message {
     pub invoker: Option<String>,
     /// The interaction it answers: whose, and the command they used.
     #[serde(default)]
-    pub interaction: Option<Interaction>,
+    pub interaction: Option<Box<Interaction>>,
     /// The poll it asks, if it's one.
     #[serde(default)]
-    pub poll: Option<Poll>,
+    pub poll: Option<Box<Poll>>,
     /// An app's answer only this account sees ([`EPHEMERAL`]): it isn't in
     /// the channel's history, and it's never kept on disk.
     #[serde(default)]
@@ -1877,17 +1878,18 @@ pub fn parse(value: &Value) -> Option<Message> {
             // to no thread but the one it's in.
             _ => ThreadLink::of(&value["thread"])
                 .filter(|thread| value["channel_id"].as_str() != Some(thread.id.as_str())),
-        },
+        }
+        .map(Box::new),
         pinned: value["pinned"].as_bool().unwrap_or(false),
         forwarded,
         forward_source: forwarded
             .then(|| {
                 let reference = &value["message_reference"];
-                Some(ForwardSource {
+                Some(Box::new(ForwardSource {
                     guild: reference["guild_id"].as_str().map(str::to_owned),
                     channel: reference["channel_id"].as_str()?.to_owned(),
                     message: reference["message_id"].as_str()?.to_owned(),
-                })
+                }))
             })
             .flatten(),
         forwardable: written(kind)
@@ -1910,8 +1912,8 @@ pub fn parse(value: &Value) -> Option<Message> {
                 THREAD_STARTER_MESSAGE | PREMIUM_REFERRAL | PREMIUM_GROUP_INVITE
             ),
         invoker: invoker(&value["interaction_metadata"]),
-        interaction,
-        poll: Poll::of(&shown["poll"]),
+        interaction: interaction.map(Box::new),
+        poll: Poll::of(&shown["poll"]).map(Box::new),
         ephemeral: value["flags"].as_u64().unwrap_or_default() & EPHEMERAL != 0,
         loading: value["flags"].as_u64().unwrap_or_default() & LOADING != 0,
         voice: VoiceMessage::of(shown),
@@ -2476,9 +2478,73 @@ pub struct SavedNames {
     member_styles: Vec<(String, String, Style)>,
 }
 
+impl SavedNames {
+    /// Puts what `latest` says of `people`, all that's known of them by
+    /// then, in place of what's here of them.
+    pub(crate) fn renew(&mut self, people: &[u64], latest: Self) {
+        let people: HashSet<String> = people.iter().map(u64::to_string).collect();
+        let stays = |user: &String| !people.contains(user);
+        // Every field is named, so a new one has to be renewed too.
+        let Self {
+            users,
+            nicknames,
+            members,
+            avatars,
+            member_avatars,
+            roles,
+            usernames,
+            bots,
+            tags,
+            server_tags,
+            decorations,
+            nameplates,
+            member_decorations,
+            member_nameplates,
+            styles,
+            member_styles,
+        } = self;
+        users.retain(|(user, _)| stays(user));
+        users.extend(latest.users);
+        nicknames.retain(|(_, user, _)| stays(user));
+        nicknames.extend(latest.nicknames);
+        members.retain(|(_, user)| stays(user));
+        members.extend(latest.members);
+        avatars.retain(|(user, _)| stays(user));
+        avatars.extend(latest.avatars);
+        member_avatars.retain(|(_, user, _)| stays(user));
+        member_avatars.extend(latest.member_avatars);
+        roles.retain(|(_, user, _)| stays(user));
+        roles.extend(latest.roles);
+        usernames.retain(|(user, _)| stays(user));
+        usernames.extend(latest.usernames);
+        bots.retain(stays);
+        bots.extend(latest.bots);
+        tags.retain(|(user, ..)| stays(user));
+        tags.extend(latest.tags);
+        server_tags.retain(|(user, ..)| stays(user));
+        server_tags.extend(latest.server_tags);
+        decorations.retain(|(user, _)| stays(user));
+        decorations.extend(latest.decorations);
+        nameplates.retain(|(user, ..)| stays(user));
+        nameplates.extend(latest.nameplates);
+        member_decorations.retain(|(_, user, _)| stays(user));
+        member_decorations.extend(latest.member_decorations);
+        member_nameplates.retain(|(_, user, ..)| stays(user));
+        member_nameplates.extend(latest.member_nameplates);
+        styles.retain(|(user, _)| stays(user));
+        styles.extend(latest.styles);
+        member_styles.retain(|(_, user, _)| stays(user));
+        member_styles.extend(latest.member_styles);
+    }
+}
+
 /// [`Names`] serialized as [`SavedNames`], read with `R` for each of its
 /// lists; see [`Names::saving`].
-struct SavingNames<R>(R);
+struct SavingNames<R> {
+    names: R,
+    /// Those of these people alone; everyone's for none.
+    only: Option<HashSet<Id>>,
+}
 
 impl<G: std::ops::Deref<Target = Names>, R: Fn() -> G> serde::Serialize for SavingNames<R> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -2505,7 +2571,8 @@ impl<G: std::ops::Deref<Target = Names>, R: Fn() -> G> serde::Serialize for Savi
             saved.serialize_field(
                 list,
                 &SavingList {
-                    names: &self.0,
+                    names: &self.names,
+                    only: self.only.as_ref(),
                     list,
                 },
             )?;
@@ -2517,6 +2584,7 @@ impl<G: std::ops::Deref<Target = Names>, R: Fn() -> G> serde::Serialize for Savi
 /// One of [`SavedNames`]' lists, by its field's name.
 struct SavingList<'a, R> {
     names: &'a R,
+    only: Option<&'a HashSet<Id>>,
     list: &'static str,
 }
 
@@ -2524,86 +2592,112 @@ impl<G: std::ops::Deref<Target = Names>, R: Fn() -> G> serde::Serialize for Savi
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let names = (self.names)();
         let names: &Names = &names;
+        let one = |user: &Id| self.only.is_none_or(|only| only.contains(user));
+        let member = |key: &(Id, Id)| one(&key.1);
         match self.list {
             "users" => {
-                serializer.collect_seq(names.users.iter().map(|(user, name)| (Text(*user), name)))
+                let users = names.users.iter().filter(|(user, _)| one(user));
+                serializer.collect_seq(users.map(|(user, name)| (Text(*user), name)))
             }
             "nicknames" => serializer.collect_seq(
                 names
                     .nicknames
                     .iter()
+                    .filter(|(key, _)| member(key))
                     .map(|((guild, user), nick)| (Text(*guild), Text(*user), nick)),
             ),
             "members" => serializer.collect_seq(
                 names
                     .members
                     .iter()
+                    .filter(|key| member(key))
                     .map(|(guild, user)| (Text(*guild), Text(*user))),
             ),
             "avatars" => {
-                serializer.collect_seq(names.avatars.iter().map(|(user, hash)| (Text(*user), hash)))
+                let avatars = names.avatars.iter().filter(|(user, _)| one(user));
+                serializer.collect_seq(avatars.map(|(user, hash)| (Text(*user), hash)))
             }
             "member_avatars" => serializer.collect_seq(
                 names
                     .member_avatars
                     .iter()
+                    .filter(|(key, _)| member(key))
                     .map(|((guild, user), avatar)| (Text(*guild), Text(*user), avatar)),
             ),
             "roles" => serializer.collect_seq(
                 names
                     .roles
                     .iter()
+                    .filter(|(key, _)| member(key))
                     .map(|((guild, user), roles)| (Text(*guild), Text(*user), roles)),
             ),
             "usernames" => serializer.collect_seq(
                 names
                     .usernames
                     .iter()
+                    .filter(|(user, _)| one(user))
                     .map(|(user, name)| (Text(*user), name)),
             ),
-            "bots" => serializer.collect_seq(names.bots.iter().copied().map(Text)),
-            "server_tags" => serializer.collect_seq(names.tags.iter().map(|(user, tag)| {
-                let guild = tag.guild.map(|guild| Text(guild.get()));
-                (Text(*user), guild, &tag.text, &tag.badge)
-            })),
+            "bots" => serializer.collect_seq(
+                names
+                    .bots
+                    .iter()
+                    .filter(|user| one(user))
+                    .copied()
+                    .map(Text),
+            ),
+            "server_tags" => {
+                let tags = names.tags.iter().filter(|(user, _)| one(user));
+                serializer.collect_seq(tags.map(|(user, tag)| {
+                    let guild = tag.guild.map(|guild| Text(guild.get()));
+                    (Text(*user), guild, &tag.text, &tag.badge)
+                }))
+            }
             "decorations" => serializer.collect_seq(
                 names
                     .decorations
                     .iter()
+                    .filter(|(user, _)| one(user))
                     .map(|(user, sku)| (Text(*user), Text(*sku))),
             ),
             "nameplates" => serializer.collect_seq(
                 names
                     .nameplates
                     .iter()
+                    .filter(|(user, _)| one(user))
                     .map(|(user, plate)| (Text(*user), Text(plate.sku), plate.palette_name())),
             ),
             "member_decorations" => serializer.collect_seq(
                 names
                     .member_decorations
                     .iter()
+                    .filter(|(key, _)| member(key))
                     .map(|((guild, user), sku)| (Text(*guild), Text(*user), Text(*sku))),
             ),
-            "member_nameplates" => serializer.collect_seq(names.member_nameplates.iter().map(
-                |((guild, user), plate)| {
+            "member_nameplates" => {
+                let plates = names.member_nameplates.iter();
+                let plates = plates.filter(|(key, _)| member(key));
+                serializer.collect_seq(plates.map(|((guild, user), plate)| {
                     (
                         Text(*guild),
                         Text(*user),
                         Text(plate.sku),
                         plate.palette_name(),
                     )
-                },
-            )),
+                }))
+            }
             "styles" => serializer.collect_seq(
                 names
                     .styles
                     .iter()
+                    .filter(|(user, _)| one(user))
                     .map(|(user, style)| (Text(*user), style)),
             ),
             "member_styles" => serializer.collect_seq(
                 names
                     .member_styles
                     .iter()
+                    .filter(|(key, _)| member(key))
                     .map(|((guild, user), style)| (Text(*guild), Text(*user), style)),
             ),
             list => Err(serde::ser::Error::custom(format!("no list {list}"))),
@@ -2756,20 +2850,96 @@ fn changed<K: std::hash::Hash + Eq, V: PartialEq>(
 }
 
 impl Names {
+    /// About what they take in memory, and how many people have a name here.
+    pub fn held(&self) -> (u64, usize) {
+        use crate::held::{table, text};
+        /// A map of texts: its entries, and the texts.
+        fn texts<K>(map: &HashMap<K, String>) -> u64 {
+            table::<(K, String)>(map.capacity())
+                + map.values().map(|words| text(words)).sum::<u64>()
+        }
+        /// A map of what's all in its entries, or shared.
+        fn plain<K, V>(map: &HashMap<K, V>) -> u64 {
+            table::<(K, V)>(map.capacity())
+        }
+        let lists: u64 = self
+            .role_lists
+            .iter()
+            .map(|roles| {
+                let ids: u64 = roles.iter().map(|role| text(role)).sum();
+                (roles.len() * size_of::<String>()) as u64 + ids
+            })
+            .sum();
+        let bytes = texts(&self.users)
+            + texts(&self.usernames)
+            + texts(&self.nicknames)
+            + texts(&self.avatars)
+            + texts(&self.member_avatars)
+            + plain(&self.tags)
+            + plain(&self.decorations)
+            + plain(&self.nameplates)
+            + plain(&self.member_decorations)
+            + plain(&self.member_nameplates)
+            + plain(&self.styles)
+            + plain(&self.member_styles)
+            + plain(&self.roles)
+            + plain(&self.timeouts)
+            + plain(&self.boosts)
+            + plain(&self.joins)
+            + plain(&self.seen)
+            + table::<Id>(self.bots.capacity())
+            + table::<Id>(self.officials.capacity())
+            + table::<(Id, Id)>(self.members.capacity())
+            + table::<(Id, Id)>(self.guests.capacity())
+            + table::<Arc<[String]>>(self.role_lists.capacity())
+            + lists;
+        (bytes, self.users.len())
+    }
+
     /// These names as [`SavedNames`], serialized straight from the maps
     /// rather than from a copy of them: 20,000 people take 17 MiB.
     pub fn saving(&self) -> impl serde::Serialize {
-        SavingNames(move || self)
+        SavingNames {
+            names: move || self,
+            only: None,
+        }
     }
 
     /// [`Self::saving`] of names others use meanwhile: they're held for one
     /// list at a time, not until all are written.
     pub fn saving_shared(names: &RwLock<Self>) -> impl serde::Serialize {
-        SavingNames(move || {
-            names
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        })
+        Self::saving_people(names, None)
+    }
+
+    /// [`Self::saving_shared`] of what's known of `only` these people.
+    pub(crate) fn saving_people(
+        names: &RwLock<Self>,
+        only: Option<HashSet<u64>>,
+    ) -> impl serde::Serialize {
+        SavingNames {
+            names: move || {
+                names
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+            },
+            only,
+        }
+    }
+
+    /// Where learning and looking people up is by now, for
+    /// [`Self::seen_since`].
+    pub(crate) fn ticks(&self) -> u64 {
+        self.ticks.load(Relaxed)
+    }
+
+    /// Those learned, changed or looked up since [`Self::ticks`] was
+    /// `ticks`: what's known of the others is as it was.
+    pub(crate) fn seen_since(&self, ticks: u64) -> HashSet<u64> {
+        self.seen
+            .iter()
+            .filter(|(_, at)| at.load(Relaxed) > ticks)
+            .map(|(user, _)| *user)
+            .collect()
     }
 
     pub fn restore(saved: SavedNames) -> Self {
@@ -3178,6 +3348,7 @@ impl Names {
         let Some(key) = member_key(guild, user) else {
             return;
         };
+        self.touch(key.1);
         let learned = self.nicknames.remove(&key).is_some()
             | self.member_avatars.remove(&key).is_some()
             | self.roles.remove(&key).is_some()
@@ -4647,6 +4818,20 @@ mod tests {
         assert_eq!(joined.notice, Some(Notice::Joined));
     }
 
+    /// What few messages have took 390 bytes of each of the thousands kept.
+    #[test]
+    fn what_few_messages_have_takes_a_pointer_in_the_rest() {
+        let message = Message::default();
+        for bytes in [
+            size_of_val(&message.interaction),
+            size_of_val(&message.poll),
+            size_of_val(&message.thread),
+            size_of_val(&message.forward_source),
+        ] {
+            assert_eq!(bytes, size_of::<usize>());
+        }
+    }
+
     #[test]
     fn links_threads_and_shows_a_threads_first_message() {
         let started = parse(&json!({"id": "500", "type": 0, "channel_id": "11",
@@ -4656,12 +4841,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             started.thread,
-            Some(ThreadLink {
+            Some(Box::new(ThreadLink {
                 id: "500".into(),
                 name: "Saturday".into(),
                 messages: 4,
                 archived: true,
-            })
+            }))
         );
         let notice = parse(&json!({"id": "600", "type": 18, "channel_id": "11",
             "author": {"id": "2", "username": "bob"}, "content": "Sunday",
@@ -5141,11 +5326,11 @@ mod tests {
         assert!(message.forwarded && !message.editable);
         assert_eq!(
             message.forward_source,
-            Some(ForwardSource {
+            Some(Box::new(ForwardSource {
                 guild: Some("10".into()),
                 channel: "12".into(),
                 message: "9".into(),
-            })
+            }))
         );
         assert_eq!(message.content, "look");
         assert_eq!(
@@ -5976,6 +6161,55 @@ mod tests {
         assert_eq!(names.decoration(None, "2"), None);
         assert_eq!(names.nameplate(None, "2"), None);
         assert_eq!(names.style(None, "2"), None);
+    }
+
+    /// What's saved between two whole saves: the people learned since, and
+    /// what went of them.
+    #[test]
+    fn those_seen_since_a_save_renew_it() {
+        let mut names = Names::default();
+        let ann = |nick: Option<&str>, avatar: Option<&str>| {
+            json!({"user": {"id": "2", "username": "ann", "avatar": avatar},
+                "nick": nick, "roles": ["30"]})
+        };
+        names.learn_member("10", &ann(Some("Annie"), Some("a")));
+        names.learn_member(
+            "10",
+            &json!({"user": {"id": "3", "username": "bob"},
+            "nick": "Bobby", "roles": ["30"]}),
+        );
+        names.learn_member(
+            "10",
+            &json!({"user": {"id": "4", "username": "cid"},
+            "nick": "Cid", "roles": []}),
+        );
+        let whole = serde_json::to_string(&names.saving()).unwrap();
+        let ticks = names.ticks();
+        assert!(names.seen_since(ticks).is_empty());
+
+        // Someone changed, someone left and someone is new.
+        names.learn_member("10", &ann(None, None));
+        names.forget_member("10", "4");
+        names.learn_user(&json!({"id": "5", "username": "dan", "bot": true}));
+        let people = names.seen_since(ticks);
+        assert_eq!(people, HashSet::from([2, 4, 5]));
+        let names = RwLock::new(names);
+        let latest =
+            serde_json::to_string(&Names::saving_people(&names, Some(people.clone()))).unwrap();
+        assert!(!latest.contains("Bobby"), "only theirs");
+
+        let mut saved: SavedNames = serde_json::from_str(&whole).unwrap();
+        let people: Vec<u64> = people.into_iter().collect();
+        saved.renew(&people, serde_json::from_str(&latest).unwrap());
+        let restored = Names::restore(saved);
+        let names = names.into_inner().unwrap();
+        for user in ["2", "3", "4", "5"] {
+            assert_eq!(restored.name("10", user), names.name("10", user), "{user}");
+            assert_eq!(restored.roles("10", user), names.roles("10", user));
+        }
+        assert_eq!(restored.avatars, names.avatars);
+        assert_eq!(restored.members, names.members);
+        assert_eq!(restored.bots, names.bots);
     }
 
     #[test]

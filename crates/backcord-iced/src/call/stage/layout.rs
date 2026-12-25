@@ -435,15 +435,17 @@ pub fn problem(person: &Participant) -> Option<&str> {
     }
 }
 
-/// Speaking, as the ring and the lists show it: unmuted and connected.
-pub fn speaking(person: &Participant) -> bool {
-    person.speaking && !person.muted && person.connected
+/// The light the ring and the lists show them speaking by: of someone
+/// unmuted and connected.
+pub fn light(person: &Participant) -> Option<&voice::Light> {
+    (!person.muted && person.connected).then_some(&person.speaking)
 }
 
 /// Fake Mute Detector: someone else heard speaking while they show as
-/// muted or deafened, so their client still sends their voice.
+/// muted or deafened, so their client still sends their voice. What's made
+/// from it is made again as they speak and stop.
 pub fn fake_muted(person: &Participant) -> bool {
-    !person.local && person.speaking && person.connected && (person.muted || person.deafened)
+    !person.local && person.connected && (person.muted || person.deafened) && person.speaking.told()
 }
 
 /// What this account's sharing is doing, in words.
@@ -571,7 +573,7 @@ mod tests {
             deafened: false,
             server_muted: false,
             server_deafened: false,
-            speaking: false,
+            speaking: false.into(),
             connected: true,
             problem: None,
             streaming,

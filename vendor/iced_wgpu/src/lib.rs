@@ -57,6 +57,8 @@ pub fn on_unfinished(wake: impl Fn() + Send + Sync + 'static) {
 }
 
 pub mod glass;
+/// BACKCORD port: new frames of moving pictures in a window already drawn.
+pub mod swap;
 pub mod timing;
 pub mod window;
 // BACKCORD port: whether this renderer may start.
@@ -75,7 +77,7 @@ mod ahead;
 pub use ahead::{start_ahead, wait_for_card};
 
 mod memory;
-pub use memory::gpu_memory;
+pub use memory::{GpuMemory, gpu_memory, last_gpu_memory, want_gpu_memory};
 // BACKCORD port: how much text the frames prepared, and how much they kept.
 pub use text::text_layers;
 // BACKCORD port: Appearance's corner roundness.
@@ -256,6 +258,8 @@ impl Renderer {
             .is_some_and(|last| now - last < MOVING);
         let text = &self.engine.text_pipeline;
         text.limit(moving.then_some(LETTERS_A_FRAME));
+        swap::presented();
+        swap::apply(self.layers.iter());
         let encoder = self.draw(clear_color, frame, viewport);
         let text = &self.engine.text_pipeline;
         text.limit(None);
@@ -292,9 +296,10 @@ impl Renderer {
 
     /// BACKCORD port: gives back what only a window that shows needs: its
     /// pictures' textures, the buffers they were uploaded through, those its
-    /// layers are drawn from, and the last frame's layers, which hold the
-    /// pictures' own pixels. The next frame, which iced draws anew, uploads
-    /// again what it draws.
+    /// layers are drawn from, the last frame's layers, which hold the
+    /// pictures' own pixels, and what the primitives' pipelines keep for
+    /// what nothing draws any more (a stream's textures). The next frame,
+    /// which iced draws anew, uploads again what it draws.
     pub(crate) fn release(&mut self) {
         self.layers = layer::Stack::new();
         self.quad = quad::State::new();
@@ -307,7 +312,11 @@ impl Renderer {
         }
         self.staging_belt =
             crate::belt::StagingBelt::new(buffer::MAX_WRITE_SIZE as u64);
-        give_back(self.engine.device.clone(), self.engine.queue.clone());
+        give_back(
+            self.engine.device.clone(),
+            self.engine.queue.clone(),
+            std::sync::Arc::downgrade(&self.engine.primitive_storage),
+        );
     }
 
     /// Renders the current surface to an offscreen buffer.
@@ -453,11 +462,11 @@ impl Renderer {
                 continue;
             }
 
-            if !layer.quads.is_empty() {
+            if !layer.quads.borrow().is_empty() {
                 let started = std::time::Instant::now();
                 let prepare_span = debug::prepare(debug::Primitive::Quad);
 
-                self.quad.prepare(&layer.quads);
+                self.quad.prepare(&layer.quads.borrow());
 
                 prepare_span.finish();
                 timing::add("boxes", started);
@@ -511,7 +520,7 @@ impl Renderer {
             }
 
             #[cfg(any(feature = "svg", feature = "image"))]
-            if !layer.images.is_empty() {
+            if !layer.images.borrow().is_empty() {
                 let started = std::time::Instant::now();
                 let prepare_span = debug::prepare(debug::Primitive::Image);
 
@@ -519,7 +528,7 @@ impl Renderer {
                     &self.engine.device,
                     encoder,
                     &mut self.image_cache.borrow_mut(),
-                    &layer.images,
+                    &layer.images.borrow(),
                     scale_factor,
                 );
 
@@ -646,13 +655,13 @@ impl Renderer {
                 continue;
             };
 
-            if !layer.quads.is_empty() {
+            if !layer.quads.borrow().is_empty() {
                 let render_span = debug::render(debug::Primitive::Quad);
                 self.quad.render(
                     &self.engine.quad_pipeline,
                     quad_layer,
                     scissor_rect,
-                    &layer.quads,
+                    &layer.quads.borrow(),
                     &mut render_pass,
                 );
                 render_span.finish();
@@ -795,7 +804,7 @@ impl Renderer {
             }
 
             #[cfg(any(feature = "svg", feature = "image"))]
-            if !layer.images.is_empty() {
+            if !layer.images.borrow().is_empty() {
                 let render_span = debug::render(debug::Primitive::Image);
                 self.image.render(
                     &self.engine.image_pipeline,
@@ -842,18 +851,35 @@ impl Renderer {
 /// keeps the memory, the process's as much as the card's, until commands come
 /// a second or two later, and a minimized window sends none. A thread sends
 /// some that do nothing, and ends.
-fn give_back(device: wgpu::Device, queue: wgpu::Queue) {
-    const TIMES: u32 = 4;
+///
+/// The primitives' pipelines keep some things a while longer, and look
+/// whether it's over as a frame ends: with no frame, the thread has them
+/// look (`primitive::Pipeline::rest`), and sends its commands after the last
+/// thing went. It holds the device a second at most once the windows closed.
+fn give_back(
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    storage: std::sync::Weak<std::sync::RwLock<primitive::Storage>>,
+) {
     const APART: std::time::Duration = std::time::Duration::from_secs(1);
 
     let sending = std::thread::Builder::new()
         .name("backcord-gpu-rest".to_owned())
         .spawn(move || {
-            for _ in 0..TIMES {
+            let mut times = GiveBack::default();
+            loop {
                 if errors::device_lost() {
                     return;
                 }
+                let Some(storage) = storage.upgrade() else {
+                    return;
+                };
                 let sent = errors::beside(|| {
+                    let waits = storage
+                        .write()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .rest();
+                    drop(storage);
                     let mut encoder = device.create_command_encoder(
                         &wgpu::CommandEncoderDescriptor {
                             label: Some("iced_wgpu nothing"),
@@ -862,8 +888,12 @@ fn give_back(device: wgpu::Device, queue: wgpu::Queue) {
                     encoder.insert_debug_marker("nothing");
                     let _ = queue.submit([encoder.finish()]);
                     let _ = device.poll(wgpu::PollType::Poll);
+                    waits
                 });
-                if sent.is_none() {
+                let Some(waits) = sent else {
+                    return;
+                };
+                if !times.again(waits) {
                     return;
                 }
                 std::thread::sleep(APART);
@@ -871,6 +901,55 @@ fn give_back(device: wgpu::Device, queue: wgpu::Queue) {
         });
     if let Err(error) = sending {
         log::warn!("no thread to give GPU memory back on: {error}");
+    }
+}
+
+/// BACKCORD port: how many times more [`give_back`] sends its commands.
+#[derive(Default)]
+struct GiveBack {
+    sent: u32,
+    /// Those sent since nothing waited to go.
+    after: u32,
+}
+
+impl GiveBack {
+    /// What the driver needs to hear after the last thing went.
+    const AFTER: u32 = 4;
+    /// The most of them, whatever waits: another window may go on drawing
+    /// what does. Longer than anything is kept.
+    const MOST: u32 = 75;
+
+    /// Commands were sent, something still waiting to go or not: whether
+    /// more are to be.
+    fn again(&mut self, waits: bool) -> bool {
+        self.sent += 1;
+        self.after = if waits { 0 } else { self.after + 1 };
+        self.after < Self::AFTER && self.sent < Self::MOST
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GiveBack;
+
+    /// How many times commands are sent when things wait for the first
+    /// `waiting` of them.
+    fn sent(waiting: u32) -> u32 {
+        let mut times = GiveBack::default();
+        let mut sent = 1;
+        while times.again(sent <= waiting) {
+            sent += 1;
+        }
+        sent
+    }
+
+    #[test]
+    fn the_driver_hears_after_the_last_thing_went() {
+        assert_eq!(sent(0), GiveBack::AFTER);
+        // The weights of a video's network, a minute after it.
+        assert_eq!(sent(61), 61 + GiveBack::AFTER);
+        // Drawn by another window all the while.
+        assert_eq!(sent(u32::MAX), GiveBack::MOST);
     }
 }
 

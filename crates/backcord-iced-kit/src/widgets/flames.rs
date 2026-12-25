@@ -14,12 +14,13 @@
 //! The fire takes a step for each sixtieth of a second, and is drawn with
 //! every frame of the screen, as far between its last two steps as the
 //! frame's time is, so it burns as evenly at 60 as at 240 Hz; with no
-//! message and no rebuild of the view, and only while it shows; iced still
-//! draws the window's whole widget tree on each redraw, and the software
-//! renderer repaints only what changed. While it doesn't move it holds its last frame (a fire
+//! message and no rebuild of the view, and only while it shows. With the
+//! GPU the fire is a part of the window painted again alone ([`parts`]), no
+//! widget updated or drawn for it; on the CPU iced draws the window's whole
+//! widget tree on each redraw, and repaints only what changed. While it doesn't move it holds its last frame (a fire
 //! warmed up from its seed, at first) and asks for none.
 
-use std::{cell::RefCell, sync::OnceLock, time::Instant};
+use std::{cell::RefCell, rc::Rc, sync::OnceLock, time::Instant};
 
 use iced::{
     Color, Element, Point, Radians, Rectangle, Size,
@@ -30,8 +31,17 @@ use iced::{
     },
 };
 
-use super::{At, Hooks, Inner, Renderer, Wrap, motion::draw_time};
+use iced_wgpu::swap::Shape;
 
+use super::{
+    At, Hooks, Inner, Renderer, Wrap, each_part_frame,
+    motion::draw_time,
+    part_frame,
+    parts::{self, Painted},
+};
+
+/// The most sparks a fire has in the air.
+const SPARKS: usize = 8;
 /// The fire's steps a second.
 const STEPS_PER_SECOND: f32 = 60.0;
 /// The side of one cell of fire, wear, or a spark.
@@ -218,11 +228,13 @@ struct WearKey {
     radius: f32,
 }
 
-/// A button's wear, kept while it's drawn the same, and its fire.
+/// A button's wear, kept while it's drawn the same, and its fire, which is
+/// painted between the window's whole frames too.
 #[derive(Default)]
 struct Kept {
     wear: RefCell<Option<(WearKey, Option<Handle>)>>,
-    blaze: RefCell<Option<Blaze>>,
+    blaze: Rc<RefCell<Option<Blaze>>>,
+    key: parts::Key,
 }
 
 /// What a cell of the fire's grid is.
@@ -300,14 +312,14 @@ impl<M> Hooks<M> for Flames {
 
     fn update(
         &mut self,
-        _: &mut Kept,
+        kept: &mut Kept,
         event: &iced::Event,
         at: At,
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
         if self.flame.moving && at.viewport.intersects(&at.bounds.expand(2.0 * REACH)) {
-            super::each_frame(shell, event);
+            each_part_frame(&kept.key, shell, event);
         }
         child.update(shell);
     }
@@ -326,15 +338,31 @@ impl<M> Hooks<M> for Flames {
         fire.ground(renderer);
         fire.wear(renderer, kept);
         child(renderer);
-        let taken = kept.blaze.borrow_mut().take();
-        let blaze = match taken {
-            Some(blaze) if blaze.fits(&fire) => blaze,
-            _ => Blaze::new(&fire, time.unwrap_or(0.0)),
-        };
-        let mut blaze = blaze_after(blaze, &fire, time);
-        fire.burn(renderer, &mut blaze);
-        *kept.blaze.borrow_mut() = Some(blaze);
+        let shapes = burning(&fire, &kept.blaze, time);
+        parts::draw(&kept.key, renderer, shapes, || {
+            let blaze = kept.blaze.clone();
+            Rc::new(move |now| {
+                let (time, due) = part_frame(now);
+                Painted {
+                    shapes: burning(&fire, &blaze, Some(seconds_at(time))),
+                    due: Some(due),
+                }
+            })
+        });
     }
+}
+
+/// What `fire` shows at `time`, or held where it was, its blaze kept.
+fn burning(fire: &Fire, kept: &RefCell<Option<Blaze>>, time: Option<f32>) -> Vec<Shape> {
+    let taken = kept.borrow_mut().take();
+    let blaze = match taken {
+        Some(blaze) if blaze.fits(fire) => blaze,
+        _ => Blaze::new(fire, time.unwrap_or(0.0)),
+    };
+    let mut blaze = blaze_after(blaze, fire, time);
+    let shapes = fire.burn(&mut blaze);
+    *kept.borrow_mut() = Some(blaze);
+    shapes
 }
 
 /// The fire stepped on to `time` while it moves; held while it doesn't.
@@ -795,7 +823,7 @@ impl Blaze {
         std::mem::swap(&mut self.heat, &mut self.before);
         // Sparks off the top, drifting up and dying.
         let chance = if fire.lit { 0.12 } else { 0.05 };
-        if self.sparks.len() < 8 && self.dice() < chance {
+        if self.sparks.len() < SPARKS && self.dice() < chance {
             let b = fire.bounds;
             let span = (b.width - 2.0 * fire.radius).max(CELL);
             let (x, speed, life) = (
@@ -869,9 +897,11 @@ impl Fire {
         picture
     }
 
-    /// The fire's picture scaled up without smoothing, and its sparks.
-    fn burn(&self, renderer: &mut Renderer, blaze: &mut Blaze) {
-        use iced::advanced::{Renderer as _, image::Renderer as _};
+    /// The fire's picture scaled up without smoothing, and its sparks: one
+    /// for each it may have, transparent while there's none, so a new spark
+    /// takes the place of nothing and the window needn't be drawn whole.
+    fn burn(&self, blaze: &mut Blaze) -> Vec<Shape> {
+        let mut shapes = Vec::with_capacity(1 + SPARKS);
         let origin = self.origin();
         let margin = MARGIN as f32 * CELL;
         if let Some(handle) = self.picture(blaze) {
@@ -879,7 +909,7 @@ impl Fire {
                 Point::new(origin.x - margin, origin.y - margin),
                 Size::new(blaze.width as f32 * CELL, blaze.height as f32 * CELL),
             );
-            renderer.draw_image(
+            shapes.push(Shape::Image(
                 raster::Image {
                     handle,
                     filter_method: raster::FilterMethod::Nearest,
@@ -890,14 +920,22 @@ impl Fire {
                 },
                 bounds,
                 bounds,
-            );
+            ));
         }
+        let spark = |at, colour: Color| {
+            let quad = renderer::Quad {
+                bounds: Rectangle::new(at, Size::new(CELL, CELL)),
+                ..Default::default()
+            };
+            Shape::Quad(quad, colour.into())
+        };
+        let flying = shapes.len() + SPARKS;
         let [red, orange, yellow] = self.palette.rim;
         let top = self.bounds.y - 1.5 * REACH;
-        for spark in &blaze.sparks {
-            let age = spark.age - (1.0 - blaze.part) / STEPS_PER_SECOND;
-            let cooled = (age / spark.life).max(0.0);
-            let at = spark.from + (Point::new(spark.x, spark.y) - spark.from) * blaze.part;
+        for flown in &blaze.sparks {
+            let age = flown.age - (1.0 - blaze.part) / STEPS_PER_SECOND;
+            let cooled = (age / flown.life).max(0.0);
+            let at = flown.from + (Point::new(flown.x, flown.y) - flown.from) * blaze.part;
             if at.y < top {
                 continue;
             }
@@ -908,14 +946,13 @@ impl Fire {
             } else {
                 red
             };
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle::new(at, Size::new(CELL, CELL)),
-                    ..Default::default()
-                },
+            shapes.push(spark(
+                at,
                 colour.scale_alpha(self.alpha * (1.0 - cooled * 0.7)),
-            );
+            ));
         }
+        shapes.resize(flying, spark(origin, Color::TRANSPARENT));
+        shapes
     }
 }
 
@@ -997,6 +1034,28 @@ mod tests {
             assert_eq!(ids.len(), usize::from(rate), "at {rate} Hz");
             assert_eq!(blaze.steps - steps, 60, "at {rate} Hz");
         }
+    }
+
+    /// Whatever flies off it, a fire is as many shapes of the same kinds, so
+    /// each frame of it takes the last one's place; and one frame painted
+    /// twice is the same, so it isn't presented again.
+    #[test]
+    fn a_fires_frames_take_each_others_place() {
+        let kept = RefCell::default();
+        let fire = fire(true);
+        let mut shown = burning(&fire, &kept, Some(0.0));
+        assert_eq!(shown.len(), 1 + SPARKS);
+        let mut most = 0;
+        for frame in 1..600_u16 {
+            let time = Some(f32::from(frame) / 160.0);
+            let next = burning(&fire, &kept, time);
+            assert!(iced_wgpu::swap::alike(&shown, &next), "frame {frame}");
+            assert_ne!(shown, next, "it moves at frame {frame}");
+            assert_eq!(burning(&fire, &kept, time), next);
+            most = most.max(kept.borrow().as_ref().expect("kept").sparks.len());
+            shown = next;
+        }
+        assert!(most > 0, "some sparks flew");
     }
 
     /// Between two steps the fire and its sparks are drawn on the way from

@@ -911,13 +911,17 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
     the message cache is (`discord-message-log.json`); off, it lives in
     memory and the files go. Two seconds after a change only the newest
     entries are written, up to 250, to `discord-message-log-latest.json`;
-    the whole log is written again past that, or once an older entry
-    changed.
+    the whole log is written again past that, once an older entry changed or
+    one of the newest names a saved file, as BACKCORD closes, and at the
+    start when it couldn't then: a BACKCORD before 1.9.9 reads only the whole
+    log, and deletes the files it doesn't name.
   - Save deleted files (on), in 100 MB to 2 GB (250 MB): a deleted
     message's own files, up to 50 MB each, are downloaded from Discord's
     CDN as it's deleted (while the CDN still serves them) and kept
     encrypted in `discord-message-log/`; the oldest go past the space, and
-    those no entry names go at the start and when entries go.
+    those no entry names, nor the log on disk, go at the start and once
+    the log is written without them. While part of the log can't be read
+    none goes.
   - Ghost ping warning (on): a deleted message that mentioned this
     account, @everyone or @here (not a role) notifies as a mention does,
     "Ghost ping: …", and is marked "Ghost ping" in the log.

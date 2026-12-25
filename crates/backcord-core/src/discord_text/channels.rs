@@ -99,6 +99,36 @@ const CLOSED_SETTLES: Duration = Duration::from_secs(30);
 pub(super) const SEARCH_PAUSE: Duration = Duration::from_millis(300);
 
 impl Channels {
+    /// What the channels kept take: their messages as Discord sent them, and
+    /// the previews.
+    pub(super) fn held(&self) -> Vec<crate::held::Row> {
+        use crate::held::Row;
+        let (mut bytes, mut count, mut channels) = (0, 0, 0);
+        for channel in self.open.iter().chain(&self.aside).chain(&self.recent) {
+            channels += 1;
+            for run in std::iter::once(&channel.shown).chain(&channel.latest) {
+                let (of_run, messages) = run.held();
+                bytes += of_run;
+                count += messages;
+            }
+        }
+        let (previews, pictures) = {
+            let previews = self
+                .previews
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (previews.bytes, previews.pictures.len())
+        };
+        vec![
+            Row::new("Chat", "Messages of the channels kept", bytes, count),
+            Row {
+                bytes: None,
+                ..Row::new("Chat", "Channels kept", 0, channels)
+            },
+            Row::new("Pictures", "Previews of files", previews as u64, pictures).part(),
+        ]
+    }
+
     /// Forgets who stopped typing in `room`, and says who still is, when
     /// that's not what was said last: Discord says every few seconds that
     /// someone goes on typing, and each word of it has the window made again.

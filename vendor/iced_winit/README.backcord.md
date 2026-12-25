@@ -1,0 +1,19 @@
+# iced_winit 0.14.1, patched for BACKCORD
+
+A redraw updated and drew every widget of its window, even one that only a
+moving picture had asked for.
+
+- `src/lib.rs`: a redraw that only moving pictures asked for
+  (`iced_runtime::pictures`) updates and draws no widget: the client gives the
+  renderer their new frames, which take the last ones' places in the layers it
+  holds, and the window is presented again. When none changed, nothing is.
+- `src/window.rs`: a window remembers whether its next redraw is whole
+  (`redraw`, `stale`) and when its pictures ask for theirs (`pictures_at`).
+  Whole wins: any other request, a message, an event, an operation, a
+  screenshot, a new size or scale, or a paint the system asks for.
+- `src/lib.rs` `Action::Run`: what the closure asks for through
+  `pictures::ask` redraws that window alone.
+- `src/lib.rs`: `try_next` is `try_recv`, its new name in `futures`, twice; it
+  does the same.
+
+Search for `BACKCORD:`.

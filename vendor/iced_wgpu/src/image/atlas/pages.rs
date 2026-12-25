@@ -17,6 +17,12 @@ use std::time::{Duration, Instant};
 /// fill in turn would go and be made again about every frame.
 const KEPT_FOR: Duration = Duration::from_secs(3);
 
+/// How often a page with little left on it is looked for ([`Shelf::sparse`]).
+const LOOK: Duration = Duration::from_secs(10);
+
+/// The pixels of a page.
+const AREA: u32 = DEFAULT_SIZE * DEFAULT_SIZE;
+
 const PAGE: Size<u32> = Size {
     width: DEFAULT_SIZE,
     height: DEFAULT_SIZE,
@@ -120,9 +126,16 @@ impl Pages {
         self.shelf.remove(page, region, now);
     }
 
-    /// Lets go of the pages that stayed empty, but one.
+    /// Lets go of the pages that stayed empty, but one while the others
+    /// have little room.
     pub fn trim(&mut self, now: Instant) {
         self.shelf.trim(now);
+    }
+
+    /// A page to empty, now and then: see [`Shelf::sparse`].
+    #[cfg(feature = "image")]
+    pub fn sparse(&mut self, now: Instant) -> Option<usize> {
+        self.shelf.sparse(now)
     }
 }
 
@@ -132,16 +145,24 @@ struct Page<T> {
     allocator: Option<Allocator>,
     /// Since when it holds nothing.
     empty_since: Option<Instant>,
+    /// It's being emptied: pictures go on the others while they have room,
+    /// also once it's empty and waits to go.
+    closing: bool,
 }
 
 /// The pages, each at the same index while it's there.
 struct Shelf<T> {
     pages: Vec<Option<Page<T>>>,
+    /// When a page to empty was last looked for.
+    looked: Option<Instant>,
 }
 
 impl<T> Default for Shelf<T> {
     fn default() -> Self {
-        Self { pages: Vec::new() }
+        Self {
+            pages: Vec::new(),
+            looked: None,
+        }
     }
 }
 
@@ -154,13 +175,17 @@ impl<T> Shelf<T> {
         height: u32,
         make: impl FnOnce() -> T,
     ) -> Option<(usize, Region)> {
-        for (at, page) in self.pages.iter_mut().enumerate() {
-            if let Some(page) = page
-                && let Some(allocator) = &mut page.allocator
-                && let Some(region) = allocator.allocate(width, height)
-            {
-                page.empty_since = None;
-                return Some((at, region));
+        for closing in [false, true] {
+            for (at, page) in self.pages.iter_mut().enumerate() {
+                if let Some(page) = page
+                    && page.closing == closing
+                    && let Some(allocator) = &mut page.allocator
+                    && let Some(region) = allocator.allocate(width, height)
+                {
+                    page.empty_since = None;
+                    page.closing = false;
+                    return Some((at, region));
+                }
             }
         }
 
@@ -170,6 +195,7 @@ impl<T> Shelf<T> {
             texture: make(),
             allocator: Some(allocator),
             empty_since: None,
+            closing: false,
         });
         Some((at, region))
     }
@@ -180,6 +206,7 @@ impl<T> Shelf<T> {
             texture,
             allocator: None,
             empty_since: None,
+            closing: false,
         })
     }
 
@@ -221,14 +248,57 @@ impl<T> Shelf<T> {
         }
     }
 
+    /// The page with the fewest pixels taken, when that's less than a
+    /// quarter and the others have four times as many free: a channel full
+    /// of pictures leaves a few avatars on each of the pages it filled, and
+    /// each kept its 4 MiB. Its pictures, a quarter of a page at the most,
+    /// are uploaded again on the others. Looked for every [`LOOK`].
+    #[cfg(feature = "image")]
+    fn sparse(&mut self, now: Instant) -> Option<usize> {
+        let looked = *self.looked.get_or_insert(now);
+        if now.saturating_duration_since(looked) < LOOK {
+            return None;
+        }
+        self.looked = Some(now);
+
+        let taken = |page: &Option<Page<T>>| {
+            let allocator = page.as_ref()?.allocator.as_ref()?;
+            (!allocator.is_empty()).then(|| allocator.used())
+        };
+        let (at, used) = self
+            .pages
+            .iter()
+            .enumerate()
+            .filter_map(|(at, page)| Some((at, taken(page)?)))
+            .min_by_key(|(_, used)| *used)?;
+        let room: u32 = self
+            .pages
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != at)
+            .filter_map(|(_, page)| Some(AREA.saturating_sub(taken(page)?)))
+            .sum();
+        if used > AREA / 4 || room < used * 4 {
+            return None;
+        }
+        self.pages[at].as_mut()?.closing = true;
+        Some(at)
+    }
+
     fn trim(&mut self, now: Instant) {
-        let mut spare = false;
+        // An empty page waits for the next picture only while those with
+        // pictures have less than a quarter free.
+        let mut spare = self.pages.iter().flatten().any(|page| {
+            page.allocator.as_ref().is_some_and(|allocator| {
+                !allocator.is_empty() && allocator.used() < AREA / 4 * 3
+            })
+        });
         for slot in &mut self.pages {
             let Some(since) = slot.as_ref().and_then(|page| page.empty_since)
             else {
                 continue;
             };
-            // The first stays, for the next picture.
+            // The first stays, for the next picture, unless there's room.
             if spare && now.saturating_duration_since(since) >= KEPT_FOR {
                 *slot = None;
             }
@@ -316,6 +386,58 @@ mod tests {
         assert_eq!(shelf.texture(held[3].0), Some(&4), "still at its index");
         let _ = put(&mut shelf, &mut made, 1000);
         assert_eq!(made, 4, "the spare was taken");
+    }
+
+    /// With room beside a picture, no empty page is kept for the next.
+    #[test]
+    fn no_empty_page_waits_while_another_has_room() {
+        let mut shelf = Shelf::default();
+        let mut made = 0;
+        let start = Instant::now();
+        let (full, region) = put(&mut shelf, &mut made, 1000);
+        let _ = put(&mut shelf, &mut made, 64);
+        shelf.remove(full, Some(&region), start);
+        shelf.trim(start + KEPT_FOR / 2);
+        assert_eq!(there(&shelf), 2, "too early");
+        shelf.trim(start + KEPT_FOR);
+        assert_eq!(there(&shelf), 1);
+    }
+
+    /// An avatar left on a page of its own moves to one with room, though
+    /// its page comes first, and the page goes.
+    #[cfg(feature = "image")]
+    #[test]
+    fn a_page_with_little_left_is_emptied() {
+        let mut shelf = Shelf::default();
+        let mut made = 0;
+        let start = Instant::now();
+        let (first, avatar) = put(&mut shelf, &mut made, 40);
+        let (_, large) = put(&mut shelf, &mut made, 900);
+        let (second, _still) = put(&mut shelf, &mut made, 600);
+        assert_ne!(first, second);
+        shelf.remove(first, Some(&large), start);
+        assert_eq!(shelf.sparse(start), None, "not looked for yet");
+        let now = start + LOOK;
+        assert_eq!(shelf.sparse(now), Some(first));
+        shelf.remove(first, Some(&avatar), now);
+        assert_eq!(put(&mut shelf, &mut made, 40).0, second);
+        shelf.trim(now + KEPT_FOR);
+        assert_eq!(there(&shelf), 1);
+        assert_eq!(shelf.sparse(now + LOOK), None, "the last one stays");
+        assert_eq!(made, 2);
+    }
+
+    /// Pages well filled stay as they are.
+    #[cfg(feature = "image")]
+    #[test]
+    fn a_page_the_others_have_no_room_for_stays() {
+        let mut shelf = Shelf::default();
+        let mut made = 0;
+        let start = Instant::now();
+        let _full = put(&mut shelf, &mut made, 1000);
+        let _some = put(&mut shelf, &mut made, 400);
+        assert_eq!(shelf.sparse(start), None);
+        assert_eq!(shelf.sparse(start + LOOK), None);
     }
 
     #[test]

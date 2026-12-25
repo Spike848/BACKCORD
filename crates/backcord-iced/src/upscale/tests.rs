@@ -340,6 +340,25 @@ fn turned_off_a_sources_textures_go_at_once() {
     assert!(!pipeline.keeps("test"));
 }
 
+/// A minimized window draws no frame at whose end its videos' textures
+/// would go: asked to rest, the pipeline lets go of them, but for those
+/// another window drew just now.
+#[test]
+fn a_minimized_windows_textures_go_with_no_frame() {
+    use shader::Pipeline as _;
+    let Some((device, queue, _)) = device() else {
+        return;
+    };
+    let gpu = (&device, &queue);
+    let mut pipeline = gpu::Pipeline::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm);
+    prepare_one(&mut pipeline, gpu, ((320, 180), (640, 360)), false);
+    assert!(pipeline.rest(), "drawn just now, it waits");
+    assert!(pipeline.keeps("test"));
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    assert!(!pipeline.rest_at(later), "nothing left to wait for");
+    assert!(!pipeline.keeps("test"));
+}
+
 /// Plain Upscale never builds AI Upscale's passes, and the first frame
 /// asking for AI Upscale doesn't wait for them: it's drawn through
 /// Upscale's passes while they're built on a thread of their own.

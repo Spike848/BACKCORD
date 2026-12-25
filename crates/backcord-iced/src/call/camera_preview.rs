@@ -155,7 +155,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     let state = app.client.state();
     let theme = &app.theme;
     let grey = crate::tile::NOTE;
-    let picture = crate::call::stage::frame(app, KEY, None, false).unwrap_or_else(|| {
+    let picture = crate::call::stage::frame(app, KEY, None, None).unwrap_or_else(|| {
         let failed = preview
             .camera
             .as_ref()

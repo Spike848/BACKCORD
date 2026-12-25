@@ -2,14 +2,82 @@
 //! of the account that says no more than what friends are up to, or who
 //! came and went in voice channels this account isn't in. With many
 //! servers and friends they come all day, and each batch of events builds
-//! and draws the whole window again (`message.rs`).
+//! and draws the whole window again (`message.rs`). The member list's rows
+//! can wait too while it's closed.
 
-use std::sync::Arc;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+    time::Duration,
+};
+
+use tokio::sync::Notify;
 
 use backcord_core::{
     backcord_discord::service::{Conversation, Snapshot, VoiceMember},
     chat::Event,
 };
+
+/// The least time between two batches when the second holds nothing but
+/// what can wait: as long as the presences of the member list on screen
+/// gather. Anything else that comes ends the wait.
+const PAUSE: Duration = Duration::from_millis(150);
+
+/// The same while no window can be seen.
+const UNSEEN_PAUSE: Duration = Duration::from_millis(500);
+
+static SEEN: Seen = Seen::new();
+
+/// What can be seen.
+struct Seen {
+    unseen: AtomicBool,
+    /// A window can be seen again: what waited longer for it goes on.
+    back: Notify,
+    /// The member list is closed, so its rows show nowhere.
+    members_closed: AtomicBool,
+}
+
+impl Seen {
+    const fn new() -> Self {
+        Self {
+            unseen: AtomicBool::new(false),
+            back: Notify::const_new(),
+            members_closed: AtomicBool::new(false),
+        }
+    }
+
+    fn set(&self, unseen: bool, members: bool) {
+        self.members_closed.store(!members, SeqCst);
+        if self.unseen.swap(unseen, SeqCst) && !unseen {
+            self.back.notify_waiters();
+        }
+    }
+
+    fn pause(&self) -> Duration {
+        if self.unseen.load(SeqCst) {
+            UNSEEN_PAUSE
+        } else {
+            PAUSE
+        }
+    }
+}
+
+/// Notes what can be seen, after each message.
+pub fn set_seen(unseen: bool, members: bool) {
+    SEEN.set(unseen, members);
+}
+
+/// How long what can wait does now.
+pub fn pause() -> Duration {
+    SEEN.pause()
+}
+
+/// Ends as a window can be seen again after this was asked for.
+pub fn back() -> impl Future<Output = ()> {
+    SEEN.back.notified()
+}
 
 /// Tells the events that can wait, by the snapshot before each.
 #[derive(Default)]
@@ -20,8 +88,15 @@ pub struct Unhurried {
 impl Unhurried {
     /// Whether `event` can wait. To be asked for each, in order.
     pub fn waits(&mut self, event: &Event) -> bool {
-        let Event::Discord(now) = event else {
-            return false;
+        self.waits_as(event, &SEEN)
+    }
+
+    fn waits_as(&mut self, event: &Event, seen: &Seen) -> bool {
+        let now = match event {
+            Event::Discord(now) => now,
+            // A list that couldn't be read says so at once.
+            Event::Members { members: Ok(_), .. } => return seen.members_closed.load(SeqCst),
+            _ => return false,
         };
         let before = self.last.replace(now.clone());
         before.is_some_and(|before| only_around(&before, now))
@@ -204,5 +279,24 @@ mod tests {
         now.viewing = vec!["general".into()];
         assert!(!waits(&now), "a channel opened");
         assert!(!unhurried.waits(&Event::Error("no".into())));
+    }
+
+    #[test]
+    fn the_member_list_waits_while_closed_and_all_waits_longer_unseen() {
+        use iced::futures::FutureExt;
+        let seen = Seen::new();
+        let rows = Event::Members {
+            room: "general".into(),
+            members: Ok(Vec::new()),
+        };
+        let mut unhurried = Unhurried::default();
+        seen.set(true, false);
+        assert!(unhurried.waits_as(&rows, &seen));
+        assert_eq!(seen.pause(), UNSEEN_PAUSE);
+        let back = seen.back.notified();
+        seen.set(false, true);
+        assert!(back.now_or_never().is_some(), "the longer wait ends");
+        assert!(!unhurried.waits_as(&rows, &seen), "on screen, at once");
+        assert_eq!(seen.pause(), PAUSE);
     }
 }

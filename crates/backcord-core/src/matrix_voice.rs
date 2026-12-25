@@ -30,8 +30,8 @@ use crate::{
     matrix_video::{Filming, Watching},
     session::SessionLease,
     voice::{
-        CameraPhase, Chosen, Command, DEFAULT, NAMED, Participant, Phase, State, audio,
-        collect_devices, device_id, devices,
+        CameraPhase, Chosen, Command, DEFAULT, Light, NAMED, Participant, Phase, State, audio,
+        collect_devices, device_id, devices, light_of,
     },
 };
 
@@ -333,6 +333,11 @@ async fn connected(
         let mut roster = call.subscribe_participants();
         let mut events = call.subscribe_call_events();
         let mut speaking = HashSet::new();
+        // Whether each member speaks, kept as they come and go on talking.
+        let mut lights: HashMap<String, Light> = HashMap::new();
+        // What the last turn did may have changed the call's state; else only
+        // its people are looked at, and nothing is said when they're the same.
+        let mut told = true;
         let mut encryption_fault = false;
         let mut reconnect_deadline = None;
         let own_member = call.membership_id().to_owned();
@@ -379,6 +384,7 @@ async fn connected(
             published.retain(|member| here(member));
             device_problems.retain(|member, _| here(member));
             missing_since.retain(|member, _| here(member));
+            lights.retain(|member, _| here(member));
             for person in people.iter().filter(|person| !person.is_local) {
                 seen.entry(person.member_id.clone()).or_insert(now);
                 if !device_problems.contains_key(&person.member_id) {
@@ -397,7 +403,7 @@ async fn connected(
             if members.len() != known {
                 watching.constrain_all(&call, &members);
             }
-            state.participants = people.iter().zip(&identities).map(|(person, sfu_identity)| {
+            let mut participants: Vec<Participant> = people.iter().zip(&identities).map(|(person, sfu_identity)| {
                 let sfu_identity = sfu_identity.clone();
                 let present = sfu_identity.as_ref().is_some_and(|id| present.contains(id));
                 // Element mutes its camera track rather than unpublishing it.
@@ -436,7 +442,7 @@ async fn connected(
                     deafened: person.is_local && state.deafened,
                     server_muted: false,
                     server_deafened: false,
-                    speaking: speaking.contains(&person.member_id),
+                    speaking: light_of(&mut lights, &person.member_id),
                     connected,
                     problem: problem.map(str::to_owned),
                     avatar: None,
@@ -447,13 +453,19 @@ async fn connected(
                     requested_to_speak: None,
                 }
             }).collect();
-            state.participants.sort_by(|a,b| b.local.cmp(&a.local).then_with(|| a.user.cmp(&b.user)).then_with(|| a.id.cmp(&b.id)));
+            participants.sort_by(|a,b| b.local.cmp(&a.local).then_with(|| a.user.cmp(&b.user)).then_with(|| a.id.cmp(&b.id)));
             let users: HashMap<String, String> = people.iter().zip(identities)
                 .filter_map(|(person, id)| Some((id?, person.user_id.clone())))
                 .collect();
             set_volumes(&call, &users, &mut volumes_set);
-            state.warning = state.participants.iter().find_map(|person| person.problem.as_ref().map(|problem| format!("{}: {problem}", person.user)));
-            snapshots.send_replace(state.clone());
+            let warning = participants.iter().find_map(|person| person.problem.as_ref().map(|problem| format!("{}: {problem}", person.user)));
+            if told || participants != state.participants || warning != state.warning {
+                state.participants = participants;
+                state.warning = warning;
+                snapshots.send_replace(state.clone());
+            }
+            crate::voice::turn(state.participants.iter().map(|person| (&person.speaking, speaking.contains(&person.id))));
+            told = true;
             tokio::select! {
                 command = commands.recv() => match command {
                     None | Some(Command::Leave) => break,
@@ -562,13 +574,22 @@ async fn connected(
                         }
                     }
                 }
-                changed = roster.changed() => if changed.is_err() { bail!("Voice ended. Join again to reconnect."); },
-                () = crate::push_to_talk::changed(&mut talk) => {}
+                changed = roster.changed() => {
+                    if changed.is_err() { bail!("Voice ended. Join again to reconnect."); }
+                    told = false;
+                }
+                () = crate::push_to_talk::changed(&mut talk) => told = false,
                 // Device trust can change while connected, for example after
                 // verifying someone in another client.
-                _ = checks.tick() => device_problems.clear(),
+                _ = checks.tick() => {
+                    device_problems.clear();
+                    told = false;
+                }
                 event = events.recv() => match event {
-                    Ok(CallEvent::ActiveSpeakers { speakers }) => speaking = speakers.into_iter().map(|speaker| speaker.member_id).collect(),
+                    Ok(CallEvent::ActiveSpeakers { speakers }) => {
+                        speaking = speakers.into_iter().map(|speaker| speaker.member_id).collect();
+                        told = false;
+                    }
                     Ok(CallEvent::MediaConnectionState { degraded }) => {
                         state.phase = if degraded { Phase::Reconnecting } else { Phase::Connected };
                         if degraded { reconnect_deadline.get_or_insert(Instant::now() + Duration::from_secs(60)); } else { reconnect_deadline = None; }
@@ -635,7 +656,7 @@ async fn connected(
                     _ => {}
                 },
                 // The next turn plays everyone at their new volumes.
-                Ok(()) = volumes.changed() => {}
+                Ok(()) = volumes.changed() => told = false,
                 _ = reconnect_timeout(reconnect_deadline) => bail!("Voice could not reconnect within 60 seconds. Join again when your connection returns."),
             }
         }

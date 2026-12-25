@@ -4,7 +4,7 @@
 //! screen. Neither sends a message, so iced builds and lays out nothing anew
 //! for them; tiny-skia repaints only what changed.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::{
     Color, Element, Font, Length, Pixels, Rectangle, Size, Theme,
@@ -20,9 +20,11 @@ use iced::{
 
 use super::{
     Renderer,
-    motion::{next_frame, redraw, reduce_motion},
+    motion::{draw_time, next_frame, redraw, reduce_motion},
 };
 use crate::fonts::REGULAR;
+
+pub mod parts;
 
 /// Game Mode is on: a game runs and BACKCORD isn't in front.
 static GAME_MODE: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
@@ -65,6 +67,31 @@ pub fn each_frame<M>(shell: &mut Shell<'_, M>, event: &iced::Event) {
     }
 }
 
+/// [`each_frame`], for the part of the window of `key` alone where it can
+/// be ([`parts`]).
+pub fn each_part_frame<M>(key: &parts::Key, shell: &mut Shell<'_, M>, event: &iced::Event) {
+    if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+        && parts::alone()
+    {
+        let (_, due) = part_frame(*now);
+        parts::asks(key, shell, *now, window::RedrawRequest::At(due));
+    } else {
+        each_frame(shell, event);
+    }
+}
+
+/// The time to paint a part at that asked through [`each_part_frame`], at
+/// the redraw of `now`: on the animations' own clock, which hears of the
+/// frame here, as no widget does. And when it's painted next.
+pub fn part_frame(now: Instant) -> (Instant, Instant) {
+    if game_mode() {
+        return (draw_time(), now + GAME_FRAME);
+    }
+    let event = iced::Event::Window(window::Event::RedrawRequested(now));
+    go_on(&mut Shell::new(&mut Vec::<()>::new()), &event);
+    (draw_time(), now)
+}
+
 /// Asks, at a redraw, for the screen's next frame, for what moves outside
 /// the widgets here: on the animations' own clock
 /// ([`super::motion::frame_time`]).
@@ -74,8 +101,16 @@ pub(crate) fn go_on<M>(shell: &mut Shell<'_, M>, event: &iced::Event) {
     next_frame(shell, event);
 }
 
+/// Draws into the bounds given.
+type Drawing<'a> = dyn Fn(&mut Renderer, Rectangle) + 'a;
+
 /// What paints a [`Gauge`] into its bounds.
-type Paint<'a> = dyn Fn(&mut Renderer, Rectangle) + 'a;
+enum Paint<'a> {
+    /// Drawing there.
+    Drawn(Box<Drawing<'a>>),
+    /// As a part that's painted again alone, by how it's painted there.
+    Part(Box<dyn Fn(Rectangle) -> parts::Paint + 'a>),
+}
 
 /// A gauge drawn again sooner than this moves, rather than ticks: it's
 /// drawn with every frame of the screen.
@@ -86,7 +121,7 @@ const MOVES: Duration = Duration::from_millis(100);
 /// moves (an `every` under a tenth of a second), with every frame of the
 /// screen, unless Reduce Motion or Game Mode holds it to its timer.
 pub struct Gauge<'a> {
-    paint: Box<Paint<'a>>,
+    paint: Paint<'a>,
     every: Duration,
     /// Drawn every `every` in Game Mode too ([`Gauge::steady`]).
     steady: bool,
@@ -100,8 +135,21 @@ pub struct Gauge<'a> {
 
 /// A [`Gauge`] that `paint`s its bounds, again every `every`.
 pub fn gauge<'a>(every: Duration, paint: impl Fn(&mut Renderer, Rectangle) + 'a) -> Gauge<'a> {
+    gauge_of(every, Paint::Drawn(Box::new(paint)))
+}
+
+/// A [`Gauge`] whose frames draw nothing else of the window ([`parts`]):
+/// `paint` gives how it's painted in its bounds, due again when that says.
+pub fn part_gauge<'a>(
+    every: Duration,
+    paint: impl Fn(Rectangle) -> parts::Paint + 'a,
+) -> Gauge<'a> {
+    gauge_of(every, Paint::Part(Box::new(paint)))
+}
+
+fn gauge_of(every: Duration, paint: Paint<'_>) -> Gauge<'_> {
     Gauge {
-        paint: Box::new(paint),
+        paint,
         every,
         steady: false,
         timed: false,
@@ -145,6 +193,14 @@ impl Gauge<'_> {
 }
 
 impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<parts::Key>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(parts::Key::default())
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(self.width, self.height)
     }
@@ -160,7 +216,7 @@ impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
 
     fn update(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         event: &iced::Event,
         layout: Layout<'_>,
         _cursor: mouse::Cursor,
@@ -180,17 +236,22 @@ impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
             } else {
                 paced(self.every)
             };
-            if every < MOVES && !self.timed && !reduce_motion() {
-                go_on(shell, event);
-            } else {
-                shell.request_redraw_at(*now + every);
+            let moves = every < MOVES && !self.timed && !reduce_motion();
+            match &self.paint {
+                Paint::Part(_) => {
+                    let due = if moves { *now } else { *now + every };
+                    let key = tree.state.downcast_ref::<parts::Key>();
+                    parts::asks(key, shell, *now, window::RedrawRequest::At(due));
+                }
+                Paint::Drawn(_) if moves => go_on(shell, event),
+                Paint::Drawn(_) => shell.request_redraw_at(*now + every),
             }
         }
     }
 
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut Renderer,
         _theme: &Theme,
         _style: &renderer::Style,
@@ -198,7 +259,15 @@ impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        (self.paint)(renderer, layout.bounds());
+        match &self.paint {
+            Paint::Drawn(paint) => paint(renderer, layout.bounds()),
+            Paint::Part(paint) => {
+                let paint = paint(layout.bounds());
+                let shapes = paint(Instant::now()).shapes;
+                let key = tree.state.downcast_ref::<parts::Key>();
+                parts::draw(key, renderer, shapes, || paint);
+            }
+        }
     }
 }
 

@@ -317,7 +317,7 @@ pub fn voice_json(voice: &backcord_core::voice::State) -> String {
                 "id": person.person,
                 "name": person.user,
                 "local": person.local,
-                "speaking": person.speaking && person.connected,
+                "speaking": person.speaking.told() && person.connected,
                 "muted": person.muted,
                 "deafened": person.deafened,
                 "streaming": person.streaming,

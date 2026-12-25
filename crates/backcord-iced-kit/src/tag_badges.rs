@@ -49,6 +49,11 @@ pub fn picture(kind: u8, colours: (u32, u32), size: u32) -> Handle {
     })
 }
 
+/// The bytes of the badges made, and how many there are.
+pub fn held() -> (usize, usize) {
+    MADE.with_borrow(|made| (made.values().map(canvas::pixels).sum(), made.len()))
+}
+
 /// The badge `kind`, or the first for a type this doesn't know.
 fn badge(kind: u8) -> &'static Badge {
     BADGES

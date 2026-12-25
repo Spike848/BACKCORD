@@ -1696,16 +1696,15 @@ impl Host {
         }
     }
 
-    /// How long it sleeps unless something is asked: until the next timer, a
-    /// second at most; with no plug-in running, until something is.
+    /// How long it sleeps unless something is asked: until the next timer;
+    /// with none, until something is. Plug-ins run on this thread alone, so
+    /// nothing else gives it work.
     fn rest(&self) -> Option<Duration> {
-        if self.vms.is_empty() {
-            return None;
-        }
         let now = Instant::now();
         let timers = self.vms.values().flat_map(|vm| &vm.timers);
-        let next = timers.map(|timer| timer.due.saturating_duration_since(now));
-        Some(next.fold(Duration::from_secs(1), Duration::min))
+        timers
+            .map(|timer| timer.due.saturating_duration_since(now))
+            .min()
     }
 
     fn take(&mut self, input: Input) {
@@ -2387,10 +2386,10 @@ mod tests {
         running.join().unwrap();
     }
 
-    /// Most people have no plug-in of their own: the host then sleeps until
-    /// it's asked something, rather than wake each second.
+    /// The host sleeps until it's asked something or a plug-in's timer is
+    /// due, rather than wake each second.
     #[test]
-    fn with_no_plug_in_running_the_host_only_waits_to_be_asked() {
+    fn the_host_wakes_only_for_a_timer_or_to_be_asked() {
         let root = tempfile::tempdir().unwrap();
         let mut host = Host::new(root.path().to_owned());
         host.rescan();
@@ -2400,7 +2399,16 @@ mod tests {
         std::fs::write(folder.join("plugin.toml"), "name = \"Quiet\"\n").unwrap();
         std::fs::write(folder.join("main.lua"), "-- nothing").unwrap();
         host.take(Input::Enable("quiet".to_owned(), true));
-        assert_eq!(host.rest(), Some(Duration::from_secs(1)));
+        assert!(host.vms.contains_key("quiet"), "it runs");
+        assert_eq!(host.rest(), None);
+        std::fs::write(
+            folder.join("main.lua"),
+            "backcord.after(600, function() end) backcord.every(60, function() end)",
+        )
+        .unwrap();
+        host.take(Input::Reload("quiet".to_owned()));
+        let rest = host.rest().expect("a timer to wake for");
+        assert!(rest > Duration::from_secs(30) && rest <= Duration::from_secs(60));
         host.take(Input::Enable("quiet".to_owned(), false));
         assert_eq!(host.rest(), None);
     }

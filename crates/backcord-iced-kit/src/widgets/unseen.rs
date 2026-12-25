@@ -65,7 +65,8 @@ impl<M> Hooks<M> for Unseen {
         }
         let others = shell.redraw_request();
         Shell::replace_redraw_request(shell, RedrawRequest::Wait);
-        child.update(shell);
+        // Its moving pictures ask through the shell too, to be held back.
+        iced_runtime::pictures::without(|| child.update(shell));
         let asked = shell.redraw_request();
         Shell::replace_redraw_request(shell, others);
         // Asked at another event, it waits for the next redraw: the window

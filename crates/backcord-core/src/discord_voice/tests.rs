@@ -225,6 +225,93 @@ fn a_watched_stream_ends_once_its_person_is_live_no_more() {
     assert!(!is_live(&Snapshot::default(), "13", "2"), "nobody there");
 }
 
+/// Who speaks changes many times a second, and each change copied the whole
+/// call to the window: they keep one light while they're in the call, and
+/// its turning on and off leaves the call's people as they were.
+#[test]
+fn a_change_of_who_speaks_changes_nothing_of_the_call() {
+    let member = |user: &str| backcord_discord::service::VoiceMember {
+        user_id: user.into(),
+        name: "Someone".into(),
+        avatar: String::new(),
+        decoration: None,
+        muted: false,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        streaming: false,
+        video: false,
+        suppressed: false,
+        requested_to_speak: None,
+        elsewhere: false,
+        tag: None,
+        style: None,
+        color: None,
+    };
+    let mut snapshot = Snapshot::default();
+    snapshot
+        .voice
+        .insert("13".into(), vec![member("2"), member("1")]);
+    let (state, cameras) = (State::default(), Cameras::start(None));
+    let mut lights = HashMap::new();
+    let mut people = |snapshot: &Snapshot| {
+        discord_participants(
+            snapshot,
+            "13",
+            "1",
+            &state,
+            &mut lights,
+            None,
+            &cameras,
+            &[],
+        )
+    };
+    let quiet = people(&snapshot);
+    crate::voice::turn([(&quiet[1].speaking, true)]);
+    let talking = people(&snapshot);
+    assert!(talking == quiet, "nothing to publish");
+    assert!(talking[1].speaking.now() && !talking[0].speaking.now());
+    // Gone and back, they're someone new.
+    snapshot.voice.insert("13".into(), vec![member("1")]);
+    assert_eq!(people(&snapshot).len(), 1);
+    snapshot
+        .voice
+        .insert("13".into(), vec![member("2"), member("1")]);
+    assert!(!people(&snapshot)[1].speaking.now());
+}
+
+/// What a watched stream measures each second is kept for the details, and
+/// publishes nothing; what changes the call still does.
+#[test]
+fn a_watched_streams_measures_publish_nothing() {
+    let user = "measured-only";
+    let second = Report::Receiving {
+        width: 1280,
+        height: 720,
+        fps: 30,
+        kbps: 2500,
+        decoded: None,
+        inbound: None,
+    };
+    assert!(beyond_measures(user, second).is_none());
+    assert!(
+        crate::video_in::read()
+            .iter()
+            .any(|video| video.user == user && video.kbps == 2500),
+        "the details read it"
+    );
+    let traffic = Report::Traffic {
+        sent_kbps: 1,
+        received_kbps: 2,
+        tasks: Vec::new(),
+    };
+    assert!(beyond_measures(user, traffic).is_none());
+    assert!(matches!(
+        beyond_measures(user, Report::Streaming),
+        Some(Report::Streaming)
+    ));
+}
+
 /// Held by each test that joins a call in the fake Discord, so one runs at
 /// a time: they join as the same account, which sees another's join as
 /// joining elsewhere and ends its call, and the fake's voice controls are

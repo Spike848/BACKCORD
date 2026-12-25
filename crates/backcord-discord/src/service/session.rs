@@ -1443,7 +1443,7 @@ impl Session<'_> {
         if applied.unwrap_or_else(|| self.tracker.apply(event, data)) {
             if only_counts {
                 self.publisher.counted();
-            } else if matches!(event, Event::PassiveUpdateV1 | Event::PassiveUpdateV2) {
+            } else if only_perhaps(event, data, &self.tracker.me) {
                 self.publisher.perhaps();
             } else {
                 self.publisher.changed();
@@ -1831,6 +1831,18 @@ fn status_left(tracker: &Tracker) -> Duration {
             .as_ref()
             .and_then(|custom| custom.expires_at_ms),
     )
+}
+
+/// Whether an event the tracker took in often changes nothing shown: a
+/// passive update, a voice state said again, or a member's change of what
+/// no list or message shows. This account's own member goes out whatever it
+/// was.
+fn only_perhaps(event: &Event, data: &Value, me: &str) -> bool {
+    match event {
+        Event::PassiveUpdateV1 | Event::PassiveUpdateV2 | Event::VoiceStateUpdate => true,
+        Event::GuildMemberUpdate => data["user"]["id"] != me,
+        _ => false,
+    }
 }
 
 #[cfg(test)]

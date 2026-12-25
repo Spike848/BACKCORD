@@ -264,8 +264,8 @@ The sections:
   to 1280×720 (640×360 with a blur) and some 30 pictures a second, and
   kept packed, the first 2 MiB in memory and the rest in a temporary file
   that goes with it; a thread makes the one due. A video's sound isn't
-  played. Its first picture shows until it's ready, and is what glass and
-  panels blur. It holds still with Reduce motion, in Game Mode and
+  played. Its first picture shows until it's ready, which is what glass and
+  panels blur, and isn't held once it plays. It holds still with Reduce motion, in Game Mode and
   while Animate holds other pictures. An exported theme or a backup carries
   one of up to 64 MiB; a larger one stays as it is when a backup is restored. Reset puts
   the sliders and the part shown back, to BACKDOOR's own while it's the

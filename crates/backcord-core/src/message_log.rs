@@ -31,7 +31,8 @@ pub const LARGEST_FILE: u64 = 50 * 1024 * 1024;
 const SAVE_AFTER: Duration = Duration::from_secs(2);
 /// How many entries are written apart from the log before it's written
 /// whole again: a busy account logs one every few seconds, and a full log is
-/// megabytes.
+/// megabytes. None that names a saved file is: a BACKCORD before 1.9.9 reads
+/// the whole log alone, and deletes the files it doesn't name.
 const LATEST: usize = 250;
 
 /// What became of a message.
@@ -195,25 +196,51 @@ enum Part {
 
 impl Log {
     /// The log as it was on disk: the whole one, and the entries written
-    /// apart since. One in both, after a crash between the two, counts once.
+    /// apart since. One in both, after a crash between the two, counts once,
+    /// with the files either names.
     fn read(whole: Vec<Entry>, latest: Vec<Entry>) -> Self {
         let mut log = Self {
             kept: whole.len(),
             entries: whole,
             rewrite: false,
         };
-        for entry in latest {
+        for mut entry in latest {
+            let known = log
+                .entries
+                .iter()
+                .find(|known| known.id == entry.id && known.at == entry.at);
+            if let Some(known) = known {
+                for (file, known) in entry.files.iter_mut().zip(&known.files) {
+                    if file.saved.is_none() {
+                        file.saved.clone_from(&known.saved);
+                    }
+                }
+            }
             log.put(entry);
+        }
+        // A BACKCORD before 1.9.9 logged after those apart, which it didn't
+        // know of: the oldest go first.
+        if !log.entries.is_sorted_by_key(|entry| entry.at) {
+            log.entries.sort_by_key(|entry| entry.at);
+            log.rewrite = true;
         }
         log
     }
 
+    /// Has the next write be the whole log if some of it isn't there yet;
+    /// whether that is so.
+    fn fold(&mut self) -> bool {
+        self.rewrite |= self.kept < self.entries.len();
+        self.rewrite
+    }
+
     /// What's to be written now: only the newest entries, unless there are
-    /// more than [`LATEST`] or the others changed. A whole log counts as
-    /// written from here on.
+    /// more than [`LATEST`], one names a saved file or the others changed. A
+    /// whole log counts as written from here on.
     fn part(&mut self) -> Part {
         let latest = self.entries.get(self.kept..).unwrap_or_default();
-        if !self.rewrite && latest.len() <= LATEST {
+        let saved = |entry: &Entry| entry.files.iter().any(|file| file.saved.is_some());
+        if !self.rewrite && latest.len() <= LATEST && !latest.iter().any(saved) {
             return Part::Latest(latest.to_vec());
         }
         self.kept = self.entries.len();
@@ -267,14 +294,7 @@ impl Log {
 
     /// The names of the files kept on disk.
     pub fn file_names(&self) -> HashSet<String> {
-        self.saved_files().cloned().collect()
-    }
-
-    fn saved_files(&self) -> impl Iterator<Item = &String> {
-        self.entries
-            .iter()
-            .flat_map(|entry| &entry.files)
-            .filter_map(|file| file.saved.as_ref())
+        saved_files(&self.entries).cloned().collect()
     }
 
     /// Forgets the files kept but for those `left`; whether any went.
@@ -302,6 +322,9 @@ struct Store {
     /// All that was kept was read: until it is, there are files on disk whose
     /// entries aren't here.
     whole: bool,
+    /// The files the log on disk names: they stay until it's written without
+    /// them.
+    named: Option<HashSet<String>>,
 }
 
 impl Store {
@@ -320,7 +343,11 @@ static STORE: Mutex<Store> = Mutex::new(Store {
     owner: None,
     session: 0,
     whole: false,
+    named: None,
 });
+/// Held by the one writing or emptying the log on disk, so an older one never
+/// lands last.
+static WRITING: Mutex<()> = Mutex::new(());
 /// Counts the log's changes, so the window reads it again only then.
 static VERSION: AtomicU64 = AtomicU64::new(0);
 /// A write is waiting.
@@ -340,6 +367,24 @@ static FILES: Mutex<()> = Mutex::new(());
 
 fn store() -> std::sync::MutexGuard<'static, Store> {
     STORE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// About what the log takes in memory, and its entries: a sample, evenly
+/// apart, says what the others weigh, so the log isn't held for long.
+pub(crate) fn held() -> (u64, usize) {
+    /// The entries weighed.
+    const SAMPLE: usize = 200;
+    let store = store();
+    let entries = &store.log.entries;
+    let step = entries.len().div_ceil(SAMPLE).max(1);
+    let (bytes, weighed) = entries
+        .iter()
+        .step_by(step)
+        .fold((0, 0u64), |(bytes, weighed), entry| {
+            (bytes + crate::held::weigh(entry), weighed + 1)
+        });
+    let count = entries.len();
+    (bytes * count as u64 / weighed.max(1), count)
 }
 
 /// Reads what Settings say of the log.
@@ -368,7 +413,12 @@ pub fn set_settings(settings: Settings) {
     }
     std::thread::spawn(move || {
         if earlier.keep && !settings.keep {
-            cache::keep_message_log(None::<&()>);
+            let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+            // Turned on again meanwhile, it may be written already.
+            if !with_settings(|settings| settings.keep) {
+                cache::keep_message_log(None::<&()>);
+                store().named = None;
+            }
         } else if settings.keep && !earlier.keep {
             store().log.rewrite = true;
             write();
@@ -425,19 +475,24 @@ pub fn load(me: &str) {
             store.session = session;
             // Logged out of in between, its files went.
             store.log.rewrite = true;
+            drop(store);
+            write();
             return;
         }
     }
-    let kept = if with_settings(|settings| settings.keep) {
-        Log::read(
-            cache::message_log().unwrap_or_default(),
-            cache::message_log_latest().unwrap_or_default(),
-        )
+    let mut named = HashSet::new();
+    let (kept, read) = if with_settings(|settings| settings.keep) {
+        let whole: Option<Vec<Entry>> = cache::message_log();
+        let latest: Option<Vec<Entry>> = cache::message_log_latest();
+        let read = [whole.is_some(), latest.is_some()];
+        let (whole, latest) = (whole.unwrap_or_default(), latest.unwrap_or_default());
+        named.extend(saved_files(&whole).chain(saved_files(&latest)).cloned());
+        (Log::read(whole, latest), read)
     } else {
         cache::keep_message_log(None::<&()>);
-        Log::default()
+        (Log::default(), [false; 2])
     };
-    let whole = cache::message_log_whole();
+    let whole = cache::Halves::MessageLog.all_read(read);
     {
         let mut store = store();
         let ours = store.owner.as_deref() == Some(me);
@@ -452,10 +507,16 @@ pub fn load(me: &str) {
             }
         }
         store.whole = whole;
+        store.named = Some(named);
         store.owner = Some(me.to_owned());
         store.session = session;
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
+    // BACKCORD ended without closing: what was written apart goes in the whole
+    // log at once.
+    if whole {
+        save(true, false);
+    }
     tidy_files();
 }
 
@@ -486,10 +547,24 @@ pub fn remove(id: &str, at: u64) {
 
 /// Empties the log, on disk too, with its files.
 pub fn clear() {
-    store().log = Log::default();
+    store().log = Log {
+        rewrite: true,
+        ..Log::default()
+    };
     VERSION.fetch_add(1, Ordering::Relaxed);
     if cache::keeps_files() {
-        std::thread::spawn(cache::clear_message_log);
+        std::thread::spawn(|| {
+            {
+                let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+                cache::clear_message_log();
+                let mut store = store();
+                store.named = None;
+                // Those logged meanwhile may have been written, and gone.
+                store.log.rewrite = true;
+            }
+            // Written over, should the file not have let itself be deleted.
+            changed();
+        });
     }
 }
 
@@ -502,14 +577,22 @@ pub fn file_data(name: &str) -> Option<Vec<u8>> {
 /// Settings give them, all of them while they aren't kept; the entries
 /// forget those that went. Not before the log was read, when it names none
 /// of them, nor while some of it couldn't be, when it doesn't name them all.
+/// Those of an entry taken out wait until the log on disk is without it,
+/// which tidies again ([`save`]).
 pub fn tidy_files() {
     let _one = FILES.lock().unwrap_or_else(PoisonError::into_inner);
-    let names = {
+    let (names, waiting) = {
         let store = store();
         if !store.on_disk() || !store.whole {
             return;
         }
-        store.log.file_names()
+        let names = store.log.file_names();
+        let named = store.named.iter().flatten();
+        let waiting: HashSet<String> = named
+            .filter(|name| !names.contains(*name))
+            .cloned()
+            .collect();
+        (names, waiting)
     };
     let budget = with_settings(|settings| {
         if settings.files {
@@ -518,7 +601,7 @@ pub fn tidy_files() {
             0
         }
     });
-    let left: HashSet<String> = cache::retain_logged_files(&names, budget)
+    let left: HashSet<String> = cache::retain_logged_files(&names, &waiting, budget)
         .into_iter()
         .collect();
     if store().log.retain_files(&left) {
@@ -540,39 +623,66 @@ fn changed() {
     }
 }
 
-/// Writes the changes still waiting to be, as BACKCORD closes.
+/// Writes the changes still waiting to be, as BACKCORD closes, all in the whole
+/// log: the next BACKCORD may be one that reads nothing else.
 pub fn flush() {
-    if SAVING.swap(false, Ordering::AcqRel) {
-        write();
-    }
+    save(true, SAVING.swap(false, Ordering::AcqRel));
+}
+
+/// Writes what changed of the log.
+fn write() {
+    save(false, true);
 }
 
 /// Writes what changed of the log, unless it isn't kept, wasn't read yet, or
-/// is the account's before a switch.
-fn write() {
-    /// Held by the one writing, so an older one never lands last.
-    static WRITING: Mutex<()> = Mutex::new(());
-    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+/// is the account's before a switch. To `fold` is to write all of it when
+/// some is only written apart, and nothing otherwise, but for a change
+/// `waiting`.
+fn save(fold: bool, waiting: bool) {
+    let writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     if !with_settings(|settings| settings.keep) {
         return;
     }
-    let part = {
+    let (part, session) = {
         let mut store = store();
-        if !store.on_disk() {
+        if !store.on_disk() || (fold && !store.log.fold() && !waiting) {
             return;
         }
-        store.log.part()
+        (store.log.part(), store.session)
     };
-    match part {
-        Part::Whole(entries) => {
-            if !cache::keep_message_log(Some(&entries)) {
-                store().log.rewrite = true;
-            }
-        }
+    let entries = match part {
+        Part::Whole(entries) => entries,
         Part::Latest(entries) => {
             cache::keep_message_log_latest((!entries.is_empty()).then_some(&entries));
+            return;
         }
+    };
+    let kept = cache::keep_message_log(Some(&entries));
+    let gone = {
+        let mut store = store();
+        if !kept {
+            store.log.rewrite = true;
+            false
+        } else if store.session == session {
+            let now: HashSet<String> = saved_files(&entries).cloned().collect();
+            let before = store.named.replace(now.clone()).unwrap_or_default();
+            !before.is_subset(&now)
+        } else {
+            false
+        }
+    };
+    drop(writing);
+    if gone {
+        tidy_files();
     }
+}
+
+/// The names of the files `entries` kept on disk.
+fn saved_files(entries: &[Entry]) -> impl Iterator<Item = &String> {
+    entries
+        .iter()
+        .flat_map(|entry| &entry.files)
+        .filter_map(|file| file.saved.as_ref())
 }
 
 #[cfg(test)]
@@ -645,9 +755,7 @@ mod tests {
             log.add(entry("new", MOST as u64 + at));
             assert_eq!(written(&mut log), (at as usize + 1, false));
         }
-        // A deleted message's file saved a moment later, and one of the new
-        // ones taken out, are still only the newest entries'.
-        assert!(log.saved("new", MOST as u64, 0, "new-0".into()));
+        // One of the new ones taken out is still only the newest entries'.
         assert!(log.remove("new", MOST as u64 + 1));
         assert_eq!(written(&mut log), (LATEST - 1, false));
         // Read again, it's the same log.
@@ -663,6 +771,60 @@ mod tests {
         log.add(entry("new", 2 * MOST as u64 + 1));
         assert_eq!(written(&mut log), (log.entries.len(), true));
         assert_eq!(written(&mut log), (0, false));
+    }
+
+    /// BACKCORD 1.9.8 reads the whole log alone, and deletes every saved file
+    /// it doesn't name.
+    #[test]
+    fn a_saved_file_is_always_named_in_the_whole_log() {
+        let mut log = Log::read(vec![entry("1", 1)], vec![]);
+        log.add(entry("2", 2));
+        assert_eq!(written(&mut log), (1, false));
+        assert!(log.saved("2", 2, 0, "2-0".into()));
+        let Part::Whole(whole) = log.part() else {
+            panic!("it names a file");
+        };
+        assert!(saved_files(&whole).eq(["2-0"]));
+        log.add(entry("3", 3));
+        assert_eq!(written(&mut log), (1, false), "that one names none");
+        // Taken out, or its file gone for space, it's written whole again.
+        assert!(log.retain_files(&HashSet::new()));
+        assert_eq!(written(&mut log), (3, true));
+        // Written apart by an earlier BACKCORD, it goes in the whole log.
+        let mut named = entry("4", 4);
+        named.files[0].saved = Some("4-0".into());
+        let mut read = Log::read(vec![entry("1", 1)], vec![named.clone()]);
+        assert!(read.fold());
+        assert_eq!(written(&mut read), (2, true));
+        assert!(!read.fold(), "all of it is there");
+        // In both after a crash, it keeps the file only one names.
+        let read = Log::read(vec![named], vec![entry("4", 4)]);
+        assert_eq!(read.file_names(), HashSet::from(["4-0".to_owned()]));
+    }
+
+    #[test]
+    fn as_backcord_closes_the_whole_log_has_every_entry() {
+        let mut log = Log::default();
+        assert!(!log.fold(), "nothing to write");
+        log.add(entry("1", 1));
+        assert_eq!(written(&mut log), (1, false));
+        assert!(log.fold());
+        assert_eq!(written(&mut log), (1, true));
+        assert_eq!(written(&mut log), (0, false), "and none apart");
+        // What an earlier BACKCORD logged after those apart stays in order.
+        let read = Log::read(vec![entry("1", 1), entry("3", 3)], vec![entry("2", 2)]);
+        let order: Vec<u64> = read.entries.iter().map(|entry| entry.at).collect();
+        assert_eq!(order, [1, 2, 3]);
+    }
+
+    #[test]
+    fn an_emptied_log_is_written_whole() {
+        let mut log = Log {
+            rewrite: true,
+            ..Log::default()
+        };
+        log.add(entry("1", 1));
+        assert_eq!(written(&mut log), (1, true));
     }
 
     #[test]

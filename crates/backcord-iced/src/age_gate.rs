@@ -64,7 +64,7 @@ fn needs_age(app: &backcord_core::application::Application) -> bool {
 fn place<'a>(state: &'a AppState, room: &'a ChatRoom) -> &'a ChatRoom {
     room.parent
         .as_deref()
-        .and_then(|parent| state.rooms.iter().find(|known| known.id == parent))
+        .and_then(|parent| state.room(parent))
         .map_or(room, |known| known)
 }
 

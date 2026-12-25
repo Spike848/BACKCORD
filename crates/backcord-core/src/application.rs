@@ -718,15 +718,18 @@ pub struct Viewer {
     pub pictures: HashMap<usize, Option<Result<Arc<Picture>, &'static str>>>,
 }
 
-/// The most the viewer's pictures take beside the one shown: about ten at
-/// one pixel each, three at twice the scale. One stepped back to after it
-/// went comes from the disk again.
-const VIEWED_BYTES: usize = 96 * 1024 * 1024;
+/// The most the viewer's pictures take beside the one shown, but for the
+/// nearest [`VIEWED_NEAREST`]: about five at one pixel each. One stepped
+/// back to after it went comes from the disk again.
+const VIEWED_BYTES: usize = 48 * 1024 * 1024;
+/// The pictures beside the one shown that stay however large: a step either
+/// way shows its picture at once.
+const VIEWED_NEAREST: usize = 2;
 
 impl Viewer {
-    /// Keeps the picture that came for the attachment at `index`, letting go
-    /// of those furthest from the one shown past [`VIEWED_BYTES`].
-    fn keep(&mut self, index: usize, picture: Result<Arc<Picture>, &'static str>) {
+    /// Keeps the picture that came for the attachment at `index` of `count`,
+    /// letting go of those furthest from the one shown past [`VIEWED_BYTES`].
+    fn keep(&mut self, index: usize, count: usize, picture: Result<Arc<Picture>, &'static str>) {
         self.pictures.insert(index, Some(picture));
         let shown = self.index;
         let mut others: Vec<(usize, usize)> = self
@@ -738,11 +741,15 @@ impl Viewer {
                 _ => None,
             })
             .collect();
-        others.sort_by_key(|(at, _)| at.abs_diff(shown));
+        // Stepping goes round: the last is beside the first.
+        others.sort_by_key(|(at, _)| {
+            let apart = at.abs_diff(shown);
+            apart.min(count.saturating_sub(apart))
+        });
         let mut bytes = 0;
-        for (at, size) in others {
+        for (place, (at, size)) in others.into_iter().enumerate() {
             bytes += size;
-            if bytes > VIEWED_BYTES {
+            if place >= VIEWED_NEAREST && bytes > VIEWED_BYTES {
                 self.pictures.remove(&at);
             }
         }
@@ -886,6 +893,21 @@ pub struct Inbox {
     /// Asked for, and not come yet.
     pub loading: bool,
     pub error: Option<String>,
+}
+
+/// The most rooms, and the most people, [`RoomsAt`] keeps: many times what a
+/// window asks for at once.
+const ROOMS_AT: usize = 512;
+
+/// Places in [`AppState::rooms`], which holds every channel of every server:
+/// looking through it took a while for each tile of a call.
+#[derive(Default)]
+struct RoomsAt {
+    rooms: HashMap<String, usize>,
+    /// By the person of a DM; none for one without, which only holds for the
+    /// list `of` says: how many times it changed, and where and how long it is.
+    people: HashMap<String, Option<usize>>,
+    of: (u64, usize, usize),
 }
 
 #[derive(Default)]
@@ -1367,6 +1389,8 @@ pub struct AppState {
     /// [`Self::rooms`]: looked at first, and used only when the room there
     /// is still the one selected. The window asks for it many times a frame.
     selected_at: std::sync::atomic::AtomicUsize,
+    /// Where [`Self::room`] and [`Self::dm_room`] last found theirs.
+    rooms_at: std::sync::Mutex<RoomsAt>,
     /// The selected voice channel shows its chat in place of its call.
     pub voice_chat: bool,
     /// A Discord thread shown beside the selected channel.
@@ -1573,6 +1597,57 @@ impl AppState {
             .find(|(_, room)| room.id == *selected)?;
         self.selected_at.store(index, Relaxed);
         Some(room)
+    }
+
+    /// The room `id`, looked for first where it last was, and used from there
+    /// only when it's still that one.
+    pub fn room(&self, id: &str) -> Option<&Arc<ChatRoom>> {
+        let mut at = self
+            .rooms_at
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(room) = at.rooms.get(id).and_then(|at| self.rooms.get(*at))
+            && room.id == id
+        {
+            return Some(room);
+        }
+        let index = self.rooms.iter().position(|room| room.id == id)?;
+        if at.rooms.len() >= ROOMS_AT {
+            at.rooms.clear();
+        }
+        at.rooms.insert(id.to_owned(), index);
+        self.rooms.get(index)
+    }
+
+    /// The DM with `person`, by their id. That there's none is kept too, while
+    /// the list stays as it is: most people of a call have none.
+    pub fn dm_room(&self, person: &str) -> Option<&Arc<ChatRoom>> {
+        let mut at = self
+            .rooms_at
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let of = (
+            self.list_changes,
+            self.rooms.as_ptr().addr(),
+            self.rooms.len(),
+        );
+        if at.of != of || at.people.len() >= ROOMS_AT {
+            at.people.clear();
+            at.of = of;
+        }
+        let is = |room: &&Arc<ChatRoom>| room.person.as_deref() == Some(person);
+        match at.people.get(person) {
+            Some(None) => return None,
+            Some(Some(index)) => {
+                if let Some(room) = self.rooms.get(*index).filter(is) {
+                    return Some(room);
+                }
+            }
+            None => {}
+        }
+        let index = self.rooms.iter().position(|room| is(&room));
+        at.people.insert(person.to_owned(), index);
+        index.and_then(|index| self.rooms.get(index))
     }
 
     /// How many members the selected room's member list counts, and how
@@ -4551,7 +4626,8 @@ const LISTED_PICTURES: usize = 150;
 const KEPT_PICTURES: usize = 400;
 /// The bytes of pictures that arrive before those off screen go, however few
 /// they are: a card's banner or a Shop picture takes as much as ten avatars.
-const KEPT_PICTURE_BYTES: usize = 64 * 1024 * 1024;
+/// More than [`KEPT_PICTURES`] avatars take, so these go by their number.
+const KEPT_PICTURE_BYTES: usize = 32 * 1024 * 1024;
 /// The bytes of custom emoji's pictures from which those nothing shows go,
 /// about 500 of them: scrolling through chats full of emoji kept each one
 /// until an emoji picker closed.
@@ -5107,6 +5183,97 @@ fn still_of(url: &str) -> Option<String> {
 }
 
 impl Application {
+    /// What the window's side of the core holds, for DevTools' memory table
+    /// ([`crate::held`]): cheap enough for the window's thread, as it reads
+    /// no text of a message.
+    pub fn held(&self) -> Vec<crate::held::Row> {
+        use crate::held::{Row, text};
+        let (mut stills, mut moving, mut emoji) = ((0, 0), (0, 0), (0, 0));
+        // Files of moving pictures that aren't on the disk.
+        let mut files = (0, 0);
+        for (url, picture) in &self.state.pictures {
+            let pixels = picture.rgba.len();
+            let kind = if is_custom_emoji(url) {
+                &mut emoji
+            } else if picture.animation.is_some() {
+                &mut moving
+            } else {
+                &mut stills
+            };
+            kind.0 += pixels as u64;
+            kind.1 += 1;
+            let file = picture.bytes() - pixels;
+            if file > 0 {
+                files.0 += file as u64;
+                files.1 += 1;
+            }
+        }
+        let viewed: Vec<usize> = self
+            .state
+            .viewer
+            .iter()
+            .flat_map(|viewer| viewer.pictures.values())
+            .filter_map(|picture| match picture {
+                Some(Ok(picture)) => Some(picture.rgba.len()),
+                _ => None,
+            })
+            .collect();
+        let rooms: u64 = self
+            .state
+            .rooms
+            .iter()
+            .map(|room| size_of::<ChatRoom>() as u64 + text(&room.id) + text(&room.name))
+            .sum();
+        // Each list once: the open room's is among those kept too.
+        let mut lists = HashSet::new();
+        let (mut members, mut people) = (0, 0);
+        for list in std::iter::once(&self.state.members)
+            .chain(self.shown.iter().map(|shown| &shown.members))
+        {
+            if let Some(Ok(list)) = list
+                && lists.insert(Arc::as_ptr(list))
+            {
+                people += list.len();
+                members += list
+                    .iter()
+                    .map(|member| {
+                        size_of::<ChatMember>() as u64 + text(&member.id) + text(&member.name)
+                    })
+                    .sum::<u64>();
+            }
+        }
+        vec![
+            Row::new("Pictures", "Avatars and icons", stills.0, stills.1).part(),
+            Row::new("Pictures", "Moving pictures' stills", moving.0, moving.1).part(),
+            Row::new("Pictures", "Custom emoji", emoji.0, emoji.1).part(),
+            Row::new(
+                "Pictures",
+                "Picture viewer",
+                viewed.iter().sum::<usize>() as u64,
+                viewed.len(),
+            )
+            .part(),
+            Row::new("Pictures", "Moving pictures' files", files.0, files.1),
+            Row::new(
+                "Chat",
+                "Conversations listed",
+                rooms,
+                self.state.rooms.len(),
+            ),
+            Row::new("Chat", "Members listed", members, people),
+        ]
+    }
+
+    /// The timelines kept, the open one's among them, shared: what they take
+    /// ([`crate::held::messages`]) is worked out off the window's thread.
+    pub fn timelines_kept(&self) -> Vec<Arc<Vec<Arc<ChatMessage>>>> {
+        std::iter::once(&self.state.messages)
+            .chain(self.state.aside.iter().map(|aside| &aside.messages))
+            .chain(self.shown.iter().map(|shown| &shown.messages))
+            .cloned()
+            .collect()
+    }
+
     /// Whether the picture at `url` was asked for and hasn't been let go
     /// of: a UI asks only for what this says no to, and what came and went
     /// since is asked for again as it shows.
@@ -5716,8 +5883,18 @@ impl Application {
         } else {
             self.picture_bytes += bytes;
         }
-        if self.state.pictures.insert(url, picture).is_none() && emoji {
-            self.emoji_pictures += 1;
+        // One that takes another's place counts for it.
+        match self.state.pictures.insert(url, picture) {
+            Some(before) => {
+                let counted = if emoji {
+                    &mut self.emoji_bytes
+                } else {
+                    &mut self.picture_bytes
+                };
+                *counted = counted.saturating_sub(before.bytes());
+            }
+            None if emoji => self.emoji_pictures += 1,
+            None => {}
         }
         self.state.picture_changes += 1;
         let others = self.state.pictures.len() - self.emoji_pictures;
@@ -7858,7 +8035,7 @@ impl Application {
                     let talked_over = state
                         .participants
                         .iter()
-                        .any(|person| person.speaking && person.connected);
+                        .any(|person| person.speaking.now() && person.connected);
                     for sentence in calls::narration(&self.state.voice, &state) {
                         crate::narrator::say(sentence, talked_over);
                     }
@@ -7980,11 +8157,15 @@ impl Application {
             } => {
                 // The room it came from: the selected one, or the thread
                 // beside it.
+                let count = self
+                    .state
+                    .message(&item)
+                    .map_or(0, |message| message.attachments.len());
                 if self.state.room_of(&item) == Some(&room)
                     && let Some(viewer) = &mut self.state.viewer
                     && viewer.item == item
                 {
-                    viewer.keep(index, picture);
+                    viewer.keep(index, count, picture);
                 }
             }
             Event::Picture { url, picture } => {

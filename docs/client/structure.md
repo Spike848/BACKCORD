@@ -32,7 +32,9 @@ what costs is kept out of the view:
   whole window again, and so do the pictures the fitter made
   (`Message::Fitted`). Snapshots that say no more than what friends are up
   to, or who came and went in voice channels this account isn't in, gather
-  for 150 ms, or until anything else comes (`app/unhurried.rs`). While something in the window moves
+  for 150 ms, or until anything else comes (`app/unhurried.rs`), and so do
+  the member list's rows while it's closed; with no window in sight they
+  gather for 500 ms, or until one is again. While something in the window moves
   (`perf::moving`), a batch is taken in for about 2 ms at a time and the
   rest after a frame (`App::take_left`), in order. Each batch says which backend it's from
   (`backend_generation`), and `App::take_in` drops one from a backend since
@@ -84,7 +86,9 @@ what costs is kept out of the view:
   emoji or role icon does in its square.
 - Moving pictures (`animated::Animated`) advance inside their widget on the
   window's redraws, all on one clock, so a frame costs no message and no
-  rebuild of the view. Their players (`animated::Players`) are one for each
+  rebuild of the view; with the GPU, one that nothing but pictures asked for
+  updates and draws no widget either (`swaps.rs`, see
+  [the toolkit](toolkit.md)). Their players (`animated::Players`) are one for each
   picture and size however many places show it, start on the first redraw
   that finds the picture in view, and rest after each view that no longer
   shows it, to go on from their frame if it's back within 30 seconds. However
@@ -197,11 +201,14 @@ what costs is kept out of the view:
   (`picture::set_frame_wake`): a camera's as it's decoded, and a stream
   worker's as the worker says so on its reports' pipe, a line per frame it
   writes only for a client that asked to be woken. Nothing looks for
-  frames on a timer. A new frame only redraws the window: `Video` reads
+  frames on a timer. A new frame only redraws the windows that show its
+  source (`video::Shared::behind`), and with the GPU only its picture there,
+  unless it's upscaled, smoothed or a bar shows its time: `Video` reads
   its source's newest frame as it's drawn (`video::Shared::frame`), and
   only a source's first frame (which brings its tile's face) or, once a
   second, a message's video while its bar or a quest shows its time
-  (`playback::bar_shown`) builds the view again. What moves by itself (the
+  (`playback::bar_shown`) builds the view again. Who speaks in a call is followed the same way
+  (`call::lights::follow`). What moves by itself (the
   typing dots, a super reaction's glow, the snow, a seek bar) asks for
   the screen's next frame with `video::next_frame`: with the GPU the one
   its vsync gives, on the CPU the next beat at the screen's rate, the same

@@ -204,7 +204,7 @@ pub struct VoiceClip {
 #[derive(Clone, Debug, Default)]
 pub struct NewFile {
     pub name: String,
-    pub data: Vec<u8>,
+    pub data: crate::upload_progress::Contents,
     pub description: Option<String>,
 }
 
@@ -3130,14 +3130,16 @@ impl Api {
         &self,
         channel: &str,
         filename: &str,
-        data: Vec<u8>,
+        data: impl Into<crate::upload_progress::Contents>,
         progress: Option<&std::sync::Arc<crate::upload_progress::Progress>>,
     ) -> Result<Upload> {
+        let contents = data.into();
+        let length = contents.length();
         let path = format!("/channels/{channel}/attachments");
         let body = json!({"files": [{
             "id": "0",
             "filename": filename,
-            "file_size": data.len(),
+            "file_size": length,
             "is_clip": false,
         }]});
         let answer = self
@@ -3150,14 +3152,13 @@ impl Api {
         ) else {
             bail!("could not understand Discord's answer");
         };
-        let length = data.len();
         if let Some(progress) = progress {
-            progress.prepared(length as u64);
+            progress.prepared(length);
         }
-        let body = crate::upload_progress::Counted::new(data, progress.cloned());
+        let body = crate::upload_progress::Counted::new(contents, progress.cloned());
         let stalled = crate::upload_progress::stalled(
             body.given(),
-            length as u64,
+            length,
             crate::upload_progress::STALL,
             crate::upload_progress::ANSWER,
         );

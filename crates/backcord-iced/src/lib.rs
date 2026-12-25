@@ -196,6 +196,7 @@ mod looks;
 mod markdown;
 mod media;
 mod members;
+mod memory_table;
 mod menu_folds;
 mod menus;
 mod message;
@@ -251,6 +252,7 @@ mod status;
 use backcord_iced_kit::style;
 mod keybinds;
 mod suggest;
+mod swaps;
 mod switcher;
 mod sync;
 mod system_theme;
@@ -421,6 +423,7 @@ pub fn run(
     desktop::install(options.desktop);
     pictures::install();
     video::install();
+    swaps::install();
     frames::install();
     fonts::install(TWEMOJI);
     EXECUTOR

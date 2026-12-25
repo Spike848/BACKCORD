@@ -735,6 +735,7 @@ impl App {
         }
         let frames = Task::batch([
             video::follow(app.video.clone(), Message::Frames),
+            crate::call::lights::follow(|| Message::Call(crate::call::Event::Speakers)),
             Task::run(message::fitted(fitted), Message::Fitted),
         ]);
         crate::colour_theme::start(&mut app);
@@ -790,8 +791,10 @@ impl App {
         let keys = self.follow_keys(popups);
         crate::web_video::follow(self);
         self.video.show_bar(crate::playback::bar_shown(self));
-        self.video
-            .set_unseen(self.shell.unseen && !self.others_show());
+        let unseen = self.shell.unseen && !self.others_show();
+        self.video.set_unseen(unseen);
+        crate::call::lights::set_unseen(unseen);
+        unhurried::set_seen(unseen, crate::header::members_shown(self));
         // The bar comes and goes with full screen, and the room under it
         // with it.
         crate::window_bar::fit_window(self);

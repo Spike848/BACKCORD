@@ -420,6 +420,24 @@ fn hop_on_and_giveaway_joiner_wake_only_for_what_comes() {
     );
 }
 
+/// A voice automation wakes the window once, at its moment, rather than
+/// twice a second for as long as the call lasts.
+#[test]
+fn a_voice_automation_wakes_the_window_once_at_its_moment() {
+    let now = backcord_core::clock::now_ms();
+    let window = Duration::from_millis(1500);
+    assert_eq!(
+        ticks_of(crate::risky_tick::wake_at((now + 60_000, 0)), window),
+        0,
+        "not before"
+    );
+    let now = backcord_core::clock::now_ms();
+    assert_eq!(
+        ticks_of(crate::risky_tick::wake_at((now + 200, 1)), window),
+        1
+    );
+}
+
 /// The window's second tick runs for the Dynamic Island while the window
 /// shows, and not in the tray; Date Viewer's clock and the performance
 /// readout redraw themselves with no tick.

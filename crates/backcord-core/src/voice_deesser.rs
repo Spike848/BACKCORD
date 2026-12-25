@@ -11,6 +11,8 @@
 //! gain is down before the "s" plays, as BACKQUALIZER's linear-phase filter
 //! delays it.
 
+use crate::voice_compressor::{rung_out_f64, sample_f64};
+
 /// Where the band of the "s" starts and ends, in Hz.
 pub const BAND_START: f64 = 5000.0;
 pub const BAND_END: f64 = 20000.0;
@@ -30,6 +32,9 @@ const FLOOR: f64 = -60.0;
 const ENERGY_MS: f64 = 1.5;
 const ATTACK_MS: f64 = 0.5;
 const RELEASE_MS: f64 = 50.0;
+/// Turned down by less than this, in dB, even the loudest sample rounds back
+/// to itself: the voice plays as it came.
+const NOTHING: f64 = 1.0e-4;
 /// The delay, in samples a channel: half BACKQUALIZER's 191-tap filter at
 /// 48 kHz.
 pub const LOOK_AHEAD: usize = 95;
@@ -69,14 +74,19 @@ impl Biquad {
         }
     }
 
-    fn process(&mut self, x: f64, channel: usize) -> f64 {
-        let y = self.b0 * x + self.z1[channel];
-        self.z1[channel] = self.b1 * x - self.a1 * y + self.z2[channel];
-        self.z2[channel] = self.b2 * x - self.a2 * y;
-        y
+    /// Filters the next sample of each channel, side by side, so the
+    /// processor can take both at once.
+    fn process(&mut self, x: [f64; CHANNELS]) -> [f64; CHANNELS] {
+        std::array::from_fn(|channel| {
+            let x = x[channel];
+            let y = self.b0 * x + self.z1[channel];
+            self.z1[channel] = self.b1 * x - self.a1 * y + self.z2[channel];
+            self.z2[channel] = self.b2 * x - self.a2 * y;
+            y
+        })
     }
 
-    /// Clears a state gone NaN or infinite.
+    /// Clears a state gone NaN or infinite, or rung out in silence.
     fn sanitize(&mut self) {
         if !self
             .z1
@@ -87,6 +97,8 @@ impl Biquad {
             self.z1 = [0.0; CHANNELS];
             self.z2 = [0.0; CHANNELS];
         }
+        self.z1 = self.z1.map(rung_out_f64);
+        self.z2 = self.z2.map(rung_out_f64);
     }
 }
 
@@ -147,23 +159,25 @@ impl DeEsser {
     pub fn process(&mut self, samples: &mut [i16]) {
         let energy = coefficient(ENERGY_MS);
         let (attack, release) = (coefficient(ATTACK_MS), coefficient(RELEASE_MS));
+        // The band's power at the floor, and how many times the rest's it is
+        // where the knee starts: most of a voice is under one or the other,
+        // and needs no level in dB.
+        let floor = 10f64.powf((FLOOR - 3.0) / 10.0);
+        let knee = 10f64.powf((RELATIVE_THRESHOLD - KNEE * 0.5) / 10.0);
+        let in_db = 10.0 / std::f64::consts::LN_10;
+        let from_db = std::f64::consts::LN_10 / 20.0;
         for frame in samples.chunks_exact_mut(CHANNELS) {
-            let (mut band, mut rest) = (0.0f64, 0.0f64);
-            for (channel, sample) in frame.iter().enumerate() {
-                let x = f64::from(*sample) / 32768.0;
-                let b = self.band[0].process(x, channel);
-                let b = self.band[1].process(b, channel);
-                let r = self.rest[0].process(x, channel);
-                let r = self.rest[1].process(r, channel);
-                band = band.max(b * b);
-                rest = rest.max(r * r);
-            }
+            let x = [frame[0], frame[1]].map(|sample| f64::from(sample) / 32768.0);
+            let band = self.band[0].process(x);
+            let band = self.band[1].process(band).map(|b| b * b);
+            let rest = self.rest[0].process(x);
+            let rest = self.rest[1].process(rest).map(|r| r * r);
+            let (band, rest) = (band[0].max(band[1]), rest[0].max(rest[1]));
             self.band_energy = band + energy * (self.band_energy - band);
             self.rest_energy = rest + energy * (self.rest_energy - rest);
-            let band_db = 10.0 * (self.band_energy + 1.0e-20).log10() + 3.0;
-            let relative =
-                10.0 * ((self.band_energy + 1.0e-20) / (self.rest_energy + 1.0e-12)).log10();
-            let target = if band_db > FLOOR {
+            let (band, rest) = (self.band_energy, self.rest_energy + 1.0e-12);
+            let target = if band > floor && band > rest * knee {
+                let relative = in_db * (band / rest).ln();
                 -soft_over(relative - RELATIVE_THRESHOLD).min(MOST_REDUCTION)
             } else {
                 0.0
@@ -174,11 +188,15 @@ impl DeEsser {
                 release
             };
             self.reduction = target + speed * (self.reduction - target);
-            let gain = 10f64.powf(self.reduction / 20.0);
+            let gain = if self.reduction > -NOTHING {
+                1.0
+            } else {
+                (self.reduction * from_db).exp()
+            };
             for sample in frame.iter_mut() {
                 let late = std::mem::replace(&mut self.delay[self.at], *sample);
                 self.at = (self.at + 1) % self.delay.len();
-                *sample = (f64::from(late) * gain).round() as i16;
+                *sample = sample_f64(f64::from(late) * gain);
             }
         }
         for filter in self.band.iter_mut().chain(&mut self.rest) {
@@ -192,6 +210,9 @@ impl DeEsser {
             self.rest_energy = 0.0;
             self.reduction = 0.0;
         }
+        self.band_energy = rung_out_f64(self.band_energy);
+        self.rest_energy = rung_out_f64(self.rest_energy);
+        self.reduction = rung_out_f64(self.reduction);
     }
 
     /// How much the voice is turned down now, in dB: 0 or under.
@@ -247,6 +268,83 @@ mod tests {
             "{}",
             deesser.reduction()
         );
+    }
+
+    /// The voice comes out as the levels in dB, worked out for each sample
+    /// whatever they are, make it.
+    #[test]
+    fn it_turns_down_as_its_levels_in_decibels_say() {
+        // A voice with an "s" now and then, its channels not alike.
+        let input: Vec<i16> = (0..48_000)
+            .flat_map(|n| {
+                let at = |hz: f64| (std::f64::consts::TAU * hz * n as f64 / SAMPLE_RATE).sin();
+                let hiss = if (n / 4_800) % 3 == 1 { 9_000.0 } else { 60.0 };
+                let left = 7_000.0 * at(220.0) + hiss * at(7_300.0);
+                [left as i16, (left * 0.6 + 500.0 * at(900.0)) as i16]
+            })
+            .collect();
+        let mut output = input.clone();
+        let mut deesser = DeEsser::default();
+        for frame in output.chunks_mut(1920) {
+            deesser.process(frame);
+        }
+
+        let filters = DeEsser::default();
+        let (mut band, mut rest) = (filters.band, filters.rest);
+        let (mut band_energy, mut rest_energy, mut reduction) = (0f64, 0f64, 0f64);
+        let mut turned = 0;
+        for (n, frame) in input.chunks_exact(2).enumerate() {
+            let x = [frame[0], frame[1]].map(|sample| f64::from(sample) / 32768.0);
+            let once = band[0].process(x);
+            let b = band[1].process(once);
+            let once = rest[0].process(x);
+            let r = rest[1].process(once);
+            let (b, r) = (
+                b[0].powi(2).max(b[1].powi(2)),
+                r[0].powi(2).max(r[1].powi(2)),
+            );
+            band_energy = b + coefficient(ENERGY_MS) * (band_energy - b);
+            rest_energy = r + coefficient(ENERGY_MS) * (rest_energy - r);
+            let band_db = 10.0 * (band_energy + 1.0e-20).log10() + 3.0;
+            let relative = 10.0 * ((band_energy + 1.0e-20) / (rest_energy + 1.0e-12)).log10();
+            let target = if band_db > FLOOR {
+                -soft_over(relative - RELATIVE_THRESHOLD).min(MOST_REDUCTION)
+            } else {
+                0.0
+            };
+            let speed = coefficient(if target < reduction {
+                ATTACK_MS
+            } else {
+                RELEASE_MS
+            });
+            reduction = target + speed * (reduction - target);
+            turned += usize::from(reduction < -1.0);
+            let Some(late) = n.checked_sub(LOOK_AHEAD) else {
+                continue;
+            };
+            for channel in 0..2 {
+                let expected = f64::from(input[late * 2 + channel]) * 10f64.powf(reduction / 20.0);
+                let played = f64::from(output[n * 2 + channel]);
+                assert!((played - expected.round()).abs() <= 1.0, "{n}");
+            }
+        }
+        assert!(turned > 4_800, "it turned something down: {turned}");
+    }
+
+    /// After a voice, silence leaves nothing in it so small that the
+    /// processor slows down on it.
+    #[test]
+    fn it_comes_to_rest_in_silence() {
+        let mut deesser = DeEsser::default();
+        deesser.process(&mut sine(7000.0, 0.3, 0));
+        for _ in 0..200 {
+            deesser.process(&mut [0; 1920]);
+        }
+        for filter in deesser.band.iter().chain(&deesser.rest) {
+            assert_eq!((filter.z1, filter.z2), ([0.0; 2], [0.0; 2]));
+        }
+        assert_eq!((deesser.band_energy, deesser.rest_energy), (0.0, 0.0));
+        assert_eq!(deesser.reduction, 0.0);
     }
 
     #[test]

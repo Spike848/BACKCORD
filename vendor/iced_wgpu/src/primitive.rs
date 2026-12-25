@@ -95,6 +95,15 @@ pub trait Pipeline: Any + MaybeSend + MaybeSync {
     ///
     /// This will normally be called at the end of a frame.
     fn trim(&mut self) {}
+
+    /// BACKCORD port: a window that may have drawn with it shows no more,
+    /// and maybe none draws the frames after which [`Self::trim`] is
+    /// called: lets go of what nothing drew lately. Whether it holds more
+    /// that goes only later: it's asked again then, each second for a while.
+    /// Other windows may be drawing with it between two of their steps.
+    fn rest(&mut self) -> bool {
+        false
+    }
 }
 
 pub(crate) trait Stored:
@@ -360,6 +369,14 @@ impl Storage {
             pipeline.trim();
         }
     }
+
+    /// BACKCORD port: has every pipeline [`Pipeline::rest`]; whether any
+    /// holds something that goes later.
+    pub(crate) fn rest(&mut self) -> bool {
+        self.pipelines
+            .values_mut()
+            .fold(false, |waits, pipeline| pipeline.rest() || waits)
+    }
 }
 
 #[cfg(test)]
@@ -413,6 +430,49 @@ mod tests {
             .get::<<Other as Primitive>::Pipeline>()
             .and_then(|pipeline| pipeline.downcast_ref::<Shared>());
         assert_eq!(found.map(|shared| shared.0), Some(7));
+    }
+
+    /// Every pipeline lets go of what it can at each asking, though one
+    /// before it still waits, until none does.
+    #[test]
+    fn pipelines_rest_until_none_waits() {
+        struct Waits(Arc<Mutex<u32>>);
+        struct Other(Arc<Mutex<u32>>);
+
+        macro_rules! rests {
+            ($pipeline:ident) => {
+                impl Pipeline for $pipeline {
+                    fn new(
+                        _device: &wgpu::Device,
+                        _queue: &wgpu::Queue,
+                        _format: wgpu::TextureFormat,
+                    ) -> Self {
+                        unreachable!("stored by the test")
+                    }
+
+                    fn rest(&mut self) -> bool {
+                        let mut left = self.0.lock().unwrap();
+                        *left = left.saturating_sub(1);
+                        *left > 0
+                    }
+                }
+            };
+        }
+        rests!(Waits);
+        rests!(Other);
+
+        let (one, other) =
+            (Arc::new(Mutex::new(3)), Arc::new(Mutex::new(2)));
+        let mut storage = Storage::default();
+        storage.store::<Shared, _>(Shared(0));
+        assert!(!storage.rest(), "nothing to wait for by default");
+        storage.store::<Waits, _>(Waits(one.clone()));
+        storage.store::<Other, _>(Other(other.clone()));
+        assert!(storage.rest());
+        assert_eq!((*one.lock().unwrap(), *other.lock().unwrap()), (2, 1));
+        assert!(storage.rest());
+        assert!(!storage.rest());
+        assert_eq!((*one.lock().unwrap(), *other.lock().unwrap()), (0, 0));
     }
 
     /// With no window on the GPU nothing has to be waited for.

@@ -240,6 +240,38 @@ impl FontSystem {
         &self.db
     }
 
+    /// BACKCORD port: the bytes of the font files held in memory rather than
+    /// mapped, each once however many faces it has, and how many fonts are
+    /// ready to shape with, for the app's memory table.
+    pub fn held(&self) -> (usize, usize) {
+        let mut seen = BTreeSet::new();
+        let bytes = self
+            .db
+            .faces()
+            .filter_map(|face| match &face.source {
+                fontdb::Source::Binary(data) => {
+                    let data: &[u8] = (**data).as_ref();
+                    seen.insert(data.as_ptr() as usize).then_some(data.len())
+                }
+                _ => None,
+            })
+            .sum();
+        (bytes, self.font_cache.values().flatten().count())
+    }
+
+    /// BACKCORD port: [`crate::ShapeRunCache::held`], nothing in a build
+    /// without that cache.
+    pub fn shaped(&self) -> (usize, usize) {
+        #[cfg(feature = "shape-run-cache")]
+        {
+            self.shape_run_cache.held()
+        }
+        #[cfg(not(feature = "shape-run-cache"))]
+        {
+            (0, 0)
+        }
+    }
+
     /// Get a mutable reference to the database.
     pub fn db_mut(&mut self) -> &mut fontdb::Database {
         self.font_matches_cache.clear();

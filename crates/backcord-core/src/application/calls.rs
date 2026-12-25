@@ -485,8 +485,8 @@ impl Application {
         self.state.rejoining = Some(room.clone());
         // Dropped again straight after the last join (another client of
         // this account taking the call back, say): the next join waits
-        // [`RETRY_MS`], as the window ticks, so the two never trade the call
-        // many times a second.
+        // [`RETRY_MS`], as [`Self::voice_due`] says, so the two never trade
+        // the call many times a second.
         if now.saturating_sub(self.rejoined_at) < RETRY_MS {
             return vec![];
         }
@@ -513,9 +513,9 @@ impl Application {
         self.voice_command(voice::Command::Join(room))
     }
 
-    /// Anti-Disconnect's and Auto Unmute's second tries, as the window
-    /// ticks: a join again that failed, and a server mute or deafen still
-    /// there, each again every [`RETRY_MS`] until it's done.
+    /// Anti-Disconnect's and Auto Unmute's second tries, as
+    /// [`Self::voice_due`] comes: a join again that failed, and a server mute
+    /// or deafen still there, each again every [`RETRY_MS`] until it's done.
     pub(super) fn voice_retries(&mut self, now: u64) -> Vec<Effect> {
         let mut effects = self.unmute_myself_at(now);
         if let Some(room) = self.state.rejoining.clone()
@@ -974,7 +974,7 @@ impl Application {
                             deafened: false,
                             server_muted: false,
                             server_deafened: false,
-                            speaking: false,
+                            speaking: false.into(),
                             connected: true,
                             problem: None,
                             avatar: None,

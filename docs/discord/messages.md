@@ -105,7 +105,9 @@ PNG or WebP shows its first frame once that much of its file came, looked for at
 when the rest is in. When the window moves to a sharper display or zooms in,
 the messages loaded ask for theirs again at the new scale
 (`OpenChannel::sharpen`), those on screen showing as they are until then.
-Two to four decode at once, by half the computer's cores. A still picture is
+Two to four decode at once, by half the computer's cores, and pictures over
+about five megapixels, wherever they show, only while those decoding take no
+more than 72 MiB together (`Room` in `backcord-core/src/still.rs`). A still picture is
 turned upright as its EXIF says, and one with a wide colour profile (a phone's
 Display P3, Adobe RGB) is turned into sRGB, once shrunk
 (`backcord-core/src/still.rs`, `icc.rs`), as browsers show them; a profile
@@ -218,8 +220,13 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   ago, once there are more. It's compressed with zstd before it's encrypted
   (`cache/packed.rs`), and written at most every 20 seconds while connected,
   and less often when it's large: 20 seconds for each MiB it takes, up to
-  two minutes. It's saved once more as BACKCORD closes, after its window is
-  gone, which waits for that at most a second (`cache::finish_saving`): a
+  two minutes. Between two whole saves only what changed since the last is
+  written, to `discord-account-latest.json`: the servers and their marks that
+  changed, the people learned, changed or looked up, the member lists that
+  changed, and all of the rest with the unread state. It names the whole
+  save it goes with and is read only with that one; once it's over half as
+  large, the whole account is written again. It's saved once more as
+  BACKCORD closes, after its window is gone, which waits for that at most a second (`cache::finish_saving`): a
   save that takes longer stops, and as each is written beside the file and
   then put in its place, the file stays as the last one left it. When
   Windows signs out or shuts down, which ends BACKCORD without closing its
@@ -350,7 +357,7 @@ BACKCORD is back, rather than showing an error.
   BACKCORD asks for each one once it shows: in the rail, beside people in a
   voice channel of the open server, in the call, or beside a message. A
   member's server avatar wins over their own. BACKCORD decodes them at 128px
-  before the UI sees them. Once more than 400 have arrived, or 64 MiB of
+  before the UI sees them. Once more than 400 have arrived, or 32 MiB of
   them, those off screen go, and BACKCORD asks for them again, from disk,
   when they show. Custom emoji stay, since the picker asks for hundreds at
   once, until they take 8 MiB with no emoji picker open: those nothing shows
@@ -407,8 +414,9 @@ BACKCORD is back, rather than showing an error.
   each file asks `POST /channels/{id}/attachments` for its upload URL and
   then `PUT`s itself there, all files at once; if one fails, the others
   are deleted. The `PUT`s go as bodies counted in 64 KiB pieces
-  (`backcord_discord::upload_progress`), so the message says how far its
-  files went: "Processing (n/total)..." until each has its upload URL,
+  (`backcord_discord::upload_progress`), a file over 4 MiB read from the
+  disk 1 MiB at a time as it goes (`Contents`) unless Image Metadata or Auto
+  ZIP changes it, so the message says how far its files went: "Processing (n/total)..." until each has its upload URL,
   then the share of their bytes sent. A `PUT` whose connection takes no bytes
   for 90 seconds, or gets no answer 5 minutes after the last, fails. Each file
   is limited as
@@ -2261,7 +2269,11 @@ average length, people followed), three gauges (readiness, coverage,
 session load), the week's strip beside who was seen most, the activity
 history searched and grouped by day, Lab settings with **Clear local
 lab**, the people followed with their 14-day strips, and the session
-logger. It lives in `discord-presence-lab.json`, at most 20,000 sessions.
+logger. It lives in `discord-presence-lab.json`, at most 20,000 sessions;
+what changed since that was written, up to 250 sessions, goes to
+`discord-presence-lab-latest.json` alone, and into the whole as BACKCORD
+closes or leaves the account, or at the next start: a BACKCORD before 1.9.9
+reads the whole alone.
 While it's off the lab isn't read from disk: the page adds nobody and no
 session, and says it needs turning on rather than that it's empty.
 Operators and entry delay, jitter, dwell and neutral profile settings,
@@ -2288,7 +2300,9 @@ opens that one profile large and fetches it
 the list made again with no run kept. **Run history**: each run (when,
 servers, matches), searched by server. **Profile cache**: what each
 profile said, searched by name or id. Runs and what profiles said live in
-`discord-mutual-scanner.json`, read only while it's on: off, the page reads
+`discord-mutual-scanner.json`, what changed since it was written in
+`discord-mutual-scanner-latest.json` until BACKCORD closes, as Presence Lab
+does, read only while it's on: off, the page reads
 no export in, and says it needs turning on rather than that it's empty.
 
 Backy Scanner also drives Member Export (`settings/pages/tool_plugins.rs`).
@@ -2399,7 +2413,9 @@ not) is recorded by `discord_text/send_trail.rs` into
 addresses, its `discord.com/channels/…` link, the channel's and server's
 names, a DM's people and the message it replies to. The trail stays on
 this computer, sealed for the login in `discord-send-trail.json`, at most
-20,000 records; nothing is uploaded. A MESSAGE_DELETE, or each id of a
+20,000 records, the newest of them, up to 250, written alone to
+`discord-send-trail-latest.json` until BACKCORD closes, as Presence Lab
+does; nothing is uploaded. A MESSAGE_DELETE, or each id of a
 MESSAGE_DELETE_BULK, takes a record out, recording on or not.
 
 Its page goes: a hero (tracked, visible, selected, DM threads

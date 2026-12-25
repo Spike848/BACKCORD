@@ -29,6 +29,9 @@ iced = { version = "=0.14.0", default-features = false, features = ["x11", "wayl
 # both renderers' switches (`renderer::choose`).
 iced_tiny_skia = "=0.14.1"
 iced_wgpu = "=0.14.0"
+# How moving pictures ask for frames of their own (`widgets::unseen`), a
+# BACKCORD patch.
+iced_runtime = "=0.14.0"
 # The type of cosmic-text's `Fallback::script_fallback` argument.
 unicode-script = "0.5.5"
 # A fallback font's character map, read where fontdb maps the file; the

@@ -42,7 +42,17 @@ Changes, marked `BACKCORD port` in the source:
   renderer's pictures, layers, buffers and staging belt, and comes back
   empty. `give_back` then sends the card commands that do nothing, once a
   second for four seconds: NVIDIA's driver keeps what was let go of, in the
-  process's memory too, until some come.
+  process's memory too, until some come. `src/primitive.rs`
+  `Pipeline::rest`: before each, the primitives' pipelines let go of what
+  nothing draws any more, as `trim` has them do only when a frame ends, and
+  the commands go on until four seconds after the last of it went.
+- `src/swap.rs` `draw_part`, `next_parts`: a widget's own quads, gradients
+  and pictures that move by themselves are noted in their layer
+  (`src/layer.rs` `Part`: where they are, their transformation and fade),
+  and new ones, as many of the same kinds, take their places before the
+  layers are presented again. A quad of such a part that shows nothing keeps
+  its place. A recording (`src/ghost.rs`) holds the part, and goes on from
+  what it showed last.
 - `src/window/compositor.rs` `MEMORY_BLOCK`: the card's memory is asked for
   4 MiB at a time, not 8, so less of it waits half empty. Measured on NVIDIA's
   driver, each byte of the card's a process holds is also a byte of its own
@@ -50,13 +60,19 @@ Changes, marked `BACKCORD port` in the source:
 - `src/image/frames.rs` (new), `src/image/cache.rs`, `src/image/raster.rs`
   `trim`, `src/image/atlas.rs` `exactly` and `clear`: a picture of 640 by
   360 or more, or larger than an atlas layer, has a texture of its exact
-  size, written over by the next of that size once it's drawn no more.
+  size, written over by the next of that size once it's drawn no more. A
+  video's next frame, known by its place among the large pictures drawn, is
+  written over the last one in the frame that draws it: one texture for a
+  video, where two or three took turns.
   Stock, each video frame took room in the shared atlas, which grew and
   copied itself for it, and a 4K one was cut into pieces.
 - `src/image/atlas/pages.rs` (new), `src/image/atlas.rs` `DEFAULT_SIZE`:
   small pictures share pages of 1024 by 1024, 4 MiB, each a texture of its
   own, made as a picture needs one; one empty for three seconds goes, but
-  the first. Stock had one texture with layers of 2048, 16 MiB, taken by
+  the first while the others are more than three quarters full. Every ten
+  seconds a page less than a quarter full is emptied where the others have
+  four times that free (`Shelf::sparse`): its pictures are uploaded again on
+  those, from their handles, in the next frame. Stock had one texture with layers of 2048, 16 MiB, taken by
   every window at once, and made it again, copying every layer, for each
   layer more, in the middle of a frame.
 - `src/image/cache.rs` `CHUNK_SIZE`, `src/lib.rs` `submit`: pictures are
@@ -77,7 +93,9 @@ Changes, marked `BACKCORD port` in the source:
 - `src/layer.rs` `draws_nothing`: a quad with no colour, border or shadow to
   see, a button's at rest, isn't drawn. Stock blended each of its pixels with
   nothing.
-- `src/image/raster.rs` `SWEEP`: pictures drawn no more are looked for every
+- `src/image/raster.rs` `trim`: once a new picture came, those that very
+  frame didn't draw go. Stock kept any drawn since it last looked, so each
+  moving picture had three places on the card. `SWEEP`: they're looked for every
   two seconds too. Stock looked only once a new one had come, and kept a
   closed picture's texture until two more did.
 - `src/text.rs` `prepare`: glyphs go through the frame's staging belt, not one
@@ -120,8 +138,9 @@ Changes, marked `BACKCORD port` in the source:
   the window waits for both. The meshes' are made with the first mesh drawn
   (`Engine::triangles`): BACKCORD draws none.
 - `src/memory.rs` (new), `src/window/compositor.rs` `present`: what the
-  renderer's buffers and textures take on the GPU, by name (`gpu_memory`),
-  read in the next frame when the app asks.
+  renderer's buffers and textures take on the GPU, by name (`gpu_memory`,
+  and every label's count and bytes, `last_gpu_memory`), read in the next
+  frame when the app asks.
 - `src/image/cache.rs`: the image worker's thread has a name,
   `backcord-gpu-images`.
 - `src/text.rs` `State`: one scaler context (`swash`) for every glyph drawn,
@@ -177,6 +196,11 @@ Changes, marked `BACKCORD port` in the source:
   the layers, quads, words and pictures drawn, and `replay` draws them again
   once what drew them is gone. Text fields, meshes and primitives aren't
   noted.
+- `src/swap.rs` (new), `present` in `src/lib.rs`, `Layer::images` (now a
+  `RefCell`): new frames of moving pictures take the last ones' places in the
+  layers of a window already drawn, which are drawn again as they are. A
+  recording (`src/ghost.rs`) drawn again shows its moving pictures' newest
+  frames.
 - `src/corners.rs` (new), `fill_quad` in `src/lib.rs`: Appearance's corner
   roundness, `set_corner_scale`, scales every quad's corners, and
   `set_round_scale` circles and pills (corners at least half the short

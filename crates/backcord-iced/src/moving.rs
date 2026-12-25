@@ -44,8 +44,9 @@ struct Playing {
     /// When it was last asked for one, and how long it had played by then:
     /// time it was held still for doesn't count.
     clock: Mutex<(Option<Instant>, Duration)>,
-    /// Its first picture, until another is made.
-    first: Handle,
+    /// Its first picture, let go of once one is made, which shows from then
+    /// on.
+    first: Mutex<Option<Handle>>,
     pictures: Arc<Boomerang>,
     /// The newest made, and which.
     made: Arc<Mutex<Option<(usize, Handle)>>>,
@@ -60,6 +61,18 @@ impl std::fmt::Debug for Moving {
 }
 
 impl Moving {
+    /// The bytes of its pictures in memory: the first or the newest made, and
+    /// those not on the disk.
+    pub fn held(&self) -> usize {
+        let made = self.0.made.lock().expect("the picture");
+        let made = made
+            .as_ref()
+            .map_or(0, |(_, handle)| crate::canvas::pixels(handle));
+        let first = self.0.first.lock().expect("the first picture");
+        let first = first.as_ref().map_or(0, crate::canvas::pixels);
+        first + made + self.0.pictures.in_memory()
+    }
+
     /// The one in `file`, as [`Boomerang::read`] reads it, off the
     /// window's thread; none for a still.
     pub async fn read(
@@ -97,7 +110,7 @@ impl Moving {
         Some(Self(Arc::new(Playing {
             size: Size::new(pictures.width as f32, pictures.height as f32),
             clock: Mutex::default(),
-            first,
+            first: Mutex::new(Some(first)),
             pictures,
             made,
             ask,
@@ -108,11 +121,6 @@ impl Moving {
     /// still or not: what stood in for it shows no more.
     pub fn begun(&self) -> bool {
         self.0.made.lock().expect("the picture").is_some()
-    }
-
-    /// Its first picture.
-    pub fn first(&self) -> &Handle {
-        &self.0.first
     }
 
     /// Asks for the picture due at `now`, if it isn't the one made, and
@@ -128,6 +136,9 @@ impl Moving {
         let at = |played: Duration| self.0.pictures.at(played.as_millis() as u64);
         let index = at(gone);
         let made = self.0.made.lock().expect("the picture");
+        if made.is_some() {
+            *self.0.first.lock().expect("the first picture") = None;
+        }
         if made.as_ref().is_none_or(|(made, _)| *made != index) {
             // Busy with one still: the next frame asks again.
             self.0.ask.try_send(index).ok();
@@ -152,7 +163,7 @@ impl Moving {
         Element::new(Cover {
             moving: self.clone(),
             focus,
-            still: still.unwrap_or_else(|| self.0.first.clone()),
+            still,
             plays,
         })
     }
@@ -161,7 +172,8 @@ impl Moving {
 struct Cover {
     moving: Moving,
     focus: (f32, f32),
-    still: Handle,
+    /// What shows until a picture is made, else its first.
+    still: Option<Handle>,
     plays: bool,
 }
 
@@ -231,7 +243,17 @@ impl<M> Widget<M, Theme, Renderer> for Cover {
     ) {
         let made = self.moving.0.made.lock().expect("the picture");
         let made = made.as_ref().map(|(_, handle)| handle.clone());
-        let handle = made.unwrap_or_else(|| self.still.clone());
+        let first = || {
+            self.moving
+                .0
+                .first
+                .lock()
+                .expect("the first picture")
+                .clone()
+        };
+        let Some(handle) = made.or_else(|| self.still.clone()).or_else(first) else {
+            return;
+        };
         let room = layout.bounds();
         renderer.draw_image(
             raster::Image {
@@ -273,7 +295,9 @@ mod tests {
         let moving = Moving::play(read.expect("it moves")).expect("it plays");
         let start = Instant::now();
         assert!(!moving.begun());
+        let first = || moving.0.first.lock().expect("the first picture").is_some();
         assert_eq!(moving.ask(start, EVERY), EVERY);
+        assert!(first(), "it shows until one is made");
         let until = Instant::now() + Duration::from_secs(5);
         while moving.0.made.lock().expect("the picture").is_none() {
             assert!(Instant::now() < until, "none came");
@@ -285,6 +309,7 @@ mod tests {
         assert!(moving.begun());
         // Held still a long while, it goes on from where it was.
         moving.ask(start + Duration::from_secs(60), EVERY);
+        assert!(!first(), "one made shows from now on");
         assert_eq!(moving.0.clock.lock().expect("the clock").1, LONGEST);
     }
 }

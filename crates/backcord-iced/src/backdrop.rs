@@ -100,7 +100,9 @@ pub struct Shown {
     blur: u8,
     width: u32,
     height: u32,
-    handle: Handle,
+    /// Its still; none once it moves, which shows its own pictures from
+    /// then on ([`Shown::let_go_of_still`]).
+    handle: Option<Handle>,
     /// Its pictures played forth and back, once they're made, for a GIF or
     /// a video.
     moving: Option<Moving>,
@@ -741,6 +743,32 @@ fn move_icon(app: &mut App) -> Task<Message> {
 }
 
 impl Backdrop {
+    /// The bytes of the background's pictures and how many there are, then
+    /// the same of the glass over it.
+    pub fn held(&self) -> [(usize, usize); 2] {
+        let still = self
+            .shown
+            .as_ref()
+            .and_then(|shown| shown.handle.as_ref())
+            .map(crate::canvas::pixels);
+        let moving = self.shown.as_ref().and_then(|shown| shown.moving.as_ref());
+        let pictures: Vec<usize> = still
+            .into_iter()
+            .chain(moving.into_iter().chain(&self.icon).map(Moving::held))
+            .collect();
+        let panel = self.panel_glass.as_ref().map(|(_, _, glass)| glass);
+        let sample = self.sample.as_ref().map(|(_, _, pixels)| pixels.len());
+        let glass: Vec<usize> = self
+            .glass
+            .iter()
+            .chain(&self.profile_glass)
+            .chain(panel)
+            .map(|glass| glass.pixels.len())
+            .chain(sample)
+            .collect();
+        [pictures, glass].map(|sizes| (sizes.iter().sum(), sizes.len()))
+    }
+
     /// The DM home's own icon `side` pixels square, while it moves.
     pub fn moving_icon<'a>(&self, side: f32, plays: bool) -> Option<Element<'a, Message>> {
         let icon = self.icon.as_ref()?;
@@ -755,13 +783,10 @@ impl Backdrop {
 
 impl Shown {
     /// Once it moves, the sharp still it began with, up to 2560×1440,
-    /// shows no more: its first picture, held anyway, takes its place.
+    /// shows no more, held still or not, and goes.
     fn let_go_of_still(&mut self) {
-        if let Some(moving) = &self.moving
-            && self.handle.id() != moving.first().id()
-            && moving.begun()
-        {
-            self.handle = moving.first().clone();
+        if self.moving.as_ref().is_some_and(Moving::begun) {
+            self.handle = None;
         }
     }
 }
@@ -773,7 +798,7 @@ fn made_event(file: String, blur: u8, made: Option<(u32, u32, Vec<u8>)>) -> Even
         blur,
         width,
         height,
-        handle: Handle::from_rgba(width, height, pixels),
+        handle: Some(Handle::from_rgba(width, height, pixels)),
         moving: None,
     });
     Event::Made(file, blur, made)
@@ -901,11 +926,14 @@ fn crop(width: u32, height: u32, size: Size, focus: (f32, f32)) -> Rectangle<u32
 /// `opacity` says.
 fn drawn<'a>(shown: &Shown, focus: (f32, f32), plays: bool) -> Element<'a, Message> {
     if let Some(moving) = &shown.moving {
-        return moving.view(focus, Some(shown.handle.clone()), plays);
+        return moving.view(focus, shown.handle.clone(), plays);
     }
+    let Some(handle) = shown.handle.clone() else {
+        return iced::widget::Space::new().into();
+    };
     let shown = shown.clone();
     responsive(move |size| {
-        image(shown.handle.clone())
+        image(handle.clone())
             .crop(crop(shown.width, shown.height, size, focus))
             .content_fit(ContentFit::Fill)
             .width(Length::Fill)
@@ -2204,11 +2232,12 @@ mod tests {
             blur: 0,
             width: 2,
             height: 2,
-            handle: still.clone(),
+            handle: Some(still.clone()),
             moving: Some(moving.clone()),
         };
         shown.let_go_of_still();
-        assert_eq!(shown.handle.id(), still.id(), "it shows until then");
+        let shows = shown.handle.as_ref().map(Handle::id);
+        assert_eq!(shows, Some(still.id()), "it shows until then");
         let every = std::time::Duration::from_millis(33);
         moving.ask(std::time::Instant::now(), every);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -2217,7 +2246,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         shown.let_go_of_still();
-        assert_eq!(shown.handle.id(), moving.first().id());
+        assert!(shown.handle.is_none());
     }
 
     /// Another picture chosen takes the place of the one before, even when

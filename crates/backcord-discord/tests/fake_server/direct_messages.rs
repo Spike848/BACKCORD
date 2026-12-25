@@ -91,12 +91,12 @@ async fn lists_dms_and_notifies() {
             vec![
                 backcord_discord::api::NewFile {
                     name: "map.txt".into(),
-                    data: b"left at the lake".to_vec(),
+                    data: b"left at the lake".to_vec().into(),
                     description: None,
                 },
                 backcord_discord::api::NewFile {
                     name: "list.txt".into(),
-                    data: b"snacks".to_vec(),
+                    data: b"snacks".to_vec().into(),
                     description: None,
                 },
             ],

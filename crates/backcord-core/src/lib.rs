@@ -84,6 +84,7 @@ pub mod frames;
 pub mod fun_sounds;
 pub mod fun_text;
 pub mod hardening;
+pub mod held;
 #[cfg(feature = "discord")]
 pub mod invisible_chat;
 pub mod keybinds;
@@ -210,6 +211,7 @@ mod played;
 pub mod plugin_url;
 #[cfg(feature = "discord")]
 pub mod plugins;
+pub mod process_memory;
 pub mod push_to_talk;
 pub mod quests;
 pub mod quick_tools;

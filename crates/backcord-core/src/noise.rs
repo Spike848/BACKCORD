@@ -163,7 +163,9 @@ pub(crate) use denoise::{BLOCK, Denoiser, PAIR, Sent};
 
 #[cfg(feature = "discord")]
 mod denoise {
-    use df::tract::{DfParams, DfTract, RuntimeParams};
+    use std::sync::{Arc, Mutex, PoisonError, Weak};
+
+    use df::tract::{DfParams, DfTract, Networks, RuntimeParams};
     use ndarray::{ArrayView2, ArrayViewMut2};
 
     use super::Suppressor;
@@ -237,6 +239,8 @@ mod denoise {
         /// Whether to run at [`Strength::Max`](super::Strength::Max), as
         /// the strength chosen says.
         pub(crate) maximum: bool,
+        /// Counts DeepFilterNet's network while it's loaded.
+        _held: Option<crate::held::Held>,
     }
 
     /// What becomes of the blocks the denoiser puts out.
@@ -265,8 +269,8 @@ mod denoise {
     }
 
     impl Denoiser {
-        /// DeepFilterNet takes about 60 ms to load. If it doesn't, RNNoise
-        /// stands in.
+        /// DeepFilterNet takes about 60 ms to load, unless another runs
+        /// already ([`Loaded`]). If it doesn't, RNNoise stands in.
         pub(crate) fn new(suppressor: Suppressor, limit: f32) -> Self {
             let network = match suppressor {
                 Suppressor::DeepFilterNet => match deep_filter_net() {
@@ -281,6 +285,8 @@ mod denoise {
             };
             let mut denoiser = Self {
                 suppressor,
+                _held: matches!(network, Network::DeepFilterNet(_))
+                    .then(|| crate::held::NETWORKS.hold(0)),
                 network,
                 limit: f32::NAN,
                 mix: 0.0,
@@ -444,10 +450,39 @@ mod denoise {
     /// 20 dB SNR and gains above 30, which dulled clean speech (PESQ 3.91
     /// rather than 4.53) and took up to 5 dB off speech over a fan.
     fn deep_filter_net() -> anyhow::Result<DfTract> {
-        let settings = RuntimeParams::default()
-            .with_thresholds(-15.0, GAINS_UP_TO, GAINS_UP_TO)
-            .with_frames(PAIR);
-        DfTract::new(DfParams::default(), &settings)
+        static LOADED: Loaded = Loaded::new();
+        LOADED.denoiser()
+    }
+
+    /// DeepFilterNet's weights, read once for the microphone and every voice
+    /// whose noise is taken out: most of its 39 MiB, and all its 60 ms.
+    /// Each has a state of its own on them, so what one hears never touches
+    /// another. They go with the last one running.
+    pub(super) struct Loaded(Mutex<Weak<Networks>>);
+
+    impl Loaded {
+        pub(super) const fn new() -> Self {
+            Self(Mutex::new(Weak::new()))
+        }
+
+        pub(super) fn denoiser(&self) -> anyhow::Result<DfTract> {
+            let settings = RuntimeParams::default()
+                .with_thresholds(-15.0, GAINS_UP_TO, GAINS_UP_TO)
+                .with_frames(PAIR);
+            // Held while they're read: a second one asking meanwhile waits
+            // for these rather than reading its own.
+            let mut loaded = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let networks = match loaded.upgrade() {
+                Some(networks) => networks,
+                None => {
+                    let networks = Arc::new(Networks::new(DfParams::default(), &settings)?);
+                    *loaded = Arc::downgrade(&networks);
+                    networks
+                }
+            };
+            drop(loaded);
+            DfTract::on(networks, &settings)
+        }
     }
 }
 
@@ -610,6 +645,57 @@ mod tests {
         let error: f32 = one.iter().zip(&pairs).map(|(a, b)| (a - b).powi(2)).sum();
         let below = 10.0 * (signal / error).log10();
         assert!(below > 100.0, "pairs differ {below} dB below the signal");
+    }
+
+    /// The microphone and the voices run on the same weights, read once,
+    /// which go with the last of them; and each comes out to the bit as it
+    /// does alone, whatever the other hears between its blocks.
+    #[test]
+    fn deep_filter_nets_share_their_weights_and_nothing_else() {
+        let input = |mut seed: u32, tone: f32| -> Vec<f32> {
+            (0..60 * PAIR * BLOCK)
+                .map(|index| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (seed >> 16) as f32 / 65536.0 * 0.02 - 0.01 + 0.2 * (index as f32 * tone).sin()
+                })
+                .collect()
+        };
+        let pair = |network: &mut df::tract::DfTract, noisy: &[f32]| {
+            let mut clean = vec![0.0; PAIR * BLOCK];
+            network
+                .process_frames(
+                    ndarray::ArrayView2::from_shape((1, PAIR * BLOCK), noisy).unwrap(),
+                    ndarray::ArrayViewMut2::from_shape((1, PAIR * BLOCK), &mut clean).unwrap(),
+                    &mut [0.0; PAIR],
+                )
+                .unwrap();
+            clean
+        };
+        let (voice, other) = (input(3, 0.021), input(11, 0.05));
+        let mut alone = denoise::Loaded::new().denoiser().unwrap();
+        let expected: Vec<Vec<f32>> = voice
+            .chunks_exact(PAIR * BLOCK)
+            .map(|noisy| pair(&mut alone, noisy))
+            .collect();
+
+        let loaded = denoise::Loaded::new();
+        let mut first = loaded.denoiser().unwrap();
+        let mut second = loaded.denoiser().unwrap();
+        assert!(std::sync::Arc::ptr_eq(first.networks(), second.networks()));
+        for ((noisy, noise), expected) in voice
+            .chunks_exact(PAIR * BLOCK)
+            .zip(other.chunks_exact(PAIR * BLOCK))
+            .zip(&expected)
+        {
+            pair(&mut second, noise);
+            assert!(pair(&mut first, noisy) == *expected);
+        }
+
+        let weights = std::sync::Arc::downgrade(first.networks());
+        drop(first);
+        assert!(weights.upgrade().is_some(), "one still runs on them");
+        drop(second);
+        assert!(weights.upgrade().is_none(), "kept with nobody using them");
     }
 
     /// Runs a recording through both suppressors alone, without the rest of

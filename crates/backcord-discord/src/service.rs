@@ -2163,6 +2163,49 @@ impl Discord {
         self.snapshots.clone()
     }
 
+    /// What the account's state takes: servers, conversations, names and
+    /// member lists. It goes through all of them, some milliseconds on a
+    /// large account: not for the session's thread nor the window's.
+    pub fn held(&self) -> Vec<crate::held::Row> {
+        use crate::held::{Row, weigh};
+        const AREA: &str = "Discord";
+        let snapshot = self.snapshots.borrow().clone();
+        let (names, people) = self
+            .names
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .held();
+        let lists = crate::cache::kept_lists();
+        let friends = weigh(&snapshot.friend_list) + weigh(&snapshot.blocked_list);
+        vec![
+            Row::new(
+                AREA,
+                "Servers and channels",
+                weigh(&snapshot.servers),
+                snapshot.servers.len(),
+            ),
+            Row::new(
+                AREA,
+                "Conversations",
+                weigh(&snapshot.conversations),
+                snapshot.conversations.len(),
+            ),
+            Row::new(
+                AREA,
+                "Friends and blocked",
+                friends,
+                snapshot.friend_list.len() + snapshot.blocked_list.len(),
+            ),
+            Row::new(AREA, "People's names", names, people),
+            Row::new(
+                AREA,
+                "Member lists",
+                lists.iter().map(|list| weigh(&**list)).sum(),
+                lists.len(),
+            ),
+        ]
+    }
+
     /// Answers what [`RpcAsk::Authorize`] or [`RpcAsk::Invites`] asked with
     /// `id`.
     pub fn rpc_answer(&self, id: u64, answer: Result<String, String>) {
@@ -3520,7 +3563,7 @@ impl Discord {
         guild: &str,
         channel: &str,
         options: crate::api::Sending<'_>,
-        recording: Vec<u8>,
+        recording: impl Into<crate::upload_progress::Contents>,
         clip: crate::api::VoiceClip,
     ) -> Result<Message> {
         let mut upload = self
@@ -3548,7 +3591,7 @@ impl Discord {
     async fn upload(
         &self,
         channel: &str,
-        files: Vec<(String, Vec<u8>)>,
+        files: Vec<(String, impl Into<crate::upload_progress::Contents>)>,
         progress: Option<&std::sync::Arc<crate::upload_progress::Progress>>,
     ) -> Result<Vec<crate::api::Upload>> {
         if let Some(progress) = progress {

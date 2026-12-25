@@ -150,8 +150,10 @@ pub fn pack(layer: &Layer) -> Vec<f32> {
     out
 }
 
-/// The passes' pipelines and the weights on the GPU, made once.
-pub struct Passes {
+/// The passes' pipelines: small, and slow to compile, so they stay once
+/// made.
+#[derive(Clone)]
+struct Pipelines {
     layout: wgpu::BindGroupLayout,
     conv_s1: wgpu::ComputePipeline,
     conv_s2: wgpu::ComputePipeline,
@@ -159,6 +161,11 @@ pub struct Passes {
     prep: wgpu::ComputePipeline,
     blend: wgpu::ComputePipeline,
     choose: wgpu::ComputePipeline,
+}
+
+/// The passes' pipelines and the weights on the GPU.
+pub struct Passes {
+    pipelines: Pipelines,
     weights: wgpu::Buffer,
     /// Each layer's weights' and bias's first vector in `weights`.
     offsets: Vec<(u32, u32)>,
@@ -168,13 +175,27 @@ impl Passes {
     /// None on a device that can't run them, or where the GPU reports an
     /// error making them, which the log tells. Built on a thread of their
     /// own, as AI Upscale's are.
+    #[cfg(test)]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
+        Self::with(device, queue, None)
+    }
+
+    /// As [`Self::new`], with the `pipelines` kept while the weights were let
+    /// go of, if any were.
+    fn with(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipelines: Option<Pipelines>,
+    ) -> Option<Self> {
         if !runs_on(&device.limits()) {
             tracing::warn!("AI Smoothness: the GPU can't run its passes");
             return None;
         }
         let started = Instant::now();
-        let (passes, error) = crate::upscale::gpu::caught(device, || Self::make(device, queue));
+        let (passes, error) = crate::upscale::gpu::caught(device, || {
+            let pipelines = pipelines.unwrap_or_else(|| Pipelines::new(device));
+            Self::make(device, queue, pipelines)
+        });
         if let Some(error) = error {
             tracing::warn!(%error, "AI Smoothness: the GPU couldn't build its passes");
             return None;
@@ -183,7 +204,69 @@ impl Passes {
         Some(passes)
     }
 
-    fn make(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+    fn make(device: &wgpu::Device, queue: &wgpu::Queue, pipelines: Pipelines) -> Self {
+        let weights = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ai smoothness weights"),
+            size: weight_bytes(),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // A layer at a time, so the whole network is never held here too.
+        let mut offsets = Vec::new();
+        let mut start = 0;
+        for layer in rife::layers() {
+            let floats = pack(&layer);
+            let bytes: Vec<u8> = floats
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect();
+            queue.write_buffer(&weights, start as u64 * 16, &bytes);
+            let end = start + floats.len() / 4;
+            offsets.push((start as u32, (end - layer.outputs.div_ceil(4)) as u32));
+            start = end;
+        }
+        Self {
+            pipelines,
+            weights,
+            offsets,
+        }
+    }
+
+    /// How long one picture at `size` takes the GPU, by [`marginal`],
+    /// between two blank frames.
+    pub fn cost(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: (u32, u32),
+        scale: u32,
+    ) -> Duration {
+        self.cost_upto(device, queue, size, scale, usize::MAX)
+    }
+
+    /// As [`Self::cost`], the first `upto` dispatches only.
+    pub(crate) fn cost_upto(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: (u32, u32),
+        scale: u32,
+        upto: usize,
+    ) -> Duration {
+        let frame =
+            || frame_texture(device, size).create_view(&wgpu::TextureViewDescriptor::default());
+        let (first, second) = (frame(), frame());
+        let mut network = Network::new(device, self, size, scale);
+        network.upto = upto;
+        network.bind(device, self, (&first, &second));
+        marginal(device, queue, |encoder| {
+            network.record(queue, self, encoder, 0.5);
+        })
+    }
+}
+
+impl Pipelines {
+    fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ai smoothness"),
             source: wgpu::ShaderSource::Wgsl(rife::SHADER.into()),
@@ -249,26 +332,6 @@ impl Passes {
                 cache: None,
             })
         };
-        let weights = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ai smoothness weights"),
-            size: weight_bytes(),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        // A layer at a time, so the whole network is never held here too.
-        let mut offsets = Vec::new();
-        let mut start = 0;
-        for layer in rife::layers() {
-            let floats = pack(&layer);
-            let bytes: Vec<u8> = floats
-                .iter()
-                .flat_map(|value| value.to_le_bytes())
-                .collect();
-            queue.write_buffer(&weights, start as u64 * 16, &bytes);
-            let end = start + floats.len() / 4;
-            offsets.push((start as u32, (end - layer.outputs.div_ceil(4)) as u32));
-            start = end;
-        }
         Self {
             conv_s1: pipeline("conv_s1"),
             conv_s2: pipeline("conv_s2"),
@@ -277,41 +340,7 @@ impl Passes {
             blend: pipeline("blend"),
             choose: pipeline("choose"),
             layout,
-            weights,
-            offsets,
         }
-    }
-
-    /// How long one picture at `size` takes the GPU, by [`marginal`],
-    /// between two blank frames.
-    pub fn cost(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        size: (u32, u32),
-        scale: u32,
-    ) -> Duration {
-        self.cost_upto(device, queue, size, scale, usize::MAX)
-    }
-
-    /// As [`Self::cost`], the first `upto` dispatches only.
-    pub(crate) fn cost_upto(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        size: (u32, u32),
-        scale: u32,
-        upto: usize,
-    ) -> Duration {
-        let frame =
-            || frame_texture(device, size).create_view(&wgpu::TextureViewDescriptor::default());
-        let (first, second) = (frame(), frame());
-        let mut network = Network::new(device, self, size, scale);
-        network.upto = upto;
-        network.bind(device, self, (&first, &second));
-        marginal(device, queue, |encoder| {
-            network.record(queue, self, encoder, 0.5);
-        })
     }
 }
 
@@ -810,7 +839,7 @@ impl Network {
             }
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("ai smoothness"),
-                layout: &passes.layout,
+                layout: &passes.pipelines.layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -870,12 +899,12 @@ impl Network {
         });
         for dispatch in self.dispatches.iter().take(self.upto) {
             pass.set_pipeline(match dispatch.pass {
-                Pass::ConvS1 => &passes.conv_s1,
-                Pass::ConvS2 => &passes.conv_s2,
-                Pass::Deconv => &passes.deconv,
-                Pass::Prep => &passes.prep,
-                Pass::Blend => &passes.blend,
-                Pass::Choose => &passes.choose,
+                Pass::ConvS1 => &passes.pipelines.conv_s1,
+                Pass::ConvS2 => &passes.pipelines.conv_s2,
+                Pass::Deconv => &passes.pipelines.deconv,
+                Pass::Prep => &passes.pipelines.prep,
+                Pass::Blend => &passes.pipelines.blend,
+                Pass::Choose => &passes.pipelines.choose,
             });
             pass.set_bind_group(
                 0,
@@ -1021,9 +1050,32 @@ enum Build {
     Unasked,
     Building(Mutex<mpsc::Receiver<Option<Passes>>>),
     Ready(Arc<Passes>),
+    /// Built, their weights let go of ([`Idle`]): made again on the thread,
+    /// with these pipelines, as a source is next smoothed.
+    Resting(Pipelines),
     /// Built again once it's time.
     Waiting(Instant),
     Unavailable,
+}
+
+/// How long after the last smoothed source went the weights go too: about
+/// 21 MB of the card's, and on NVIDIA's driver as much of the process's.
+const RESTS: Duration = Duration::from_secs(60);
+
+/// Since when nothing is smoothed.
+#[derive(Default)]
+struct Idle(Option<Instant>);
+
+impl Idle {
+    /// Whether nothing was for [`RESTS`], looked at at `now`.
+    fn rests(&mut self, busy: bool, now: Instant) -> bool {
+        if busy {
+            self.0 = None;
+            return false;
+        }
+        let since = *self.0.get_or_insert(now);
+        now.saturating_duration_since(since) >= RESTS
+    }
 }
 
 /// A smoothed source on the GPU: its newest frames, and the network over
@@ -1331,6 +1383,7 @@ pub struct Smoother {
     build: Build,
     sources: HashMap<String, Source>,
     scales: Scales,
+    idle: Idle,
     /// Made the first time a source's size changes.
     resizer: Option<Resizer>,
     /// The errors the GPU reported, for how long until it's built again.
@@ -1348,6 +1401,7 @@ impl Default for Smoother {
             build: Build::Unasked,
             sources: HashMap::new(),
             scales: Scales::default(),
+            idle: Idle::default(),
             resizer: None,
             errors: 0,
             waited: None,
@@ -1548,10 +1602,14 @@ impl Smoother {
     /// them again; takes them once built. Whether smoothing goes on.
     pub fn ask(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
         match self.build {
-            Build::Unasked => self.build = build(device, queue),
+            Build::Unasked => self.build = build(device, queue, None),
+            Build::Resting(ref pipelines) => {
+                let pipelines = pipelines.clone();
+                self.build = build(device, queue, Some(pipelines));
+            }
             Build::Waiting(until) if Instant::now() >= until => {
                 tracing::info!("AI Smoothness: its passes built again");
-                self.build = build(device, queue);
+                self.build = build(device, queue, None);
             }
             _ => {}
         }
@@ -1628,11 +1686,28 @@ impl Smoother {
         self.sources.remove(key);
     }
 
-    /// Lets go of the frames of sources no longer drawn.
+    /// Lets go of the frames of sources no longer drawn, and of the weights
+    /// a minute after the last.
     pub fn trim(&mut self) {
-        let now = Instant::now();
+        self.trim_at(Instant::now());
+    }
+
+    /// As [`Self::trim`], at `now`, with no frame drawn: whether it still
+    /// holds what goes later.
+    pub fn rest(&mut self, now: Instant) -> bool {
+        self.trim_at(now);
+        !self.sources.is_empty() || matches!(self.build, Build::Ready(_))
+    }
+
+    fn trim_at(&mut self, now: Instant) {
         self.sources
             .retain(|_, source| now.saturating_duration_since(source.used) < KEPT);
+        let busy = !self.sources.is_empty();
+        if self.idle.rests(busy, now)
+            && let Build::Ready(passes) = &self.build
+        {
+            self.build = Build::Resting(passes.pipelines.clone());
+        }
     }
 
     /// What a picture was timed at over frames of `size`, at the scale
@@ -1656,7 +1731,7 @@ impl Smoother {
     }
 }
 
-fn build(device: &wgpu::Device, queue: &wgpu::Queue) -> Build {
+fn build(device: &wgpu::Device, queue: &wgpu::Queue, pipelines: Option<Pipelines>) -> Build {
     if !runs_on(&device.limits()) {
         tracing::warn!("AI Smoothness: the GPU can't run its passes");
         UNAVAILABLE.store(true, Ordering::Relaxed);
@@ -1667,7 +1742,7 @@ fn build(device: &wgpu::Device, queue: &wgpu::Queue) -> Build {
     let spawned = std::thread::Builder::new()
         .name("ai smoothness passes".into())
         .spawn(move || {
-            if send.send(Passes::new(&device, &queue)).is_err() {
+            if send.send(Passes::with(&device, &queue, pipelines)).is_err() {
                 tracing::debug!("AI Smoothness: its passes built after the window let go");
             }
         });
@@ -1721,6 +1796,21 @@ mod unit {
             known_cost(&known, (1280, 720), scale * 2, budget, true),
             Some(Duration::from_millis(2))
         );
+    }
+
+    /// The weights stay through a pause between two streams, and go a minute
+    /// after the last.
+    #[test]
+    fn the_weights_go_a_minute_after_the_last_source() {
+        let start = Instant::now();
+        let mut idle = Idle::default();
+        assert!(!idle.rests(false, start));
+        assert!(!idle.rests(false, start + RESTS / 2));
+        // One comes: the minute counts anew from its end.
+        assert!(!idle.rests(true, start + RESTS));
+        assert!(!idle.rests(false, start + RESTS * 2));
+        assert!(!idle.rests(false, start + RESTS * 5 / 2));
+        assert!(idle.rests(false, start + RESTS * 3));
     }
 
     /// A picture whose frames aren't both held shows the one held, not the

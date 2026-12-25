@@ -566,9 +566,11 @@ stays and the voice itself isn't thinned. It works on the voice's middle,
 which then plays in both ears. Each voice's network loads on a thread of
 its own, the voice playing as it came until it's there, so the speakers
 never wait on it; in DeepFilterNet's pauses of noise alone, half a second
-of it, only its encoder runs, a third of its work. Each voice's network is kept a minute after it was last heard,
-since it takes about 60 ms to load and Discord sends nothing while someone
-is quiet.
+of it, only its encoder runs, a third of its work. DeepFilterNet's weights,
+most of its 39 MiB, are read once for the microphone and every voice
+(`noise::Loaded`): each runs on them with a state of its own, and they go
+with the last one. Each voice's network is kept a minute after it was last heard,
+since Discord sends nothing while someone is quiet.
 
 Each voice goes through the noise reduction, the high-pass, the gate, the
 compressor, the de-esser, then the limiter, all in `VoiceEffects` in `discord_audio.rs`, and a voice not heard
@@ -1174,7 +1176,7 @@ Windows saying the microphone lost audio before it was read
 
 Muting closes the microphone, but the call's microphone thread,
 `backcord-discord-in`, waits with the suppressor until the call ends, 39 MiB
-for DeepFilterNet, so unmuting or switching microphones doesn't load it
+for DeepFilterNet (shared with the voices whose noise is taken out), so unmuting or switching microphones doesn't load it
 again. What it kept from before made no difference: after 30 s of another
 room, the PESQ of what the gate sent moved by at most 0.02.
 

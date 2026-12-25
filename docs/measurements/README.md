@@ -126,6 +126,30 @@ threads (`backcord-discord-call`, `-in`, `-out`, `-udp`) work all through
 one. DevTools' Performance lists what the renderer's own buffers and textures
 take (`iced_wgpu::gpu_memory`, Direct3D 12 only).
 
+Where the memory is: DevTools (F12), Stores, the table under Performance
+(`crates/backcord-iced/src/memory_table.rs`). Every cache and large holder
+says its bytes and count (`backcord_core::held`), beside what Windows says of
+the process (`process_memory.rs`): private and write-combined memory, stacks,
+and the heap in use, in use by nothing the table lists, and free but not
+given back. The table is made again every 10 seconds while it shows. With the
+debug log on, the same goes to `backcord.log` as `memory:` lines, one for
+each part, as the page opens and every 10 minutes: compare those of a fresh
+start with those an hour later. They name no person, place or address.
+
+- Decoded pictures counts every picture's pixels alive, whoever holds them;
+  the rows in grey under it say which cache has them. If they come to much
+  less, something else keeps pictures.
+- Servers, names, messages and lists are estimates: texts and entries as
+  kept, without what the allocator rounds up. Messages of the channels kept
+  and Message Logger are worked out from a sample.
+- Heap, in use by nothing listed here is what still has to be found: the
+  widgets' own state and laid out text, the network's and the sound's
+  buffers and libraries' memory are in it.
+- A stream watched or shared runs in a process of its own, whose memory and
+  replay aren't here.
+- Nothing is worked out while nobody asks, but the counts of pictures and
+  frames, two additions as one is made and as it goes.
+
 It also gives how often each thread woke in a second, which is what timers
 cost at rest, and the log's last two `startup:` lines (`-Log PATH` for a
 `--data-dir` of its own). What to run it for:

@@ -4,8 +4,9 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
-    sync::Arc,
+    collections::{HashMap, HashSet, VecDeque},
+    rc::{Rc, Weak},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -13,13 +14,17 @@ use backcord_core::chat::Picture as CorePicture;
 use iced::{
     Element, Length, Point, Rectangle, Size, Theme, Vector,
     advanced::{
-        Clipboard, Layout, Shell, Widget, image::Handle, layout, mouse, renderer, widget::Tree,
+        Clipboard, Layout, Shell, Widget,
+        image::{Handle, Id},
+        layout, mouse, renderer,
+        widget::Tree,
     },
     window,
 };
 
 use crate::{
-    pictures::{Player, budget, decode_spent, decode_threads, shared},
+    pictures::{Player, budget, decode_later, decode_spent, decode_threads, shared},
+    swaps,
     widgets::{Renderer, draw_picture},
 };
 
@@ -28,10 +33,12 @@ use crate::{
 /// there when they show again: a list scrolled away and back, a pointer
 /// going back over a Shop's card.
 const RESTING_BYTES: usize = 32 * 1024 * 1024;
-/// How long it keeps them: views go on being built for as long as anything
-/// happens, and one built after this lets them go, as does the look at the
-/// budget while others play.
+/// How long it keeps them. They go though no view is built and nothing plays
+/// from then on, as in the tray ([`let_go`]).
 const RESTING: Duration = Duration::from_secs(30);
+/// How long after the oldest's time is up they're let go of, so those that
+/// left one after another go together.
+const TOGETHER: Duration = Duration::from_secs(1);
 
 /// How often the budget over all moving pictures is looked at again.
 const BALANCE: Duration = Duration::from_secs(1);
@@ -93,7 +100,13 @@ pub struct Playing {
     /// How much later than its player says its frames show, in ns, to fall
     /// due with other pictures' ([`towards_beat`]).
     late: i64,
+    /// The beat its frames share, once it has a player ([`beat`]).
+    beat: Option<Duration>,
 }
+
+/// How many of the frames last given out to stand in for a still
+/// ([`Players::frame_of`]) are known as such.
+const LENT: usize = 64;
 
 /// A moving picture by its core picture and the size in the display's
 /// pixels its frames are made at.
@@ -101,9 +114,22 @@ pub type PlayKey = (usize, u32, u32);
 
 /// Moving pictures playing, one player for each picture and size however
 /// many places show it, and those the view being built shows: the others'
-/// players rest as each view ends ([`Resting`]).
+/// players rest as each view ends ([`Resting`]). Shared with what a window
+/// notes it drew, for frames of new pictures alone ([`crate::swaps`]).
 #[derive(Default)]
-pub struct Players {
+pub struct Players(Rc<Shared>);
+
+impl std::ops::Deref for Players {
+    type Target = Shared;
+
+    fn deref(&self) -> &Shared {
+        &self.0
+    }
+}
+
+/// What [`Players`] holds.
+#[derive(Default)]
+pub struct Shared {
     playing: RefCell<HashMap<PlayKey, Playing>>,
     shown: RefCell<HashSet<PlayKey>>,
     /// The display's pixels for each unit pictures are laid out in, as
@@ -112,8 +138,9 @@ pub struct Players {
     /// While set, the moving pictures made play thriftily
     /// ([`Player::thrifty`]) with this gap between frames.
     thrift: Cell<Option<Duration>>,
-    /// The players no longer shown.
-    resting: RefCell<Resting>,
+    /// The players no longer shown, which another thread lets go of when
+    /// their time is up.
+    resting: Arc<Mutex<Resting>>,
     /// One frame in how many the small pictures show ([`budget`]); 0 before
     /// the first.
     every: Cell<usize>,
@@ -132,6 +159,8 @@ pub struct Players {
     /// window's, kept through the next main view.
     viewing: Cell<bool>,
     elsewhere: RefCell<HashSet<PlayKey>>,
+    /// The frames given out to stand still somewhere, the oldest first.
+    lent: RefCell<VecDeque<Id>>,
 }
 
 /// Players no longer shown, the longest gone first, at most
@@ -142,6 +171,8 @@ pub struct Players {
 struct Resting {
     kept: Vec<Rested>,
     bytes: usize,
+    /// A look at them is on its way ([`look_later`]).
+    looked_at: bool,
 }
 
 struct Rested {
@@ -168,7 +199,7 @@ impl Resting {
             since: now,
             bytes,
         });
-        self.settle(now);
+        drop(self.settle(now));
     }
 
     /// The one of `key`, taken out to play.
@@ -179,19 +210,59 @@ impl Resting {
         Some(rested.playing)
     }
 
-    /// Those gone too long, or that take too much, the oldest first, go.
-    fn settle(&mut self, now: Instant) {
+    /// Those gone too long, or that take too much, the oldest first, go:
+    /// they're given back, to drop once this is no longer locked.
+    fn settle(&mut self, now: Instant) -> Vec<Rested> {
+        let mut gone = Vec::new();
         while self.kept.first().is_some_and(|oldest| {
             self.bytes > RESTING_BYTES || now.saturating_duration_since(oldest.since) > RESTING
         }) {
-            let gone = self.kept.remove(0);
-            self.bytes -= gone.bytes;
+            let rested = self.kept.remove(0);
+            self.bytes -= rested.bytes;
+            gone.push(rested);
         }
+        gone
     }
 
     fn clear(&mut self) {
         self.kept.clear();
         self.bytes = 0;
+    }
+}
+
+/// Players no longer shown, locked.
+fn locked(resting: &Mutex<Resting>) -> MutexGuard<'_, Resting> {
+    resting.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Looks at `resting` once `after` has gone by, on a thread that decodes:
+/// a window that stands still builds no view, and one in the tray plays
+/// nothing. Whether it will.
+fn look_later(resting: &Arc<Mutex<Resting>>, after: Duration) -> bool {
+    let resting = Arc::downgrade(resting);
+    decode_later(after, move || {
+        if let Some(resting) = resting.upgrade() {
+            let_go(&resting, Instant::now());
+        }
+    })
+}
+
+/// Lets go of the players resting for too long at `now`, and looks at any
+/// others when their time is up.
+fn let_go(resting: &Arc<Mutex<Resting>>, now: Instant) {
+    let mut kept = locked(resting);
+    let gone = kept.settle(now);
+    let next = kept
+        .kept
+        .first()
+        .map(|oldest| (oldest.since + RESTING).saturating_duration_since(now) + TOGETHER);
+    kept.looked_at = next.is_some();
+    drop(kept);
+    drop(gone);
+    if let Some(after) = next
+        && !look_later(resting, after)
+    {
+        locked(resting).looked_at = false;
     }
 }
 
@@ -282,8 +353,6 @@ impl Players {
         }
         self.balanced.set(Some((now, spent)));
         self.ask_refresh();
-        // Those gone too long go though no view is built meanwhile.
-        self.resting.borrow_mut().settle(now);
         // Microseconds of decoding over those the threads had, in hundredths.
         let had = (took.as_micros() as u64).max(1) * decode_threads() as u64;
         let load = spent.saturating_sub(before) * 100 / had;
@@ -375,7 +444,7 @@ impl Players {
         // Back in view, it goes on from the frame it was at.
         let mut playing = self.playing.borrow_mut();
         if playing.get(&key).is_none_or(|entry| entry.player.is_none())
-            && let Some(rested) = self.resting.borrow_mut().take(key)
+            && let Some(rested) = locked(&self.resting).take(key)
         {
             playing.insert(key, rested);
         }
@@ -407,6 +476,13 @@ impl Players {
             .filter(|(key, entry)| key.0 == at && entry.player.is_some())
             .filter_map(|(key, entry)| Some((key.1, entry.frame.as_ref()?)))
             .max_by_key(|(width, _)| *width)?;
+        let mut lent = self.lent.borrow_mut();
+        if !lent.contains(&frame.id()) {
+            if lent.len() == LENT {
+                lent.pop_front();
+            }
+            lent.push_back(frame.id());
+        }
         Some(frame.clone())
     }
 
@@ -420,9 +496,9 @@ impl Players {
         let elsewhere = self.elsewhere.take();
         let shown = self.shown.borrow();
         let mut playing = self.playing.borrow_mut();
-        let mut resting = self.resting.borrow_mut();
+        let mut resting = locked(&self.resting);
         let now = Instant::now();
-        resting.settle(now);
+        drop(resting.settle(now));
         let gone: Vec<PlayKey> = playing
             .keys()
             .filter(|&key| !shown.contains(key) && !elsewhere.contains(key))
@@ -449,6 +525,7 @@ impl Players {
                             first: None,
                             from: place,
                             late: 0,
+                            beat: None,
                         }
                     });
                 }
@@ -457,19 +534,40 @@ impl Players {
                 resting.keep(key, entry, now);
             }
         }
+        if !resting.kept.is_empty() && !resting.looked_at {
+            resting.looked_at = look_later(&self.resting, RESTING + TOGETHER);
+        }
     }
 
     /// Every player goes.
     pub fn clear(&self) {
         self.playing.borrow_mut().clear();
         self.shown.borrow_mut().clear();
-        self.resting.borrow_mut().clear();
+        locked(&self.resting).clear();
+    }
+
+    /// The bytes of the frames kept and decoded ahead for the pictures that
+    /// play, and how many play; then the same of those no longer shown.
+    pub fn held(&self) -> [(usize, usize); 2] {
+        let frames = |playing: &Playing| playing.player.as_ref().map_or(0, Player::frame_bytes);
+        let (playing, resting) = (self.playing.borrow(), locked(&self.resting));
+        [
+            (playing.values().map(frames).sum(), playing.len()),
+            (
+                resting
+                    .kept
+                    .iter()
+                    .map(|rested| frames(&rested.playing))
+                    .sum(),
+                resting.kept.len(),
+            ),
+        ]
     }
 
     /// The bytes of the players kept for pictures no longer shown.
     #[cfg(test)]
     pub fn resting_bytes(&self) -> usize {
-        self.resting.borrow().bytes
+        locked(&self.resting).bytes
     }
 
     #[cfg(test)]
@@ -643,7 +741,7 @@ impl<M> Widget<M, Theme, Renderer> for Animated<'_> {
         let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
             return;
         };
-        if let Some(due) = self.step(layout.position(), viewport, *now) {
+        if let Some(due) = self.ask(layout.position(), viewport, *now) {
             shell.request_redraw_at(due);
         }
     }
@@ -665,7 +763,7 @@ impl<M> Widget<M, Theme, Renderer> for Animated<'_> {
 /// In a piece of text, over a custom emoji's span.
 impl crate::piece::Moving for Animated<'_> {
     fn redraw(&self, at: Point, viewport: &Rectangle, now: Instant) -> Option<Instant> {
-        self.step(at, viewport, now)
+        self.ask(at, viewport, now)
     }
 
     fn draw(&self, renderer: &mut Renderer, at: Point) {
@@ -673,7 +771,81 @@ impl crate::piece::Moving for Animated<'_> {
     }
 }
 
+/// A picture playing in a window drawn before, whose frames go in it by
+/// themselves ([`crate::swaps`]): held only as long as its players are.
+struct Played {
+    players: Weak<Shared>,
+    key: PlayKey,
+}
+
+impl swaps::Source for Played {
+    fn step(&self, now: Instant) -> swaps::Step {
+        self.players
+            .upgrade()
+            .and_then(|players| Players(players).advance(self.key, now))
+            .map_or(swaps::Step::Whole, swaps::Step::Next)
+    }
+
+    fn shown(&self) -> Option<Handle> {
+        let players = self.players.upgrade()?;
+        let playing = players.playing.borrow();
+        let entry = playing.get(&self.key)?;
+        entry.player.as_ref()?;
+        entry.frame.clone()
+    }
+}
+
+impl Players {
+    /// The picture of `key`, playing, at a redraw at `now`: the frame that
+    /// fell due is made, and when the next falls due is said. None for one
+    /// with no player.
+    fn advance(&self, key: PlayKey, now: Instant) -> Option<Option<Instant>> {
+        self.balance(now);
+        let mut playing = self.playing.borrow_mut();
+        let entry = playing.get_mut(&key)?;
+        let player = entry.player.as_mut()?;
+        // The frame nearest to this one of the screen's: what falls due
+        // sooner than halfway to its next shows now.
+        let half = self.refresh.get().unwrap_or(REFRESH) / 2;
+        if let Some(due) = player.due().map(|due| moved(due, entry.late))
+            && due <= now + half
+            && let Some(frame) = player.next_frame(moved(due.max(now), -entry.late))
+        {
+            // In the renderer's order and fitted to the size drawn already,
+            // so it's copied in one to one.
+            entry.frame = Some(frame);
+            entry.first = None;
+            // Each picture began when it happened to: left so, a few of them
+            // fall due at every frame of the screen, and each redraws the
+            // window. On one beat, those as fast share their redraws.
+            if let Some(beat) = entry.beat
+                && let Some(due) = player.due()
+            {
+                let began = backcord_iced_kit::widgets::motion::began();
+                entry.late += towards_beat(moved(due, entry.late), began, beat);
+            }
+        }
+        Some(
+            player
+                .due()
+                .map(|due| self.paced(moved(due, entry.late), now)),
+        )
+    }
+}
+
 impl Animated<'_> {
+    /// As [`Self::step`], with the next frame asked for as one of new
+    /// pictures alone where the window can show it so ([`crate::swaps`]);
+    /// else given back, to ask the window for a redraw.
+    fn ask(&self, origin: Point, viewport: &Rectangle, now: Instant) -> Option<Instant> {
+        let due = self.step(origin, viewport, now)?;
+        swaps::asks(|| self.name(), due)
+    }
+
+    fn name(&self) -> swaps::Name {
+        swaps::Name::Player(Rc::as_ptr(&self.players.0) as usize, self.key())
+    }
+
     /// A redraw at `now`, laid out at `origin`: the frame that fell due is
     /// made, and when the next falls due is said. One out of `viewport`, or
     /// covered, makes nothing and asks for nothing.
@@ -683,7 +855,6 @@ impl Animated<'_> {
         if self.covered || !bounds.intersects(viewport) {
             return None;
         }
-        self.players.balance(now);
         let key = self.key();
         let mut playing = self.players.playing.borrow_mut();
         let made = playing
@@ -703,6 +874,7 @@ impl Animated<'_> {
                 first: None,
                 from: None,
                 late: 0,
+                beat: None,
             });
             if let Some(place) = entry.from.take() {
                 player = player.resumed(place);
@@ -711,6 +883,8 @@ impl Animated<'_> {
                 player.show_every(self.players.every.get().max(1));
             }
             entry.player = Some(player);
+            let animation = self.picture.animation.as_ref();
+            entry.beat = animation.and_then(|animation| beat(&animation.delays));
             // Its frames come from another thread: its place isn't bare
             // until the first does.
             let place = (self.at.width as u32, self.at.height as u32);
@@ -721,41 +895,35 @@ impl Animated<'_> {
                 entry.first = Some(shared(&self.picture));
             }
         }
-        let entry = playing.get_mut(&key)?;
-        let player = entry.player.as_mut()?;
-        // The frame nearest to this one of the screen's: what falls due
-        // sooner than halfway to its next shows now.
-        let half = self.players.refresh.get().unwrap_or(REFRESH) / 2;
-        if let Some(due) = player.due().map(|due| moved(due, entry.late))
-            && due <= now + half
-            && let Some(frame) = player.next_frame(moved(due.max(now), -entry.late))
-        {
-            // In the renderer's order and fitted to the size drawn already,
-            // so it's copied in one to one.
-            entry.frame = Some(frame);
-            entry.first = None;
-            // Each picture began when it happened to: left so, a few of them
-            // fall due at every frame of the screen, and each redraws the
-            // whole window. On one beat, those as fast share their redraws.
-            if let Some(animation) = self.picture.animation.as_ref()
-                && let Some(beat) = beat(&animation.delays)
-                && let Some(due) = player.due()
-            {
-                let began = backcord_iced_kit::widgets::motion::began();
-                entry.late += towards_beat(moved(due, entry.late), began, beat);
-            }
-        }
-        player
-            .due()
-            .map(|due| self.players.paced(moved(due, entry.late), now))
+        drop(playing);
+        self.players.advance(key, now).flatten()
     }
 
     /// The frame showing, or the still until there is one, laid out at
     /// `origin`.
     fn paint(&self, renderer: &mut Renderer, origin: Point) {
         let bounds = self.at + Vector::new(origin.x, origin.y);
-        if let Some(frame) = self.frame() {
-            draw_picture(renderer, &frame, bounds, self.radius, self.opacity);
+        let Some(frame) = self.frame() else {
+            return swaps::drew_otherwise(self.name());
+        };
+        draw_picture(renderer, &frame, bounds, self.radius, self.opacity);
+        // Its own frame, which no still of it stands at elsewhere: the next
+        // may take its place alone.
+        let own = {
+            let playing = self.players.playing.borrow();
+            playing
+                .get(&self.key())
+                .is_some_and(|entry| entry.player.is_some() && entry.frame.is_some())
+        };
+        if own && !self.players.lent.borrow().contains(&frame.id()) {
+            swaps::drew(self.name(), &frame, || {
+                Rc::new(Played {
+                    players: Rc::downgrade(&self.players.0),
+                    key: self.key(),
+                })
+            });
+        } else {
+            swaps::drew_otherwise(self.name());
         }
     }
 }
@@ -983,10 +1151,14 @@ mod tests {
         assert_eq!(back.frame().map(|frame| frame.id()), frame, "nor bare");
         assert_eq!(players.resting_bytes(), 0, "taken to play");
         hide();
-        let later = Instant::now() + RESTING + Duration::from_secs(1);
-        // No view is built, but another picture plays on.
-        players.balance(later);
+        assert!(locked(&players.resting).looked_at, "a look is on its way");
+        // It comes in a window that builds no view and plays nothing.
+        let_go(&players.resting, Instant::now());
+        assert!(players.resting_bytes() > 0, "not yet");
+        assert!(locked(&players.resting).looked_at, "it's looked at again");
+        let_go(&players.resting, Instant::now() + RESTING + TOGETHER);
         assert_eq!(players.resting_bytes(), 0, "gone too long");
+        assert!(!locked(&players.resting).looked_at, "nothing left to");
     }
 
     /// However many pictures play, no redraw is asked for before the screen

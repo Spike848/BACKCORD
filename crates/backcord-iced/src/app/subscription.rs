@@ -94,6 +94,8 @@ impl App {
         if self.bar_drag.armed.is_some() {
             subscriptions.push(crate::window_bar::drag_subscription());
         }
+        // Where the memory is, for the log while its debug lines are on.
+        subscriptions.extend(crate::memory_table::subscription());
         // Message Logger's log, read again as it changes while it shows.
         subscriptions.extend(crate::message_log::subscription(self));
         // Backy Scanner's history, read again as it changes while it shows.
@@ -377,10 +379,7 @@ impl App {
         // The connection's details, copied out each second while they or
         // the signal's tooltip show; the call's clock moves by itself.
         if shown && self.call.since.is_some() && crate::call::details::link_shown(self) {
-            subscriptions.push(
-                iced::time::every(Duration::from_secs(1))
-                    .map(|_| Message::Call(crate::call::Event::Second)),
-            );
+            subscriptions.push(crate::call::details::seconds(self));
         }
         // The call full screen's controls, while they show: they go once
         // the pointer has been still a while.

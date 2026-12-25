@@ -177,7 +177,13 @@ iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
 iced_wgpu = { path = "vendor/iced_wgpu" }
 # iced 0.14.0's UserInterface, laying overlays out again as they are drawn;
 # see vendor/iced_runtime/README.backcord.md.
+# And its frames of new pictures alone, with iced_winit; see
+# vendor/iced_winit/README.backcord.md.
 iced_runtime = { path = "vendor/iced_runtime" }
+iced_winit = { path = "vendor/iced_winit" }
+# iced_futures waking a thread only for the events a listener wants; see
+# vendor/iced_futures/README.backcord.md.
+iced_futures = { path = "vendor/iced_futures" }
 # cosmic-text with a hook for characters no loaded font has; see
 # vendor/cosmic-text/README.backcord.md.
 cosmic-text = { path = "vendor/cosmic-text" }

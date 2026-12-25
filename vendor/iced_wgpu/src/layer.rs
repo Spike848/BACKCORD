@@ -13,6 +13,10 @@ use crate::quad::{self, Quad};
 use crate::text::{self, Text};
 use crate::triangle;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
 pub type Stack = layer::Stack<Layer>;
 
 /// BACKCORD port: whether nothing of a quad shows: no colour, border or
@@ -26,24 +30,118 @@ fn draws_nothing(quad: &renderer::Quad, background: &Background) -> bool {
         && unseen(quad.shadow.color)
 }
 
+/// BACKCORD port: where in a layer a part of the window is that moves by
+/// itself ([`crate::swap::Shape`]), and how it was drawn there.
+#[derive(Debug)]
+struct Part {
+    number: u64,
+    transformation: Transformation,
+    fade: f32,
+    /// Its first solid quad and gradient.
+    quads: [usize; 2],
+    /// Its first picture.
+    images: usize,
+}
+
 #[derive(Debug)]
 pub struct Layer {
     pub bounds: Rectangle,
-    pub quads: quad::Batch,
+    /// BACKCORD port: a cell, as `images` is.
+    pub quads: RefCell<quad::Batch>,
     pub triangles: triangle::Batch,
     pub primitives: primitive::Batch,
-    pub images: image::Batch,
+    /// BACKCORD port: a cell, as new frames of moving pictures are put in a
+    /// window already drawn ([`crate::swap`]) and iced's stack lends its
+    /// layers unchanged.
+    pub images: RefCell<image::Batch>,
     pub text: text::Batch,
     pending_meshes: Vec<Mesh>,
     pending_text: Vec<Text>,
+    /// BACKCORD port: the parts in it that move by themselves.
+    parts: Vec<Part>,
 }
 
 impl Layer {
+    /// BACKCORD port: notes where the part being drawn begins, if one is and
+    /// it draws its first thing.
+    fn note_part(&mut self, transformation: Transformation) {
+        if let Some(number) = crate::swap::part()
+            && self.parts.last().is_none_or(|part| part.number != number)
+        {
+            self.parts.push(Part {
+                number,
+                transformation,
+                fade: crate::fade::fade(),
+                quads: self.quads.get_mut().place(),
+                images: self.images.get_mut().len(),
+            });
+        }
+    }
+
+    /// BACKCORD port: puts the new shapes of its parts, by their numbers, in
+    /// the last ones' places, drawn as those were. They're as many, of the
+    /// same kinds.
+    pub(crate) fn replace_parts(
+        &self,
+        new: &HashMap<u64, Arc<[crate::swap::Shape]>>,
+    ) {
+        for part in &self.parts {
+            let Some(shapes) = new.get(&part.number) else {
+                continue;
+            };
+            let mut drawn = Self::default();
+            let outer = crate::fade::fade();
+            crate::fade::set_fade(part.fade);
+            crate::swap::within(part.number, || {
+                for shape in shapes.iter() {
+                    drawn.draw_shape(shape, part.transformation);
+                }
+            });
+            crate::fade::set_fade(outer);
+
+            self.quads
+                .borrow_mut()
+                .replace(part.quads, drawn.quads.get_mut());
+            let mut images = self.images.borrow_mut();
+            for (old, new) in images
+                .iter_mut()
+                .skip(part.images)
+                .zip(drawn.images.get_mut().drain(..))
+            {
+                *old = new;
+            }
+        }
+    }
+
+    /// BACKCORD port: a shape as the renderer draws it.
+    pub(crate) fn draw_shape(
+        &mut self,
+        shape: &crate::swap::Shape,
+        transformation: Transformation,
+    ) {
+        match shape {
+            crate::swap::Shape::Quad(quad, background) => {
+                let mut quad = *quad;
+                quad.border.radius =
+                    crate::corners::corners(quad.border.radius, quad.bounds);
+                self.draw_quad(quad, *background, transformation);
+            }
+            crate::swap::Shape::Image(image, bounds, clip_bounds) => {
+                self.draw_raster(
+                    image.clone(),
+                    *bounds,
+                    *clip_bounds,
+                    transformation,
+                );
+            }
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.quads.is_empty()
+        self.quads.borrow().is_empty()
             && self.triangles.is_empty()
             && self.primitives.is_empty()
-            && self.images.is_empty()
+            && self.images.borrow().is_empty()
             && self.text.is_empty()
             && self.pending_meshes.is_empty()
             && self.pending_text.is_empty()
@@ -57,9 +155,11 @@ impl Layer {
     ) {
         // BACKCORD port: the group fade.
         let background = crate::fade::background(background);
-        if draws_nothing(&quad, &background) {
+        // One of a moving part keeps its place for when it shows.
+        if crate::swap::part().is_none() && draws_nothing(&quad, &background) {
             return;
         }
+        self.note_part(transformation);
 
         let bounds = quad.bounds * transformation;
 
@@ -79,7 +179,7 @@ impl Layer {
             snap: quad.snap as u32,
         };
 
-        self.quads.add(quad, &background);
+        self.quads.get_mut().add(quad, &background);
     }
 
     pub fn draw_paragraph(
@@ -187,6 +287,7 @@ impl Layer {
         clip_bounds: Rectangle,
         transformation: Transformation,
     ) {
+        self.note_part(transformation);
         let image = Image::Raster {
             image: core::Image {
                 // BACKCORD port: Appearance's corner roundness.
@@ -201,7 +302,7 @@ impl Layer {
             clip_bounds: clip_bounds * transformation,
         };
 
-        self.images.push(image);
+        self.images.get_mut().push(image);
     }
 
     pub fn draw_svg(
@@ -218,7 +319,7 @@ impl Layer {
             clip_bounds: clip_bounds * transformation,
         };
 
-        self.images.push(svg);
+        self.images.get_mut().push(svg);
     }
 
     pub fn draw_mesh(
@@ -349,17 +450,18 @@ impl graphics::Layer for Layer {
     fn reset(&mut self) {
         self.bounds = Rectangle::INFINITE;
 
-        self.quads.clear();
+        self.quads.get_mut().clear();
+        self.parts.clear();
         self.triangles.clear();
         self.primitives.clear();
         self.text.clear();
-        self.images.clear();
+        self.images.get_mut().clear();
         self.pending_meshes.clear();
         self.pending_text.clear();
     }
 
     fn start(&self) -> usize {
-        if !self.quads.is_empty() {
+        if !self.quads.borrow().is_empty() {
             return 1;
         }
 
@@ -371,7 +473,7 @@ impl graphics::Layer for Layer {
             return 3;
         }
 
-        if !self.images.is_empty() {
+        if !self.images.borrow().is_empty() {
             return 4;
         }
 
@@ -387,7 +489,7 @@ impl graphics::Layer for Layer {
             return 5;
         }
 
-        if !self.images.is_empty() {
+        if !self.images.borrow().is_empty() {
             return 4;
         }
 
@@ -399,7 +501,7 @@ impl graphics::Layer for Layer {
             return 2;
         }
 
-        if !self.quads.is_empty() {
+        if !self.quads.borrow().is_empty() {
             return 1;
         }
 
@@ -407,10 +509,19 @@ impl graphics::Layer for Layer {
     }
 
     fn merge(&mut self, layer: &mut Self) {
-        self.quads.append(&mut layer.quads);
+        // BACKCORD port: its parts' places move with what's before them.
+        let [solids, gradients] = self.quads.get_mut().place();
+        let images = self.images.get_mut().len();
+        self.parts.extend(layer.parts.drain(..).map(|mut part| {
+            part.quads[0] += solids;
+            part.quads[1] += gradients;
+            part.images += images;
+            part
+        }));
+        self.quads.get_mut().append(layer.quads.get_mut());
         self.triangles.append(&mut layer.triangles);
         self.primitives.append(&mut layer.primitives);
-        self.images.append(&mut layer.images);
+        self.images.get_mut().append(layer.images.get_mut());
         self.text.append(&mut layer.text);
     }
 }
@@ -419,13 +530,14 @@ impl Default for Layer {
     fn default() -> Self {
         Self {
             bounds: Rectangle::INFINITE,
-            quads: quad::Batch::default(),
+            quads: RefCell::default(),
             triangles: triangle::Batch::default(),
             primitives: primitive::Batch::default(),
             text: text::Batch::default(),
-            images: image::Batch::default(),
+            images: RefCell::default(),
             pending_meshes: Vec::new(),
             pending_text: Vec::new(),
+            parts: Vec::new(),
         }
     }
 }
@@ -440,9 +552,9 @@ mod tests {
     fn a_quad_of_no_colour_is_not_drawn() {
         let mut layer = Layer::default();
         let mut draw = |quad: renderer::Quad, color: Color| {
-            layer.quads.clear();
+            layer.quads.get_mut().clear();
             layer.draw_quad(quad, color.into(), Transformation::IDENTITY);
-            !layer.quads.is_empty()
+            !layer.quads.get_mut().is_empty()
         };
         let plain = renderer::Quad {
             bounds: Rectangle::new(Point::ORIGIN, core::Size::new(40.0, 20.0)),

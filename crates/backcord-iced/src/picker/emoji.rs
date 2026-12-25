@@ -58,21 +58,81 @@ const INSET: f32 = 8.0;
 /// further off lets go of its own.
 const REACH: f32 = 3.0;
 
-/// The most Unicode emoji pictures kept while the window is open: a few
-/// screens of the grid and the rail, some 5 KB each.
-const MADE_MOST: usize = 2000;
+/// The most bytes of Unicode emoji pictures kept while the window is open:
+/// some screens of the grid, 5 KB each, and the rail.
+const MADE_MOST: usize = 3 << 20;
 
-/// Unicode emoji pictures made for this window, by emoji and size.
-fn made() -> &'static std::sync::Mutex<HashMap<(&'static str, u32), Handle>> {
-    static MADE: OnceLock<std::sync::Mutex<HashMap<(&'static str, u32), Handle>>> = OnceLock::new();
+/// The Unicode emoji pictures made for this window, by emoji and size.
+#[derive(Default)]
+struct Made {
+    pictures: HashMap<(&'static str, u32), (Handle, u64)>,
+    bytes: usize,
+    /// Counts the pictures' uses, so the one longest unused goes first.
+    uses: u64,
+}
+
+impl Made {
+    fn get(&mut self, key: (&'static str, u32)) -> Option<Handle> {
+        self.uses += 1;
+        let (handle, used) = self.pictures.get_mut(&key)?;
+        *used = self.uses;
+        Some(handle.clone())
+    }
+
+    /// Keeps a picture, and lets go of those longest unused past
+    /// [`MADE_MOST`], an eighth of it at a time.
+    fn keep(&mut self, key: (&'static str, u32), handle: Handle) {
+        self.uses += 1;
+        self.bytes += weight(&handle);
+        if let Some((old, _)) = self.pictures.insert(key, (handle, self.uses)) {
+            self.bytes -= weight(&old);
+        }
+        if self.bytes <= MADE_MOST {
+            return;
+        }
+        let mut oldest: Vec<_> = self
+            .pictures
+            .iter()
+            .map(|(key, (_, used))| (*used, *key))
+            .collect();
+        oldest.sort_unstable();
+        for (_, key) in oldest {
+            if self.bytes <= MADE_MOST / 8 * 7 {
+                break;
+            }
+            if let Some((handle, _)) = self.pictures.remove(&key) {
+                self.bytes -= weight(&handle);
+            }
+        }
+    }
+}
+
+/// The bytes a picture's pixels take.
+fn weight(handle: &Handle) -> usize {
+    match handle {
+        Handle::Rgba { pixels, .. } => pixels.len(),
+        Handle::Bytes(_, bytes) => bytes.len(),
+        Handle::Path(..) => 0,
+    }
+}
+
+fn made() -> &'static std::sync::Mutex<Made> {
+    static MADE: OnceLock<std::sync::Mutex<Made>> = OnceLock::new();
     MADE.get_or_init(Default::default)
+}
+
+/// The bytes of the pictures made, and how many there are.
+pub fn made_held() -> (usize, usize) {
+    made()
+        .lock()
+        .map_or((0, 0), |made| (made.bytes, made.pictures.len()))
 }
 
 /// The pictures made go: with the window, or as Emoji Packs changes the
 /// font they were made from.
 pub fn forget_made() {
     if let Ok(mut made) = made().lock() {
-        made.clear();
+        *made = Made::default();
     }
 }
 
@@ -298,7 +358,7 @@ impl Emoji {
         if let Some(handle) = self.pictures.borrow().get(&(key, size)) {
             return Some(handle.clone());
         }
-        if let Some(handle) = made().lock().ok()?.get(&(key, size)).cloned() {
+        if let Some(handle) = made().lock().ok()?.get((key, size)) {
             self.pictures
                 .borrow_mut()
                 .insert((key, size), handle.clone());
@@ -311,10 +371,8 @@ impl Emoji {
             paint::emoji(system.raw(), key, size)?
         };
         let handle = pictures::handle(canvas);
-        if let Ok(mut made) = made().lock()
-            && made.len() < MADE_MOST
-        {
-            made.insert((key, size), handle.clone());
+        if let Ok(mut made) = made().lock() {
+            made.keep((key, size), handle.clone());
         }
         self.pictures
             .borrow_mut()
@@ -1125,7 +1183,31 @@ impl<'a> View<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{made, rank};
+    use super::{Handle, MADE_MOST, Made, made, rank};
+
+    /// They were bounded by their number alone, whatever their size, and
+    /// past it every new one was drawn again each time.
+    #[test]
+    fn the_emoji_pictures_made_stay_within_their_bytes() {
+        let picture = || Handle::from_rgba(256, 256, vec![0; 256 * 256 * 4]);
+        let mut kept = Made::default();
+        let keys: &[&'static str] = &["a", "b", "c", "d"];
+        for size in 0..8 {
+            for key in keys {
+                kept.keep((key, size), picture());
+                // One in use all along stays.
+                assert!(kept.get(("a", 0)).is_some());
+                assert!(kept.bytes <= MADE_MOST);
+            }
+        }
+        assert!(kept.get(("d", 7)).is_some(), "the newest");
+        assert!(kept.get(("b", 0)).is_none(), "the longest unused");
+        assert_eq!(kept.bytes, kept.pictures.len() * 256 * 256 * 4);
+        // The same again takes no more.
+        let before = kept.bytes;
+        kept.keep(("a", 0), picture());
+        assert_eq!(kept.bytes, before);
+    }
 
     /// They stayed for the session, in the tray too, where nobody sees them.
     #[test]
@@ -1134,10 +1216,10 @@ mod tests {
         let key = ("the closed window's", 1);
         let (mut app, _folder) = crate::tests::preview();
         app.shell.window = Some(iced::window::Id::unique());
-        let picture = super::Handle::from_rgba(1, 1, vec![0; 4]);
-        made().lock().unwrap().insert(key, picture);
+        let picture = Handle::from_rgba(1, 1, vec![0; 4]);
+        made().lock().unwrap().keep(key, picture);
         let _ = app.close_window();
-        assert!(!made().lock().unwrap().contains_key(&key));
+        assert!(made().lock().unwrap().get(key).is_none());
     }
 
     #[test]

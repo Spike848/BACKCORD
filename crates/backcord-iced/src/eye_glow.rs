@@ -1,14 +1,23 @@
 //! The soft red glow that flickers on the eyes of BACKDOOR's own
 //! background: drawn over the picture and under everything else, from
 //! slow waves that never quite repeat. It holds still with Reduce Motion.
+//! With the GPU its frames draw nothing else of the window
+//! (`widgets::parts`).
 
-use std::time::Duration;
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-use iced::{Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Vector};
+use iced::{
+    Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Vector,
+    advanced::renderer::Quad,
+};
+use iced_wgpu::swap::Shape;
 
 use crate::{
     app::Message,
-    widgets::{Renderer, gauge, motion},
+    widgets::{motion, paced, part_gauge, parts::Painted},
 };
 
 /// The picture's side, and in it the middle of each eye and how far its
@@ -40,6 +49,39 @@ fn placed(eye: Point, cut: Rectangle, room: Rectangle) -> (Point, f32) {
     (at, scale)
 }
 
+/// The glow's quads `light` bright, over the picture whose part `part`
+/// fills `room`.
+fn shapes(light: f32, part: Rectangle, room: Rectangle) -> Vec<Shape> {
+    let mut shapes = Vec::with_capacity(4);
+    for eye in EYES {
+        let (at, scale) = placed(eye, part, room);
+        let radius = IRIS * 0.45 * scale;
+        let bounds = Rectangle::new(
+            Point::new(at.x - radius, at.y - radius),
+            Size::new(radius * 2.0, radius * 2.0),
+        );
+        // A wide faint halo, and a closer one.
+        for (reach, share) in [(4.0, 0.5), (1.7, 0.8)] {
+            let quad = Quad {
+                bounds,
+                border: Border::default().rounded(radius),
+                shadow: Shadow {
+                    color: RED.scale_alpha(light * share),
+                    offset: Vector::ZERO,
+                    blur_radius: IRIS * reach * scale,
+                },
+                ..Quad::default()
+            };
+            // As bright as the halo is at its edge, so no rim shows.
+            shapes.push(Shape::Quad(
+                quad,
+                RED.scale_alpha(light * share * 0.5).into(),
+            ));
+        }
+    }
+    shapes
+}
+
 /// The glow over the background, `width` pixels wide as decoded, whose part
 /// `cut` says for a box fills it, `strong` from 0 to 1; it flickers while it
 /// `plays`.
@@ -51,42 +93,21 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let plays = plays && !motion::reduce_motion();
     let smaller = width.max(1) as f32 / SIDE;
-    let paint = move |renderer: &mut Renderer, room: Rectangle| {
-        use iced::advanced::{Renderer as _, renderer::Quad};
-        let seconds = if plays { since_start() } else { 0.0 };
-        let light = BRIGHT * strong * bright(seconds);
+    let paint = move |room: Rectangle| -> crate::widgets::parts::Paint {
         let part = cut(room.size());
         let part = Rectangle::new(
             Point::new(part.x as f32 / smaller, part.y as f32 / smaller),
             Size::new(part.width as f32 / smaller, part.height as f32 / smaller),
         );
-        for eye in EYES {
-            let (at, scale) = placed(eye, part, room);
-            let radius = IRIS * 0.45 * scale;
-            let bounds = Rectangle::new(
-                Point::new(at.x - radius, at.y - radius),
-                Size::new(radius * 2.0, radius * 2.0),
-            );
-            // A wide faint halo, and a closer one.
-            for (reach, share) in [(4.0, 0.5), (1.7, 0.8)] {
-                renderer.fill_quad(
-                    Quad {
-                        bounds,
-                        border: Border::default().rounded(radius),
-                        shadow: Shadow {
-                            color: RED.scale_alpha(light * share),
-                            offset: Vector::ZERO,
-                            blur_radius: IRIS * reach * scale,
-                        },
-                        ..Quad::default()
-                    },
-                    // As bright as the halo is at its edge, so no rim shows.
-                    RED.scale_alpha(light * share * 0.5),
-                );
+        Rc::new(move |now| {
+            let seconds = if plays { since_start(now) } else { 0.0 };
+            Painted {
+                shapes: shapes(BRIGHT * strong * bright(seconds), part, room),
+                due: Some(now + paced(EVERY)),
             }
-        }
+        })
     };
-    gauge(EVERY, paint)
+    part_gauge(EVERY, paint)
         .timed()
         .held(!plays)
         .width(Length::Fill)
@@ -94,10 +115,10 @@ pub fn view<'a>(
         .into()
 }
 
-/// How long since the first glow was drawn, so one built again goes on.
-fn since_start() -> f32 {
-    static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let now = motion::moment();
+/// How long since the first glow was drawn, at `now`, so one built again
+/// goes on.
+fn since_start(now: Instant) -> f32 {
+    static BEGAN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     let began = *BEGAN.get_or_init(|| now);
     now.saturating_duration_since(began).as_secs_f32()
 }
@@ -117,6 +138,23 @@ mod tests {
             last = now;
         }
         assert!(least > 0.2 && most <= 1.0 && most - least > 0.3);
+    }
+
+    /// However bright, it's the same quads in the same place, so each frame
+    /// of it can take the last one's.
+    #[test]
+    fn only_its_light_changes() {
+        let room = Rectangle::with_size(Size::new(800.0, 600.0));
+        let part = Rectangle::with_size(Size::new(SIDE, SIDE));
+        let (dim, lit) = (shapes(0.0, part, room), shapes(0.3, part, room));
+        assert_eq!(dim.len(), 4);
+        assert!(iced_wgpu::swap::alike(&dim, &lit));
+        for (dim, lit) in dim.iter().zip(&lit) {
+            let (Shape::Quad(dim, _), Shape::Quad(lit, _)) = (dim, lit) else {
+                panic!("quads alone");
+            };
+            assert_eq!((dim.bounds, dim.border), (lit.bounds, lit.border));
+        }
     }
 
     #[test]

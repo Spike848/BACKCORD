@@ -27,6 +27,8 @@ pub const MOST: usize = 20_000;
 pub const PURGE_GAP: Duration = Duration::from_millis(850);
 /// How long a record's preview runs, in characters.
 const PREVIEW: usize = 80;
+/// The most records written beside the whole trail before it's written again.
+const LATEST: usize = 250;
 /// How long changes rest before the trail is written: one write for a burst.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
 
@@ -331,9 +333,74 @@ impl Protection {
 #[derive(Debug, Default)]
 pub struct Trail {
     pub records: Vec<Record>,
+    /// How many of them, from the oldest, the whole trail on disk has.
+    kept: usize,
+    /// One of those went, or the whole trail on disk isn't this one.
+    rewrite: bool,
+}
+
+/// What a write puts on disk.
+#[derive(Debug, PartialEq, Eq)]
+enum Part {
+    Whole(Vec<Record>),
+    /// Those the whole trail on disk hasn't.
+    Latest(Vec<Record>),
+}
+
+impl Part {
+    /// Writes it; whether it's kept.
+    fn keep(&self) -> bool {
+        match self {
+            Self::Whole(records) => cache::keep_send_trail(Some(records)),
+            Self::Latest(records) => {
+                cache::keep_send_trail_latest((!records.is_empty()).then_some(records));
+                true
+            }
+        }
+    }
 }
 
 impl Trail {
+    /// The trail as it was on disk: the whole one, and the records written
+    /// apart since. One in both, after a crash between the two, counts once.
+    fn read(whole: Vec<Record>, latest: Vec<Record>) -> Self {
+        let mut trail = Self {
+            kept: whole.len(),
+            records: whole,
+            rewrite: false,
+        };
+        for record in latest {
+            trail.add(record);
+        }
+        // A BACKCORD before 1.9.9 recorded after those apart, which it didn't
+        // know of: the oldest go first.
+        if !trail.records.is_sorted_by_key(|record| record.at) {
+            trail.records.sort_by_key(|record| record.at);
+            trail.rewrite = true;
+        }
+        trail
+    }
+
+    /// Has the next write be the whole trail if some of it isn't there yet;
+    /// whether that is so.
+    fn fold(&mut self) -> bool {
+        self.rewrite |= self.kept < self.records.len();
+        self.rewrite
+    }
+
+    /// What's to be written now: only the newest records, unless there are
+    /// more than [`LATEST`] or one of the others went. A whole trail counts
+    /// as written from here on.
+    fn part(&mut self) -> Part {
+        let latest = self.records.get(self.kept..).unwrap_or_default();
+        if !self.rewrite && latest.len() <= LATEST {
+            return Part::Latest(latest.to_vec());
+        }
+        self.kept = self.records.len();
+        self.rewrite = false;
+        Part::Whole(self.records.clone())
+    }
+
     /// Adds a record, unless it's there; the oldest past [`MOST`] go.
     pub fn add(&mut self, record: Record) -> bool {
         if self.records.iter().rev().any(|kept| kept.id == record.id) {
@@ -342,14 +409,21 @@ impl Trail {
         self.records.push(record);
         let over = self.records.len().saturating_sub(MOST);
         self.records.drain(..over);
+        self.kept = self.kept.saturating_sub(over);
         true
     }
 
     /// Takes out the record of message `id`.
     pub fn remove(&mut self, id: &str) -> bool {
-        let before = self.records.len();
-        self.records.retain(|record| record.id != id);
-        self.records.len() != before
+        let Some(place) = self.records.iter().rposition(|record| record.id == id) else {
+            return false;
+        };
+        self.records.remove(place);
+        if place < self.kept {
+            self.kept -= 1;
+            self.rewrite = true;
+        }
+        true
     }
 }
 
@@ -362,9 +436,13 @@ struct Store {
 static STORE: Mutex<Store> = Mutex::new(Store {
     trail: Trail {
         records: Vec::new(),
+        kept: 0,
+        rewrite: false,
     },
     owner: None,
 });
+/// Held by the one writing, so an older one never lands last.
+static WRITING: Mutex<()> = Mutex::new(());
 /// The account whose trail was asked to be read.
 static ASKED: Mutex<Option<String>> = Mutex::new(None);
 /// Counts the trail's changes, so the window reads it again only then.
@@ -416,14 +494,17 @@ pub fn start_reading(me: &str) {
 /// Writes the trail and lets go of it, as BACKCORD leaves its account: a
 /// write still waiting would keep it as the next account's.
 pub(crate) fn leave_account() {
+    let writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let left = {
         let mut store = store();
-        let records = std::mem::take(&mut store.trail.records);
-        store.owner.take().map(|_| records)
+        let trail = std::mem::take(&mut store.trail);
+        store.owner.take().map(|_| trail)
     };
-    if let Some(records) = left {
-        cache::keep_send_trail(Some(&records));
+    if let Some(mut trail) = left {
+        trail.fold();
+        trail.part().keep();
     }
+    drop(writing);
     *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
     VERSION.fetch_add(1, Ordering::Relaxed);
 }
@@ -440,22 +521,28 @@ pub fn load(me: &str) {
     if read_for(me) || !cache::keeps_files() {
         return;
     }
-    let kept: Vec<Record> = cache::send_trail().unwrap_or_default();
+    let (whole, latest) = (cache::send_trail(), cache::send_trail_latest());
+    let all = cache::Halves::SendTrail.all_read([whole.is_some(), latest.is_some()]);
+    let kept = Trail::read(whole.unwrap_or_default(), latest.unwrap_or_default());
     {
         let mut store = store();
         if store.owner.as_deref() == Some(me) {
             return;
         }
-        let caught = std::mem::take(&mut store.trail.records);
-        store.trail.records = kept;
+        let caught = std::mem::replace(&mut store.trail, kept);
         if store.owner.is_none() {
-            for record in caught {
+            for record in caught.records {
                 store.trail.add(record);
             }
         }
         store.owner = Some(me.to_owned());
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
+    // BACKCORD ended without closing: what was written apart goes in the whole
+    // trail at once.
+    if all {
+        save(true, false);
+    }
 }
 
 /// Adds a record.
@@ -474,10 +561,22 @@ pub fn remove(id: &str) {
 
 /// Empties the trail, on disk too. Nothing on Discord changes.
 pub fn clear() {
-    store().trail.records.clear();
+    store().trail = Trail {
+        rewrite: true,
+        ..Trail::default()
+    };
     VERSION.fetch_add(1, Ordering::Relaxed);
     if cache::keeps_files() {
-        std::thread::spawn(|| cache::keep_send_trail(None::<&()>));
+        std::thread::spawn(|| {
+            {
+                let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+                cache::keep_send_trail(None::<&()>);
+                // Those recorded meanwhile may have been written, and gone.
+                store().trail.rewrite = true;
+            }
+            // Written over, should the file not have let itself be deleted.
+            changed();
+        });
     }
 }
 
@@ -495,23 +594,32 @@ fn changed() {
     }
 }
 
-/// Writes the trail at once if a write is waiting, as BACKCORD closes.
+/// Writes what isn't in the whole trail there at once, as BACKCORD closes: the
+/// next BACKCORD may be one that reads nothing else.
 pub fn flush() {
-    if SAVING.swap(false, Ordering::AcqRel) {
-        write();
-    }
+    save(true, SAVING.swap(false, Ordering::AcqRel));
 }
 
-/// Writes the trail, unless it wasn't read yet.
+/// Writes what changed of the trail.
 fn write() {
-    let records = {
-        let store = store();
-        if store.owner.is_none() {
+    save(false, true);
+}
+
+/// Writes what changed of the trail, unless it wasn't read yet. To `fold` is
+/// to write all of it when some is only written apart, and nothing otherwise,
+/// but for a change `waiting`.
+fn save(fold: bool, waiting: bool) {
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let part = {
+        let mut store = store();
+        if store.owner.is_none() || (fold && !store.trail.fold() && !waiting) {
             return;
         }
-        store.trail.records.clone()
+        store.trail.part()
     };
-    cache::keep_send_trail(Some(&records));
+    if !part.keep() {
+        store().trail.rewrite = true;
+    }
 }
 
 #[cfg(test)]
@@ -573,6 +681,48 @@ mod tests {
         assert!(trail.remove("1"));
         assert!(!trail.remove("1"));
         assert_eq!(trail.records.len(), 1);
+    }
+
+    /// Each message sent wrote all 20,000 again.
+    #[test]
+    fn only_the_newest_records_are_written_until_an_older_one_goes() {
+        let sent = |id: u64| record(&id.to_string(), id, false);
+        let mut trail = Trail::read((0..1000).map(sent).collect(), vec![sent(1000)]);
+        trail.add(sent(1001));
+        assert_eq!(trail.part(), Part::Latest(vec![sent(1000), sent(1001)]));
+        // A new one deleted leaves the whole trail as it is.
+        assert!(trail.remove("1001"));
+        assert_eq!(trail.part(), Part::Latest(vec![sent(1000)]));
+        // An older one is only in the whole trail, which goes without it.
+        assert!(trail.remove("3"));
+        let Part::Whole(whole) = trail.part() else {
+            panic!("the whole trail");
+        };
+        assert_eq!(whole.len(), 1000);
+        assert!(!whole.iter().any(|record| record.id == "3"));
+        assert_eq!(trail.part(), Part::Latest(vec![]));
+        // What's read is what was there, once, after a crash in between too.
+        let again = Trail::read(whole, vec![sent(1000)]);
+        assert_eq!(again.records, trail.records);
+        // Recorded by an earlier BACKCORD, which reads only the whole trail,
+        // after those apart: they're put in order.
+        let mut mixed = Trail::read(vec![sent(1), sent(3)], vec![sent(2)]);
+        assert_eq!(mixed.records, [sent(1), sent(2), sent(3)]);
+        assert!(matches!(mixed.part(), Part::Whole(_)));
+        // Past so many, all is written once.
+        for id in 0..=LATEST as u64 {
+            trail.add(sent(2000 + id));
+        }
+        assert!(matches!(trail.part(), Part::Whole(_)));
+        // As BACKCORD closes, all goes in the whole trail.
+        assert!(!trail.fold(), "it's all there");
+        trail.add(sent(9000));
+        assert!(trail.fold());
+        assert!(matches!(trail.part(), Part::Whole(whole) if whole == trail.records));
+        // The oldest going at the most kept isn't a change to write.
+        let mut full = Trail::read((0..MOST as u64).map(sent).collect(), vec![]);
+        full.add(sent(MOST as u64));
+        assert_eq!(full.part(), Part::Latest(vec![sent(MOST as u64)]));
     }
 
     #[test]

@@ -2,7 +2,10 @@
 //! kept, searched and filtered; secrets never show in a payload or a
 //! request; its texts stay inside the panel.
 
-use backcord_core::backcord_discord::devtools::{self as kept, Kind, Source};
+use backcord_core::{
+    backcord_discord::devtools::{self as kept, Kind, Source},
+    held::Row,
+};
 use iced::{
     Rectangle, Settings, Size,
     keyboard::{self, Key, key},
@@ -239,6 +242,10 @@ fn its_texts_stay_inside_the_panel() {
     );
     let long = kept::events().into_iter().last().expect("kept");
     app.devtools.expanded = Some(long.id);
+    app.devtools.memory.rows = std::sync::Arc::new(vec![
+        Row::new("Chat", "Messages of the channels kept", 5_000_000, 4321),
+        Row::new("Graphics card", "a_long_label_".repeat(12), 7_000, 1).part(),
+    ]);
     for frame in [Size::new(1120.0, 760.0), Size::new(560.0, 600.0)] {
         app.shell.frame = frame;
         for tab in [
@@ -265,4 +272,30 @@ fn its_texts_stay_inside_the_panel() {
             }
         }
     }
+}
+
+#[test]
+fn stores_shows_where_the_memory_is() {
+    let (mut app, _folder) = preview();
+    app.devtools.open = true;
+    app.devtools.tab = Tab::Stores;
+    app.devtools.search = "where the memory is".into();
+    assert!(!showing(&app, "Where the memory is"), "nothing read yet");
+    app.devtools.memory.rows = std::sync::Arc::new(vec![
+        Row::new("Chat", "Messages of the channels kept", 5_000_000, 4321),
+        Row::new("Graphics card", "image atlas", 7_000, 1).part(),
+    ]);
+    for words in [
+        "Where the memory is",
+        "Messages of the channels kept",
+        "5.0 MB",
+        "4321",
+        "image atlas",
+    ] {
+        assert!(showing(&app, words), "{words}");
+    }
+    app.devtools.search = "channels kept".into();
+    assert!(showing(&app, "4321") && !showing(&app, "image atlas"));
+    app.devtools.folded.insert("Where the memory is");
+    assert!(showing(&app, "Where the memory is") && !showing(&app, "4321"));
 }

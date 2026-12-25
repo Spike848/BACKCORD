@@ -81,9 +81,9 @@ impl Publisher {
 
     /// Notes that the account may have changed, as with the passive updates
     /// of servers not on screen, most of which tell of messages in channels
-    /// already unread or muted: as [`Self::changed`], but a snapshot that
-    /// shows nothing new isn't sent, as each one sent has the window made
-    /// again.
+    /// already unread or muted, or a voice state said again: as
+    /// [`Self::changed`], but a snapshot that shows nothing new isn't sent,
+    /// as each one sent has the window made again.
     pub(super) fn perhaps(&mut self) {
         self.soon();
     }
@@ -97,12 +97,12 @@ impl Publisher {
     }
 
     /// Notes a change that only shows in the window, as a server's unread
-    /// marks do: as [`Self::changed`], but with the window out of sight it
+    /// marks do: as [`Self::perhaps`], since a message counted where no
+    /// badge shows it changes none, but with the window out of sight it
     /// gathers with those after it for longer.
     pub(super) fn counted(&mut self) {
-        self.sure = true;
         if !HIDDEN.load(Ordering::SeqCst) {
-            self.changed();
+            self.soon();
         } else if !self.stale {
             self.stale = true;
             self.unhurried = true;
@@ -215,8 +215,44 @@ mod tests {
         assert!(sent(&mut tracker, member.clone()), "someone new is known");
         assert!(!sent(&mut tracker, member));
 
-        // What surely changed goes out whatever it shows.
+        // So do a voice state said again and a member's change of what
+        // nothing shows, which the servers on screen send by themselves.
+        let mut applied = |tracker: &mut Tracker, event: Event, data: Value| {
+            watcher.mark_unchanged();
+            tracker.apply(&event, &data);
+            publisher.perhaps();
+            publisher.publish(tracker, &lists);
+            watcher.has_changed().unwrap()
+        };
+        let state = |muted: bool| {
+            json!({"guild_id": "10", "user_id": "2", "channel_id": "12",
+                "session_id": "a", "self_mute": muted})
+        };
+        assert!(applied(&mut tracker, Event::VoiceStateUpdate, state(true)));
+        assert!(!applied(&mut tracker, Event::VoiceStateUpdate, state(true)));
+        let member = |nick: &str, pending: bool| {
+            json!({"guild_id": "10", "nick": nick, "roles": [], "pending": pending,
+                "user": {"id": "3", "username": "cid"}})
+        };
+        assert!(applied(
+            &mut tracker,
+            Event::GuildMemberUpdate,
+            member("C", true)
+        ));
+        assert!(!applied(
+            &mut tracker,
+            Event::GuildMemberUpdate,
+            member("C", false)
+        ));
+
+        // Counted, a message sends nothing the marks don't show.
         watcher.mark_unchanged();
+        publisher.counted();
+        assert!(publisher.stale());
+        publisher.publish(&mut tracker, &lists);
+        assert!(!watcher.has_changed().unwrap(), "no mark changed");
+
+        // What surely changed goes out whatever it shows.
         publisher.changed();
         publisher.publish(&mut tracker, &lists);
         assert!(watcher.has_changed().unwrap());

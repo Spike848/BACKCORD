@@ -767,7 +767,7 @@ impl Denoised {
             .iter()
             .zip(frame.chunks_exact_mut(2))
         {
-            let sample = value.round().clamp(-32768.0, 32767.0) as i16;
+            let sample = crate::voice_compressor::sample(*value);
             both[0] = sample;
             both[1] = sample;
         }
@@ -802,7 +802,7 @@ impl VoiceEffects {
             // and the de-esser all work on the voice without its noise.
             if chosen.denoise {
                 // Past eight, a new voice gets the light one: each
-                // DeepFilterNet takes tens of MiB.
+                // DeepFilterNet takes over 1% of a core.
                 let heavy = |denoised: &Denoised| !denoised.low_latency;
                 let low_latency = chosen.denoise_low_latency
                     || (!self.denoisers.get(&user).is_some_and(heavy)
@@ -903,6 +903,15 @@ fn spare_frame() -> Vec<i16> {
     spare.unwrap_or_else(|| vec![0; FRAME_SAMPLES])
 }
 
+/// The bytes of the frames kept, and how many there are.
+pub(crate) fn spare_held() -> (u64, usize) {
+    let spare = SPARE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let samples: usize = spare.iter().map(Vec::capacity).sum();
+    ((samples * size_of::<i16>()) as u64, spare.len())
+}
+
 fn recycle(frame: Vec<i16>) {
     let mut spare = SPARE
         .lock()
@@ -969,9 +978,7 @@ fn mix(
         }
     }
     for (sample, total) in out.iter_mut().zip(sum) {
-        *sample = total
-            .round()
-            .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
+        *sample = crate::voice_compressor::sample(total);
     }
 }
 

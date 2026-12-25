@@ -24,6 +24,9 @@ const MOVE_GAP_MS: u64 = 10_000;
 /// again, in ms, while the join is still on its way.
 pub const ANCHOR_GAP_MS: u64 = 3_000;
 
+/// The least between two looks at the voice automations' timers, in ms.
+pub const LOOK_MS: u64 = 500;
+
 /// What the voice automations are set to; each off, empty or none unless
 /// turned on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -91,7 +94,7 @@ pub fn voice_automations() -> VoiceAutomations {
         .clone()
 }
 
-/// Exit Sounds waits to leave: the window ticks until it does.
+/// Exit Sounds waits to leave, once [`Application::voice_due`] comes.
 pub fn leaving_soon() -> bool {
     LEAVING.load(Ordering::Relaxed)
 }
@@ -110,8 +113,10 @@ pub(super) struct VoiceAutoState {
     moved_at: u64,
     /// Whether a server mute was last seen on this account.
     server_muted: bool,
-    /// When this account last spoke, or was muted, in ms.
+    /// When this account last spoke, or was muted, in ms, and whether it
+    /// still was when last seen: the silence starts as that ends.
     spoke_at: u64,
+    quiet: bool,
     /// When Exit Sounds played its sound, while leaving waits.
     leaving_since: Option<u64>,
     /// Status While Active: the status worn before, and the one it put on
@@ -123,6 +128,11 @@ pub(super) struct VoiceAutoState {
     followed: HashSet<String>,
     /// When Anchor last went to its person's channel, in ms.
     anchored_at: Option<u64>,
+    /// When the timers were last looked at, in ms, how often, and how the
+    /// automations and Auto Unmute were set then.
+    looked_at: u64,
+    looks: u64,
+    looked: Option<(VoiceAutomations, bool)>,
 }
 
 impl Application {
@@ -132,6 +142,7 @@ impl Application {
         let config = voice_automations();
         if !config.any() && self.voice_auto.status_before.is_none() {
             self.voice_auto.room = None;
+            self.voice_auto.quiet = false;
             return vec![];
         }
         self.run_voice_automations(&config, crate::clock::now_ms())
@@ -145,6 +156,7 @@ impl Application {
         if self.state.preview {
             return vec![];
         }
+        self.note_speech(now);
         // Those last seen in the channel stand until Discord says who is in
         // it: they'd all pass for just arrived. A call joined since has its
         // own, there first.
@@ -204,16 +216,6 @@ impl Application {
             .cloned()
             .collect();
         self.voice_auto.seen.clone_from(&others);
-        if self.state.voice.muted
-            || self
-                .state
-                .voice
-                .participants
-                .iter()
-                .any(|person| person.local && person.speaking)
-        {
-            self.voice_auto.spoke_at = now;
-        }
         // Ask Me To Mute.
         let mine = people
             .iter()
@@ -269,6 +271,40 @@ impl Application {
             effects.extend(self.anchor(&room, anchor, now));
         }
         effects
+    }
+
+    /// Whether this account is muted or speaks, for Auto Mute.
+    fn muted_or_speaking(&self) -> bool {
+        let voice = &self.state.voice;
+        voice.muted
+            || voice
+                .participants
+                .iter()
+                .any(|person| person.local && person.speaking.now())
+    }
+
+    /// When this account last spoke or was muted, in Unix ms: as it was seen
+    /// ([`Self::note_speech`]), or as its light says of the words since,
+    /// which nothing else tells.
+    fn quiet_since(&self) -> u64 {
+        let said = self
+            .state
+            .voice
+            .participants
+            .iter()
+            .find(|person| person.local)
+            .map_or(0, |person| person.speaking.ended());
+        self.voice_auto.spoke_at.max(said)
+    }
+
+    /// Notes whether this account speaks, as each change of the call and
+    /// each look finds it.
+    fn note_speech(&mut self, now: u64) {
+        let quiet = !self.muted_or_speaking();
+        if !quiet || !self.voice_auto.quiet {
+            self.voice_auto.spoke_at = now;
+        }
+        self.voice_auto.quiet = quiet;
     }
 
     /// The voice channel of a Discord server, or of any for none, someone
@@ -436,7 +472,7 @@ impl Application {
     }
 
     /// Exit Sounds: leaving a Discord call plays its sound first, and leaves
-    /// after [`EXIT_WAIT_MS`], as the window's ticks come; none when it
+    /// after [`EXIT_WAIT_MS`], as [`Self::voice_due`] says; none when it
     /// doesn't, and the leave goes now.
     pub(super) fn exit_sound(&mut self) -> Option<Vec<Effect>> {
         let sound = voice_automations().exit_sound?;
@@ -484,8 +520,70 @@ impl Application {
         }
     }
 
-    /// The window's tick while in voice: Exit Sounds' leave, once its sound
-    /// played, and Auto Mute's after a silence.
+    /// When the voice automations' timers are next to be looked at with
+    /// [`Action::VoiceAutomationsTick`], in Unix ms, and how many looks
+    /// there were, so the same moment asked for after a look is another
+    /// one. None while nothing waits: what the call and the lists say comes
+    /// by itself.
+    pub fn voice_due(&self) -> Option<(u64, u64)> {
+        self.voice_due_with(&voice_automations())
+    }
+
+    fn voice_due_with(&self, config: &VoiceAutomations) -> Option<(u64, u64)> {
+        let auto = &self.voice_auto;
+        let voice = &self.state.voice;
+        let mut times = Vec::new();
+        if let Some(since) = auto.leaving_since {
+            times.push(since.saturating_add(EXIT_WAIT_MS));
+        }
+        if self.state.rejoining.is_some() && !voice.active() {
+            times.push(self.rejoined_at.saturating_add(calls::RETRY_MS));
+        }
+        if voice.active() {
+            let unmute = self.state.auto_unmute;
+            let same = auto
+                .looked
+                .as_ref()
+                .is_some_and(|(looked, unmuted)| looked == config && *unmuted == unmute);
+            // Set otherwise since: what's set may have to act at once.
+            if (config.any() || unmute) && !same {
+                times.push(0);
+            }
+            if unmute
+                && self
+                    .unmute_seen
+                    .as_ref()
+                    .is_some_and(|(_, muted, deafened)| *muted || *deafened)
+            {
+                let tried = self.unmuted_at.max(auto.looked_at);
+                times.push(tried.saturating_add(calls::RETRY_MS + LOOK_MS));
+            }
+            if config.anchor.is_some()
+                && let Some(at) = auto.anchored_at
+                && auto.looked_at < at.saturating_add(ANCHOR_GAP_MS)
+            {
+                times.push(at.saturating_add(ANCHOR_GAP_MS + LOOK_MS));
+            }
+            if config.mute_after > 0 && voice.phase == Phase::Connected && !voice.muted {
+                // Nothing says when they stop: while they speak, it's looked
+                // at again a silence later.
+                let from = if self.muted_or_speaking() {
+                    auto.looked_at
+                } else {
+                    self.quiet_since()
+                };
+                times.push(from.saturating_add(config.mute_after.saturating_mul(60_000)));
+            }
+        }
+        let first = times.into_iter().min()?;
+        Some((
+            first.max(auto.looked_at.saturating_add(LOOK_MS)),
+            auto.looks,
+        ))
+    }
+
+    /// A look at the timers, as [`Self::voice_due`] comes: Exit Sounds'
+    /// leave, once its sound played, and Auto Mute's after a silence.
     pub(super) fn voice_automations_tick(&mut self) -> Vec<Effect> {
         let config = voice_automations();
         let now = crate::clock::now_ms();
@@ -500,6 +598,10 @@ impl Application {
         config: &VoiceAutomations,
         now: u64,
     ) -> Vec<Effect> {
+        self.voice_auto.looked_at = now;
+        self.voice_auto.looks += 1;
+        self.voice_auto.looked = Some((config.clone(), self.state.auto_unmute));
+        self.note_speech(now);
         if let Some(since) = self.voice_auto.leaving_since {
             if !self.state.voice.active() {
                 self.voice_auto.leaving_since = None;
@@ -522,20 +624,13 @@ impl Application {
                 return effects;
             }
         }
-        let voice = &self.state.voice;
-        if config.mute_after == 0 || voice.phase != Phase::Connected {
-            return vec![];
-        }
-        if voice.muted
-            || voice
-                .participants
-                .iter()
-                .any(|person| person.local && person.speaking)
+        if config.mute_after == 0
+            || self.state.voice.phase != Phase::Connected
+            || self.muted_or_speaking()
         {
-            self.voice_auto.spoke_at = now;
             return vec![];
         }
-        if now.saturating_sub(self.voice_auto.spoke_at) < config.mute_after.saturating_mul(60_000) {
+        if now.saturating_sub(self.quiet_since()) < config.mute_after.saturating_mul(60_000) {
             return vec![];
         }
         self.voice_auto.spoke_at = now;
@@ -715,6 +810,118 @@ mod tests {
             voice_commands(&effects)[..],
             [voice::Command::Mute(true)]
         ));
+    }
+
+    /// The window looked twice a second for the whole call.
+    #[test]
+    fn the_timers_say_when_they_are_due_and_nothing_else_is_looked_at() {
+        let mut app = in_voice();
+        put(&mut app, ROOM, &["me"]);
+        let off = VoiceAutomations::default();
+        assert_eq!(app.voice_due_with(&off), None);
+
+        // Set just now: one look, then nothing for what the lists tell.
+        let told = VoiceAutomations {
+            follow_majority: true,
+            ..Default::default()
+        };
+        app.run_voice_automations(&told, 1_000);
+        assert_eq!(app.voice_due_with(&told), Some((LOOK_MS, 0)));
+        app.tick_voice_automations(&told, 1_000);
+        assert_eq!(app.voice_due_with(&told), None);
+
+        // Auto Mute: at the silence's end; while speaking, another later.
+        let config = VoiceAutomations {
+            mute_after: 2,
+            ..Default::default()
+        };
+        app.tick_voice_automations(&config, 10_000);
+        assert_eq!(app.voice_due_with(&config), Some((121_000, 2)));
+        app.state.voice.participants = vec![voice::Participant {
+            id: "me".into(),
+            user: "me".into(),
+            person: "me".into(),
+            local: true,
+            muted: false,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            speaking: true.into(),
+            connected: true,
+            problem: None,
+            streaming: false,
+            video: None,
+            avatar: None,
+            decoration: None,
+            audience: false,
+            requested_to_speak: None,
+        }];
+        app.run_voice_automations(&config, 60_000);
+        assert_eq!(app.voice_due_with(&config), Some((130_000, 2)));
+        // A long word, of which nothing says more until it ends.
+        app.state.voice.participants[0].speaking = false.into();
+        app.run_voice_automations(&config, 200_000);
+        assert_eq!(app.voice_due_with(&config), Some((320_000, 2)));
+        assert!(app.tick_voice_automations(&config, 319_999).is_empty());
+        // A look that did nothing is followed by another, never at once.
+        assert_eq!(app.voice_due_with(&config), Some((320_499, 3)));
+        assert!(!app.tick_voice_automations(&config, 320_499).is_empty());
+
+        // Exit Sounds and Anti-Disconnect.
+        app.voice_auto.leaving_since = Some(400_000);
+        assert_eq!(
+            app.voice_due_with(&config).map(|(at, _)| at),
+            Some(400_000 + EXIT_WAIT_MS)
+        );
+        app.voice_auto.leaving_since = None;
+        app.state.voice = voice::State::default();
+        assert_eq!(app.voice_due_with(&config), None, "out of voice");
+        app.state.rejoining = Some(ROOM.into());
+        app.rejoined_at = 500_000;
+        assert_eq!(
+            app.voice_due_with(&config).map(|(at, _)| at),
+            Some(500_000 + calls::RETRY_MS)
+        );
+    }
+
+    /// Words said between two looks, of which nothing told, put the mute
+    /// off: only the light knows of them.
+    #[test]
+    fn words_nothing_told_of_put_auto_mute_off() {
+        let mut app = in_voice();
+        put(&mut app, ROOM, &["me"]);
+        let config = VoiceAutomations {
+            mute_after: 2,
+            ..Default::default()
+        };
+        let light = voice::Light::default();
+        app.state.voice.participants = vec![voice::Participant {
+            id: "me".into(),
+            user: "me".into(),
+            person: "me".into(),
+            local: true,
+            muted: false,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            speaking: light.clone(),
+            connected: true,
+            problem: None,
+            streaming: false,
+            video: None,
+            avatar: None,
+            decoration: None,
+            audience: false,
+            requested_to_speak: None,
+        }];
+        let start = crate::clock::now_ms();
+        app.tick_voice_automations(&config, start - 120_000);
+        voice::turn([(&light, true)]);
+        voice::turn([(&light, false)]);
+        assert!(app.tick_voice_automations(&config, start).is_empty());
+        let (due, _) = app.voice_due_with(&config).expect("a silence goes on");
+        assert!(due >= start + 120_000, "from the last word");
+        assert!(!app.tick_voice_automations(&config, due).is_empty());
     }
 
     #[test]

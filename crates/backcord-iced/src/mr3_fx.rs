@@ -8,7 +8,12 @@
 //! moves once a second.
 
 use std::{
-    sync::atomic::{AtomicBool, AtomicU8, Ordering},
+    cell::RefCell,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -26,6 +31,7 @@ use crate::{
     app::{App, Message},
     layout::Prefs,
     settings::mr3_plugins::{self as plugins, Mr3},
+    swaps::{self, Step},
     theme::Theme,
 };
 
@@ -268,6 +274,7 @@ pub fn backdrop(app: &App) -> Option<Element<'_, Message>> {
 
 /// The shader program: the pack, how fast, how far apart its frames are
 /// (none for each of the screen's) and their time limit.
+#[derive(Clone, Copy)]
 struct Fx {
     pack: u8,
     speed: f32,
@@ -322,12 +329,96 @@ impl Pace {
     }
 }
 
+/// How far the pack has got: moved on between the window's whole frames
+/// too, with no widget asked.
 #[derive(Default)]
-struct FxState {
+struct FxState(Rc<RefCell<Going>>);
+
+#[derive(Default)]
+struct Going {
     start: Option<Instant>,
     pace: Pace,
-    seconds: f32,
     governor: Governor,
+    moment: Arc<Moment>,
+}
+
+/// What a frame of the pack shows, read by the shader each time the window
+/// is presented: the bits of its seconds, before its speed, and its detail.
+#[derive(Debug, Default)]
+struct Moment {
+    seconds: AtomicU32,
+    detail: AtomicU32,
+}
+
+impl Moment {
+    fn put(place: &AtomicU32, value: f32) {
+        place.store(value.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Its seconds and its detail.
+    fn read(&self) -> [f32; 2] {
+        [&self.seconds, &self.detail].map(|bits| f32::from_bits(bits.load(Ordering::Relaxed)))
+    }
+}
+
+impl Fx {
+    /// How far apart its frames are now; none for each of the screen's.
+    fn every(&self, level: u8) -> Option<Duration> {
+        let screen = crate::video::screen_period();
+        if backcord_iced_kit::widgets::game_mode() {
+            Some(backcord_iced_kit::widgets::paced(
+                self.frame.unwrap_or(screen),
+            ))
+        } else if level >= FEWER_FRAMES {
+            Some(self.frame.unwrap_or(screen) * 2)
+        } else {
+            self.frame
+        }
+    }
+
+    /// The window is drawn at `now`: the pack moves on to it. When its next
+    /// frame is due; none while it stands still.
+    fn go(&self, going: &mut Going, now: Instant) -> Option<window::RedrawRequest> {
+        let start = *going.start.get_or_insert(now);
+        let detail = |level: u8| if level >= LESS_DETAIL { 0.0 } else { 1.0 };
+        Moment::put(&going.moment.detail, detail(going.governor.level));
+        if !self.moving || going.governor.level >= STILL {
+            LEVEL.store(going.governor.level, Ordering::Relaxed);
+            going.pace = Pace::default();
+            return None;
+        }
+        let every = self.every(going.governor.level);
+        // The window may be on another screen, slower than the main one: no
+        // frame a 60 Hz one had it wait for is late.
+        let period = crate::video::screen_period().max(Duration::from_micros(16_667));
+        if let Some(late) = going.pace.frame(now, every, period) {
+            going.governor.frame(late, self.limit);
+        }
+        LEVEL.store(going.governor.level, Ordering::Relaxed);
+        Moment::put(&going.moment.detail, detail(going.governor.level));
+        let seconds = now.saturating_duration_since(start).as_secs_f32();
+        Moment::put(&going.moment.seconds, seconds);
+        Some(match (every, going.pace.0) {
+            (Some(_), Some(due)) => window::RedrawRequest::At(due),
+            _ => window::RedrawRequest::NextFrame,
+        })
+    }
+
+    /// [`Fx::go`] with nothing else of the window drawn, once its frame is
+    /// due; whether it moved.
+    fn alone(&self, going: &mut Going, now: Instant) -> (Step, bool) {
+        if self.every(going.governor.level).is_some()
+            && let Some(due) = going.pace.0
+            && now < due
+        {
+            return (Step::Next(Some(due)), false);
+        }
+        match self.go(going, now) {
+            Some(window::RedrawRequest::At(due)) => (Step::Next(Some(due)), true),
+            Some(_) => (Step::Next(Some(now)), true),
+            None => (Step::Whole, false),
+        }
+    }
 }
 
 impl shader::Program<Message> for Fx {
@@ -344,45 +435,27 @@ impl shader::Program<Message> for Fx {
         let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
             return None;
         };
-        let start = *state.start.get_or_insert(*now);
-        if !self.moving || state.governor.level >= STILL {
-            LEVEL.store(state.governor.level, Ordering::Relaxed);
-            state.pace = Pace::default();
-            return None;
-        }
-        let screen = crate::video::screen_period();
-        let every = if backcord_iced_kit::widgets::game_mode() {
-            Some(backcord_iced_kit::widgets::paced(
-                self.frame.unwrap_or(screen),
-            ))
-        } else if state.governor.level >= FEWER_FRAMES {
-            Some(self.frame.unwrap_or(screen) * 2)
-        } else {
-            self.frame
+        let request = self.go(&mut state.0.borrow_mut(), *now)?;
+        let due = match request {
+            window::RedrawRequest::At(due) => due,
+            _ => *now,
         };
-        // The window may be on another screen, slower than the main one: no
-        // frame a 60 Hz one had it wait for is late.
-        let period = screen.max(Duration::from_micros(16_667));
-        if let Some(late) = state.pace.frame(*now, every, period) {
-            state.governor.frame(late, self.limit);
-        }
-        LEVEL.store(state.governor.level, Ordering::Relaxed);
-        state.seconds = now.saturating_duration_since(start).as_secs_f32();
-        Some(match (every, state.pace.0) {
-            (Some(_), Some(due)) => shader::Action::request_redraw_at(due),
+        // Its next frame alone, where it can be.
+        swaps::asks(|| swaps::Name::Background, due).map(|due| match request {
+            window::RedrawRequest::At(_) => shader::Action::request_redraw_at(due),
             _ => shader::Action::request_redraw(),
         })
     }
 
     fn draw(&self, state: &FxState, _cursor: mouse::Cursor, _bounds: Rectangle) -> Frame {
+        let (fx, going) = (*self, state.0.clone());
+        swaps::drew_shader(swaps::Name::Background, move |now| {
+            fx.alone(&mut going.borrow_mut(), now)
+        });
         Frame {
             pack: f32::from(self.pack),
-            seconds: state.seconds * self.speed,
-            detail: if state.governor.level >= LESS_DETAIL {
-                0.0
-            } else {
-                1.0
-            },
+            speed: self.speed,
+            moment: state.0.borrow().moment.clone(),
             accent: self.accent,
             base: self.base,
         }
@@ -393,8 +466,8 @@ impl shader::Program<Message> for Fx {
 #[derive(Debug)]
 pub struct Frame {
     pack: f32,
-    seconds: f32,
-    detail: f32,
+    speed: f32,
+    moment: Arc<Moment>,
     accent: [f32; 4],
     base: [f32; 4],
 }
@@ -404,14 +477,15 @@ impl Frame {
     /// the target's pixels, then the time, pack and detail, the accent and
     /// the ground.
     fn uniforms(&self, bounds: &Rectangle, scale: f32) -> [f32; 16] {
+        let [seconds, detail] = self.moment.read();
         [
             bounds.x * scale,
             bounds.y * scale,
             bounds.width * scale,
             bounds.height * scale,
-            self.seconds,
+            seconds * self.speed,
             self.pack,
-            self.detail,
+            detail,
             0.0,
             self.accent[0],
             self.accent[1],
@@ -927,6 +1001,39 @@ mod tests {
         assert_eq!(pace.0, Some(due + every), "still on the beat");
     }
 
+    /// Moved on with nothing else of the window drawn, it keeps its pace:
+    /// not before its frame is due, whatever else is presented; then the
+    /// shader reads the new time from the frame it drew. Standing still, only
+    /// a whole redraw says so.
+    #[test]
+    fn it_moves_on_alone_at_its_own_pace() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let mut fx = Fx {
+            pack: 0,
+            speed: 2.0,
+            frame: Some(ms(40)),
+            limit: ms(8),
+            accent: [0.0; 4],
+            base: [0.0; 4],
+            moving: true,
+        };
+        let mut going = Going::default();
+        let shown = going.moment.clone();
+        let next = |at| Step::Next(Some(start + ms(at)));
+        assert!(fx.go(&mut going, start).is_some());
+        assert_eq!(fx.alone(&mut going, start + ms(20)), (next(40), false));
+        assert_eq!(shown.read(), [0.0, 1.0]);
+        assert_eq!(fx.alone(&mut going, start + ms(40)), (next(80), true));
+        assert!((shown.read()[0] - 0.04).abs() < 1e-4, "{:?}", shown.read());
+        // With each of the screen's, at once again.
+        fx.frame = None;
+        assert_eq!(fx.alone(&mut going, start + ms(50)), (next(50), true));
+        going.governor.level = STILL;
+        let (step, moved) = fx.alone(&mut going, start + ms(60));
+        assert!(step == Step::Whole && !moved);
+    }
+
     #[test]
     fn with_none_set_every_frame_of_the_screen_is_the_packs() {
         let start = Instant::now();
@@ -991,8 +1098,11 @@ mod tests {
     fn uniforms_put_the_area_in_pixels() {
         let frame = Frame {
             pack: 2.0,
-            seconds: 3.5,
-            detail: 1.0,
+            speed: 2.0,
+            moment: Arc::new(Moment {
+                seconds: AtomicU32::new(1.75_f32.to_bits()),
+                detail: AtomicU32::new(1.0_f32.to_bits()),
+            }),
             accent: [1.0, 0.0, 0.0, 1.0],
             base: [0.0, 0.0, 0.0, 1.0],
         };

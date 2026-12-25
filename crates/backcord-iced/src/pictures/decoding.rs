@@ -6,6 +6,14 @@
 //! ends. A picture that loops is decoded for its first pass alone, where
 //! that's small enough for its later ones to come from a [`Tape`] of it.
 //!
+//! A thread is woken once a picture is down to about half its frames
+//! ([`Stream::low`]), with [`SPARE`] of it left at the least, not at each
+//! frame shown, and then fills up all of its pictures. One whose frames take
+//! long to decode waits until the quick ones have theirs, so none of those
+//! comes late for it ([`State::pick`]). And pictures that take little go together on one thread rather
+//! than each on its own ([`ENOUGH`]), so a page of avatars wakes one thread
+//! a few times a second.
+//!
 //! A picture stays with the thread it started on, as its decoder can't move
 //! between threads.
 
@@ -30,16 +38,35 @@ const MOST_THREADS: usize = 8;
 const IDLE: Duration = Duration::from_secs(10);
 /// The frames held ready for a picture: as many as fit these bytes, within
 /// [`AHEAD`]. A small picture's many cover the time its file takes to open
-/// again as it loops, and a large one's three a slow frame among them.
+/// again as it loops, and a large one's three a slow frame among them. A
+/// fast one holds as many as last twice [`SPARE`], a large one of them one
+/// more than last it once.
 const AHEAD_BYTES: usize = 3 * 1024 * 1024;
-const AHEAD: std::ops::RangeInclusive<usize> = 3..=8;
-/// How long the frames held ready last for a picture that plays from its
-/// tape, in milliseconds, within the same bounds: none waits for a file to
-/// open or decode, so it needs no more.
-const TAPED_AHEAD: u64 = 100;
+const AHEAD: usize = 8;
+/// How long the frames ready still last, in milliseconds, when more are
+/// made, whatever they are: the thread may be at another picture's slow
+/// frame just then.
+const SPARE: u64 = 80;
+/// The fewest frames still ready then.
+const SPARE_FRAMES: usize = 2;
 /// The frames left behind in one turn by a picture that starts further on:
-/// the thread's other pictures get theirs in between.
+/// the thread's other pictures get theirs in between. No more once they
+/// took [`SLOW`].
 const SKIPS: usize = 4;
+/// A picture is slow while a frame of it takes this long to make: the
+/// thread's quick ones go before it.
+const SLOW: Duration = Duration::from_millis(8);
+/// The turns the quick ones may take before a slow one gets one all the
+/// same: more than filling them all up takes, unless the thread can't keep
+/// up with them alone.
+const PATIENCE: u64 = 1024;
+
+/// The pixels a second a thread takes to decode before a new picture goes to
+/// another: some ten avatars 128 across, about a tenth of a core.
+const ENOUGH: u64 = 4_000_000;
+/// How many times less than decoding it takes to play a picture from its
+/// tape.
+const TAPED_COSTS: u64 = 8;
 
 static THREADS: LazyLock<Vec<Worker>> = LazyLock::new(|| {
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
@@ -62,12 +89,58 @@ pub(crate) fn threads() -> usize {
     THREADS.len()
 }
 
+/// Runs `run` after `delay`, on one of the threads that decode: one that
+/// runs already, asleep most of the time, rather than a new one. Whether it
+/// will.
+pub(crate) fn later(delay: Duration, run: impl FnOnce() + Send + 'static) -> bool {
+    let running = THREADS.iter().find(|worker| worker.state().running);
+    let Some(worker) = running.or(THREADS.first()) else {
+        return false;
+    };
+    let mut state = worker.state();
+    if !worker.runs(&mut state) {
+        return false;
+    }
+    state.timers.push((Instant::now() + delay, Box::new(run)));
+    drop(state);
+    worker.wake.notify_one();
+    true
+}
+
+/// Which thread takes a picture of `own` pixels a second, by what each has:
+/// the first with room for it within [`ENOUGH`], else the one with the least.
+fn thread_for(loads: &[u64], own: u64) -> Option<usize> {
+    loads
+        .iter()
+        .position(|load| load + own <= ENOUGH)
+        .or_else(|| (0..loads.len()).min_by_key(|at| loads[*at]))
+}
+
+/// The pixels `picture` takes to decode, a second.
+fn weight(picture: &Picture, pace: u64) -> u64 {
+    u64::from(picture.width) * u64::from(picture.height) * 1000 / pace
+}
+
 /// How long `picture`'s frames show on average, in milliseconds.
 fn pace(picture: &Picture) -> u64 {
     picture.animation.as_ref().map_or(100, |animation| {
         let pass: u64 = animation.delays.iter().map(|delay| u64::from(*delay)).sum();
         (pass / animation.delays.len().max(1) as u64).max(10)
     })
+}
+
+/// How many frames last [`SPARE`], wherever among `delays` they start.
+fn spare(delays: &[u32]) -> usize {
+    let lasting = |from: usize| {
+        let (mut lasted, mut frames) = (0, 0);
+        while lasted < SPARE {
+            lasted += u64::from(delays[(from + frames) % delays.len()].max(super::LEAST_DELAY));
+            frames += 1;
+        }
+        frames
+    };
+    let most = (0..delays.len()).map(lasting).max();
+    most.unwrap_or(0).max(SPARE_FRAMES)
 }
 
 /// What a picture's next frame is.
@@ -102,44 +175,28 @@ impl Decoding {
         loops: bool,
         skip: usize,
     ) -> Option<Self> {
-        let worker = THREADS.iter().min_by_key(|worker| worker.load())?;
+        let pace = pace(picture);
+        let loads: Vec<u64> = THREADS.iter().map(Worker::load).collect();
+        let worker = &THREADS[thread_for(&loads, weight(picture, pace))?];
         let mut state = worker.state();
-        if !state.running {
-            // It waits for the lock held here.
-            std::thread::Builder::new()
-                .name("backcord-frames".into())
-                .spawn(move || worker.run())
-                .inspect_err(|error| {
-                    tracing::warn!("no thread to decode moving pictures in: {error}");
-                })
-                .ok()?;
-            state.running = true;
+        if !worker.runs(&mut state) {
+            return None;
         }
         let id = state.next;
         state.next += 1;
-        let bytes = to.0 as usize * to.1 as usize * 4;
-        state.streams.insert(
-            id,
-            Stream {
-                job: Job {
-                    picture: picture.clone(),
-                    to,
-                    cover,
-                    every: 1,
-                    skip,
-                    tape: loops,
-                },
-                pace: pace(picture),
-                held: 0,
-                ready: VecDeque::new(),
-                ahead: (AHEAD_BYTES / bytes.max(1)).clamp(*AHEAD.start(), *AHEAD.end()),
-                taped: false,
-                loops,
-                rests: false,
-                broken: false,
-                served: 0,
-            },
-        );
+        let job = Job {
+            picture: picture.clone(),
+            to,
+            cover,
+            every: 1,
+            skip,
+            tape: loops,
+        };
+        let stream = Stream {
+            served: state.turns,
+            ..Stream::new(job, loops)
+        };
+        state.streams.insert(id, stream);
         drop(state);
         worker.wake.notify_one();
         Some(Self { worker, id })
@@ -157,8 +214,11 @@ impl Decoding {
             None if stream.broken => return Ready::Broken,
             None => return Ready::NotYet,
         };
+        let low = stream.runs_low();
         drop(state);
-        self.worker.wake.notify_one();
+        if low {
+            self.worker.wake.notify_one();
+        }
         taken
     }
 
@@ -193,14 +253,22 @@ impl Decoding {
         }
     }
 
-    /// Whether nothing more is decoded until a frame is taken.
+    /// Whether it holds all the frames it may; its thread fills it up if
+    /// not, however many it has.
     #[cfg(test)]
     pub(super) fn settled(&self) -> bool {
-        self.worker
-            .state()
+        let mut state = self.worker.state();
+        if state
             .streams
             .get(&self.id)
             .is_none_or(|stream| !stream.wants())
+        {
+            return true;
+        }
+        state.filling = true;
+        drop(state);
+        self.worker.wake.notify_one();
+        false
     }
 }
 
@@ -237,10 +305,17 @@ struct Stream {
     pace: u64,
     /// The bytes its pass holds ([`Pass::bytes`]).
     held: usize,
-    /// How many it holds ready.
+    /// How many it holds ready, at the most.
     ahead: usize,
-    /// Its passes come from its tape from now on ([`TAPED_AHEAD`]).
+    /// How many of them last [`SPARE`].
+    spare: usize,
+    /// Its passes come from its tape from now on.
     taped: bool,
+    /// How long its frames took to make lately, the longest counting most;
+    /// zero before the first.
+    took: Duration,
+    /// It held all it may once: it plays on from there.
+    filled: bool,
     loops: bool,
     /// Its pass ended, and no other is wanted yet.
     rests: bool,
@@ -250,17 +325,59 @@ struct Stream {
 }
 
 impl Stream {
+    fn new(job: Job, loops: bool) -> Self {
+        let bytes = job.to.0 as usize * job.to.1 as usize * 4;
+        let animation = job.picture.animation.as_ref();
+        let spare = animation.map_or(SPARE_FRAMES, |animation| spare(&animation.delays));
+        Self {
+            pace: pace(&job.picture),
+            job,
+            ready: VecDeque::new(),
+            held: 0,
+            ahead: (AHEAD_BYTES / bytes.max(1)).clamp(spare + 1, AHEAD.max(spare * 2)),
+            spare,
+            taped: false,
+            took: Duration::ZERO,
+            filled: false,
+            loops,
+            rests: false,
+            broken: false,
+            served: 0,
+        }
+    }
+
+    /// Its frames are known to take no time to speak of.
+    fn quick(&self) -> bool {
+        !self.took.is_zero() && self.took < SLOW
+    }
+
+    fn slow(&self) -> bool {
+        self.took >= SLOW
+    }
+
     fn wants(&self) -> bool {
         !self.broken && !self.rests && self.frames() < self.most()
     }
 
-    /// How many frames it holds ready now.
+    /// Whether its thread is woken for it.
+    fn runs_low(&self) -> bool {
+        self.wants() && self.frames() <= self.low()
+    }
+
+    /// How few frames ready wake its thread: half of them, and as many as
+    /// last [`SPARE`] at the least.
+    fn low(&self) -> usize {
+        self.most().div_ceil(2).max(self.spare)
+    }
+
+    /// The most frames it holds ready now: from its tape, twice those that
+    /// last [`SPARE`], as none waits for a file to open or decode.
     fn most(&self) -> usize {
-        if !self.taped {
-            return self.ahead;
+        if self.taped {
+            self.ahead.min(self.spare * 2)
+        } else {
+            self.ahead
         }
-        let lasting = TAPED_AHEAD.div_ceil(self.pace.max(1)) as usize;
-        lasting.clamp(*AHEAD.start(), self.ahead)
     }
 
     /// The frames ready to show. A pass's end isn't one: counted, a large
@@ -278,20 +395,76 @@ struct State {
     next: u64,
     turns: u64,
     streams: HashMap<u64, Stream>,
+    /// A picture ran low: all of them are being filled up.
+    filling: bool,
+    /// What runs later, and when ([`later`]).
+    timers: Vec<(Instant, Box<dyn FnOnce() + Send>)>,
 }
 
 impl State {
     /// What to decode next: for the picture whose frames ready run out
-    /// first, and of those with none the one served longest ago.
+    /// first, and of those with none the one served longest ago. Nothing
+    /// until one of them runs low ([`Stream::runs_low`]); then all of them
+    /// until each is full.
+    ///
+    /// The thread can do nothing else while it makes a frame, so before one
+    /// of a slow picture the quick ones are all filled up, and before the
+    /// first of one not known yet, those that play and run low.
     fn pick(&mut self) -> Option<(u64, Job)> {
-        let (id, stream) = self
-            .streams
-            .iter_mut()
-            .filter(|(_, stream)| stream.wants())
-            .min_by_key(|(_, stream)| (stream.frames() as u64 * stream.pace, stream.served))?;
+        if !self.filling && !self.streams.values().any(Stream::runs_low) {
+            return None;
+        }
+        let next = self.first(|_| true);
+        self.filling = next.is_some();
+        let mut id = next?;
+        let stream = self.streams.get(&id)?;
+        if !stream.quick() && self.turns.saturating_sub(stream.served) < PATIENCE {
+            let slow = stream.slow();
+            let quick = self
+                .first(|stream| stream.quick() && (slow || (stream.filled && stream.runs_low())));
+            id = quick.unwrap_or(id);
+        }
         self.turns += 1;
+        let stream = self.streams.get_mut(&id)?;
         stream.served = self.turns;
-        Some((*id, stream.job.clone()))
+        Some((id, stream.job.clone()))
+    }
+
+    /// The picture that runs out first, among those `of` says that want
+    /// frames.
+    fn first(&self, of: impl Fn(&Stream) -> bool) -> Option<u64> {
+        self.streams
+            .iter()
+            .filter(|(_, stream)| stream.wants() && of(stream))
+            .min_by_key(|(_, stream)| (stream.frames() as u64 * stream.pace, stream.served))
+            .map(|(id, _)| *id)
+    }
+
+    /// What a turn for the picture of `id` `made`, and how long it `took`.
+    fn made(&mut self, id: u64, made: Ready, took: Duration, held: usize, taped: bool) {
+        let Some(stream) = self.streams.get_mut(&id) else {
+            return;
+        };
+        // A tape's frames take nothing like the decoder's before them.
+        let before = if taped == stream.taped {
+            stream.took
+        } else {
+            Duration::ZERO
+        };
+        stream.took = took.max(before * 7 / 8).max(Duration::from_nanos(1));
+        stream.held = held;
+        stream.taped = taped;
+        match made {
+            Ready::Frame(frame, stands) => stream.ready.push_back(Some((frame, stands))),
+            Ready::Ended => {
+                stream.ready.push_back(None);
+                stream.rests = !stream.loops;
+            }
+            // Still on its way to the frame it starts at.
+            Ready::NotYet => {}
+            Ready::Broken => stream.broken = true,
+        }
+        stream.filled |= !stream.wants();
     }
 }
 
@@ -344,7 +517,11 @@ impl Pass {
             skip: job.skip,
             partial: job.skip > 0,
             taping: if job.tape {
-                Taping::Recording(Tape::new(job.to.0 as usize * job.to.1 as usize * 4))
+                let animation = job.picture.animation.as_ref();
+                Taping::Recording(Tape::new(
+                    job.to.0 as usize * job.to.1 as usize * 4,
+                    animation.map_or(0, |animation| animation.delays.len()),
+                ))
             } else {
                 Taping::Off
             },
@@ -384,9 +561,13 @@ impl Pass {
             .frames
             .get_or_insert_with(|| Box::new(job.picture.frames().fuse()));
         if self.skip > 0 {
+            let began = Instant::now();
             for _ in 0..self.skip.min(SKIPS) {
                 self.any |= frames.next().is_some();
                 self.skip -= 1;
+                if began.elapsed() >= SLOW {
+                    break;
+                }
             }
             // The thread goes on to the picture that needs it most.
             return Ready::NotYet;
@@ -435,16 +616,39 @@ impl Worker {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The pixels its pictures take to decode, a second.
+    /// The pixels its pictures take to decode, a second; those that play
+    /// from their tapes, what comes to as much. A slow one is as much as a
+    /// thread takes: no other joins it while another thread has room.
     fn load(&self) -> u64 {
         self.state()
             .streams
             .values()
             .map(|stream| {
-                let picture = &stream.job.picture;
-                u64::from(picture.width) * u64::from(picture.height) * 1000 / stream.pace
+                let weight = weight(&stream.job.picture, stream.pace);
+                if stream.slow() {
+                    weight.max(ENOUGH)
+                } else if stream.taped {
+                    weight / TAPED_COSTS
+                } else {
+                    weight
+                }
             })
             .sum()
+    }
+
+    /// Starts its thread unless it runs, with its `state` locked, which the
+    /// thread waits for. Whether it runs.
+    fn runs(&'static self, state: &mut State) -> bool {
+        if !state.running {
+            state.running = std::thread::Builder::new()
+                .name("backcord-frames".into())
+                .spawn(move || self.run())
+                .inspect_err(|error| {
+                    tracing::warn!("no thread to decode moving pictures in: {error}");
+                })
+                .is_ok();
+        }
+        state.running
     }
 
     fn run(&self) {
@@ -467,14 +671,28 @@ impl Worker {
                 state = self.state();
                 continue;
             }
+            let now = Instant::now();
+            if let Some(at) = state.timers.iter().position(|(due, _)| *due <= now) {
+                let (_, run) = state.timers.swap_remove(at);
+                drop(state);
+                // Whatever it does, the pictures play on.
+                drop(catch_unwind(AssertUnwindSafe(run)));
+                state = self.state();
+                continue;
+            }
             let Some((id, job)) = state.pick() else {
-                if state.streams.is_empty() {
+                if let Some(due) = state.timers.iter().map(|(due, _)| *due).min() {
+                    (state, _) = self
+                        .wake
+                        .wait_timeout(state, due.saturating_duration_since(now))
+                        .unwrap_or_else(PoisonError::into_inner);
+                } else if state.streams.is_empty() {
                     let (woken, waited) = self
                         .wake
                         .wait_timeout(state, IDLE)
                         .unwrap_or_else(PoisonError::into_inner);
                     state = woken;
-                    if waited.timed_out() && state.streams.is_empty() {
+                    if waited.timed_out() && state.streams.is_empty() && state.timers.is_empty() {
                         state.running = false;
                         return;
                     }
@@ -496,7 +714,8 @@ impl Worker {
                     .next(&job)
             }))
             .unwrap_or(Ready::Broken);
-            SPENT.fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
+            let took = began.elapsed();
+            SPENT.fetch_add(took.as_micros() as u64, Ordering::Relaxed);
             if matches!(made, Ready::Broken) {
                 passes.remove(&id);
             }
@@ -505,20 +724,7 @@ impl Worker {
             let taped = pass.is_some_and(|pass| matches!(pass.taping, Taping::Whole(_)));
             drop(job);
             state = self.state();
-            if let Some(stream) = state.streams.get_mut(&id) {
-                stream.held = held;
-                stream.taped = taped;
-                match made {
-                    Ready::Frame(frame, stands) => stream.ready.push_back(Some((frame, stands))),
-                    Ready::Ended => {
-                        stream.ready.push_back(None);
-                        stream.rests = !stream.loops;
-                    }
-                    // Still on its way to the frame it starts at.
-                    Ready::NotYet => {}
-                    Ready::Broken => stream.broken = true,
-                }
-            }
+            state.made(id, made, took, held, taped);
         }
     }
 }
@@ -678,6 +884,40 @@ mod tests {
         }
     }
 
+    /// Measures what a frame of an avatar 128 across takes, decoded and
+    /// kept, then played from its tape, and what the tape takes.
+    /// `cargo test --profile measure -p backcord-iced --lib measure_a_tape -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn measure_a_tape() {
+        for name in ["hello.gif", "dance.webp", "party.webp", "spin.webp"] {
+            let file = format!(
+                "{}/../../testing/fixtures/gifs/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let picture = Arc::new(
+                backcord_core::chat::decode_picture_at(std::path::Path::new(&file), 128, 128)
+                    .expect("decoded"),
+            );
+            let job = job(&picture, 1, 0);
+            let mut pass = Pass::new(&job);
+            let began = Instant::now();
+            let frames = played(&mut pass, &job).len();
+            let decoded = began.elapsed() / frames as u32;
+            let began = Instant::now();
+            for _ in 0..20 {
+                played(&mut pass, &job);
+            }
+            let taped = began.elapsed() / (20 * frames as u32);
+            println!(
+                "{name}: {frames} frames, each {decoded:?} decoded and kept, {taped:?} from the \
+                 tape; {} bytes of tape for {} as drawn",
+                pass.bytes(&job),
+                frames * picture.rgba.len()
+            );
+        }
+    }
+
     /// One that goes on from a frame further on has that one first, then
     /// whole passes, of which it keeps the first.
     #[test]
@@ -699,21 +939,174 @@ mod tests {
     fn the_picture_that_runs_out_first_goes_first() {
         let picture = picture(60, 45);
         let stream = |ready: usize, pace: u64| Stream {
-            job: job(&picture, 1, 0),
             ready: (0..ready).map(|_| Some((Vec::new(), 1))).collect(),
             pace,
-            held: 0,
-            ahead: 8,
-            taped: false,
-            loops: true,
-            rests: false,
-            broken: false,
-            served: 0,
+            ..Stream::new(job(&picture, 1, 0), true)
         };
         let mut state = State::default();
         state.streams.insert(1, stream(1, 100));
         state.streams.insert(2, stream(3, 16));
         assert_eq!(state.pick().map(|(id, _)| id), Some(2), "48 ms against 100");
+    }
+
+    /// Frames shown one by one wake nothing until a picture is down to half
+    /// of its own; then each of the thread's is filled up in the one go.
+    #[test]
+    fn a_thread_refills_all_its_pictures_at_once() {
+        let picture = picture(60, 45);
+        let stream = |ready: usize| Stream {
+            ready: (0..ready).map(|_| Some((Vec::new(), 1))).collect(),
+            pace: 40,
+            ..Stream::new(job(&picture, 1, 0), true)
+        };
+        let mut state = State::default();
+        state.streams.insert(1, stream(5));
+        state.streams.insert(2, stream(7));
+        assert!(state.pick().is_none(), "both have enough");
+        state.streams.insert(1, stream(4));
+        let mut made = 0;
+        while let Some((id, _)) = state.pick() {
+            let stream = state.streams.get_mut(&id).expect("its picture");
+            stream.ready.push_back(Some((Vec::new(), 1)));
+            made += 1;
+        }
+        assert_eq!(made, 4 + 1);
+        state.streams.insert(2, stream(7));
+        assert!(state.pick().is_none(), "asleep again");
+    }
+
+    /// Plays every picture of `state` on a clock of the test's own for ten
+    /// seconds, from one second on: how many of the frames of each came late.
+    /// `cost` is how long the thread takes to make one of each.
+    fn late(state: &mut State, cost: impl Fn(u64) -> Duration) -> HashMap<u64, usize> {
+        let ms = Duration::from_millis;
+        let mut due: HashMap<u64, Duration> = state
+            .streams
+            .keys()
+            .map(|id| (*id, ms(1000 + id * 3)))
+            .collect();
+        let mut late: HashMap<u64, usize> = due.keys().map(|id| (*id, 0)).collect();
+        // What the thread makes now, and when it's done.
+        let mut making: Option<(u64, Duration)> = None;
+        let mut now = Duration::ZERO;
+        while now < ms(11_000) {
+            if making.is_none() {
+                making = state.pick().map(|(id, _)| (id, now + cost(id)));
+            }
+            let shows = due.values().min().copied();
+            let made = making.map(|(_, at)| at);
+            now = shows.into_iter().chain(made).min().expect("one plays");
+            if let Some((id, at)) = making
+                && at == now
+            {
+                making = None;
+                let taped = state.streams[&id].taped;
+                state.made(id, Ready::Frame(Vec::new(), 1), cost(id), 0, taped);
+            }
+            for (id, due) in &mut due {
+                if *due != now {
+                    continue;
+                }
+                let stream = state.streams.get_mut(id).expect("its picture");
+                if stream.ready.pop_front().is_some() {
+                    *due += ms(stream.pace);
+                } else {
+                    *late.entry(*id).or_default() += 1;
+                    *due += super::super::NOT_READY;
+                }
+            }
+        }
+        late
+    }
+
+    /// Two very large pictures, which take the thread 60 ms a frame and more
+    /// than all of its time, beside twenty small ones: not one frame of
+    /// those is late, decoded or from their tapes, at 25 a second or 100.
+    #[test]
+    fn slow_pictures_make_no_quick_one_late() {
+        let picture = picture(60, 45);
+        for (pace, taped) in [(40, false), (40, true), (20, true), (10, true)] {
+            let mut state = State::default();
+            for id in 0..22 {
+                let mut stream = Stream::new(job(&picture, 1, 0), true);
+                stream.pace = if id < 20 { pace } else { 50 };
+                stream.taped = taped && id < 20;
+                stream.spare = spare(&[stream.pace as u32]);
+                stream.ahead = if id < 20 {
+                    AHEAD.max(stream.spare * 2)
+                } else {
+                    stream.spare + 1
+                };
+                state.streams.insert(id, stream);
+            }
+            let slow = Duration::from_millis(60);
+            let late = late(&mut state, |id| {
+                if id < 20 {
+                    Duration::from_micros(300)
+                } else {
+                    slow
+                }
+            });
+            let quick: usize = (0..20).map(|id| late[&id]).sum();
+            assert_eq!(quick, 0, "every {pace} ms, taped: {taped}");
+            for id in 20..22 {
+                // It goes on too, as far as the thread's time goes.
+                assert!(state.streams[&id].slow());
+                assert!(state.turns - state.streams[&id].served < PATIENCE * 2);
+            }
+        }
+    }
+
+    /// Whatever its pace, large or small, a picture that plays has 80 ms of
+    /// frames ready, and two of them, when more are made.
+    #[test]
+    fn frames_are_made_with_time_to_spare() {
+        assert_eq!(spare(&[40]), 2);
+        assert_eq!(spare(&[16, 17, 17]), 5);
+        assert_eq!(spare(&[500]), 2, "two at the least");
+        assert_eq!(spare(&[0; 4]), 8, "shown for 10 each");
+        assert_eq!(spare(&[1000, 20, 20, 20, 20, 20]), 4, "its fast part");
+        let picture = picture(60, 45);
+        for spare in 2..=8 {
+            for large in [false, true] {
+                for taped in [false, true] {
+                    let mut stream = Stream::new(job(&picture, 1, 0), true);
+                    stream.spare = spare;
+                    stream.ahead = if large {
+                        spare + 1
+                    } else {
+                        AHEAD.max(spare * 2)
+                    };
+                    stream.taped = taped;
+                    assert!(stream.low() >= spare && stream.low() < stream.most());
+                }
+            }
+        }
+    }
+
+    /// Small pictures share a thread; one past what it takes goes to the
+    /// next, and past what all take, to the one with the least.
+    #[test]
+    fn pictures_that_take_little_share_a_thread() {
+        let avatar = 128 * 128 * 25;
+        assert_eq!(thread_for(&[0, 0], avatar), Some(0));
+        assert_eq!(thread_for(&[avatar * 8, 0], avatar), Some(0));
+        assert_eq!(thread_for(&[ENOUGH, 0], avatar), Some(1));
+        assert_eq!(thread_for(&[ENOUGH * 2, ENOUGH], avatar), Some(1));
+        assert_eq!(thread_for(&[0, 0], ENOUGH * 3), Some(0), "a large one");
+    }
+
+    #[test]
+    fn what_is_asked_for_later_runs_by_itself() {
+        let (ran, runs) = std::sync::mpsc::channel();
+        let asked = Instant::now();
+        assert!(later(Duration::from_millis(30), move || {
+            let _ = ran.send(Instant::now());
+        }));
+        let at = runs
+            .recv_timeout(Duration::from_secs(10))
+            .expect("nothing else wakes it");
+        assert!(at - asked >= Duration::from_millis(30));
     }
 
     /// Played from its tape, a small picture holds fewer frames ready than
@@ -735,33 +1128,28 @@ mod tests {
             settle(&decoding);
             assert!(!matches!(decoding.take(), Ready::Broken | Ready::NotYet));
         }
-        // They show for 120 ms each: the least.
-        assert_eq!(held(), (true, 3));
+        // They show for 120 ms each: twice the least.
+        assert_eq!(held(), (true, 4));
     }
 
-    /// A fast one keeps a tenth of a second ready, within what a decoded one
-    /// of its size does.
+    /// A fast one keeps more frames ready, within what a decoded one of its
+    /// size does.
     #[test]
     fn a_fast_taped_picture_keeps_more_ready() {
         let picture = picture(60, 45);
-        let most = |pace: u64, ahead: usize| {
+        let most = |pace: u32, ahead: usize| {
             Stream {
-                job: job(&picture, 1, 0),
-                ready: VecDeque::new(),
-                pace,
-                held: 0,
+                spare: spare(&[pace]),
                 ahead,
                 taped: true,
-                loops: true,
-                rests: false,
-                broken: false,
-                served: 0,
+                ..Stream::new(job(&picture, 1, 0), true)
             }
             .most()
         };
-        assert_eq!(most(16, 8), 7);
-        assert_eq!(most(10, 8), 8);
-        assert_eq!(most(16, 3), 3, "a large one");
+        assert_eq!(most(40, 8), 4);
+        assert_eq!(most(16, 10), 10);
+        assert_eq!(most(10, 16), 16);
+        assert_eq!(most(16, 6), 6, "a large one");
     }
 
     /// One asked for a single pass decodes no frame of the next until it's

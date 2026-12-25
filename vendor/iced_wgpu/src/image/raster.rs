@@ -81,6 +81,36 @@ impl Cache {
         self.should_trim = true;
     }
 
+    /// BACKCORD port: its texture is another picture's now.
+    pub fn forget(&mut self, id: image::Id) {
+        let _ = self.map.remove(&id);
+    }
+
+    /// BACKCORD port: the pictures on the shared page `from` leave it, each
+    /// told to `on_drop`: the next frame that draws one uploads it again,
+    /// from its handle's pixels.
+    pub fn leave(&mut self, from: usize, mut on_drop: impl FnMut(&atlas::Entry)) {
+        self.map.retain(|_, memory| {
+            let Memory::Device {
+                entry,
+                page: Some(page),
+                allocation,
+                ..
+            } = memory
+            else {
+                return true;
+            };
+            let held = allocation
+                .as_ref()
+                .is_some_and(|allocation| allocation.strong_count() > 0);
+            if *page != from || held {
+                return true;
+            }
+            on_drop(entry);
+            false
+        });
+    }
+
     pub fn contains(&self, handle: &image::Handle) -> bool {
         self.map.contains_key(&handle.id())
     }
@@ -88,10 +118,12 @@ impl Cache {
     /// Drops the pictures drawn no more: `on_drop` hears of each its
     /// shared page, if it's on one, its place and its bind group.
     ///
-    /// BACKCORD port: at once when a new one came, as stock, and every
-    /// [`SWEEP`] besides. Stock then dropped none, so what the picture viewer
-    /// or the channel before had shown kept its textures until two more
-    /// pictures came, however long that took.
+    /// BACKCORD port: those this frame didn't draw, at once when a new one
+    /// came, and every [`SWEEP`] besides. Stock kept any drawn since it last
+    /// looked, a moving picture's last frame until the one after the next, so
+    /// each had three places on the card. And without a new one it dropped
+    /// none, so what the picture viewer or the channel before had shown kept
+    /// its textures until two more pictures came, however long that took.
     pub fn trim(
         &mut self,
         now: Instant,
@@ -106,6 +138,7 @@ impl Cache {
             now.saturating_duration_since(trimmed) >= SWEEP
         });
         if !self.should_trim && !waited {
+            self.hits.clear();
             return;
         }
         self.trimmed = Some(now);
@@ -149,6 +182,34 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A moving picture's last frame goes in the very frame that draws the
+    /// next, though it was drawn in several before.
+    #[test]
+    fn a_moving_picture_s_last_frame_goes_as_the_next_comes() {
+        let picture = || image::Handle::from_rgba(1, 1, vec![0; 4]);
+        let mut cache = Cache::default();
+        let now = Instant::now();
+        let (still, mut last) = (picture(), picture());
+        for handle in [&still, &last] {
+            cache.insert(handle, Memory::Error(image::Error::OutOfMemory));
+        }
+        cache.trim(now, |_, _, _, _| {});
+        for _ in 0..5 {
+            for _ in 0..3 {
+                assert!(cache.get_mut(&still).is_some());
+                assert!(cache.get_mut(&last).is_some());
+                cache.trim(now, |_, _, _, _| {});
+            }
+            let next = picture();
+            assert!(cache.get_mut(&still).is_some());
+            cache.insert(&next, Memory::Error(image::Error::OutOfMemory));
+            cache.trim(now, |_, _, _, _| {});
+            assert!(!cache.contains(&last));
+            assert!(cache.contains(&still));
+            last = next;
+        }
+    }
 
     /// A picture closed over a still window goes, though no other comes;
     /// those still drawn stay.

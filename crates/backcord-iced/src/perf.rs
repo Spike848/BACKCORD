@@ -66,6 +66,8 @@ struct Stats {
     draw: Phase,
     /// Pictures copied to another size while the view was built.
     fit: Phase,
+    /// Frames of new pictures alone ([`crate::swaps`]).
+    swaps: Phase,
 }
 
 /// Something done on the way to a frame: what, how long it took and when it
@@ -286,6 +288,7 @@ impl Stats {
             update: Phase::default(),
             draw: Phase::default(),
             fit: Phase::default(),
+            swaps: Phase::default(),
         }
     }
 }
@@ -314,6 +317,10 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
                 ("Updates:", stats.update.said()),
                 ("Drawing:", stats.draw.said()),
                 ("Pictures fitted:", stats.fit.said()),
+                (
+                    "Frames of pictures alone, a second:",
+                    format!("{:.0}", f64::from(stats.swaps.count) / seconds),
+                ),
                 ("Frames late:", late.to_string()),
                 ("Late while moving:", paced.clone()),
             ];
@@ -325,13 +332,14 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
             }
         });
         tracing::debug!(
-            "perf: {:.0} redraws/s | view {} | layout {} | update {} | draw {} | fits in view {} | frames late {} | late while moving {paced} | text layers {prepared} prepared, {kept} kept",
+            "perf: {:.0} redraws/s | view {} | layout {} | update {} | draw {} | fits in view {} | pictures alone {} | frames late {} | late while moving {paced} | text layers {prepared} prepared, {kept} kept",
             f64::from(stats.draw.count) / seconds,
             stats.view.said(),
             stats.layout.said(),
             stats.update.said(),
             stats.draw.said(),
             stats.fit.said(),
+            stats.swaps.said(),
             late,
         );
         *stats = Stats::fresh();
@@ -353,6 +361,11 @@ pub fn last() -> Vec<(&'static str, String)> {
 /// `took`.
 pub fn fitted_in_view(took: Duration) {
     note(|stats| &mut stats.fit, took);
+}
+
+/// New pictures were put in the window alone, found in `took`.
+pub fn swapped(took: Duration) {
+    note(|stats| &mut stats.swaps, took);
 }
 
 /// How many pictures this thread copied while building views since the
@@ -403,7 +416,13 @@ impl<M> Hooks<M> for Timed {
             let start = Instant::now();
             let even = CLOCK.with_borrow_mut(|clock| clock.step(*now, NEXT.get()));
             child.redraw(even, shell);
-            let asked = shell.redraw_request();
+            // With what its pictures asked for by themselves.
+            let asked = match iced_runtime::pictures::due() {
+                Some(due) if iced_runtime::pictures::window().is_some() => {
+                    shell.redraw_request().min(RedrawRequest::At(due))
+                }
+                _ => shell.redraw_request(),
+            };
             NEXT.set(asked == RedrawRequest::NextFrame);
             MOVING.set(due(*now, asked).is_some());
             if read() {

@@ -49,7 +49,9 @@ use iced::{
         layout, mouse, renderer,
         widget::{Tree, tree},
     },
+    window,
 };
+use iced_runtime::pictures::Ask;
 use tokio::sync::Notify;
 
 use backcord_iced_kit::widgets::motion::on_beat;
@@ -108,6 +110,8 @@ fn is_video(address: usize) -> bool {
 /// which happens only while that frame is on screen.
 struct FrameMemory {
     pixels: UnsafeCell<Box<[u8]>>,
+    /// Counts it while it lives, for DevTools' memory table.
+    _held: backcord_core::held::Held,
 }
 
 // SAFETY: the decode thread writes the pixels only while the feed has the
@@ -119,6 +123,7 @@ impl FrameMemory {
     fn new(length: usize) -> Arc<Self> {
         let memory = Arc::new(Self {
             pixels: UnsafeCell::new(vec![0; length].into_boxed_slice()),
+            _held: backcord_core::held::FRAMES.hold(length),
         });
         register(memory.address());
         memory
@@ -419,6 +424,9 @@ pub struct Shared {
     /// Each stream's clock against the window's, by key: when its frames
     /// were filmed, which AI Smoothness paces them by.
     clocks: Mutex<HashMap<String, Clock>>,
+    /// What each window shows of them, for a new frame to redraw only the
+    /// windows that show its source.
+    windows: Mutex<HashMap<window::Id, Showing>>,
     changed: Notify,
     /// Whether a source was zoomed in or out since a view was made, so its
     /// tile drops its ring and name meanwhile, or shows them again.
@@ -429,6 +437,16 @@ pub struct Shared {
     unsaid: Mutex<Option<u64>>,
     /// Whether no window of BACKCORD's can be seen, so frames redraw none.
     unseen: AtomicBool,
+}
+
+/// The videos a window drew last.
+#[derive(Default)]
+struct Showing {
+    /// In which of its whole frames ([`crate::swaps::drawing`]).
+    time: u64,
+    /// By source, the frame drawn, and whether as a picture of its own,
+    /// which the next may take the place of alone.
+    videos: HashMap<String, (raster::Id, bool)>,
 }
 
 /// A stream's clock against the window's: a frame's time on the stream's
@@ -541,6 +559,13 @@ impl Shared {
         if !sources.mapped.iter().any(|(id, _)| id.starts_with("clip:")) {
             self.unsaid();
         }
+        self.windows
+            .lock()
+            .expect("video windows")
+            .retain(|_, showing| {
+                showing.videos.retain(|key, _| self.has(key));
+                !showing.videos.is_empty()
+            });
         let mut current = self.sources.lock().expect("video sources");
         if current.same(&sources) {
             // Only read as a widget draws: the task looking goes on.
@@ -586,7 +611,57 @@ impl Shared {
     /// How far into a message's video its newest frame is, in
     /// milliseconds: what its bar's track reads as it's drawn.
     pub fn time_of(&self, key: &str) -> Option<u64> {
-        self.newest.lock().expect("video frames").get(key)?.time
+        let (id, time) = {
+            let newest = self.newest.lock().expect("video frames");
+            let newest = newest.get(key)?;
+            (newest.handle.id(), newest.time)
+        };
+        // What's drawn by it is drawn again with each frame.
+        self.drawn(crate::swaps::drawing(), key, id, false);
+        time
+    }
+
+    /// The window being drawn, if one is, shows the frame `id` of the
+    /// source `key`: as a picture `alone`, or in a way that needs all of it
+    /// drawn again for the next.
+    fn drawn(&self, drawing: Option<(window::Id, u64)>, key: &str, id: raster::Id, alone: bool) {
+        let Some((window, time)) = drawing else {
+            return;
+        };
+        let mut windows = self.windows.lock().expect("video windows");
+        let showing = windows.entry(window).or_default();
+        if showing.time != time {
+            showing.time = time;
+            showing.videos.clear();
+        }
+        let shown = showing.videos.entry(key.into()).or_insert((id, alone));
+        shown.1 &= alone && shown.0 == id;
+        if !shown.1 {
+            crate::swaps::drew_otherwise(crate::swaps::Name::Video(key.into()));
+        }
+    }
+
+    /// The windows that show an older frame than a source's newest, and
+    /// whether to draw them whole or their pictures alone.
+    fn behind(&self) -> Vec<(window::Id, Ask)> {
+        let windows = self.windows.lock().expect("video windows");
+        let newest = self.newest.lock().expect("video frames");
+        windows
+            .iter()
+            .filter_map(|(window, showing)| {
+                showing
+                    .videos
+                    .iter()
+                    .filter(|(key, (id, _))| {
+                        newest
+                            .get(*key)
+                            .is_some_and(|newest| newest.handle.id() != *id)
+                    })
+                    .map(|(_, (_, alone))| *alone)
+                    .reduce(|one, other| one && other)
+                    .map(|alone| (*window, if alone { Ask::Pictures } else { Ask::Whole }))
+            })
+            .collect()
     }
 
     /// When a source's first frame came, while it has one.
@@ -833,16 +908,22 @@ pub fn frames(shared: Arc<Shared>) -> impl Stream<Item = Found> + Send + 'static
     })
 }
 
-/// The window's frames, as [`frames`] finds them: a redraw for each, and a
-/// message, made by `view`, only where the view must change
-/// ([`Found::View`]).
+/// The windows' frames, as [`frames`] finds them: for each a redraw of the
+/// windows that show its source, of the picture alone where that's all that
+/// changes ([`crate::swaps`]); and a message, made by `view`, only where the
+/// view must change ([`Found::View`]).
 pub fn follow<M: Send + 'static>(shared: Arc<Shared>, view: fn(Option<u64>) -> M) -> iced::Task<M> {
     let windows = Arc::clone(&shared);
     iced::Task::run(frames(shared), |found| found).then(move |found| match found {
         Found::Redraw if windows.unseen.load(Ordering::Relaxed) => iced::Task::none(),
-        Found::Redraw => iced_runtime::task::effect(iced_runtime::Action::Window(
-            iced_runtime::window::Action::RedrawAll,
-        )),
+        Found::Redraw => iced::Task::batch(windows.behind().into_iter().map(|(window, ask)| {
+            iced_runtime::task::effect(iced_runtime::Action::Window(
+                iced_runtime::window::Action::Run(
+                    window,
+                    Box::new(move |_| iced_runtime::pictures::ask(ask)),
+                ),
+            ))
+        })),
         Found::View(time) => iced::Task::done(view(time)),
     })
 }
@@ -873,10 +954,10 @@ pub struct Video {
     /// AI Smoothness: pictures made between its frames, shown at the
     /// screen's rate ([`crate::smooth`]).
     smooth: bool,
-    /// The tile has its speaking ring and glow: its corners are cut by
-    /// drawing nothing past them, not by painting what's behind over them,
-    /// which would cover the glow.
-    ringed: bool,
+    /// While it's lit the tile has its speaking ring and glow: its corners
+    /// are cut by drawing nothing past them, not by painting what's behind
+    /// over them, which would cover the glow.
+    ringed: Option<backcord_iced_kit::tile::Lamp>,
     /// Stream Crop: the shape cut from the picture's middle, as width over
     /// height, which fills what a picture of that shape would; 0 for the
     /// tile's own shape.
@@ -899,7 +980,7 @@ impl Video {
             fade: None,
             upscale: None,
             smooth: false,
-            ringed: false,
+            ringed: None,
             crop: None,
             pan: true,
         }
@@ -917,8 +998,9 @@ impl Video {
         self
     }
 
-    /// The tile glows with its speaking ring; see [`Self::corners`].
-    pub fn ringed(mut self, ringed: bool) -> Self {
+    /// The tile glows with its speaking ring while the lamp is lit; see
+    /// [`Self::corners`].
+    pub fn ringed(mut self, ringed: Option<backcord_iced_kit::tile::Lamp>) -> Self {
         self.ringed = ringed;
         self
     }
@@ -975,6 +1057,41 @@ impl Video {
         // Square corners cut nothing: a corner of no pixels can't be drawn.
         self.corners = (radius > 0).then_some((radius, behind));
         self
+    }
+}
+
+/// A source shown as a picture of its own in `window`.
+struct Shown {
+    shared: std::sync::Weak<Shared>,
+    key: String,
+    window: Option<(window::Id, u64)>,
+}
+
+impl crate::swaps::Source for Shown {
+    /// It asks for none by itself: its frames do as they come.
+    fn step(&self, _now: std::time::Instant) -> crate::swaps::Step {
+        crate::swaps::Step::Next(None)
+    }
+
+    fn shown(&self) -> Option<Handle> {
+        Some(self.shared.upgrade()?.frame(&self.key)?.0)
+    }
+
+    fn taken(&self, frame: &Handle) {
+        let Some(shared) = self.shared.upgrade() else {
+            return;
+        };
+        if let Some((window, _)) = self.window
+            && let Some(showing) = shared
+                .windows
+                .lock()
+                .expect("video windows")
+                .get_mut(&window)
+            && let Some(shown) = showing.videos.get_mut(&self.key)
+        {
+            shown.0 = frame.id();
+        }
+        shared.taken(&self.key);
     }
 }
 
@@ -1399,9 +1516,10 @@ impl<M> Widget<M, Theme, Renderer> for Video {
             .filter(|bar| bar.width >= 0.5 && bar.height >= 0.5)
             .filter_map(|bar| bar.intersection(&shown));
         // Glowing, the radius the corners are cut at, nothing drawn past it.
+        let ringed = self.ringed.as_ref().is_some_and(|lamp| lamp.lit());
         let round = self
             .corners
-            .filter(|_| self.ringed && !cut && !cropped)
+            .filter(|_| ringed && !cut && !cropped)
             .map(|(radius, _)| radius.min((tile.width.min(tile.height) / 2.0) as u32) as f32)
             .filter(|&radius| radius > 0.0);
         for bar in bars {
@@ -1464,6 +1582,8 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 self.upscale == Some(crate::upscale::Kind::Ai),
             )
         {
+            self.shared
+                .drawn(crate::swaps::drawing(), &self.key, handle.id(), false);
             let frame = frame
                 .within(clip)
                 .upscaled(self.upscale.is_some())
@@ -1473,6 +1593,22 @@ impl<M> Widget<M, Theme, Renderer> for Video {
             renderer.draw_primitive(clip, frame);
             renderer.end_layer();
         } else {
+            // Upscaled or smoothed, it's drawn so only for now, as the
+            // passes are made ready.
+            let alone =
+                self.upscale.is_none() && !self.smooth && crate::renderer::gpu() && opacity >= 1.0;
+            let drawing = crate::swaps::drawing();
+            if alone {
+                let name = crate::swaps::Name::Video(self.key.clone());
+                crate::swaps::drew(name, &handle, || {
+                    std::rc::Rc::new(Shown {
+                        shared: Arc::downgrade(&self.shared),
+                        key: self.key.clone(),
+                        window: drawing,
+                    })
+                });
+            }
+            self.shared.drawn(drawing, &self.key, handle.id(), alone);
             // Zoomed, the picture is cut at its tile; cropped, at its part.
             let cut = cut.then_some(if cropped { clip } else { shown });
             self.draw_picture(
@@ -1775,6 +1911,53 @@ mod frame_tests {
         // What no longer shows goes.
         shared.set(Sources::default());
         assert!(!shared.has("bob") && shared.frame("clip:i/0").is_none());
+    }
+
+    /// A video's frame redraws the windows that show it and no other: its
+    /// picture alone, or all of the window where something else is drawn by
+    /// it.
+    #[test]
+    fn a_frame_redraws_only_the_windows_that_show_it() {
+        let shared = Shared::default();
+        let _ = shared.found(vec![fresh("bob", None), fresh("clip:i/0", Some(40))]);
+        let (call, chat, other) = (
+            window::Id::unique(),
+            window::Id::unique(),
+            window::Id::unique(),
+        );
+        let id = |key: &str| shared.frame(key).unwrap().0.id();
+        let draws = |window, time, key: &str, alone| {
+            shared.drawn(Some((window, time)), key, id(key), alone);
+        };
+        draws(call, 1, "bob", true);
+        draws(chat, 1, "clip:i/0", true);
+        // Its bar is drawn by the frame's time.
+        draws(chat, 1, "clip:i/0", false);
+        draws(other, 1, "bob", true);
+        // Drawn since, the third shows him no more.
+        draws(other, 2, "clip:i/0", true);
+        assert!(shared.behind().is_empty(), "each shows the newest");
+
+        let _ = shared.found(vec![fresh("bob", None)]);
+        assert_eq!(shared.behind(), [(call, Ask::Pictures)]);
+        // Put in the window, that's done.
+        draws(call, 2, "bob", true);
+        assert!(shared.behind().is_empty());
+
+        let _ = shared.found(vec![fresh("clip:i/0", Some(80))]);
+        let behind = shared.behind();
+        assert_eq!(behind.len(), 2);
+        assert!(behind.contains(&(chat, Ask::Whole)));
+        assert!(behind.contains(&(other, Ask::Pictures)));
+        // Drawn nowhere, as a tile scrolled out of sight.
+        draws(call, 3, "clip:i/0", true);
+        draws(chat, 2, "clip:i/0", true);
+        draws(other, 3, "clip:i/0", true);
+        let _ = shared.found(vec![fresh("bob", None)]);
+        assert!(shared.behind().is_empty());
+        // Gone, no window is kept for it.
+        shared.set(Sources::default());
+        assert!(shared.windows.lock().unwrap().is_empty());
     }
 
     /// A picture's fade and zoom are its source's, not its widget's: a tile

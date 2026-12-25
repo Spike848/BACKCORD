@@ -61,7 +61,7 @@ pub use popups::Volumes;
 pub use popups::device_rows;
 #[cfg(test)]
 pub use popups::{Listing, ShareEvent};
-pub use stage::{Focus, speaking};
+pub use stage::{Focus, light};
 
 use crate::app::{App, Message};
 use crate::widgets::tile_motion::{Leaving, Way};
@@ -312,6 +312,9 @@ pub enum Popup {
 /// What's done to the call, or in it.
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// Someone something was made from ([`voice::Light::told`]) speaks, or
+    /// stopped.
+    Speakers,
     /// A voice channel's Join, or a DM's call joined.
     Join(String),
     /// Summon Henchmen's button: the other saved accounts join, or leave.
@@ -555,6 +558,7 @@ pub(crate) fn explain_server(app: &mut App) {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let voice = &app.client.state().voice;
     let action = match event {
+        Event::Speakers => return app.sync(),
         Event::Stage(event) => return stage_channel::update(app, event),
         Event::Activities(event) => return activities::update(app, event),
         Event::NewDevice(event) => {
@@ -1299,7 +1303,7 @@ fn activity_sounds(app: &mut App) {
         .room
         .as_ref()
         .filter(|_| voice_ready(&state.voice))
-        .and_then(|id| state.rooms.iter().find(|room| &room.id == id))
+        .and_then(|id| state.room(id))
         .map(|room| (room.id.clone(), !room.voice_activities.is_empty()));
     if now == app.call.activity_seen {
         return;
