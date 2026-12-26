@@ -92,6 +92,7 @@ pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
             // Discord's, so typing finds a sound at once.
             app.call.board_query.reset("");
             app.call.board_keyed = None;
+            app.call.board_scroll = 0.0;
             return Task::batch([app.sync(), operation::focus(soundboard::BOARD_FIELD)]);
         }
         // Shown once its sources are listed, so it opens at its height;
@@ -148,6 +149,8 @@ pub fn close_popup(app: &mut App) {
     }
     app.call.share = None;
     app.call.share_listing = None;
+    // Opened again, "Sound from" asks who plays sound anew.
+    app.call.stream_apps = None;
     app.call.board_menu = None;
     app.call.board_keyed = None;
     app.call.board_volume_open = false;
@@ -159,6 +162,7 @@ pub fn close_popup(app: &mut App) {
             ));
     }
     device::keep_left_volume(app);
+    super::keep_left_slider(app);
     app.call.hench_menu = None;
     app.call.listing = false;
     app.call.meter = None;

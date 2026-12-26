@@ -1701,6 +1701,32 @@ fn a_reminder_rings_on_time_after_no_looks_for_long() {
     assert_eq!(app.state.next_reminder(), Some(due + 600_000));
 }
 
+/// With the clock put back, those due before what it had shown never rang,
+/// nor did the window look for them. A small step back rings none twice.
+#[test]
+#[cfg(feature = "discord")]
+fn a_clock_put_back_leaves_the_reminders_ringing() {
+    let mut app = connected();
+    app.apply(unread_channel(false, 110));
+    let now = crate::clock::now_ms();
+    let due = now + 60_000;
+    app.apply(Event::Bookmarks(Ok(vec![reminder_of(
+        "d:103", "soon", due,
+    )])));
+    assert!(rung(&app.reminders_due(now + 1_000)).is_empty());
+    // Two hours ahead, the clock goes by it.
+    let ahead = now + 7_200_000;
+    assert!(rung(&app.reminders_due(ahead)).is_empty(), "a moment first");
+    assert_eq!(rung(&app.reminders_due(ahead + 20_000)), ["Bob: soon"]);
+    assert!(rung(&app.reminders_due(ahead + 10_000)).is_empty());
+    assert_eq!(app.state.next_reminder_at(ahead + 10_000), None);
+    // Set right, it's still to come.
+    assert_eq!(app.state.next_reminder_at(now + 30_000), Some(due));
+    assert!(rung(&app.reminders_due(now + 30_000)).is_empty());
+    assert_eq!(rung(&app.reminders_due(due)), ["Bob: soon"]);
+    assert!(rung(&app.reminders_due(due + 10_000)).is_empty(), "once");
+}
+
 /// As the computer wakes, the connection still looks alive: reminders wait
 /// for what a resumed session brings.
 #[test]

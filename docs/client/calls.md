@@ -127,7 +127,10 @@ The call's views and what they do are in `call/`.
   (`call::details::seconds`).
   A double click goes full screen too, the stage over the whole window and the window
   full screen on the desktop until Escape, the button, a double click, or
-  the tile or the call going (`call::fit_screen`, after every update). A
+  the tile or the call going (`call::fit_screen`, after every update): the
+  next tile made large isn't full screen, but for the stream Watch Stream
+  puts in the place of the one there, unless Discord refuses that one,
+  which is then forgotten (`voice::State::unwatched`). A
   window the desktop had full screen already stays so after. Closed to
   the tray meanwhile, the tile is back in the call and the next window
   opens as a window; brought forward while full screen, it stays so. With
@@ -174,7 +177,9 @@ The call's views and what they do are in `call/`.
   for it (op 15 wants 0 for its SSRC) and nothing of it is decoded, and the
   corner skips it. The row then reads Enable Video. It's kept by their
   Discord or Matrix id as `video_off_people` in `layout.json`, across
-  calls (`call::popups::person::show_video`).
+  calls (`call::popups::person::show_video`). Disable Cameras
+  (`disable_cameras`), switched in Settings, does the same to everyone at
+  once in the call that's open, but for those in `video_on_people`.
 - The call grid's choices, at the foot of the voice menu of anyone in
   the call this account is in, as Phoenix's call menus have them
   (`call::popups::person::grid_choice`, `MenuAct::Grid`): in one's own,
@@ -316,7 +321,10 @@ The call's views and what they do are in `call/`.
   (`soundboard::step`), the one chosen ringed and kept in sight: Down from
   the search to the first, Up from the first row back to it, Left and Right
   moving the search's caret until one is chosen; Enter then plays that one.
-  Typing or another group lets go of it. Beside its volume, Upload a Sound, where
+  Typing or another group lets go of it. Only the rows in view, and
+  `sync::MARGIN` beyond, are built, here and where Settings chooses an
+  entrance sound: `lines` gives each its place, a name's height being
+  measured once (`name_height`). Beside its volume, Upload a Sound, where
   this account may add sounds to a server; a sound's menu has Edit Sound
   where it may change it. Both open the core's `state.call_sound` in
   `server_dialogs/call_sound.rs`. With the soundboard's volume at 0, a
@@ -329,7 +337,8 @@ The call's views and what they do are in `call/`.
   mute and deafen; one's own has mute and deafen. Move to opens the voice
   channels they may be moved to (this account moves by joining). Volumes
   play while dragged and are kept when let go, or as the menu or BACKCORD
-  closes meanwhile, as are those muted.
+  closes meanwhile, as are those muted; so are its other sliders, the input
+  menu's and Room mode's reverb (`call::keep_left_slider`).
 - The dock (`call/dock.rs`), the top of the account's card at the
   sidebar's foot, laid out as Discord Phoenix's: the signal on a 32 px
   tile of its own, the connection's state in green over the channel and
@@ -929,7 +938,9 @@ and elsewhere opens the channel in Discord in the browser. Over the faces, as Di
 gave the application's limit (`activities.rs`). Where this account may
 invite, the invite button beside it opens the invite dialog as "Invite
 friends to" the Activity (see [dialogs](dialogs.md)). Where it can't use
-the Activity, Join says why in the notice instead, in Discord's words.
+the Activity, Join says why in the notice instead, in Discord's words. One
+that didn't start says so in the Activities menu while that's open, else in
+the notice.
 
 Where the desktop has a web view, a Discord call's dock has an Activities
 button (`call/activities.rs`): those Discord offers in the channel, with a

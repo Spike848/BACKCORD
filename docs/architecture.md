@@ -248,6 +248,42 @@ categories, which its backend sets
 the UI ask a room for these rather than reading its id; code that holds
 only an id reads its network with `Network::of`.
 
+## What wakes BACKCORD at rest
+
+A timer lives only while what it's for goes on. One that looks for something
+compares off the window's loop (`Subscription::with` and `filter_map`) and
+sends a message only when there's news: each message builds the whole view
+again. `tests/plugin_audit.rs` counts what the timers send, and
+`tests/frame_guard.rs` lists the quick ones.
+
+| Timer | Period | Runs while |
+| --- | --- | --- |
+| Gateway heartbeat | as Discord asks | connected |
+| Games running (`game_detection.rs`) | its `interval()` | detection is on |
+| Release check (`updates.rs`) | 6 h | the check is on |
+| Performance readout (`perf.rs`, core) | 1 s, 5 s behind other windows | it's in the title bar and the window shows |
+| Window unseen, asked again (`src/window_unseen.rs`) | 1 s | locked, cloaked or the display is off |
+| Held keybind (`keybinds.rs`) | 250 ms | a keybind is held |
+| App Lock (`app_lock.rs`) | 15 s | armed and open |
+| Reminders | 10 s | one is ahead |
+| Scheduled messages (`composing.rs`) | 10 s, 1 s near one | one is ahead |
+| Runs of Media Only and Text Only (`auto_purge.rs`) | 15 s | a run is ahead |
+| Changed messages to disk (`discord_text.rs`) | 20 s | an open channel has some |
+| Status plug-ins (`status_plugins.rs`) | 5 s | one is on; Wellbeing's day is written every 5 min |
+| Dynamic Island, System Media Controls | 1 s | on; the Island only while the window shows |
+| Music and media presence | 20 s | a source that must be asked is chosen |
+| Permission for a while (`hardening.rs`) | 1 s | one goes on; the window wakes only for its end unless Settings are open |
+| Progress of an export, a mass action, a rewrite | 0.5 to 1 s | it goes on; the window wakes as the count changes |
+| Music Previews' end | 500 ms | one plays |
+| Quests' progress reports (`discord_text/quests.rs`) | 5 s | a quest has them |
+| Questify's own look (`questify.rs`) | 5 s | it does the quests by itself |
+| Update waiting for a chat window's call | 2 s | one waits |
+| Folder mirror | 2 s, 10 s when idle | on |
+
+A paused video's sound thread sleeps until a control comes (`rest` in
+`video_player.rs`); its picture thread still looks ten times a second, for the
+download and the job's stop.
+
 ## Native backend ownership
 
 [`backend.rs`](../crates/backcord-core/src/backend.rs) starts the chat actor and owns

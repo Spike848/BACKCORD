@@ -503,6 +503,42 @@ fn a_devices_volume_still_moving_as_its_menu_goes_is_kept() {
     crate::layout::Voice::default().play_volumes();
 }
 
+/// The other sliders of someone's menu, the input menu's and Room mode's
+/// reverb, as the volumes: Escape in a drag keeps what's heard or seen.
+#[test]
+fn a_slider_still_moving_as_its_menu_goes_is_kept() {
+    let person = "slider-left";
+    let (mut app, folder) = with_person(person);
+    let _volumes = crate::layout::tests::hold_volumes();
+    let stored = || crate::layout::Layout::read(folder.path()).voice;
+    let _ = crate::call::update(&mut app, Event::Pitch(15, false));
+    let _ = crate::call::update(&mut app, Event::Sharpness(30, false));
+    let _ = app.settle();
+    assert!(stored().pitches.is_empty(), "its menu shows");
+    assert_eq!(stored().upscale_sharpness, None);
+    app.win.menu = None;
+    let _ = app.settle();
+    assert_eq!(stored().pitches.get(person), Some(&3.0));
+    assert_eq!(stored().upscale_sharpness, Some(30));
+    // The input menu's, and Room mode's.
+    app.call.popup = Some(Popup::Input);
+    let _ = crate::call::update(&mut app, Event::MicWidth(10, false));
+    let _ = app.settle();
+    assert_eq!(stored().microphone_width, None, "the menu shows");
+    crate::call::popups::close_popup(&mut app);
+    assert_eq!(stored().microphone_width, Some(50));
+    app.call.popup = Some(Popup::Room);
+    let reverb = crate::call::popups::room::RoomEvent::Reverb(40, false);
+    let _ = crate::call::update(&mut app, Event::Room(reverb));
+    assert_eq!(stored().room_reverb, None);
+    crate::call::popups::close_popup(&mut app);
+    assert_eq!(stored().room_reverb, Some(40));
+    // As the other tests have them.
+    backcord_core::room::set_reverb(0.0);
+    backcord_core::volume::set_pitch(person, 0.0);
+    crate::layout::Voice::default().play_volumes();
+}
+
 #[test]
 fn switching_with_only_the_systems_dialog_opens_it_with_no_menu() {
     use crate::call::popups::Share;
@@ -1153,6 +1189,13 @@ fn a_shared_screens_sound_can_come_from_one_app_alone_and_is_kept() {
     );
     let _ = app.update(Message::Call(Event::StreamApps));
     assert!(app.call.stream_apps.is_none());
+    // Its menu closed, the list goes too: opened again, it would name who
+    // played sound then.
+    let _ = app.update(Message::Call(Event::StreamApps));
+    crate::call::popups::close_popup(&mut app);
+    assert!(app.call.stream_apps.is_none());
+    let _ = app.update(Message::Call(Event::StreamAppsFound(vec!["Game".into()])));
+    assert!(app.call.stream_apps.is_none(), "it came too late");
     crate::layout::flush(folder.path());
     let saved = crate::layout::Layout::read(folder.path());
     assert_eq!(saved.voice.stream_app.as_deref(), Some("Spotify"));

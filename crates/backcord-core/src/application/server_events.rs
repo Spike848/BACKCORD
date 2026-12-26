@@ -1323,3 +1323,65 @@ pub(super) fn local_seconds(date: &str, time: &str) -> Option<i64> {
         .earliest()
         .map(|time| time.timestamp())
 }
+
+/// The moment a date and a time on this computer's clock name, for something
+/// to come after `now`, both in Unix milliseconds. An hour that comes twice,
+/// as summer time ends, is the first still to come; one skipped as it starts
+/// is an hour on, as the clocks are.
+pub(super) fn local_ms_after(date: &str, time: &str, now: u64) -> Option<u64> {
+    use chrono::TimeZone;
+    let date = chrono::NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d").ok()?;
+    let time = chrono::NaiveTime::parse_from_str(time.trim(), "%H:%M").ok()?;
+    let now = i64::try_from(now).unwrap_or(i64::MAX);
+    let named = |at: chrono::NaiveDateTime| {
+        let first = chrono::Local.from_local_datetime(&at).earliest();
+        let last = chrono::Local.from_local_datetime(&at).latest();
+        still_to_come(
+            first.map(|at| at.timestamp_millis()),
+            last.map(|at| at.timestamp_millis()),
+            now,
+        )
+    };
+    let at = date.and_time(time);
+    let skipped = || named(at.checked_add_signed(chrono::Duration::hours(1))?);
+    named(at)
+        .or_else(skipped)
+        .and_then(|at| u64::try_from(at).ok())
+}
+
+/// Of the `first` and `last` moments a local time names, one but for the hour
+/// that comes twice, the first after `now`, else the last.
+fn still_to_come(first: Option<i64>, last: Option<i64>, now: i64) -> Option<i64> {
+    first.filter(|at| *at > now).or(last)
+}
+
+/// `ms` without its seconds, as a time chosen to the minute.
+pub(super) fn whole_minute(ms: u64) -> u64 {
+    ms - ms % 60_000
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn an_hour_that_comes_twice_is_the_one_still_to_come() {
+        let (first, last) = (Some(1_000), Some(3_601_000));
+        assert_eq!(still_to_come(first, last, 0), first);
+        assert_eq!(still_to_come(first, last, 1_000), last, "the first went by");
+        assert_eq!(still_to_come(first, first, 9_000), first, "gone by");
+        assert_eq!(still_to_come(None, None, 0), None);
+    }
+
+    #[test]
+    fn a_local_time_reads_back_as_the_moment_it_was_written_from() {
+        let now = crate::clock::now_ms();
+        let at = whole_minute(now + 3 * 24 * 3_600_000);
+        let (date, time) = local_date_time(i64::try_from(at / 1000).unwrap());
+        let read = local_ms_after(&date, &time, now).unwrap();
+        // An hour apart at most, where that hour comes twice.
+        assert!(read == at || read.abs_diff(at) == 3_600_000);
+        assert_eq!(local_ms_after("someday", &time, now), None);
+        assert_eq!(local_ms_after(&date, "nine", now), None);
+    }
+}

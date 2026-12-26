@@ -221,6 +221,11 @@ fn shown_file(prefs: &crate::layout::Prefs) -> Option<&str> {
     prefs.backdrop.as_deref().filter(|file| !file.is_empty())
 }
 
+/// Whether Appearance has a background to set, with its sliders.
+pub fn pictured(prefs: &crate::layout::Prefs) -> bool {
+    chosen(prefs).is_some()
+}
+
 fn chosen(prefs: &crate::layout::Prefs) -> Option<Chosen<'_>> {
     if crate::colour_theme::on(prefs) {
         return None;

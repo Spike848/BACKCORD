@@ -34,7 +34,7 @@ pub const SHARE_FILE: &str = "backcord-setup.json";
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// Each second while Giveaway Joiner or a rewrite needs it.
+    /// A giveaway was seen, or a rewrite went on.
     Tick,
     /// Share Setup: the file made, then staged.
     ShareHere,
@@ -136,18 +136,42 @@ pub fn configure(prefs: &Prefs) {
 pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     let giveaways =
         on(&app.layout.prefs, AutomationExtras::GiveawayJoiner) && !crate::chatwin::is_child();
-    if automations::rewrite_progress().running {
-        // The rewrite's count, each second as it goes.
-        vec![
-            iced::time::every(Duration::from_secs(1))
-                .map(|_| Message::AutomationExtras(Event::Tick)),
-        ]
-    } else if giveaways {
-        // Giveaway Joiner: woken as one is seen, not each second.
-        vec![Subscription::run(giveaways_seen).map(|()| Message::AutomationExtras(Event::Tick))]
-    } else {
-        Vec::new()
+    let mut subscriptions = Vec::new();
+    let rewrite = rewrite_count();
+    if rewrite.0 {
+        subscriptions.push(rewrite_ticks(rewrite));
     }
+    if giveaways {
+        // Giveaway Joiner: woken as one is seen, not each second.
+        subscriptions.push(
+            Subscription::run(giveaways_seen).map(|()| Message::AutomationExtras(Event::Tick)),
+        );
+    }
+    subscriptions
+}
+
+/// How Soften Messages' rewriting goes: whether it does, the messages looked
+/// at, edited and refused.
+pub(crate) type Count = (bool, usize, usize, usize);
+
+fn rewrite_count() -> Count {
+    let progress = automations::rewrite_progress();
+    (
+        progress.running,
+        progress.looked,
+        progress.changed,
+        progress.failed,
+    )
+}
+
+/// The rewrite's count, looked at each second as it goes: the window, which
+/// shows `shown`, is woken once it's something else.
+pub(crate) fn rewrite_ticks(shown: Count) -> Subscription<Message> {
+    iced::time::every(Duration::from_secs(1))
+        .with(shown)
+        .filter_map(|(shown, _)| {
+            (rewrite_count() != shown).then_some(Message::AutomationExtras(Event::Tick))
+        })
 }
 
 /// Each time Giveaway Joiner may have giveaways to tell of.

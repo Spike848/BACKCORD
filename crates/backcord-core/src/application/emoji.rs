@@ -41,6 +41,12 @@ impl Application {
         self.emoji_sets_as(crate::extras::fake_nitro().on)
     }
 
+    /// [`Application::emoji_sets`] for a reaction or a call's effect, which
+    /// Fake Nitro's links can't be: each usable only when it really is.
+    pub fn reaction_emoji_sets(&self) -> Vec<chat::EmojiSet> {
+        self.emoji_sets_as(false)
+    }
+
     /// [`Application::emoji_sets`], each usable with `fake` (Fake Nitro), or
     /// usable only when this account may really use it.
     pub(super) fn emoji_sets_as(&self, fake: bool) -> Vec<chat::EmojiSet> {
@@ -224,8 +230,16 @@ impl Application {
     /// The `count` reactions this device adds most, then the defaults;
     /// without the custom emoji this account can't react with here.
     pub fn frequent_reactions(&self, count: usize) -> Vec<String> {
-        // A custom emoji's key is its name and id, `name:id`.
+        let discord = self
+            .state
+            .selected
+            .as_deref()
+            .is_some_and(|room| Network::of(room) == Network::Discord);
+        // A custom emoji's key is its name and id, `name:id`. A name alone,
+        // `:name:`, as clicks on reactions were once counted, is none Discord
+        // takes.
         let usable = |key: &str| match key.rsplit_once(':') {
+            Some((name, "")) if discord && name.starts_with(':') => false,
             Some((_, id)) if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) => {
                 self.may_react_with(id)
             }
@@ -265,18 +279,19 @@ impl Application {
             return self.load_favorite_emojis();
         }
         let favorites = &mut self.state.discord_emojis.favorites;
-        match favorites.iter().position(|known| *known == name) {
-            Some(index) => {
-                favorites.remove(index);
-            }
-            None if favorites.len() >= backcord_discord::frecency::MOST_FAVORITE_EMOJIS => {
+        // The star shows lit for an emoji kept by any of its names, or in a
+        // skin tone, so it takes out every one of them.
+        let before = favorites.len();
+        favorites.retain(|known| !crate::emoji::same_favorite(known, &name));
+        if favorites.len() == before {
+            if before >= backcord_discord::frecency::MOST_FAVORITE_EMOJIS {
                 self.state.notice = Some(format!(
                     "You can have up to {} favourite emoji.",
                     backcord_discord::frecency::MOST_FAVORITE_EMOJIS
                 ));
                 return vec![];
             }
-            None => favorites.push(name),
+            favorites.push(name);
         }
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::SetFavoriteEmojis(favorites.clone()),

@@ -1152,16 +1152,16 @@ impl Settings {
                 self.neon_hex = Some((avatar, typed));
             }
             Pref::AvatarNeonGlow(value, done) => {
-                // None only as it's typed: an emptied field stays empty.
-                let percent = value.clamp(u32::from(!done), 100) as u8;
+                // 0 is off, as the slider's start says.
+                let percent = value.min(100) as u8;
                 prefs.avatar_neon_glow = Some(percent);
                 if done {
                     cx.keep("avatar_neon_glow", percent);
                 }
             }
             Pref::NeonIconsGlow(value, done) => {
-                // None only as it's typed: an emptied field stays empty.
-                let percent = value.clamp(u32::from(!done), 100) as u8;
+                // 0 is off, as the slider's start says.
+                let percent = value.min(100) as u8;
                 prefs.neon_icons_glow = Some(percent);
                 if done {
                     cx.keep("neon_icons_glow", percent);
@@ -1180,14 +1180,10 @@ impl Settings {
                 }
             }
             Pref::GlassOpacity(value, done) => {
-                // Under the least only as it's typed: the "3" of "30" stays
-                // for the "0" to follow, and `glass_opacity` holds it.
-                let least = if done {
-                    0
-                } else {
-                    crate::look_extras::GLASS_LEAST
-                };
-                let percent = (value.min(100) as u8).clamp(least, crate::look_extras::GLASS_MOST);
+                // It may be under the least: the "3" typed of "30" stays for
+                // the "0" to follow, and `glass_opacity` holds it. Let go
+                // of, the slider keeps no less than the least.
+                let percent = (value.min(100) as u8).min(crate::look_extras::GLASS_MOST);
                 prefs.glass_opacity = Some(percent);
                 if done {
                     cx.keep("glass_opacity", percent);
@@ -2141,6 +2137,8 @@ impl Settings {
             Pref::DisableCameras(on) => {
                 prefs.disable_cameras = Some(on);
                 cx.keep("disable_cameras", on);
+                // The open call's cameras go, or come back, at once.
+                cx.touch();
             }
             Pref::VoiceDoubleClick(on) => {
                 prefs.voice_double_click = Some(on);

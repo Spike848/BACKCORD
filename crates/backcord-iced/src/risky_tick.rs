@@ -13,17 +13,36 @@ use crate::app::{App, Message};
 use crate::settings::{Risky, risky_on};
 
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
-    if automate::mass_progress().running {
-        return Some(iced::time::every(Duration::from_millis(500)).map(|_| Message::RiskyTick));
-    }
+    let mass = mass_count();
+    let mass = mass.0.then(|| mass_ticks(mass));
     let hop = risky_on(&app.layout.prefs, Risky::HopOn)
         // Woken as a page comes, not twice a second.
         .then(|| Subscription::run(hops).map(|()| Message::RiskyTick));
     let due = app.client.app.voice_due().map(wake_at);
-    match (hop, due) {
-        (Some(hop), Some(due)) => Some(Subscription::batch([hop, due])),
-        (hop, due) => hop.or(due),
-    }
+    let all: Vec<_> = [mass, hop, due].into_iter().flatten().collect();
+    (!all.is_empty()).then(|| Subscription::batch(all))
+}
+
+/// How a mass action goes: whether one does, its steps done, refused and in
+/// all.
+pub(crate) type Count = (bool, usize, usize, usize);
+
+fn mass_count() -> Count {
+    let progress = automate::mass_progress();
+    (
+        progress.running,
+        progress.done,
+        progress.failed,
+        progress.total,
+    )
+}
+
+/// A mass action's progress, looked at twice a second while it goes: the
+/// window, which shows `shown`, is woken once it's something else.
+pub(crate) fn mass_ticks(shown: Count) -> Subscription<Message> {
+    iced::time::every(Duration::from_millis(500))
+        .with(shown)
+        .filter_map(|(shown, _)| (mass_count() != shown).then_some(Message::RiskyTick))
 }
 
 /// One tick at a moment, in Unix ms; the number beside it tells the same

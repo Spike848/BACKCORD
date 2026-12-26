@@ -237,6 +237,10 @@ impl Application {
         picker.open = true;
         // Better GIF Picker, in Plugins: it opens on the favourites.
         if crate::compose_plus::with(|config| config.gif_favorites) {
+            // What was searched for before isn't a filter of theirs.
+            if picker.view != GifView::Favorites {
+                picker.query.clear();
+            }
             picker.view = GifView::Favorites;
         }
         let mut effects = vec![];
@@ -247,10 +251,17 @@ impl Application {
                 DiscordCommand::GifCategories,
             )));
         }
-        // A search that failed tries again.
-        if picker.error.is_some()
-            && let Some(asked) = picker.results_for.clone()
-        {
+        // A search that failed tries again, and one whose answer was let go of
+        // with its provider asks the new one.
+        let again = match (&picker.results_for, picker.view) {
+            (Some(asked), _) if picker.error.is_some() => Some(asked.clone()),
+            (None, GifView::Trending) => Some(None),
+            (None, GifView::Search) if !picker.query.trim().is_empty() => {
+                Some(Some(picker.query.trim().to_owned()))
+            }
+            _ => None,
+        };
+        if let Some(asked) = again {
             effects.extend(self.ask_gifs(asked));
         }
         effects.extend(self.load_favorite_gifs());

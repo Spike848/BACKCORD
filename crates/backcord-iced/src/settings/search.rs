@@ -15,6 +15,7 @@ use std::{collections::HashSet, time::Duration};
 use backcord_core::{
     application::AppState,
     name_search::{self, fold},
+    noise::Suppressor,
 };
 use backcord_iced_kit::i18n::{self, Language, tr};
 use iced::{
@@ -30,7 +31,8 @@ use crate::{
     app::Message,
     ctx::Ctx,
     form::{self, Named},
-    layout::Layout,
+    layout::{InputMode, Layout},
+    themes::Themes,
 };
 
 /// A setting: its page, its label or heading as the page has it (in
@@ -474,24 +476,64 @@ pub struct Brought {
     part: Part,
     names: Vec<Named>,
     cards: Vec<PluginSwitch>,
-    /// Whether its page was [`unfolded`].
-    unfolded: bool,
+    /// What its page had [`unfolded`].
+    unfolded: u32,
 }
 
 /// A label's words in the other language ([`i18n::others`]).
 type Others = Box<dyn Fn(&str) -> Vec<&'static str> + Send + Sync>;
 
-/// Whether `section` shows now the settings of [`ENTRIES`] it has only at
-/// times, for the pages where that changes while Settings are open: what
-/// tells cheaply that one is to be laid out again. Always false for the others.
-fn unfolded(section: Section, state: &AppState, layout: &Layout) -> bool {
+/// What shows or hides settings of `section` now, a bit each, for the pages
+/// where that changes while Settings are open: another value tells cheaply
+/// that one is to be laid out again. Always 0 for the others.
+fn unfolded(section: Section, state: &AppState, layout: &Layout, themes: &Themes) -> u32 {
+    let prefs = &layout.prefs;
+    let voice = &layout.voice;
+    let bits = |shown: &[bool]| {
+        shown
+            .iter()
+            .fold(0, |bits: u32, on| (bits << 1) | u32::from(*on))
+    };
     match section {
-        Section::Account => state.custom_status.is_some(),
-        Section::Discord => !state.discord_blocked.is_empty(),
-        Section::Messages => crate::spelling::on(&layout.prefs),
-        Section::Overlay => layout.overlay.enabled,
-        Section::Language => crate::translate::service(&layout.prefs).is_some(),
-        _ => false,
+        Section::Account => bits(&[state.custom_status.is_some()]),
+        Section::Discord => bits(&[!state.discord_blocked.is_empty()]),
+        Section::Messages => bits(&[crate::spelling::on(prefs)]),
+        Section::Overlay => bits(&[layout.overlay.enabled]),
+        Section::Language => bits(&[
+            crate::translate::service(prefs).is_some(),
+            prefs.translate_sent,
+            // A LibreTranslate server's address, and any one's key.
+            prefs.translator == Some(1),
+            prefs.translator.is_some_and(|service| service > 1),
+        ]),
+        Section::StreamerMode => bits(&[prefs.stream_proof.unwrap_or(true)]),
+        Section::Notifications => bits(&[voice.preset().is_some()]),
+        Section::Security => bits(&[
+            prefs.proxy_on.unwrap_or(false),
+            prefs.anonli.unwrap_or(false),
+            prefs.app_lock.unwrap_or(false),
+            prefs.app_lock_password_hash.is_some(),
+            crate::tunnel::changed(prefs),
+        ]),
+        Section::Appearance => bits(&[
+            crate::look_extras::glass_theme(themes, themes.chosen_id()),
+            crate::backdrop::pictured(prefs),
+            prefs.neon_icons_on(),
+            prefs.neon_icons_mono.unwrap_or(false),
+            prefs.avatar_neon.unwrap_or(false),
+            prefs.avatar_neon_mono.unwrap_or(false),
+            prefs.island == Some(true),
+            prefs.island_style.unwrap_or(0) == 0,
+        ]),
+        Section::Voice => bits(&[
+            voice.input_mode == InputMode::PushToTalk,
+            voice.studio_voice,
+            voice.noise_suppression == Suppressor::Off,
+            voice.microphone_wide(),
+            voice.attenuation.unwrap_or(0) > 0,
+            voice.stream_attenuation.unwrap_or(0) > 0,
+        ]),
+        _ => 0,
     }
 }
 
@@ -504,8 +546,8 @@ pub struct Index {
     pages: Vec<Section>,
     /// What's still to come, the next one last.
     left: Vec<Part>,
-    /// The pages laid out so far, and whether each was [`unfolded`] then.
-    laid: Vec<(Section, bool)>,
+    /// The pages laid out so far, and what each had [`unfolded`] then.
+    laid: Vec<(Section, u32)>,
     /// Kept only until it's whole.
     others: Option<Others>,
 }
@@ -632,7 +674,11 @@ impl Index {
                     self.put_in_order();
                 }
             }
-            Part::Advanced(section) => self.take_names(section, brought.names, true, &others),
+            Part::Advanced(section) => {
+                self.take_names(section, brought.names, true, &others);
+                // They may come again, after the pages past theirs.
+                self.put_in_order();
+            }
             Part::Cards => self.take_cards(brought.cards, &others),
         }
         if !self.left.is_empty() {
@@ -641,11 +687,16 @@ impl Index {
     }
 
     /// Has the pages laid out again whose settings there at times came or
-    /// went since: `state` and `layout` are as they are now.
-    fn look_again(&mut self, state: &AppState, layout: &Layout) {
+    /// went since: `state`, `layout` and `themes` are as they are now.
+    fn look_again(&mut self, state: &AppState, layout: &Layout, themes: &Themes) {
         for &(section, was) in &self.laid {
             let part = Part::Page(section);
-            if unfolded(section, state, layout) != was && !self.left.contains(&part) {
+            if unfolded(section, state, layout, themes) != was && !self.left.contains(&part) {
+                // Laid out again, it lets go of its advanced settings too.
+                let advanced = Part::Advanced(section);
+                if section == Section::Voice && !self.left.contains(&advanced) {
+                    self.left.push(advanced);
+                }
                 self.left.push(part);
             }
         }
@@ -930,8 +981,8 @@ fn listed_pages(state: &AppState) -> Vec<Section> {
 fn lay_out(part: Part, platform: Platform, cx: Ctx<'_>) -> Brought {
     let cx = Ctx { plays: false, ..cx };
     let unfolded = match part {
-        Part::Page(section) => unfolded(section, cx.state, cx.layout),
-        Part::Advanced(_) | Part::Cards => false,
+        Part::Page(section) => unfolded(section, cx.state, cx.layout, cx.themes),
+        Part::Advanced(_) | Part::Cards => 0,
     };
     let mut cards = Vec::new();
     let names = |section: Section, all: bool| {
@@ -1008,9 +1059,9 @@ impl Settings {
 
     /// Has the search lay out again, one at a time ([`Self::gathers`]), the
     /// pages whose settings there at times came or went with what changed.
-    pub fn look_again(&mut self, state: &AppState, layout: &Layout) {
+    pub fn look_again(&mut self, state: &AppState, layout: &Layout, themes: &Themes) {
         if let Some(index) = &mut self.index {
-            index.look_again(state, layout);
+            index.look_again(state, layout, themes);
         }
     }
 
@@ -1787,17 +1838,23 @@ const ENTRIES: &[Entry] = &[
         "Automatically convert emoticons in your messages to emoji",
         "smiley :) faccine emoticon",
     ),
-    entry(
+    // With Stream Proof turned off in Plugins, its switch alone; else all but it.
+    sometimes(
+        Section::StreamerMode,
+        "Stream Proof",
+        "obs streaming privacy streamer mode trasmissione diretta nascondi modalità streamer",
+    ),
+    sometimes(
         Section::StreamerMode,
         "Enable Streamer Mode",
         "obs streaming privacy trasmissione diretta nascondi",
     ),
-    entry(
+    sometimes(
         Section::StreamerMode,
         "Hide Personal Information",
         "email phone invite links telefono inviti",
     ),
-    entry(
+    sometimes(
         Section::StreamerMode,
         "Hold Back Notifications",
         "streaming popups quiet silenzia",
@@ -1857,22 +1914,22 @@ const ENTRIES: &[Entry] = &[
         "Screenshot Keybind",
         "capture picture shortcut hotkey cattura schermata scorciatoia",
     ),
-    entry(
+    sometimes(
         Section::StreamerMode,
         "Auto Stream Proof",
         "automatic go live streaming automatico diretta",
     ),
-    entry(
+    sometimes(
         Section::StreamerMode,
         "Turn On with OBS or XSplit",
         "automatic broadcast program automatico trasmissione programma",
     ),
-    entry(
+    sometimes(
         Section::StreamerMode,
         "Local Blur",
         "hide messages my screen nascondi messaggi schermo",
     ),
-    entry(
+    sometimes(
         Section::StreamerMode,
         "Blackout Stream",
         "hide window capture black screenshot nascondi finestra cattura nero",
@@ -2201,7 +2258,7 @@ mod tests {
             part,
             names: names.iter().map(|words| named(words)).collect(),
             cards: Vec::new(),
-            unfolded: false,
+            unfolded: 0,
         };
         let mut index = Index::new(vec![Section::Voice, Section::About]);
         assert_eq!(index.left.len(), 4);
@@ -2242,7 +2299,7 @@ mod tests {
                     })
                     .collect(),
                 cards: Vec::new(),
-                unfolded: false,
+                unfolded: 0,
             });
             index
         };

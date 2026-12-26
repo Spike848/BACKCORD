@@ -242,7 +242,7 @@ const RENAMED: [(&str, &str); 2] = [
 
 /// Puts `layout`'s [`RENAMED`] keys under their names now, unless something
 /// is there already; whether it had any.
-fn take_old_names(layout: &mut serde_json::Value) -> bool {
+pub(crate) fn take_old_names(layout: &mut serde_json::Value) -> bool {
     let Some(keys) = layout.as_object_mut() else {
         return false;
     };

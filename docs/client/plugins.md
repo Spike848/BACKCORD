@@ -43,7 +43,9 @@ In the batch's page:
 
 Then write its work in the batch's module, with a test. A plug-in that is
 off should cost nothing: no timer, no request, no redraw
-(`tests/plugin_audit.rs` looks at the timers and the redraws).
+(`tests/plugin_audit.rs` looks at the timers and the redraws). While it works,
+its timer wakes the window only when what it shows changed
+(`export_ticks` in `tool_plugins.rs`).
 
 ## A plug-in outside the batches
 

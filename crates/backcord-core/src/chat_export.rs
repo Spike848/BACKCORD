@@ -207,10 +207,11 @@ impl Spool {
         })
     }
 
-    /// Takes in the names of `server`'s channels and roles, which the
+    /// Takes in the names of `server`'s channels, threads and roles, which the
     /// messages mention by id alone.
     pub fn know(&mut self, server: &backcord_discord::ready::Server) {
-        for channel in server.text_channels.iter().chain(&server.voice_channels) {
+        let channels = server.text_channels.iter().chain(&server.voice_channels);
+        for channel in channels.chain(&server.threads) {
             self.names
                 .insert(format!("#{}", channel.id), channel.name.clone());
         }

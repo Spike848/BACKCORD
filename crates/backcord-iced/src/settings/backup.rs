@@ -432,14 +432,13 @@ pub fn export(root: &Path) -> std::io::Result<Value> {
     let layout = current(root)?;
     let mut pictures = Map::new();
     for (key, _) in PICTURES {
-        let picture = layout.get(key).and_then(Value::as_str).and_then(|file| {
-            let path = Path::new(file);
-            let extension = backdrop::background_extension(path).ok()?;
+        let picture = copies::picture(root, &layout, key).and_then(|path| {
+            let extension = backdrop::background_extension(&path).ok()?;
             // One larger isn't taken in again.
-            if std::fs::metadata(path).ok()?.len() > backdrop::MOST_PICTURE {
+            if std::fs::metadata(&path).ok()?.len() > backdrop::MOST_PICTURE {
                 return None;
             }
-            let bytes = std::fs::read(path).ok()?;
+            let bytes = std::fs::read(&path).ok()?;
             Some(json!({ "type": extension, "data": backdrop::base64(&bytes) }))
         });
         if let Some(picture) = picture {
@@ -631,7 +630,7 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
     if bytes.len() > MOST {
         return Err(tr("This file is too big to be a BACKCORD settings backup.").to_owned());
     }
-    let file: Value = serde_json::from_slice(bytes).map_err(|_| not_one())?;
+    let mut file: Value = serde_json::from_slice(bytes).map_err(|_| not_one())?;
     if file.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err(not_one());
     }
@@ -644,6 +643,10 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
             tr("This backup was made by a newer BACKCORD. Update BACKCORD to restore it.")
                 .to_owned(),
         );
+    }
+    // An earlier BACKCORD's file has some settings under the names of then.
+    if let Some(settings) = file.get_mut("settings") {
+        layout::take_old_names(settings);
     }
     let Some(given) = file.get("settings").and_then(Value::as_object) else {
         return Err(not_one());
@@ -770,10 +773,7 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
             .get("pictures")
             .and_then(|pictures| pictures.get(key))
             .and_then(picture);
-        let had = here
-            .get(key)
-            .and_then(Value::as_str)
-            .and_then(|path| std::fs::read(path).ok());
+        let had = copies::picture(root, &here, key).and_then(|path| std::fs::read(path).ok());
         if given.as_ref().map(|(_, bytes)| bytes) == had.as_ref() {
             continue;
         }
@@ -1902,6 +1902,50 @@ mod tests {
 
     /// The background, a sound preset's file and Place Sounds' go with the
     /// settings, and a sound's name can't climb out of the sounds' folder.
+    /// The data folder moved: `layout.json` still has the picture's old
+    /// place, and the backup takes it, and compares with it, where it is now.
+    #[test]
+    fn a_moved_data_folders_picture_goes_in_the_backup() {
+        let folder = tempfile::tempdir().expect("a folder");
+        std::fs::write(folder.path().join("backdrop.png"), b"a picture").expect("a picture");
+        let gone = folder.path().join("before").join("backdrop.png");
+        layout_in(
+            folder.path(),
+            &json!({ "backdrop": gone.to_string_lossy() }),
+        );
+        let backup = export(folder.path()).expect("exported");
+        assert_eq!(backup["pictures"]["backdrop"]["type"], "png");
+        let same = read(folder.path(), backup.to_string().as_bytes()).expect("read");
+        assert!(same.changes.is_empty(), "{:?}", same.changes);
+        // A backup without one says it takes this one away.
+        let bare = json!({ "format": FORMAT, "version": VERSION, "settings": {} });
+        let taken = read(folder.path(), bare.to_string().as_bytes()).expect("read");
+        assert!(
+            taken
+                .changes
+                .iter()
+                .any(|change| change.setting == "Background picture" && change.was == "A picture")
+        );
+    }
+
+    /// A file of BACKCORD 1.7.7 has settings under the names of then: they
+    /// come as they're named now, not back to Default.
+    #[test]
+    fn an_older_files_names_are_read_as_the_ones_of_now() {
+        let folder = tempfile::tempdir().expect("a folder");
+        layout_in(folder.path(), &json!({ "taskbar_flashing": true }));
+        let file = json!({
+            "format": FORMAT,
+            "version": VERSION,
+            "settings": { "gif_picker_width": 500.0, "flash_taskbar": false },
+        });
+        let restore = read(folder.path(), file.to_string().as_bytes()).expect("read");
+        apply(folder.path(), &restore, &BTreeSet::new()).expect("applied");
+        let kept = current(folder.path()).expect("the settings");
+        assert_eq!(kept["picker_width"], json!(500.0));
+        assert_eq!(kept["taskbar_flashing"], json!(false));
+    }
+
     #[test]
     fn pictures_and_sounds_go_with_them() {
         let from = tempfile::tempdir().expect("a folder");

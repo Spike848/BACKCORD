@@ -313,6 +313,11 @@ pub fn granting() -> bool {
     with(|permissions| permissions.until.iter().any(Option::is_some))
 }
 
+/// When the first permission for a while going on runs out.
+pub fn grant_ends() -> Option<Instant> {
+    with(|permissions| permissions.until.iter().flatten().min().copied())
+}
+
 /// Why `device` doesn't open now, if it doesn't.
 pub fn refusal(device: Device) -> Option<&'static str> {
     let now = Instant::now();
@@ -488,6 +493,12 @@ mod tests {
         let left = grant_left(Device::Microphone).expect("allowed");
         assert!(left <= DAY * 365 && left > DAY * 364);
         assert_eq!(grant_left(Device::Camera), None, "only what was asked");
+        assert!(grant_ends().is_some_and(|ends| ends > Instant::now() + DAY));
+        grant(Device::Camera, 1);
+        let ends = grant_ends().expect("the camera's comes first");
+        assert!(ends <= Instant::now() + Duration::from_secs(60));
+        revoke(Device::Camera);
+        assert!(grant_ends().is_some_and(|ends| ends <= Instant::now()));
     }
 
     #[test]

@@ -662,6 +662,11 @@ pub struct State {
     pub warning: Option<String>,
     pub sharing: Option<Sharing>,
     pub watching: Vec<Watching>,
+    /// Whose stream stopped being watched last, by Discord user id, whether
+    /// Discord refused it, it ended or it was stopped here, and how many
+    /// have in this call: one refused at once may never be seen in
+    /// [`Self::watching`].
+    pub unwatched: Option<(String, u64)>,
     /// How the next screen share is sent.
     pub quality: StreamQuality,
     /// How the camera films, remembered.
@@ -928,6 +933,7 @@ impl Default for State {
             warning: None,
             sharing: None,
             watching: Vec::new(),
+            unwatched: None,
             quality: StreamQuality::default(),
             camera_quality: CameraQuality::default(),
             camera_phase: CameraPhase::Off,
@@ -953,6 +959,12 @@ impl State {
     pub fn active(&self) -> bool {
         self.phase != Phase::Disconnected
     }
+    /// `user`'s stream isn't watched any more.
+    pub(crate) fn stop_watching(&mut self, user: &str) {
+        self.watching.retain(|shown| shown.user != user);
+        let before = self.unwatched.as_ref().map_or(0, |(_, count)| *count);
+        self.unwatched = Some((user.to_owned(), before + 1));
+    }
     fn disconnected(&mut self) {
         self.phase = Phase::Disconnected;
         self.room = None;
@@ -963,6 +975,7 @@ impl State {
         self.warning = None;
         self.sharing = None;
         self.watching.clear();
+        self.unwatched = None;
         self.camera_phase = CameraPhase::Off;
         self.can_film = false;
         self.link = None;
@@ -1645,6 +1658,29 @@ mod tests {
         let mut none = vec![];
         default_first(&mut none, Some("Speakers".into()));
         assert!(none.is_empty(), "nothing to choose from");
+    }
+
+    /// Each stream no longer watched is told apart from the last, the same
+    /// one refused twice too, though neither was seen being watched.
+    #[test]
+    fn a_stream_no_longer_watched_is_counted() {
+        let mut state = State::default();
+        for (count, user) in [(1, "2"), (2, "2"), (3, "3")] {
+            state.watching.push(Watching {
+                user: user.into(),
+                name: "Ann".into(),
+                opening: true,
+                frames: None,
+                viewers: vec![],
+                quality: None,
+                paused: false,
+            });
+            state.stop_watching(user);
+            assert!(state.watching.is_empty());
+            assert_eq!(state.unwatched, Some((user.to_owned(), count)));
+        }
+        state.disconnected();
+        assert_eq!(state.unwatched, None, "the next call counts anew");
     }
 
     #[test]

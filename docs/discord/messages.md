@@ -1487,7 +1487,8 @@ its desktop client does:
 - Typing searches with `GET /gifs/search?q=` a quarter second after the last
   key, as Discord's does. Results come in Discord's masonry: columns at
   least 200px wide with 12px gutters, each GIF going to the shortest. Within
-  1180px of the end, `GET /gifs/suggest?q=&limit=5` offers other terms, as
+  1180px of the end, or with nothing found, `GET /gifs/suggest?q=&limit=5`
+  offers other terms, as
   buttons under the results ("Your perfect GIF is in another castle").
 - A click sends the GIF's page URL as a message, keeping a reply that was
   being written, and a search's pick is reported with `POST /gifs/select`
@@ -1721,7 +1722,12 @@ notify on time while Discord is offline too. They wait 15 seconds at most
 while the list is being fetched, and after the window didn't look for 30, as
 when the computer slept, so one completed on another device meanwhile
 doesn't notify; one made there that fell due meanwhile notifies once, as the
-list comes.
+list comes. When the computer's clock is put back by more than 30 seconds,
+those due from then on notify as it reaches them, told of before or not
+(`AppState::next_reminder_at`). An hour that comes twice as summer time ends
+is read as the first still to come, and one skipped as it starts as an hour
+on; Edit's own time stays exact until it's typed over
+(`server_events::local_ms_after`).
 
 ## Recent mentions
 
@@ -1761,7 +1767,8 @@ A Stickers tab in the same picker, beside GIFs and Emoji, and a sticker button
 of its own between the GIF's and the emoji's. A search field heads it, as
 Discord's client's does: what it holds keeps the stickers whose names hold it,
 and Enter sends the first of them. The collections run down its left —
-Frequently Used, the open server's, then Discord's default packs — and the
+Frequently Used, the open server's, the others' in the rail's order, then
+Discord's default packs — and the
 grid shows the one the rail chose under the collection's name, in columns of
 96px tiles as Discord's client draws them, 4 of them at the 498px the picker
 opens at. A click sends one. The picker's left edge drags it wider as it does
@@ -1837,7 +1844,8 @@ Discord this account has Nitro (no better stream quality, no fake
 `premium_type`):
 
 - The emoji picker and the `:` suggestions offer every server's emoji as
-  usable (`Application::emoji_sets`). Sending writes those this account may
+  usable (`Application::emoji_sets`), but not the picker for a reaction or a
+  call's effect, where a link can't go (`Application::reaction_emoji_sets`). Sending writes those this account may
   really use as `<:name:id>`, and each other one as a link to its picture,
   `https://cdn.discordapp.com/emojis/{id}.webp?size={size}&quality=lossless&name={name}`
   (`.gif` for an animated one), at the size chosen, masked as
@@ -2190,7 +2198,8 @@ waiting for Discord's limits ([`crate::limits`]) and 250 ms more. A 429, a
 5xx, or Discord answering that it is still indexing (202) waits all that
 Discord asks for, however long, and asks again, up to 12 times in a row;
 Discord refusing one message (a system message, an archived thread, a
-channel no longer open to the account) skips it, and one already gone (404)
+channel no longer open to the account) skips it, with the rest of that
+thread or channel unasked where nothing there can go, and one already gone (404)
 counts as neither deleted nor refused. The notice says how many went so far and how it ended; while it runs,
 the menu offers **Stop deleting** with the count, which stops it after the
 deletion going on. One runs at a time in each place.
@@ -2328,9 +2337,10 @@ may" deletes others' as well, only in a server channel where the account
 has Manage Messages, never in a DM or group. Turning it off stops the runs
 of that plug-in going on; the next delete this account's alone.
 
-The core (`application/auto_purge.rs`) ticks every 15 s while a chat has
-a plug-in on, and starts each run due while the account that asked for it is
-connected and knows the chat. A run (`Discord::purge_kind`, through
+The core (`application/auto_purge.rs`) starts each run due while the account
+that asked for it is connected and knows the chat. The window looks every
+15 s while a chat has a plug-in on, and wakes only once a run is due
+(`AppState::next_auto_purge`) or Backy protects the chat by now. A run (`Discord::purge_kind`, through
 `discord_text/delete_all.rs`) reads the chat with `GET
 /channels/{id}/messages`: the first time the whole history, 100 at a time
 with `before`, newest first; after that only the messages `after` the
@@ -2610,7 +2620,8 @@ Message Logger asks Discord for nothing: it reads the gateway's
 `MESSAGE_DELETE_BULK` before the channels take them in
 (`discord_text/logger.rs`). A delete carries only the ids, so what the
 message said comes from a loaded channel or from the newest 1,000 messages
-that came live, whatever their channel; an update with other `content`
+that came live, whatever their channel, but never an app's answer only this
+account sees; an update with other `content`
 logs what it said before. A deleted message's own files (its first
 `attachments`, as many as `attachment_ids`) are fetched from their CDN
 `url` with `Discord::download_now` as it's deleted: Discord stops serving
@@ -2710,7 +2721,8 @@ It asks for the history newest first with `GET
 as Discord's client pages back (100 is the most Discord gives; the newest
 so many asks for no more than it still needs). Each request waits for
 Discord's limits ([`crate::limits`]); a 429 after the API's own retry, or a
-5xx, waits 5 s and asks again, up to 12 times in a row. A day stops it at
+5xx, waits all that Discord asks for, 5 s at least, and asks again, up to 12
+times in a row; Stop ends the wait. A day stops it at
 the first message older than the day's snowflake. The dialog shows how many
 came so far with **Stop**, which ends it after the page going on and writes
 nothing; closing the dialog leaves it going, and the notice then tells how

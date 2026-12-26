@@ -2267,7 +2267,10 @@ impl<'a> Page<'a> {
                 u32::from(crate::look_extras::GLASS_MOST),
                 move |value| pref(value, false),
             )
-            .on_release(pref(value, true))
+            .on_release(pref(
+                value.max(u32::from(crate::look_extras::GLASS_LEAST)),
+                true,
+            ))
             .typed(move |value| pref(value, true))
             .view(theme),
             form::note(

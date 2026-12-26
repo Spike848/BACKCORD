@@ -160,16 +160,21 @@ mod rendering {
                 name: "off-topic".into(),
                 ..Default::default()
             }],
+            threads: vec![backcord_discord::ready::Channel {
+                id: "13".into(),
+                name: "a thread".into(),
+                ..Default::default()
+            }],
             role_names: std::collections::HashMap::from([("30".into(), "Mods".into())]).into(),
             ..Default::default()
         };
         spool.know(&server);
         assert_eq!(
             readable(
-                "<#11> <#12> <@&30> <@&31> </role add:77> <id:guide> <@$4> <id:no> a < b",
+                "<#11> <#12> <#13> <@&30> <@&31> </role add:77> <id:guide> <@$4> <id:no> a < b",
                 &spool.names
             ),
-            "#off-topic #unknown @Mods @unknown-role /role add Server Guide @game <id:no> a < b"
+            "#off-topic #unknown #a thread @Mods @unknown-role /role add Server Guide @game <id:no> a < b"
         );
     }
 

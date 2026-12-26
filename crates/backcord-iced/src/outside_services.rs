@@ -110,12 +110,19 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
         );
     }
     if !plugins::text_of(&app.layout.prefs, PREVIEW_PLAYING).is_empty() {
-        subscriptions.push(
-            iced::time::every(Duration::from_millis(500))
-                .map(|_| Message::OutsideServices(Event::PreviewTick)),
-        );
+        subscriptions.push(preview_ends());
     }
     subscriptions
+}
+
+/// Looks twice a second whether the preview playing ended, and wakes the
+/// window only then: its button is Play again. Turned off as one plays,
+/// [`sync`] stops it.
+pub(crate) fn preview_ends() -> Subscription<Message> {
+    iced::time::every(Duration::from_millis(500)).filter_map(|_| {
+        (!backcord_core::music_preview::playing())
+            .then_some(Message::OutsideServices(Event::PreviewTick))
+    })
 }
 
 fn say(app: &mut App, key: &str, words: String) {

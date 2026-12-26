@@ -394,3 +394,130 @@ fn the_echo_says_who_played_the_sound() {
         "Played by Ann, Bob, Cy, and 2 others"
     );
 }
+
+/// The soundboard open on `servers` servers of 40 sounds each, named
+/// "Noise {server}-{sound}".
+fn many_sounds(servers: usize) -> (App, tempfile::TempDir) {
+    let (mut app, folder) = soundboard_open();
+    let groups: Vec<voice::SoundGroup> = (0..servers)
+        .map(|server| voice::SoundGroup {
+            name: format!("Server {server}"),
+            sounds: (0..40)
+                .map(|sound| voice::SoundChoice {
+                    id: format!("{server}-{sound}"),
+                    name: format!("Noise {server}-{sound}"),
+                    emoji: String::new(),
+                    picture: None,
+                    favorite: false,
+                    guild: Some(server.to_string()),
+                    volume: 100,
+                    added_by: None,
+                })
+                .collect(),
+            server: Some(server.to_string()),
+        })
+        .collect();
+    app.client.app.state.voice.soundboard = Some(std::sync::Arc::from(groups));
+    (app, folder)
+}
+
+/// The "Noise" sounds the window built, in view or not.
+fn noises(app: &App) -> std::collections::BTreeSet<String> {
+    use super::{Candidate, Settings, Simulator};
+    let mut ui = Simulator::with_size(Settings::default(), app.shell.frame, app.view());
+    let mut built = std::collections::BTreeSet::new();
+    let _ = ui.find(|candidate: Candidate<'_>| {
+        if let Candidate::Text { content, .. } = candidate
+            && content.starts_with("Noise ")
+        {
+            built.insert(content.to_owned());
+        }
+        None::<()>
+    });
+    built
+}
+
+/// Of thousands of sounds, only those near what's seen are built, wherever
+/// the board is scrolled; the arrows reach those that weren't.
+#[test]
+fn the_soundboard_builds_only_the_sounds_in_view() {
+    use iced::keyboard::{self, key};
+    let (mut app, _folder) = many_sounds(60);
+    let few = |built: &std::collections::BTreeSet<String>| (10..=60).contains(&built.len());
+    let built = noises(&app);
+    assert!(few(&built), "{} of 2400", built.len());
+    assert!(built.contains("Noise 0-0") && shows(&app, "Noise 0-1"));
+
+    let _ = crate::call::update(&mut app, Event::BoardScrolled(20_000.0));
+    let built = noises(&app);
+    assert!(few(&built), "{} further down", built.len());
+    assert!(!built.contains("Noise 0-0"));
+
+    // Scrolled further than a list grown shorter reaches: its end shows.
+    let _ = crate::call::update(&mut app, Event::BoardScrolled(1_000_000.0));
+    let built = noises(&app);
+    assert!(few(&built) && built.contains("Noise 59-39"));
+    let alone = app.client.state().voice.soundboard.as_ref().unwrap()[3].clone();
+    let alone = crate::call::popups::soundboard::group_key(&alone);
+    let _ = crate::call::update(&mut app, Event::BoardGroup(Some(alone)));
+    assert!(noises(&app).contains("Noise 3-39"));
+
+    // A sound's menu stays with it, scrolled away.
+    let _ = crate::call::update(&mut app, Event::BoardGroup(None));
+    let _ = crate::call::update(&mut app, Event::SoundMenu(Some("0-0".into())));
+    assert!(noises(&app).contains("Noise 0-0"));
+    let _ = crate::call::update(&mut app, Event::SoundMenu(None));
+
+    // Opened again, it's at its top; the arrows then go 100 rows down.
+    let _ = crate::call::update(&mut app, Event::Close);
+    let _ = crate::call::update(&mut app, Event::Open(Popup::Soundboard));
+    assert!(app.call.board_scroll.abs() < f32::EPSILON);
+    for _ in 0..100 {
+        let _ = app.update(crate::app::Message::Key(
+            keyboard::Key::Named(key::Named::ArrowDown),
+            keyboard::Modifiers::default(),
+        ));
+    }
+    let chosen = crate::call::popups::soundboard::first_match(app.ctx());
+    assert_eq!(chosen.as_deref(), Some("4-38"));
+    assert!(app.call.board_scroll > 3000.0, "it follows the arrows");
+    let built = noises(&app);
+    assert!(few(&built) && built.contains("Noise 4-38"));
+}
+
+/// Each line is as tall as its names are drawn, over however many lines of
+/// text: one counted shorter would be cut, or lie under the next.
+#[test]
+fn a_soundboard_line_is_as_tall_as_its_names() {
+    use crate::call::popups::soundboard::name_height;
+    let (mut app, _folder) = many_sounds(1);
+    let names = [
+        "Short",
+        "A name of several words, over lines",
+        "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+        "Crème brûlée à la carte, s'il te",
+    ];
+    for picture in [false, true] {
+        let mut groups = app
+            .client
+            .state()
+            .voice
+            .soundboard
+            .as_deref()
+            .unwrap()
+            .to_vec();
+        for (sound, name) in groups[0].sounds.iter_mut().zip(names) {
+            sound.name = name.into();
+            sound.picture = picture.then(|| "https://cdn.test/emoji.png".to_owned());
+        }
+        app.client.app.state.voice.soundboard = Some(std::sync::Arc::from(groups));
+        for name in names {
+            let (drawn, counted) = (super::text_height(&app, name), name_height(name, picture));
+            assert!(
+                (drawn - counted).abs() < 0.1,
+                "{name}: {drawn}, not {counted}"
+            );
+        }
+    }
+    assert!(name_height(names[2], true) > name_height(names[0], true) * 1.5);
+}

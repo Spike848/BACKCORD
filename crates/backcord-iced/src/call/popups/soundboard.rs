@@ -6,13 +6,9 @@ use crate::widgets::scroll_view;
 use backcord_core::emoji::table as emojis;
 use backcord_core::voice::{self};
 use iced::{
-    Alignment, Color, Element, Length, Padding, Rectangle, Task, Vector,
-    advanced::widget::{
-        Id, Operation,
-        operation::{self, Outcome, scrollable::AbsoluteOffset},
-    },
+    Alignment, Color, Element, Length, Padding, Size, Task,
     keyboard::key::Named,
-    widget::{Space, button, column, container, mouse_area, row, text},
+    widget::{Space, button, column, container, mouse_area, row, scrollable::AbsoluteOffset, text},
 };
 
 use crate::call::{Event, Popup};
@@ -20,10 +16,11 @@ use crate::{
     app::{App, Message},
     controls::{self},
     field,
-    fonts::BOLD,
+    fonts::{BOLD, REGULAR},
     picker::kit::Way,
     pictures::Icon,
-    widgets::{Hover, Pic},
+    sync::MARGIN,
+    widgets::{Hover, Pic, Rows},
 };
 use backcord_core::voice::TOP_SOUNDS;
 
@@ -37,15 +34,24 @@ pub(super) const SOUNDBOARD_TALLEST: f32 = 440.0;
 
 /// The soundboard's search field, for the focus.
 pub(crate) const BOARD_FIELD: &str = "soundboard-search";
-/// The board's list of sounds, and the one the arrows chose, to keep it in
-/// sight.
+/// The board's list of sounds.
 const BOARD_LIST: &str = "soundboard-list";
-const BOARD_KEYED: &str = "soundboard-keyed";
 /// The room the search takes under the title.
 const SEARCH_ROOM: f32 = 44.0;
 
 /// A soundboard row, and a sound's button in it.
 pub(super) const SOUND_ROW: f32 = 42.0;
+
+/// A sound's button on a board, two to a line, and the room over and under
+/// each line; in it, the room around, its picture, the gap beside that and
+/// its name's text: what a line's height is counted from.
+const SOUND_CELL: f32 = (SOUNDBOARD_WIDTH - 20.0 - 6.0) / 2.0;
+const LINE_PADDING: f32 = 3.0;
+const SOUND_PADDING: f32 = 9.0;
+const SOUND_SIDE: f32 = 10.0;
+const SOUND_PICTURE: f32 = 18.0;
+const SOUND_GAP: f32 = 8.0;
+const SOUND_NAME: f32 = 14.0;
 
 /// A group as a board lists it: those of its sounds the search matches.
 pub(crate) struct Listed<'a> {
@@ -85,6 +91,160 @@ pub(crate) struct Board<'a> {
     pub search: Option<(Element<'a, Message>, String)>,
     /// Beside the title.
     pub corner: Option<Element<'a, Message>>,
+    /// How far down it's scrolled, and what a scroll says: only the rows
+    /// near are built.
+    pub scroll: f32,
+    pub on_scroll: fn(f32) -> Message,
+}
+
+/// A line of a board: a group's name, or two sounds of it, or its last.
+#[derive(Clone, Copy)]
+struct Line<'a> {
+    top: f32,
+    height: f32,
+    group: &'a voice::SoundGroup,
+    /// The first one's place among all the sounds listed.
+    place: usize,
+    /// None for the group's name.
+    sounds: [Option<&'a voice::SoundChoice>; 2],
+}
+
+impl Line<'_> {
+    /// Whether it's in the `room` seen at `scroll`, or [`MARGIN`] beyond.
+    fn near(&self, scroll: f32, room: f32) -> bool {
+        self.top < scroll + room + MARGIN && self.top + self.height > scroll - MARGIN
+    }
+
+    fn has(&self, sound: Option<&str>) -> bool {
+        sound.is_some_and(|id| self.sounds.iter().flatten().any(|sound| sound.id == id))
+    }
+
+    /// What tells it from the others: a sound may be in two groups.
+    fn key(&self) -> String {
+        let first = self.sounds[0].map_or("", |sound| sound.id.as_str());
+        format!("{}/{first}", group_key(self.group))
+    }
+}
+
+/// The lines `groups` take, two sounds to a line, each name whole over as
+/// many lines of text as it needs; and how tall they are together.
+fn lines<'a>(groups: &[Listed<'a>]) -> (Vec<Line<'a>>, f32) {
+    let mut lines = Vec::new();
+    let (mut top, mut place) = (0.0, 0);
+    for listed in groups {
+        let group = listed.group;
+        lines.push(Line {
+            top,
+            height: SOUND_ROW,
+            group,
+            place,
+            sounds: [None; 2],
+        });
+        top += SOUND_ROW;
+        for pair in listed.sounds.chunks(2) {
+            let words = pair
+                .iter()
+                .map(|sound| {
+                    let picture = sound.picture.is_some() || emojis::get(&sound.emoji).is_some();
+                    name_height(&sound.name, picture)
+                })
+                .fold(SOUND_PICTURE, f32::max);
+            let height = words + 2.0 * (SOUND_PADDING + LINE_PADDING);
+            lines.push(Line {
+                top,
+                height,
+                group,
+                place,
+                sounds: [pair.first().copied(), pair.get(1).copied()],
+            });
+            top += height;
+            place += pair.len();
+        }
+    }
+    (lines, top)
+}
+
+/// The room a board's list has at most, under its title and its search.
+fn board_room(searching: bool) -> f32 {
+    (SOUNDBOARD_TALLEST - 80.0 - if searching { SEARCH_ROOM } else { 0.0 }).max(SOUND_ROW)
+}
+
+/// The most names whose heights are kept.
+const NAMES: usize = 8192;
+
+/// How tall a sound's name is in its button, beside a picture or not. Each
+/// is shaped once at most, not by every view; a plain one whose letters fit
+/// on one line, never.
+pub(crate) fn name_height(name: &str, picture: bool) -> f32 {
+    use std::{cell::RefCell, collections::HashMap};
+    #[derive(Default)]
+    struct Known {
+        letters: HashMap<char, f32>,
+        /// By whether a picture is beside.
+        names: [HashMap<String, f32>; 2],
+    }
+    thread_local! {
+        static KNOWN: RefCell<Known> = RefCell::default();
+    }
+    let room = SOUND_CELL
+        - 2.0 * SOUND_SIDE
+        - if picture {
+            SOUND_PICTURE + SOUND_GAP
+        } else {
+            0.0
+        };
+    KNOWN.with_borrow_mut(|known| {
+        let names = &mut known.names[usize::from(picture)];
+        if let Some(height) = names.get(name) {
+            return *height;
+        }
+        if names.len() >= NAMES {
+            names.clear();
+        }
+        let plain = name.chars().all(|c| c == ' ' || c.is_ascii_graphic());
+        let one_line = plain && {
+            let letters = &mut known.letters;
+            let wide: f32 = name
+                .chars()
+                .map(|letter| {
+                    // Between two others, as a space at an end has no width.
+                    *letters.entry(letter).or_insert_with(|| {
+                        name_size(&format!("n{letter}n"), f32::INFINITY).width
+                            - name_size("nn", f32::INFINITY).width
+                    })
+                })
+                .sum();
+            // Some room for how letters sit side by side.
+            wide + 4.0 <= room
+        };
+        let height = if one_line {
+            name_size("n", room).height
+        } else {
+            name_size(name, room).height
+        };
+        names.insert(name.to_owned(), height);
+        height
+    })
+}
+
+/// The size of a sound's name wrapped to `room`, as its button draws it.
+fn name_size(name: &str, room: f32) -> Size {
+    use iced::advanced::{
+        graphics::text::Paragraph,
+        text::{self, LineHeight, Paragraph as _, Shaping, Wrapping},
+    };
+    Paragraph::with_text(text::Text {
+        content: name,
+        bounds: Size::new(room, f32::INFINITY),
+        size: SOUND_NAME.into(),
+        line_height: LineHeight::default(),
+        font: REGULAR,
+        align_x: text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: Shaping::Advanced,
+        wrapping: Wrapping::WordOrGlyph,
+    })
+    .min_bounds()
 }
 
 /// A board of sounds: its title, the note, the search, the groups' sounds
@@ -103,6 +263,8 @@ pub(crate) fn sound_board<'a>(
         extras,
         search,
         corner,
+        scroll,
+        on_scroll,
     } = board;
     let theme = ctx.look.theme;
     let mut heading = row![
@@ -141,18 +303,15 @@ pub(crate) fn sound_board<'a>(
         top = top.push(container(field).padding(Padding::ZERO.top(6)));
         nothing = Some(none);
     }
-    // Two to a row, each name whole, over as many lines as it takes.
-    let cell = (SOUNDBOARD_WIDTH - 20.0 - 6.0) / 2.0;
-    let per_line = ((cell - 20.0 - 26.0) / 7.4).floor().max(1.0) as usize;
-    let lines_of = |name: &str| name.chars().count().div_ceil(per_line).max(1);
-    let mut rows = column![].padding([0, 10]);
-    let mut count = 0;
-    let mut listed_rows = 0.0;
     // Only the call's has extras, and the arrows' choice.
     let keyed = if extras { board_keyed(ctx.call) } else { None };
-    let mut place = 0;
-    if let Some(none) = nothing.filter(|_| !loading && groups.is_empty()) {
-        rows = rows.push(
+    let (lines, total) = lines(&groups);
+    let room = board_room(searching);
+    let scroll = scroll.min((total - room).max(0.0));
+    // The sound whose menu is open keeps it, scrolled away too.
+    let menu = ctx.call.board_menu.as_deref().filter(|_| extras);
+    let list: Element<'a, Message> =
+        if let Some(none) = nothing.filter(|_| !loading && groups.is_empty()) {
             container(
                 text(none)
                     .size(14)
@@ -160,63 +319,60 @@ pub(crate) fn sound_board<'a>(
                     .wrapping(text::Wrapping::WordOrGlyph)
                     .align_x(Alignment::Center),
             )
-            .padding([24, 10])
+            .padding([24, 20])
             .width(Length::Fill)
-            .align_x(Alignment::Center),
-        );
-    }
-    for Listed { group, sounds } in groups {
-        rows = rows.push(
-            container(
-                crate::elide::elide(group_name(ctx, group).to_uppercase())
-                    .size(12)
-                    .font(BOLD)
-                    .color(theme.muted),
-            )
-            .height(SOUND_ROW)
-            .padding(Padding {
-                bottom: 8.0,
-                ..Padding::ZERO
-            })
-            .align_y(Alignment::End),
-        );
-        count += 1;
-        for chunk in sounds.chunks(2) {
-            let mut line = row![].spacing(6).align_y(Alignment::Center);
-            let lines = chunk
+            .align_x(Alignment::Center)
+            .into()
+        } else {
+            let mut rows = Rows::new(total);
+            for line in lines
                 .iter()
-                .map(|sound| lines_of(&sound.name))
-                .max()
-                .unwrap_or(1);
-            for &sound in chunk {
-                let press = note.is_none().then(|| chosen(sound));
-                let face = sound_button(ctx, sound, cell, press, extras);
-                let face: Element<'a, Message> = if keyed == Some(place) {
-                    container(iced::widget::stack![
-                        face,
-                        crate::picker::kit::ring(8.0, theme)
-                    ])
-                    .id(iced::widget::Id::new(BOARD_KEYED))
-                    .into()
-                } else {
-                    face
-                };
-                line = line.push(face);
-                place += 1;
+                .filter(|line| line.near(scroll, room) || line.has(menu))
+            {
+                let key = crate::app::key(&line.key());
+                if line.sounds[0].is_none() {
+                    let heading = container(
+                        crate::elide::elide(group_name(ctx, line.group).to_uppercase())
+                            .size(12)
+                            .font(BOLD)
+                            .color(theme.muted),
+                    )
+                    .height(SOUND_ROW)
+                    .padding(Padding {
+                        bottom: 8.0,
+                        ..Padding::ZERO
+                    })
+                    .align_y(Alignment::End);
+                    rows.push(key, line.top, line.height, heading);
+                    continue;
+                }
+                let mut pair = row![].spacing(6).align_y(Alignment::Center);
+                for (beside, sound) in line.sounds.into_iter().flatten().enumerate() {
+                    let press = note.is_none().then(|| chosen(sound));
+                    let face = sound_button(ctx, sound, SOUND_CELL, press, extras);
+                    let face: Element<'a, Message> = if keyed == Some(line.place + beside) {
+                        iced::widget::stack![face, crate::picker::kit::ring(8.0, theme)].into()
+                    } else {
+                        face
+                    };
+                    pair = pair.push(face);
+                }
+                rows.push(
+                    key,
+                    line.top,
+                    line.height,
+                    container(pair).padding([LINE_PADDING, 0.0]),
+                );
             }
-            rows = rows.push(container(line).padding([3, 0]));
-            listed_rows += lines as f32 * 18.0 + 18.0 + 6.0;
-        }
-    }
-    let listed = (count.max(1) as f32) * SOUND_ROW + listed_rows + 10.0;
-    let room =
-        (SOUNDBOARD_TALLEST - 80.0 - if searching { SEARCH_ROOM } else { 0.0 }).max(SOUND_ROW);
+            container(rows).padding([0, 10]).into()
+        };
     column![
         top,
         // It scrolls with no bar showing.
-        scroll_view(rows)
+        scroll_view(list)
             .id(iced::widget::Id::new(BOARD_LIST))
-            .height(if listed > room {
+            .on_scroll(move |viewport| on_scroll(viewport.absolute_offset().y))
+            .height(if total > room {
                 Length::Fixed(room)
             } else {
                 Length::Shrink
@@ -245,15 +401,16 @@ fn sound_button<'a>(
         Some(url) => ctx.sharp_picture(url, 18, false),
         None => emojis::get(&sound.emoji).and_then(|emoji| ctx.emoji_picture(emoji.as_str(), 18)),
     };
-    let mut face = row![].spacing(8).align_y(Alignment::Center);
+    let mut face = row![].spacing(SOUND_GAP).align_y(Alignment::Center);
     if let Some(picture) = picture {
-        face = face.push(Pic::square(picture, 18.0));
+        face = face.push(Pic::square(picture, SOUND_PICTURE));
     } else if sound.picture.is_some() {
-        face = face.push(Space::new().width(18).height(18));
+        face = face.push(Space::new().width(SOUND_PICTURE).height(SOUND_PICTURE));
     }
     face = face.push(
         text(sound.name.as_str())
-            .size(14)
+            .size(SOUND_NAME)
+            .font(REGULAR)
             .color(theme.text)
             .wrapping(text::Wrapping::WordOrGlyph)
             .width(Length::Fill),
@@ -274,7 +431,7 @@ fn sound_button<'a>(
                     ..Default::default()
                 }),
         )
-        .padding([9, 10])
+        .padding([SOUND_PADDING, SOUND_SIDE])
         .width(width)
         .on_press_maybe(press)
         .style(move |_, status| button::Style {
@@ -890,7 +1047,7 @@ pub(crate) fn step_key(
         return Some(field_event(app, field::Event::Send));
     }
     let way = Way::of(named?)?;
-    let to = {
+    let (to, scroll) = {
         let ctx = app.ctx();
         let shown = shown(ctx, &board_query(ctx.call));
         let groups: Vec<usize> = shown
@@ -905,91 +1062,41 @@ pub(crate) fn step_key(
                 .map(|sound| sound.name.clone())
                 .unwrap_or_default()
         });
-        to
+        let scroll = to.and_then(|at| in_sight(&shown.groups, at, ctx.call.board_scroll));
+        (to, scroll)
     };
     let typed = app.call.board_query.text();
     app.call.board_keyed = to.map(|place| (typed, place));
-    Some(
-        iced::advanced::widget::operate(InSight {
-            view: None,
-            to: None,
-        })
-        .discard(),
-    )
+    let Some(top) = scroll else {
+        return Some(Task::none());
+    };
+    app.call.board_scroll = top;
+    Some(iced::widget::operation::scroll_to(
+        BOARD_LIST,
+        AbsoluteOffset {
+            x: None,
+            y: Some(top),
+        },
+    ))
 }
 
-/// Finds the sound the arrows chose, and scrolls the board as little as
-/// brings it whole into sight.
-struct InSight {
-    /// The list's box and how far it is scrolled, once met.
-    view: Option<(Rectangle, f32)>,
-    to: Option<f32>,
-}
-
-impl Operation<()> for InSight {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
-        operate(self);
-    }
-
-    fn scrollable(
-        &mut self,
-        id: Option<&Id>,
-        bounds: Rectangle,
-        _: Rectangle,
-        translation: Vector,
-        _: &mut dyn operation::Scrollable,
-    ) {
-        if id == Some(&Id::new(BOARD_LIST)) {
-            self.view = Some((bounds, translation.y));
-        }
-    }
-
-    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
-        if id == Some(&Id::new(BOARD_KEYED))
-            && let Some((view, scrolled)) = self.view
-        {
-            let top = bounds.y - view.y;
-            // With the group's name over a first row.
-            let above = (top - SOUND_ROW).max(0.0);
-            let below = top + bounds.height + 6.0 - view.height;
-            self.to = if above < scrolled {
-                Some(above)
-            } else {
-                (below > scrolled).then_some(below)
-            };
-        }
-    }
-
-    fn finish(&self) -> Outcome<()> {
-        match self.to {
-            Some(to) => Outcome::Chain(Box::new(ScrollBoard(to))),
-            None => Outcome::None,
-        }
-    }
-}
-
-/// Scrolls the board's list to there.
-struct ScrollBoard(f32);
-
-impl Operation<()> for ScrollBoard {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
-        operate(self);
-    }
-
-    fn scrollable(
-        &mut self,
-        id: Option<&Id>,
-        _: Rectangle,
-        _: Rectangle,
-        _: Vector,
-        state: &mut dyn operation::Scrollable,
-    ) {
-        if id == Some(&Id::new(BOARD_LIST)) {
-            state.scroll_to(AbsoluteOffset {
-                x: None,
-                y: Some(self.0),
-            });
-        }
+/// Where to scroll the call's board from `scroll`, as little as brings the
+/// sound at `place` whole into sight, with the group's name over a first
+/// row; none where it is already.
+fn in_sight(groups: &[Listed<'_>], place: usize, scroll: f32) -> Option<f32> {
+    let (lines, total) = lines(groups);
+    let room = board_room(true);
+    let most = (total - room).max(0.0);
+    let scroll = scroll.min(most);
+    let line = lines
+        .iter()
+        .rfind(|line| line.sounds[0].is_some() && line.place <= place)?;
+    let above = (line.top + LINE_PADDING - SOUND_ROW).max(0.0);
+    let below = (line.top + line.height + LINE_PADDING - room).min(most);
+    if above < scroll {
+        Some(above)
+    } else {
+        (below > scroll).then_some(below)
     }
 }
 
@@ -1095,6 +1202,8 @@ pub(super) fn soundboard<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             extras: true,
             search: Some((search_field(ctx), none)),
             corner: Some(board_corner(ctx)),
+            scroll: ctx.call.board_scroll,
+            on_scroll: |top| Message::Call(Event::BoardScrolled(top)),
         },
         |sound| Message::Call(Event::Play(sound.id.clone())),
     );

@@ -399,7 +399,10 @@ impl<'a> View<'a> {
             Expression::Emoji(Target::Custom(id)) if known => id.clone(),
             _ => return None,
         };
-        let (icon, label) = if self.cx.state.discord_emojis.favorites.contains(&name) {
+        // Kept by another of its names or in a skin tone, it's one too.
+        let mut favorites = self.cx.state.discord_emojis.favorites.iter();
+        let kept = favorites.any(|known| backcord_core::emoji::same_favorite(known, &name));
+        let (icon, label) = if kept {
             (Icon::StarFilled, tr("Remove from Favorites"))
         } else {
             (Icon::Star, tr("Add to Favorites"))

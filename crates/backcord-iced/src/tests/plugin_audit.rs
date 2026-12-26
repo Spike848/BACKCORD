@@ -482,6 +482,60 @@ fn hop_on_and_giveaway_joiner_wake_only_for_what_comes() {
     );
 }
 
+/// The clocks of what goes on for a while woke the window once or twice a
+/// second, and built all of it again, with nothing new to show.
+#[test]
+fn a_look_that_finds_nothing_new_doesnt_wake_the_window() {
+    use crate::{
+        auto_purge, automation_extras, hardening, inspect_tools, risky_tick, settings::tool_plugins,
+    };
+    let window = Duration::from_millis(1400);
+    let version = backcord_core::local_media::version();
+    let later = Instant::now() + Duration::from_secs(60);
+    let soon = Duration::from_millis(500);
+    let due = backcord_core::clock::now_ms() + 60_000;
+    let nothing = iced::Subscription::batch([
+        automation_extras::rewrite_ticks((false, 0, 0, 0)),
+        tool_plugins::export_ticks((None, None)),
+        inspect_tools::media_ticks(version),
+        hardening::grant_seconds(later, false),
+        auto_purge::looks(soon, due),
+    ]);
+    assert_eq!(ticks_of(nothing, window), 0, "nothing new");
+    // What it shows is behind, or its time came.
+    let behind = [
+        ("a mass action", risky_tick::mass_ticks((true, 0, 0, 9))),
+        (
+            "a rewrite",
+            automation_extras::rewrite_ticks((true, 3, 0, 0)),
+        ),
+        (
+            "an export",
+            tool_plugins::export_ticks((Some((1, None)), None)),
+        ),
+        ("the player", inspect_tools::media_ticks(version + 1_000)),
+        ("a countdown", hardening::grant_seconds(later, true)),
+        (
+            "a permission's end",
+            hardening::grant_seconds(Instant::now(), false),
+        ),
+        ("a run due", auto_purge::looks(soon, 0)),
+    ];
+    for (name, ticks) in behind {
+        assert!(ticks_of(ticks, window) >= 1, "{name}");
+    }
+}
+
+/// With no preview playing any more, Music Previews' clock wakes the window.
+#[test]
+fn a_preview_wakes_the_window_as_it_ends() {
+    let ends = crate::outside_services::preview_ends();
+    assert!(
+        ticks_of(ends, Duration::from_millis(1400)) >= 1,
+        "none plays: its button is Play again"
+    );
+}
+
 /// A voice automation wakes the window once, at its moment, rather than
 /// twice a second for as long as the call lasts.
 #[test]

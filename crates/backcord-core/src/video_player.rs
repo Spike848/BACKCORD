@@ -1115,7 +1115,11 @@ fn play_sound(mut output: LastingOutput<f32>, shared: &Shared) {
                 rested = true;
                 continue;
             }
-            if !state.playing || state.clock.since.is_none() {
+            if !state.playing {
+                drop(rest(shared, state));
+                continue;
+            }
+            if state.clock.since.is_none() {
                 let _ = shared
                     .changed
                     .wait_timeout(state, Duration::from_millis(100));
@@ -1163,6 +1167,17 @@ fn play_sound(mut output: LastingOutput<f32>, shared: &Shared) {
         }
         output.write(&chunk);
     }
+}
+
+/// Paused, or played to its end, the sound's thread sleeps until something
+/// changes, with no look now and then: a paused video wakes it for nothing.
+/// Whatever has it do something (Play, a move, other speakers, the end) is
+/// changed under the lock, and told of after.
+fn rest<'a>(shared: &'a Shared, state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+    shared
+        .changed
+        .wait(state)
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// No speakers opened: the sound queued goes and no more is decoded, so
@@ -1853,6 +1868,34 @@ mod tests {
         let mut state = shared.lock();
         assert_eq!(state.speakers.take(), Some(None));
         assert!(state.playing && state.generation == 0, "it plays on");
+    }
+
+    /// Paused, the sound's thread looked ten times a second for nothing.
+    #[test]
+    fn the_sounds_thread_sleeps_while_paused_and_wakes_as_it_plays() {
+        let shared = Arc::new(Shared::new((80, 80), 1.0, Arc::new(AtomicBool::new(false))));
+        let progress = Progress::new(None);
+        take(&shared, &progress, Control::Pause);
+        let (woke, wakes) = std::sync::mpsc::channel();
+        let (about, ready) = std::sync::mpsc::channel();
+        let sleeper = {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                let state = shared.lock();
+                // Told of under the lock, which only the wait lets go of.
+                about.send(()).unwrap();
+                let state = rest(&shared, state);
+                woke.send(state.playing).unwrap();
+            })
+        };
+        ready.recv().unwrap();
+        assert!(
+            wakes.recv_timeout(Duration::from_millis(400)).is_err(),
+            "nothing changed"
+        );
+        take(&shared, &progress, Control::Play);
+        assert_eq!(wakes.recv_timeout(Duration::from_secs(5)), Ok(true));
+        sleeper.join().unwrap();
     }
 
     #[test]

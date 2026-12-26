@@ -121,6 +121,22 @@ pub(super) async fn purge_pause(wait: Duration, stop: &std::sync::atomic::Atomic
     }
 }
 
+/// After `error`, waits until a page can be asked for again, or until `stop`:
+/// as long as [`purge_wait`] says, and [`PURGE_PATIENCE`] times in a row. The
+/// error comes back when asking again wouldn't help, or didn't.
+async fn wait_to_read_again(
+    error: anyhow::Error,
+    waits: &mut u32,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<()> {
+    if !slowed(&error) || *waits >= PURGE_PATIENCE {
+        return Err(error);
+    }
+    *waits += 1;
+    purge_pause(purge_wait(&error), stop).await;
+    Ok(())
+}
+
 /// What came of asking to delete one message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Purge {
@@ -202,8 +218,8 @@ impl Discord {
     /// Export Chat: a channel's or DM's messages as Discord sends them,
     /// asked for [`crate::api::EXPORT_PAGE`] at a time, each page before the
     /// last one's oldest, within Discord's limits; a 429,
-    /// or a failure of Discord's own, waits and goes again, up to
-    /// [`PURGE_PATIENCE`] times in a row. It takes the `most` newest, or
+    /// or a failure of Discord's own, waits as [`purge_wait`] says and goes
+    /// again, up to [`PURGE_PATIENCE`] times in a row. It takes the `most` newest, or
     /// all, and none older than the snowflake `since`. Each page goes to
     /// `take` as it comes, newest first, so none stays in memory; a failure
     /// of its ends it. Gives how many came; `stop` ends it after the page
@@ -239,12 +255,10 @@ impl Discord {
                     waits = 0;
                     page
                 }
-                Err(error) if slowed(&error) && waits < PURGE_PATIENCE => {
-                    waits += 1;
-                    tokio::time::sleep(PURGE_BACKOFF).await;
+                Err(error) => {
+                    wait_to_read_again(error, &mut waits, stop).await?;
                     continue;
                 }
-                Err(error) => return Err(error),
             };
             let whole = page.len() >= wanted;
             let older = page.iter().position(|value| {
@@ -282,7 +296,8 @@ impl Discord {
     /// limits and [`PURGE_GAP`] more; a 429, or Discord still indexing,
     /// waits and goes again, up to [`PURGE_PATIENCE`] times in a row. What
     /// Discord refuses to delete (a system message, one in an archived
-    /// thread) is skipped. `progress` hears the count after each one, and
+    /// thread) is skipped, and where it takes no deletion at all, so is the
+    /// rest there without asking. `progress` hears the count after each one, and
     /// `stop` ends it after the deletion going on.
     pub async fn delete_own_messages(
         &self,
@@ -298,6 +313,7 @@ impl Discord {
         let mut done = Purged::default();
         let mut older_than: Option<u64> = None;
         let (mut attempts, mut waits) = (0, 0);
+        let mut closed: HashSet<String> = HashSet::new();
         loop {
             if stop.load(Ordering::Relaxed) {
                 return Ok(done);
@@ -342,7 +358,8 @@ impl Discord {
             };
             older_than = Some(oldest);
             for hit in hits {
-                if hit.author != me || !matches!(hit.kind, 0 | 19) {
+                if hit.author != me || !matches!(hit.kind, 0 | 19) || closed.contains(&hit.channel)
+                {
                     done.skipped += 1;
                     continue;
                 }
@@ -353,7 +370,12 @@ impl Discord {
                     Purge::Stopped => return Ok(done),
                     Purge::Deleted => done.deleted += 1,
                     Purge::Gone => {}
-                    Purge::Refused { .. } => done.skipped += 1,
+                    Purge::Refused { channel_too } => {
+                        done.skipped += 1;
+                        if channel_too {
+                            closed.insert(hit.channel);
+                        }
+                    }
                 }
                 progress(done);
                 tokio::time::sleep(PURGE_GAP).await;
@@ -393,12 +415,10 @@ impl Discord {
                     waits = 0;
                     page
                 }
-                Err(error) if slowed(&error) && waits < PURGE_PATIENCE => {
-                    waits += 1;
-                    tokio::time::sleep(PURGE_BACKOFF).await;
+                Err(error) => {
+                    wait_to_read_again(error, &mut waits, stop).await?;
                     continue;
                 }
-                Err(error) => return Err(error),
             };
             let Some(oldest) = page
                 .iter()
@@ -585,12 +605,10 @@ impl Discord {
                     waits = 0;
                     page
                 }
-                Err(error) if slowed(&error) && waits < PURGE_PATIENCE => {
-                    waits += 1;
-                    tokio::time::sleep(PURGE_BACKOFF).await;
+                Err(error) => {
+                    wait_to_read_again(error, &mut waits, stop).await?;
                     continue;
                 }
-                Err(error) => return Err(error),
             };
             let ids: Vec<u64> = page
                 .iter()
@@ -726,5 +744,39 @@ mod tests {
         assert_eq!(indexing_wait(Some(300)), Duration::from_secs(301));
         assert_eq!(indexing_wait(Some(0)), SEARCH_RETRY);
         assert_eq!(indexing_wait(None), SEARCH_RETRY);
+    }
+
+    /// Reading a history gave up a minute into a longer limit, and Stop went
+    /// unheard while it waited.
+    #[tokio::test]
+    async fn reading_waits_as_deleting_does_and_hears_stop() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let limited = || {
+            let hour = Duration::from_secs(3600);
+            anyhow::Error::new(crate::api::SlowDown(hour)).context("Discord asks to slow down")
+        };
+        let stop = AtomicBool::new(false);
+        let mut waits = 0;
+        {
+            let waiting = wait_to_read_again(limited(), &mut waits, &stop);
+            tokio::pin!(waiting);
+            let early = tokio::time::timeout(PURGE_BACKOFF + PURGE_GAP * 2, &mut waiting).await;
+            assert!(early.is_err(), "it waits past the usual pause");
+            stop.store(true, Ordering::Relaxed);
+            tokio::time::timeout(Duration::from_secs(5), waiting)
+                .await
+                .expect("Stop ends the wait")
+                .unwrap();
+        }
+        assert_eq!(waits, 1);
+        waits = PURGE_PATIENCE;
+        assert!(
+            wait_to_read_again(limited(), &mut waits, &stop)
+                .await
+                .is_err()
+        );
+        waits = 0;
+        let refused = wait_to_read_again(anyhow!("no access"), &mut waits, &stop).await;
+        assert!(refused.is_err() && waits == 0, "it isn't asked again");
     }
 }

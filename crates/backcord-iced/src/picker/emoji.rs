@@ -364,6 +364,16 @@ impl Emoji {
             .collect()
     }
 
+    /// The sections' names, as their headings and the rail say them.
+    #[cfg(test)]
+    pub fn section_names(&self) -> Vec<&str> {
+        self.grid
+            .sections
+            .iter()
+            .map(|section| section.name.as_str())
+            .collect()
+    }
+
     /// The grid's players.
     #[cfg(test)]
     pub fn players(&self) -> &crate::animated::Players {
@@ -491,9 +501,9 @@ impl Lists {
         self.frequent.hash(&mut hasher);
         for set in &self.sets {
             set.id.hash(&mut hasher);
-            set.icon.hash(&mut hasher);
+            (&set.server, &set.icon).hash(&mut hasher);
             for emoji in &set.emoji {
-                (&emoji.id, emoji.usable).hash(&mut hasher);
+                (&emoji.id, &emoji.text, emoji.usable).hash(&mut hasher);
             }
         }
         hasher.finish()
@@ -501,11 +511,21 @@ impl Lists {
 }
 
 impl Picker {
+    /// What the search looks for: the field's text without the colons an
+    /// emoji's name is written between.
+    fn emoji_query(&self) -> String {
+        self.field.text().trim().trim_matches(':').to_lowercase()
+    }
+
     /// The account's favourites and most used, and the servers' emoji, for
     /// the picker's target.
     fn emoji_lists(&self, app: &Application) -> Lists {
-        let query = self.field.text().trim().trim_matches(':').to_lowercase();
-        let mut sets = app.emoji_sets();
+        let query = self.emoji_query();
+        // Fake Nitro's links can't be a reaction or a call's effect.
+        let mut sets = match self.target {
+            Target::React(..) | Target::VoiceEffect(_) => app.reaction_emoji_sets(),
+            _ => app.emoji_sets(),
+        };
         // Twitch Emotes: its emotes in a section of their own, where an
         // emoji is written.
         if matches!(
@@ -712,9 +732,13 @@ impl Picker {
                 .collect();
             section(&mut grid, None, cells);
         } else {
+            // Each once: two names of the account's lists can be one emoji in
+            // the skin tone chosen.
             let listed = |list: &[(String, bool)]| -> Vec<(Face, bool)> {
+                let mut seen = HashSet::new();
                 list.iter()
                     .filter_map(|(key, usable)| Some((face(key)?, *usable)))
+                    .filter(|(face, _)| seen.insert(face.key()))
                     .collect()
             };
             section(
@@ -756,8 +780,9 @@ impl Picker {
                 section(
                     &mut grid,
                     Some((
+                        // Folded by its English name, whatever the language.
                         category.name.into(),
-                        category.name.into(),
+                        backcord_iced_kit::i18n::tr(category.name).into(),
                         Mark::Face(Face::Unicode(category.icon)),
                     )),
                     category
@@ -853,7 +878,7 @@ impl Picker {
 
     /// Enter picks the first match.
     pub(super) fn emoji_first(&self, cx: &mut Cx<'_>) -> Task<Message> {
-        let searching = !self.field.text().trim().is_empty();
+        let searching = !self.emoji_query().is_empty();
         let first = Some(self).and_then(|picker| {
             picker
                 .emoji
@@ -1088,7 +1113,7 @@ impl<'a> View<'a> {
             picker.keyed.is_some(),
             theme,
         );
-        let searching = !picker.field.text().trim().is_empty();
+        let searching = !picker.emoji_query().is_empty();
         let rail = kit::rail(
             tab.grid.sections.iter().map(|section| {
                 let mark = self.section_mark(tab, &section.mark, 36.0, 32);

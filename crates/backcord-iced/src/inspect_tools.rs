@@ -76,12 +76,20 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     subscriptions.extend(crate::lyrics_status::subscription(app));
     // System Media Controls' dialog follows the player each second.
     if on(prefs, InspectTools::MediaControls) && dialog_open(app, InspectTools::MediaControls) {
-        subscriptions.push(
-            iced::time::every(std::time::Duration::from_secs(1))
-                .map(|_| Message::InspectTools(Event::MediaTick)),
-        );
+        subscriptions.push(media_ticks(backcord_core::local_media::version()));
     }
     subscriptions
+}
+
+/// What the player plays, looked at each second: the window, which shows it
+/// as it was at `shown`, is woken once it's something else.
+pub(crate) fn media_ticks(shown: u64) -> Subscription<Message> {
+    iced::time::every(std::time::Duration::from_secs(1))
+        .with(shown)
+        .filter_map(|(shown, _)| {
+            (backcord_core::local_media::version() != shown)
+                .then_some(Message::InspectTools(Event::MediaTick))
+        })
 }
 
 /// Whether Settings shows the plug-in's dialog.

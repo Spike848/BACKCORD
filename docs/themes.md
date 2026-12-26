@@ -517,7 +517,7 @@ the flames do, and takes no pointer.
 
 **Neon icons and text** (on in BACKDOOR and off in every other theme
 unless set, kept as `neon_icons` in `layout.json`, with **Neon icon intensity** under it
-while it's on, 1 to 100, unless set 5 in BACKDOOR and 60 elsewhere, kept
+while it's on, 0 (none) to 100, unless set 5 in BACKDOOR and 60 elsewhere, kept
 as `neon_icons_glow`) lights
 the bottom left's card and the call's control bar like neon, with a soft
 glow that's always on and never moves: in the card, the call's status
@@ -574,7 +574,7 @@ search none. The rest of the window's icons have none.
 the call's tiles without a camera, always on and still. While it's on,
 its colour is chosen under it, **From the avatar** (unless set) or
 **Monochrome** (`avatar_neon_mono`), and its strength with **Avatar
-neon intensity**, its own (1 to 100, 60 unless set, `avatar_neon_glow`),
+neon intensity**, its own (0, none, to 100, 60 unless set, `avatar_neon_glow`),
 apart from Neon icons and text's and the speaking rings'.
 
 From the avatar, the halo's colour goes round the circle as the picture

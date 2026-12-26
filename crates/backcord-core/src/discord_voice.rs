@@ -1042,7 +1042,7 @@ impl Watch {
         if let Some((worker, reports)) = self.worker {
             stop_worker(worker, reports);
         }
-        state.watching.retain(|shown| shown.user != self.user);
+        state.stop_watching(&self.user);
     }
 }
 

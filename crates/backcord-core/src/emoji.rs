@@ -390,6 +390,19 @@ pub fn discord_name(key: &str) -> Option<String> {
         .find(|name| discord_key(name, &none).is_some_and(|(found, _)| found == base.as_str()))
 }
 
+/// Whether two of the names Discord's settings keep favourites by are one
+/// emoji's: the same name, or Unicode names that differ by the skin tone or
+/// the alias (`thumbsup_tone2`, `thumbsup`, `thumbs_up`).
+pub fn same_favorite(a: &str, b: &str) -> bool {
+    let none = HashMap::new();
+    let base = |name: &str| {
+        let emoji = emojis::get(&discord_key(name, &none)?.0)?;
+        let base = emojis::with_skin_tone(emoji, emojis::SkinTone::Default).unwrap_or(emoji);
+        Some(base.as_str())
+    };
+    a == b || base(a).is_some_and(|emoji| base(b) == Some(emoji))
+}
+
 /// The flag `flag_xx` names, from its country's two letters: GitHub's shortcode
 /// `cl` is the CL button, not Chile's flag.
 fn country_flag(name: &str) -> Option<&'static emojis::Emoji> {
@@ -515,6 +528,25 @@ mod tests {
         // A skin tone is the emoji itself, which Discord's client stars.
         assert_eq!(discord_name("👍🏾").as_deref(), Some("thumbsup"));
         assert_eq!(discord_name("not an emoji"), None);
+    }
+
+    #[test]
+    fn a_favourite_is_the_same_by_any_of_its_names_and_tones() {
+        for (a, b) in [
+            ("thumbsup", "thumbsup"),
+            ("thumbsup_tone2", "thumbsup"),
+            ("thumbs_up", "thumbsup"),
+            ("1400000000000000300", "1400000000000000300"),
+        ] {
+            assert!(same_favorite(a, b) && same_favorite(b, a), "{a} {b}");
+        }
+        for (a, b) in [
+            ("thumbsup", "thumbsdown"),
+            ("1400000000000000300", "1400000000000000301"),
+            ("no_such_emoji", "nor_this_one"),
+        ] {
+            assert!(!same_favorite(a, b), "{a} {b}");
+        }
     }
 
     #[test]

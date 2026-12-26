@@ -14180,7 +14180,12 @@ const server = Bun.serve<SocketData>({
         }
       }
       for (const ws of closing) ws.close(code, code === 4022 ? "Disconnected: Call terminated." : "Disconnected.");
-      setTimeout(name, 40);
+      // Unless she left meanwhile: the token would change under her next
+      // call, which nobody would tell of it.
+      setTimeout(() => {
+        const now = voice.get(ALICE);
+        if (now?.session === state.session && now.channel === to) name();
+      }, 40);
       return new Response(`moved Alice to ${to}\n`);
     }
     if (req.method === "POST" && path === "/_control/voice-kick") {

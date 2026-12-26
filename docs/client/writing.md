@@ -228,7 +228,9 @@ until turned off and the rest off until turned on (`settings/pages/composing.rs`
 - Scheduled Messages: a calendar beside the composer in a Discord channel
   opens Schedule Message with the draft (which it then clears): the text,
   a delay (5 or 30 minutes, 1 or 3 hours, a day) or a day and a time,
-  and Send silently. They're kept, encrypted for the login, in
+  and Send silently. A delay, or the time of one edited, stays exact until
+  it's typed over; a time typed that comes twice as summer time ends is the
+  first still to come, and one skipped as it starts is an hour on. They're kept, encrypted for the login, in
   `discord-scheduled-messages.json` (`application/scheduled.rs`), off the
   window's thread (`cache::keep_scheduled_soon`; one scheduled before the
   queue could be read joins it by its id, `cache::change_scheduled_soon`), and
@@ -352,7 +354,10 @@ foot names the emoji pointed at (or the rail's section, by its mark and
 name), and each emoji's star keeps it among the
 favourites as Discord's settings do, lit in a search's matches too; until
 those settings come, a star says they're still loading and asks for them
-again. Discord's skin tone button beside the
+again. A favourite kept in a skin tone or by another of its names is the
+same one: its star takes out every such name (`emoji::same_favorite`), and
+it shows once. Unicode's categories are headed in the window's language.
+Discord's skin tone button beside the
 search (a hand, "Select emoji skin tone") opens the six tones, the chosen
 first; one chosen tones every Unicode emoji that has tones, in the grid
 and as placed (`emoji::toned`), kept on this device in `layout.json`
@@ -367,8 +372,8 @@ passes Ctrl+G on, and the window's keys hand it to `picker::gifs_key`
 first. In Trending the search stays under the title, out of sight, so
 typing still searches, and a search, which changes the header, asks for
 the keys to stay in its field. The stickers tab lists Favorites,
-Frequently Used, every server's own (the open server's first) and
-Discord's packs in 96 px tiles; the foot names the sticker pointed at, or
+Frequently Used, every server's own (the open server's first, the others in
+the rail's order) and Discord's packs in 96 px tiles; the foot names the sticker pointed at, or
 the collection on the rail. A click anywhere in the picker leaves the keys
 with its search (a press nothing in it takes comes to the frame as
 `Event::Pressed`), so typing goes on searching. The search leaves Up and

@@ -61,6 +61,26 @@ impl AppState {
             None => false,
         }
     }
+
+    /// When the next run of Solo media and Solo testo is due, in Unix
+    /// milliseconds: none while nothing would start one, as offline or
+    /// while each chat's run goes on.
+    pub fn next_auto_purge(&self) -> Option<u64> {
+        if self.preview || !self.discord_online {
+            return None;
+        }
+        self.auto_purge
+            .chats
+            .iter()
+            .filter(|chat| {
+                self.auto_purge.on(chat.mode)
+                    && !chat.running
+                    && chat.runs_for(self.discord_user.as_deref())
+                    && self.knows_chat(&chat.room)
+            })
+            .map(|chat| chat.next_ms)
+            .min()
+    }
 }
 
 impl Application {

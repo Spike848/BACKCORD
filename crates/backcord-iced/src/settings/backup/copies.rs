@@ -374,7 +374,7 @@ fn kept_as(path: &Path, most: u64) -> Option<(String, SystemTime)> {
 
 /// Where the picture kept under `key` is: in the data folder, though that
 /// moved since.
-fn picture(root: &Path, layout: &Map<String, Value>, key: &str) -> Option<PathBuf> {
+pub(super) fn picture(root: &Path, layout: &Map<String, Value>, key: &str) -> Option<PathBuf> {
     let path = Path::new(layout.get(key)?.as_str()?);
     let here = root.join(path.file_name()?);
     Some(if here.is_file() {
@@ -598,6 +598,10 @@ fn not_copied(error: &io::Error) -> String {
 /// Keeps a copy of `root`'s settings before a file's are applied; unless it
 /// could, nothing should be.
 pub(super) fn before_import(root: &Path) -> Result<(), String> {
+    // A chat window (Pop Out Chat) writes no settings: nothing would change.
+    if crate::chatwin::is_child() {
+        return Err(tr("Restore the settings from BACKCORD's main window.").to_owned());
+    }
     let _copying = copying();
     let here = super::current(root).map_err(|error| error.to_string())?;
     let files = files_of(root, &here);
@@ -1066,6 +1070,19 @@ mod tests {
         put(root, &json!({ "zoom": 2.0 }));
         daily(root).expect("there already");
         assert_eq!(list(root).len(), 1);
+    }
+
+    #[test]
+    fn a_chat_window_imports_nothing_and_says_where_to() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        put(root, &json!({ "zoom": 1.0 }));
+        crate::chatwin::set_child(Some("discord:1:5"));
+        let imported = before_import(root);
+        crate::chatwin::set_child(None);
+        assert!(imported.is_err());
+        assert!(list(root).is_empty(), "nor copied for nothing");
+        assert!(before_import(root).is_ok());
     }
 
     #[test]

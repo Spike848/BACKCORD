@@ -289,10 +289,10 @@ fn keybinds_are_added_chosen_recorded_and_removed() {
         .unwrap();
     let _ = app.update(keybind(KeybindEvent::Action(0, deafen)));
     assert!(shows(&app, "Toggle Deafen"));
-    assert!(app.hears_restart());
+    assert!(app.hears_shortcuts());
     let _ = app.update(Message::Settings(Event::Record(Target::Row(0), true)));
     assert!(app.recording_keybind());
-    assert!(!app.hears_restart(), "Ctrl+R may be the keybind");
+    assert!(!app.hears_shortcuts(), "Ctrl+R may be the keybind");
     let d = backcord_core::keybinds::Key {
         scancode: 32,
         name: "D".into(),
@@ -306,7 +306,7 @@ fn keybinds_are_added_chosen_recorded_and_removed() {
         })));
     }
     assert!(!app.recording_keybind());
-    assert!(app.hears_restart(), "recorded: Ctrl+R restarts again");
+    assert!(app.hears_shortcuts(), "recorded: Ctrl+R restarts again");
     let layout = stored(&folder);
     assert_eq!(layout["keybinds"][0]["action"], "toggle_deafen");
     assert_eq!(layout["keybinds"][0]["keys"]["name"], "D");

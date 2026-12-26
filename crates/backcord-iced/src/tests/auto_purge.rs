@@ -110,6 +110,40 @@ fn a_chats_menu_runs_solo_media_on_schedule_and_keeps_it() {
     assert!(app.layout.prefs.auto_purges.is_empty());
 }
 
+/// The clock goes while a run is ahead, or while a chat is to be stopped;
+/// not offline, nor as each run goes on.
+#[test]
+fn the_clock_goes_only_while_a_run_is_ahead() {
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    let ticks = |app: &App| crate::auto_purge::subscription(app).is_some();
+    assert!(!ticks(&app), "nothing asked for");
+    turn_on(&mut app, PurgeMode::MediaOnly, true);
+    let state = &mut app.client.app.state;
+    state.discord_online = true;
+    state.discord_user = Some("1".into());
+    state.auto_purge.chats = vec![backcord_core::auto_purge::AutoPurgeChat {
+        room: GENERAL.to_owned(),
+        user: Some("1".into()),
+        name: String::new(),
+        mode: PurgeMode::MediaOnly,
+        every_min: 5,
+        newest: None,
+        next_ms: backcord_core::clock::now_ms() + 60_000,
+        running: false,
+        deleted: 0,
+    }];
+    assert!(ticks(&app), "a run is ahead");
+    app.client.app.state.auto_purge.chats[0].running = true;
+    assert!(!ticks(&app), "its end starts the clock again");
+    app.client.app.state.auto_purge.chats[0].running = false;
+    app.client.app.state.discord_online = false;
+    assert!(!ticks(&app), "offline nothing runs");
+    // One protected since is stopped all the same.
+    app.client.app.state.auto_purge.chats[0].room = "discord:@me:32".into();
+    app.layout.prefs.send_trail_protect_dms = Some(true);
+    assert!(ticks(&app));
+}
+
 /// A chat Backy protects after it was asked for runs no more, and is
 /// forgotten; the others go on.
 #[test]

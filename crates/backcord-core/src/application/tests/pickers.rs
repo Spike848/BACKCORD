@@ -1559,3 +1559,152 @@ fn fake_nitro_sends_a_sticker_it_may_not_use_as_its_picture() {
             ))
     );
 }
+
+/// Sticker Preview sends its sticker after the picker closed, which let go
+/// of the servers' lists: nothing went.
+#[test]
+#[cfg(feature = "discord")]
+fn a_servers_sticker_goes_once_the_picker_has_closed() {
+    let mut app = without_nitro();
+    app.dispatch(Action::OpenStickers);
+    app.dispatch(Action::SearchStickers("nothing named so".into()));
+    app.dispatch(Action::CloseStickers);
+    let effects = app.dispatch(Action::PickSticker("8".into()));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::SendSticker { id, .. })) if id == "8"
+    )));
+    // Another server's stays locked, and the picker as it was.
+    assert!(app.dispatch(Action::PickSticker("9".into())).is_empty());
+    assert!(!app.state.stickers.open && app.state.stickers.servers.is_empty());
+    assert_eq!(app.state.stickers.query, "nothing named so");
+}
+
+#[test]
+fn the_sticker_picker_lists_the_servers_in_the_rails_order() {
+    let mut picker = StickerPicker::default();
+    picker.server_for = Some("2".into());
+    picker.servers = [("3", "Zebra"), ("1", "Apple"), ("2", "Middle")]
+        .into_iter()
+        .map(|(id, name)| ServerStickers {
+            id: id.into(),
+            name: name.into(),
+            stickers: vec![crate::chat::Sticker {
+                id: format!("{id}0"),
+                name: "Wave".into(),
+                format: 1,
+                picture: String::new(),
+                usable: true,
+            }],
+        })
+        .collect();
+    let listed: Vec<&str> = picker
+        .listed_as(false, false)
+        .iter()
+        .map(|collection| collection.name)
+        .filter(|name| *name != "Frequently Used")
+        .collect();
+    assert_eq!(listed, ["Middle", "Zebra", "Apple"], "the open one first");
+}
+
+/// The star is lit for a favourite kept in a skin tone or by another name,
+/// and a click on it added the emoji again rather than taking it out.
+#[test]
+#[cfg(feature = "discord")]
+fn an_emoji_star_takes_out_a_favourite_by_any_of_its_names() {
+    let mut app = connected();
+    app.apply(Event::DiscordEmojis(crate::chat::DiscordEmojis {
+        favorites: Some(vec![
+            "thumbsup_tone2".into(),
+            "joy".into(),
+            "thumbs_up".into(),
+        ]),
+        ..Default::default()
+    }));
+    let effects = app.dispatch(Action::FavoriteEmoji("thumbsup".into()));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::SetFavoriteEmojis(kept)))]
+            if kept == &["joy"]
+    ));
+    assert_eq!(app.state.discord_emojis.favorites, ["joy"]);
+}
+
+/// Fake Nitro's links can't be reactions: the picker for one keeps locked
+/// what this account may not use.
+#[test]
+#[cfg(feature = "discord")]
+fn fake_nitro_unlocks_no_emoji_for_a_reaction() {
+    use crate::extras::{FakeNitro, test_fake_nitro};
+    let app = without_nitro();
+    test_fake_nitro(FakeNitro {
+        on: true,
+        ..FakeNitro::OFF
+    });
+    let usable: Vec<(String, bool)> = app
+        .reaction_emoji_sets()
+        .into_iter()
+        .flat_map(|set| set.emoji)
+        .map(|emoji| (emoji.text, emoji.usable))
+        .collect();
+    assert_eq!(
+        usable,
+        [
+            (":talk:".into(), true),
+            (":dance:".into(), false),
+            (":party:".into(), false)
+        ]
+    );
+}
+
+/// Better GIF Picker opens on the favourites, all of them: the last search
+/// was left filtering them.
+#[test]
+#[cfg(feature = "discord")]
+fn the_favourite_gifs_open_unfiltered_by_the_last_search() {
+    let mut app = without_nitro();
+    app.dispatch(Action::OpenGifs);
+    app.dispatch(Action::SearchGifCategory("happy".into()));
+    app.apply(Event::Gifs {
+        query: Some("happy".into()),
+        result: Ok(vec![]),
+    });
+    app.dispatch(Action::CloseGifs);
+    crate::compose_plus::set(crate::compose_plus::Config {
+        gif_favorites: true,
+        ..Default::default()
+    });
+    app.dispatch(Action::OpenGifs);
+    assert_eq!(app.state.gifs.view, GifView::Favorites);
+    assert_eq!(app.state.gifs.query, "");
+    // What filters the favourites themselves stays for next time.
+    app.dispatch(Action::SearchGifs("cat".into()));
+    app.dispatch(Action::CloseGifs);
+    app.dispatch(Action::OpenGifs);
+    crate::compose_plus::set(crate::compose_plus::Config::default());
+    assert_eq!(app.state.gifs.query, "cat");
+}
+
+/// GIF Provider changed with the picker closed on a search: it said nothing
+/// matched, having asked nobody.
+#[cfg(all(feature = "test-fixtures", feature = "discord"))]
+#[test]
+fn a_search_left_open_asks_the_new_gif_provider() {
+    use crate::image_extras::{GifProvider, set_gif_provider};
+    let mut app = without_nitro();
+    app.dispatch(Action::OpenGifs);
+    app.dispatch(Action::SearchGifCategory("happy".into()));
+    app.apply(Event::Gifs {
+        query: Some("happy".into()),
+        result: Ok(vec![crate::chat::Gif::default()]),
+    });
+    app.dispatch(Action::CloseGifs);
+    set_gif_provider(Some((GifProvider::Tenor, "key".into())));
+    let asked = app.dispatch(Action::OpenGifs);
+    set_gif_provider(None);
+    assert!(asked.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::Gifs(Some(query)))) if query == "happy"
+    )));
+    assert!(app.state.gifs.loading);
+}

@@ -1418,11 +1418,22 @@ async fn a_call_moved_while_live_ends_the_share() {
                 .is_some_and(|sharing| sharing.phase == SharePhase::Live)
         })
         .await;
+        let before = identified().await;
         control("/_control/voice-move?channel=1400000000000000104").await;
         reaches(&mut states, "ended", |state| {
             state.sharing.is_none() && state.error.as_deref() == Some(MOVED_WHILE_LIVE)
         })
         .await;
+        // A drop goes unsaid for a second: only a new connection tells that
+        // the call followed.
+        let moved = std::time::Instant::now();
+        while identified().await == before {
+            assert!(
+                moved.elapsed() < Duration::from_secs(15),
+                "the move isn't followed"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         reaches(&mut states, "on in the other channel", |state| {
             state.phase == Phase::Connected
         })

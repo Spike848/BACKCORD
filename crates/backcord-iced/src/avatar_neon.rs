@@ -10,7 +10,7 @@ use std::f32::consts::TAU;
 
 use crate::canvas::Canvas;
 
-/// Its intensity unless set, 1 to 100.
+/// Its intensity unless set, 0 (none) to 100.
 pub const DEFAULT: u8 = 60;
 /// How many arcs round the circle each take their colour.
 const ARCS: usize = 48;

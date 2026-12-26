@@ -355,7 +355,9 @@ impl<'a> View<'a> {
                 .color(theme.text),
         );
         let (active, hover) = (theme.active, theme.hover);
-        let named = format!("{}, {count}", name.unwrap_or(&key));
+        // A reaction is said by its emoji's name, a super one as such.
+        let said = name.map_or_else(|| said(&key), str::to_owned);
+        let named = format!("{said}, {count}");
         column![
             button(
                 container(face)
@@ -422,6 +424,19 @@ impl<'a> View<'a> {
     }
 }
 
+/// A reaction's key as a screen reader says it: its emoji's `:name:`, a
+/// super reaction told from the ordinary one.
+fn said(key: &str) -> String {
+    match super_of(key) {
+        Some(key) => format!(
+            "{}, {}",
+            backcord_iced_kit::i18n::tr("Super Reactions"),
+            emoji_shortcode(key)
+        ),
+        None => emoji_shortcode(key),
+    }
+}
+
 /// The pictures the window shows: who reacted, and custom emoji.
 pub fn pictures(state: &AppState) -> Vec<String> {
     let Some(window) = &state.reactions else {
@@ -437,4 +452,16 @@ pub fn pictures(state: &AppState) -> Vec<String> {
         urls.extend(message.emoji.iter().map(|emoji| emoji.picture.clone()));
     }
     urls
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_super_reaction_is_said_by_its_emojis_name() {
+        assert_eq!(said("🎉"), ":tada:");
+        assert_eq!(said(":pog:"), ":pog:");
+        assert_eq!(said(&super_key("🎉")), "Super Reactions, :tada:");
+    }
 }

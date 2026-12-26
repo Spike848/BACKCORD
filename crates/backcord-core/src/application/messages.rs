@@ -2,6 +2,43 @@
 
 use super::*;
 
+/// The custom emoji of `message` a reaction key means: Discord's `name:id`,
+/// as the pickers have it, or the `:name:` its shown reactions go by.
+fn custom_of<'m>(message: &'m ChatMessage, key: &str) -> Option<&'m chat::CustomEmoji> {
+    if key.starts_with(':') {
+        return message.emoji.iter().find(|emoji| emoji.text == key);
+    }
+    let (_, id) = key.rsplit_once(':')?;
+    message
+        .emoji
+        .iter()
+        .find(|emoji| !id.is_empty() && emoji.id == id)
+}
+
+/// The reaction `message` shows for `key`, however the key names it.
+fn reaction_there<'m>(message: &'m ChatMessage, key: &str) -> Option<&'m Reaction> {
+    let shown = custom_of(message, key).map_or(key, |emoji| emoji.text.as_str());
+    message
+        .reactions
+        .iter()
+        .find(|reaction| reaction.key == key || reaction.key == shown)
+}
+
+/// The key a use of the reaction `key` is counted under: a Discord custom
+/// emoji's `name:id`, which any message takes, for the `:name:` clicked on
+/// this one, without the `~1` that tells it from another of its name here.
+fn counted_key(message: &ChatMessage, key: &str) -> String {
+    let id = |id: &str| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
+    match custom_of(message, key) {
+        Some(emoji) if key.starts_with(':') && id(&emoji.id) => {
+            let name = emoji.text.trim_matches(':');
+            let name = name.split_once('~').map_or(name, |(name, _)| name);
+            format!("{name}:{}", emoji.id)
+        }
+        _ => key.to_owned(),
+    }
+}
+
 impl Application {
     pub(super) fn react(&mut self, item: String, key: String) -> Vec<Effect> {
         let Some(room) = self.state.room_of(&item).cloned() else {
@@ -14,10 +51,8 @@ impl Application {
         else {
             return vec![];
         };
-        let there = message
-            .reactions
-            .iter()
-            .find(|reaction| reaction.key == key);
+        let there = reaction_there(message, &key);
+        let counted = counted_key(message, &key);
         let adding = !there.is_some_and(|reaction| reaction.mine);
         // A reaction nobody added yet needs leave to add any; adding to one
         // there, or taking one's own back, doesn't.
@@ -30,7 +65,7 @@ impl Application {
             return vec![];
         }
         if adding {
-            *self.reaction_uses.entry(key.clone()).or_default() += 1;
+            *self.reaction_uses.entry(counted).or_default() += 1;
         }
         if self.state.preview {
             self.update_sample(&room, &item, |message| {
@@ -80,10 +115,8 @@ impl Application {
         else {
             return vec![];
         };
-        let there = message
-            .reactions
-            .iter()
-            .find(|reaction| reaction.key == key);
+        let there = reaction_there(message, &key);
+        let counted = counted_key(message, &key);
         // Taking a super reaction back, or adding to one there, needs no
         // leave to start a reaction.
         let allowed = match self.state.reacts_in(&room) {
@@ -95,7 +128,7 @@ impl Application {
             return vec![];
         }
         if !there.is_some_and(|reaction| reaction.burst_mine) {
-            *self.reaction_uses.entry(key.clone()).or_default() += 1;
+            *self.reaction_uses.entry(counted).or_default() += 1;
         }
         vec![Effect::Backend(Command::SuperReact { room, item, key })]
     }

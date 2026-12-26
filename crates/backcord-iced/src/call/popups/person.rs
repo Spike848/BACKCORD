@@ -52,15 +52,24 @@ pub(in crate::call) fn person_pitch(app: &mut App, value: u32, done: bool) {
     let person = volumes.person.clone();
     let semitones = value as f32 - PITCH_OFF as f32;
     backcord_core::volume::set_pitch(&person, semitones);
+    app.call.unkept_pitch = Some((person, semitones));
     if done {
-        let kept = &mut app.layout.voice.pitches;
-        if value == PITCH_OFF {
-            kept.remove(&person);
-        } else {
-            kept.insert(person, semitones);
-        }
-        crate::layout::store(app.client.root(), "pitches", &*kept);
+        keep_pitch(app);
     }
+}
+
+/// Keeps the pitch last moved in someone's menu, if it isn't yet.
+fn keep_pitch(app: &mut App) {
+    let Some((person, semitones)) = app.call.unkept_pitch.take() else {
+        return;
+    };
+    let kept = &mut app.layout.voice.pitches;
+    if semitones == 0.0 {
+        kept.remove(&person);
+    } else {
+        kept.insert(person, semitones);
+    }
+    crate::layout::store(app.client.root(), "pitches", &*kept);
 }
 
 /// Upscale's Sharpness from a menu's slider, in percent: every upscaled
@@ -258,20 +267,27 @@ fn keep_volume(app: &mut App) {
     crate::layout::store(app.client.root(), key, &*kept);
 }
 
-/// Someone's menu gone while their volume moved, as Escape in a drag or the
-/// wheel just turned leaves it: what was heard last is kept.
+/// Someone's menu gone while their volume moved, or another of its sliders,
+/// as Escape in a drag or the wheel just turned leaves it: what was heard
+/// last is kept.
 pub fn keep_left_volume(app: &mut App) {
-    let Some((_, person)) = &app.call.unkept_volume else {
-        return;
+    crate::call::keep_left_slider(app);
+    let shown = |person: &String| {
+        app.win
+            .menu
+            .as_ref()
+            .and_then(|menu| menu.volumes.as_ref())
+            .is_some_and(|volumes| volumes.person == *person)
     };
-    let shown = app
-        .win
-        .menu
-        .as_ref()
-        .and_then(|menu| menu.volumes.as_ref())
-        .is_some_and(|volumes| volumes.person == *person);
-    if !shown {
+    let volume = app.call.unkept_volume.as_ref();
+    let volume = volume.is_some_and(|(_, person)| !shown(person));
+    let pitch = app.call.unkept_pitch.as_ref();
+    let pitch = pitch.is_some_and(|(person, _)| !shown(person));
+    if volume {
         keep_volume(app);
+    }
+    if pitch {
+        keep_pitch(app);
     }
 }
 
@@ -583,6 +599,9 @@ pub fn show_video(app: &mut App, person: &str, shown: bool) {
         &voice.video_off_people,
     );
     crate::layout::store(app.client.root(), "video_on_people", &voice.video_on_people);
+    // Without a camera their tile may be hidden: large, it gives the grid
+    // back.
+    crate::call::stage::keep_focus(app);
     crate::call::stage::place_videos(app);
 }
 

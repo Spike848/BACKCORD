@@ -512,6 +512,196 @@ fn the_large_tile_full_screen_puts_the_window_full_screen() {
     assert_eq!(app.call.screen, None);
 }
 
+/// A stream watched full screen that ends gives the grid back, and the next
+/// tile made large is large, not full screen; Watch Stream on another keeps
+/// full screen for that one.
+#[test]
+fn a_stream_ending_full_screen_doesnt_leave_the_next_tile_so() {
+    use crate::call::{Focus, stage::full_shown};
+    let (mut app, _folder, _) = in_call();
+    let watched = |user: &str| voice::Watching {
+        user: user.into(),
+        name: user.into(),
+        opening: false,
+        frames: None,
+        viewers: Vec::new(),
+        quality: None,
+        paused: false,
+    };
+    change(&mut app, |state| {
+        for id in ["bob", "carl"] {
+            let mut other = state.voice.participants[0].clone();
+            other.id = id.into();
+            other.person = id.into();
+            other.local = false;
+            other.streaming = true;
+            state.voice.participants.push(other);
+        }
+        state.voice.watching = vec![watched("bob")];
+    });
+    app.call.focus = Some(Focus::Stream("bob".into()));
+    let _ = crate::call::update(&mut app, Event::Full(true));
+    assert!(full_shown(&app));
+    // Another in its place, from Watch Stream, takes the screen over.
+    let _ = crate::call::update(&mut app, Event::WatchOnly("carl".into()));
+    change(&mut app, |state| {
+        state.voice.watching = vec![watched("carl")];
+    });
+    assert_eq!(app.call.focus, Some(Focus::Stream("carl".into())));
+    assert!(full_shown(&app));
+    // It ends.
+    change(&mut app, |state| state.voice.watching.clear());
+    assert_eq!(app.call.focus, None);
+    let _ = crate::call::update(&mut app, Event::Focus(Some(0)));
+    assert!(app.call.focus.is_some());
+    assert!(!full_shown(&app), "large, not full screen");
+}
+
+/// Watch Stream on another while one is full screen, which Discord refuses
+/// before the window sees it watched: full screen kept for it goes, and a
+/// later watch of the same stream isn't taken for the one asked for.
+#[test]
+fn a_refused_watch_stream_is_forgotten_at_the_refusal() {
+    use crate::call::{Focus, stage::full_shown};
+    let (mut app, _folder, _) = in_call();
+    let watched = |user: &str| voice::Watching {
+        user: user.into(),
+        name: user.into(),
+        opening: false,
+        frames: None,
+        viewers: Vec::new(),
+        quality: None,
+        paused: false,
+    };
+    change(&mut app, |state| {
+        for id in ["bob", "carl"] {
+            let mut other = state.voice.participants[0].clone();
+            other.id = id.into();
+            other.person = id.into();
+            other.local = false;
+            other.streaming = true;
+            state.voice.participants.push(other);
+        }
+        state.voice.watching = vec![watched("bob")];
+        // Refused once before: that isn't this time's answer.
+        state.voice.unwatched = Some(("carl".into(), 1));
+    });
+    app.call.focus = Some(Focus::Stream("bob".into()));
+    let _ = crate::call::update(&mut app, Event::Full(true));
+    assert!(full_shown(&app));
+    let _ = crate::call::update(&mut app, Event::WatchOnly("carl".into()));
+    // Bob's stops for it.
+    change(&mut app, |state| {
+        state.voice.watching.clear();
+        state.voice.unwatched = Some(("bob".into(), 2));
+    });
+    assert_eq!(app.call.watch_large.as_deref(), Some("carl"), "to come");
+    assert!(app.call.full, "kept for it");
+    change(&mut app, |state| {
+        state.voice.unwatched = Some(("carl".into(), 3));
+        state.voice.error = Some("Discord didn't start the stream.".into());
+    });
+    assert_eq!(app.call.watch_large, None);
+    assert!(!app.call.full);
+    let _ = crate::call::update(&mut app, Event::Focus(Some(0)));
+    assert!(app.call.focus.is_some());
+    assert!(!full_shown(&app), "large, not full screen");
+    let _ = crate::call::update(&mut app, Event::Focus(None));
+    change(&mut app, |state| {
+        state.voice.watching = vec![watched("carl")];
+    });
+    assert_eq!(app.call.focus, None, "in its tile");
+}
+
+/// Disable Cameras turned on in Settings during a call: others' cameras
+/// aren't made from then on, and the one full screen gives the grid back;
+/// off, they're back at once.
+#[test]
+fn disable_cameras_acts_on_the_open_call_at_once() {
+    use crate::call::{Focus, stage::full_shown};
+    use crate::settings::{Event as Settings, Pref};
+    let (mut app, _folder, _) = in_call();
+    let feed = backcord_core::picture::Feed::new();
+    let camera = feed.clone();
+    let allowed = backcord_core::picture::Feed::new();
+    let kept = allowed.clone();
+    change(&mut app, move |state| {
+        for (id, video) in [("video-bob", camera), ("video-carl", kept)] {
+            let mut other = state.voice.participants[0].clone();
+            other.id = id.into();
+            other.person = id.into();
+            other.local = false;
+            other.video = Some(video);
+            state.voice.participants.push(other);
+        }
+    });
+    assert!(feed.shown_at().is_some(), "made for its tile");
+    let voice = &mut app.layout.voice;
+    voice.show_non_video = Some(false);
+    // Enable Video let Carl's through.
+    voice.video_on_people.insert("video-carl".into());
+    app.call.focus = Some(Focus::Person("video-bob".into()));
+    let _ = crate::call::update(&mut app, Event::Full(true));
+    assert!(full_shown(&app));
+    let _ = app.settings_apply(Settings::Pref(Pref::DisableCameras(true)));
+    assert_eq!(feed.shown_at(), None, "not asked for");
+    assert!(allowed.shown_at().is_some(), "let through");
+    assert_eq!(app.call.focus, None);
+    assert!(!full_shown(&app));
+    let _ = app.settings_apply(Settings::Pref(Pref::DisableCameras(false)));
+    assert!(feed.shown_at().is_some(), "back in its tile");
+}
+
+/// An Activity that didn't open says so in its menu while that's open, and
+/// in a notice when it was joined from the channel list.
+#[test]
+fn an_activity_that_didnt_open_says_so_with_the_menu_closed() {
+    use crate::call::activities::Event as Activity;
+    let (mut app, _folder, _) = in_call();
+    let failed = || Activity::Launched(Err("Discord refused it.".into()));
+    app.client.app.state.notice = None;
+    app.call.popup = Some(Popup::Activities);
+    let _ = crate::call::activities::update(&mut app, failed());
+    assert!(app.call.activities.error.is_some());
+    assert_eq!(app.client.state().notice, None);
+    app.call.activities.error = None;
+    app.call.popup = None;
+    let _ = crate::call::activities::update(&mut app, failed());
+    assert_eq!(app.call.activities.error, None);
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("Discord refused it.")
+    );
+}
+
+/// Disable Video on the person shown large, with only cameras' tiles shown:
+/// their tile goes, and the grid comes back at once rather than an empty
+/// full screen.
+#[test]
+fn a_large_tile_hidden_by_disable_video_gives_the_grid_back() {
+    use crate::call::{Focus, stage::full_shown};
+    let (mut app, _folder, _) = in_call();
+    change(&mut app, |state| {
+        for id in ["video-bob", "video-carl"] {
+            let mut other = state.voice.participants[0].clone();
+            other.id = id.into();
+            other.person = id.into();
+            other.local = false;
+            other.video = Some(backcord_core::picture::Feed::new());
+            state.voice.participants.push(other);
+        }
+    });
+    app.layout.voice.show_non_video = Some(false);
+    app.call.focus = Some(Focus::Person("video-bob".into()));
+    let _ = crate::call::update(&mut app, Event::Full(true));
+    assert!(full_shown(&app));
+    crate::call::popups::person::show_video(&mut app, "video-bob", false);
+    assert_eq!(app.call.focus, None);
+    assert!(!full_shown(&app));
+    let (slots, focused, _, _) = crate::call::stage::stage(&app);
+    assert!(!slots.is_empty() && focused.is_none(), "Carl's tile");
+}
+
 #[test]
 fn a_window_closed_with_the_large_tile_full_screen_opens_again_as_a_window() {
     use crate::app::Message;

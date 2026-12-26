@@ -262,6 +262,144 @@ fn frequent_reactions_leave_out_emoji_unusable_here() {
     assert_eq!(app.frequent_reactions(4), ["e:201", "e:102", "e:101", "👍"]);
 }
 
+/// A click on a custom emoji's reaction counted it as `:pog:`, which the
+/// quick reactions then offered and Discord refuses, and its picker's
+/// `pog:6` wasn't known for the reaction already there.
+#[test]
+fn a_custom_reaction_counts_by_its_id_however_it_was_given() {
+    let mut app = connected();
+    let custom = |text: &str, id: &str| crate::chat::CustomEmoji {
+        text: text.into(),
+        id: id.into(),
+        animated: false,
+        usable: true,
+        picture: String::new(),
+    };
+    let shown = ChatMessage {
+        emoji: vec![custom(":pog:", "6"), custom(":pog~1:", "7")],
+        reactions: vec![
+            Reaction {
+                key: ":pog:".into(),
+                count: 2,
+                ..Reaction::default()
+            },
+            Reaction {
+                key: ":pog~1:".into(),
+                count: 1,
+                mine: true,
+                ..Reaction::default()
+            },
+        ],
+        ..message("e:$bob", false)
+    };
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![shown]),
+    });
+    let mut react = |key: &str| {
+        let effects = app.dispatch(Action::React {
+            item: "e:$bob".into(),
+            key: key.into(),
+        });
+        assert!(
+            matches!(
+                effects.as_slice(),
+                [Effect::Backend(Command::React { key: sent, .. })] if sent == key
+            ),
+            "{key} goes as it was"
+        );
+    };
+    react(":pog:");
+    react("pog:6");
+    // Taking one's own back is no use of it, by either key.
+    react(":pog~1:");
+    react("pog:7");
+    assert_eq!(
+        app.reaction_uses(),
+        &HashMap::from([("pog:6".to_owned(), 2)])
+    );
+    // Those counted by name before are offered no more in Discord's rooms.
+    app.remember_reaction_uses(HashMap::from([(":old:".to_owned(), 9)]));
+    app.state.selected = Some("discord:10:21".into());
+    assert!(!app.frequent_reactions(3).contains(&":old:".to_owned()));
+}
+
+/// Super reactions count as the others do: a custom emoji by its id, however
+/// it was given, and one taken back not at all.
+#[test]
+#[cfg(feature = "discord")]
+fn a_super_reaction_counts_by_its_id_unless_taken_back() {
+    use backcord_discord::service::{Account, Snapshot};
+    let mut app = connected();
+    let shown = |burst_mine| ChatMessage {
+        emoji: vec![crate::chat::CustomEmoji {
+            text: ":pog:".into(),
+            id: "6".into(),
+            animated: false,
+            usable: true,
+            picture: String::new(),
+        }],
+        reactions: vec![Reaction {
+            key: ":pog:".into(),
+            count: 2,
+            burst_mine,
+            ..Reaction::default()
+        }],
+        ..message("e:$bob", false)
+    };
+    let show = |app: &mut Application, burst_mine| {
+        app.apply(Event::Timeline {
+            room: "dm".into(),
+            messages: timeline(vec![shown(burst_mine)]),
+        });
+    };
+    let react = |app: &mut Application, key: &str| {
+        app.dispatch(Action::SuperReact {
+            item: "e:$bob".into(),
+            key: key.into(),
+        })
+    };
+    show(&mut app, false);
+    assert!(react(&mut app, ":pog:").is_empty(), "it takes Nitro");
+    assert!(app.reaction_uses().is_empty());
+    app.discord = Some(Arc::new(Snapshot {
+        account: Some(Account {
+            username: String::new(),
+            name: "Alice".into(),
+            avatar: String::new(),
+            decoration: None,
+            nameplate: None,
+            premium_type: 2,
+            mfa_enabled: false,
+            has_email: true,
+            nsfw_allowed: false,
+            nsfw_commands_in_dms: false,
+            premium_group: 0,
+            reaction_notifications: 0,
+            convert_emoticons: true,
+            email_verified: false,
+            required_action: None,
+            typing_style: None,
+            auth_session: None,
+        }),
+        ..Default::default()
+    }));
+    for (burst_mine, key) in [(false, ":pog:"), (false, "pog:6"), (true, ":pog:")] {
+        show(&mut app, burst_mine);
+        assert!(
+            matches!(
+                react(&mut app, key).as_slice(),
+                [Effect::Backend(Command::SuperReact { key: sent, .. })] if sent == key
+            ),
+            "{key} goes as it was"
+        );
+    }
+    assert_eq!(
+        app.reaction_uses(),
+        &HashMap::from([("pog:6".to_owned(), 2)])
+    );
+}
+
 /// What Hide Messages hides leaves the thread beside too: at once, and from
 /// the timelines that come after.
 #[test]

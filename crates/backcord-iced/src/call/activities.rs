@@ -139,8 +139,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Launched(Err(error)) => {
             tracing::warn!(%error, "could not start an Activity");
             app.call.activities.starting = None;
-            app.call.activities.error = Some(error);
-            app.sync()
+            fail(app, error)
         }
         Event::Look(left) => {
             let Some((application, name, since)) = app.call.activities.starting.clone() else {
@@ -157,9 +156,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 }
                 None if left == 0 => {
                     app.call.activities.starting = None;
-                    app.call.activities.error =
-                        Some(tr("Discord didn't start the Activity. Try again.").to_owned());
-                    app.sync()
+                    fail(app, tr("Discord didn't start the Activity. Try again."))
                 }
                 None => look_again(left - 1),
             }
@@ -169,19 +166,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             // it is connected is this account in the channel.
             match (in_channel(app, &room), left) {
                 (true, _) => settle(room, application, JOIN_SETTLED),
-                (false, 0) => {
-                    app.call.activities.error =
-                        Some(tr("Couldn't join the voice channel of the Activity.").to_owned());
-                    app.sync()
-                }
+                (false, 0) => fail(app, tr("Couldn't join the voice channel of the Activity.")),
                 (false, left) => wait_to_join(room, application, left - 1),
             }
         }
         Event::Settle(room, application, left) => {
             if !in_channel(app, &room) {
-                app.call.activities.error =
-                    Some(tr("Couldn't join the voice channel of the Activity.").to_owned());
-                return app.sync();
+                return fail(app, tr("Couldn't join the voice channel of the Activity."));
             }
             // In the channel a moment: Discord knows this account is there.
             if left == 0 {
@@ -216,6 +207,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
     }
+}
+
+/// Says why no Activity opened: in the menu while it's open, else in a
+/// notice. Joined from the channel list, or its window failing once the menu
+/// had closed, nothing said so: the menu forgets the last error as it opens.
+fn fail(app: &mut App, why: impl Into<String>) -> Task<Message> {
+    let why = why.into();
+    if app.call.popup == Some(crate::call::Popup::Activities) {
+        app.call.activities.error = Some(why);
+    } else {
+        app.client.dispatch(Action::Notice(t(why)));
+    }
+    app.sync()
 }
 
 /// How many looks (`LOOK` apart) joining waits once in the channel, and

@@ -487,9 +487,7 @@ pub fn subscriptions(prefs: &Prefs) -> Vec<Subscription<Message>> {
     let mut subscriptions = Vec::new();
     // Member Export's progress, while members or profiles are asked for.
     if exporting() {
-        subscriptions.push(
-            iced::time::every(Duration::from_millis(500)).map(|_| Message::ToolJob(Job::Progress)),
-        );
+        subscriptions.push(export_ticks(export_count()));
     }
     if is_on(prefs, Tool::Calendar) {
         let events = text_of(prefs, "calendar_events").to_owned();
@@ -653,6 +651,24 @@ pub struct Collection {
     place: String,
     with_profiles: bool,
     collected: Result<member_collect::Collected, String>,
+}
+
+/// How far Member Export got: the members found, of about how many, and the
+/// profiles done, of how many.
+pub(crate) type ExportCount = (Option<(usize, Option<u64>)>, Option<(usize, usize)>);
+
+fn export_count() -> ExportCount {
+    (member_collect::progress(), member_profiles::progress())
+}
+
+/// Its progress, looked at twice a second: the window, which shows `shown`,
+/// is woken once it's something else.
+pub(crate) fn export_ticks(shown: ExportCount) -> Subscription<Message> {
+    iced::time::every(Duration::from_millis(500))
+        .with(shown)
+        .filter_map(|(shown, _)| {
+            (export_count() != shown).then_some(Message::ToolJob(Job::Progress))
+        })
 }
 
 /// Whether Member Export is asking for members or profiles.

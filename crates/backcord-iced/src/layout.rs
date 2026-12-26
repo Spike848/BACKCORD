@@ -37,7 +37,7 @@ pub use disk::{
     Recovered, finish_last, finish_notes, flush, flush_all, forget, keep_lock, on_unsaved, store,
     store_in, store_now, sysplus_hold, sysplus_unheld, take_recovered,
 };
-pub(crate) use disk::{carry_held, held_back, seal_kept, snapshot};
+pub(crate) use disk::{carry_held, held_back, seal_kept, snapshot, take_old_names};
 pub use voice::{ChosenSound, InputMode, InputProfile, RankedDevice, SoundPreset, Voice};
 
 /// A voice channel to join again, and whose.
@@ -584,7 +584,7 @@ pub struct Prefs {
     /// own colours (`pictures::neon`); as the theme says unless set
     /// ([`Prefs::neon_icons_on`]).
     pub neon_icons: Option<bool>,
-    /// How strong that glow is, 1 to 100; the theme's, else
+    /// How strong that glow is, 0 (none) to 100; the theme's, else
     /// [`crate::pictures::NEON_ICONS`], unless set.
     pub neon_icons_glow: Option<u8>,
     /// Neon icons and text in one colour rather than each icon's own;
@@ -598,7 +598,7 @@ pub struct Prefs {
     /// Its colour: the theme's accent while true, else the avatar's own
     /// round its edge (unless set).
     pub avatar_neon_mono: Option<bool>,
-    /// Its own intensity, 1 to 100; [`crate::avatar_neon::DEFAULT`] unless
+    /// Its own intensity, 0 (none) to 100; [`crate::avatar_neon::DEFAULT`] unless
     /// set.
     pub avatar_neon_glow: Option<u8>,
     /// Avatar neon's one colour in Monochrome (0xRRGGBB); the theme's

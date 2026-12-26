@@ -325,6 +325,34 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
     assert!(app.state.silent_send, "the toggle stays lit");
 }
 
+/// In the hour that comes twice as summer time ends, a delay was refused as
+/// gone by, and one due in the second hour moved to the first as only its
+/// text changed: the day and the time read the same in both.
+#[test]
+fn a_scheduled_message_keeps_its_moment_until_its_time_is_typed_over() {
+    let mut app = discord_channel();
+    app.dispatch(Action::SetDraft("good morning".into()));
+    app.dispatch(Action::Schedule(ScheduleAction::Open));
+    app.dispatch(Action::Schedule(ScheduleAction::In(30)));
+    let dialog = app.state.scheduled.dialog.as_mut().expect("the dialog");
+    let at = dialog.at.expect("the moment");
+    // The same day and time an hour on, as where the hour comes twice.
+    dialog.at = Some(at + 3_600_000);
+    app.dispatch(Action::Schedule(ScheduleAction::Set));
+    let waiting = app.state.scheduled.list[0].clone();
+    assert_eq!(waiting.due_ms, at + 3_600_000);
+    app.dispatch(Action::Schedule(ScheduleAction::Edit(waiting.id)));
+    app.dispatch(Action::Schedule(ScheduleAction::Text("hello".into())));
+    let dialog = app.state.scheduled.dialog.as_ref().expect("the dialog");
+    assert_eq!(dialog.at, Some(waiting.due_ms));
+    app.dispatch(Action::Schedule(ScheduleAction::Set));
+    assert_eq!(app.state.scheduled.list[0].due_ms, waiting.due_ms);
+    app.dispatch(Action::Schedule(ScheduleAction::Edit(waiting.id)));
+    app.dispatch(Action::Schedule(ScheduleAction::Time("09:00".into())));
+    let dialog = app.state.scheduled.dialog.as_ref().expect("the dialog");
+    assert_eq!(dialog.at, None, "what's typed counts");
+}
+
 #[test]
 fn a_scheduled_message_keeps_whom_it_mentions_from_another_room() {
     let mut app = discord_channel();

@@ -2225,11 +2225,13 @@ fn solo_media_and_solo_testo_run_a_chat_on_schedule() {
         text_others: false,
     }));
     let version = app.state.auto_purge.version;
+    assert_eq!(app.state.next_auto_purge(), None, "no chat asked for");
     assert_eq!(
         runs(&start(&mut app, PurgeMode::MediaOnly)),
         [(dm.clone(), PurgeMode::MediaOnly, None, false)],
         "at once, the whole history, and never others' in a DM"
     );
+    assert_eq!(app.state.next_auto_purge(), None, "the run goes on");
     assert!(
         app.state.auto_purge.version > version,
         "the window keeps it"
@@ -2259,6 +2261,11 @@ fn solo_media_and_solo_testo_run_a_chat_on_schedule() {
     );
     // Not due for five minutes; then only what came after the newest.
     let now = crate::clock::now_ms();
+    let next = app.state.next_auto_purge().expect("the next run");
+    assert!(next > now + 4 * 60_000 && next <= now + 5 * 60_000);
+    app.state.discord_online = false;
+    assert_eq!(app.state.next_auto_purge(), None, "nothing runs offline");
+    app.state.discord_online = true;
     assert!(runs(&app.auto_purge_due(now)).is_empty());
     assert_eq!(
         runs(&app.auto_purge_due(now + 5 * 60_000 + 1_000)),

@@ -304,6 +304,15 @@ fn neon_icons_switch_and_its_intensity_in_glow_and_motion() {
     )));
     assert_eq!(crate::pictures::neon(&app.layout.prefs), 80);
     assert_eq!(stored(&folder)["neon_icons_glow"], 80);
+    // Dragged or typed to 0 it's none, and let go of there it stays.
+    for done in [false, true] {
+        let _ = app.update(Message::Settings(Event::Pref(
+            crate::settings::Pref::NeonIconsGlow(0, done),
+        )));
+        assert_eq!(app.layout.prefs.neon_icons_glow, Some(0));
+        assert_eq!(crate::pictures::neon(&app.layout.prefs), 0);
+    }
+    assert_eq!(stored(&folder)["neon_icons_glow"], 0);
     let _ = app.update(Message::Settings(Event::Pref(
         crate::settings::Pref::NeonIcons(false),
     )));
@@ -405,6 +414,11 @@ fn avatar_neon_switch_its_colour_and_its_own_intensity() {
     let _ = app.update(pref(crate::settings::Pref::AvatarNeonGlow(30, true)));
     assert_eq!(app.layout.prefs.avatar_neon_glow, Some(30));
     assert_eq!(stored(&folder)["avatar_neon_glow"], 30);
+    for done in [false, true] {
+        let _ = app.update(pref(crate::settings::Pref::AvatarNeonGlow(0, done)));
+        assert_eq!(app.layout.prefs.avatar_neon_glow, Some(0), "0 is none");
+    }
+    assert_eq!(stored(&folder)["avatar_neon_glow"], 0);
     // Its own: the other glows keep theirs.
     assert_eq!(app.layout.prefs.neon_icons_glow, None);
     let _ = app.update(pref(crate::settings::Pref::AvatarNeon(false)));

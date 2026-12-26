@@ -48,6 +48,9 @@ pub struct ScheduleDialog {
     /// `YYYY-MM-DD` and `HH:MM`, on this computer's clock.
     pub date: String,
     pub time: String,
+    /// The moment they were written from, in Unix milliseconds, until either
+    /// is typed over: they alone don't tell apart an hour that comes twice.
+    pub(super) at: Option<u64>,
     pub silent: bool,
     /// What's wrong, after Schedule.
     pub error: Option<&'static str>,
@@ -427,7 +430,8 @@ impl Application {
                     .find(|listed| listed.id == room)
                     .map(|listed| listed.name.clone())
                     .unwrap_or_default();
-                let (date, time) = local_at(now + 60 * 60_000);
+                let at = server_events::whole_minute(now + 60 * 60_000);
+                let (date, time) = local_at(at);
                 self.state.scheduled.dialog = Some(ScheduleDialog {
                     editing: None,
                     text: self.state.draft().to_owned(),
@@ -435,6 +439,7 @@ impl Application {
                     place,
                     date,
                     time,
+                    at: Some(at),
                     silent: self.state.silent_send,
                     error: None,
                 });
@@ -442,7 +447,8 @@ impl Application {
             }
             ScheduleAction::Edit(id) => {
                 if let Some(message) = scheduled.list.iter().find(|message| message.id == id) {
-                    let (date, time) = local_at(message.due_ms.max(now));
+                    let at = server_events::whole_minute(message.due_ms.max(now));
+                    let (date, time) = local_at(at);
                     scheduled.dialog = Some(ScheduleDialog {
                         editing: Some(id),
                         room: message.room.clone(),
@@ -450,6 +456,7 @@ impl Application {
                         text: message.text.clone(),
                         date,
                         time,
+                        at: Some(at),
                         silent: message.silent,
                         error: None,
                     });
@@ -466,6 +473,7 @@ impl Application {
             ScheduleAction::Date(date) => {
                 if let Some(dialog) = &mut scheduled.dialog {
                     dialog.date = date;
+                    dialog.at = None;
                     dialog.error = None;
                 }
                 vec![]
@@ -473,6 +481,7 @@ impl Application {
             ScheduleAction::Time(time) => {
                 if let Some(dialog) = &mut scheduled.dialog {
                     dialog.time = time;
+                    dialog.at = None;
                     dialog.error = None;
                 }
                 vec![]
@@ -485,7 +494,9 @@ impl Application {
             }
             ScheduleAction::In(minutes) => {
                 if let Some(dialog) = &mut scheduled.dialog {
-                    (dialog.date, dialog.time) = local_at(now + u64::from(minutes) * 60_000);
+                    let at = server_events::whole_minute(now + u64::from(minutes) * 60_000);
+                    (dialog.date, dialog.time) = local_at(at);
+                    dialog.at = Some(at);
                     dialog.error = None;
                 }
                 vec![]
@@ -607,9 +618,9 @@ impl Application {
             dialog.error = Some("Write a message to schedule.");
             return vec![];
         }
-        let due = server_events::local_seconds(&dialog.date, &dialog.time)
-            .and_then(|seconds| u64::try_from(seconds).ok())
-            .map(|seconds| seconds * 1000);
+        let due = dialog
+            .at
+            .or_else(|| server_events::local_ms_after(&dialog.date, &dialog.time, now));
         let due_ms = match due {
             None => {
                 dialog.error = Some("Enter a date as YYYY-MM-DD and a time as HH:MM.");

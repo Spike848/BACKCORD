@@ -105,8 +105,11 @@ out of its history (`copy_secret`).
   page has at times (`sometimes`): once their page is laid out, those it
   hasn't now, as Go back one version in a BACKCORD built by hand, aren't found.
   When what shows them changes (`unfolded`: the overlay or the spellcheck
-  turned on, a translator chosen, a custom status set, an account blocked),
-  that page alone is laid out again.
+  turned on, a translator chosen, a custom status set, an account blocked,
+  Stream Proof turned off, and the switches on Themes, Voice, Security and
+  Notifications that show others under them), that page alone is laid out
+  again, Voice with its advanced settings. A page's new conditional setting
+  goes in `unfolded` too.
   Pages come best first (its whole name, its start, a word's start, within
   it, other words, what it does), up to three settings under each, and up
   to six plug-ins under Plugins, each with the page it's on. A click on one
@@ -162,7 +165,7 @@ out of its history (`copy_secret`).
   BACKCORD has for Frutiger Aero (OFL), so nothing is downloaded. The Terminal
   theme keeps its monospace face, and Font Loader's font goes over it.
 - "Reset this page", at the end of Accessibility, Chat, Notifications and
-  Registered Games (`pages/page_reset.rs`): it asks first and says what
+  Registered Games (`pages/page_reset.rs`): it asks first (the question goes with the page) and says what
   stays, then takes the page's own keys out of `layout.json` and applies
   what's then the first value. The zoom, the sounds with their volumes and presets, the learned
   words, the games named by hand, the activities shown, the plug-ins on the
@@ -458,8 +461,10 @@ out of its history (`copy_secret`).
   data folder's other files, where the login, cookies, keys, drafts and
   caches are. Discord's synced settings stay with the account. Import
   settings reads a file (200 MiB at most): one that isn't a backup, or of a
-  later version, says so; keys this version doesn't know, or whose value
-  it can't read, are left out. It lists what would change, each setting by
+  later version, says so; what an earlier BACKCORD kept under another
+  name comes under the name of now; keys this version doesn't know, or whose value
+  it can't read, are left out. A chat window (Pop Out Chat) keeps no settings, so
+  Apply and Restore there say to do it from the main window. It lists what would change, each setting by
   its key with its value now and the backup's ("Compact: Default → On"),
   a setting set here that the backup doesn't have going back to Default,
   with Apply and Cancel; what weakens a protection (Encrypted Messages,

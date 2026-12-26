@@ -305,6 +305,9 @@ impl Picker {
         grid.height = grid.height.max(masonry.bottom());
         tab.grid = grid;
         tab.note = note;
+        // Near its end is told again of a new grid: one that found nothing
+        // has no pictures to ask for, and its search still wants other terms.
+        tab.near_end = false;
         picker.hover = None;
         picker.keyed = None;
     }

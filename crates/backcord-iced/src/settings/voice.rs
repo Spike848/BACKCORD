@@ -295,6 +295,8 @@ pub struct Voice {
     /// Entrance sounds: the server chosen ("All servers" first), and the
     /// sounds to choose from while that list is open.
     pub entrance_server: usize,
+    /// How far down those sounds are scrolled.
+    pub entrance_scroll: f32,
 }
 
 impl Voice {
@@ -408,6 +410,7 @@ pub enum Event {
     TalkDelay(u32, bool),
     SoundboardVolume(u32, bool),
     EntranceServer(usize),
+    EntranceScrolled(f32),
     Entrance(Option<String>),
 }
 
@@ -960,6 +963,10 @@ impl Settings {
                 self.open = None;
                 return;
             }
+            Event::EntranceScrolled(top) => {
+                self.voice.entrance_scroll = top;
+                return;
+            }
             Event::Entrance(sound) => {
                 // The server shown: clamped as the view clamps it, after a
                 // server left shortened the list.
@@ -1000,7 +1007,13 @@ impl<'a> Page<'a> {
         let voice = &self.cx.layout.voice;
         let open = settings.open;
         let linked = self.linked();
-        let advanced = self.cx.layout.prefs.voice_advanced() || form::listing_all();
+        // Laid out for the search, only as it's asked: with the mode on, what
+        // it alone shows would pass for what the page always has.
+        let advanced = if form::is_listing() {
+            form::listing_all()
+        } else {
+            self.cx.layout.prefs.voice_advanced()
+        };
         let (microphones, microphone) =
             device_rows(&state.microphones, state.microphone.as_deref());
         let (speakers, speaker) = device_rows(&state.speakers, state.speaker.as_deref());
@@ -2060,6 +2073,8 @@ impl<'a> Page<'a> {
                     extras: false,
                     search: None,
                     corner: None,
+                    scroll: settings.voice.entrance_scroll,
+                    on_scroll: |top| voice_message(Event::EntranceScrolled(top)),
                 },
                 |sound| voice_message(Event::Entrance(Some(sound.id.clone()))),
             );

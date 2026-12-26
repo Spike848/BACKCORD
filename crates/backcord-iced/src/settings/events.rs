@@ -149,6 +149,10 @@ impl Settings {
         // account, its devices and its standing are read afresh.
         if before != Some(section) {
             self.signing_out = false;
+            self.page_reset = None;
+            self.backup.asked = None;
+            self.storage.asking = None;
+            self.plugin_leaving = None;
             self.close_extra(cx);
         }
         if before.is_some_and(|before| before != section && changes_account(before)) {
@@ -383,6 +387,8 @@ impl Settings {
             Event::Trust(event) => return self.trust(event, cx),
             Event::Drop(drop) => {
                 self.open = (self.open != Some(drop)).then_some(drop);
+                // The entrance sounds open at their top.
+                self.voice.entrance_scroll = 0.0;
                 // What opened may show pictures, such as the entrance
                 // sounds' soundboard.
                 cx.touch();

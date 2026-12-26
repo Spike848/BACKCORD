@@ -282,12 +282,13 @@ fn black_glass_has_its_opacity_and_blur_in_appearance() {
     let pref = |pref| Message::Settings(Event::Pref(pref));
     let _ = app.update(pref(crate::settings::Pref::GlassOpacity(100, true)));
     assert_eq!(app.layout.prefs.glass_opacity, Some(95));
-    let _ = app.update(pref(crate::settings::Pref::GlassOpacity(0, false)));
-    assert_eq!(app.layout.prefs.glass_opacity, Some(5), "as it's dragged");
-    // The first digit typed of "30" stays as it is, drawn at the least.
-    let _ = app.update(pref(crate::settings::Pref::GlassOpacity(3, true)));
-    assert_eq!(app.layout.prefs.glass_opacity, Some(3));
-    assert_eq!(crate::look_extras::glass_opacity(&app.layout.prefs), 5);
+    // The first digit typed of "30" stays as it is, drawn at the least: put
+    // to 5, the field lost it, and "0" made "50". Kept or not, as it's typed.
+    for kept in [false, true] {
+        let _ = app.update(pref(crate::settings::Pref::GlassOpacity(3, kept)));
+        assert_eq!(app.layout.prefs.glass_opacity, Some(3));
+        assert_eq!(crate::look_extras::glass_opacity(&app.layout.prefs), 5);
+    }
     let _ = app.update(pref(crate::settings::Pref::GlassOpacity(60, true)));
     let _ = app.update(pref(crate::settings::Pref::GlassBlur(140, false)));
     assert_eq!(app.layout.prefs.glass_blur, Some(100), "as it's dragged");

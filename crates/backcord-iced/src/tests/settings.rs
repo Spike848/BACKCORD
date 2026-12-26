@@ -757,6 +757,35 @@ fn a_page_is_reset_once_asked_and_leaves_the_others_alone() {
         open(&mut app, page);
         assert!(present(&app, "Reset this page"), "{page:?}");
     }
+    // Asked and left there, the question is gone on coming back.
+    let ask = Event::AskPageReset(Some(Section::Notifications));
+    let asked = |app: &App| {
+        let settings = app.win.settings.get().expect("Settings");
+        settings.page_reset
+    };
+    open(&mut app, Section::Notifications);
+    let _ = app.update(Message::Settings(ask));
+    assert_eq!(asked(&app), Some(Section::Notifications));
+    open(&mut app, Section::Messages);
+    open(&mut app, Section::Notifications);
+    assert_eq!(asked(&app), None);
+    // So for Storage's Delete and a custom plug-in's Remove.
+    let logs = crate::settings::storage::Event::Ask(crate::settings::storage::Part::Logs);
+    let leaving = Event::PluginLeaving(Some("mine".into()));
+    for (page, question) in [
+        (Section::Advanced, Event::Storage(logs)),
+        (Section::Extras, leaving),
+    ] {
+        open(&mut app, page);
+        let _ = app.update(Message::Settings(question));
+        let asks = |app: &App| {
+            let settings = app.win.settings.get().expect("Settings");
+            settings.storage.asking.is_some() || settings.plugin_leaving.is_some()
+        };
+        assert!(asks(&app), "{page:?}");
+        open(&mut app, Section::Messages);
+        assert!(!asks(&app), "{page:?}: left");
+    }
     let _ = app.update(Message::Settings(Event::ResetPage(Section::Notifications)));
     assert!(!app.layout.prefs.focus_mode);
     let motion = crate::settings::accessibility::Setting::Motion(1);

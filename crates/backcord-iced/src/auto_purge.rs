@@ -216,14 +216,26 @@ pub fn header_label(ctx: crate::ctx::Ctx<'_>) -> Option<String> {
     ))
 }
 
-/// The tick, while a chat has one of them and its plug-in is on.
+/// The tick, while a chat has one of them and its plug-in is on. It wakes
+/// the window only once a run is due, or at once for a chat Backy protects
+/// by now, whose runs are to stop.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
-    let purges = &app.client.state().auto_purge;
-    purges
+    let state = app.client.state();
+    let purges = &state.auto_purge;
+    let stops = purges
         .chats
         .iter()
-        .any(|chat| purges.on(chat.mode))
-        .then(|| iced::time::every(TICK).map(|_| Message::AutoPurgeTick))
+        .any(|chat| purges.on(chat.mode) && protected(&app.client, &app.layout.prefs, &chat.room));
+    let next = if stops { 0 } else { state.next_auto_purge()? };
+    Some(looks(TICK, next))
+}
+
+/// A look `every` so often, which sends its tick from `next` on, in Unix
+/// milliseconds.
+pub(crate) fn looks(every: Duration, next: u64) -> Subscription<Message> {
+    iced::time::every(every).with(next).filter_map(|(next, _)| {
+        (backcord_core::clock::now_ms() >= next).then_some(Message::AutoPurgeTick)
+    })
 }
 
 pub fn tick(app: &mut App) -> Task<Message> {

@@ -651,3 +651,149 @@ fn the_pickers_search_leaves_the_arrows_to_the_grid() {
     let _ = app.update(Message::Picker(Event::Step(crate::picker::kit::Way::Down)));
     assert!(!taken(&mut app, key::Named::ArrowLeft));
 }
+
+/// Unicode's categories were headed in English in every language; they fold
+/// by the same key in each.
+#[test]
+fn the_emoji_categories_are_named_in_the_windows_language() {
+    let (mut app, _folder) = preview();
+    let _italian = backcord_iced_kit::i18n::italian_here();
+    let _ = app.update(Message::OpenPicker(Target::Composer, Tab::Emoji));
+    let tab = app.win.picker.get().and_then(|picker| picker.emoji_tab());
+    let tab = tab.expect("the emoji");
+    let names = tab.section_names();
+    for name in ["Faccine ed emozioni", "Persone e corpo", "Bandiere"] {
+        assert!(names.contains(&name), "{name}: {names:?}");
+    }
+    let last = tab.fold_of(names.len() - 1);
+    assert_eq!(last, Some(("emoji/Flags".to_owned(), false)));
+}
+
+/// One emoji the account keeps in two tones shows once where the skin tone
+/// chosen makes them the same.
+#[test]
+fn a_favourite_in_two_tones_shows_once() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.skin_tone = 2;
+    let _ = app.update(Message::OpenPicker(Target::Composer, Tab::Emoji));
+    let starred = |app: &mut App, names: &[&str]| {
+        change(app, |state| {
+            state.discord_emojis.favorites = names.iter().map(|name| (*name).into()).collect();
+        });
+        let picker = app.win.picker.get().expect("the picker");
+        picker.emoji_tab().expect("the emoji").starred()
+    };
+    let one = starred(&mut app, &["thumbsup"]);
+    assert_eq!(one.first().map(String::as_str), Some("👍🏼"));
+    assert_eq!(starred(&mut app, &["thumbsup", "thumbsup_tone2"]), one);
+}
+
+/// A colon starts an emoji's name and looks for nothing yet: Enter picked
+/// the first favourite.
+#[test]
+fn enter_after_a_colon_alone_picks_no_emoji() {
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::OpenPicker(Target::Composer, Tab::Emoji));
+    interact(&mut app, |ui| {
+        ui.click(Id::new(FIELD)).expect("the picker's search");
+        ui.typewrite(":");
+    });
+    interact(&mut app, |ui| {
+        ui.click(Id::new(FIELD)).expect("the picker's search");
+        ui.tap_key(keyboard::Key::Named(key::Named::Enter));
+    });
+    assert_eq!(app.composer.draft.text(), "");
+    assert!(app.win.picker.is_open());
+}
+
+/// A search that finds nothing has no picture to ask for, and never asked
+/// for the other terms it's meant to offer.
+#[test]
+fn a_gif_search_that_finds_nothing_asks_for_other_terms() {
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    gifs_open(&mut app);
+    app.client.dispatch(Action::SearchGifCategory("zzz".into()));
+    let _ = app.sync();
+    app.client.sent.clear();
+    app.client.apply(backcord_core::chat::Event::Gifs {
+        query: Some("zzz".into()),
+        result: Ok(Vec::new()),
+    });
+    let _ = app.sync();
+    let asked = |app: &App| {
+        app.client
+            .sent
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::Discord(DiscordCommand::GifSuggestions(query)) if query == "zzz"
+                )
+            })
+            .count()
+    };
+    assert_eq!(asked(&app), 1);
+    change(&mut app, |_| {});
+    assert_eq!(asked(&app), 1, "once");
+}
+
+/// A sticker renamed while the picker shows it kept its old name there.
+#[test]
+fn a_sticker_renamed_shows_its_new_name_in_the_open_picker() {
+    let (mut app, _folder) = super::server::discord_server(0, |server, _| {
+        server.stickers = Arc::new(vec![backcord_core::backcord_discord::stickers::Sticker {
+            id: "70".into(),
+            name: "Wave".into(),
+            format: 1,
+            unavailable: false,
+        }]);
+    });
+    gifs_open(&mut app);
+    let _ = app.update(Message::Picker(Event::Tab(Tab::Stickers)));
+    let name = |app: &App| {
+        let picker = app.win.picker.get().expect("the picker");
+        (0..16)
+            .filter_map(|index| picker.sticker_at(index))
+            .find(|(id, ..)| id == "70")
+            .map(|(_, name, _)| name)
+    };
+    assert_eq!(name(&app).as_deref(), Some("Wave"));
+    change(&mut app, |state| {
+        for server in &mut state.stickers.servers {
+            for sticker in &mut server.stickers {
+                sticker.name = "Hello".into();
+            }
+        }
+    });
+    assert_eq!(name(&app).as_deref(), Some("Hello"));
+}
+
+/// A sticker is locked, or free again, in the open picker as what this
+/// account may use changes: only its name and id were looked at before.
+#[test]
+fn a_sticker_locked_or_freed_changes_in_the_open_picker() {
+    let (mut app, _folder) = super::server::discord_server(0, |server, _| {
+        server.stickers = Arc::new(vec![backcord_core::backcord_discord::stickers::Sticker {
+            id: "70".into(),
+            name: "Wave".into(),
+            format: 1,
+            unavailable: false,
+        }]);
+    });
+    gifs_open(&mut app);
+    let _ = app.update(Message::Picker(Event::Tab(Tab::Stickers)));
+    // `sticker_at` gives only those that can be sent.
+    let sendable = |app: &App| {
+        let picker = app.win.picker.get().expect("the picker");
+        (0..16)
+            .filter_map(|index| picker.sticker_at(index))
+            .any(|(id, ..)| id == "70")
+    };
+    assert!(sendable(&app), "the open server's own");
+    let here = app.client.state().stickers.server_for.clone();
+    assert!(here.is_some());
+    change(&mut app, |state| state.stickers.server_for = None);
+    assert!(!sendable(&app), "another server's, without Nitro");
+    change(&mut app, |state| state.stickers.server_for = here);
+    assert!(sendable(&app), "free again");
+}

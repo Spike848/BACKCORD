@@ -201,7 +201,7 @@ impl App {
         let task = settings.update(event, &mut cx);
         // The rest of what the search looks among, if any of it is to come,
         // and the pages this gave or took a setting.
-        settings.look_again(cx.state(), cx.layout);
+        settings.look_again(cx.state(), cx.layout, cx.themes);
         let gathers = settings.gathers(cx.state());
         self.win.settings_section = settings.section();
         crate::chatwin::tell_guards();

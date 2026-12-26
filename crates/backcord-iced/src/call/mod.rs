@@ -150,6 +150,9 @@ pub struct Call {
     /// The streamer whose stream Watch Stream asked for, shown large once
     /// it's watched, as Phoenix's.
     pub watch_large: Option<String>,
+    /// The stream no longer watched last (`voice::State::unwatched`) as
+    /// Watch Stream asked: another since may be the one it asked for.
+    pub unwatched_before: Option<(String, u64)>,
     /// When each stream's preview was last asked for, by its streamer.
     pub previews_asked: std::collections::HashMap<String, std::time::Instant>,
     /// The large tile over the whole window.
@@ -181,6 +184,8 @@ pub struct Call {
     /// The sound the arrows chose: what was typed then, and its place among
     /// those listed.
     pub board_keyed: Option<(String, usize)>,
+    /// How far down its sounds are scrolled.
+    pub board_scroll: f32,
     pub board_volume_open: bool,
     pub board_volume: Option<u32>,
     /// The volume last moved in someone's menu and not kept yet: whether
@@ -189,6 +194,12 @@ pub struct Call {
     /// The device's volume moved and not kept yet: whether it's the
     /// microphone's.
     pub unkept_device: Option<bool>,
+    /// Whose voice's pitch moved in their menu and isn't kept yet, and where
+    /// to, in semitones.
+    pub unkept_pitch: Option<(String, f32)>,
+    /// Another slider of someone's menu, the input menu or Room mode that
+    /// moved and isn't kept yet, as the event that keeps it.
+    pub unkept_slider: Option<Event>,
     /// The sound whose menu a right click opened, by id.
     pub board_menu: Option<String>,
     /// What's typed in a stage's audience search, and the call's channel it
@@ -468,6 +479,8 @@ pub enum Event {
     /// In the soundboard's search, and its Clear.
     BoardField(crate::field::Event),
     BoardClear,
+    /// Its sounds were scrolled to there.
+    BoardScrolled(f32),
     /// The soundboard's volume slider opened or closed, and dragged (and
     /// whether let go of).
     BoardVolumeOpen(bool),
@@ -568,7 +581,49 @@ pub(crate) fn explain_server(app: &mut App) {
     }
 }
 
+/// Whether `event` moves a slider of someone's menu, the input menu or Room
+/// mode that is kept only as it's let go of; none for any other event, else how to
+/// keep it, or nothing left to once it's let go of.
+fn slid(event: &Event) -> Option<Option<Event>> {
+    use popups::room::RoomEvent;
+    let (keeps, done) = match *event {
+        Event::Sharpness(value, done) => (Event::Sharpness(value, true), done),
+        Event::AiStrength(value, done) => (Event::AiStrength(value, true), done),
+        Event::MicPitch(value, done) => (Event::MicPitch(value, true), done),
+        Event::MicRate(value, done) => (Event::MicRate(value, true), done),
+        Event::MicBits(value, done) => (Event::MicBits(value, true), done),
+        Event::MicWidth(value, done) => (Event::MicWidth(value, true), done),
+        Event::MicPan(value, done) => (Event::MicPan(value, true), done),
+        Event::Room(RoomEvent::Reverb(value, done)) => {
+            (Event::Room(RoomEvent::Reverb(value, true)), done)
+        }
+        _ => return None,
+    };
+    Some((!done).then_some(keeps))
+}
+
+/// The menu gone while one of its sliders moved, as Escape in a drag leaves
+/// it: the last heard or seen is kept, as a volume's is.
+pub(crate) fn keep_left_slider(app: &mut App) {
+    let shown = match &app.call.unkept_slider {
+        None => return,
+        Some(Event::Sharpness(..) | Event::AiStrength(..)) => {
+            let menu = app.win.menu.as_ref();
+            menu.is_some_and(|menu| menu.volumes.is_some())
+        }
+        Some(Event::Room(_)) => app.call.popup == Some(Popup::Room),
+        Some(_) => app.call.popup == Some(Popup::Input),
+    };
+    if !shown && let Some(event) = app.call.unkept_slider.take() {
+        // Only kept: the menu that would have shown it is gone.
+        drop(update(app, event));
+    }
+}
+
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    if let Some(unkept) = slid(&event) {
+        app.call.unkept_slider = unkept;
+    }
     let voice = &app.client.state().voice;
     let action = match event {
         Event::Speakers => return app.sync(),
@@ -714,7 +769,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Action::Voice(Command::ReceiveLimit(limit))
         }
         Event::ChooseCamera(id) => Action::Voice(Command::Camera(id)),
-        Event::Watch(user) => Action::Voice(Command::Watch(user)),
+        Event::Watch(user) => {
+            // Watch Stream asked for it before and it never came: begun with
+            // the eye, it stays in its tile.
+            if app.call.watch_large.as_ref() == Some(&user) {
+                app.call.watch_large = None;
+            }
+            Action::Voice(Command::Watch(user))
+        }
         Event::StopWatching(user) => Action::Voice(Command::StopWatching(user)),
         Event::Focus(place) => {
             crate::call::stage::focus_tile(app, place);
@@ -980,6 +1042,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.call.board_keyed = None;
             return iced::widget::operation::focus(crate::call::popups::soundboard::BOARD_FIELD);
         }
+        Event::BoardScrolled(top) => {
+            app.call.board_scroll = top;
+            return Task::none();
+        }
         Event::BoardVolumeOpen(open) => {
             app.call.board_volume_open = open;
             return Task::none();
@@ -1137,6 +1203,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return app.sync();
             }
             app.call.watch_large = Some(user.clone());
+            app.call.unwatched_before = app.client.state().voice.unwatched.clone();
             app.client
                 .dispatch(Action::Voice(Command::StopWatching(None)));
             Action::Voice(Command::Watch(user))
@@ -1246,8 +1313,21 @@ pub fn call_sync(app: &mut App) {
             app.call.focus = Some(Focus::Stream(user));
         } else if matches!(&app.call.focus, Some(Focus::Stream(user)) if !watching.contains(user)) {
             app.call.focus = None;
+            // The next tile made large isn't full screen for it, but for
+            // the stream Watch Stream put in this one's place.
+            app.call.full &= app.call.watch_large.is_some();
         }
         app.call.watched = watching;
+    }
+    // Refused before the window ever saw it watched, what Watch Stream asked
+    // for is forgotten, and with it the full screen kept for it.
+    if let Some(user) = &app.call.watch_large
+        && voice.unwatched != app.call.unwatched_before
+        && matches!(&voice.unwatched, Some((ended, _)) if ended == user)
+        && !voice.watching.iter().any(|watching| &watching.user == user)
+    {
+        app.call.watch_large = None;
+        app.call.full &= app.call.focus.is_some();
     }
     // BACKCORD joins calls muted and hearing; how this account's calls start
     // (`Layout::joins`) deafens, or turns the microphone on, once connected.
@@ -1312,6 +1392,8 @@ pub fn call_sync(app: &mut App) {
     if !voice.active() {
         app.call.full = false;
         app.call.theatre = false;
+        // A stream asked for that never came isn't the next call's.
+        app.call.watch_large = None;
         camera_preview::close(app);
         // Only the devices' menus open outside a call too.
         if !matches!(app.call.popup, None | Some(Popup::Input | Popup::Output))

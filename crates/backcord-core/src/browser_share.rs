@@ -81,21 +81,32 @@ impl Config {
     }
 }
 
-static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
+#[cfg(not(any(test, feature = "test-fixtures")))]
+fn with_config<T>(with: impl FnOnce(&mut Option<Config>) -> T) -> T {
+    static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
+    with(
+        &mut CONFIG
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    )
+}
 
-fn config() -> std::sync::MutexGuard<'static, Option<Config>> {
-    CONFIG
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+/// Each test has its own, on its thread: they run side by side.
+#[cfg(any(test, feature = "test-fixtures"))]
+fn with_config<T>(with: impl FnOnce(&mut Option<Config>) -> T) -> T {
+    thread_local! {
+        static CONFIG: std::cell::RefCell<Option<Config>> = const { std::cell::RefCell::new(None) };
+    }
+    CONFIG.with_borrow_mut(with)
 }
 
 /// Sets what a share from now on serves on; none turns it off.
 pub fn set(config_to: Option<Config>) {
-    *config() = config_to;
+    with_config(|config| *config = config_to);
 }
 
 pub fn get() -> Option<Config> {
-    config().clone()
+    with_config(|config| config.clone())
 }
 
 /// The configuration as a stream worker's [`ENV`], while it's on.

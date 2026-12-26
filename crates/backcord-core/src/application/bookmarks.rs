@@ -28,6 +28,12 @@ pub fn reminder_near(due: u64, now: u64) -> bool {
     due <= now.saturating_add(REMINDER_NEAR)
 }
 
+/// Whether the clock was put back since `then`, a time it had shown: by more
+/// than the moment a clock kept in step goes back at times.
+fn put_back(then: u64, now: u64) -> bool {
+    then > now.saturating_add(LOOKS_STOPPED)
+}
+
 /// How long after that reminders wait, in milliseconds: the connection may
 /// be gone without a word, which takes the gateway some seconds to find,
 /// and what the account's other devices changed comes only then.
@@ -123,6 +129,9 @@ pub struct CustomReminder {
     /// `YYYY-MM-DD` and `HH:MM`.
     pub date: String,
     pub time: String,
+    /// The moment they were written from, in Unix milliseconds, until either
+    /// is typed over: they alone don't tell apart an hour that comes twice.
+    pub(super) at: Option<u64>,
     /// What's wrong with them, after Set Reminder.
     pub error: Option<&'static str>,
 }
@@ -241,7 +250,17 @@ impl AppState {
     /// milliseconds: the window's clock looks for it as that nears
     /// ([`reminder_near`], [`ReminderAction::Due`]).
     pub fn next_reminder(&self) -> Option<u64> {
+        self.next_reminder_after(self.bookmarks.told)
+    }
+
+    /// [`Self::next_reminder`] at `now`: with the clock put back since they
+    /// were last told of, those from `now` on are still to be.
+    pub fn next_reminder_at(&self, now: u64) -> Option<u64> {
         let told = self.bookmarks.told;
+        self.next_reminder_after(if put_back(told, now) { now } else { told })
+    }
+
+    fn next_reminder_after(&self, told: u64) -> Option<u64> {
         self.bookmarks
             .list
             .iter()
@@ -516,6 +535,7 @@ impl Application {
                         .reminder(&item)
                         .and_then(|reminder| reminder.due_at)
                         .unwrap_or(ReminderChoice::OneHour.due(now));
+                    let at = server_events::whole_minute(at);
                     let (date, time) = server_events::local_date_time(
                         i64::try_from(at / 1000).unwrap_or_default(),
                     );
@@ -523,6 +543,7 @@ impl Application {
                         item,
                         date,
                         time,
+                        at: Some(at),
                         error: None,
                     });
                 }
@@ -531,6 +552,7 @@ impl Application {
             ReminderAction::CustomDate(date) => {
                 if let Some(custom) = &mut self.state.bookmarks.custom {
                     custom.date = date;
+                    custom.at = None;
                     custom.error = None;
                 }
                 vec![]
@@ -538,6 +560,7 @@ impl Application {
             ReminderAction::CustomTime(time) => {
                 if let Some(custom) = &mut self.state.bookmarks.custom {
                     custom.time = time;
+                    custom.at = None;
                     custom.error = None;
                 }
                 vec![]
@@ -546,9 +569,9 @@ impl Application {
                 let Some(custom) = &mut self.state.bookmarks.custom else {
                     return vec![];
                 };
-                let due = server_events::local_seconds(&custom.date, &custom.time)
-                    .and_then(|seconds| u64::try_from(seconds).ok())
-                    .map(|seconds| seconds * 1000);
+                let due = custom
+                    .at
+                    .or_else(|| server_events::local_ms_after(&custom.date, &custom.time, now));
                 match due {
                     None => {
                         custom.error = Some("Enter a date as YYYY-MM-DD and a time as HH:MM.");
@@ -584,6 +607,14 @@ impl Application {
         let away = !self.state.discord_online && !self.state.preview;
         let bookmarks = &mut self.state.bookmarks;
         let looked = std::mem::replace(&mut bookmarks.looked, now);
+        // A clock that was ahead, set right: what was told of and the waits by
+        // it would keep those due until then from ringing.
+        if put_back(looked, now) || put_back(bookmarks.told, now) {
+            bookmarks.told = bookmarks.told.min(now);
+            bookmarks.rung.retain(|(_, due)| *due <= now / 1000);
+            bookmarks.hold_until = 0;
+            bookmarks.fetch_hold = None;
+        }
         // Not twice in a row, or looks that come seldom would hold for good.
         if looked != 0
             && now.saturating_sub(looked) > LOOKS_STOPPED

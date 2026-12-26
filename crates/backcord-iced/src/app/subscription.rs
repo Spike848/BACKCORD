@@ -69,10 +69,14 @@ impl App {
             keys,
             fonts,
             sizes,
-            zooms,
             Self::shell_subscription(),
             crate::call::new_device::subscription(),
         ];
+        // While a keybind is recorded, its keys do nothing else.
+        let shortcuts = self.hears_shortcuts();
+        if shortcuts {
+            subscriptions.push(zooms);
+        }
         // The first frame, for the log's `startup:` line: listened for only
         // until it's drawn, and it sends no message.
         if self.shell.window.is_some() && !backcord_core::backcord_discord::startup::drew() {
@@ -84,12 +88,13 @@ impl App {
         // App Lock: no shortcut, and no file dropped, reaches what it hides.
         let locked = self.lock.locked;
         if !locked {
-            subscriptions.extend([
-                drops,
-                crate::window_bar::history_keys(),
-                crate::devtools::subscription(self),
-                crate::tts_panel::subscription(self),
-            ]);
+            subscriptions.extend([drops, crate::window_bar::history_keys()]);
+            if shortcuts {
+                subscriptions.extend([
+                    crate::devtools::subscription(self),
+                    crate::tts_panel::subscription(self),
+                ]);
+            }
         }
         // The title bar pressed: the pointer anywhere may move the window.
         if self.bar_drag.armed.is_some() {
@@ -237,7 +242,7 @@ impl App {
         // Ctrl+R starts BACKCORD again, as it reloads Discord's client,
         // while the window is in front, which is what hears the keys; not while a
         // keybind is recorded, which may be Ctrl+R itself.
-        if self.hears_restart() {
+        if shortcuts {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Keyboard(keyboard::Event::KeyPressed {
                     key,
@@ -257,7 +262,7 @@ impl App {
         // Ctrl+Shift+Alt+V shows the call this account is in. Ctrl+Shift+K
         // opens the command palette. Ctrl+T,
         // Ctrl+W, Ctrl+Shift+P and Ctrl+Tab are the channel tabs'.
-        if !locked && crate::signin::workspace(self) {
+        if !locked && shortcuts && crate::signin::workspace(self) {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Keyboard(keyboard::Event::KeyPressed {
                     key,
@@ -413,7 +418,8 @@ impl App {
         }
         // A reminder notifies as it comes due: a look every few seconds
         // once the next one is near.
-        if let Some(next) = self.client.state().next_reminder() {
+        let now = backcord_core::clock::now_ms();
+        if let Some(next) = self.client.state().next_reminder_at(now) {
             subscriptions.push(
                 iced::time::every(Duration::from_secs(10))
                     .with(next)
@@ -520,9 +526,10 @@ fn is_restart(
 }
 
 impl App {
-    /// Whether Ctrl+R is heard: not while a keybind is recorded, which may
-    /// be Ctrl+R itself.
-    pub(crate) fn hears_restart(&self) -> bool {
+    /// Whether the window's shortcuts heard wherever the keys are (Ctrl+R,
+    /// Ctrl+K, Ctrl+Shift+M, F12, the zoom) are: not while a keybind is
+    /// recorded, which may be one of them.
+    pub(crate) fn hears_shortcuts(&self) -> bool {
         !self.recording_keybind()
     }
 }

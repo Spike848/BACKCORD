@@ -195,6 +195,9 @@ impl Picker {
         kit::folds(folded).hash(&mut hasher);
         for collection in &listed {
             (collection.id, collection.name, collection.stickers.len()).hash(&mut hasher);
+            for (sticker, usable) in &collection.stickers {
+                (&sticker.id, &sticker.name, *usable).hash(&mut hasher);
+            }
         }
         for sticker in &picker_state.favorites {
             sticker.id.hash(&mut hasher);

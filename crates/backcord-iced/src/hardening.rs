@@ -667,17 +667,27 @@ pub fn subscription(app: &App) -> Vec<Subscription<Message>> {
                 .filter_map(|(shown, _)| looked(shown)),
         );
     }
-    // A permission for a while counts down, and ends.
-    if hardening::granting() {
-        subscriptions.push(
-            iced::time::every(Duration::from_secs(1)).map(|_| Message::Hardening(Global::Tick)),
-        );
+    // A permission for a while counts down where Settings show it, and ends.
+    if let Some(ends) = hardening::grant_ends() {
+        subscriptions.push(grant_seconds(ends, app.win.settings.is_open()));
     }
     // A link refused says why at once.
     subscriptions.push(
         Subscription::run(crate::browser::refusals).map(|()| Message::Hardening(Global::Tick)),
     );
     subscriptions
+}
+
+/// The seconds of a permission for a while that `ends` then: each one wakes
+/// the window while its countdown may show (`shown`), else only the end.
+pub(crate) fn grant_seconds(ends: std::time::Instant, shown: bool) -> Subscription<Message> {
+    let seconds = iced::time::every(Duration::from_secs(1));
+    if shown {
+        return seconds.map(|_| Message::Hardening(Global::Tick));
+    }
+    seconds.with(ends).filter_map(|(ends, _)| {
+        (std::time::Instant::now() >= ends).then_some(Message::Hardening(Global::Tick))
+    })
 }
 
 /// A look at the logs, whose version `shown` shows.

@@ -202,13 +202,11 @@ pub(crate) fn worker_traffic(
     // A second at that rate; the worker's own count is in its process.
     backcord_discord::data_use::came(u64::from(received_kbps) * 1000 / 8);
     let tasks = tasks.into_iter().map(Into::into).collect();
-    WORKERS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(
-            worker.to_owned(),
-            (Instant::now(), sent_kbps, received_kbps, tasks),
-        );
+    // Those gone quiet go here too: nothing may read them for a whole call.
+    workers().insert(
+        worker.to_owned(),
+        (Instant::now(), sent_kbps, received_kbps, tasks),
+    );
 }
 
 /// The stream workers' reports, of those that said lately: the others go.
@@ -419,6 +417,20 @@ mod tests {
             viewing.shown(start + Duration::from_millis(frame * 1000 / 30));
         }
         assert_eq!(viewing.decoded().shown_fps, 31);
+    }
+
+    /// Nothing read the workers' reports for a whole call, and those of
+    /// streams closed stayed.
+    #[test]
+    fn a_worker_gone_quiet_goes_as_another_says() {
+        let Some(long_ago) = Instant::now().checked_sub(STALE * 2) else {
+            return;
+        };
+        let raw = || WORKERS.lock().unwrap_or_else(|p| p.into_inner());
+        raw().insert("test:quiet".to_owned(), (long_ago, 0, 0, Vec::new()));
+        worker_traffic("test:says", 0, 0, Vec::<crate::voice::Timing>::new());
+        assert!(!raw().contains_key("test:quiet"));
+        raw().remove("test:says");
     }
 
     #[test]

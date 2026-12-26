@@ -130,7 +130,8 @@ pub(super) fn observe(
 }
 
 /// The message `id` of `channel` as a loaded channel has it, else as it
-/// came live; `take` forgets the one that came live.
+/// came live; `take` forgets the one that came live. An app's answer only
+/// this account sees isn't one to log.
 fn find(channels: &Channels, channel: &str, id: &str, take: bool) -> Option<Seen> {
     let mut seen = lock(&SEEN_MESSAGES);
     let at = seen
@@ -149,6 +150,7 @@ fn find(channels: &Channels, channel: &str, id: &str, take: bool) -> Option<Seen
         .chain(&channels.recent)
         .filter(|open| open.channel == channel)
         .find_map(|open| open.message(order))
+        .filter(|message| !message.ephemeral)
         .map(Seen::of)
         .or(came)
 }
@@ -396,6 +398,38 @@ mod tests {
         seen.everyone = true;
         assert!(seen.pinged(Some("2")));
         assert!(!seen.pinged(Some("20")), "their own");
+    }
+
+    /// An app's answer only this account sees was logged from the open
+    /// channel, though never as it came live.
+    #[test]
+    fn an_ephemeral_answer_is_not_found_to_log() {
+        use crate::discord_text::open_channel::{Load, OpenChannel};
+        use backcord_discord::message::Page;
+        let message = |id: &str, ephemeral| Message {
+            id: id.into(),
+            channel_id: "8811".into(),
+            content: "said".into(),
+            ephemeral,
+            ..Default::default()
+        };
+        let mut open = OpenChannel::new("discord:10:8811").unwrap();
+        let messages = vec![message("5", false), message("6", true)];
+        open.loaded(
+            Load::Latest,
+            Page {
+                oldest: Some(5),
+                full: false,
+                newest: false,
+                messages,
+            },
+        );
+        let channels = Channels {
+            open: Some(open),
+            ..Default::default()
+        };
+        assert!(find(&channels, "8811", "5", false).is_some());
+        assert!(find(&channels, "8811", "6", false).is_none());
     }
 
     #[test]

@@ -10,6 +10,7 @@ use iced::Rectangle;
 use super::{change, interact, present, preview, shows};
 use crate::{
     app::{App, Message},
+    layout::InputMode,
     settings::{Event, Platform, Section, Settings},
 };
 
@@ -174,9 +175,11 @@ fn what_a_page_hasnt_now_isnt_found() {
         "Translate before sending",
         "Voice Widget",
         "Show text chat notifications",
+        "Stream Proof",
     ] {
         assert!(!has(&without, label), "{label}");
     }
+    assert!(has(&without, "Enable Streamer Mode"));
     let widget = crate::settings::index(Platform::default(), app.ctx()).find("widget");
     assert!(
         widget
@@ -188,6 +191,7 @@ fn what_a_page_hasnt_now_isnt_found() {
     app.layout.prefs.translator = Some(2);
     app.layout.prefs.deepl_key = Some("abc:fx".into());
     app.layout.overlay.enabled = true;
+    app.layout.prefs.stream_proof = Some(false);
     let platform = Platform {
         autostart: Some(true),
     };
@@ -197,9 +201,82 @@ fn what_a_page_hasnt_now_isnt_found() {
         "Translate before sending",
         "Voice Widget",
         "Show text chat notifications",
+        "Stream Proof",
     ] {
         assert!(has(&with, label), "{label}");
     }
+    for label in ["Enable Streamer Mode", "Local Blur", "Blackout Stream"] {
+        assert!(!has(&with, label), "{label} while Stream Proof is off");
+    }
+}
+
+/// So for the settings another one shows on Themes, Voice and Security:
+/// found once they're there, and no more once they aren't; Voice's advanced
+/// settings, laid out again with it, stay found and stay advanced.
+#[test]
+fn what_a_setting_shows_under_it_is_found_as_it_comes_and_goes() {
+    let (mut app, _folder) = open();
+    app.layout.prefs.avatar_neon = Some(false);
+    app.layout.prefs.proxy_on = Some(false);
+    app.layout.voice.input_mode = InputMode::VoiceActivity;
+    app.layout.voice.attenuation = None;
+    app.layout.voice.stream_attenuation = None;
+    gather(&mut app);
+    let settings = |app: &App| app.win.settings.get().expect("open").searched_rows();
+    let row = |app: &App, page: Section, label: &str| {
+        settings(app)
+            .into_iter()
+            .find(|row| row.section == page && row.label == label)
+    };
+    let before = settings(&app);
+    type Turn = fn(&mut App, bool);
+    let turns: [(Section, &str, Turn); 4] = [
+        (Section::Appearance, "Avatar neon intensity", |app, on| {
+            app.layout.prefs.avatar_neon = Some(on);
+        }),
+        (Section::Security, "PROXY ADDRESS", |app, on| {
+            app.layout.prefs.proxy_on = Some(on);
+        }),
+        (Section::Voice, "PUSH TO TALK KEYBIND", |app, on| {
+            app.layout.voice.input_mode = if on {
+                InputMode::PushToTalk
+            } else {
+                InputMode::VoiceActivity
+            };
+        }),
+        (Section::Voice, "When others speak", |app, on| {
+            app.layout.voice.stream_attenuation = on.then_some(40);
+        }),
+    ];
+    for (page, label, turn) in turns {
+        assert!(row(&app, page, label).is_none(), "{label}: off");
+        turn(&mut app, true);
+        search(&mut app, label);
+        assert!(awaits(&app).is_some(), "{label}: its page comes again");
+        gather(&mut app);
+        assert!(row(&app, page, label).is_some(), "{label}: on");
+        let limiter = row(&app, Section::Voice, "Voice pitch (semitones)");
+        assert!(limiter.is_some_and(|row| row.advanced), "{label}");
+        turn(&mut app, false);
+        search(&mut app, "");
+        gather(&mut app);
+        assert_eq!(settings(&app), before, "{label}: all as it was");
+    }
+}
+
+/// Voice's advanced settings are known for that with the mode on as the
+/// search looks: turned off since, a result still turns it on.
+#[test]
+fn an_advanced_setting_is_reached_with_the_mode_turned_off_since() {
+    let (mut app, _folder) = open();
+    app.layout.prefs.voice_advanced = Some(true);
+    gather(&mut app);
+    app.layout.prefs.voice_advanced = Some(false);
+    search(&mut app, "stereo widener");
+    let _ = app.update(Message::Settings(Event::FindFirst));
+    assert_eq!(section(&app), Some(Section::Voice));
+    assert!(app.layout.prefs.voice_advanced());
+    assert!(present(&app, "Stereo widener"));
 }
 
 /// With Settings open all along, what a setting shows or hides is found, or
@@ -248,7 +325,13 @@ fn a_setting_that_comes_or_goes_is_found_as_it_does() {
     let label = "Translate before sending";
     app.layout.prefs.translator = Some(2);
     search(&mut app, label);
-    assert_eq!(awaits(&app), None);
+    assert_eq!(
+        awaits(&app).as_deref(),
+        Some("Page(Language)"),
+        "its key's field came"
+    );
+    gather(&mut app);
+    assert!(!finds(&app, label), "no key yet");
     app.layout.prefs.deepl_key = Some("abc:fx".into());
     search(&mut app, label);
     gather(&mut app);

@@ -199,8 +199,8 @@ impl StickerPicker {
             .iter()
             .filter(|server| !server.stickers.is_empty())
             .collect();
-        servers
-            .sort_by_key(|server| (here != Some(server.id.as_str()), server.name.to_lowercase()));
+        // Stable: the others stay in the rail's order, as the emoji's do.
+        servers.sort_by_key(|server| here != Some(server.id.as_str()));
         for server in servers {
             let where_it_is = |sticker: &Sticker| {
                 here == Some(server.id.as_str())
@@ -551,8 +551,24 @@ impl Application {
     /// A sticker clicked: sends it as a message of its own in the open room,
     /// and the picker closes. One this account may not use goes nothing, as
     /// the picker shows it locked, unless Fake Nitro sends a link to its
-    /// picture in its place.
+    /// picture in its place. Sticker Preview sends one after the picker
+    /// closed, which let go of the servers' lists: they're made again for it,
+    /// and the search left in the closed picker doesn't count.
     pub(super) fn pick_sticker(&mut self, id: String) -> Vec<Effect> {
+        if self.state.stickers.open {
+            return self.pick_listed_sticker(id);
+        }
+        let query = std::mem::take(&mut self.state.stickers.query);
+        self.state.stickers.open = true;
+        self.follow_sticker_server();
+        let effects = self.pick_listed_sticker(id);
+        self.close_stickers();
+        self.state.stickers.query = query;
+        effects
+    }
+
+    /// [`Self::pick_sticker`], from the lists the picker holds.
+    fn pick_listed_sticker(&mut self, id: String) -> Vec<Effect> {
         let Some(room) = self.state.selected.clone() else {
             return vec![];
         };

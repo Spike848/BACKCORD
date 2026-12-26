@@ -216,11 +216,14 @@ fn tops(lines: &[Line<'_>]) -> (Vec<f32>, f32) {
     (tops, top)
 }
 
-/// The lines in view, and a viewport's height beyond either side.
+/// The lines in view, and a viewport's height beyond either side. A list
+/// grown short enough to fit reports no scroll, so one scrolled further
+/// than its lines reach is at their end.
 fn in_view(tops: &[f32], scroll: Option<Scroll>, height: f32) -> (usize, usize) {
     let scroll = scroll.unwrap_or(Scroll::new(height));
-    let from = scroll.offset - scroll.height;
-    let to = scroll.offset + scroll.height * 2.0;
+    let offset = scroll.offset.min(tops.last().copied().unwrap_or(0.0));
+    let from = offset - scroll.height;
+    let to = offset + scroll.height * 2.0;
     let first = tops.partition_point(|top| *top <= from).saturating_sub(1);
     let last = tops.partition_point(|top| *top < to);
     (first.min(last), last)
@@ -1654,5 +1657,23 @@ impl<'a> View<'a> {
             None,
             outside,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Most emoji deleted elsewhere while the list was scrolled down: what's
+    /// left fits, so nothing says the scroll changed, and was never built.
+    #[test]
+    fn a_list_grown_shorter_than_its_scroll_shows_its_end() {
+        let tops: Vec<f32> = (0..5_u8).map(|line| f32::from(line) * EMOJI_ROW).collect();
+        let scroll = Scroll {
+            offset: 12_000.0,
+            height: 700.0,
+        };
+        assert_eq!(in_view(&tops, Some(scroll), 700.0), (0, 5));
+        assert_eq!(in_view(&[], Some(scroll), 700.0), (0, 0));
     }
 }
