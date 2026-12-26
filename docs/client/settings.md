@@ -561,7 +561,9 @@ out of its history (`copy_secret`).
     field, which has the keys, under a title bar with only its own buttons;
     the inbox, notices, DevTools, tabs and panels aren't drawn, the call's
     popped out videos, the overlay and picture in picture are empty, a video
-    from the web stops, and the title names nothing. The chat windows lock
+    from the web stops, and the title names nothing. A video or voice message
+    playing pauses; the mic test, the microphone's meter, a camera tried in
+    Settings or before a call, and a voice message being recorded end. The chat windows lock
     with it, or once they've been idle as long themselves, and open with it;
     a new password or time, or App Lock turned off, reaches them at once.
     What asks for something from outside waits for the password
@@ -659,7 +661,8 @@ out of its history (`copy_secret`).
     microphone outside calls; release push-to-talk on losing focus (off:
     BACKCORD's is global); push-to-talk's time limit (`ptt_limit`, 60 s,
     `push_to_talk::held`). The microphone's level in the call's menus and
-    for the animated avatar doesn't open it either. Muted, the microphone is already closed, and
+    for the animated avatar doesn't open it either, nor does Voice's
+    sensitivity bar, which stops with the permission. Muted, the microphone is already closed, and
     it closes on leaving a call.
   - LINKS: Block unsafe links (`hardening::link_refusal`, in
     `browser::open`, which every link goes through; on or off, a web
@@ -889,7 +892,8 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   menus of a person and a server offer View Avatar and View Icon. A
   picture on Discord's CDN is asked for at the format and size chosen; a
   moving one as a GIF.
-- Stream Proof (`stream_proof*`, `stream_proof.rs`): a button on the chat
+- Stream Proof (`stream_proof*`, `stream_proof.rs`; the chat windows follow
+  the main one's, `chatwin::tell_proof`): a button on the chat
   bar or the header turns it on and off. While on, Local Blur shows
   messages as "Hidden by Stream Proof." until shown one by one, Blackout
   Stream leaves the window, Picture in Picture, a video popped out and the
@@ -924,7 +928,10 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
     log, and deletes the files it doesn't name. Each write waits its turn
     (`discord-message-log.lock`) and first takes in what another window on
     the account wrote since, such as a chat window's Remove or Clear log:
-    what either logged is kept, what either took out stays out.
+    what either logged is kept, what either took out stays out. While
+    another is still writing, on a slow disk, a write waits for later.
+    Cleared, an empty log takes its place at once: none there would have the
+    other window write its own whole again.
   - Save deleted files (on), in 100 MB to 2 GB (250 MB): a deleted
     message's own files, up to 50 MB each, are downloaded from Discord's
     CDN as it's deleted (while the CDN still serves them) and kept
@@ -945,6 +952,8 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
     for its kept files, Jump to message (closes Settings and opens it in
     its channel), Ignore user, channel or server (added to the fields
     above), and Remove. Clear log asks, then empties it, files and all.
+    Open, it looks each second for what another window logged or took out
+    (`message_log::look_again`).
 - Show Me Your Name (`show_me_your_name`, with `name_format` for its
   dialog: Name (username), Name (display name) or Name (display name,
   username)), Show Roles in Chat (`roles_in_chat`) and Staff Tags

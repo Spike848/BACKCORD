@@ -436,19 +436,53 @@ fn flowed(along: f32, phase: f32) -> f32 {
     if at > 1.0 { 2.0 - at } else { at }
 }
 
-/// Where to cut `content`, shaped in `whole`, so that it and an ellipsis
-/// `tail` wide fit in `room`: the end of the last glyph that does.
-fn cut_at(whole: &Paragraph, room: f32, tail: f32) -> usize {
-    let mut end = 0;
-    for run in whole.buffer().layout_runs() {
-        for glyph in run.glyphs {
-            if glyph.x + glyph.w > room - tail {
-                return end;
-            }
-            end = end.max(glyph.end);
+/// How much of the text shaped in `whole` fits in `room`, read from its
+/// start: to the end of the last letter that does. Its glyphs come in the
+/// order they stand on the line, which right to left isn't the text's.
+fn cut_at(whole: &Paragraph, room: f32) -> usize {
+    let Some(run) = whole.buffer().layout_runs().next() else {
+        return 0;
+    };
+    let mut letters: Vec<(usize, usize, f32)> = run
+        .glyphs
+        .iter()
+        .map(|glyph| (glyph.start, glyph.end, glyph.w))
+        .collect();
+    letters.sort_by_key(|(start, ..)| *start);
+    let (mut end, mut width) = (0, 0.0);
+    // A letter's glyphs, as its accents, stay together.
+    for letter in letters.chunk_by(|a, b| a.0 == b.0) {
+        width += letter.iter().map(|(.., wide)| wide).sum::<f32>();
+        if width > room {
+            break;
         }
+        end = letter.iter().fold(end, |end, (_, last, _)| end.max(*last));
     }
     end
+}
+
+/// `content`, shaped in `whole` and wider than `room`, cut there with an
+/// ellipsis `tail` wide after it, and that as `shape` shapes it. A letter
+/// may be wider where the cut ends its word, as Arabic's are, so what is
+/// still too wide is cut again.
+pub(crate) fn cut_to(
+    content: &str,
+    whole: &Paragraph,
+    room: f32,
+    tail: f32,
+    shape: impl Fn(&str) -> Paragraph,
+) -> (String, Paragraph) {
+    let mut left = room - tail;
+    loop {
+        let end = content.floor_char_boundary(cut_at(whole, left));
+        let cut = format!("{}{ELLIPSIS}", content[..end].trim_end());
+        let shown = shape(&cut);
+        let over = shown.min_width() - room;
+        if end == 0 || over <= 0.5 {
+            return (cut, shown);
+        }
+        left -= over;
+    }
 }
 
 impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
@@ -528,12 +562,9 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             state.shown = if natural <= room + 0.5 {
                 whole
             } else {
-                let end = self
-                    .content
-                    .floor_char_boundary(cut_at(&whole, room, plain.tail));
-                let kept = self.content[..end].trim_end();
-                let cut = format!("{kept}{ELLIPSIS}");
-                let shown = shape(state.text(&cut, unbounded, line_height));
+                let (cut, shown) = cut_to(&self.content, &whole, room, plain.tail, |cut| {
+                    shape(state.text(cut, unbounded, line_height))
+                });
                 state.cut = Some(cut);
                 shown
             };
@@ -862,6 +893,29 @@ mod tests {
         // None: nothing kept.
         lay(&mut tree, name(Vec::new()));
         assert!(tree.state.downcast_ref::<super::State>().tinted.is_none());
+    }
+
+    /// Its glyphs come from the right, so the first was past the cut and only
+    /// the ellipsis showed.
+    #[test]
+    fn text_right_to_left_keeps_its_start() {
+        crate::testing::install_fonts();
+        for content in [
+            "مجموعة الأصدقاء والعائلة",
+            "שלום עולם ושלום לכולם",
+            "abc שלום עולם לכולם",
+        ] {
+            let line: iced::Element<'_, Message> = container(elide(content)).width(90).into();
+            let mut ui = Simulator::with_size(Settings::default(), Size::new(400.0, 100.0), line);
+            let kept = ui.find(|candidate: Candidate<'_>| match candidate {
+                Candidate::Text { content: shown, .. } => shown
+                    .strip_suffix(super::ELLIPSIS)
+                    .filter(|start| content.starts_with(*start))
+                    .map(|start| start.chars().count()),
+                _ => None,
+            });
+            assert!(kept.is_ok_and(|kept| kept >= 4), "{content}");
+        }
     }
 
     #[test]

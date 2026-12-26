@@ -37,7 +37,7 @@ use backcord_core::{
     },
     extras::TimedAsk,
 };
-use iced::{Size, Task, window};
+use iced::{Size, Subscription, Task, window};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -71,7 +71,7 @@ const FILE: &str = "chatwin.json";
 
 /// A chat window's first size and its least, in the app's units.
 const FIRST: Size = Size::new(760.0, 620.0);
-const LEAST: Size = Size::new(440.0, 360.0);
+pub const LEAST: Size = Size::new(440.0, 360.0);
 /// The most a side is asked to be, whatever the file says.
 const MOST: f32 = 16384.0;
 /// The most windows opened again at the start.
@@ -113,12 +113,29 @@ pub enum Event {
     Secret(Secret),
     /// A chat window: Security's switches as they are in the main window.
     Guards(Guards),
+    /// A chat window: Stream Proof as it is in the main window.
+    StreamProof(Proof),
     /// A chat window: the custom plug-ins' commands, which run in the main
     /// window.
     Commands(Vec<String>),
     /// A chat window: how the account was left muted and deafened, in the
     /// main window or another chat window, which its next call starts as.
     Hushed(String, Hushed),
+    /// The main window: a chat window said how the account was left there.
+    SaidLeft,
+}
+
+/// The main window hears at once what its chat windows mute and deafen.
+pub fn subscription() -> Option<Subscription<Message>> {
+    if is_child() || WINDOWS.with_borrow(HashMap::is_empty) {
+        return None;
+    }
+    Some(Subscription::run(|| {
+        iced::futures::stream::unfold((), |()| async {
+            SAID_LEFT.notified().await;
+            Some((Message::ChatWin(Event::SaidLeft), ()))
+        })
+    }))
 }
 
 /// What a chat window asks the main one to do, which has the custom plug-ins,
@@ -151,6 +168,10 @@ enum Ask {
 /// What the chat windows said of how an account was left ([`Ask::Hushed`]),
 /// until the window's thread takes it in.
 type Left = Mutex<Vec<(String, Hushed)>>;
+
+/// Told as [`Left`] takes one in: the main window may be at rest, and what a
+/// chat window muted waited for its next change, lost if killed first.
+static SAID_LEFT: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 impl Ask {
     /// Whether it's one a chat window asks: a channel is an id, nothing goes
@@ -192,6 +213,7 @@ impl Ask {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 left.retain(|(of, _)| of != user);
                 left.push((user.clone(), *now));
+                SAID_LEFT.notify_one();
             }
         }
     }
@@ -317,6 +339,43 @@ impl Guards {
 
     fn line(self) -> String {
         json_line("guards", &self)
+    }
+}
+
+/// Stream Proof as it is in the main window, whose stream a chat window
+/// doesn't know of: it went on showing its messages to who watched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proof {
+    active: bool,
+    offered: bool,
+    blur: bool,
+    blackout: bool,
+}
+
+impl Proof {
+    fn of(app: &App) -> Self {
+        let prefs = &app.layout.prefs;
+        Self {
+            active: app.stream_proof.active,
+            offered: prefs.stream_proof.unwrap_or(true),
+            blur: prefs.stream_proof_blur.unwrap_or(true),
+            blackout: prefs.stream_proof_blackout.unwrap_or(false),
+        }
+    }
+
+    fn line(self) -> String {
+        json_line("proof", &self)
+    }
+}
+
+/// Tells the chat windows Stream Proof when it changed, or one opened since.
+pub fn tell_proof(app: &App) {
+    if is_child() || WINDOWS.with_borrow(HashMap::is_empty) {
+        return;
+    }
+    let now = Proof::of(app);
+    if PROOF.replace(Some(now)) != Some(now) {
+        tell_all(&now.line());
     }
 }
 
@@ -469,7 +528,9 @@ pub fn hand_hushed(user: String, left: Hushed) {
     }
 }
 
-/// The main window keeps how the account was left in the chat windows.
+/// The main window keeps how the account was left in the chat windows, and
+/// its call, if one goes on, is muted or deafened so: a chat window said it
+/// was muted while the call here went on hearing.
 pub fn take_hushed(app: &mut App) {
     let left = LEFT.with(|left| {
         std::mem::take(
@@ -479,6 +540,7 @@ pub fn take_hushed(app: &mut App) {
         )
     });
     for (user, left) in left {
+        crate::call::follow_left(app, &user, left);
         crate::call::keep_left(app, user, left);
     }
 }
@@ -602,6 +664,9 @@ fn told_line(line: &str) -> Option<Event> {
         "secret" => return Some(serde_json::from_str(json).map_or(Event::Close, Event::Secret)),
         "guards" => return Some(serde_json::from_str(json).map_or(Event::Close, Event::Guards)),
         "lockset" => return serde_json::from_str(json).ok().map(Event::LockSet),
+        "proof" => {
+            return Some(serde_json::from_str(json).map_or(Event::Close, Event::StreamProof));
+        }
         "commands" => return serde_json::from_str(json).ok().map(Event::Commands),
         "hushed" => {
             let told: Option<(String, Hushed)> = serde_json::from_str(json).ok();
@@ -622,6 +687,12 @@ fn told_line(line: &str) -> Option<Event> {
         }),
         _ => None,
     }
+}
+
+/// [`told_line`], for the window's tests.
+#[cfg(test)]
+pub fn heard(line: &str) -> Option<Event> {
+    told_line(line)
 }
 
 /// What a chat window knows of itself.
@@ -657,6 +728,8 @@ thread_local! {
     static GUARDS: std::cell::Cell<Option<Guards>> = const { std::cell::Cell::new(None) };
     /// App Lock's settings as they were last told them.
     static LOCK_SET: RefCell<Option<LockSet>> = const { RefCell::new(None) };
+    /// Stream Proof as they were last told it.
+    static PROOF: std::cell::Cell<Option<Proof>> = const { std::cell::Cell::new(None) };
     /// The custom plug-ins' commands as they were last told them.
     static COMMANDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// How the account was left, as they were last told it.
@@ -690,6 +763,7 @@ pub fn forget_start() {
     WINDOWS.with_borrow_mut(HashMap::clear);
     LOCK_SET.set(None);
     HUSHED.set(None);
+    PROOF.set(None);
     HEARD.set(true);
 }
 
@@ -985,6 +1059,7 @@ fn open_window(
         HEARD.set(false);
         // Told after this message, as `layout.json` may be behind.
         HUSHED.set(None);
+        PROOF.set(None);
         update_kept(root, |kept| {
             if !kept.open.iter().any(|open| open == room) {
                 kept.open.push(room.to_owned());
@@ -1383,6 +1458,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.dispatch(Action::RenderAgain);
             app.sync()
         }
+        Event::StreamProof(proof) if is_child() => {
+            let prefs = &mut app.layout.prefs;
+            prefs.stream_proof = Some(proof.offered);
+            prefs.stream_proof_blur = Some(proof.blur);
+            prefs.stream_proof_blackout = Some(proof.blackout);
+            app.told_stream_proof(proof.active)
+        }
         Event::Commands(commands) if is_child() => {
             OWN.with_borrow_mut(|own| own.commands = commands);
             Task::none()
@@ -1391,7 +1473,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.layout.hushed.insert(user, left);
             app.sync()
         }
-        Event::Front
+        Event::SaidLeft if !is_child() => app.sync(),
+        Event::SaidLeft
+        | Event::Front
         | Event::ParentGone
         | Event::Close
         | Event::Ended
@@ -1400,6 +1484,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         | Event::LockSet(_)
         | Event::Secret(_)
         | Event::Guards(_)
+        | Event::StreamProof(_)
         | Event::Commands(_)
         | Event::Hushed(..) => Task::none(),
         Event::OnTop(on_top) => {
@@ -1659,6 +1744,13 @@ pub fn hear_asked() {
         let line = ask_line("word", &ask) + "\n";
         LEFT.with(|left| hear(line.as_bytes(), "word", 96, &flag, &flag, left));
     }
+}
+
+/// Whether the main window was woken for what a chat window said of a mute.
+#[cfg(test)]
+pub fn said_left() -> bool {
+    use iced::futures::FutureExt as _;
+    SAID_LEFT.notified().now_or_never().is_some()
 }
 
 /// Starts the custom plug-ins, in the main window alone: run in each, they

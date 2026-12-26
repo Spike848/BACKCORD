@@ -283,7 +283,13 @@ impl Application {
         let Some(edit) = self.state.edit.clone() else {
             return vec![];
         };
-        if self.state.sending.is_some() || !self.state.can_write_in(&edit.room) {
+        // A silent edit goes as a message, which waits for the one before.
+        let waits = if edit.silent {
+            self.state.sending.is_some()
+        } else {
+            self.state.saves(&edit.item)
+        };
+        if waits || !self.state.can_write_in(&edit.room) {
             return vec![];
         }
         if edit.text.trim() == edit.original.trim()
@@ -368,10 +374,10 @@ impl Application {
         // Encrypted Messages: an edit in a chat that sends encrypted goes
         // encrypted too.
         let body = Self::sealed_body(&edit.room, body);
-        self.state.sending = Some(edit.room.clone());
         self.state.notice = None;
         self.state.mention_query = None;
         if edit.silent {
+            self.state.sending = Some(edit.room.clone());
             // What the old one answered, the new one answers, quietly.
             let reply = self
                 .state
@@ -413,6 +419,10 @@ impl Application {
             return effects;
         }
         let added = edit.added.iter().map(outgoing_file).collect();
+        self.state.saving.push(super::Saving {
+            edit: edit.clone(),
+            joined: None,
+        });
         vec![Effect::Backend(Command::Edit {
             room: edit.room,
             item: edit.item,
@@ -1181,7 +1191,10 @@ impl Application {
                 edit.text = changed;
             }
             let mut effects = self.save_edit();
-            effects.extend(self.let_go_of_draft(room));
+            // Refused, the notice says why and the composer keeps it.
+            if self.joined(text) {
+                effects.extend(self.let_go_of_draft(room));
+            }
             return Some(effects);
         }
         None
@@ -1218,7 +1231,9 @@ impl Application {
             .iter()
             .rev()
             .find(|message| !message.deleted)?;
-        if !last.own || !last.can_edit {
+        // An edit of it on its way holds back another: the message goes on
+        // its own.
+        if !last.own || !last.can_edit || self.state.saves(&last.item) {
             return None;
         }
         let item = last.item.clone();
@@ -1232,9 +1247,53 @@ impl Application {
         }
         edit.text = joined;
         let mut effects = self.save_edit();
+        if !self.joined(text) {
+            // Too long with its mentions and emoji written out, say: it goes
+            // on its own.
+            self.state.notice = None;
+            return None;
+        }
         effects.extend(self.let_go_of_draft(room));
         self.burst_from = Some((room.to_owned(), std::time::Instant::now()));
         Some(effects)
+    }
+
+    /// After [`Self::save_edit`] of what the composer's `text` made of a
+    /// message: whether it went. Its edit closes, as no field shows it, and
+    /// `text` is kept until Discord took it.
+    fn joined(&mut self, text: &str) -> bool {
+        // The preview's is done with.
+        let Some(edit) = self.state.edit.take() else {
+            return true;
+        };
+        // Silent Edit's goes as a message, and closes with its answer.
+        if edit.silent && self.state.sending.is_some() {
+            self.state.edit = Some(edit);
+            return true;
+        }
+        let mut saving = self.state.saving.iter_mut();
+        let Some(saving) = saving.find(|saving| saving.edit == edit) else {
+            return false;
+        };
+        saving.joined = Some(text.to_owned());
+        true
+    }
+
+    /// Discord refused an edit, or it never went: what was written in the
+    /// composer goes back there, before what's written there since. It was
+    /// lost.
+    pub(super) fn edit_refused(&mut self, sent: Option<super::Saving>) -> Vec<Effect> {
+        let Some((room, text)) = sent.and_then(|sent| Some((sent.edit.room, sent.joined?))) else {
+            return vec![];
+        };
+        let draft = self.state.drafts.entry(room.clone()).or_default();
+        *draft = if draft.trim().is_empty() {
+            text
+        } else {
+            format!("{text}\n{draft}")
+        };
+        let body = draft.clone();
+        vec![Effect::Backend(Command::SaveDraft { room, body })]
     }
 
     /// Repeat Message, in Plugins: a message's text sent again in its
@@ -1459,6 +1518,41 @@ pub(super) const PACKING: &str =
     "Not sent yet: a file is still being encrypted. Send it again once it's ready.";
 
 impl AppState {
+    /// Whether an edit of `item` waits for Discord's answer.
+    pub fn saves(&self, item: &str) -> bool {
+        self.saving.iter().any(|saving| saving.edit.item == item)
+    }
+
+    /// Whether a message or an edit is on its way, which signing out waits
+    /// for.
+    pub fn on_its_way(&self) -> bool {
+        self.sending.is_some() || !self.saving.is_empty()
+    }
+
+    /// The edit of `item` was answered, or never went.
+    pub(super) fn edit_answered(&mut self, room: &str, item: &str) -> Option<super::Saving> {
+        let mut saving = self.saving.iter();
+        let at = saving.position(|saving| saving.edit.room == room && saving.edit.item == item)?;
+        Some(self.saving.remove(at))
+    }
+
+    /// Discord took the edit as `sent`: its field closes, unless it was
+    /// written in since, which is there to be saved too.
+    pub(super) fn edit_saved(&mut self, sent: Editing) {
+        let same = |edit: &&mut Editing| edit.room == sent.room && edit.item == sent.item;
+        let Some(edit) = self.edit.as_mut().filter(same) else {
+            return;
+        };
+        if edit.text == sent.text && edit.removed == sent.removed && edit.added == sent.added {
+            self.edit = None;
+            return;
+        }
+        edit.original = sent.text;
+        // Their places were among the files it had.
+        edit.removed.clear();
+        edit.added.retain(|file| !sent.added.contains(file));
+    }
+
     /// Whether a file waiting in `room` is being packed in an encrypted ZIP.
     pub(super) fn packs_in(&self, room: &str) -> bool {
         self.staged

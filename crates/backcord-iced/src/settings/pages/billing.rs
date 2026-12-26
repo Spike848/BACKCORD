@@ -741,7 +741,7 @@ impl<'a> Page<'a> {
         };
         let mut line = tr(state).to_owned();
         if let Some(at) = payment.at {
-            line = format!("{} · {line}", day(at));
+            line = format!("{} · {line}", t(day(at)));
         }
         if payment.gift {
             line = format!("{line} · {}", tr("Gift"));

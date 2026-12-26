@@ -284,6 +284,32 @@ impl Matcher {
         }
     }
 
+    /// After [`Self::already_down`]: a Push to Mute held as the watcher
+    /// started anew goes on. A mouse button never repeats, nor does a key
+    /// once another is pressed, so waiting for that let the voice through.
+    #[cfg(any(windows, test))]
+    fn take_up_mute(&mut self, is_down: impl Fn(u32) -> bool, out: Out<'_>) {
+        if PAUSED.load(Ordering::Relaxed) {
+            return;
+        }
+        for binding in 0..self.bindings.len() {
+            if self.bindings[binding].action != Action::PushToMute {
+                continue;
+            }
+            let before = self.held.clone();
+            for index in 0..self.codes.len() {
+                if self.bindings[binding].uses(index) {
+                    self.held[index] = is_down(self.codes[index]);
+                }
+            }
+            if self.bindings[binding].satisfied(&self.held) {
+                self.activate(binding, true, out);
+            } else {
+                self.held = before;
+            }
+        }
+    }
+
     /// Lets go of keys held here that `is_down` says are up, as a key-up
     /// that never came; all but `except`.
     #[cfg_attr(
@@ -1172,7 +1198,12 @@ mod windows {
     /// dropped.
     pub struct Hook {
         thread: u32,
+        /// Closes as the thread is done.
+        done: mpsc::Receiver<()>,
     }
+
+    /// How long a dropped [`Hook`] waits for its thread.
+    const DONE_IN: std::time::Duration = std::time::Duration::from_millis(500);
 
     impl Hook {
         pub(super) fn start(matcher: Matcher, sink: Sink, report: Report) -> Option<Self> {
@@ -1191,10 +1222,13 @@ mod windows {
                 .filter(|&virtual_key| virtual_key != 0)
                 .collect();
             let (started, thread) = mpsc::sync_channel(1);
+            let (going, done) = mpsc::sync_channel::<()>(0);
             let heard = report.clone();
             let spawned = std::thread::Builder::new()
                 .name("backcord-keybinds".into())
                 .spawn(move || {
+                    // Dropped with the thread, which says it's done.
+                    let _going = going;
                     let mut matcher = matcher;
                     let seen = down_now(&matcher.codes);
                     matcher.already_down(|code| seen.iter().any(|&(down, _)| down == code));
@@ -1234,6 +1268,7 @@ mod windows {
                         }
                         let _ = started.send(Some(GetCurrentThreadId()));
                         let front = watch_front();
+                        take_up_mute();
                         let mut message: MSG = std::mem::zeroed();
                         while GetMessageW(&mut message, ptr::null_mut(), 0, 0) > 0 {
                             match message.message {
@@ -1269,7 +1304,7 @@ mod windows {
                         reach: Reach::Everywhere,
                         given: HashMap::new(),
                     });
-                    Some(Self { thread })
+                    Some(Self { thread, done })
                 }
                 None => {
                     tracing::warn!("Windows didn't install the keybind hooks");
@@ -1292,6 +1327,10 @@ mod windows {
             unsafe {
                 PostThreadMessageW(self.thread, WM_QUIT, 0, 0);
             }
+            // It lets go of the keys it holds last, which must not undo what
+            // the next one takes up. Nothing is ever sent: the wait ends as
+            // the thread does.
+            let _ = self.done.recv_timeout(DONE_IN);
         }
     }
 
@@ -1635,6 +1674,24 @@ mod windows {
                 *timer = 0;
             }
         }
+    }
+
+    /// A Push to Mute held since before goes on, looked at from now on.
+    fn take_up_mute() {
+        HOOKED.with_borrow_mut(|hooked| {
+            if let Some(Hooked {
+                matcher,
+                sink,
+                seen,
+                ..
+            }) = hooked.as_mut()
+            {
+                matcher.take_up_mute(|code| key_down(seen, code), &mut |action, down| {
+                    sink.act(action, down);
+                });
+            }
+        });
+        check_held();
     }
 
     /// Lets a held keybind go once Windows says its key is up, as when the
@@ -2237,6 +2294,26 @@ mod tests {
         assert_eq!(
             done,
             [(Action::PushToTalk, true), (Action::ToggleMute, true)]
+        );
+    }
+
+    /// Push to Mute held as a toggle starts the watcher anew: it stays muted,
+    /// and lets go as the key comes up.
+    #[test]
+    fn push_to_mute_held_as_the_watcher_starts_anew_goes_on() {
+        let mut matcher = Matcher::new(&[
+            watched(Action::PushToTalk, &[V]),
+            watched(Action::PushToMute, &[M]),
+        ]);
+        let mut done = Vec::new();
+        let down = |code| code == M || code == V;
+        matcher.already_down(down);
+        matcher.take_up_mute(down, &mut |action, down| done.push((action, down)));
+        assert_eq!(done, [(Action::PushToMute, true)], "talking waits");
+        matcher.key(M, false, &mut |action, down| done.push((action, down)));
+        assert_eq!(
+            done,
+            [(Action::PushToMute, true), (Action::PushToMute, false)]
         );
     }
 

@@ -69,12 +69,20 @@ pub fn save_edit_gated(app: &mut App, passed: crate::sendguard::Passed) -> Task<
     }
     app.client
         .dispatch(Action::SetEditText(app.composer.edit.text()));
-    // The core saves nothing while another is on its way, nor a text it
-    // refuses, as one too long: the edit stays.
-    let mut waits = app.client.state().sending.is_some();
+    // The core saves nothing while the same edit is on its way, nor a text
+    // it refuses, as one too long: the edit stays.
+    let state = app.client.state();
+    let (saving, sending) = (state.saving.len(), state.sending.is_some());
     app.client.dispatch(Action::SaveEdit);
     let state = app.client.state();
-    waits |= state.edit().is_some() && state.sending.is_none();
+    let waits = state.edit().is_some_and(|edit| {
+        if edit.silent {
+            // It goes as a message, after the one being sent.
+            sending || state.sending.is_none()
+        } else {
+            state.saving.len() == saving
+        }
+    });
     app.composer.suggest.clear(&mut app.client);
     let focus = if app.client.state().confirm_delete.is_some() {
         app.confirm_focus = true;

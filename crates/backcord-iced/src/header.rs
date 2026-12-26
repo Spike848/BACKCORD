@@ -42,6 +42,8 @@ const TOPIC_EMOJI: u32 = 19;
 pub const BUTTON: f32 = 30.0;
 /// Between the header's parts, and its sides.
 const APART: f32 = 10.0;
+/// The least a topic or a status beside the name shows in.
+const BESIDE_LEAST: f32 = 72.0;
 const SIDES: f32 = 32.0;
 /// What the avatar or icon and the start of the name keep of a narrow
 /// header, before the search's box takes any.
@@ -198,10 +200,20 @@ pub fn header(state: &AppState, was: &Header, link: u32) -> Header {
     }
 }
 
-/// Whether the member list shows beside the timeline.
+/// Whether the member list shows: beside the timeline or, with no room for
+/// both, over it once its button here opens it.
 pub fn members_shown(app: &App) -> bool {
+    // A minimized window has no width: the list stays as it was, rather than
+    // go and be asked for again as the window comes back.
+    let alone =
+        !app.shell.minimized && crate::conversation::side_alone(app.window.width, &app.layout);
+    let open = if alone {
+        app.roster.over
+    } else {
+        !app.roster.hidden
+    };
     app.header.members_available
-        && !app.roster.hidden
+        && open
         && !crate::thread::aside_shown(app)
         && !crate::search::search_shown(app)
 }
@@ -345,36 +357,41 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     if let Some((_, topic)) = &header.topic {
         // A click shows it in full under the line, as Discord does;
         // its links open from there.
-        let line = iced::widget::mouse_area(
-            container(ctx.body_line(
-                topic,
-                markdown::Look {
-                    size: 14.0,
-                    line_height: 18.0,
-                    ink: theme.muted,
-                },
-                TOPIC_EMOJI,
-            ))
-            .width(Length::Fill)
-            .clip(true),
-        )
-        .on_press(Message::Popover(crate::header_popovers::Event::Topic))
-        .interaction(iced::mouse::Interaction::Pointer);
-        head = head.push(dot(theme)).push(ctx.spot(line));
-    } else if !header.activity.is_empty() {
-        head = head.push(
-            container(
-                container(ctx.status_line(
-                    &header.activity,
-                    StatusInk::under_name(ctx.look.theme, 1.0).playing(true),
+        let line = move || {
+            iced::widget::mouse_area(
+                container(ctx.body_line(
+                    topic,
+                    markdown::Look {
+                        size: 14.0,
+                        line_height: 18.0,
+                        ink: theme.muted,
+                    },
+                    TOPIC_EMOJI,
                 ))
-                .padding([0, 10])
-                .height(24)
-                .align_y(Alignment::Center)
-                .style(move |_| rounded(theme.raised, 12)),
+                .width(Length::Fill)
+                .clip(true),
             )
-            .width(Length::Fill),
-        );
+            .on_press(Message::Popover(crate::header_popovers::Event::Topic))
+            .interaction(iced::mouse::Interaction::Pointer)
+        };
+        head = head.push(beside_the_name(move || {
+            row![dot(theme), ctx.spot(line())]
+                .spacing(APART)
+                .align_y(Alignment::Center)
+                .into()
+        }));
+    } else if !header.activity.is_empty() {
+        head = head.push(beside_the_name(move || {
+            container(ctx.status_line(
+                &header.activity,
+                StatusInk::under_name(ctx.look.theme, 1.0).playing(true),
+            ))
+            .padding([0, 10])
+            .height(24)
+            .align_y(Alignment::Center)
+            .style(move |_| rounded(theme.raised, 12))
+            .into()
+        }));
     }
     head = head.extend(buttons);
     // Black Glass's tint, as the lists' (none in other themes).
@@ -386,6 +403,21 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .align_y(Alignment::Center)
         .style(move |_| crate::style::fill(ground))
         .into()
+}
+
+/// What's after the header's name, a topic or a status, in the room the
+/// name and the buttons leave; nothing where that would hold its "…" alone.
+fn beside_the_name<'a>(view: impl Fn() -> Element<'a, Message> + 'a) -> Element<'a, Message> {
+    container(iced::widget::responsive(move |room| {
+        if room.width < BESIDE_LEAST {
+            Space::new().into()
+        } else {
+            container(view()).center_y(Length::Fill).into()
+        }
+    }))
+    .width(Length::Fill)
+    .height(BUTTON)
+    .into()
 }
 
 /// One of the header's buttons: its glyph lit while what it opens is

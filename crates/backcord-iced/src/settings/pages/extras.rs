@@ -213,6 +213,21 @@ const USER_COLORS_ABOUT: &str = "Gives the people you choose a colour of your ow
 /// Block Keywords' card and dialog text.
 const BLOCK_KEYWORDS_ABOUT: &str = "Hides messages that say one of the words you choose, in every channel and DM, only here. Turn it off to see them again.";
 
+/// [`apply_av`] as the Virtual Camera may go: a call's camera goes off with
+/// it. It went on with the file until it opened again, as at another
+/// quality, and the real camera then took its place in the call unasked.
+pub fn apply_virtual_camera(cx: &mut crate::ctx::Cx<'_>) {
+    use backcord_core::voice::{CameraPhase, Command};
+    let before = backcord_core::camera::is_virtual();
+    apply_av(&cx.layout.prefs);
+    let gone = before && !backcord_core::camera::is_virtual();
+    if gone && cx.state().voice.camera_phase != CameraPhase::Off {
+        cx.dispatch(backcord_core::application::Action::Voice(Command::Video(
+            false,
+        )));
+    }
+}
+
 /// Hands the core and Discord's side the audio and video extras as
 /// `prefs` has them, each off unless turned on.
 pub fn apply_av(prefs: &crate::layout::Prefs) {
@@ -472,6 +487,8 @@ pub fn auto_voice_status(
 /// How wide a row of choices on a setting's card may be: all of it, so
 /// longer languages' words don't run into each other.
 const CARD_CHOICES: f32 = 450.0;
+/// The narrowest page two plugin cards stand side by side in.
+const CARDS_ABREAST: f32 = 560.0;
 
 /// One setting on a card of its own in a feature's dialog: its title, what
 /// it does, and its control.
@@ -1101,13 +1118,7 @@ impl<'a> Page<'a> {
             return Vec::new();
         }
         let mut grid = column![].spacing(12);
-        let mut cards = cards.into_iter();
-        while let Some(first) = cards.next() {
-            let second = cards
-                .next()
-                .unwrap_or_else(|| Space::new().width(Length::Fill).into());
-            grid = grid.push(row![first, second].spacing(12));
-        }
+        grid = grid.extend(self.card_rows(cards));
         vec![
             form::title(theme, backcord_iced_kit::i18n::tr("Plugins")),
             grid.into(),
@@ -1125,6 +1136,23 @@ pub fn list_plugins(lay_out: impl FnOnce()) -> Vec<PluginSwitch> {
 }
 
 impl<'a> Page<'a> {
+    /// The plugin cards' rows: two to a row, or one where the page has no
+    /// room for two (a small window, or a large zoom), whose words broke.
+    fn card_rows(self, cards: Vec<Element<'a, Message>>) -> Vec<Element<'a, Message>> {
+        if crate::settings::page_room(self.cx.look.window) < CARDS_ABREAST {
+            return cards;
+        }
+        let mut rows = Vec::with_capacity(cards.len().div_ceil(2));
+        let mut cards = cards.into_iter();
+        while let Some(first) = cards.next() {
+            let second = cards
+                .next()
+                .unwrap_or_else(|| Space::new().width(Length::Fill).into());
+            rows.push(row![first, second].spacing(12).into());
+        }
+        rows
+    }
+
     pub(super) fn plugin_cards(self) -> Vec<Card<'a>> {
         let prefs = &self.cx.layout.prefs;
         let tr = backcord_iced_kit::i18n::tr;
@@ -2676,21 +2704,9 @@ impl<'a> Page<'a> {
                 .padding([6, 8])
                 .align_y(Alignment::Center),
             );
-            let mut starred = starred.into_iter();
-            while let Some(first) = starred.next() {
-                let second = starred
-                    .next()
-                    .unwrap_or_else(|| Space::new().width(Length::Fill).into());
-                grid = grid.push(row![first, second].spacing(12));
-            }
+            grid = grid.extend(self.card_rows(starred));
         }
-        let mut named = named.into_iter();
-        while let Some(first) = named.next() {
-            let second = named
-                .next()
-                .unwrap_or_else(|| Space::new().width(Length::Fill).into());
-            grid = grid.push(row![first, second].spacing(12));
-        }
+        grid = grid.extend(self.card_rows(named));
         for (group, section) in PluginGroup::ALL.into_iter().zip(sections) {
             if section.is_empty() {
                 continue;
@@ -2731,13 +2747,7 @@ impl<'a> Page<'a> {
             if folded {
                 continue;
             }
-            let mut section = section.into_iter();
-            while let Some(first) = section.next() {
-                let second = section
-                    .next()
-                    .unwrap_or_else(|| Space::new().width(Length::Fill).into());
-                grid = grid.push(row![first, second].spacing(12));
-            }
+            grid = grid.extend(self.card_rows(section));
         }
         let customs = self.found_customs();
         if none_found && customs.is_empty() {

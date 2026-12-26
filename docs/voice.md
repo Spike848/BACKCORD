@@ -250,7 +250,9 @@ only while the tile is in view. A tile scrolled away, or a call whose window
 is closed to the tray, makes no pictures and keeps no buffers. A camera the
 window hasn't drawn for a second (minimised, or covered by Settings) is still
 decoded, but made into a picture once a second (`Feed::unseen`), and redraws
-nothing until it's drawn again. While the
+nothing until it's drawn again. With the window minimized for ten seconds
+(`Shell::rested`) cameras aren't asked for at all, but for those popped out,
+and their last pictures stay until new ones come as it's back. While the
 call is off screen, one camera shows in the corner (`call/corner.rs`), made
 at the corner's size: the large tile's, or else, with no stream to show
 there, the first of someone else's. The others make none. The CPU renderer

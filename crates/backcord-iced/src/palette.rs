@@ -326,6 +326,8 @@ pub fn commands(app: &App) -> Vec<Command> {
         });
     };
     let on_off = |on: bool| tr(if on { "On" } else { "Off" }).to_owned();
+    // As the account's card shows them: out of a call, how the next starts.
+    let silenced = crate::account::silenced(app);
     for entry in ACTS {
         let offered = match entry.when {
             When::Always => true,
@@ -338,8 +340,8 @@ pub fn commands(app: &App) -> Vec<Command> {
             continue;
         }
         let detail = match entry.act {
-            Act::Mute => on_off(app.account.muted),
-            Act::Deafen => on_off(app.account.deafened),
+            Act::Mute => on_off(silenced.0),
+            Act::Deafen => on_off(silenced.1),
             Act::RecordMic => on_off(app.mic_recording.is_some()),
             _ => String::new(),
         };

@@ -745,7 +745,8 @@ impl App {
                 picker.sync(&mut cx);
             }
         }
-        {
+        // Locked, its meter would open the microphone again.
+        if !self.lock.locked {
             let mut cx = crate::ctx::cx!(self);
             if let Some(settings) = self.win.settings.get_mut() {
                 settings.voice_sync(&mut cx);
@@ -893,6 +894,7 @@ impl App {
         // A new room shows at once, even during a pause: the pending
         // timer's show then finds nothing changed.
         if switched {
+            self.roster.over = false;
             self.show_roster(false);
             return Task::none();
         }

@@ -132,6 +132,7 @@ fn the_audience_and_the_invited_are_silenced() {
         suppressed,
         requested_to_speak: requested,
         elsewhere: false,
+        session: None,
         tag: None,
         style: None,
         color: None,
@@ -226,6 +227,7 @@ fn only_this_session_in_the_channel_is_in_the_call() {
         suppressed: false,
         requested_to_speak: None,
         elsewhere,
+        session: None,
         tag: None,
         style: None,
         color: None,
@@ -241,6 +243,59 @@ fn only_this_session_in_the_channel_is_in_the_call() {
         .insert("13".into(), vec![member("2", false), member("1", false)]);
     assert!(in_call(&snapshot, "13", "1"));
     assert!(!in_call(&snapshot, "14", "1"), "another channel");
+}
+
+/// Back in a new session, a call another client took over meanwhile stays
+/// there; the place this client's own old session left behind is taken again.
+#[test]
+fn a_call_moved_to_another_client_while_away_isnt_taken_back() {
+    let me = |session: &str, elsewhere: bool| backcord_discord::service::VoiceMember {
+        user_id: "1".into(),
+        name: "Me".into(),
+        avatar: String::new(),
+        decoration: None,
+        muted: false,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        streaming: false,
+        video: false,
+        suppressed: false,
+        requested_to_speak: None,
+        elsewhere,
+        session: Some(session.into()),
+        tag: None,
+        style: None,
+        color: None,
+    };
+    let mut snapshot = Snapshot::default();
+    assert!(!taken_over(&snapshot, "1", "old"), "in no call");
+    for (session, elsewhere, taken) in [
+        ("phone", true, true),
+        ("old", true, false),
+        ("new", false, false),
+    ] {
+        // In another channel than the call's, or its own.
+        snapshot
+            .voice
+            .insert("14".into(), vec![me(session, elsewhere)]);
+        assert_eq!(taken_over(&snapshot, "1", "old"), taken, "{session}");
+    }
+    assert!(!taken_over(&snapshot, "2", "old"), "someone else");
+}
+
+/// A call the computer slept through ends; a nap, or long looks awake, don't
+/// end it.
+#[test]
+fn a_call_slept_through_ends() {
+    let hour = Duration::from_secs(3600);
+    assert!(slept_through(hour, Duration::from_millis(150)));
+    assert!(!slept_through(hour, hour));
+    assert!(!slept_through(
+        Duration::from_secs(20),
+        Duration::from_secs(1)
+    ));
+    assert!(!slept_through(Duration::ZERO, Duration::from_millis(1)));
 }
 
 /// A stream whose end was said while the gateway was away ends by its
@@ -280,6 +335,7 @@ fn a_change_of_who_speaks_changes_nothing_of_the_call() {
         suppressed: false,
         requested_to_speak: None,
         elsewhere: false,
+        session: None,
         tag: None,
         style: None,
         color: None,
@@ -608,6 +664,21 @@ async fn a_call_someone_disconnects_ends_with_an_error() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn a_call_its_voice_server_gives_up_goes_on() {
+    goes_on_after("/_control/voice-drop?code=4006").await;
+}
+
+/// An outage longer than the connection's own tries, after which Discord
+/// still has the account in the call and names no server for it: the call
+/// goes back to the one it had, where it ended.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_call_goes_on_after_an_outage() {
+    goes_on_after("/_control/voice-drop?away=6").await;
+}
+
+/// Joins, has the fake Discord drop the call by `dropped`, and waits for it to
+/// be connected again.
+async fn goes_on_after(dropped: &str) {
     assert!(
         backcord_discord::client::test_server().is_some(),
         "set BACKCORD_DISCORD_TEST_SERVER to the fake Discord"
@@ -642,7 +713,7 @@ async fn a_call_its_voice_server_gives_up_goes_on() {
             (60, Phase::Connected),
         ] {
             if phase == Phase::Reconnecting {
-                control("/_control/voice-drop?code=4006").await;
+                control(dropped).await;
             }
             tokio::time::timeout(
                 Duration::from_secs(wait),

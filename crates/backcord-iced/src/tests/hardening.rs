@@ -246,6 +246,53 @@ fn the_microphone_can_be_blocked_outside_calls() {
     set(&mut app, Setting::MicOutsideCalls(false));
 }
 
+/// Voice's sensitivity bar and mic test, open as a call ends, kept the
+/// microphone open though it's blocked outside calls.
+#[test]
+fn voices_meter_stops_as_the_microphone_is_blocked() {
+    let (mut app, _folder) = preview();
+    let _volumes = crate::layout::tests::hold_volumes();
+    let open_mic = |app: &App| {
+        app.win
+            .settings
+            .get()
+            .is_some_and(|settings| settings.voice.testing || settings.voice.gate.is_some())
+    };
+    let _ = app.update(Message::Settings(SettingsEvent::Open(Section::Voice)));
+    let _ = app.update(Message::Settings(SettingsEvent::Voice(
+        crate::settings::voice::Event::MicTest,
+    )));
+    assert!(open_mic(&app), "the test runs");
+    app.layout.prefs.block_mic_outside_calls = Some(true);
+    crate::hardening::apply(&app.layout.prefs);
+    let _ = app.sync();
+    assert!(!open_mic(&app), "blocked");
+    // Nor does the page open it again.
+    let _ = app.update(Message::Settings(SettingsEvent::Open(Section::Voice)));
+    assert!(!open_mic(&app));
+    app.layout.prefs.block_mic_outside_calls = None;
+    crate::hardening::apply(&app.layout.prefs);
+}
+
+/// App Lock left Settings' mic test playing, and a camera's preview filming,
+/// behind it; the meter doesn't open the microphone again meanwhile.
+#[test]
+fn what_opened_the_microphone_ends_as_the_lock_shuts() {
+    let (mut app, _folder) = preview();
+    let _volumes = crate::layout::tests::hold_volumes();
+    let _ = app.update(Message::Settings(SettingsEvent::Open(Section::Voice)));
+    let _ = app.update(Message::Settings(SettingsEvent::Voice(
+        crate::settings::voice::Event::MicTest,
+    )));
+    app.layout.prefs.app_lock = Some(true);
+    app.layout.prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    let _ = crate::app_lock::shut(&mut app);
+    let _ = app.sync();
+    let settings = app.win.settings.get().expect("Settings stay open");
+    assert!(!settings.voice.testing);
+    assert!(settings.voice.gate.is_none() && settings.voice.camera.is_none());
+}
+
 #[test]
 fn an_unsafe_link_is_refused_with_a_notice() {
     let (mut app, _folder) = preview();

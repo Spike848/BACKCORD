@@ -442,16 +442,29 @@ pub(super) fn command(
 }
 
 /// The home's picture at `url` as it's kept, decoded to fit `width` by
-/// `height`: none when it isn't kept, and none inside when it doesn't decode.
-async fn kept_home_picture(url: &str, (width, height): (u32, u32)) -> Option<Option<Picture>> {
+/// `height`, if it's kept.
+async fn kept_home_picture(url: &str, (width, height): (u32, u32)) -> Option<Picture> {
     let url = url.to_owned();
     tokio::task::spawn_blocking(move || {
-        backcord_discord::cache::kept_gif_home(&url)
-            .map(|kept| crate::chat::decode_picture_at(&kept, width, height))
+        kept_picture(
+            &backcord_discord::cache::kept_gif_home(&url)?,
+            width,
+            height,
+        )
     })
     .await
     .ok()
     .flatten()
+}
+
+/// The picture in `kept`. A file that isn't one, as an error page a host sent
+/// in its place, goes, to be downloaded again: its tile stayed broken.
+fn kept_picture(kept: &std::path::Path, width: u32, height: u32) -> Option<Picture> {
+    let picture = crate::chat::decode_picture_at(kept, width, height);
+    if picture.is_none() {
+        let _ = std::fs::remove_file(kept);
+    }
+    picture
 }
 
 /// The GIF picture at `url`, fit to `width` by `height`, in its turn by
@@ -465,7 +478,7 @@ async fn picture(
     // The home's pictures are fetched ahead into the home's cache, and its tiles
     // read them from there.
     if let Some(kept) = kept_home_picture(url, (width, height)).await {
-        return kept;
+        return Some(kept);
     }
     let turn = PICKER_TURNS.take(batch).await?;
     // One the home is about to keep downloads once, for both.
@@ -473,7 +486,7 @@ async fn picture(
     if homes {
         keep_home_picture(discord, url).await;
         if let Some(kept) = kept_home_picture(url, (width, height)).await {
-            return kept;
+            return Some(kept);
         }
     }
     let downloaded = discord.download_now(url, MAX_GIF_BYTES).await;
@@ -502,13 +515,12 @@ async fn favorite_picture(
 ) -> Option<Picture> {
     let lookup = url.to_owned();
     let kept = tokio::task::spawn_blocking(move || {
-        backcord_discord::cache::kept_gif(&lookup)
-            .map(|kept| crate::chat::decode_picture_at(&kept, width, height))
+        kept_picture(&backcord_discord::cache::kept_gif(&lookup)?, width, height)
     })
     .await
     .ok()?;
-    if let Some(picture) = kept {
-        return picture;
+    if kept.is_some() {
+        return kept;
     }
     // Its download, of up to tens of megabytes, and its encoding take a turn.
     let turn = PICKER_TURNS.take(batch).await?;
@@ -947,6 +959,21 @@ fn favorite(favorite: backcord_discord::gifs::Favorite) -> FavoriteGif {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A host's error page kept as a GIF left its tile broken for good.
+    #[test]
+    fn a_kept_file_thats_no_picture_goes() {
+        let folder = tempfile::tempdir().unwrap();
+        let kept = folder.path().join("kept");
+        std::fs::write(&kept, b"<html>Too many requests</html>").unwrap();
+        assert!(kept_picture(&kept, 64, 64).is_none());
+        assert!(!kept.exists(), "downloaded again next");
+        image::RgbaImage::new(8, 8)
+            .save_with_format(&kept, image::ImageFormat::Png)
+            .unwrap();
+        assert!(kept_picture(&kept, 64, 64).is_some());
+        assert!(kept.exists());
+    }
 
     /// A GIF of noise, which compresses badly, so `frames` frames make a
     /// large file.

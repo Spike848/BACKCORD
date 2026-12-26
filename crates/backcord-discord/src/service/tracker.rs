@@ -2030,6 +2030,7 @@ impl Tracker {
                     suppressed: entry.suppressed,
                     requested_to_speak: entry.requested,
                     elsewhere: *user == self.me && self.elsewhere(entry),
+                    session: entry.session.clone().filter(|_| *user == self.me),
                     tag: names.server_tag(user).cloned(),
                     style: names.style(server(guild), user),
                     color: by_id
@@ -3209,6 +3210,7 @@ impl Tracker {
                 suppressed: false,
                 requested_to_speak: None,
                 elsewhere: false,
+                session: None,
                 tag: names.server_tag(user).cloned(),
                 style: names.style(None, user),
                 color: None,

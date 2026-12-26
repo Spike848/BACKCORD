@@ -393,11 +393,14 @@ impl Settings {
     }
 
     /// The gate's meter runs while its slider shows (on Voice, with
-    /// Discord linked, in voice activity) or the mic test runs.
+    /// Discord linked, in voice activity) or the mic test runs, and Hardening
+    /// lets the microphone open.
     pub(super) fn meter_gate(&mut self, cx: &Cx<'_>) {
         let slider = super::discord_linked(cx.state())
             && cx.layout.voice.input_mode == InputMode::VoiceActivity;
-        let wanted = (slider || self.voice.testing) && self.section() == super::Section::Voice;
+        let allowed = backcord_core::hardening::mic_refusal(cx.state().voice.active()).is_none();
+        let wanted =
+            allowed && (slider || self.voice.testing) && self.section() == super::Section::Voice;
         match (wanted, self.voice.gate.is_some()) {
             (true, false) => {
                 let voice = &cx.state().voice;
@@ -451,6 +454,12 @@ impl Settings {
     /// microphone back into a call that hears. Only a change ends it: the
     /// deafening the test asked for comes back from the backend later.
     pub fn voice_sync(&mut self, cx: &mut Cx<'_>) {
+        // Hardening may stop allowing the microphone while it's open: allowed
+        // for a while, or in a call that ended.
+        if backcord_core::hardening::mic_refusal(cx.state().voice.active()).is_some() {
+            self.end_mic_test(cx);
+        }
+        self.meter_gate(cx);
         if !self.voice.testing {
             return;
         }
@@ -464,6 +473,16 @@ impl Settings {
             self.end_mic_test(cx);
             self.meter_gate(cx);
             cx.touch();
+        }
+    }
+
+    /// App Lock shut over Settings: the mic test, the gate's meter and the
+    /// camera being tried end. The meter is back once it opens.
+    pub fn rest_devices(&mut self, cx: &mut Cx<'_>) {
+        self.end_mic_test(cx);
+        self.voice.gate = None;
+        if self.voice.camera.take().is_some() {
+            self.voice.tries = self.voice.tries.wrapping_add(1);
         }
     }
 
@@ -748,7 +767,9 @@ impl Settings {
                 } else {
                     InputMode::VoiceActivity
                 };
-                backcord_core::push_to_talk::set_on(voice.input_mode == InputMode::PushToTalk);
+                backcord_core::push_to_talk::set_on(crate::mp4_voice::push_to_talk(
+                    voice.input_mode == InputMode::PushToTalk,
+                ));
                 crate::layout::store(&root, "input_mode", voice.input_mode);
                 cx.request(Request::Changed(Shown::Keybinds));
             }

@@ -268,6 +268,63 @@ fn a_mute_is_kept_across_the_chat_windows() {
     assert_eq!(kept.joins(Some("1")), (true, true), "for the next start");
 }
 
+/// Muted by its keys in a chat window while the main window was in the call,
+/// the microphone stayed open there; and with that window at rest it wasn't
+/// kept until its next change, so a kill before it forgot it.
+#[test]
+fn a_mute_in_a_chat_window_mutes_the_call_in_the_main_one() {
+    use crate::{app::Message, chatwin};
+    let hushed = |muted, deafened| crate::layout::Hushed { muted, deafened };
+    let (mut main, folder) = lounge_to_join();
+    lounge_says(&mut main, true, false, false);
+    lounge_says(&mut main, false, false, false);
+    main.client.sent.clear();
+    for (left, told, says) in [
+        (hushed(true, false), &["mute"][..], (true, false, false)),
+        (hushed(false, false), &["unmute"], (false, false, false)),
+        (hushed(false, true), &["deafen"], (true, true, true)),
+        // Undeafened alone, the call would open the microphone again.
+        (
+            hushed(true, false),
+            &["mute", "undeafen"],
+            (true, false, false),
+        ),
+        (hushed(true, true), &["deafen"], (true, true, false)),
+        (hushed(false, false), &["unmute"], (false, false, false)),
+    ] {
+        chatwin::set_child(Some("discord:10:11"));
+        chatwin::hand_hushed("1".into(), left);
+        chatwin::set_child(None);
+        chatwin::hear_asked();
+        assert!(chatwin::said_left(), "the window at rest is woken");
+        let _ = main.update(Message::ChatWin(chatwin::Event::SaidLeft));
+        assert_eq!(told_the_call(&mut main), told);
+        crate::layout::flush(folder.path());
+        let kept = crate::layout::Layout::read(folder.path());
+        assert_eq!(kept.hushed.get("1"), Some(&left), "for the next start");
+        lounge_says(&mut main, says.0, says.1, says.2);
+        assert!(told_the_call(&mut main).is_empty(), "once");
+    }
+    // Another account's, and what it is already, leave the call alone.
+    chatwin::set_child(Some("discord:10:11"));
+    chatwin::hand_hushed("2".into(), hushed(true, false));
+    chatwin::hand_hushed("1".into(), hushed(false, false));
+    chatwin::set_child(None);
+    chatwin::hear_asked();
+    let _ = main.sync();
+    assert!(told_the_call(&mut main).is_empty());
+    // A mic test deafened the call, which goes on until it ends: muted
+    // meanwhile, the call stays muted after it.
+    lounge_says(&mut main, true, true, true);
+    main.call.tested = true;
+    chatwin::set_child(Some("discord:10:11"));
+    chatwin::hand_hushed("1".into(), hushed(true, false));
+    chatwin::set_child(None);
+    chatwin::hear_asked();
+    chatwin::take_hushed(&mut main);
+    assert_eq!(told_the_call(&mut main), ["mute"]);
+}
+
 /// With no Discord account linked, a Matrix call's mute is kept as well, by
 /// the Matrix account.
 #[test]
@@ -1723,6 +1780,48 @@ fn a_camera_popped_out_stays_sharp_in_its_larger_tile() {
     assert_eq!(feed.shown_at(), Some(large));
     let _ = crate::call::update(&mut app, Event::PopIn(id));
     assert_eq!(feed.shown_at(), Some(large));
+}
+
+/// Minimized a while, a camera went on being sent and decoded for nobody. Its
+/// last picture is there as the window comes back, and it's asked for again.
+#[test]
+fn a_long_minimized_windows_cameras_rest() {
+    let (mut app, _folder, _) = in_call();
+    let frame = app.shell.frame;
+    let shell = |app: &mut App, event| {
+        let _ = app.update(crate::app::Message::Shell(event));
+    };
+    shell(&mut app, crate::shell::Event::Resized(frame));
+    let feed = backcord_core::picture::Feed::new();
+    let camera = feed.clone();
+    super::change(&mut app, move |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.video = Some(camera);
+        state.voice.participants.push(bob);
+    });
+    app.video.put("preview-bob", (64, 36));
+    let shown = feed.shown_at();
+    assert!(shown.is_some(), "made for its tile");
+    shell(&mut app, crate::shell::Event::Resized(Size::ZERO));
+    assert!(!app.shell.rested, "a short while changes nothing");
+    let sized = app.shell.sized;
+    shell(&mut app, crate::shell::Event::LongMinimized(sized));
+    assert_eq!(feed.shown_at(), None, "not asked for");
+    assert!(app.video.has("preview-bob"), "its last picture stays");
+    shell(&mut app, crate::shell::Event::Resized(frame));
+    assert_eq!(feed.shown_at(), shown, "asked for again");
+    // Popped out, it's seen with the main window minimized.
+    let _ = crate::call::update(&mut app, Event::PopOut("preview-bob".into()));
+    let id = app.call.popouts[0].id;
+    let out = popout_sized(&mut app, id, Size::new(320.0, 180.0));
+    shell(&mut app, crate::shell::Event::Resized(Size::ZERO));
+    let sized = app.shell.sized;
+    shell(&mut app, crate::shell::Event::LongMinimized(sized));
+    assert_eq!(feed.shown_at(), Some(out));
 }
 
 /// A stream popped out while its tile shows too is asked for at one size,

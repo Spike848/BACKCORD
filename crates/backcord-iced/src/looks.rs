@@ -254,7 +254,15 @@ pub fn member_lines(
     let mut lines = Vec::with_capacity(members.len() + 4);
     for (index, member) in members.iter().enumerate() {
         let heading = if let Some(group) = &member.group {
-            (index == 0 || members[index - 1].group.as_ref() != Some(group)).then(|| group.clone())
+            (index == 0 || members[index - 1].group.as_ref() != Some(group)).then(|| {
+                // A server's groups are its roles, by their own names; a
+                // group DM's one is BACKCORD's word.
+                if in_server {
+                    group.clone()
+                } else {
+                    backcord_iced_kit::i18n::t(group.clone())
+                }
+            })
         } else if index == 0 || members[index - 1].role != member.role {
             let count = members
                 .iter()

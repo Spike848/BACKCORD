@@ -231,6 +231,20 @@ impl ChannelSettingsScreen {
         true
     }
 
+    /// Holds back what would drop Edit Tags' draft, as [`Self::held`] does,
+    /// on the page it's on.
+    fn tags_held(&mut self) -> bool {
+        let Some(editor) = self.tags.as_mut().filter(|editor| editor.unsaved()) else {
+            return false;
+        };
+        if editor.error.as_deref() == Some(UNSAVED) {
+            return false;
+        }
+        editor.error = Some(UNSAVED.to_owned());
+        self.section = ChannelSection::Overview;
+        true
+    }
+
     /// Whether the settings stay open over a conversation opened from a
     /// notification, as a server's do (`ServerSettings::hold_unsaved`).
     pub fn hold_unsaved(&mut self) -> bool {
@@ -240,6 +254,8 @@ impl ChannelSettingsScreen {
         }
         // Said already, the draft is still there to lose.
         self.held()
+            || self.tags_held()
+            || self.tags.as_ref().is_some_and(ForumTagsEditor::unsaved)
             || (self.section == ChannelSection::Integrations
                 && self
                     .webhooks
@@ -1160,7 +1176,7 @@ impl Application {
                     screen.refused += u8::from(!screen.saving);
                     return vec![];
                 }
-                if screen.held() {
+                if screen.held() || screen.tags_held() {
                     return vec![];
                 }
                 self.state.channel_settings = None;
@@ -1185,7 +1201,7 @@ impl Application {
             screen.nudge = screen.nudge.wrapping_add(1);
             return vec![];
         }
-        if !may {
+        if !may || screen.held() || screen.tags_held() {
             return vec![];
         }
         self.state.channel_settings = None;

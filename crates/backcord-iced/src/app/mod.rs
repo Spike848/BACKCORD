@@ -784,8 +784,10 @@ impl App {
             self.playback.clip_time = Some(at);
         }
         crate::timeline::keys::follow_press(self);
+        let fits = crate::timeline::scroll::take_fit(self);
         let task = self.handle_message(message);
         let task = Task::batch([
+            fits,
             task,
             self.settle(),
             crate::call::fit_screen(self),
@@ -888,6 +890,10 @@ impl App {
             if leaves {
                 self.backend_left = true;
                 crate::widgets::ghost::forget();
+                // Neither its file open in the viewer nor its log shows over
+                // the next one's window.
+                self.file_view = None;
+                self.message_log = None;
                 // What told of the account left names its people, and its
                 // buttons would answer them as the next one.
                 self.client.take_alerts();

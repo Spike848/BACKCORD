@@ -1227,6 +1227,13 @@ fn a_long_text_file_opens_whole_with_its_lines_numbered() {
     assert!(!super::present(&app, "299"), "only those in view are built");
     let _ = app.update(Message::FileView(Event::Scrolled(290.0 * 18.0)));
     assert!(super::present(&app, "299"));
+    // A window tall enough for every line shows the first again.
+    let small = app.shell.frame;
+    app.shell.frame.height = 9000.0;
+    crate::window_bar::fit_window(&mut app);
+    assert!(super::present(&app, "1"));
+    app.shell.frame = small;
+    crate::window_bar::fit_window(&mut app);
     let _ = app.update(Message::FileView(Event::Wrap(true)));
     let _ = app.update(Message::FileView(Event::Languages));
     let _ = app.update(Message::FileView(Event::Language(0)));

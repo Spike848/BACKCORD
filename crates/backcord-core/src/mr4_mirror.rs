@@ -26,6 +26,8 @@ use serde_json::Value;
 
 /// How often the folders are looked at.
 const EVERY: Duration = Duration::from_secs(2);
+/// How often while none has a file to handle: a large account has thousands.
+const IDLE: Duration = Duration::from_secs(10);
 /// How often the servers and channels are listed again.
 const RELIST: Duration = Duration::from_secs(30 * 60);
 /// How long until the first listing is tried again: longer than one
@@ -172,6 +174,29 @@ async fn build(api: &Api, folder: &Path) -> anyhow::Result<Places> {
         places.insert(id.to_owned(), place(&dms, &dm_name(&channel), id)?);
     }
     Ok(places)
+}
+
+/// The new channel's folder, made from its event, none if it isn't mirrored.
+/// All are listed again only where this can't tell: servers where joining a
+/// voice channel makes one had every server's channels asked for each time.
+fn place_new(folder: &Path, channel: &Value) -> Option<Option<(String, PathBuf)>> {
+    let id = channel["id"].as_str()?;
+    if !mr4_rest::has_messages(channel) || matches!(channel["type"].as_u64(), Some(10..=12)) {
+        return Some(None);
+    }
+    let path = if let Some(guild) = channel["guild_id"].as_str() {
+        let server = std::fs::read_dir(folder.join("Servers"))
+            .ok()?
+            .flatten()
+            .find(|entry| entry.file_name().to_str().and_then(id_of) == Some(guild))?
+            .path();
+        let name = format!("#{}", channel["name"].as_str().unwrap_or("channel"));
+        place(&server, &name, id).ok()?
+    } else {
+        channel["recipients"].as_array()?;
+        place(&folder.join("Direct Messages"), &dm_name(channel), id).ok()?
+    };
+    Some(Some((id.to_owned(), path)))
 }
 
 /// The folder for `id` in `parent`: the one there with its id, renamed to
@@ -369,6 +394,7 @@ pub async fn run(folder: PathBuf) {
     let mut stuck: Vec<Found> = Vec::new();
     let mut sent = 0usize;
     let mut tick = tokio::time::interval(EVERY);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         set_status(format!(
             "Mirroring {} channels in {}; {sent} files sent.",
@@ -383,7 +409,16 @@ pub async fn run(folder: PathBuf) {
                         log_message(&places, relist, &mut waiting, &event.data);
                     }
                     Ok(event) if event.name == "CHANNEL_CREATE" => {
-                        relist = true;
+                        match place_new(&folder, &event.data) {
+                            Some(Some((id, path))) => {
+                                places.insert(id, path);
+                            }
+                            Some(None) => {}
+                            None => {
+                                relist = true;
+                                tick.reset_after(EVERY);
+                            }
+                        }
                     }
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(_) => return,
@@ -403,6 +438,9 @@ pub async fn run(folder: PathBuf) {
         let Ok((found, fetch)) = tokio::task::spawn_blocking(move || look(&looked)).await else {
             continue;
         };
+        if found.is_empty() && fetch.is_empty() {
+            tick.reset_after(IDLE);
+        }
         for (channel, place) in fetch {
             let _ = std::fs::remove_file(place.join(FETCH));
             let text = match api.messages_before(&channel, None, FETCHED).await {
@@ -472,6 +510,29 @@ mod tests {
         assert_eq!(id_of("#general [123]"), Some("123"));
         assert_eq!(id_of("x [abc]"), None);
         assert_eq!(id_of("plain"), None);
+    }
+
+    /// Each channel made anywhere had every server's channels asked for.
+    #[test]
+    fn a_new_channel_gets_its_folder_from_its_event() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path();
+        let text = |guild: &str| json!({"id": "7", "type": 0, "name": "new", "guild_id": guild});
+        assert_eq!(
+            place_new(folder, &text("5")),
+            None,
+            "its server isn't there"
+        );
+        place(&folder.join("Servers"), "Mine", "5").unwrap();
+        let (id, path) = place_new(folder, &text("5")).flatten().unwrap();
+        assert_eq!(id, "7");
+        assert!(path.is_dir() && path.ends_with("Servers/Mine [5]/#new [7]"));
+        let category = json!({"id": "8", "type": 4, "name": "c", "guild_id": "5"});
+        assert_eq!(place_new(folder, &category), Some(None));
+        let dm = json!({"id": "9", "type": 1, "recipients": [{"id": "2", "username": "bob"}]});
+        let (id, path) = place_new(folder, &dm).flatten().unwrap();
+        assert_eq!(id, "9");
+        assert!(path.is_dir() && path.starts_with(folder.join("Direct Messages")));
     }
 
     #[test]

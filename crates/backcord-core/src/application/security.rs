@@ -1082,6 +1082,7 @@ impl Application {
                 // A message on its way can't hold up signing out: its
                 // account is gone.
                 self.state.sending = None;
+                self.state.saving.clear();
                 return self.logout();
             }
             (Some(editing), _, AccountAnswer::Done) => {

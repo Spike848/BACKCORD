@@ -1387,6 +1387,37 @@ pub(crate) fn keep_left(app: &mut App, user: String, left: crate::layout::Hushed
     }
 }
 
+/// Mutes and deafens the call going on here as `user` was just left in a chat
+/// window.
+pub(crate) fn follow_left(app: &mut App, user: &str, left: crate::layout::Hushed) {
+    let state = app.client.state();
+    let now = crate::layout::Hushed::of(&state.voice);
+    if !voice_ready(&state.voice) || now == left || crate::account::whose(state) != Some(user) {
+        return;
+    }
+    // A mic test's deafening is the test's own to end.
+    let tested = app.call.tested && now.deafened;
+    let mut commands = Vec::new();
+    // First: undeafening gives the microphone back to one who wasn't muted
+    // before, as in a mic test, and this one is to stay muted.
+    if left.muted && !now.muted {
+        commands.push(Command::Mute(true));
+    }
+    if !tested && left.deafened != now.deafened {
+        commands.push(if left.deafened || left.muted {
+            Command::Deafen(left.deafened)
+        } else {
+            // Unmuting undeafens.
+            Command::Mute(false)
+        });
+    } else if !tested && !left.muted && !left.deafened {
+        commands.push(Command::Mute(false));
+    }
+    for command in commands {
+        app.client.dispatch(Action::Voice(command));
+    }
+}
+
 /// Tells the core how the next call starts, so its microphone's processing
 /// loads meanwhile only when it starts unmuted.
 pub(crate) fn tell_start(app: &App) {

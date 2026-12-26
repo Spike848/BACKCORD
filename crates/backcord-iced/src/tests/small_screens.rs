@@ -141,6 +141,24 @@ fn the_settings_card_gives_a_small_window_its_margin() {
     assert!(narrow(SMALLEST));
 }
 
+/// A list scrolled up whose rows all fit once the window grew is at its end,
+/// and builds them all: iced reports nothing of it.
+#[test]
+fn a_timeline_that_fits_once_the_window_grew_is_at_its_end() {
+    let (mut app, _folder) = super::preview();
+    app.shell.frame.height = 20000.0;
+    crate::window_bar::fit_window(&mut app);
+    super::redraw(&app);
+    let laid = app.timeline.floor.get();
+    assert!(app.timeline.total_height() <= laid, "all of it fits");
+    app.timeline.height = 200.0;
+    app.timeline.from_end = 150.0;
+    app.timeline.at_end = false;
+    let _ = app.update(crate::app::Message::Report);
+    assert!(app.timeline.at_end);
+    assert_eq!(app.timeline.in_view(0.0), (0, app.timeline.messages.len()));
+}
+
 /// The pages with the most in a row, in the smallest window.
 #[test]
 fn settings_words_stay_in_the_smallest_window() {
@@ -662,6 +680,93 @@ fn a_panel_never_leaves_the_chat_a_sliver() {
     crate::window_bar::fit_window(&mut app);
     let _ = app.sync();
     assert!(crate::profile::panel_shown(&app), "there's room again");
+}
+
+/// The members left the chat 200 px, whose composer had no field: with no
+/// room for both the list waits for its button, then lies over the chat.
+#[test]
+fn the_member_list_lies_over_a_chat_with_no_room_beside_it() {
+    use crate::conversation::{chat_left, chat_right, side_width};
+    let (mut app, _folder) = preview();
+    app.show_roster(false);
+    assert!(crate::header::members_shown(&app) && side_width(&app) > 0.0);
+    small(&mut app);
+    assert!(!crate::header::members_shown(&app));
+    assert!(chat_right(&app) - chat_left(&app) > 400.0, "all the chat's");
+    let toggle = || Message::Members(crate::members::Event::Toggle);
+    let _ = app.update(toggle());
+    assert!(crate::header::members_shown(&app));
+    assert_eq!(side_width(&app), 0.0, "over it, not beside it");
+    let _ = app.update(toggle());
+    assert!(!crate::header::members_shown(&app));
+    // Where there's room it's as it was left there.
+    let _ = app.update(Message::Shell(crate::shell::Event::Resized(Size::new(
+        1200.0, 700.0,
+    ))));
+    assert!(crate::header::members_shown(&app) && side_width(&app) > 0.0);
+    assert!(!app.roster.lines.is_empty(), "with its rows");
+    // Minimized, it's the same list as the window comes back.
+    let _ = app.update(Message::Shell(crate::shell::Event::Resized(Size::ZERO)));
+    assert!(crate::header::members_shown(&app));
+    // A zoom that leaves it no room, and back.
+    let zoom = |app: &mut App, step| {
+        let _ = app.update(Message::Shell(crate::shell::Event::ZoomStep(step)));
+    };
+    let _ = app.update(Message::Shell(crate::shell::Event::Resized(Size::new(
+        1200.0, 900.0,
+    ))));
+    while crate::header::members_shown(&app) {
+        let level = app.shell.zoom;
+        zoom(&mut app, backcord_core::zoom::Step::In);
+        assert!(app.shell.zoom > level, "zoomed all the way");
+    }
+    let _ = app.sync();
+    assert!(app.roster.lines.is_empty());
+    while !crate::header::members_shown(&app) {
+        zoom(&mut app, backcord_core::zoom::Step::Out);
+    }
+    assert!(!app.roster.lines.is_empty(), "with its rows again");
+}
+
+/// Two plugin cards side by side in the smallest window broke their names
+/// inside words.
+#[test]
+fn plugin_cards_are_one_to_a_row_in_the_smallest_window() {
+    use iced_test::selector::Candidate;
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Settings(Event::Open(Section::Extras)));
+    let lefts = |app: &mut App, size: Size| {
+        app.shell.frame = size;
+        crate::window_bar::fit_window(app);
+        let _ = app.sync();
+        let mut found = Vec::new();
+        interact(app, |ui| {
+            let _ = ui.find(|candidate: Candidate<'_>| {
+                if let Candidate::Text {
+                    content, bounds, ..
+                } = candidate
+                    && [
+                        "Message Logger",
+                        "Stream Proof",
+                        "Permissions Viewer",
+                        "View Icons",
+                    ]
+                    .contains(&content)
+                {
+                    found.push(bounds.x as i32);
+                }
+                None::<()>
+            });
+        });
+        found.sort_unstable();
+        found.dedup();
+        found.len()
+    };
+    assert!(
+        lefts(&mut app, Size::new(1200.0, 800.0)) >= 2,
+        "two to a row"
+    );
+    assert_eq!(lefts(&mut app, SMALLEST), 1);
 }
 
 #[test]

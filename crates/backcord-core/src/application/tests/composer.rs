@@ -345,6 +345,66 @@ fn an_edit_is_its_own_field_and_leaves_the_composer_alone() {
     assert_eq!(app.state.draft(), "Unsent too", "the draft is still there");
 }
 
+/// An edit waiting for Discord's answer, as one whose files go or on a slow
+/// connection, held every message: Enter sent nothing, and said nothing,
+/// until the answer came.
+#[test]
+fn a_message_goes_while_an_edit_waits_for_its_answer() {
+    let mut app = editing_app();
+    app.dispatch(Action::Edit("e:$mine".into()));
+    app.dispatch(Action::SetEditText("Corrected".into()));
+    assert!(!app.dispatch(Action::SaveEdit).is_empty());
+    assert!(
+        app.dispatch(Action::SaveEdit).is_empty(),
+        "the same edit isn't saved twice"
+    );
+    app.dispatch(Action::SetDraft("Next".into()));
+    assert!(app.state.can_send());
+    let sent = app.dispatch(Action::Send);
+    assert!(sent.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Send { body, .. }) if body == "Next"
+    )));
+    // The edit's answer says nothing of the message, nor the other way.
+    app.apply(Event::EditResult {
+        room: "dm".into(),
+        item: "e:$mine".into(),
+        result: Ok(()),
+    });
+    assert!(app.state.edit().is_none() && app.state.saving.is_empty());
+    assert_eq!(app.state.sending.as_deref(), Some("dm"));
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: "Next".into(),
+        result: Ok(()),
+    });
+    assert!(app.state.sending.is_none() && app.state.draft().is_empty());
+}
+
+/// Written on while Discord took the edit as it was, the field closed with
+/// what was added.
+#[test]
+fn an_edit_written_on_while_its_saved_stays_open() {
+    let mut app = editing_app();
+    let took = || Event::EditResult {
+        room: "dm".into(),
+        item: "e:$mine".into(),
+        result: Ok(()),
+    };
+    app.dispatch(Action::Edit("e:$mine".into()));
+    app.dispatch(Action::SetEditText("Corrected".into()));
+    app.dispatch(Action::SaveEdit);
+    app.dispatch(Action::SetEditText("Corrected again".into()));
+    app.apply(took());
+    assert_eq!(app.state.edit().expect("open").text, "Corrected again");
+    assert_eq!(
+        edit_command(app.dispatch(Action::SaveEdit)),
+        ("e:$mine".into(), "Corrected again".into())
+    );
+    app.apply(took());
+    assert!(app.state.edit().is_none());
+}
+
 #[test]
 fn cancelling_an_edit_drops_its_text_and_keeps_the_draft() {
     let mut app = editing_app();

@@ -147,7 +147,8 @@ first byte in `Explorer\StartupApproved\Run`), or a desktop setting
 `Hidden=true` or deleting the file, shows as off. Turning it on here clears
 Task Manager's record too. Each start, outside the preview, rewrites an entry
 that's on with this BACKCORD's path, so moving its folder or an update keeps it
-working. The entry names the data folder this BACKCORD runs on with
+working; a portable update put in place as BACKCORD quits names its own file
+there at once (`autostart::follow`). The entry names the data folder this BACKCORD runs on with
 `--data-dir` when it isn't the usual one, taken from the folder it started on,
 not from the raw command line, which a link handed after `--open-link` could
 add to; an AppImage's entry

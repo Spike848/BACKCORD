@@ -546,7 +546,9 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
     // At least the box's width, and all a line takes beside its number.
     let across = (numbers + 2.0 * GAP + shown.widest as f32 * COLUMN).max(size.width);
     let mut rows = Rows::new(shown.lines.len() as f32 * LINE);
-    let first = ((shown.offset / LINE) as usize).saturating_sub(4);
+    // Lines that all fit once the window grew report no scrolling.
+    let most = (shown.lines.len() as f32 * LINE - size.height).max(0.0);
+    let first = ((shown.offset.min(most) / LINE) as usize).saturating_sub(4);
     let built = (size.height / LINE) as usize + 9;
     for (at, line) in shown.lines.iter().enumerate().skip(first).take(built) {
         let number: Element<'a, Message> = if line.starts {

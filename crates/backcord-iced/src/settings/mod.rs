@@ -204,6 +204,12 @@ pub(crate) fn narrow(window: iced::Size) -> bool {
     window.width - 2.0 * margin(window) < BESIDE - 0.5
 }
 
+/// How wide a page's own part is in `window`.
+pub(crate) fn page_room(window: iced::Size) -> f32 {
+    let page = window.width - 2.0 * margin(window) - NAV - 2.0 * form::PAGE_SIDE;
+    page.clamp(0.0, form::COLUMN)
+}
+
 /// A section's row in the column, a folded group's page's, the page's
 /// header over it.
 const NAV_ROW: f32 = 40.0;
@@ -1845,7 +1851,7 @@ impl Settings {
                 let file = path.map(|path| path.display().to_string());
                 cx.layout.prefs.virtual_camera_file.clone_from(&file);
                 cx.keep("virtual_camera_file", file);
-                apply_av(&cx.layout.prefs);
+                pages::apply_virtual_camera(cx);
             }
             Event::OpenRoom(room) => {
                 cx.dispatch(backcord_core::application::Action::SelectRoom(room));

@@ -88,6 +88,8 @@ pub struct Shell {
     /// only redraws it (clocks, moving icons) waits. Windows says so with a
     /// size of nothing.
     pub minimized: bool,
+    /// Minimized for [`LONG_MINIMIZED`]: its cameras aren't asked for.
+    pub rested: bool,
     /// The window can't be seen, as the desktop said ([`Heard::Unseen`]):
     /// what moves in it asks for no frames (`widgets::unseen`).
     pub unseen: bool,
@@ -108,6 +110,9 @@ pub struct Shell {
     /// The whole window's size, in the app's units; `App::window` is the
     /// room under the title bar.
     pub frame: Size,
+    /// The frame and the level a saved zoom too large for the window came
+    /// down from ([`App::fit_zoom`]), until the next size told.
+    pub fitted_from: Option<(Size, f32)>,
     pub tray: Option<Box<dyn Tray>>,
     /// The number last put on the taskbar's icon (`Desktop::taskbar_badge`).
     pub badge: Option<u64>,
@@ -652,6 +657,17 @@ impl App {
                     backcord_core::memory::free_unused(std::time::Duration::from_secs(5));
                 }
                 self.shell.minimized = minimized;
+                // As the window opens iced tells its size twice, both in the
+                // units of the zoom it opened with.
+                let size = match self.shell.fitted_from.take() {
+                    Some((opened, level))
+                        if (opened.width - size.width).abs() < 0.5
+                            && (opened.height - size.height).abs() < 0.5 =>
+                    {
+                        size * (level / self.shell.zoom)
+                    }
+                    _ => size,
+                };
                 self.shell.frame = size;
                 self.shell.sized = self.shell.sized.wrapping_add(1);
                 self.fit_zoom();
@@ -664,7 +680,9 @@ impl App {
                 let refitted = self.refit();
                 // A video popped out is made for the larger of its window
                 // and its tile, which grew, shrank or went out of sight.
-                if !self.call.popouts.is_empty() {
+                // Back after a long while, its cameras are asked for again.
+                let woke = !minimized && std::mem::take(&mut self.shell.rested);
+                if woke || !self.call.popouts.is_empty() {
                     crate::call::stage::place_videos(self);
                 }
                 Task::batch([
@@ -696,6 +714,8 @@ impl App {
                 // Its picture asked for while it has no pixels, which the
                 // vendored renderer takes for giving back what it holds.
                 Some(id) if self.long_minimized(sized) => {
+                    self.shell.rested = true;
+                    crate::call::stage::place_videos(self);
                     let shown = self.pictures_shown(false);
                     self.client.app.window_went(shown);
                     self.win.pictures.prune();
@@ -1337,6 +1357,12 @@ impl App {
     fn forget_window(&mut self, keep: crate::app::Keep) -> Task<Message> {
         use crate::slot::Why;
         self.focus_changed(false);
+        // One made again at once keeps the recording going, as Settings.
+        let voice = if keep.settings {
+            Task::none()
+        } else {
+            crate::voice_note::out_of_sight(self)
+        };
         crate::widgets::ghost::forget();
         // Its web view is a window inside this one.
         crate::web_video::close(self);
@@ -1349,6 +1375,8 @@ impl App {
         self.call.full = false;
         self.shell.full_screen = false;
         crate::call::popups::close_popup(self);
+        // Its camera filmed on with nothing on screen.
+        crate::call::camera_preview::close(self);
         self.call.details.pointed = false;
         self.profiles.card = None;
         let mut cx = crate::ctx::cx!(self);
@@ -1380,7 +1408,7 @@ impl App {
         self.win.pictures.forget();
         self.win.icons.forget();
         crate::picker::forget_made();
-        settled
+        Task::batch([voice, settled])
     }
 
     /// Ends BACKCORD: the icon goes first, rather than when the desktop next
@@ -1985,10 +2013,7 @@ impl App {
     /// which says where the zoom stands.
     pub fn zoom_step(&mut self, step: zoom::Step) -> Task<Message> {
         let level = self.shell.zoom;
-        // The window's size before any zoom, in the display's own pixels.
-        let width = (self.shell.frame.width * level) as u32;
-        let height = (self.shell.frame.height * level) as u32;
-        let next = zoom::stepped(level, step, zoom::most(width, height, 1.0));
+        let next = zoom::stepped(level, step, self.zoom_most());
         let mut refitted = Task::none();
         if (next - level).abs() >= f32::EPSILON {
             self.shell.zoom = next;
@@ -2100,6 +2125,7 @@ impl App {
         let fitted = self.zoom_room(level);
         if fitted < level {
             tracing::info!(level, fitted, "the saved zoom doesn't fit the window");
+            self.shell.fitted_from = Some((self.shell.frame, level));
             self.set_zoom(fitted);
             crate::window_bar::fit_window(self);
         }
@@ -2108,12 +2134,20 @@ impl App {
     /// `wanted` as far as the window's room allows, and no less than the
     /// smallest level.
     fn zoom_room(&self, wanted: f32) -> f32 {
-        let level = self.shell.zoom;
-        let width = (self.shell.frame.width * level) as u32;
-        let height = (self.shell.frame.height * level) as u32;
-        wanted
-            .min(zoom::most(width, height, 1.0))
-            .max(zoom::LEVELS[0])
+        wanted.min(self.zoom_most()).max(zoom::LEVELS[0])
+    }
+
+    /// The furthest the window's room lets it zoom in. A chat window shows a
+    /// conversation alone and may be smaller: held to the main window's
+    /// room, it opened zoomed out, and smaller each time.
+    fn zoom_most(&self) -> f32 {
+        // The window's size before any zoom, in the display's own pixels.
+        let size = self.shell.frame * self.shell.zoom;
+        if crate::chatwin::is_child() {
+            let least = crate::chatwin::LEAST;
+            return (size.width / least.width).min(size.height / least.height);
+        }
+        zoom::most(size.width as u32, size.height as u32, 1.0)
     }
 
     /// Zooms to `next`, the frame in the new level's units.

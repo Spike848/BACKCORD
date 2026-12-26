@@ -6,6 +6,7 @@
 //! app uses them with its one `Message`. See docs/client/kit.md.
 
 pub mod access;
+pub mod bidi;
 pub mod canvas;
 pub mod controls;
 pub mod dialog;

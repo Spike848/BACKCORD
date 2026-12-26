@@ -235,6 +235,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::ctx::cx!(app).request(Request::Focus(Focus::Default));
         }
         Event::Tick => {
+            // The main window logs, a chat window removes and clears: each
+            // shows what the other did.
+            message_log::look_again();
             if let Some(shown) = &mut app.message_log
                 && shown.version != message_log::version()
             {

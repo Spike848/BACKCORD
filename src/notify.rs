@@ -694,8 +694,10 @@ mod windows {
         }
         // The toasts that can still be clicked. Each keeps its author's picture in a
         // file of its own, which the next toast in its place writes over.
-        let mut shown = VecDeque::with_capacity(KEPT);
-        let mut count = 0usize;
+        // By conversation and by the file's place: a busy conversation's next
+        // toast takes its last one's, or it pushed out everyone else's, whose
+        // Reply then did nothing.
+        let mut shown = VecDeque::<(String, usize, ToastNotification)>::with_capacity(KEPT);
         // How many messages each conversation's toast tells of: its next
         // one replaces it, under the same tag.
         let mut chats = HashMap::<String, u32>::new();
@@ -725,8 +727,12 @@ mod windows {
                 *messages += 1;
                 *messages
             });
+            let place = place(
+                shown.iter().map(|(room, place, _)| (room.as_str(), *place)),
+                messages.is_some().then_some(alert.room.as_str()),
+            );
             let picture = alert.picture.as_deref().and_then(|picture| {
-                let path = folder.join(format!("{}.png", count % KEPT));
+                let path = folder.join(format!("{place}.png"));
                 match save(picture, &path) {
                     Ok(()) => Some(path),
                     Err(error) => {
@@ -744,14 +750,44 @@ mod windows {
                 opened.clone(),
             ) {
                 Ok(toast) => {
-                    if shown.len() == KEPT {
-                        shown.pop_front();
-                    }
-                    shown.push_back(toast);
-                    count += 1;
+                    shown.retain(|(_, of, _)| *of != place);
+                    shown.push_back((alert.room.clone(), place, toast));
                 }
                 Err(error) => tracing::warn!(%error, "could not show a notification"),
             }
+        }
+    }
+
+    /// Which of the [`KEPT`] places the next toast takes, of those `shown`,
+    /// oldest first: the one of the toast it replaces, `room`'s, else a free
+    /// one, else the oldest's.
+    fn place<'a>(
+        shown: impl DoubleEndedIterator<Item = (&'a str, usize)> + Clone,
+        room: Option<&str>,
+    ) -> usize {
+        shown
+            .clone()
+            .rev()
+            .find(|(of, _)| Some(*of) == room)
+            .map(|(_, place)| place)
+            .or_else(|| (0..KEPT).find(|free| shown.clone().all(|(_, place)| place != *free)))
+            .or_else(|| shown.clone().next().map(|(_, place)| place))
+            .unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{KEPT, place};
+
+        #[test]
+        fn a_busy_conversation_keeps_to_one_place() {
+            let mut shown = vec![("ann", 0)];
+            assert_eq!(place(shown.iter().copied(), Some("bob")), 1);
+            shown.push(("bob", 1));
+            assert_eq!(place(shown.iter().copied(), Some("bob")), 1, "its own");
+            assert_eq!(place(shown.iter().copied(), None), 2, "a free one");
+            let full: Vec<_> = (0..KEPT).map(|at| ("call", (at + 3) % KEPT)).collect();
+            assert_eq!(place(full.iter().copied(), Some("bob")), 3, "the oldest's");
         }
     }
 

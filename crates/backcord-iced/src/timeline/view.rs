@@ -710,7 +710,7 @@ fn direct_welcome<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     block = block
         .push(Space::new().height(18))
         .push(iced::widget::rich_text(spans).size(16).line_height(1.5));
-    let mut line = row![].spacing(12).height(32).align_y(Alignment::Center);
+    let mut line = row![].spacing(12).align_y(Alignment::Center);
     let dot = theme.faint;
     if let Some(look) = look
         && let Some(server) = look.profile().servers.first()
@@ -811,7 +811,11 @@ fn direct_welcome<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     // takes it up in place of the estimate.
     block
         .push(Space::new().height(6))
-        .push(line.push(actions))
+        .push(
+            line.push(actions.wrap().vertical_spacing(8))
+                .wrap()
+                .vertical_spacing(8),
+        )
         .height(Length::Shrink)
         .into()
 }

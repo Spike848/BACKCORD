@@ -42,6 +42,23 @@ pub fn take_found(app: &mut App) {
     }
 }
 
+/// A list whose rows fit, as its window grew, reports nothing: it kept the
+/// height and the place it had, so rows past the old view stayed blank, and
+/// new messages unread at an end no scrolling could reach. Its last layout
+/// says it instead.
+pub fn take_fit(app: &mut App) -> Task<Message> {
+    let laid = app.timeline.floor.get();
+    if laid <= 0.0 || app.timeline.messages.is_empty() || app.timeline.total_height() > laid {
+        return Task::none();
+    }
+    app.timeline.height = laid;
+    app.timeline.from_end = 0.0;
+    if std::mem::replace(&mut app.timeline.at_end, true) {
+        return Task::none();
+    }
+    app.report()
+}
+
 /// The rows built in and below the view of someone reading earlier
 /// ones report the heights they took: the rows keep them, and the view
 /// stays on what's read ([`timeline::scroll::keep_reading`]).

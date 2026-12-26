@@ -1426,6 +1426,9 @@ fn author_line<'a>(
             ctx.lanes.timeline.selecting,
             theme.selection,
         );
+    // Over its message a long name ends in "…", so the time and the marks
+    // after it stay in the row.
+    let name = if timed { name.elided() } else { name };
     let name = mouse_area(name)
         .interaction(iced::mouse::Interaction::Pointer)
         .on_press(Message::Timeline(crate::timeline::Event::OpenAuthor(

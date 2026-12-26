@@ -1496,6 +1496,7 @@ impl Application {
         state.channel_dialog = None;
         state.edit.take_if(|edit| !other(&edit.room));
         state.sending.take_if(|room| !other(room));
+        state.saving.retain(|saving| other(&saving.edit.room));
         state.scheduled = Default::default();
         state.unsent = Arc::default();
         state.pending_server_voice.clear();

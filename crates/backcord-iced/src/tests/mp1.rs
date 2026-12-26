@@ -98,7 +98,8 @@ fn double_send_guard_asks_before_the_same_message_goes_twice() {
     assert!(app.sendguard.ask.is_none());
     assert_eq!(app.client.state().draft(), "hello twice");
     // Asked while earlier messages are read, the list isn't taken to be at
-    // its end: it hasn't moved.
+    // its end: it hasn't moved. (Its rows all fit here, which would be.)
+    app.timeline.floor = Default::default();
     app.timeline.at_end = false;
     app.timeline.from_end = 120.0;
     enter_again(&mut app);

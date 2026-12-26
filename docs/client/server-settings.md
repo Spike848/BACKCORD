@@ -319,7 +319,7 @@ then the question, then the settings.
   as the kit's radio `options` between them; for a forum what its posts
   start with (`forum_overview`), its default reaction from the emoji
   picker (`Target::PostReaction`), and its Edit Tags, which save on their
-  own; for a voice channel its
+  own, and hold the settings open once if they're left unsaved; for a voice channel its
   sliders, video quality and region.
 - Permissions (the page fills the frame and scrolls its own list): the
   notice of whether a channel's permissions follow its category, with

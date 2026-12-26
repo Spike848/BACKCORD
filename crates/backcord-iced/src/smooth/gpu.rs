@@ -1034,9 +1034,10 @@ pub fn choose_scale(
     rife::MOST_SCALE
 }
 
-/// How many frames each source keeps on the GPU: those its pacer holds
+/// The most frames each source keeps on the GPU: those its pacer holds
 /// (the two a picture is made between, and those come before their
-/// time), and one more.
+/// time), and one more. A source keeps as many as its delay spans
+/// ([`Source::spare`]).
 const KEPT_FRAMES: usize = super::HELD + 1;
 
 /// How long a source's frames stay once it's no longer drawn.
@@ -1087,9 +1088,39 @@ struct Source {
     /// The frames the network has bound.
     bound: Option<(Id, Id)>,
     used: Instant,
+    /// The fewest frames already shown past that it held at once since the
+    /// time beside: none is asked for again (the video never goes back), so
+    /// these weren't needed at all.
+    spare: (usize, Instant),
 }
 
 impl Source {
+    /// How many of its frames come before the oldest that `show` asks for:
+    /// never shown again. None while what's asked for isn't held.
+    fn passed(&self, show: Show) -> usize {
+        let asked = match show {
+            Show::Real(id) => [id, id],
+            Show::Between { first, second, .. } => [first, second],
+        };
+        self.frames
+            .iter()
+            .position(|(id, ..)| asked.contains(id))
+            .unwrap_or(0)
+    }
+
+    /// Lets go of the frames shown past that nothing took the place of for
+    /// [`KEPT`]: a network whose frames come unevenly finds the textures it
+    /// needs still there, and one that settled gives them back.
+    fn settle(&mut self, show: Show, now: Instant) {
+        let (fewest, since) = self.spare;
+        let fewest = fewest.min(self.passed(show));
+        self.spare = (fewest, since);
+        if now.saturating_duration_since(since) >= KEPT {
+            self.frames.drain(..fewest);
+            self.spare = (usize::MAX, now);
+        }
+    }
+
     fn new(size: (u32, u32)) -> Self {
         Self {
             size,
@@ -1097,6 +1128,7 @@ impl Source {
             network: None,
             bound: None,
             used: Instant::now(),
+            spare: (usize::MAX, Instant::now()),
         }
     }
 }
@@ -1550,8 +1582,9 @@ impl Smoother {
         let source = self.sources.get_mut(key).expect("the source just kept");
         source.used = Instant::now();
         if !source.frames.iter().any(|(id, ..)| *id == newest) {
-            // The oldest goes, unless it's one shown now.
-            let (texture, view) = if source.frames.len() >= KEPT_FRAMES {
+            // It takes the place of the oldest, once that's shown past, or
+            // when there are as many as there can be, unless it's shown now.
+            let (texture, view) = if source.passed(show) > 0 || source.frames.len() >= KEPT_FRAMES {
                 let keep = match show {
                     Show::Real(id) => [id, id],
                     Show::Between { first, second, .. } => [first, second],
@@ -1595,6 +1628,7 @@ impl Smoother {
             );
             source.frames.push_back((newest, texture, view));
         }
+        source.settle(show, Instant::now());
         true
     }
 
@@ -1679,6 +1713,14 @@ impl Smoother {
     #[cfg(test)]
     pub fn ready(&self) -> bool {
         matches!(self.build, Build::Ready(_))
+    }
+
+    /// How many frames of the source `key` are on the GPU.
+    #[cfg(test)]
+    pub fn frames(&self, key: &str) -> usize {
+        self.sources
+            .get(key)
+            .map_or(0, |source| source.frames.len())
     }
 
     /// Lets go of the source `key`'s frames, no longer smoothed.

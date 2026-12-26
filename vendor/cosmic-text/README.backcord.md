@@ -33,3 +33,9 @@ Changes, marked `BACKCORD port` in the source:
 4. `src/font/system.rs` `FontSystem::held`, `src/shape_run_cache.rs`
    `ShapeRunCache::held`: about the bytes and the count of the fonts and the
    shaped runs kept, for DevTools' memory table.
+5. `src/shape.rs` `ShapeLine::turn_line`: a line also ends before a word
+   that begins a span, where the text's direction turns, and doesn't fit.
+   Stock ended a line only within a span, so in text that mixes Arabic or
+   Hebrew with Latin words or numbers such a word ran out of the room. What
+   it's joined to without a blank goes with it, and the blanks before it
+   hang. A test in `crates/backcord-iced-kit/src/piece.rs`.

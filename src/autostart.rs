@@ -53,6 +53,25 @@ pub fn refresh() {
     }
 }
 
+/// Points an entry at `program`, which an update put in this one's place as
+/// it quits: nothing starts to [`refresh`] it before the next sign-in, which
+/// found the old name gone.
+pub fn follow(program: &Path) {
+    // An account's own window leaves it naming the main BACKCORD.
+    let own = std::env::var_os("BACKCORD_WINDOW_ACCOUNT").is_some_and(|id| !id.is_empty());
+    let Some(root) = FOLDER.get().filter(|_| !own && enabled()) else {
+        return;
+    };
+    let written = path_text(program.to_owned()).and_then(|program| {
+        let mut command = vec![program, "--background".to_owned()];
+        command.extend(on_folder(root)?);
+        platform::write(&command)
+    });
+    if let Err(error) = written {
+        tracing::warn!(%error, "could not update starting at sign-in");
+    }
+}
+
 /// What starts BACKCORD in the tray, with `root`, the data folder this one
 /// uses, when it isn't the usual one. It used to search the raw command line
 /// for `--data-dir`, which also found one smuggled in after `--open-link`

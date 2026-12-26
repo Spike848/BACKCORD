@@ -347,6 +347,17 @@ pub fn moved_room(app: &mut App) -> Task<Message> {
     }
 }
 
+/// The window closed to the tray, or the lock covers it: a recording going
+/// stops, and waits to go, as nothing says the microphone is open.
+pub fn out_of_sight(app: &mut App) -> Task<Message> {
+    // Stop would take away one made already.
+    if matches!(app.composer.voice, Some(VoiceNote::Recording { .. })) {
+        update(app, Event::Stop)
+    } else {
+        Task::none()
+    }
+}
+
 /// Whether a voice message is being recorded or waits in a room still
 /// listed. One whose room is gone, as a direct message closed, can't be
 /// reached: it used to keep every other room from recording one.

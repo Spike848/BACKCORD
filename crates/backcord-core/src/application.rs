@@ -881,6 +881,15 @@ pub struct Editing {
     pub silent: bool,
 }
 
+/// An edit on its way to Discord, as it was saved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Saving {
+    pub edit: Editing,
+    /// What was written in the composer and went as this edit, with Message
+    /// Burst or Sed Edit: refused, it goes back there.
+    pub joined: Option<String>,
+}
+
 /// The inbox's messages: those of its Mentions tab, or of its Unreads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inbox {
@@ -1443,6 +1452,9 @@ pub struct AppState {
     /// the bar that jumps back to it is gone.
     pub caught_up: bool,
     pub sending: Option<String>,
+    /// The edits Discord hasn't answered yet. They hold back no message, only
+    /// another save of the same one.
+    pub saving: Vec<Saving>,
     /// The selected room's message the user is asked to confirm deleting.
     pub confirm_delete: Option<String>,
     /// More messages deleted with it, picked together: the question asks
@@ -9256,22 +9268,18 @@ impl Application {
             Event::EditResult { room, item, result } => {
                 // A scheduled message Message Burst joined to it.
                 self.scheduled_edited(&room, &item, result.is_ok());
-                if self.state.sending.as_ref() == Some(&room) {
-                    self.state.sending = None;
-                }
+                let sent = self.state.edit_answered(&room, &item);
                 match result {
                     Ok(()) => {
-                        if self
-                            .state
-                            .edit
-                            .as_ref()
-                            .is_some_and(|edit| edit.room == room && edit.item == item)
-                        {
-                            self.state.edit = None;
+                        if let Some(Saving { edit: sent, .. }) = sent {
+                            self.state.edit_saved(sent);
                         }
                         self.state.notice = None;
                     }
-                    Err(error) => self.state.notice = Some(error),
+                    Err(error) => {
+                        self.state.notice = Some(error);
+                        return self.edit_refused(sent);
+                    }
                 }
             }
             Event::Forwarded { room, result } => self.forwarded(room, result),

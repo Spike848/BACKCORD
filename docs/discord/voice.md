@@ -20,8 +20,10 @@ popout, which BACKCORD doesn't have. Calls start with the microphone on unless
 the account was last muted or deafened, in a call or from the account card out
 of one, whichever came last: as in Discord's client, that outlives the call, a
 restart, a crash and a kill (`Layout::hushed` in `layout.json`, by account,
-written as it changes), and the card shows it before any call. The chat
-windows of Pop Out Chat share it both ways, and a mic test's deafening isn't
+written as it changes, and noted first in `layout.json.now`, which doesn't wait
+for a busy disk), and the card shows it before any call. The chat
+windows of Pop Out Chat share it both ways, at once and in a call too (muted in
+one, the call in the main window is muted), and a mic test's deafening isn't
 kept. Rejoin Voice joins so too, and muted from a file that doesn't say. Mute and deafen show in Discord, and a voice gate
 sends audio only during speech. Audio goes through `audio_io.rs`, PulseAudio
 on Linux and WASAPI on Windows, and libwebrtc's processing module; see the
@@ -50,6 +52,10 @@ server then answers 4006 (Session is no longer valid) once the move has
 ended the old call: the call keeps waiting, BACKCORD asks where it is, and
 it follows to the fresh server Discord names. Leaving, muting and deafening
 work while it connects there.
+After an outage longer than the connection's own tries, the call first goes
+back to the server it had, as Discord names none for a call that hasn't
+moved, and asks for one only when that server refuses it (`return_to`); in a
+new gateway session, which isn't in the call, it asks at once.
 A stream moves the same way, with a new `STREAM_CREATE` and
 `STREAM_SERVER_UPDATE`: sharing sends to the new server, after waiting up to
 75 s for it when the old connection of a live stream ends (the gateway may
@@ -414,8 +420,13 @@ words too, so the session keeps what it said last (`Said` in
 resumes: a mute, a deafen, a camera or a leave Discord missed is said again,
 as are a join still waited for and the end of the account's own stream while
 Discord still shows it live. When it's back in a new session, which Discord
-doesn't count in the call, BACKCORD asks for the channel again and moves the
-call to the voice server it names. The new session knows none of the call's
+doesn't count in the call, BACKCORD waits for the session's voice states, asks
+for the channel again and moves the call to the voice server it names; but if
+another client of the account has it in voice since (`taken_over`), the call
+ends here instead, as when that's told live. On Windows a sleep of a minute or
+more ends the call as the computer wakes (`slept_through`): the minute's
+timer doesn't count hours asleep, and waking used to join again with the
+microphone open. The new session knows none of the call's
 streams either, so once the call is joined BACKCORD goes live again, with the
 screen captured all along, and asks again for each stream it watches
 (`Share::again`, `Watch::again`), whose tile and pop-out stay meanwhile. A

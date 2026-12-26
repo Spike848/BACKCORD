@@ -518,6 +518,31 @@ fn a_saved_zoom_too_large_for_the_window_comes_down_to_its_room() {
     assert_eq!(kept, Some(1.8), "the saved level stays for a larger screen");
 }
 
+/// iced tells an opened window's size twice; the second, in the units of the
+/// zoom it opened with, was taken for a smaller window, and the pickers
+/// opened away from their button.
+#[test]
+fn a_size_told_twice_as_the_zoom_comes_down_is_the_same_window() {
+    let folder = tempfile::tempdir_in(super::local()).expect("test folder");
+    std::fs::write(folder.path().join("layout.json"), r#"{"zoom": 1.8}"#).expect("the layout");
+    let mut app = super::start(&folder, true);
+    let opened = app.shell.frame;
+    let _ = app.update(Message::Shell(Event::Resized(opened)));
+    let fitted = app.shell.frame;
+    let _ = app.update(Message::Shell(Event::Resized(opened)));
+    assert!(
+        (app.shell.frame.width - fitted.width).abs() < 0.5
+            && (app.shell.frame.height - fitted.height).abs() < 0.5,
+        "{:?} after {fitted:?}",
+        app.shell.frame
+    );
+    // The next is the window's own.
+    let _ = app.update(Message::Shell(Event::Resized(iced::Size::new(
+        840.0, 570.0,
+    ))));
+    assert_eq!(app.shell.frame, iced::Size::new(840.0, 570.0));
+}
+
 #[test]
 fn ctrl_and_the_wheel_zoom_and_nothing_scrolls() {
     use iced::mouse;

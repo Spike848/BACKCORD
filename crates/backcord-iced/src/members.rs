@@ -76,6 +76,9 @@ pub struct Roster {
     pub asked: usize,
     /// The header's toggle hid the list.
     pub hidden: bool,
+    /// Where there's no room for it beside the chat: the header's toggle
+    /// opened it over the chat, until another conversation opens.
+    pub over: bool,
     /// The width the list had as its edge was pressed, while it's dragged.
     pub drag: Option<f32>,
     /// User Voice Show: where each person in a voice channel this account
@@ -155,6 +158,7 @@ impl Roster {
             scroll: crate::sync::Scroll::new(height),
             asked: 0,
             hidden: false,
+            over: false,
             drag: None,
             voices: HashMap::new(),
         }
@@ -176,9 +180,13 @@ pub fn width(layout: &crate::layout::Layout) -> f32 {
 }
 
 /// The list's width in a window `window` wide: narrower than it's kept
-/// where the chat beside it would be left less than it reads in.
+/// where the chat beside it would be left less than it reads in, and all the
+/// chat's where it lies over it ([`crate::conversation::side_alone`]).
 pub fn fitted(window: f32, layout: &crate::layout::Layout) -> f32 {
     let column = crate::conversation::column_width(window, layout);
+    if crate::conversation::side_alone(window, layout) {
+        return column;
+    }
     width(layout)
         .min(column - crate::conversation::CHAT_LEAST)
         .max(LEAST)
@@ -392,7 +400,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.ask()
         }
         Event::Toggle => {
-            app.roster.hidden = !app.roster.hidden;
+            if crate::conversation::side_alone(app.window.width, &app.layout) {
+                app.roster.over = !app.roster.over;
+            } else {
+                app.roster.hidden = !app.roster.hidden;
+            }
             // Hidden, the list lets its lines and pictures go.
             Task::batch([app.sync(), app.ask()])
         }

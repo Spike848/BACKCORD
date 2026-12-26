@@ -30,6 +30,9 @@ pub const DEFAULT_FILE_BUDGET_MB: u64 = 250;
 pub const LARGEST_FILE: u64 = 50 * 1024 * 1024;
 /// How long changes rest before the log is written: one write for a burst.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
+/// How many times BACKCORD tries to write the log as it closes, a second
+/// each, while another window is writing it.
+const LAST_TRIES: usize = 5;
 /// How many entries are written apart from the log before it's written
 /// whole again: a busy account logs one every few seconds, and a full log is
 /// megabytes. None that names a saved file is: a BACKCORD before 1.9.9 reads
@@ -697,8 +700,9 @@ fn load(me: &str) {
     VERSION.fetch_add(1, Ordering::Relaxed);
     // BACKCORD ended without closing: what was written apart goes in the whole
     // log at once.
-    if whole {
-        save(true, false);
+    if whole && !save(true, false, false) {
+        store().log.fold();
+        write_later();
     }
     tidy_files();
 }
@@ -727,8 +731,8 @@ fn take_theirs() {
     let written = cache::message_log_written();
     let session = {
         let mut store = store();
-        // Gone, as a window that no longer keeps it leaves it, or one that
-        // clears it until it writes an empty one: this one's goes there whole.
+        // Gone, as a window that no longer keeps it leaves it: this one's goes
+        // there whole.
         if written[0].is_none() {
             store.log.rewrite |= store.log.kept > 0;
         }
@@ -757,14 +761,28 @@ fn take_theirs() {
     VERSION.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Whether the log on disk isn't as this window last read or wrote it.
+fn theirs_differ() -> bool {
+    let written = cache::message_log_written();
+    let store = store();
+    let known = store.disk.as_ref().map(|disk| disk.written);
+    store.on_disk() && known != Some(written)
+}
+
 /// Looks whether another window on this account changed the log on disk, on
-/// a thread of its own, as the window shows it.
+/// a thread of its own, one at a time, while the window shows it.
 pub fn look_again() {
-    if cache::keeps_files() {
+    static LOOKING: AtomicBool = AtomicBool::new(false);
+    if cache::keeps_files() && !LOOKING.swap(true, Ordering::AcqRel) {
         std::thread::spawn(|| {
-            let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-            let _held = cache::hold_message_log();
-            take_theirs();
+            if theirs_differ() {
+                let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+                // One still writing it is looked at again the next time.
+                if let Ok(_held) = cache::hold_message_log() {
+                    take_theirs();
+                }
+            }
+            LOOKING.store(false, Ordering::Release);
         });
     }
 }
@@ -812,30 +830,53 @@ pub fn remove(id: &str, at: u64) {
 
 /// Empties the log, on disk too, with its files.
 pub fn clear() {
-    {
+    let session = {
         let mut store = store();
         store.left = None;
         store.log = Log {
             rewrite: true,
             ..Log::default()
         };
-    }
+        store.session
+    };
     VERSION.fetch_add(1, Ordering::Relaxed);
     if cache::keeps_files() {
-        std::thread::spawn(|| {
-            {
-                let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-                let _held = cache::hold_message_log();
-                cache::clear_message_log();
-                let mut store = store();
-                store.named = None;
-                // Those logged meanwhile may have been written, and gone.
-                store.log.rewrite = true;
+        std::thread::spawn(move || {
+            // While another window writes it, it's tried again, others let
+            // write in between: what they write is without what was cleared.
+            while !empty(session) {
+                std::thread::sleep(SAVE_AFTER);
             }
-            // Written over, should the file not have let itself be deleted.
+            // Those logged meanwhile go there again, and an empty one where
+            // it couldn't be written.
             changed();
         });
     }
+}
+
+/// Empties the log on disk, if `session` is still the cache's; false while another
+/// window is writing it.
+fn empty(session: u64) -> bool {
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let Ok(_held) = cache::hold_message_log() else {
+        return false;
+    };
+    // Switched to another account meanwhile, it would be that one's log.
+    if cache::current_session() != session {
+        return true;
+    }
+    let emptied = cache::clear_message_log();
+    {
+        let mut store = store();
+        store.named = None;
+        // Those logged meanwhile may have been written, and gone.
+        store.log.kept = 0;
+        store.log.rewrite = !emptied || !store.log.entries.is_empty();
+    }
+    if emptied {
+        wrote(session, Marks::default());
+    }
+    true
 }
 
 /// A deleted message's file as it was kept, by its name in the folder.
@@ -898,6 +939,11 @@ fn changed() {
     if !with_settings(|settings| settings.keep) || !cache::keeps_files() {
         return;
     }
+    write_later();
+}
+
+/// Writes the log in a while, once for the changes until then.
+fn write_later() {
     if !SAVING.swap(true, Ordering::AcqRel) {
         std::thread::spawn(|| {
             std::thread::sleep(SAVE_AFTER);
@@ -910,29 +956,42 @@ fn changed() {
 /// Writes the changes still waiting to be, as BACKCORD closes, all in the whole
 /// log: the next BACKCORD may be one that reads nothing else.
 pub fn flush() {
-    save(true, SAVING.swap(false, Ordering::AcqRel));
+    let waiting = SAVING.swap(false, Ordering::AcqRel);
+    for left in (0..LAST_TRIES).rev() {
+        if save(true, waiting, left == 0) {
+            return;
+        }
+    }
 }
 
-/// Writes what changed of the log.
+/// Writes what changed of the log, later if another window is writing it.
 fn write() {
-    save(false, true);
+    if !save(false, true, false) {
+        write_later();
+    }
 }
 
 /// Writes what changed of the log, unless it isn't kept, wasn't read yet, or
 /// is the account's before a switch. To `fold` is to write all of it when
 /// some is only written apart, and nothing otherwise, but for a change
-/// `waiting`.
-fn save(fold: bool, waiting: bool) {
+/// `waiting`. False when another window is still writing the log and this isn't
+/// the `last` try, with nothing written: over that one's, what it took out came
+/// back.
+fn save(fold: bool, waiting: bool, last: bool) -> bool {
     let writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     if !with_settings(|settings| settings.keep) {
-        return;
+        return true;
     }
-    let held = cache::hold_message_log();
+    let held = match cache::hold_message_log() {
+        Ok(held) => held,
+        Err(cache::MessageLogBusy) if !last => return false,
+        Err(cache::MessageLogBusy) => None,
+    };
     take_theirs();
     let (part, session, marks) = {
         let mut store = store();
         if !store.on_disk() || (fold && !store.log.fold() && !waiting) {
-            return;
+            return true;
         }
         let marks = Marks::of(&store.log.entries);
         (store.log.part(), store.session, marks)
@@ -942,7 +1001,7 @@ fn save(fold: bool, waiting: bool) {
         Part::Latest(entries) => {
             cache::keep_message_log_latest((!entries.is_empty()).then_some(&entries));
             wrote(session, marks);
-            return;
+            return true;
         }
     };
     let kept = cache::keep_message_log(Some(&entries));
@@ -967,6 +1026,7 @@ fn save(fold: bool, waiting: bool) {
     if !gone.is_empty() {
         tidy(&gone);
     }
+    true
 }
 
 /// Notes the log on disk as this window just wrote it, with the entries

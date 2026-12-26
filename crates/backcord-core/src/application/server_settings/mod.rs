@@ -291,8 +291,18 @@ impl ServerSettings {
                     dialog.sending = false;
                     dialog.error = Some(error());
                 }
-                if let Some(dialog) = page.prune.as_mut().filter(|dialog| dialog.pruning) {
+                let counting =
+                    |dialog: &PruneDialog| dialog.count.is_none() && dialog.error.is_none();
+                if let Some(dialog) = page
+                    .prune
+                    .as_mut()
+                    .filter(|dialog| dialog.pruning || counting(dialog))
+                {
                     dialog.pruning = false;
+                    dialog.error = Some(error());
+                }
+                if let Some(dialog) = page.list.as_mut().filter(|dialog| dialog.finding) {
+                    dialog.finding = false;
                     dialog.error = Some(error());
                 }
             }

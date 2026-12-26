@@ -109,7 +109,10 @@ The sidebar's right edge and the member list's left are each a kit
 sets `sidebar_width` or `members_width` in the layout, within the panel's
 limits and what leaves the conversation 420 px, and letting go writes it;
 a double click unsets it. In a small window the member list shows narrower
-than it's kept, so the chat keeps 200 px (`members::fitted`). Everything that
+than it's kept, so the chat keeps 200 px (`members::fitted`); with no room
+for both (`conversation::side_alone`) it waits for its button in the header,
+then lies over the chat as a search's results do, until another conversation
+opens. Everything that
 places itself by either panel reads `sidebar::width`, `members::fitted` or `conversation::navigation`,
 never the panels' own widths.
 

@@ -127,6 +127,41 @@ fn a_channels_webhooks_open_closed_and_hold_back_a_changed_one_once() {
     assert_eq!(screen(&app).section, ChannelSection::Permissions);
 }
 
+/// Delete Channel closed the settings over a webhook's draft, unasked.
+#[test]
+fn delete_channel_holds_back_a_changed_webhook_once() {
+    let mut app = managed();
+    change_server(&mut app, |server| {
+        let bits = permission::MANAGE_CHANNELS | permission::MANAGE_WEBHOOKS;
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 2,
+                                            "permissions": bits.to_string()}),
+        );
+    });
+    assert!(app.may_delete_channel(NEWS));
+    input(
+        &mut app,
+        ChannelInput::Section(ChannelSection::Integrations),
+    );
+    app.apply(Event::ChannelWebhooksLoaded {
+        room: NEWS.into(),
+        result: Ok(vec![hook("1")]),
+    });
+    input(
+        &mut app,
+        ChannelInput::Webhook(WebhookInput::Open("1".into())),
+    );
+    input(
+        &mut app,
+        ChannelInput::Webhook(WebhookInput::Name("Deploys".into())),
+    );
+    input(&mut app, ChannelInput::Delete);
+    let page = screen(&app).webhooks.clone().expect("still open");
+    assert!(page.error.is_some());
+    input(&mut app, ChannelInput::Delete);
+    assert!(app.state.channel_settings.is_none());
+}
+
 /// What a notification's click asks before it closes them: a draft holds
 /// them however often it's asked, and says so.
 #[test]

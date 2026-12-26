@@ -161,12 +161,19 @@ and the app uses them with its one `Message`, so nothing is mapped:
   whole line; `Elide` draws it back by the difference from a plain line's.
   A plain line's place and the ellipsis' width are worked out once for
   each font and size, so a row that comes into view shapes only its own
-  words. A gradient role's name is one text whose letters have their own
+  words. Right to left it keeps the text's start too, with the "…" left of
+  it. A gradient role's name is one text whose letters have their own
   colours, drawn at once; only while its colours flow, or while what it's
   in fades, is it drawn again for each letter.
   `shade` draws a dark copy a pixel down and right under it, as the call
   tiles' names have; `glow` faint copies round it in its colour, as the
   call's status has with Themes' Neon icons and text.
+- `bidi`: where a selection's boxes and the caret are in text that runs
+  right to left or mixes both ways (`marked`, `selection`), for `Field`,
+  `Piece` and `Selectable`: iced's own take every line to run one way, and
+  iced's caret panics before a number that begins a Hebrew line. A one-line
+  field shows such text at its right, and its hint ends in "…" where the
+  field is too narrow for it.
 - `Piece::elided`: the same cut for a line with styles or pictures in it.
   A line people wrote goes through it, never through plain text, so no
   `<:name:id>` or `**` shows: `Ctx::body_line` draws a line that

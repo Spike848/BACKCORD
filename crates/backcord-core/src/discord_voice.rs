@@ -67,6 +67,21 @@ fn in_call(snapshot: &Snapshot, channel: &str, me: &str) -> bool {
         .any(|member| member.user_id == me && !member.elsewhere)
 }
 
+/// Whether another client of this account has it in a call, seen from a new
+/// session: one this client's own `before` left behind isn't.
+fn taken_over(snapshot: &Snapshot, me: &str, before: &str) -> bool {
+    snapshot.voice.values().flatten().any(|member| {
+        member.user_id == me && member.elsewhere && member.session.as_deref() != Some(before)
+    })
+}
+
+/// Whether the computer slept so long between two looks that the call ended
+/// meanwhile, `since` and `awake` being the time between them with and
+/// without its sleep.
+fn slept_through(since: Duration, awake: Duration) -> bool {
+    since.saturating_sub(awake) >= GATEWAY_GRACE
+}
+
 /// What the call says about its end-to-end encryption.
 fn alarm_words(alarm: Alarm) -> &'static str {
     match alarm {
@@ -573,6 +588,29 @@ async fn follow_channel(
             Err(None)
         }
     }
+}
+
+/// Connects the call again after its connection was lost, as in an outage
+/// of the network longer than its own tries: on `server`, where it was, while
+/// that has it still, as Discord names no server for a call that hasn't
+/// moved; refused there, it asks Discord for one.
+async fn return_to(
+    mover: Mover,
+    discord: Discord,
+    guild: String,
+    channel: String,
+    server: VoiceServer,
+) -> Result<(VoiceServer, bool), Option<&'static str>> {
+    match tokio::time::timeout(MOVE_TIMEOUT, mover.move_to(&server, &channel)).await {
+        // Muted or deafened meanwhile, Discord may not have heard of it.
+        Ok(Ok(())) => return Ok((server, true)),
+        Ok(Err(error)) => tracing::info!(
+            error = format!("{error:#}"),
+            "the call's voice server doesn't take it back; asking Discord for one"
+        ),
+        Err(_) => tracing::info!("the call's voice server doesn't answer; asking Discord for one"),
+    }
+    follow_channel(mover, discord, guild, channel, None).await
 }
 
 /// Ringing the others for a DM call this account started: whether Discord
@@ -1323,15 +1361,51 @@ pub(crate) async fn call(
         // Discord's state as it last had this account in the call: with the
         // gateway away it knows nobody in it, until the call is joined again.
         let mut known = discord_states.borrow().clone();
+        // When the call last looked, with and without the computer's sleep.
+        let mut looked = (std::time::Instant::now(), crate::clock::awake());
         loop {
-            if rejoin && following.is_none() && !gateway_away {
+            // The gateway's grace doesn't count hours asleep: waking put the
+            // person back in the channel, microphone open, on its own. No
+            // error, which Anti-Disconnect would join again after.
+            let now = (std::time::Instant::now(), crate::clock::awake());
+            let before = std::mem::replace(&mut looked, now);
+            if slept_through(
+                now.0.duration_since(before.0),
+                now.1.saturating_sub(before.1),
+            ) {
+                tracing::info!("the computer slept through the call; ending it");
+                break;
+            }
+            // A new session says who is in voice a little after it's online.
+            if rejoin
+                && following.is_none()
+                && !gateway_away
+                && !discord_states.borrow().voice_unknown
+            {
                 rejoin = false;
+                if taken_over(&discord_states.borrow(), &me, &server.session_id) {
+                    // As `Live::VoiceElsewhere`, which a new session doesn't
+                    // tell of what happened before it.
+                    tracing::info!("in voice on another client; ending the call here");
+                    break;
+                }
                 let joined = in_call(&discord_states.borrow(), &channel, &me);
-                if dropped || !joined {
+                if dropped && joined {
+                    // Resumed, and still in the call as Discord has it: only
+                    // the voice connection is missing.
+                    tracing::info!("back on the gateway session; connecting the call again");
+                    following = Some(Box::pin(return_to(
+                        call.mover(),
+                        discord.clone(),
+                        guild.to_owned(),
+                        channel.clone(),
+                        server.clone(),
+                    )));
+                } else if !joined {
                     // Back in a new session, which isn't in the call: it
                     // joins again without leaving, as Discord's client.
                     tracing::info!("back on a new gateway session; asking for the call again");
-                    renewing |= !joined;
+                    renewing = true;
                     following = Some(Box::pin(follow_channel(
                         call.mover(),
                         discord.clone(),
@@ -2510,11 +2584,11 @@ pub(crate) async fn call(
                         }
                     }
                 }
-                () = &mut lost, if dropped && following.is_none() && !gateway_away => {
+                () = &mut lost, if dropped && following.is_none() && !gateway_away && !rejoin => {
                     // Discord still counts this account in the call, so its
                     // voice server gave the session up (4006), or the network
-                    // was away: the call asks for a server again, as Discord's
-                    // client does. Once in a while only, and not after being
+                    // was away: the call goes back to its server, or asks for
+                    // one again, as Discord's client does. Once in a while only, and not after being
                     // disconnected, which takes the account out of the call.
                     let lately = asked_again.is_some_and(|at| at.elapsed() < ASK_AGAIN);
                     if !moving.asks(lately) || !in_call(&discord_states.borrow(), &channel, &me) {
@@ -2522,13 +2596,14 @@ pub(crate) async fn call(
                     }
                     tracing::info!("the voice connection is lost; asking for the call again");
                     asked_again = Some(tokio::time::Instant::now());
-                    following = Some(Box::pin(follow_channel(
-                        call.mover(),
-                        discord.clone(),
-                        guild.to_owned(),
-                        channel.clone(),
-                        None,
-                    )));
+                    let (mover, discord) = (call.mover(), discord.clone());
+                    let (guild, channel) = (guild.to_owned(), channel.clone());
+                    // Moved, its old channel's server is no place for it.
+                    following = Some(if moving.moved {
+                        Box::pin(follow_channel(mover, discord, guild, channel, None))
+                    } else {
+                        Box::pin(return_to(mover, discord, guild, channel, server.clone()))
+                    });
                 }
                 () = &mut gateway_lost, if gateway_away => bail!(GATEWAY_LOST),
                 changed = discord_states.changed() => {

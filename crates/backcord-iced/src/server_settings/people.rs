@@ -77,6 +77,12 @@ const ROOMY: f32 = 800.0;
 /// headings take what they need first.
 pub(super) const MEMBER_COLUMNS: [u16; 6] = [20, 17, 17, 14, 19, 11];
 const MEMBER_COLUMNS_TIGHT: [u16; 6] = [18, 18, 20, 17, 17, 12];
+/// On the smallest pages the names come before the headings: theirs was
+/// an ellipsis alone.
+const MEMBER_COLUMNS_SMALL: [u16; 6] = [32, 15, 15, 13, 15, 10];
+const SMALL_PAGE: f32 = 600.0;
+/// The room a countdown with its days takes, the least its column has.
+const COUNTDOWN: f32 = 96.0;
 pub(super) const JOIN_COLUMN: usize = 3;
 /// Invites' columns' shares, near Discord's 4, 3, 1, 2 and 2, with
 /// room for "Bypass Join Applications" and a countdown.
@@ -543,6 +549,8 @@ impl<'a> View<'a> {
         let roomy = self.roomy();
         let shares = if roomy {
             MEMBER_COLUMNS
+        } else if self.page_width() < SMALL_PAGE {
+            MEMBER_COLUMNS_SMALL
         } else {
             MEMBER_COLUMNS_TIGHT
         };
@@ -720,7 +728,11 @@ impl<'a> View<'a> {
 
     /// Whether the page has room for every part of a table.
     pub(super) fn roomy(self) -> bool {
-        crate::sheet::page_width(self.cx.look.window.width, true) >= ROOMY
+        self.page_width() >= ROOMY
+    }
+
+    fn page_width(self) -> f32 {
+        crate::sheet::page_width(self.cx.look.window.width, true)
     }
 
     /// A date and time in full, of Unix milliseconds: "Nov 30, 2026 15:04".
@@ -1294,7 +1306,7 @@ impl<'a> View<'a> {
         if page.invites.is_empty() {
             return parts.into();
         }
-        let headings = invite_headings(theme);
+        let headings = invite_headings(self.cx.look);
         let roles = app.server_roles(&core.server);
         let alpha = if paused { PAUSED } else { 1.0 };
         let list = column(
@@ -1345,13 +1357,32 @@ fn pause_chip<'a>(theme: &Theme, label: &'static str, until: Option<u64>) -> Ele
         .into()
 }
 
+/// How wide Invites' countdowns' column is: its share, or on a page too
+/// narrow for that what they take.
+fn countdown_width(look: crate::look::Look<'_>) -> Length {
+    if crate::sheet::page_width(look.window.width, false) < SMALL_PAGE {
+        Length::Fixed(COUNTDOWN)
+    } else {
+        Length::FillPortion(INVITE_COLUMNS[3].1)
+    }
+}
+
 /// Invites' column headings.
-pub(crate) fn invite_headings<'a>(theme: &Theme) -> Element<'a, Message> {
+pub(crate) fn invite_headings<'a>(look: crate::look::Look<'_>) -> Element<'a, Message> {
     columns(
         INVITE_COLUMNS
             .iter()
-            .map(|(words, share)| {
-                heading(backcord_iced_kit::i18n::tr(words), 16.0, theme.text, *share)
+            .enumerate()
+            .map(|(place, (words, share))| {
+                let words = backcord_iced_kit::i18n::tr(words);
+                let width = if place == 3 {
+                    countdown_width(look)
+                } else {
+                    Length::FillPortion(*share)
+                };
+                container(elide(words).size(16).font(MEDIUM).color(look.theme.text))
+                    .width(width)
+                    .into()
             })
             .collect(),
         8.0,
@@ -1455,7 +1486,7 @@ pub(crate) fn invite_row<'a>(
             .font(Font::MONOSPACE)
             .color(ink(theme.text)),
         )
-        .width(Length::FillPortion(INVITE_COLUMNS[3].1))
+        .width(countdown_width(cx.look))
         .clip(true)
         .into(),
         container(invite_roles(

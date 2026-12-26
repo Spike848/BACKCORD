@@ -31,13 +31,13 @@ pub use discord::blocked_pictures;
 mod extras;
 #[cfg(test)]
 pub use extras::PluginGroup;
-pub(super) use extras::list_plugins;
 pub use extras::music_presence;
 pub use extras::{
     AUTO_STATUS_FIELD, Extra, PluginSwitch, apply_av, apply_local_decoration, auto_bump,
     auto_delete, auto_voice_status, custom_activity, emulate_platform, fake_nitro,
     relationship_notifier, timed_messages,
 };
+pub(super) use extras::{apply_virtual_camera, list_plugins};
 mod chatwin_page;
 mod compose_plus;
 mod composing;
@@ -1821,7 +1821,7 @@ impl Settings {
             }
             Pref::VirtualCamera(on) => {
                 prefs.virtual_camera = Some(on);
-                apply_av(prefs);
+                extras::apply_virtual_camera(cx);
                 cx.keep("virtual_camera", on);
             }
             Pref::SilentCalls(on) => {

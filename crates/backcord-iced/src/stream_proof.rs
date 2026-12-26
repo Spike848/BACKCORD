@@ -88,6 +88,16 @@ impl App {
             && prefs.stream_proof_blur.unwrap_or(true)
     }
 
+    /// A chat window: the main one says whether it's on, and how it hides.
+    pub(crate) fn told_stream_proof(&mut self, on: bool) -> Task<Message> {
+        self.stream_proof.by_itself = false;
+        if self.stream_proof.active == on {
+            self.refresh_stream_proof()
+        } else {
+            self.set_stream_proof(on)
+        }
+    }
+
     fn set_stream_proof(&mut self, on: bool) -> Task<Message> {
         if self.stream_proof.active == on {
             return Task::none();

@@ -377,7 +377,7 @@ struct State {
     width: f32,
     paragraph: Paragraph,
     /// Where an elided line is cut, and the ellipsis drawn there.
-    cut: Option<(f32, Paragraph)>,
+    cut: Option<Cut>,
     /// Where each span's text is, by the span's place, in order: worked out
     /// once as it's shaped, as every redraw asks for it.
     regions: Vec<(usize, Rectangle)>,
@@ -386,6 +386,18 @@ struct State {
     reported: Option<Mark>,
     /// The span under the pointer whose link has a title, and the title.
     titled: Option<(usize, String)>,
+}
+
+/// Where an elided line is cut.
+struct Cut {
+    /// How wide what's kept of the line is.
+    kept: f32,
+    /// How far left of the piece the line is drawn: right to left its right
+    /// end is kept, after the ellipsis.
+    shift: f32,
+    /// Where the ellipsis is drawn in the piece.
+    at: f32,
+    tail: Paragraph,
 }
 
 /// Where the byte `index` of `line`, as laid out with its [`PAD`]s, is in
@@ -441,9 +453,31 @@ fn pads_in(
 }
 
 impl State {
-    /// How much of the piece's width its text takes: up to the cut.
-    fn seen(&self, bounds: Rectangle) -> f32 {
-        self.cut.as_ref().map_or(bounds.width, |(at, _)| *at)
+    /// Where the text is laid from, in a piece at `bounds`.
+    fn placed(&self, bounds: Rectangle) -> Rectangle {
+        Rectangle {
+            x: bounds.x - self.cut.as_ref().map_or(0.0, |cut| cut.shift),
+            ..bounds
+        }
+    }
+
+    /// The part of the piece its text shows in: up to the cut.
+    fn seen(&self, bounds: Rectangle) -> Rectangle {
+        match &self.cut {
+            Some(cut) => Rectangle {
+                x: self.placed(bounds).x + cut.from(),
+                width: cut.kept,
+                ..bounds
+            },
+            None => bounds,
+        }
+    }
+
+    /// Whether what's at `region` of the text shows in a piece at `bounds`.
+    fn shows(&self, bounds: Rectangle, region: Rectangle) -> bool {
+        let seen = self.seen(bounds);
+        let x = self.placed(bounds).x + region.x;
+        x < seen.x + seen.width && (self.cut.is_none() || x + region.width > seen.x)
     }
 
     /// Where the span at `index` is, from the piece's top left: a region
@@ -504,19 +538,48 @@ fn one_line(content: &str, size: f32, line_height: f32) -> Paragraph {
 }
 
 /// Where a line shaped in `whole` is cut so that it and an ellipsis
-/// `tail` wide fit in `room`: the end of the last glyph that does.
-fn cut_across(whole: &Paragraph, room: f32, tail: f32) -> f32 {
-    let mut at = 0.0;
+/// `tail` wide fit in `room`: the end of the last glyph that does, from
+/// the side the line is read from.
+fn cut_across(whole: &Paragraph, room: f32, tail: Paragraph) -> Cut {
+    let wide = tail.min_width();
+    let mut cut = Cut {
+        kept: 0.0,
+        shift: 0.0,
+        at: 0.0,
+        tail,
+    };
     if let Some(run) = whole.buffer().layout_runs().next() {
+        let ends = run.glyphs.iter().map(|glyph| glyph.x + glyph.w);
+        let right = ends.fold(0.0, f32::max);
         for glyph in run.glyphs {
-            let end = glyph.x + glyph.w;
-            if end > room - tail {
+            let kept = if run.rtl {
+                right - glyph.x
+            } else {
+                glyph.x + glyph.w
+            };
+            if kept > room - wide {
                 break;
             }
-            at = end;
+            cut.kept = kept;
+        }
+        if run.rtl {
+            cut.shift = right - cut.kept - wide;
+        } else {
+            cut.at = cut.kept;
         }
     }
-    at
+    cut
+}
+
+impl Cut {
+    /// Where what's kept begins on the line as it's laid out.
+    fn from(&self) -> f32 {
+        if self.at < self.kept {
+            self.shift + self.tail.min_width()
+        } else {
+            0.0
+        }
+    }
 }
 
 impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
@@ -590,14 +653,13 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             state.regions = span_regions(&state.paragraph);
             state.cut = (self.elided && bounds.width > width + 0.5).then(|| {
                 let tail = one_line("…", self.size, self.line_height);
-                let at = cut_across(&state.paragraph, width, tail.min_width());
-                (at, tail)
+                cut_across(&state.paragraph, width, tail)
             });
         }
         let width = if self.fill {
             width
-        } else if let Some((at, tail)) = &state.cut {
-            (at + tail.min_width()).min(width)
+        } else if let Some(cut) = &state.cut {
+            (cut.kept + cut.tail.min_width()).min(width)
         } else {
             bounds.width.min(width)
         };
@@ -647,17 +709,18 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
     ) {
         let state = tree.state.downcast_mut::<State>();
         let bounds = layout.bounds();
+        let placed = state.placed(bounds);
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(at) = cursor.position_over(bounds)
                     && viewport.contains(at)
                 {
                     // A press on a link follows it.
-                    if let Some(link) = self.link_at(&state.paragraph, at - bounds.position()) {
+                    if let Some(link) = self.link_at(&state.paragraph, at - placed.position()) {
                         // Where the pointer is in the window, for a card to open beside.
                         let window = cursor.land().position().unwrap_or(at);
                         if let Some(spot) = self.spot {
-                            let local = Point::ORIGIN + (at - bounds.position());
+                            let local = Point::ORIGIN + (at - placed.position());
                             if let Some(region) =
                                 state.paragraph.hit_span(local).and_then(|index| {
                                     state
@@ -678,7 +741,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                     let Some(item) = self.item.clone().filter(|_| self.starts) else {
                         return;
                     };
-                    let mark = self.mark(&state.paragraph, at, bounds);
+                    let mark = self.mark(&state.paragraph, at, placed);
                     state.reported = Some(mark);
                     shell.publish((self.on_select)(Select::Start(mark, item)));
                     shell.capture_event();
@@ -688,19 +751,18 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                 if let Some(on) = self.on_link_menu
                     && let Some(at) = cursor.position_over(bounds)
                     && viewport.contains(at)
-                    && let Some(link) = self.link_at(&state.paragraph, at - bounds.position())
+                    && let Some(link) = self.link_at(&state.paragraph, at - placed.position())
                 {
                     shell.publish(on(link.to_owned()));
                 }
             }
             Event::Window(iced::window::Event::RedrawRequested(now)) => {
-                let seen = state.seen(bounds);
                 for (index, moving) in &self.moving {
                     for region in state.regions(*index) {
-                        if region.x >= seen {
+                        if !state.shows(bounds, region) {
                             continue;
                         }
-                        let at = square_in(bounds, region).position();
+                        let at = square_in(placed, region).position();
                         if let Some(due) = moving.redraw(at, viewport, *now) {
                             shell.request_redraw_at(due);
                         }
@@ -716,7 +778,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                         .filter(|at| viewport.contains(*at))?;
                     let index = state
                         .paragraph
-                        .hit_span(Point::ORIGIN + (at - bounds.position()))?;
+                        .hit_span(Point::ORIGIN + (at - placed.position()))?;
                     if let Some((_, at, says)) = self.dated.filter(|(dated, ..)| *dated == index) {
                         return Some((index, says(at)));
                     }
@@ -752,7 +814,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                     && viewport.contains(position)
                     && let Some(item) = &self.item
                 {
-                    let mark = self.mark(&state.paragraph, position, bounds);
+                    let mark = self.mark(&state.paragraph, position, placed);
                     if state.reported != Some(mark) {
                         state.reported = Some(mark);
                         shell.publish((self.on_select)(Select::To(mark, item.clone())));
@@ -776,7 +838,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         use iced::advanced::{Renderer as _, text::Renderer as _};
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
-        let seen = state.seen(bounds);
+        let (placed, seen) = (state.placed(bounds), state.seen(bounds));
         let range = match self.selected {
             Part::None => None,
             Part::All => Some((
@@ -793,15 +855,9 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         };
         if let Some((from, to)) = range {
             for run in state.paragraph.buffer().layout_runs() {
-                if let Some((x, width)) = run.highlight(from, to) {
-                    // An empty line in the middle of a selection shows a sliver.
-                    let width = if width < 1.0 && run.glyphs.is_empty() {
-                        4.0
-                    } else {
-                        width
-                    };
+                for (x, width) in crate::bidi::marked(&run, from, to) {
                     let rect = Rectangle::new(
-                        Point::new(bounds.x + x, bounds.y + run.line_top),
+                        Point::new(placed.x + x, bounds.y + run.line_top),
                         Size::new(width, run.line_height),
                     );
                     renderer.fill_quad(
@@ -811,7 +867,9 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                         },
                         self.highlight,
                     );
-                } else if run.glyphs.is_empty() && from.line < run.line_i && to.line > run.line_i {
+                }
+                // An empty line in the middle of a selection shows a sliver.
+                if run.glyphs.is_empty() && from.line < run.line_i && to.line > run.line_i {
                     let rect = Rectangle::new(
                         Point::new(bounds.x, bounds.y + run.line_top),
                         Size::new(4.0, run.line_height),
@@ -829,9 +887,10 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         // Inline code's and spoilers' grounds, struck text's line, and the
         // line under underlined text (Discord's `__text__`) and under the
         // link the pointer is on, as iced's rich text draws them.
-        let over = cursor
-            .position_in(bounds)
-            .and_then(|at| state.paragraph.hit_span(at));
+        let over = cursor.position_over(bounds).and_then(|at| {
+            let at = Point::ORIGIN + (at - placed.position());
+            state.paragraph.hit_span(at)
+        });
         let linked = |index: usize| {
             self.spans
                 .get(index)
@@ -844,7 +903,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                     .is_some_and(|link| self.unlined.is_none_or(|prefix| !link.starts_with(prefix)))
             })
         });
-        let translation = bounds.position() - Point::ORIGIN;
+        let translation = placed.position() - Point::ORIGIN;
         for (index, span) in self.spans.iter().enumerate() {
             let under = hovered == Some(index) || (led && span.link.is_none());
             if span.highlight.is_none() && !span.strikethrough && !span.underline && !under {
@@ -853,10 +912,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             // Only what shows of the paragraph: one that doesn't wrap runs
             // on past the piece, which its container clips.
             let shown = match state.cut {
-                Some(_) => Rectangle {
-                    width: seen,
-                    ..bounds
-                },
+                Some(_) => seen,
                 None => bounds.expand(4.0),
             };
             let regions: Vec<Rectangle> = state
@@ -916,37 +972,37 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                 }
             }
         }
-        if let Some((at, tail)) = &state.cut {
+        if let Some(cut) = &state.cut {
             // Clipped across to the cut only: marks above or below the
             // line show.
             let kept = Rectangle {
-                x: bounds.x,
-                width: seen,
+                x: seen.x,
+                width: seen.width,
                 ..*viewport
             };
             if let Some(kept) = kept.intersection(viewport) {
-                renderer.fill_paragraph(&state.paragraph, bounds.position(), self.color, kept);
+                renderer.fill_paragraph(&state.paragraph, placed.position(), self.color, kept);
             }
-            let after = Point::new(bounds.x + at, bounds.y);
-            renderer.fill_paragraph(tail, after, self.color, *viewport);
+            let after = Point::new(bounds.x + cut.at, bounds.y);
+            renderer.fill_paragraph(&cut.tail, after, self.color, *viewport);
         } else {
             renderer.fill_paragraph(&state.paragraph, bounds.position(), self.color, *viewport);
         }
         for (index, picture) in &self.pictures {
             for region in state.regions(*index) {
-                if region.x >= seen {
+                if !state.shows(bounds, region) {
                     continue;
                 }
-                let at = square_in(bounds, region);
+                let at = square_in(placed, region);
                 crate::widgets::draw_picture(renderer, picture, at, [0.0; 4], 1.0);
             }
         }
         for (index, moving) in &self.moving {
             for region in state.regions(*index) {
-                if region.x >= seen {
+                if !state.shows(bounds, region) {
                     continue;
                 }
-                moving.draw(renderer, square_in(bounds, region).position());
+                moving.draw(renderer, square_in(placed, region).position());
             }
         }
     }
@@ -963,7 +1019,8 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         let state = tree.state.downcast_ref::<State>();
         let (index, title) = state.titled.as_ref()?;
         let region = state.regions(*index).next()?;
-        let anchor = region + (layout.bounds().position() - Point::ORIGIN) + translation;
+        let placed = state.placed(layout.bounds());
+        let anchor = region + (placed.position() - Point::ORIGIN) + translation;
         Some(iced::advanced::overlay::Element::new(Box::new(Title {
             text: title.clone(),
             anchor,
@@ -983,8 +1040,10 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
     ) -> mouse::Interaction {
         let bounds = layout.bounds();
         let state = tree.state.downcast_ref::<State>();
-        if let Some(at) = cursor.position_in(bounds)
-            && self.link_at(&state.paragraph, at - Point::ORIGIN).is_some()
+        if let Some(at) = cursor.position_over(bounds)
+            && self
+                .link_at(&state.paragraph, at - state.placed(bounds).position())
+                .is_some()
         {
             return mouse::Interaction::Pointer;
         }
@@ -1303,11 +1362,74 @@ mod tests {
 
     #[test]
     fn a_line_is_cut_after_the_last_glyph_the_ellipsis_leaves_room_for() {
+        crate::testing::install_fonts();
         let whole = one_line("hello hello", 16.0, 22.0);
-        for room in [24.0, 40.0, whole.min_width() - 1.0] {
-            let at = cut_across(&whole, room, 10.0);
-            assert!(at > 0.0 && at + 10.0 <= room, "cut at {at} in {room}");
+        for room in [32.0, 48.0, whole.min_width() - 1.0] {
+            let tail = one_line("…", 16.0, 22.0);
+            let wide = tail.min_width();
+            let cut = cut_across(&whole, room, tail);
+            let at = cut.kept;
+            assert!(at > 0.0 && at + wide <= room, "cut at {at} in {room}");
+            assert_eq!((cut.at, cut.shift, cut.from()), (at, 0.0, 0.0));
         }
-        assert_eq!(cut_across(&whole, 5.0, 10.0), 0.0);
+        let cut = cut_across(&whole, 5.0, one_line("…", 16.0, 22.0));
+        assert_eq!(cut.kept, 0.0);
+    }
+
+    /// Its right end, where it's read from, with the ellipsis left of it:
+    /// cut from the left there was nothing but the ellipsis.
+    #[test]
+    fn a_line_right_to_left_keeps_its_right_end() {
+        crate::testing::install_fonts();
+        let whole = one_line("שלום עולם ושלום לכולם", 16.0, 22.0);
+        let full = whole.min_width();
+        let tail = one_line("…", 16.0, 22.0);
+        let wide = tail.min_width();
+        let room = full * 0.6;
+        let cut = cut_across(&whole, room, tail);
+        assert!(cut.kept > room * 0.5 && cut.kept + wide <= room);
+        assert_eq!(cut.at, 0.0, "the ellipsis at the left");
+        let glyphs = whole.buffer().layout_runs().next().expect("a line").glyphs;
+        let right = glyphs[0].x + glyphs[0].w;
+        assert!((cut.from() + cut.kept - right).abs() < 0.1);
+        assert!((cut.from() - cut.shift - wide).abs() < 0.1, "after it");
+    }
+
+    /// Where the direction turned at a word that didn't fit, the line didn't
+    /// end, and the word ran out of the room.
+    #[test]
+    fn a_word_after_a_turn_of_direction_wraps() {
+        crate::testing::install_fonts();
+        for text in [
+            "hello world and שלום עולם again",
+            "שלום עולם hello world ושלום again לכולם",
+            "price 20 שלום (hello) עולם, 45 more",
+        ] {
+            let whole = spanned(&[text], f32::INFINITY).min_width();
+            for room in (60..whole as usize).step_by(3) {
+                let paragraph = spanned(&[text], room as f32);
+                let mut seen = vec![false; text.len()];
+                for run in paragraph.buffer().layout_runs() {
+                    // Blanks may hang past the edge.
+                    let inked = run
+                        .glyphs
+                        .iter()
+                        .filter(|glyph| !text[glyph.start..glyph.end].trim().is_empty());
+                    for glyph in inked {
+                        assert!(
+                            glyph.x > -0.5 && glyph.x + glyph.w < room as f32 + 0.5,
+                            "{text:?} in {room}: {} at {}",
+                            &text[glyph.start..glyph.end],
+                            glyph.x
+                        );
+                        seen[glyph.start..glyph.end].fill(true);
+                    }
+                }
+                let lost = text
+                    .char_indices()
+                    .find(|(at, c)| !c.is_whitespace() && !seen[*at]);
+                assert_eq!(lost, None, "{text:?} in {room}");
+            }
+        }
     }
 }

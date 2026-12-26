@@ -52,7 +52,7 @@ use iced::{
 };
 
 use crate::{
-    field_emoji,
+    bidi, field_emoji,
     field_markdown::Mark,
     fonts::{REGULAR, SEMIBOLD},
 };
@@ -971,7 +971,14 @@ impl<M: Clone> Field<'_, M> {
             }
         }
         let most = (inner.editor.min_bounds().width + 1.0 - room).max(0.0);
-        inner.scroll_x = scroll.clamp(0.0, most);
+        // A line right to left ends at the right of all that room.
+        let first = inner.editor.buffer().layout_runs().next();
+        let (least, most) = if first.is_some_and(|run| run.rtl) {
+            (UNWRAPPED - room - most, UNWRAPPED - room)
+        } else {
+            (0.0, most)
+        };
+        inner.scroll_x = scroll.clamp(least, most);
     }
 
     /// Where the text's corner is drawn: the text's room, less the scroll.
@@ -1040,9 +1047,7 @@ impl<M: Clone> Field<'_, M> {
                 .layout_runs()
                 .filter(|run| (start.line..=end.line).contains(&run.line_i))
             {
-                if let Some((x, width)) = run.highlight(from, to)
-                    && width > 0.0
-                {
+                for (x, width) in bidi::marked(&run, from, to) {
                     let y = run.line_top + (self.line - PILL_HEIGHT) / 2.0;
                     boxes.push(Rectangle::new(
                         Point::new(origin.x + x - PILL_PAD, origin.y + y),
@@ -1079,7 +1084,7 @@ impl<M: Clone> Field<'_, M> {
 
     /// The caret's place, from the text's corner.
     fn caret(&self, inner: &Inner) -> Option<Point> {
-        match inner.editor.selection() {
+        match bidi::selection(&inner.editor) {
             Selection::Caret(point) => Some(point),
             Selection::Range(ranges) => ranges
                 .first()
@@ -1294,17 +1299,19 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     // window draws again until it's there, on the animations'
                     // even clock.
                     if self.caret_look.smooth
-                        && let Selection::Caret(to) = inner.editor.selection()
+                        && let Selection::Caret(to) = bidi::selection(&inner.editor)
                     {
                         let now = crate::widgets::motion::frame_time(*now);
                         let glide = match state.glide {
                             Some(glide) if glide.to == to => glide,
-                            Some(glide) => Glide {
+                            // Not where a one-line text's direction turns:
+                            // the other side is all its room away.
+                            Some(glide) if (glide.to.x - to.x).abs() < UNWRAPPED / 2.0 => Glide {
                                 from: glide.at(now),
                                 to,
                                 start: now,
                             },
-                            None => Glide {
+                            _ => Glide {
                                 from: to,
                                 to,
                                 start: now,
@@ -1783,18 +1790,38 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
             );
             let mut hint = state.hint.borrow_mut();
             if hint.as_ref().is_none_or(|(had, _)| *had != looks) {
-                let laid = iced::advanced::graphics::text::Paragraph::with_text(text::Text {
-                    content: looks.0.as_str(),
-                    bounds: text_bounds.size(),
-                    size: self.size.into(),
-                    line_height: LineHeight::Absolute(self.line.into()),
-                    font: self.font,
-                    align_x: text::Alignment::Default,
-                    align_y: iced::alignment::Vertical::Top,
-                    shaping: text::Shaping::Advanced,
-                    // As `fill_text` laid it out, whatever it was asked.
-                    wrapping: Wrapping::WordOrGlyph,
-                });
+                // A field a line tall cuts it there with "…"; a taller one
+                // wraps it.
+                let one = text_bounds.height < 2.0 * self.line;
+                let lay = |content: &str| {
+                    iced::advanced::graphics::text::Paragraph::with_text(text::Text {
+                        content,
+                        bounds: if one {
+                            Size::INFINITE
+                        } else {
+                            text_bounds.size()
+                        },
+                        size: self.size.into(),
+                        line_height: LineHeight::Absolute(self.line.into()),
+                        font: self.font,
+                        align_x: text::Alignment::Default,
+                        align_y: iced::alignment::Vertical::Top,
+                        shaping: text::Shaping::Advanced,
+                        wrapping: if one {
+                            Wrapping::None
+                        } else {
+                            Wrapping::WordOrGlyph
+                        },
+                    })
+                };
+                let room = text_bounds.width;
+                let whole = lay(&looks.0);
+                let laid = if one && whole.min_width() > room + 0.5 {
+                    let tail = lay("…").min_width();
+                    crate::elide::cut_to(&looks.0, &whole, room, tail, lay).1
+                } else {
+                    whole
+                };
                 *hint = Some((looks, laid));
             }
             if let Some((_, laid)) = &*hint {
@@ -1828,7 +1855,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
         }
         // The selection under the text.
         if state.focus.is_some()
-            && let Selection::Range(ranges) = inner.editor.selection()
+            && let Selection::Range(ranges) = bidi::selection(&inner.editor)
         {
             for range in ranges
                 .into_iter()
@@ -1896,26 +1923,25 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     .layout_runs()
                     .filter(|run| (start.line..=end.line).contains(&run.line_i))
                 {
-                    let Some((x, width)) = run.highlight(from, to) else {
-                        continue;
-                    };
-                    let left = origin.x + x;
-                    let base = origin.y + run.line_y + 2.0;
-                    // A zigzag a pixel at a time, two pixels high.
-                    for step in 0..width.max(0.0) as u32 {
-                        let rise = [0.0, 1.0, 2.0, 1.0][step as usize % 4];
-                        let dot = Rectangle::new(
-                            Point::new(left + step as f32, base + rise),
-                            Size::new(1.0, 1.0),
-                        );
-                        if let Some(dot) = text_bounds.expand(4.0).intersection(&dot) {
-                            renderer.fill_quad(
-                                renderer::Quad {
-                                    bounds: dot,
-                                    ..Default::default()
-                                },
-                                ink,
+                    for (x, width) in bidi::marked(&run, from, to) {
+                        let left = origin.x + x;
+                        let base = origin.y + run.line_y + 2.0;
+                        // A zigzag a pixel at a time, two pixels high.
+                        for step in 0..width.max(0.0) as u32 {
+                            let rise = [0.0, 1.0, 2.0, 1.0][step as usize % 4];
+                            let dot = Rectangle::new(
+                                Point::new(left + step as f32, base + rise),
+                                Size::new(1.0, 1.0),
                             );
+                            if let Some(dot) = text_bounds.expand(4.0).intersection(&dot) {
+                                renderer.fill_quad(
+                                    renderer::Quad {
+                                        bounds: dot,
+                                        ..Default::default()
+                                    },
+                                    ink,
+                                );
+                            }
                         }
                     }
                 }
@@ -1931,7 +1957,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                 .layout_runs()
                 .filter(|run| run.line_i == start.line)
             {
-                if let Some((x, width)) = run.highlight(from, to) {
+                for (x, width) in bidi::marked(&run, from, to) {
                     let line = Rectangle::new(
                         Point::new(origin.x + x, origin.y + run.line_y + 3.0),
                         Size::new(width, 1.0),
@@ -1950,7 +1976,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
         }
         if let Some(focus) = &state.focus
             && (focus.caret_shown() || (!self.caret_look.blink && focus.window_focused))
-            && let Selection::Caret(point) = inner.editor.selection()
+            && let Selection::Caret(point) = bidi::selection(&inner.editor)
         {
             let point = match state.glide {
                 Some(glide) if self.caret_look.smooth && glide.to == point => {
@@ -2381,6 +2407,54 @@ mod pointer_tests {
                 &mut Vec::new(),
             );
             assert_eq!(draft.text(), want);
+        }
+    }
+
+    /// Its text was at the far end of the room a one-line field lays out in,
+    /// out of sight.
+    #[test]
+    fn a_one_line_field_shows_text_right_to_left_at_its_right() {
+        install_fonts();
+        let draft = Draft::default();
+        let colors = Colors {
+            ground: Color::BLACK,
+            text: Color::WHITE,
+            placeholder: Color::WHITE,
+            selection: Color::WHITE,
+        };
+        let mut renderer = iced_test::futures::futures::executor::block_on(iced::Renderer::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            None,
+        ))
+        .expect("a headless renderer");
+        for words in ["שלום", &"שלום עולם ".repeat(20)] {
+            draft.reset(words);
+            let field = Field::new(
+                &draft,
+                Id::new("field"),
+                String::new(),
+                |_| Message::Nothing,
+                colors,
+            )
+            .single();
+            let _ = UserInterface::build(
+                container(field).width(200).height(50),
+                Size::new(200.0, 100.0),
+                Cache::default(),
+                &mut renderer,
+            );
+            let inner = draft.0.borrow();
+            let run = inner.editor.buffer().layout_runs().next().expect("a line");
+            let shown = run
+                .glyphs
+                .iter()
+                .filter(|glyph| {
+                    let x = glyph.x - inner.scroll_x;
+                    x >= 0.0 && x + glyph.w <= 200.0
+                })
+                .count();
+            assert!(shown >= 4, "{shown} letters of {words:?} in sight");
         }
     }
 

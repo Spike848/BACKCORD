@@ -242,3 +242,8 @@ iced_tiny_skia and carrying each marked change over.
    allocation, as in iced_wgpu's `text.rs`. Stock compared their sizes and
    not their words, so where rows changed places a name as wide as the one
    before it wasn't drawn. A test in `layer.rs`.
+38. `lib.rs` `Renderer::draw`, `whole_region`: a damaged region is drawn
+   again as every pixel it reaches into. At a scale that leaves its edges
+   within a pixel the clear rounded them, and an anti-aliased or partly
+   transparent quad had also drawn in the pixel past them, so a closed
+   menu's bottom row stayed on the screen. A test in `lib.rs`.

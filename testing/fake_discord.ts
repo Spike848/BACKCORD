@@ -58,7 +58,9 @@
 // seconds of a tone in every call Alice is in. POST /_control/voice-drop closes her call's voice
 // connections with 4015, as a voice server restarting does, for them to
 // resume with op 7, or with ?code=4006 gives her session up: it neither
-// resumes nor identifies again until op 4 asks for a voice server. POST /_control/voice-discovery?off makes the voice
+// resumes nor identifies again until op 4 asks for a voice server, or with
+// ?away=6 refuses every voice connection for 6 seconds, as an outage does,
+// and keeps the session. POST /_control/voice-discovery?off makes the voice
 // server ignore UDP address discovery, so that joining fails as a blocked
 // network makes it, and without ?off answer again. Each call connection gets an RTCP receiver report about
 // its audio every 50 packets, as Discord's voice server sends; POST
@@ -6435,6 +6437,9 @@ let voiceToken = VOICE_TOKEN;
 /** Whether POST /_control/voice-drop?code=4006 gave Alice's voice session up,
  *  until she asks for a voice server again. */
 let voiceGone = false;
+/** Until when POST /_control/voice-drop?away has the voice server refuse
+ *  connections. */
+let voiceAway = 0;
 /** Whether POST /_control/voice-discovery?off has the voice server ignore
  *  address discovery. */
 let discoveryOff = false;
@@ -13760,6 +13765,7 @@ const server = Bun.serve<SocketData>({
       return new Response("upgrade failed", { status: 400 });
     }
     if (path === "/voice/" && req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+      if (Date.now() < voiceAway) return new Response("away", { status: 503 });
       if (server.upgrade(req, { data: { sequence: 0, identified: false, session: "", origin, voice: true } })) {
         return undefined;
       }
@@ -14098,6 +14104,7 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "POST" && path === "/_control/voice-drop") {
       const calls = [...voiceSockets].filter((ws) => !ws.data.stream && ws.data.callKey);
+      voiceAway = Date.now() + Number(url.searchParams.get("away") ?? 0) * 1000;
       if (url.searchParams.get("code") === "4006") {
         voiceToken = MOVED_VOICE_TOKEN;
         voiceGone = calls.length > 0;

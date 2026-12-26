@@ -221,7 +221,10 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
                 InputMode::PushToTalk => InputMode::VoiceActivity,
                 InputMode::VoiceActivity => InputMode::PushToTalk,
             };
-            backcord_core::push_to_talk::set_on(voice.input_mode == InputMode::PushToTalk);
+            // The call's own rule stays first.
+            backcord_core::push_to_talk::set_on(crate::mp4_voice::push_to_talk(
+                voice.input_mode == InputMode::PushToTalk,
+            ));
             crate::layout::store(app.client.root(), "input_mode", voice.input_mode);
             app.requests.push(Request::Changed(Pref::Keybinds));
             Task::none()
@@ -230,7 +233,13 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
         Action::ToggleStreamProof => app.stream_proof_event(crate::stream_proof::Event::Toggle),
         // The call's own: out of one, they do nothing, as Discord's.
         Action::ToggleCamera if in_call(app) => {
-            crate::call::update(app, crate::call::Event::Camera)
+            let toggled = crate::call::update(app, crate::call::Event::Camera);
+            // Asked with its preview first, which needs a window to show.
+            if app.call.camera_preview.is_some() {
+                Task::batch([to_front(app), toggled])
+            } else {
+                toggled
+            }
         }
         Action::DisconnectVoice if in_call(app) => {
             crate::call::update(app, crate::call::Event::Leave)

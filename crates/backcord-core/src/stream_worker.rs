@@ -705,6 +705,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             let clips = crate::clips::Recorder::new(clips);
             recorder = Some(clips.clone());
             let sink = Sink {
+                veil: None,
                 writer: Writer::open(&frames)?,
                 controls: received,
                 server: None,
@@ -880,6 +881,8 @@ struct Sink {
     media_only: bool,
     /// Frames go out blurred whole ([`Control::Blur`]).
     blur: bool,
+    /// When the blur was asked for, until a frame goes out so.
+    veil: Option<Instant>,
     /// The pointer drawn into the frames captured.
     cursor: bool,
     /// [`Sink::cursor`] changed: what's shared is captured again.
@@ -905,6 +908,10 @@ fn blurred(picture: &mut I420Buffer) -> I420Buffer {
     let mut small = picture.scale(small_width, small_height);
     small.scale(width, height)
 }
+
+/// How long after the blur is asked for a frame has to come, before a black
+/// one goes in its place.
+const VEIL_AFTER: Duration = Duration::from_millis(300);
 
 /// How long after a stream's sound couldn't start it's tried again.
 const SOUND_RETRY: Duration = Duration::from_secs(10);
@@ -995,9 +1002,57 @@ impl Sink {
         }
     }
 
+    /// Starts or stops the stream's sound as asked. Looked at with each frame
+    /// and each check: a minimized window gives no frame, and its sound went
+    /// on to who watched after it was turned off.
+    fn follow_sound(&mut self) {
+        // The sound shared or not, as asked while the stream goes on. One
+        // that couldn't start is tried again a while later, not every frame.
+        let restart = self.video.as_mut().and_then(|video| {
+            let wanted = self.sound && crate::volume::share_stream_sound();
+            let due = video.sound_retry.is_none_or(|at| Instant::now() >= at);
+            // Another application chosen: heard anew.
+            let turn = crate::volume::stream_app_turn();
+            let rechosen = wanted && turn != video.sound_turn;
+            video.sound_turn = turn;
+            if (wanted != video._sound.is_some() && (due || !wanted)) || rechosen {
+                video._sound = None;
+                return wanted.then(|| video.sender.sound());
+            }
+            None
+        });
+        if let Some(sound) = restart {
+            let started = self.start_sound(sound);
+            if let Some(video) = self.video.as_mut() {
+                video.sound_retry = started.is_none().then(|| Instant::now() + SOUND_RETRY);
+                video._sound = started;
+            }
+        }
+    }
+
+    /// A black picture in place of what's shared, once it's time: the blur was
+    /// asked for and no frame came to be blurred, so who watches was left with
+    /// the last sharp one.
+    fn draw_veil(&mut self) -> Result<()> {
+        if self.veil.is_none_or(|at| at.elapsed() < VEIL_AFTER) {
+            return Ok(());
+        }
+        self.veil = None;
+        let Some((width, height)) = self.video.as_ref().map(|video| video.encoder.size()) else {
+            return Ok(());
+        };
+        let mut black = I420Buffer::new(width, height);
+        let (y, u, v) = black.data_mut();
+        y.fill(16);
+        u.fill(128);
+        v.fill(128);
+        self.frame(&mut black, Instant::now())
+    }
+
     /// Takes a frame at the size it's sent: the preview shows it, scaled
     /// down to fit, and Discord gets it once the stream has a server.
     fn frame(&mut self, picture: &mut I420Buffer, captured: Instant) -> Result<()> {
+        self.veil = None;
         // Blurred before the preview and the encoder alike, so what's
         // hidden never leaves, and the preview shows it hidden.
         let mut hidden;
@@ -1070,28 +1125,7 @@ impl Sink {
                 measured: (Instant::now(), 0),
             });
         }
-        // The sound shared or not, as asked while the stream goes on. One
-        // that couldn't start is tried again a while later, not every frame.
-        let restart = self.video.as_mut().and_then(|video| {
-            let wanted = self.sound && crate::volume::share_stream_sound();
-            let due = video.sound_retry.is_none_or(|at| Instant::now() >= at);
-            // Another application chosen: heard anew.
-            let turn = crate::volume::stream_app_turn();
-            let rechosen = wanted && turn != video.sound_turn;
-            video.sound_turn = turn;
-            if (wanted != video._sound.is_some() && (due || !wanted)) || rechosen {
-                video._sound = None;
-                return wanted.then(|| video.sender.sound());
-            }
-            None
-        });
-        if let Some(sound) = restart {
-            let started = self.start_sound(sound);
-            if let Some(video) = self.video.as_mut() {
-                video.sound_retry = started.is_none().then(|| Instant::now() + SOUND_RETRY);
-                video._sound = started;
-            }
-        }
+        self.follow_sound();
         let Some(video) = self.video.as_ref() else {
             return Ok(());
         };
@@ -1309,8 +1343,11 @@ impl Sink {
                     self.recapture |= cursor != self.cursor;
                     self.cursor = cursor;
                 }
-                Control::Blur(on) => self.blur = on,
-                // The next frame takes it up.
+                Control::Blur(on) => {
+                    self.veil = (on && !self.blur).then(Instant::now);
+                    self.blur = on;
+                }
+                // Taken up below.
                 Control::Sound(sound) => sound.apply(),
                 Control::ClipLength(seconds) => self.clips.set_seconds(seconds),
                 Control::ClipWith { quality, voice } => {
@@ -1321,6 +1358,8 @@ impl Sink {
                 _ => {}
             }
         }
+        self.follow_sound();
+        self.draw_veil()?;
         for outcome in self.clips.results() {
             report(Report::clipped(outcome));
         }
@@ -2128,6 +2167,26 @@ struct Captured {
     /// The last picture of a screen or window, while nobody sees the preview
     /// ([`Sink::draw_hidden`]).
     hidden: Option<I420Buffer>,
+    /// When a camera last gave a picture, or has to by; none for the rest,
+    /// which give none while nothing moves.
+    pictured: Option<Instant>,
+}
+
+/// How long a camera shared may give no picture, once it filmed.
+const CAMERA_STALLED: Duration = Duration::from_secs(5);
+
+impl Captured {
+    /// A camera unplugged says nothing: its pictures stop, and the stream
+    /// stayed live on the last one.
+    fn look(&mut self) {
+        if self
+            .pictured
+            .is_some_and(|at| at.elapsed() >= CAMERA_STALLED)
+        {
+            self.failed
+                .get_or_insert_with(|| "Your camera stopped giving pictures.".into());
+        }
+    }
 }
 
 fn capture_screen(
@@ -2165,6 +2224,7 @@ fn capture_screen(
             frame = due_now;
         }
         let mut seen = capture.seen();
+        seen.look();
         if seen.hidden.is_some() {
             // In this order, as the capturer takes them.
             sink.lock()
@@ -2187,7 +2247,8 @@ fn capture_screen(
         }
         drop(seen);
         if let Some((next, _)) = &switching {
-            let seen = next.seen();
+            let mut seen = next.seen();
+            seen.look();
             if let Some(failure) = &seen.failed {
                 if matches!(current, Source::Camera(_)) && capture._camera.is_none() {
                     bail!(failure.clone());
@@ -2243,6 +2304,7 @@ fn capture_screen(
             // the one filming closes first.
             if matches!(source, Source::Camera(_)) && source == current {
                 capture._camera = None;
+                capture.seen().pictured = None;
             }
             // A video file only captured at another size goes on from where
             // it is: it used to start over for everyone watching.
@@ -2425,7 +2487,12 @@ impl Capture {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .fps;
-        let captured = Arc::new(Mutex::new(Captured::default()));
+        // As long again for the first picture, which a camera takes a while
+        // to give.
+        let captured = Arc::new(Mutex::new(Captured {
+            pictured: Some(Instant::now() + CAMERA_STALLED),
+            ..Captured::default()
+        }));
         let (into, seen) = (sink.clone(), captured.clone());
         let mut kept: Option<I420Buffer> = None;
         let camera = crate::camera::Camera::open_at(
@@ -2459,7 +2526,10 @@ impl Capture {
                 };
                 let mut seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 match taken {
-                    Ok(()) => seen.size = Some(fitted),
+                    Ok(()) => {
+                        seen.size = Some(fitted);
+                        seen.pictured = seen.pictured.max(Some(captured));
+                    }
                     Err(error) => seen.failed = Some(format!("{error:#}")),
                 }
             }),
@@ -4313,6 +4383,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (controls, received) = channel::channel();
         let mut sink = Sink {
+            veil: None,
             clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
@@ -4362,6 +4433,7 @@ mod tests {
         let frames = Frames::create(BLANK_SIZE, BLANK_SIZE).unwrap();
         let (controls, received) = channel::channel();
         let mut sink = Sink {
+            veil: None,
             clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
@@ -4406,6 +4478,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (_controls, received) = channel::channel();
         let mut sink = Sink {
+            veil: None,
             clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
@@ -4452,6 +4525,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (_controls, received) = channel::channel();
         let mut sink = Sink {
+            veil: None,
             clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
@@ -4513,6 +4587,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (controls, received) = channel::channel();
         let mut sink = Sink {
+            veil: None,
             clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
@@ -4553,6 +4628,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (_controls, received) = channel::channel();
         let mut sink = Sink {
+            veil: None,
             clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
@@ -4593,6 +4669,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (_controls, received) = channel::channel();
         let mut sink = Sink {
+            veil: None,
             clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,
@@ -4652,6 +4729,7 @@ mod tests {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
         let (_controls, received) = channel::channel();
         let mut sink = Sink {
+            veil: None,
             clips: crate::clips::Recorder::new(0),
             writer: Writer::open(&frames.path().unwrap()).unwrap(),
             controls: received,

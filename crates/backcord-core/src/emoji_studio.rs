@@ -195,7 +195,7 @@ impl EmojiSource {
         if cut.is_empty() {
             return Err(failed());
         }
-        for _ in 0..4 {
+        for round in 0..4 {
             let mut file = Vec::new();
             {
                 let mut encoder = GifEncoder::new_with_speed(&mut file, 10);
@@ -213,7 +213,9 @@ impl EmojiSource {
                     }))
                     .map_err(|_| failed())?;
             }
-            if file.len() <= LIMIT || cut.len() < 4 {
+            // Still too large at the last, it's refused by its size, which
+            // says so.
+            if file.len() <= LIMIT || cut.len() < 4 || round == 3 {
                 return Ok(file);
             }
             cut = halved(cut);

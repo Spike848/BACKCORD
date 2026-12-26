@@ -96,6 +96,8 @@ impl App {
         }
         // Where the memory is, for the log while its debug lines are on.
         subscriptions.extend(crate::memory_table::subscription());
+        // How the account was left muted and deafened in a chat window.
+        subscriptions.extend(crate::chatwin::subscription());
         // Message Logger's log, read again as it changes while it shows.
         subscriptions.extend(crate::message_log::subscription(self));
         // Backy Scanner's history, read again as it changes while it shows.

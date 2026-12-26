@@ -126,7 +126,8 @@ keybinds change.
 Push to talk and push to mute set `backcord_core::push_to_talk`'s atomics
 from that thread, so the microphone never waits on the window. Toggles go to
 the window's event loop and run as its mute and deafen buttons do, sounds
-included; Toggle VAD changes the Voice page's input mode.
+included; Toggle VAD changes the Voice page's input mode, under which a rule of
+Input Mode per Channel stays.
 
 ## Hearing keys in other apps
 
@@ -157,7 +158,9 @@ scan code); other keys are never logged.
 A changed keybind or voice mode starts a new hook. It asks
 `GetAsyncKeyState` which bound keys are down already, so that a toggle's key
 still held doesn't toggle again as it repeats; the keys of push to talk and the
-others that hold are left out, and their next repeat takes the hold up.
+others that hold are left out, and their next repeat takes the hold up. A push
+to mute still held is taken up at once (`take_up_mute`), since a mouse button
+never repeats, once the old hook's thread is done letting go of it.
 
 BACKCORD says so when it happens. The hook's thread asks Windows to tell it as
 another program comes to the front (`SetWinEventHook`,

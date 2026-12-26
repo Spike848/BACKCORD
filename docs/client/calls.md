@@ -634,8 +634,15 @@ late frame needed, so the video stepped back by as much, and frames held
 back by the network then let go together were shown at once, a jump. It's
 the latency added (the log says it once per source and every ten seconds);
 sound isn't delayed. Up to fourteen frames are held (`smooth::HELD`), as
-many as a fifth of a second's delay spans at 60 a second, fifteen on the
-GPU.
+many as a fifth of a second's delay spans at 60 a second. On the GPU a
+source keeps the frames still to show and one or two more, fifteen at most: a
+frame shown past gives its texture to the next that comes, and textures
+none took for two seconds go (`smooth::gpu::Source::settle`,
+`a_source_keeps_only_the_frames_still_to_show`). At 1080p each takes 8 MB
+of the card's memory, and as much of the process's on NVIDIA's driver: a
+camera at 30 frames a second, each up to 25 ms late, keeps three (24 MB, by
+the process's memory on Mesa's software Vulkan), where fifteen were kept
+whatever the delay (119 MB).
 
 While a source is smoothed and a later frame's time is still to come, it's
 drawn at every frame of the screen (iced's redraw at the next frame, paced
@@ -716,7 +723,7 @@ window's own lines (`backcord_iced`, `backcord_iced_kit`) reach the log
 too, Upscale's and AI Smoothness's among them; the log used to keep only
 the core's and Discord's, so none of theirs was ever written.
 
-The frames go up to the GPU once each, fifteen kept by source, each as it's
+The frames go up to the GPU once each, fifteen at most kept by source, each as it's
 drawn whether or not the picture shown changed (`Smoother::hold`): one
 that came while the same picture showed used to stay off the GPU, and the
 picture between it and the frame before showed the newest frame instead,

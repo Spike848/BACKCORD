@@ -718,24 +718,29 @@ fn live<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
     .spacing(kit::GAP);
     let clear = (!mutual.runs.is_empty() || mutual.profiles > 0).then(|| message(Event::Clear));
     body = body.push(
-        row![
-            kit::run(
-                theme,
-                tr("Refresh from cache"),
-                (on && !prefs.mutual_scanner_servers.is_empty()).then(|| message(Event::Refresh)),
-            ),
-            action(
-                theme,
-                tr("Import an export…"),
-                Kind::Plain,
-                Some(message(Event::Import)),
-            )
-            .small(),
-            iced::widget::Space::new().width(Length::Fill),
+        // On as many lines as they need: the last was squeezed to its dots.
+        form::beside(
+            row![
+                kit::run(
+                    theme,
+                    tr("Refresh from cache"),
+                    (on && !prefs.mutual_scanner_servers.is_empty())
+                        .then(|| message(Event::Refresh)),
+                ),
+                action(
+                    theme,
+                    tr("Import an export…"),
+                    Kind::Plain,
+                    Some(message(Event::Import)),
+                )
+                .small(),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .wrap()
+            .vertical_spacing(8),
             action(theme, tr("Clear scanner data"), Kind::Danger, clear).small(),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center),
+        ),
     );
     if let Some(note) = &mutual.note {
         body = body.push(form::note(theme, note.clone()));

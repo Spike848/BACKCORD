@@ -858,6 +858,48 @@ fn the_window_draws_a_smoothed_sources_frames_and_pictures() {
     assert!(!pipeline.smoother().ready());
 }
 
+/// A source keeps on the GPU the frames still to show and no more: not as
+/// many as the longest delay needs, fifteen textures of its size each. A
+/// delay that grew gives its textures back once it's short again.
+#[test]
+fn a_source_keeps_only_the_frames_still_to_show() {
+    let Some((device, queue, _)) = device() else {
+        return;
+    };
+    let mut smoother = gpu::Smoother::default();
+    let size = (64, 36);
+    let pixels = vec![0_u8; 64 * 36 * 4];
+    let ids: Vec<Id> = (0..90).map(|_| id()).collect();
+    // The frame `newest` came, `behind` frames ahead of the one shown.
+    let mut came = |newest: usize, behind: usize| {
+        let show = Show::Between {
+            first: ids[newest - behind],
+            second: ids[newest - behind + 1],
+            time: 0.5,
+        };
+        assert!(smoother.hold(&device, &queue, "test", size, (ids[newest], &pixels), show));
+        smoother.frames("test")
+    };
+    for newest in 2..40 {
+        let kept = came(newest, 2);
+        assert!(kept <= 4, "{kept} frames kept, 3 still to show");
+    }
+    // The network held frames back: all those still to show are there.
+    for newest in 40..50 {
+        let behind = newest - 38;
+        assert!(came(newest, behind) > behind);
+    }
+    came(50, 2);
+    std::thread::sleep(Duration::from_millis(2100));
+    came(51, 2);
+    std::thread::sleep(Duration::from_millis(2100));
+    let kept = came(52, 2);
+    assert!(
+        kept <= 4,
+        "{kept} frames kept once the delay is short again"
+    );
+}
+
 /// A sender that films smaller or larger, keeping its shape, is smoothed
 /// across the change: the frame before is made over at the new size, and
 /// the picture between them made, neither frame shown at once.

@@ -83,7 +83,7 @@ impl<'a> Page<'a> {
         let theme = look.theme;
         let tr = backcord_iced_kit::i18n::tr;
         let cancel = account_message(AccountEvent::AskSignOut(false));
-        let open = !state.busy && state.sending.is_none();
+        let open = !state.busy && !state.on_its_way();
         let keeps = state.keepable_account().is_some();
         let mut parts = vec![look.dialog_head(tr("Sign out?"), cancel.clone())];
         if keeps {
@@ -219,7 +219,7 @@ impl<'a> Page<'a> {
                 theme,
                 backcord_iced_kit::i18n::tr("Sign out"),
                 Kind::Danger,
-                (!state.busy && state.sending.is_none())
+                (!state.busy && !state.on_its_way())
                     .then_some(account_message(AccountEvent::AskSignOut(true))),
             )
             .icon(self.cx.look.icon(

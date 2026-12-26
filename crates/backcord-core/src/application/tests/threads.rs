@@ -1351,6 +1351,35 @@ fn a_forums_header_sorts_filters_and_lays_out_its_posts_and_edits_its_tags() {
     );
     app.apply(saved());
     assert!(app.state.forum_tags_editor().is_none());
+    // Tags changed and not saved hold the settings open once, by Close or
+    // Delete Channel, saying so; opened only, they don't.
+    for leave in [ChannelInput::Close, ChannelInput::Delete] {
+        app.dispatch(Action::ForumTags(ForumTagsInput::Open));
+        app.dispatch(Action::ForumTags(ForumTagsInput::Name(0, "Bugs".into())));
+        app.dispatch(Action::ChannelSettings(leave.clone()));
+        let said = |app: &Application| {
+            let editor = app.state.forum_tags_editor().expect("still open");
+            editor.error.is_some()
+        };
+        assert!(said(&app), "{leave:?}");
+        // Written on, it's said again; left as it is, they go.
+        app.dispatch(Action::ForumTags(ForumTagsInput::Name(0, "Bug".into())));
+        assert!(!said(&app));
+        app.dispatch(Action::ChannelSettings(leave.clone()));
+        assert!(said(&app));
+        app.dispatch(Action::ChannelSettings(leave));
+        assert!(app.state.channel_settings.is_none());
+        app.dispatch(Action::OpenChannelSettings("discord:10:15".into()));
+        app.apply(Event::ChannelLoaded {
+            room: "discord:10:15".into(),
+            result: Ok(crate::chat::ChannelSettings {
+                name: "ideas".into(),
+                forum: Some(crate::chat::ForumDefaults::default()),
+                ..Default::default()
+            }),
+        });
+    }
+    app.dispatch(Action::ForumTags(ForumTagsInput::Open));
     app.dispatch(Action::ChannelSettings(ChannelInput::Close));
     assert!(app.state.channel_settings.is_none());
     // Without Manage Channels, there's no Edit Tags.

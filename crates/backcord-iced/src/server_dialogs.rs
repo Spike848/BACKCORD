@@ -1660,7 +1660,10 @@ impl<'a> View<'a> {
                     backcord_iced_kit::i18n::tr("New Category"),
                 )
             } else {
-                (backcord_iced_kit::i18n::tr("CHANNEL NAME"), "new-channel")
+                (
+                    backcord_iced_kit::i18n::tr("CHANNEL NAME"),
+                    backcord_iced_kit::i18n::tr("new-channel"),
+                )
             };
             body.extend([
                 form::heading(theme, field),

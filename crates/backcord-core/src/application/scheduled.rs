@@ -611,8 +611,17 @@ impl Application {
         let toggle = std::mem::replace(&mut self.state.silent_send, false);
         let mut effects = self.send_reply_in(message.room.clone(), text);
         self.state.silent_send = toggle;
+        // Message Burst may have it join the last message, by an edit.
+        let joins = effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Backend(Command::Edit { .. })));
+        if joins && let Some(saving) = self.state.saving.last_mut() {
+            // Refused, it waits among those missed, not in the composer.
+            saving.joined = None;
+        }
+        let goes = joins || self.state.sending.as_ref() == Some(&message.room);
         let scheduled = &mut self.state.scheduled;
-        if !self.state.preview && self.state.sending.as_ref() == Some(&message.room) {
+        if !self.state.preview && goes {
             // It went: it leaves the queue once Discord took it, which each
             // part's own answer tells.
             let (mut parts, mut edits) = (0, None);

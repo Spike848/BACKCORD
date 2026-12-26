@@ -1159,6 +1159,133 @@ impl ShapeLine {
         runs
     }
 
+    /// BACKCORD port (patch 5): the width of a visual line's range, added up
+    /// in the order it was laid out in, so that a layout again at the width
+    /// of its widest line wraps where this one did.
+    fn range_width(&self, range: &VlRange, font_size: f32) -> f32 {
+        let &(span_index, start, end) = range;
+        let span = &self.spans[span_index];
+        let part = |i: usize| {
+            let glyphs = &span.words[i].glyphs[..];
+            let from = if i == start.0 { start.1 } else { 0 };
+            if i == end.0 {
+                &glyphs[from..end.1]
+            } else {
+                &glyphs[from..]
+            }
+        };
+        let words = start.0..end.0 + usize::from(end.1 != 0);
+        let mut width = 0.;
+        let mut add = |i: usize, backwards: bool| {
+            let cut = (i == start.0 && start.1 != 0) || i == end.0;
+            if !cut {
+                width += span.words[i].width(font_size);
+            } else if backwards {
+                for glyph in part(i).iter().rev() {
+                    width += glyph.width(font_size);
+                }
+            } else {
+                for glyph in part(i) {
+                    width += glyph.width(font_size);
+                }
+            }
+        };
+        if self.rtl == span.level.is_rtl() {
+            words.for_each(|i| add(i, false));
+        } else {
+            words.rev().for_each(|i| add(i, true));
+        }
+        width
+    }
+
+    /// The last word a range has in reading order, and the range without
+    /// it, if there's more; none of a range that ends within a word.
+    fn last_word(&self, range: &VlRange) -> Option<(usize, Option<VlRange>)> {
+        let &(span_index, start, end) = range;
+        let rest = |start: (usize, usize), end: (usize, usize)| {
+            (start != end).then_some((span_index, start, end))
+        };
+        if self.rtl == self.spans[span_index].level.is_rtl() {
+            let last = end.0.checked_sub(1)?;
+            (end.1 == 0 && last >= start.0 && (last > start.0 || start.1 == 0))
+                .then(|| (last, rest(start, (last, 0))))
+        } else {
+            (start.1 == 0 && start.0 < end.0)
+                .then(|| (start.0, rest((start.0 + 1, 0), end)))
+        }
+    }
+
+    /// BACKCORD port (patch 5): ends `line` before a word `width` wide that
+    /// begins a span, as the text's direction turns, and doesn't fit after
+    /// the spans before it; `next` becomes the line it goes on. Stock only
+    /// ended a line within a span, so such a word ran out of the text's room.
+    /// What the word is joined to without a blank goes to the next line with
+    /// it, where they fit together, and the blanks before it hang.
+    fn turn_line(
+        &self,
+        line: &mut VisualLine,
+        next: &mut VisualLine,
+        width: f32,
+        font_size: f32,
+        room: f32,
+    ) {
+        let mut kept = line.ranges.clone();
+        let mut joined: Vec<VlRange> = Vec::new();
+        let mut parted = false;
+        while let Some(range) = kept.pop() {
+            let Some((last, rest)) = self.last_word(&range) else {
+                break;
+            };
+            if self.spans[range.0].words[last].blank {
+                kept.push(range);
+                parted = true;
+                break;
+            }
+            joined.push((range.0, (last, 0), (last + 1, 0)));
+            if let Some(rest) = rest {
+                kept.push(rest);
+                parted = true;
+                break;
+            }
+        }
+        joined.reverse();
+        let measure = |line: &mut VisualLine| {
+            line.w = 0.;
+            line.spaces = 0;
+            for range in &line.ranges {
+                line.w += self.range_width(range, font_size);
+                line.spaces += self.spans[range.0].words[range.1.0..range.2.0]
+                    .iter()
+                    .filter(|word| word.blank)
+                    .count() as u32;
+            }
+        };
+        next.ranges.extend(joined);
+        measure(next);
+        if parted && next.w + width <= room {
+            line.ranges = kept;
+        } else {
+            next.clear();
+        }
+        // The blanks at its end hang.
+        let whole = line.ranges.clone();
+        while let Some(range) = line.ranges.pop() {
+            match self.last_word(&range) {
+                Some((last, rest)) if self.spans[range.0].words[last].blank => {
+                    line.ranges.extend(rest);
+                }
+                _ => {
+                    line.ranges.push(range);
+                    break;
+                }
+            }
+        }
+        if line.ranges.is_empty() {
+            line.ranges = whole;
+        }
+        measure(line);
+    }
+
     pub fn layout(
         &self,
         font_size: f32,
@@ -1377,6 +1504,18 @@ impl ShapeLine {
                                 visual_lines.push(current_visual_line);
                                 current_visual_line = cached_visual_lines.pop().unwrap_or_default();
                                 number_of_blanks = 0;
+                            } else if !current_visual_line.ranges.is_empty() {
+                                // BACKCORD port: see `turn_line`.
+                                let mut next = cached_visual_lines.pop().unwrap_or_default();
+                                self.turn_line(
+                                    &mut current_visual_line,
+                                    &mut next,
+                                    word_width,
+                                    font_size,
+                                    width_opt.unwrap_or(f32::INFINITY),
+                                );
+                                visual_lines.push(mem::replace(&mut current_visual_line, next));
+                                number_of_blanks = 0;
                             }
 
                             if word.blank {
@@ -1504,6 +1643,18 @@ impl ShapeLine {
 
                                 visual_lines.push(current_visual_line);
                                 current_visual_line = cached_visual_lines.pop().unwrap_or_default();
+                                number_of_blanks = 0;
+                            } else if !current_visual_line.ranges.is_empty() {
+                                // BACKCORD port: see `turn_line`.
+                                let mut next = cached_visual_lines.pop().unwrap_or_default();
+                                self.turn_line(
+                                    &mut current_visual_line,
+                                    &mut next,
+                                    word_width,
+                                    font_size,
+                                    width_opt.unwrap_or(f32::INFINITY),
+                                );
+                                visual_lines.push(mem::replace(&mut current_visual_line, next));
                                 number_of_blanks = 0;
                             }
 

@@ -900,14 +900,14 @@ mod others {
     ) -> Result<JoinHandle<()>> {
         let heard: Shared = Arc::new(Mutex::new(heard));
         // A window's application alone.
-        if let Some(process) = window.and_then(window_process) {
-            tracing::debug!(?window, process, "hearing the shared window's application");
-            return capture(0, process, true, heard, stop)
-                .context("Windows won't share other applications' sound");
+        if let Some(window) = window {
+            tracing::debug!(window, "hearing the shared window's application");
+            let find = move || window_process(window).into_iter().collect();
+            return follow_app(find, heard, stop);
         }
         // The one application chosen, with the processes it started.
         if let Some(app) = crate::volume::stream_app() {
-            return follow_app(app, heard, stop);
+            return follow_app(move || app_processes(&app), heard, stop);
         }
         let own = backcord_process();
         let (opened, opening) = mpsc::channel();
@@ -963,18 +963,27 @@ mod others {
         }
     }
 
-    /// Hears `app` alone, with the processes it started, until `stop`:
-    /// from when it runs, and again when it's started again.
-    fn follow_app(app: String, heard: Shared, stop: Arc<AtomicBool>) -> Result<JoinHandle<()>> {
+    /// How long a process that couldn't be heard waits to be tried again.
+    const REFUSED_FOR: Duration = Duration::from_secs(10);
+
+    /// Hears the first process `find` gives alone, with those it started,
+    /// until `stop`: from when it runs, again when it's started again, and
+    /// again when its sound ended by itself, as when the speakers change,
+    /// which used to leave a shared window silent for good.
+    fn follow_app(
+        find: impl Fn() -> Vec<u32> + Send + 'static,
+        heard: Shared,
+        stop: Arc<AtomicBool>,
+    ) -> Result<JoinHandle<()>> {
         std::thread::Builder::new()
             .name("backcord-stream-app".into())
             .spawn(move || {
                 com();
                 let mut hearing: Option<(u32, Arc<AtomicBool>, JoinHandle<()>)> = None;
                 // A process that couldn't be heard isn't tried every second.
-                let mut refused = None;
+                let mut refused: Option<(u32, std::time::Instant)> = None;
                 while !stop.load(Ordering::Relaxed) {
-                    let running = app_processes(&app);
+                    let running = find();
                     let gone = hearing.as_ref().is_some_and(|(process, _, thread)| {
                         !running.contains(process) || thread.is_finished()
                     });
@@ -984,14 +993,15 @@ mod others {
                     }
                     if hearing.is_none()
                         && let Some(&process) = running.first()
-                        && refused != Some(process)
+                        && refused
+                            .is_none_or(|(of, at)| of != process || at.elapsed() >= REFUSED_FOR)
                     {
-                        tracing::debug!(app, process, "hearing the chosen application");
+                        tracing::debug!(process, "hearing the chosen application");
                         let stopping = Arc::new(AtomicBool::new(false));
                         match capture(0, process, true, heard.clone(), stopping.clone()) {
                             Ok(thread) => hearing = Some((process, stopping, thread)),
                             Err(error) => {
-                                refused = Some(process);
+                                refused = Some((process, std::time::Instant::now()));
                                 tracing::warn!(
                                     error = format!("{error:#}"),
                                     "Windows won't share the application's sound"
@@ -1143,8 +1153,8 @@ mod others {
     struct Streams {
         heard: Shared,
         running: HashMap<u32, (Arc<AtomicBool>, JoinHandle<()>)>,
-        /// Sources Windows wouldn't share or that ended, not asked again
-        /// while the plan keeps them.
+        /// Sources Windows wouldn't share, not asked again while the plan
+        /// keeps them. An application's that ended is opened again.
         refused: HashSet<u32>,
         /// Everything but BACKCORD (source 0), when it ended or wouldn't
         /// open: when to try it again, and the wait that was. It used to be
@@ -1196,7 +1206,7 @@ mod others {
                 .collect();
             for source in ended {
                 if let Some((stop, thread)) = self.running.remove(&source) {
-                    if sources.contains(&source) {
+                    if source == 0 && sources.contains(&source) {
                         self.refuse(source);
                     }
                     stop.store(true, Ordering::Relaxed);

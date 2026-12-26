@@ -130,7 +130,7 @@ fn an_edit_adds_files_after_those_it_keeps() {
         _ => panic!("the edit didn't go"),
     }
     // One taken off again leaves nothing to save.
-    app.state.sending = None;
+    app.state.saving.clear();
     app.dispatch(Action::Edit("d:6".into()));
     app.dispatch(Action::AddEditFiles(vec![added]));
     app.dispatch(Action::RemoveEditAdded(0));
@@ -710,6 +710,68 @@ fn text_sent_beside_takes_neither_the_files_nor_the_reply() {
     assert_eq!(app.state.draft(), "kept");
     assert_eq!(app.state.staged().len(), 1);
     assert!(matches!(app.state.compose(), Some(Compose::Reply { .. })));
+}
+
+/// Refused, what joined the last message was in an edit no field showed, and
+/// the composer empty.
+#[test]
+fn what_message_burst_or_sed_edit_joined_comes_back_refused() {
+    let mut app = discord_channel();
+    let room = app.state.rooms[0].id.clone();
+    plus(crate::compose_plus::Config {
+        burst_secs: 60,
+        sed: true,
+        ..Default::default()
+    });
+    for (typed, since, back) in [
+        ("more", "", "more"),
+        ("more", "and then", "more\nand then"),
+        ("s/Body/Text/", "", "s/Body/Text/"),
+    ] {
+        app.burst_from = Some((room.clone(), std::time::Instant::now()));
+        app.dispatch(Action::SetDraft(typed.into()));
+        let effects = app.dispatch(Action::Send);
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::Edit { item, .. }) if item == "d:6"
+        )));
+        assert!(app.state.edit().is_none(), "no field shows it");
+        assert_eq!(app.state.draft(), "");
+        app.dispatch(Action::SetDraft(since.into()));
+        let kept = app.apply(Event::EditResult {
+            room: room.clone(),
+            item: "d:6".into(),
+            result: Err("no".into()),
+        });
+        assert_eq!(app.state.draft(), back);
+        assert!(kept.iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::SaveDraft { body, .. }) if body == back
+        )));
+    }
+    plus(Default::default());
+}
+
+/// Its last message's edit closed before Discord answered it, a message sent
+/// then would have joined it by an edit that doesn't go, and been lost.
+#[test]
+fn message_burst_leaves_a_message_whose_edit_is_on_its_way() {
+    let mut app = discord_channel();
+    plus(crate::compose_plus::Config {
+        burst_secs: 60,
+        ..Default::default()
+    });
+    app.burst_from = Some((app.state.rooms[0].id.clone(), std::time::Instant::now()));
+    app.dispatch(Action::Edit("d:6".into()));
+    app.dispatch(Action::SetEditText("changed".into()));
+    assert!(!app.dispatch(Action::SaveEdit).is_empty());
+    app.dispatch(Action::CancelEdit);
+    app.dispatch(Action::SetDraft("more".into()));
+    let Command::Send { body, .. } = send_command(app.dispatch(Action::Send)) else {
+        unreachable!()
+    };
+    assert_eq!(body, "more");
+    plus(Default::default());
 }
 
 #[test]

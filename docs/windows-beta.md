@@ -220,7 +220,9 @@ shortcut. So each start registers `io.github.spike848.BACKCORD` under
 `HKCU\Software\Classes\AppUserModelId` instead, with BACKCORD's name and the
 256-pixel picture from its icon, written to `notifications\icon.png` in the
 data folder; uninstalling removes the key. Each toast's author picture goes in
-`notifications\0.png` to `19.png`, in turn. Toasts are silent, since BACKCORD
+`notifications\0.png` to `19.png`: a conversation's next toast takes its last
+one's place, else a free one, else the oldest's (`place`), so a busy
+conversation doesn't take another's picture and Reply. Toasts are silent, since BACKCORD
 plays its own sounds.
 
 Clicking a toast while BACKCORD runs opens its conversation, through the toast's

@@ -219,6 +219,17 @@ fn the_command_palette_finds_a_command_and_runs_it() {
             .iter()
             .any(|name| name == "Disconnect From Voice Channel")
     );
+    // Calls start unmuted, as the account's card shows, until it's muted.
+    let mute = |app: &App| -> String {
+        let mut places = app.quick.places.iter();
+        let found = places.find(|found| found.name == "Toggle Mute");
+        found.expect("listed").detail.clone()
+    };
+    assert_eq!(mute(&app), "Off");
+    let _ = app.update(Message::Account(crate::account::Event::Mute));
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    assert_eq!(mute(&app), "On");
     // A plugin, with whether it's on, found by its letters.
     let _ = app.update(Message::Switcher(SwitcherEvent::Search(">sndque".into())));
     let first = &app.quick.places[0];

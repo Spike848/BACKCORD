@@ -1536,6 +1536,45 @@ fn a_recording_stops_as_its_room_is_left() {
     ));
 }
 
+/// Closed to the tray, or locked, nothing says the microphone is open: a
+/// recording going stops, and waits to go.
+#[test]
+fn a_recording_stops_as_the_window_closes_or_locks() {
+    use crate::voice_note::{Event as Voice, VoiceNote};
+    let recording = |app: &mut crate::app::App| {
+        super::change(app, |state| {
+            let selected = state.selected.clone().expect("a room open");
+            for room in state.rooms.iter_mut().map(std::sync::Arc::make_mut) {
+                if room.id == selected {
+                    room.voice_messages = true;
+                }
+            }
+        });
+        let _ = app.update(Message::Write(crate::composer::Event::Voice(Voice::Start)));
+        assert!(going(app));
+    };
+    fn going(app: &crate::app::App) -> bool {
+        matches!(app.composer.voice, Some(VoiceNote::Recording { .. }))
+    }
+    let (mut app, _folder) = preview();
+    recording(&mut app);
+    app.shell.window = Some(iced::window::Id::unique());
+    let _ = app.drop_window_keeping(crate::app::Keep { settings: true });
+    assert!(going(&app), "a window made again at once");
+    app.shell.window = Some(iced::window::Id::unique());
+    let _ = app.drop_window_keeping(crate::app::Keep::default());
+    assert!(!going(&app), "closed");
+
+    let (mut app, _folder) = preview();
+    recording(&mut app);
+    let _ = crate::app_lock::shut(&mut app);
+    assert!(going(&app), "no lock to shut");
+    app.layout.prefs.app_lock = Some(true);
+    app.layout.prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    let _ = crate::app_lock::shut(&mut app);
+    assert!(!going(&app), "locked");
+}
+
 /// A voice message waiting in a conversation closed since can't be reached:
 /// no other could be recorded anywhere until BACKCORD started again.
 #[test]

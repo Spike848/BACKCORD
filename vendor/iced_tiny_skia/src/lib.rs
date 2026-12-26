@@ -91,7 +91,15 @@ impl Renderer {
         self.layers.flush();
 
         for &damage_bounds in damage {
-            let damage_bounds = damage_bounds * scale_factor;
+            // BACKCORD port (patch 38): whole pixels are drawn again, each the
+            // region reaches into. At a scale that leaves its edges within
+            // a pixel, the clear and what was drawn after it didn't agree
+            // on that pixel, so an old border's last row stayed.
+            let Some(damage_bounds) =
+                whole_region(damage_bounds * scale_factor, viewport.physical_size())
+            else {
+                continue;
+            };
 
             // BACKCORD port (patch 20): what's under the last opaque quad
             // that covers the whole region isn't drawn: the layers before
@@ -202,6 +210,21 @@ impl Renderer {
 
         self.engine.trim(self.layers.as_slice(), scale_factor);
     }
+}
+
+/// BACKCORD port (patch 38): `region` out to whole pixels, within a frame
+/// of `size`; none if nothing of it is in the frame.
+fn whole_region(region: Rectangle, size: Size<u32>) -> Option<Rectangle> {
+    let left = region.x.floor().max(0.0);
+    let top = region.y.floor().max(0.0);
+    let right = (region.x + region.width).ceil().min(size.width as f32);
+    let bottom = (region.y + region.height).ceil().min(size.height as f32);
+    (left < right && top < bottom).then(|| Rectangle {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+    })
 }
 
 /// BACKCORD port (patch 20): the first layer and its first quad to draw in
@@ -553,9 +576,53 @@ impl renderer::Headless for Renderer {
 #[cfg(test)]
 mod tests {
     use super::{Rectangle, within_corners};
+    use crate::core::{
+        Background, Border, Color, Font, Pixels, Renderer as _, renderer::Quad,
+    };
+    use crate::graphics::Viewport;
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Rectangle {
         Rectangle { x, y, width, height }
+    }
+
+    /// A menu closed at a zoom of 1.0714 left its border's last row on the
+    /// screen: the region drawn again ended within that row of pixels.
+    #[test]
+    fn what_goes_at_a_zoom_leaves_no_line() {
+        for scale in [1.0714, 1.1, 1.25, 1.357, 1.8] {
+            let size = crate::core::Size::new(200, 160);
+            let viewport = Viewport::with_physical_size(size, scale);
+            let draw = |pixels: &mut [u8], menu: Option<Color>, damage: &[Rectangle]| {
+                let mut renderer = super::Renderer::new(Font::default(), Pixels(16.0));
+                renderer.reset(rect(0.0, 0.0, 200.0, 160.0));
+                if let Some(fill) = menu {
+                    renderer.fill_quad(
+                        Quad {
+                            bounds: rect(20.0, 20.0, 71.0, 53.0),
+                            border: Border {
+                                color: Color::WHITE,
+                                width: 1.0,
+                                radius: 6.0.into(),
+                            },
+                            ..Quad::default()
+                        },
+                        Background::Color(fill),
+                    );
+                }
+                let mut pixels =
+                    tiny_skia::PixmapMut::from_bytes(pixels, 200, 160).expect("a frame");
+                renderer.draw(&mut pixels, &viewport, damage, Color::BLACK);
+            };
+            let whole = [rect(0.0, 0.0, 200.0, 160.0)];
+            for fill in [Color::from_rgb(0.2, 0.2, 0.2), Color::from_rgba(0.2, 0.2, 0.2, 0.6)] {
+                let (mut frame, mut fresh) = (vec![0; 200 * 160 * 4], vec![0; 200 * 160 * 4]);
+                draw(&mut fresh, None, &whole);
+                draw(&mut frame, Some(fill), &whole);
+                assert!(frame != fresh, "the menu shows");
+                draw(&mut frame, None, &[rect(20.0, 20.0, 71.0, 53.0)]);
+                assert!(frame == fresh, "a line left at {scale} by {fill:?}");
+            }
+        }
     }
 
     #[test]

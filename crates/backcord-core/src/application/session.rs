@@ -59,7 +59,7 @@ impl Application {
     }
 
     pub(super) fn logout(&mut self) -> Vec<Effect> {
-        if self.state.busy || self.state.sending.is_some() {
+        if self.state.busy || self.state.on_its_way() {
             return vec![];
         }
         if self.state.preview {
@@ -122,25 +122,26 @@ impl Application {
                 self.state.voice.error = Some("Voice is unavailable. Reconnect and retry.".into());
                 return;
             }
-            Command::Send { room, .. } | Command::Edit { room, .. } => {
+            Command::Edit { room, item, .. } => {
+                let sent = self.state.edit_answered(room, item);
+                // The draft's save would find the backend gone too.
+                let _ = self.edit_refused(sent);
+                self.scheduled_edited(room, item, false);
+            }
+            Command::Send { room, .. } => {
                 if self.state.sending.as_ref() == Some(room) {
                     self.state.sending = None;
                 }
-                if let Command::Edit { item, .. } = command {
-                    self.scheduled_edited(room, item, false);
-                }
-                if matches!(command, Command::Send { .. }) {
-                    self.silent_edit_sent = false;
-                    // A message Undo Send let go left its composer when
-                    // held: it goes back there, text and files, as a
-                    // refusal's does. It used to be lost. The draft's save
-                    // would find the backend gone too; the composer has it.
-                    if self.sendguard.awaits(room) {
-                        let _ = self.sendguard_result(room, Some(STOPPED.into()));
-                    } else {
-                        self.send_dropped();
-                        self.scheduled_result(room, false);
-                    }
+                self.silent_edit_sent = false;
+                // A message Undo Send let go left its composer when held:
+                // it goes back there, text and files, as a refusal's does.
+                // It used to be lost. The draft's save would find the
+                // backend gone too; the composer has it.
+                if self.sendguard.awaits(room) {
+                    let _ = self.sendguard_result(room, Some(STOPPED.into()));
+                } else {
+                    self.send_dropped();
+                    self.scheduled_result(room, false);
                 }
             }
             Command::Earlier(room) => {
@@ -541,6 +542,9 @@ impl Application {
         self.state.busy = false;
         self.state.online = false;
         self.state.sending = None;
+        for sent in std::mem::take(&mut self.state.saving) {
+            let _ = self.edit_refused(Some(sent));
+        }
         self.send_dropped();
         self.state.loading_history = false;
         self.state.loading_later = false;

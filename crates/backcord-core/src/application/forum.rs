@@ -67,9 +67,16 @@ pub struct ForumTagsEditor {
     /// Discord is taking them.
     pub saving: bool,
     pub error: Option<String>,
+    /// Something was changed since it opened.
+    edited: bool,
 }
 
 impl ForumTagsEditor {
+    /// Whether closing it now would lose what was changed.
+    pub(super) fn unsaved(&self) -> bool {
+        self.edited && !self.saving
+    }
+
     /// No answer can come any more: it can save again.
     pub(super) fn stopped(&mut self) {
         if std::mem::take(&mut self.saving) {
@@ -561,6 +568,13 @@ impl Application {
         let Some(editor) = place.as_mut().filter(|editor| !editor.saving) else {
             return vec![];
         };
+        if input != ForumTagsInput::Save {
+            editor.edited = true;
+            // Changed since that was said, closing says it again.
+            if editor.error.as_deref() == Some(super::server_settings::UNSAVED) {
+                editor.error = None;
+            }
+        }
         match input {
             ForumTagsInput::Name(at, name) => {
                 if let Some(tag) = editor.tags.get_mut(at) {

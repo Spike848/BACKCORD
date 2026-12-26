@@ -559,7 +559,7 @@ impl<'a> View<'a> {
         }))
         .width(Length::Fill);
         parts = parts
-            .push(invite_headings(theme))
+            .push(invite_headings(self.cx.look))
             .push(scroll_view(list).height(Length::Fill));
         parts.into()
     }

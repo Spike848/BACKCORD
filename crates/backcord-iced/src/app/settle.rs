@@ -240,6 +240,16 @@ impl App {
             }
             tasks.push(self.settle_pass());
         }
+        // The member list came back with the room beside the chat, by the
+        // window's size, a zoom, the sidebar's edge or Focus View, which
+        // sync nothing.
+        if self.roster.members.is_none()
+            && crate::header::members_shown(self)
+            && matches!(self.client.state().members, Some(Ok(_)))
+        {
+            self.show_roster(false);
+            tasks.push(self.ask());
+        }
         let videos = self
             .win
             .settings
@@ -277,6 +287,8 @@ impl App {
         }
         // App Lock's settings changed: the chat windows lock by them too.
         crate::chatwin::tell_lock_set(self);
+        // Hidden from a stream here, they hide too.
+        crate::chatwin::tell_proof(self);
         // How the account was left muted, for a call begun in one of them.
         crate::chatwin::tell_hushed(self);
         // An update that waited for the call to end finishes now.

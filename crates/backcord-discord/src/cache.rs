@@ -1026,12 +1026,26 @@ fn keep_latest(file: Option<PathBuf>, value: Option<&impl Serialize>, what: &str
 /// How long writing the message log waits for another BACKCORD that is.
 const MESSAGE_LOG_WAIT: Duration = Duration::from_secs(1);
 
+/// Another BACKCORD is still writing the message log.
+#[derive(Debug)]
+pub struct MessageLogBusy;
+
 /// Waits for the message log to be this process's to write, until the file
 /// it returns is dropped: a chat window is another BACKCORD on this folder
-/// and login. None when another has it for longer, or the system can't say.
-pub fn hold_message_log() -> Option<std::fs::File> {
-    let file = message_log_file().filter(|_| keeps_files())?;
-    hold_file(&file.with_extension("lock"), MESSAGE_LOG_WAIT).ok()
+/// and login. None when nothing is kept or the system can't say.
+///
+/// # Errors
+///
+/// When another has it for longer: a slow disk takes seconds to write.
+pub fn hold_message_log() -> Result<Option<std::fs::File>, MessageLogBusy> {
+    let Some(file) = message_log_file().filter(|_| keeps_files()) else {
+        return Ok(None);
+    };
+    match hold_file(&file.with_extension("lock"), MESSAGE_LOG_WAIT) {
+        Ok(held) => Ok(Some(held)),
+        Err(std::fs::TryLockError::WouldBlock) => Err(MessageLogBusy),
+        Err(std::fs::TryLockError::Error(_)) => Ok(None),
+    }
 }
 
 /// When a file was last written and its length: another one after a write.
@@ -1432,19 +1446,23 @@ pub fn retain_logged_files(
     Some(left.chain(held).collect())
 }
 
-/// Deletes Message Logger's log for this login, what waits to go back into it
-/// ([`take_back`]) too, and its files: the person emptied it.
-pub fn clear_message_log() {
+/// Empties Message Logger's log for this login, and deletes what waits to go
+/// back into it ([`take_back`]) and its files: the person emptied it. Whether an
+/// empty one is in its place: with none there, another window on this log
+/// writes its own whole again, what was cleared with it. One that couldn't be
+/// written over is deleted.
+pub fn clear_message_log() -> bool {
     if !keeps_files() {
-        return;
+        return false;
     }
+    let emptied = keep_message_log(Some(&[(); 0]));
     {
         let _swapping = lock(&SWAPPING);
-        for file in [message_log_file(), message_log_latest_file()]
-            .into_iter()
-            .flatten()
-        {
-            for kept in beside(&file).into_iter().chain([mine(&file)]) {
+        let latest = message_log_latest_file().map(|file| (file, true));
+        let whole = message_log_file().map(|file| (file, !emptied));
+        for (file, gone) in [whole, latest].into_iter().flatten() {
+            let kept = gone.then(|| mine(&file));
+            for kept in beside(&file).into_iter().chain(kept) {
                 if this_logins(&kept) {
                     delete_kept(&kept);
                     lock(&UNREAD).remove(&kept);
@@ -1454,6 +1472,7 @@ pub fn clear_message_log() {
     }
     let none = std::collections::HashSet::new();
     retain_logged_files(&none, &none, 0);
+    emptied
 }
 
 /// What's kept whole in one file and, as it changes, only what changed since
@@ -4606,7 +4625,8 @@ mod tests {
         let written = message_log_written();
         assert!(written.iter().all(Option::is_some));
         let held = hold_message_log().expect("nobody has it");
-        assert!(hold_message_log().is_none());
+        assert!(held.is_some());
+        assert!(hold_message_log().is_err(), "it's to be tried again");
         drop(held);
         assert_eq!(message_log_written(), written);
         assert!(keep_message_log(Some(&["entry"])));
@@ -4657,6 +4677,18 @@ mod tests {
         std::fs::remove_file(&folder).unwrap();
         std::fs::rename(&away, &folder).unwrap();
         assert!(retain(&named, &none, 0).is_empty());
+        // Cleared, an empty one is there, not none, which another window
+        // takes for a log to write again.
+        let log = message_log_file().unwrap();
+        let good = std::fs::read(&log).unwrap();
+        keep_message_log_latest(Some(&["newer"]));
+        assert_eq!(keep("5-0", b"picture"), "5-0");
+        assert!(clear_message_log());
+        assert_eq!(message_log::<Vec<String>>(), Some(vec![]));
+        assert_eq!(message_log_latest::<Vec<String>>(), None);
+        assert_eq!(logged_file("5-0"), None);
+        assert!(others.exists());
+        std::fs::write(&log, good).unwrap();
         // The log is all there only when each of its files read, or isn't
         // there.
         assert!(Halves::MessageLog.all_read([true, true]));

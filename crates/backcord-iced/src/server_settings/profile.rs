@@ -270,7 +270,7 @@ impl<'a> View<'a> {
                         |event| message(Event::Description(event)),
                     ),
                 ]),
-                columns(privacy, self.private_card(page.private)),
+                self.columns(privacy, self.private_card(page.private)),
             ],
         );
         let fields = container(fields).max_width(FIELDS).width(Length::Fill);
@@ -928,7 +928,7 @@ impl<'a> View<'a> {
             ]));
             let id = backcord_core::discord::parse_server(&core.server).unwrap_or_default();
             parts = parts
-                .push(columns(
+                .push(self.columns(
                     form::group([
                         form::label(theme, tr("Server ID")),
                         self.copy_field(id.to_owned()),
@@ -941,7 +941,7 @@ impl<'a> View<'a> {
                     ]),
                 ))
                 .push(form::rule(theme))
-                .push(columns(
+                .push(self.columns(
                     form::group([
                         form::label(theme, tr("Premade Widget")),
                         form::note(
@@ -1093,7 +1093,7 @@ impl<'a> View<'a> {
             "Servers with the Boost progress bar enabled get more Boosts. This progress bar will display in your channel list, attached to your server name (or server banner if you have one set).",
         ))
         .view(self.cx.look);
-        let bar = columns(bar, self.bar_example(core, page));
+        let bar = self.columns(bar, self.bar_example(core, page));
         column![
             form::headline(theme, tr("Boost Perks")),
             form::divided(
@@ -1239,6 +1239,8 @@ impl<'a> View<'a> {
         ]
         .spacing(form::TIGHT)
         .align_y(Alignment::Center)
+        .wrap()
+        .vertical_spacing(2)
         .into()
     }
 
@@ -1372,6 +1374,20 @@ impl<'a> View<'a> {
         .into()
     }
 
+    /// Two columns of a page's width, half each; one under the other where
+    /// half is too narrow for a perk's words and its button.
+    fn columns(
+        self,
+        left: impl Into<Element<'a, Message>>,
+        right: impl Into<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
+        let page = crate::sheet::page_width(self.cx.look.window.width, false);
+        if page < ABREAST {
+            return column![left.into(), right.into()].spacing(form::GAP).into();
+        }
+        columns(left, right)
+    }
+
     /// Learn more, which opens a `page` of Discord's help.
     fn learn(self, page: &'static str) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
@@ -1427,7 +1443,7 @@ impl<'a> View<'a> {
             ))
             .center_x(Length::Fill)
         });
-        columns(
+        self.columns(
             column![
                 form::group([
                     self.perk(name, level, unlocked),
@@ -1518,6 +1534,9 @@ impl<'a> View<'a> {
         )
     }
 }
+
+/// The narrowest page two columns stand side by side in.
+const ABREAST: f32 = 560.0;
 
 /// Two columns of a page's width, half each.
 fn columns<'a>(

@@ -163,6 +163,37 @@ fn app_lock_locks_and_opens_the_chat_windows_with_the_main_one() {
     chatwin::set_child(None);
 }
 
+/// A chat window went on showing its messages to who watched the main one's
+/// stream: Stream Proof reaches it, as it opens and as it changes.
+#[test]
+fn stream_proof_reaches_the_chat_windows() {
+    use crate::stream_proof::Event as Proof;
+    let (mut app, _folder) = preview();
+    app.layout.prefs.chatwin = Some(true);
+    let [(room, _), _] = channels(&app);
+    let _ = app.update(Message::ChatWin(Event::Open(room.clone())));
+    let told = || {
+        chatwin::TOLD.with_borrow_mut(|told| {
+            let last = told
+                .iter()
+                .rfind(|line| line.starts_with("proof "))
+                .cloned();
+            told.clear();
+            last
+        })
+    };
+    assert!(told().is_some_and(|line| line.contains(r#""active":false"#)));
+    let _ = app.update(Message::StreamProof(Proof::Toggle));
+    let on = told().expect("told as it changes");
+    assert!(on.contains(r#""active":true"#), "{on}");
+    let _ = app.update(Message::StreamProof(Proof::Toggle));
+    // The chat window's side.
+    chatwin::set_child(Some(&room));
+    let _ = app.update(Message::ChatWin(chatwin::heard(&on).expect("read")));
+    assert!(app.stream_proof.active && app.stream_hidden());
+    chatwin::set_child(None);
+}
+
 /// A chat window kept App Lock as it was when it opened: it refused the new
 /// password, and went on locking once App Lock was turned off.
 #[test]
@@ -777,6 +808,12 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
     // It tells of nothing itself.
     assert!(chatwin::hushes(&alert("riley", false)));
     assert!(chatwin::hushes(&alert("riley", true)));
+    // It opened at 700 by 500, less than the main window's layout takes:
+    // zoomed out to fit that, it came smaller each time.
+    app.shell.frame = Size::new(700.0, 500.0);
+    app.shell.zoom_fitted = false;
+    app.fit_zoom();
+    assert_eq!((app.shell.zoom, app.shell.frame.width), (1.0, 700.0));
     // Moved and resized, its place is kept for its conversation, and Stay
     // on Top with it; layout.json is left as the main window wrote it.
     app.shell.frame = Size::new(820.0, 640.0);

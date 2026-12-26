@@ -855,6 +855,7 @@ fn a_voice_channel_made_or_deleted_shows_or_goes_with_the_next_snapshot() {
             suppressed: false,
             requested_to_speak: None,
             elsewhere: false,
+            session: None,
             tag: None,
             style: None,
             color: None,

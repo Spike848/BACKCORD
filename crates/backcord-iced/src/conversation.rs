@@ -151,10 +151,12 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
             composer,
         );
     }
-    // In a narrow column the results or the thread lie over the whole chat,
-    // which keeps its state under them; the members stay beside it.
+    // In a narrow column the results, the thread or the members lie over the
+    // whole chat, which keeps its state under them.
     let alone = side_alone(app.window.width, &app.layout)
-        && (crate::search::search_shown(app) || crate::thread::aside_shown(app));
+        && (crate::search::search_shown(app)
+            || crate::thread::aside_shown(app)
+            || crate::header::members_shown(app));
     let covered = alone && side.is_some();
     let mut body = row![backcord_iced_kit::widgets::hide::Hide::new(chat, covered)];
     let mut over = None;
@@ -230,7 +232,11 @@ pub fn side_width(app: &App) -> f32 {
             crate::thread::aside_width(app)
         }
     } else if crate::header::members_shown(app) {
-        crate::members::fitted(app.window.width, &app.layout)
+        if alone {
+            0.0
+        } else {
+            crate::members::fitted(app.window.width, &app.layout)
+        }
     } else if crate::profile::panel_shown(app) {
         crate::profile::PANEL_WIDTH
     } else {

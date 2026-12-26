@@ -731,6 +731,31 @@ pub fn hide(app: &mut App) {
     }
 }
 
+/// App Lock shut: what plays pauses, in Picture in Picture too, as nothing
+/// under the lock can stop it.
+pub fn rest(app: &mut App) {
+    let state = app.client.state();
+    let video = state.video.as_ref().is_some_and(|video| video.playing);
+    let sound = state
+        .voice_message
+        .as_ref()
+        .filter(|sound| sound.playing)
+        .map(|sound| (sound.item.clone(), sound.index));
+    if video {
+        app.playback.clip_hidden = true;
+        app.client.dispatch(Action::Video(VideoCommand::Pause));
+    }
+    if let Some((item, index)) = sound {
+        // One not sent yet, which is no message's, stops.
+        app.client
+            .dispatch(if item.starts_with(backcord_core::chat::RECORDED) {
+                Action::StopRecording
+            } else {
+                Action::ToggleVoiceMessage(item, index)
+            });
+    }
+}
+
 /// A key for the message's video playing, as Discord's player takes them:
 /// full screen (`full`), or in its cell while the pointer is on it. Space
 /// or K plays or pauses it, Left and Right move it five seconds, Up and

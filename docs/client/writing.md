@@ -138,7 +138,8 @@ keys are in the window (not over Settings), starts a recording where the
 button shows, and stops the one going in the open conversation; a field
 types nothing for Alt with a letter alone, outside macOS. Opening another
 conversation stops the one going (`voice_note::moved_room`), which waits
-in its own to go: its bar shows only there. One waiting in a conversation
+in its own to go: its bar shows only there. So do closing the window to the
+tray and App Lock shutting (`voice_note::out_of_sight`). One waiting in a conversation
 that's gone makes way for the next.
 
 A message of one's own is edited in its row (`edit.rs`), tinted with
@@ -585,6 +586,10 @@ before sending) and the limit is checked.
   place (`show_aside`). App commands, Plus
   Reacts, Sed Edit, Message Burst's edit, edits and Scheduled Messages
   aren't held.
+- An edit on its way (`AppState::saving`) holds back only another save of the
+  same message: messages go meanwhile. Written on before Discord answers, its
+  field stays open with what was added. What Message Burst or Sed Edit made an
+  edit of goes back in the composer if Discord refuses it.
 
 ### More plug-ins
 

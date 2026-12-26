@@ -114,7 +114,9 @@ resolution and frame rate rather than the call camera's 720p at 30, and
 copies each picture into one buffer it keeps for the next before the encoder
 takes it. The Virtual Camera's file, Camera Image and Hide My Eyes' picture
 reach the worker in its environment as it starts, so a change shows from the
-next share; Hardening's camera switch refuses a camera shared too. Switching between a camera and a screen works as between two
+next share; Hardening's camera switch refuses a camera shared too. A camera
+that gives no picture for five seconds, as one unplugged, ends the stream,
+saying so (`Captured::look`). Switching between a camera and a screen works as between two
 screens. `BACKCORD_CAMERA_TEST_PATTERN=1` lists a test pattern camera to share.
 
 Once Discord has started the stream, BACKCORD unpauses it with op 22, as
@@ -326,7 +328,10 @@ shared. An application chosen for a screen's sound that isn't running is
 waited for, and heard again when it's restarted. The worker has no settings
 of its own: whether the stream has sound, the application chosen and Stream
 Bitrate's cap go with its job (`Job::Share`'s `sound` and `bitrate`), and
-the first two again with `Control::Sound` when they change meanwhile. When the system's sound can't be captured, as before Windows 10's
+the first two again with `Control::Sound` when they change meanwhile, taken up
+with the next frame or check, as a minimized window gives no frame
+(`Sink::follow_sound`). Its blur, with no frame to blur, sends a black picture
+instead (`Sink::draw_veil`). When the system's sound can't be captured, as before Windows 10's
 2004 update, the stream carries BACKCORD's media alone. The file goes when
 sharing stops. `its_sound_reaches_a_shared_screen` and
 `mixes_backcords_media_but_not_the_call` check it.

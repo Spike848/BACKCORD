@@ -127,7 +127,10 @@ doesn't answer, it says to end that one. The log has the whole error.
 A start reads `layout.json` once for the renderer, the app's icon and the
 window (`Layout::hand_over`); one whose GPU failed reads it again, as that
 changed it. Each start keeps a copy of it as it read it
-(`layout.json.last`). A `layout.json` that isn't a JSON object is set aside
+(`layout.json.last`). What a kill straight after mustn't lose, how the account
+was left muted, is noted in `layout.json.now` without waiting for the disk
+(`layout::store_now`), stands over `layout.json` when read, and goes once that has
+it. A `layout.json` that isn't a JSON object is set aside
 as `layout.json.unread` and that copy put back, or, without one, BACKCORD
 starts with the defaults (`layout::recover`); a banner says which, until
 dismissed (`banners::settings_banner`). A missing file is a fresh start.

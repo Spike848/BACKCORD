@@ -2399,6 +2399,7 @@ impl Layout {
         backcord_core::mq11_integrity::restore_if_broken(root, LAYOUT);
         let bytes = match bytes_on_disk(root) {
             Ok(Some(bytes)) => bytes,
+            Ok(None) if noted_on_disk(root).is_some() => b"{}".to_vec(),
             Ok(None) => return Self::default(),
             Err(error) => {
                 tracing::warn!(%error, "layout.json couldn't be read; starting from nothing");
@@ -2408,6 +2409,7 @@ impl Layout {
         let Some(mut value) = layout_of(&bytes).or_else(|| recover(root)) else {
             return Self::default();
         };
+        put_noted(root, &mut value);
         // The picker's width under its old name, which nothing takes out of
         // the file: it stands only until the picker is dragged again.
         if let Some(keys) = value.as_object_mut()
@@ -2599,6 +2601,9 @@ const WRITE_BY: Duration = Duration::from_secs(5);
 /// the one key written next.
 const SET_ASIDE: &str = "layout.json.unread";
 
+/// What [`store_now`] keeps, by key, until `layout.json` has it.
+const NOTED: &str = "layout.json.now";
+
 /// The copy of `layout.json` each start keeps as it reads it ([`keep_last`]).
 const LAST: &str = "layout.json.last";
 
@@ -2681,9 +2686,71 @@ pub fn store(root: &Path, key: &str, value: impl serde::Serialize) {
 }
 
 /// As [`store`], written at once, by the writer's thread: what a crash or a
-/// kill straight after mustn't lose.
+/// kill straight after mustn't lose. A disk busy with other programs' writes
+/// takes seconds to have `layout.json`, and a kill meanwhile lost it: it's noted
+/// in [`NOTED`] first, without waiting for the disk.
 pub fn store_now(root: &Path, key: &str, value: impl serde::Serialize) {
     keep(root, key, value, true);
+}
+
+/// What the thread that notes is to do.
+enum Note {
+    Keep(PathBuf, String, serde_json::Value),
+    /// `layout.json` has all that was noted.
+    Written(PathBuf),
+}
+
+/// The thread that notes what [`store_now`] keeps: the window's never waits
+/// for a disk, and the writer's may be waiting for it.
+fn noter() -> &'static mpsc::Sender<Note> {
+    static NOTER: OnceLock<mpsc::Sender<Note>> = OnceLock::new();
+    NOTER.get_or_init(|| {
+        let (sender, notes) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("backcord-layout-now".into())
+            .spawn(move || {
+                while let Ok(note) = notes.recv() {
+                    let noted = match note {
+                        Note::Keep(root, key, value) => note_down(&root, &key, value),
+                        Note::Written(root) => std::fs::remove_file(root.join(NOTED)),
+                    };
+                    if let Err(error) = noted
+                        && error.kind() != std::io::ErrorKind::NotFound
+                    {
+                        tracing::warn!(%error, "could not note a change of layout.json");
+                    }
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "no thread to note changes; layout.json alone has them");
+        }
+        sender
+    })
+}
+
+/// Puts `key` in [`NOTED`], whole and in its place at once.
+fn note_down(root: &Path, key: &str, value: serde_json::Value) -> std::io::Result<()> {
+    let mut noted = serde_json::Map::new();
+    if let Some(serde_json::Value::Object(before)) = noted_on_disk(root) {
+        noted = before;
+    }
+    noted.insert(key.to_owned(), value);
+    let beside = root.join("layout.json.now.tmp");
+    std::fs::write(&beside, serde_json::to_vec(&noted)?)?;
+    std::fs::rename(&beside, root.join(NOTED))
+}
+
+fn noted_on_disk(root: &Path) -> Option<serde_json::Value> {
+    layout_of(&std::fs::read(root.join(NOTED)).ok()?)
+}
+
+/// Puts what was noted, and `layout.json` may not have, in `layout`.
+fn put_noted(root: &Path, layout: &mut serde_json::Value) {
+    if let Some(serde_json::Value::Object(noted)) = noted_on_disk(root) {
+        for (key, value) in noted {
+            set_key(layout, &key, Some(value));
+        }
+    }
 }
 
 fn keep(root: &Path, key: &str, value: impl serde::Serialize, now: bool) {
@@ -2692,10 +2759,18 @@ fn keep(root: &Path, key: &str, value: impl serde::Serialize, now: bool) {
         return;
     }
     let value = serde_json::to_value(value).expect("layout values serialize");
-    pending()
+    let mut pending = pending();
+    // With the changes held: written meanwhile, one noted after would stay.
+    if now {
+        noter()
+            .send(Note::Keep(root.to_owned(), key.to_owned(), value.clone()))
+            .ok();
+    }
+    pending
         .entry(root.to_owned())
         .or_insert_with(|| Waiting::new(root))
         .set(key, Some(value));
+    drop(pending);
     writer().send(now).ok();
 }
 
@@ -2800,17 +2875,17 @@ fn on_disk(root: &Path) -> Option<serde_json::Value> {
     let empty = || serde_json::Value::Object(Default::default());
     let bytes = match bytes_on_disk(root) {
         Ok(Some(bytes)) => bytes,
-        Ok(None) => return Some(empty()),
+        Ok(None) => b"{}".to_vec(),
         Err(error) => {
             tracing::warn!(%error, "layout.json can't be read; its changes wait");
             return None;
         }
     };
-    Some(
-        layout_of(&bytes)
-            .or_else(|| recover(root))
-            .unwrap_or_else(empty),
-    )
+    let mut layout = layout_of(&bytes)
+        .or_else(|| recover(root))
+        .unwrap_or_else(empty);
+    put_noted(root, &mut layout);
+    Some(layout)
 }
 
 /// The thread that writes the layouts a while after their last change, or
@@ -2856,6 +2931,9 @@ pub fn flush_all() {
     write_waiting(None);
 }
 
+/// Held by the one writing `layout.json`, so two don't write one file at once.
+static WRITING: Mutex<()> = Mutex::new(());
+
 /// Writes `only`'s waiting changes, or everyone's. The window's thread
 /// keeps changes meanwhile without waiting: a disk busy with another
 /// program's writes takes seconds to have the file, so nothing it needs is
@@ -2863,8 +2941,6 @@ pub fn flush_all() {
 /// holding the file kept from being written, or read first, waits for the
 /// next change, or the end.
 fn write_waiting(only: Option<&Path>) {
-    /// Held by the one writing, so two don't write one file at once.
-    static WRITING: Mutex<()> = Mutex::new(());
     let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut ready = Vec::new();
     pending().retain(|root, waiting| {
@@ -2890,6 +2966,7 @@ fn write_waiting(only: Option<&Path>) {
             .is_some_and(|waiting| waiting.changed == changed)
         {
             pending.remove(&root);
+            noter().send(Note::Written(root)).ok();
         }
     }
 }
@@ -2911,6 +2988,56 @@ mod writing {
         assert!(layout.members_hidden);
         assert_eq!(layout.zoom, Some(1.25));
         assert_eq!(layout.theme.as_deref(), Some("sakura"), "the rest kept");
+    }
+
+    /// Muted in a call and killed while the disk was busy, BACKCORD started
+    /// again with the microphone open.
+    #[test]
+    fn a_kill_while_the_disk_is_busy_keeps_what_was_stored_now() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        std::fs::write(root.join(LAYOUT), r#"{"theme": "sakura"}"#).expect("the layout");
+        let hushed = |muted| {
+            let left = Hushed {
+                muted,
+                deafened: false,
+            };
+            BTreeMap::from([("20".to_owned(), left)])
+        };
+        let there = |name: &str, muted: bool| {
+            let has = format!(r#""muted":{muted}"#);
+            std::fs::read_to_string(root.join(name)).is_ok_and(|file| file.contains(&has))
+        };
+        let until = |done: &dyn Fn() -> bool| {
+            for _ in 0..500 {
+                if done() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        };
+        // The disk is busy: nothing gets to write layout.json.
+        let busy = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        store_now(root, "hushed", hushed(false));
+        store_now(root, "hushed", hushed(true));
+        assert!(until(&|| there(NOTED, true)));
+        assert!(!there(LAYOUT, true));
+        // Killed here: the next start has what's in the folder.
+        let next = tempfile::tempdir().expect("a folder");
+        for name in [LAYOUT, NOTED] {
+            std::fs::copy(root.join(name), next.path().join(name)).expect("copied");
+        }
+        drop(busy);
+        let layout = Layout::read(next.path());
+        assert_eq!(layout.joins(Some("20")), (false, false), "it joins muted");
+        assert_eq!(layout.theme.as_deref(), Some("sakura"), "the rest kept");
+        // The next change writes it with the others, and the note goes.
+        store(next.path(), "members_hidden", true);
+        assert!(flush(next.path()));
+        assert!(until(&|| !next.path().join(NOTED).exists()));
+        assert_eq!(Layout::read(next.path()).joins(Some("20")), (false, false));
+        assert!(until(&|| there(LAYOUT, true) && !root.join(NOTED).exists()));
     }
 
     /// The data folder moved (made portable, say): the pictures kept by

@@ -116,6 +116,9 @@ pub struct VoiceMember {
     /// This account, in the call on another client, such as Discord's app
     /// on a phone, rather than on this gateway session.
     pub elsewhere: bool,
+    /// This account's voice session there, which tells another client's from
+    /// the one this client had before; none for anyone else.
+    pub session: Option<String>,
     /// The server tag they wear beside their name, if they do.
     pub tag: Option<crate::message::Tag>,
     /// The display name style they draw their name with, if they have one.

@@ -329,6 +329,11 @@ pub fn place_videos(app: &mut App) {
         let in_corner = corner == Pip::Camera(index);
         let at = if let Some(at) = popped(&person.id, Some(place)) {
             Some(at)
+        } else if app.shell.rested {
+            // Nobody sees it: Discord isn't asked for it, and its last
+            // picture stays for when the window is back.
+            sources.held.push(person.id.clone());
+            None
         } else if in_corner {
             Some(corner_pixels)
         } else {

@@ -278,6 +278,7 @@ mod tests {
             suppressed: false,
             requested_to_speak: None,
             elsewhere: false,
+            session: None,
             tag: None,
             style: None,
             color: None,

@@ -41,6 +41,11 @@ pub fn set_virtual(file: Option<std::path::PathBuf>) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = file;
 }
 
+/// Whether a file is sent in place of any camera.
+pub fn is_virtual() -> bool {
+    virtual_file().is_some()
+}
+
 fn virtual_file() -> Option<std::path::PathBuf> {
     VIRTUAL
         .read()

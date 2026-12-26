@@ -146,6 +146,19 @@ pub fn shut(app: &mut App) -> Task<Message> {
     app.lock.typed.clear();
     app.lock.wrong = false;
     app.lock.reveal = false;
+    let voice = crate::voice_note::out_of_sight(app);
+    // What only the window under it uses, or plays, isn't seen or heard
+    // there: a camera being tried filmed on, and a mic test went on playing.
+    crate::call::popups::close_popup(app);
+    crate::call::camera_preview::close(app);
+    {
+        let mut cx = crate::ctx::cx!(app);
+        if let Some(settings) = app.win.settings.get_mut() {
+            settings.rest_devices(&mut cx);
+        }
+    }
+    crate::call::stage::place_videos(app);
+    crate::playback::rest(app);
     // Nor is what was open drawn going once it's unlocked, or kept till then.
     crate::widgets::ghost::forget();
     // An Activity's question can't be read under the lock: it's refused.
@@ -166,7 +179,7 @@ pub fn shut(app: &mut App) -> Task<Message> {
     let reads = app.reads();
     app.client
         .dispatch(backcord_core::application::Action::Reading(reads));
-    operation::focus(FIELD)
+    Task::batch([voice, operation::focus(FIELD)])
 }
 
 /// Windows was locked, or the computer goes to sleep: it locks with them,

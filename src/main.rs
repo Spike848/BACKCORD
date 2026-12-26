@@ -580,9 +580,11 @@ fn install_quietly(prepared: update::install::Prepared) {
             new,
             program,
             named,
-        } => update::install::swap_in(&new, &program, &named).inspect_err(|_| {
-            let _ = std::fs::remove_file(&new);
-        }),
+        } => update::install::swap_in(&new, &program, &named)
+            .inspect(|()| autostart::follow(&named))
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&new);
+            }),
         Prepared::Installer { installer, .. } => {
             update::install::run_installer(&installer, None, &[])
         }

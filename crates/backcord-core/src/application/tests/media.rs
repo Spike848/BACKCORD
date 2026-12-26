@@ -601,6 +601,7 @@ fn asks_once_for_the_pictures_on_screen() {
                 streaming: false,
                 video: false,
                 elsewhere: false,
+                session: None,
                 tag: None,
                 style: None,
                 server_muted: false,
