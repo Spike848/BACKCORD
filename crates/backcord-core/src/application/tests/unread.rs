@@ -485,6 +485,71 @@ fn sending_in_or_reading_a_channel_marked_unread_lets_go_of_it() {
     }
 }
 
+/// Mark All as Read leaves message requests as they are: only opening one
+/// reads it.
+#[test]
+fn marking_everything_read_leaves_the_message_requests() {
+    let reads_the_dm = |request: bool| {
+        let mut app = connected();
+        for room in &mut app.state.rooms {
+            if room.id == "dm" {
+                let room = Arc::make_mut(room);
+                room.unread = 1;
+                room.request = request;
+            }
+        }
+        app.dispatch(Action::MarkAllRead).iter().any(|effect| {
+            matches!(effect, Effect::Backend(Command::MarkRead { room, .. }) if room == "dm")
+        })
+    };
+    assert!(reads_the_dm(false));
+    assert!(!reads_the_dm(true));
+}
+
+/// A category's Mark as read takes in the threads under its channels, and
+/// is offered for one of those alone.
+#[test]
+#[cfg(feature = "discord")]
+fn marking_a_category_read_reads_its_channels_threads() {
+    use backcord_discord::ready::{Channel, Thread};
+    let (category, thread) = ("discord:10:4", "discord:10:30");
+    let mut app = discord_server();
+    change_server(&mut app, |server| {
+        server.threads.push(Channel {
+            id: "30".into(),
+            name: "Plans".into(),
+            parent: Some("11".into()),
+            thread: Some(Box::new(Thread {
+                joined: true,
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+    });
+    // Only the thread has something to read.
+    change_marks(&mut app, |server, marks| {
+        for channel in &mut marks.channels {
+            channel.unread = false;
+            channel.mentions = 0;
+        }
+        let marks = marks.channel_mut(server, "30").expect("the thread");
+        marks.unread = true;
+        marks.mentions = 1;
+        marks.opened = true;
+    });
+    assert!(app.state.rooms.iter().any(|room| room.id == thread));
+    assert!(app.menu_choices(category).contains(&MenuChoice::MarkRead));
+    let read: Vec<String> = app
+        .dispatch(Action::MarkRead(category.into()))
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Backend(Command::MarkRead { room, .. }) => Some(room),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(read, [thread]);
+}
+
 /// What comes in a forum or a thread beside while the window is behind
 /// another isn't read: nobody saw it.
 #[test]

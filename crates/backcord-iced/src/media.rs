@@ -348,6 +348,16 @@ pub fn coming_size(attachment: &Attachment) -> Size {
     Size::new(side(width), side(height))
 }
 
+/// How large a `picture` that size shows whole in a box `size` across.
+pub(crate) fn contained(picture: (u32, u32), size: Size) -> Size {
+    let (width, height) = (picture.0 as f32, picture.1 as f32);
+    let scale = f32::min(size.width / width, size.height / height);
+    Size::new(
+        (width * scale).round().max(1.0),
+        (height * scale).round().max(1.0),
+    )
+}
+
 /// The size in pixels to draw a still at that shows at `shown` units, `scale`
 /// pixels each: its own when that's what it takes, up to rounding; those
 /// pixels when it has them, for a sharp copy; its own again when it falls
@@ -399,14 +409,7 @@ impl<'a> crate::ctx::Ctx<'a> {
         // the middle at its shape.
         let at = match (shown, fit) {
             (Some(picture), Fit::Contain) => {
-                let scale = f32::min(
-                    size.width / picture.width as f32,
-                    size.height / picture.height as f32,
-                );
-                let drawn = Size::new(
-                    (picture.width as f32 * scale).round().max(1.0),
-                    (picture.height as f32 * scale).round().max(1.0),
-                );
+                let drawn = contained((picture.width, picture.height), size);
                 Rectangle::new(
                     iced::Point::new(
                         ((size.width - drawn.width) / 2.0).round(),

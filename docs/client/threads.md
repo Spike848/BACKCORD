@@ -72,6 +72,13 @@ selecting stays on one side. It loads earlier messages as its top comes
 into view, tells the core which of its messages show, and its composer
 (`thread::SideComposer`) has its own draft, reply bar (rising in as the
 channel's does), files and Send.
+A quote clicked there shows its message there, at the view's top and tinted
+(`thread::jump_quoted`, `Aside::lit`, apart from the channel's tint and its
+way back to a reply); one not loaded opens the thread in full view
+around it, or is said to be gone once the whole thread is loaded. A
+`backcord:jump/` link to a message loaded only there does the same
+(`jump_beside`). The message read there stays in place, or the next one once
+it's deleted, and whatever is sent there brings its end back into view.
 Closing it, or the core letting go of it, drops its rows.
 [Side by Side](../split-chat.md) keeps a whole channel or DM in the same
 place, with the same rows and composer.

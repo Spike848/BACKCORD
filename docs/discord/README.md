@@ -611,11 +611,13 @@ What Discord asks for besides the password, all without a login
   What Discord itself answers stays in its words, and the log keeps the rest.
 - **The login's check.** A login Discord just gave a sign-in (a password's,
   a two-factor code's, a passkey's, a reset's, a one-time link's, a new
-  account's) is checked with `GET /users/@me` and links unless Discord
+  account's; a scanned code's links without the check) is checked with `GET /users/@me` and links unless Discord
   refuses it with a 401 (`discord_link::with_login`): a check that can't
   reach Discord, or a 5xx or 429, links it anyway rather than throwing away a
   sign-in that took a captcha, an email and a code. A pasted token or a saved
-  account's login is linked only once Discord takes it. The web page read for
+  account's login is linked only once Discord takes it; one Discord refuses
+  there is kept as signed out (`token::saved_ended`), its files with it, and
+  the sign-in screen offers it to sign in to again, the linked login as it was. The web page read for
   the build number waits at most 10 s. When the OS credential store won't
   keep the login (Windows' Credential Manager turned off by a policy, a
   profile that can't save credentials), it's linked for as long as BACKCORD
@@ -806,7 +808,16 @@ even encrypted. A device that links appears in Discord as its own session.
 
 Unlinking a device, from Settings or by signing out of a build without Matrix,
 leaves any Discord call, ends the session with `POST /auth/logout`, and deletes
-its token. Sign out asks what goes with it: kept, the account's files wait
+its token, asking a credential store that fails for a moment again, and even
+when the saved entry beside it can't be forgotten. Switching writes the other
+login over the linked one: when it can't be written, the account linked stays
+(`token::use_saved`). One switched from before Discord said whose it is, is
+kept too, by the id its login says (`token::linked_account`); when the store or
+the login can't tell whose it is, nothing is switched. As an account is
+left, the dialogs open with its messages, passwords or questions close, and what
+was typed or picked for it goes (`App::account_left`, `app/left.rs`, which
+names every field of `App`, so a new one doesn't compile until it says whether
+it's the account's). Sign out asks what goes with it: kept, the account's files wait
 under its login's hash as those of a login Discord refused do, and its next
 sign-in takes them back whatever the new token (`token::claim`,
 `cache::adopt`); deleted, they go, and the other accounts' stay either way.

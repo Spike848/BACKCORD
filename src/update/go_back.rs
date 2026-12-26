@@ -71,6 +71,13 @@ pub fn earlier(
     Err(why.unwrap_or_else(|| NONE.into()))
 }
 
+/// The version this start's update came from, from what the one before
+/// handed over (`install::UPDATED_FROM`): an older one's tag. The one that
+/// started again as the update failed, or anything else, isn't.
+pub fn came_from(handed: Option<String>, current: &Version) -> Option<String> {
+    handed.filter(|tag| Version::parse(tag).is_some_and(|version| version < *current))
+}
+
 /// Something a version writes that those before it don't read, or a guard
 /// they don't have.
 struct Change {
@@ -81,7 +88,7 @@ struct Change {
 
 /// To add one: the first release that writes it, and what a person on an
 /// older one meets. Those older than anyone goes back to can go.
-const CHANGES: [Change; 7] = [
+const CHANGES: [Change; 8] = [
     // `kept_secrets.rs`: 1.9.7 takes the sealed words as they stand, and
     // leaves out a proxy that isn't an address, connecting without it.
     Change {
@@ -117,6 +124,11 @@ const CHANGES: [Change; 7] = [
     Change {
         since: "1.9.9",
         words: "Messages pinned for you and bookmark folders don't show, but stay saved.",
+    },
+    // `discord_text/unfinished.rs`.
+    Change {
+        since: "1.9.9",
+        words: "The reply, the edit and the files kept with a message being written don't show; its words do.",
     },
 ];
 
@@ -227,6 +239,18 @@ mod tests {
         assert!(!found.ran_here);
     }
 
+    /// The version that ran before is noted once the newer one runs: an
+    /// update that failed starts the same one again, with the same words.
+    #[test]
+    fn only_a_newer_version_notes_the_one_it_came_from() {
+        let came = |tag: &str, current| came_from(Some(tag.into()), &version(current));
+        assert_eq!(came("v1.9.8", "1.9.9").as_deref(), Some("v1.9.8"));
+        assert_eq!(came("v1.9.8", "1.9.8"), None);
+        assert_eq!(came("v1.9.9", "1.9.8"), None);
+        assert_eq!(came("not a version", "1.9.9"), None);
+        assert_eq!(came_from(None, &version("1.9.9")), None);
+    }
+
     #[test]
     fn a_build_from_source_goes_back_to_nothing() {
         assert_eq!(
@@ -255,9 +279,9 @@ mod tests {
     #[test]
     fn what_an_older_version_doesnt_read_is_told() {
         assert!(CHANGES.iter().all(|c| Version::parse(c.since).is_some()));
-        assert_eq!(unread_by(&version("1.9.7")).len(), 7);
+        assert_eq!(unread_by(&version("1.9.7")).len(), 8);
         let by = unread_by(&version("1.9.8"));
-        assert_eq!(by.len(), 6);
+        assert_eq!(by.len(), 7);
         assert!(by.iter().any(|words| words.contains("Stalking")));
         assert!(by.iter().any(|words| words.contains("App Lock")));
         assert!(unread_by(&version("1.9.9")).is_empty());

@@ -210,15 +210,22 @@ pub(super) fn words(search: &Search) -> &str {
     }
 }
 
+/// How many were found, not counting those of the `came` left out here, as
+/// of a room locked since.
+fn total(shown: usize, found: u32, came: usize) -> usize {
+    shown + (found as usize).saturating_sub(came)
+}
+
 /// "On this PC" over the results kept here, and how many there are.
 pub(super) fn heading<'a>(cx: Ctx<'a>, search: &Search, shown: usize) -> Element<'a, Message> {
     let kept = &search.kept;
+    let total = total(shown, kept.total, kept.hits.len());
     let note = if kept.loading {
         tr("Looking in the messages kept on this PC…").to_owned()
     } else if shown == 0 {
         tr("Nothing in the messages kept on this PC.").to_owned()
-    } else if kept.total as usize > shown {
-        t(format!("The first {shown} of {} found.", kept.total))
+    } else if total > shown {
+        t(format!("The first {shown} of {total} found."))
     } else {
         tr("From the messages kept on this PC: Discord may have more.").to_owned()
     };
@@ -231,9 +238,8 @@ pub(super) fn files_heading<'a>(
     search: &Search,
     shown: usize,
 ) -> Element<'a, Message> {
-    // Not counting those left out here, as of a room locked since.
     let files = &search.kept.files;
-    let total = shown + (files.total as usize).saturating_sub(files.hits.len());
+    let total = total(shown, files.total, files.hits.len());
     let note = if total > shown {
         t(format!("The first {shown} of {total} found."))
     } else {
@@ -274,6 +280,13 @@ pub(super) fn deleted<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "The first 2 of 3 found." told of a result of a room locked since.
+    #[test]
+    fn results_left_out_arent_counted() {
+        assert_eq!(total(2, 3, 3), 2);
+        assert_eq!(total(25, 40, 25), 40);
+    }
 
     /// The words are given here: Content Warning's own are the whole
     /// process's, which the tests beside this one would see.

@@ -3,8 +3,7 @@
 
 use super::*;
 
-/// The DM home's marks, from the core's state: selected, any DM unread, and
-/// the DM mentions with the friend requests waiting, as Discord counts them.
+/// The DM home's marks, from the core's state: only whether it's selected.
 pub fn home(state: &AppState) -> Home {
     // The home carries no unread mark and no count: BACKCORD's logo only.
     Home {

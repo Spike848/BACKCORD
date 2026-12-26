@@ -1845,6 +1845,53 @@ fn a_message_that_failed_to_send_notifies_unless_its_conversation_is_in_front() 
     );
 }
 
+/// A reminder due for a message of the conversation in front tells all the
+/// same: nothing in the conversation says it's due.
+#[test]
+fn a_reminder_tells_in_front_of_its_own_conversation() {
+    let (mut app, _folder) = preview();
+    app.shell.window = Some(window::Id::unique());
+    app.shell.focused = true;
+    change(&mut app, |state| state.selected = Some("games".into()));
+    let _ = app.alert(backcord_core::chat::Alert {
+        title: "Reminder Due".into(),
+        notice: Some(backcord_core::chat::OwnNotice::Reminder),
+        ..message_alert("games")
+    });
+    assert_eq!(app.shell.notices.rooms(), ["games"]);
+    let _ = app.sync();
+    assert_eq!(app.shell.notices.rooms(), ["games"], "it isn't a message");
+}
+
+/// No DM While Streaming holds a DM back under App Lock too, which hides
+/// whose message it is; a server's still tells that something came.
+#[test]
+fn a_dm_waits_while_streaming_under_app_lock_too() {
+    use backcord_core::{application::Action, voice::Command};
+    let (mut app, _folder) = preview();
+    let (shown, _read) = noted(&mut app);
+    app.client
+        .dispatch(Action::Voice(Command::Join("lounge".into())));
+    app.layout.prefs.no_dm_while_streaming = Some(true);
+    // Stream Proof would hold everything back.
+    app.layout.prefs.stream_proof_quiet = Some(false);
+    change(&mut app, |state| {
+        for person in &mut state.voice.participants {
+            person.streaming |= person.local;
+        }
+    });
+    app.shell.focused = false;
+    for locked in [false, true] {
+        app.lock.locked = locked;
+        app.client.notify(message_alert("riley"));
+        let _ = app.shell_sync();
+        assert!(shown.lock().expect("shown").is_empty(), "locked: {locked}");
+    }
+    app.client.notify(message_alert("games"));
+    let _ = app.shell_sync();
+    assert_eq!(*shown.lock().expect("shown"), ["BACKCORD"]);
+}
+
 /// In front on another conversation, a message that notifies shows as a
 /// card in the corner, and clicking it opens its conversation; not for
 /// the conversation in front, nor in Focus Mode.

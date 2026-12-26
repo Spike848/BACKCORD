@@ -407,6 +407,8 @@ struct State {
     playing: bool,
     clock: Clock,
     volume: f32,
+    /// The speakers chosen since, for its sound to move to.
+    speakers: Option<Option<String>>,
     /// The lanes of a screen BACKCORD shares, which its sound goes to too.
     media: Option<Arc<Mix>>,
     stop: bool,
@@ -446,6 +448,7 @@ impl Shared {
                     speed: 1.0,
                 },
                 volume,
+                speakers: None,
                 media: None,
                 stop: false,
                 opened: None,
@@ -709,6 +712,7 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
             .clock
             .set_speed(f64::from(speed.clamp(MIN_SPEED, MAX_SPEED))),
         Control::Volume(volume) => state.volume = volume,
+        Control::Speakers(speakers) => state.speakers = Some(speakers),
         Control::Media(path) => state.media = path.as_deref().and_then(open_media),
         Control::Size { width, height } => {
             if state.size != (width, height) {
@@ -730,8 +734,8 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
         | Control::Quality { .. }
         | Control::Blur(_)
         | Control::Sound(_)
+        | Control::Eyes(_)
         | Control::Limit { .. }
-        | Control::Speakers(_)
         | Control::Lower(_)
         | Control::ClipLength(_)
         | Control::ClipWith { .. }
@@ -1068,6 +1072,7 @@ fn play_sound(mut output: LastingOutput<f32>, shared: &Shared) {
     let frames = RATE as usize / 100;
     let mut generation = None;
     let mut flushed = true;
+    let mut rested = true;
     let mut chunk = Vec::with_capacity(frames * CHANNELS);
     // At another speed: the sound taken at the clock, what the stretcher
     // made of it not yet played, and the stretcher with its speed.
@@ -1080,14 +1085,34 @@ fn play_sound(mut output: LastingOutput<f32>, shared: &Shared) {
         if state.stop {
             return;
         }
-        if !state.playing || state.clock.since.is_none() || generation != Some(state.generation) {
+        if let Some(speakers) = state.speakers.take() {
+            drop(state);
+            // It goes on there from the clock.
+            output.flush();
+            output.switch(speakers);
+            continue;
+        }
+        let same = generation == Some(state.generation);
+        if !state.playing || state.clock.since.is_none() || !same {
             generation = Some(state.generation);
             tempo = None;
             stretched.clear();
             if !flushed {
+                // Played to its end, the last of it is still to be heard.
+                let ended = same && !state.playing && played_out(&state);
                 drop(state);
-                output.flush();
+                if ended {
+                    output.drain();
+                } else {
+                    output.flush();
+                }
                 flushed = true;
+                continue;
+            }
+            if !state.playing && !rested {
+                drop(state);
+                output.rest();
+                rested = true;
                 continue;
             }
             if !state.playing || state.clock.since.is_none() {
@@ -1098,6 +1123,7 @@ fn play_sound(mut output: LastingOutput<f32>, shared: &Shared) {
             }
         }
         flushed = false;
+        rested = false;
         let speed = state.clock.speed;
         // What's written now is heard after the speakers' latency, which
         // stands for more or less of the video at another speed.
@@ -1814,6 +1840,19 @@ mod tests {
         let state = shared.lock();
         assert_eq!(state.seek, Some(0), "from the start");
         assert!(state.playing);
+    }
+
+    /// Speakers chosen as it plays wait for the sound's thread, which moves
+    /// there; the last chosen counts, the default ones too.
+    #[test]
+    fn speakers_chosen_as_it_plays_are_moved_to() {
+        let shared = Shared::new((80, 80), 1.0, Arc::new(AtomicBool::new(false)));
+        let progress = Progress::new(None);
+        take(&shared, &progress, Control::Speakers(Some("one".into())));
+        take(&shared, &progress, Control::Speakers(None));
+        let mut state = shared.lock();
+        assert_eq!(state.speakers.take(), Some(None));
+        assert!(state.playing && state.generation == 0, "it plays on");
     }
 
     #[test]

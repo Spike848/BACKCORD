@@ -117,9 +117,14 @@ impl Shell {
         ));
     }
 
-    /// The update downloaded and checked, for `main` to finish.
-    pub fn take_prepared(&self) -> Option<Prepared> {
-        self.lock_updates().prepared.take()
+    /// The update downloaded and checked, for `main` to finish, and this
+    /// version's tag, for the next one to go back to: none when it's this
+    /// one that's gone back from.
+    pub fn take_prepared(&self) -> Option<(Prepared, Option<String>)> {
+        let mut updating = self.lock_updates();
+        let left =
+            (!updating.going_back).then(|| format!("v{}", crate::build_info::current().version()));
+        updating.prepared.take().map(|prepared| (prepared, left))
     }
 
     fn lock_updates(&self) -> std::sync::MutexGuard<'_, Updating> {

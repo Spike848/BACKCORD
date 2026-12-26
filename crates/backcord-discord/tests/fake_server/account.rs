@@ -840,6 +840,41 @@ async fn refreshes_the_login_and_signs_out() {
         token::signed_out().is_empty() && token::saved().iter().all(|kept| kept.id != saved.id)
     );
 
+    // A saved account that can't be linked leaves the one linked as it was.
+    let broken = token::Saved {
+        id: "broken-saved".into(),
+        name: "broken".into(),
+        avatar: None,
+    };
+    token::keep_saved(&broken, "not a login").unwrap();
+    assert!(token::use_saved(&broken.id).is_err());
+    assert_eq!(token::load().unwrap(), client::TEST_TOKEN);
+    token::forget_saved(&broken.id).unwrap();
+
+    // One Discord refuses is offered as signed out, and the login linked
+    // stays; a check of a login it no longer has changes nothing.
+    let refused = token::Saved {
+        id: "refused-saved".into(),
+        name: "refused".into(),
+        avatar: None,
+    };
+    token::keep_saved(&refused, "refused-login").unwrap();
+    assert!(!token::saved_ended(&refused.id, "an-older-login").unwrap());
+    assert!(token::saved_login(&refused.id).is_ok());
+    assert!(token::saved_ended(&refused.id, "refused-login").unwrap());
+    assert!(token::saved_login(&refused.id).is_err());
+    assert!(token::saved().iter().all(|kept| kept.id != refused.id));
+    let out = token::signed_out();
+    assert!(
+        out.iter()
+            .any(|account| account.id == refused.id && account.name == "refused")
+    );
+    assert_eq!(token::load().unwrap(), client::TEST_TOKEN);
+    // Nor is the linked one's taken for it.
+    token::keep_saved(&refused, client::TEST_TOKEN).unwrap();
+    assert!(!token::saved_ended(&refused.id, client::TEST_TOKEN).unwrap());
+    token::forget_saved(&refused.id).unwrap();
+
     // Signing out ends the session on Discord.
     discord.logout().await.unwrap();
     assert_eq!(self::control(server, "GET", "/_control/logouts", ""), "1");

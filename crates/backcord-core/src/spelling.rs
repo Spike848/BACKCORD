@@ -349,14 +349,15 @@ fn skipped(text: &str) -> Vec<Range<usize>> {
     let mut at = 0;
     while at < bytes.len() {
         let rest = &text[at..];
-        let found = if let Some(fenced) = rest.strip_prefix("```") {
-            Some(
-                fenced
-                    .find("```")
-                    .map_or(text.len(), |end| at + 3 + end + 3),
-            )
-        } else if let Some(code) = rest.strip_prefix('`') {
-            code.find('`').map(|end| at + 1 + end + 1)
+        let found = if rest
+            .strip_prefix("```")
+            .is_some_and(|fenced| !fenced.contains("```"))
+        {
+            // A block still being written.
+            Some(text.len())
+        } else if rest.starts_with('`') {
+            // As a message reads it: two backticks open code too.
+            Some(crate::blocks::past_code(text, at))
         } else if rest.starts_with('<') {
             rest.find(['>', ' ', '\n'])
                 .filter(|&end| rest.as_bytes()[end] == b'>')
@@ -489,6 +490,15 @@ mod tests {
         let speller = speller();
         let text = "hello `zzzz` https://exmaple.com/qwer <@123> <:blobz:1> :blobz: @samm #genral NASA x2y ```\nqqqq\n``` dgo";
         assert_eq!(marked(&speller, text), ["dgo"]);
+    }
+
+    /// What stands between two backticks on each side was marked.
+    #[test]
+    fn code_of_two_backticks_is_left_alone() {
+        let speller = speller();
+        assert_eq!(marked(&speller, "``zzzz ` qqqq`` dgo"), ["dgo"]);
+        assert_eq!(marked(&speller, "a ` dgo"), ["dgo"], "one opens none");
+        assert!(marked(&speller, "```\nqqqq dgo").is_empty(), "still open");
     }
 
     #[test]

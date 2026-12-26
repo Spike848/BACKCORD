@@ -1081,7 +1081,8 @@ impl Application {
     }
 
     /// Marks every unread conversation read: each server's channels and the
-    /// DMs, as their own menus do one by one.
+    /// DMs, as their own menus do one by one. A message request stays as it
+    /// is: reading one is for whoever opens it.
     pub(super) fn mark_all_read(&mut self) -> Vec<Effect> {
         let sync = self.state.sync_discord_reads;
         let mut rooms: Vec<String> = self
@@ -1095,7 +1096,7 @@ impl Application {
             self.state
                 .rooms
                 .iter()
-                .filter(|room| room.direct && (room.unread > 0 || room.mentions > 0))
+                .filter(|room| room.direct && !room.request && unread(room))
                 .map(|room| room.id.clone()),
         );
         rooms.sort();
@@ -1627,7 +1628,21 @@ impl Application {
             .iter()
             .map(Arc::as_ref)
             .find(|room| Some(&room.id) == remembered && self.state.in_scope(room))
-            // A message request opens only when chosen.
+            // As Discord's client does, a server opens on its first text
+            // channel, on a voice one only when it has no other. A message
+            // request opens only when chosen, and so does a channel this
+            // account can't read, which Show Hidden Channels lists, while
+            // there's another.
+            .or_else(|| {
+                self.state
+                    .scoped_rooms()
+                    .find(|room| !room.request && !room.locked && !room.voice)
+            })
+            .or_else(|| {
+                self.state
+                    .scoped_rooms()
+                    .find(|room| !room.request && !room.locked)
+            })
             .or_else(|| self.state.scoped_rooms().find(|room| !room.request))
             .map(|room| room.id.clone());
         if let Some(id) = next {

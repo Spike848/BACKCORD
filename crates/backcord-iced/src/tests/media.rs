@@ -150,6 +150,82 @@ fn the_viewer_zoomed_back_out_shows_its_picture_at_once() {
     assert_eq!(drawn(&app), Some(fitted), "then the copy");
 }
 
+/// A GIF zoomed plays on, larger, from where it was; it used to stand still.
+#[test]
+fn a_gif_zoomed_in_the_viewer_plays_on() {
+    use crate::{app::Message, image_viewer::Event};
+    let (mut app, _folder) = preview();
+    viewing(&mut app);
+    let gif = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testing/fixtures/gifs/hello.gif"
+    );
+    let gif = backcord_core::chat::decode_picture_at(std::path::Path::new(gif), 60, 45);
+    let gif = Arc::new(gif.expect("decoded"));
+    let own = (Arc::as_ptr(&gif) as usize, gif.width, gif.height);
+    change(&mut app, |state| {
+        let messages = Arc::make_mut(&mut state.messages);
+        let message = Arc::make_mut(&mut messages[0]);
+        message.attachments[0].preview = Some(gif.clone());
+        message.attachments[0].dimensions = Some((600, 450));
+    });
+    let _ = app.update(Message::Image(Event::ZoomIn));
+    assert!(app.viewer.zoom().0 > 1.0);
+    drop(app.view());
+    assert!(app.win.pictures.players.shown().contains(&own), "it plays");
+    // Animations off, its still.
+    app.layout.prefs.animate = crate::layout::Animate::Never;
+    drop(app.view());
+    assert!(!app.win.pictures.players.shown().contains(&own));
+}
+
+/// Image Colour Picker copies the colour of the frame a GIF shows as it's
+/// clicked, fitted or zoomed; it used to read its first frame.
+#[test]
+fn the_colour_picked_of_a_gif_is_the_one_showing() {
+    use crate::{app::Message, image_viewer::Event};
+    let (mut app, _folder) = preview();
+    viewing(&mut app);
+    let gif = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testing/fixtures/gifs/hello.gif"
+    );
+    let gif = backcord_core::chat::decode_picture_at(std::path::Path::new(gif), 60, 45);
+    let gif = Arc::new(gif.expect("decoded"));
+    change(&mut app, |state| {
+        let messages = Arc::make_mut(&mut state.messages);
+        let message = Arc::make_mut(&mut messages[0]);
+        message.attachments[0].preview = Some(gif.clone());
+        message.attachments[0].dimensions = Some((600, 450));
+    });
+    let _ = app.update(Message::Image(Event::SmallToolsPick));
+    for zoomed in [false, true] {
+        if zoomed {
+            let _ = app.update(Message::Image(Event::ZoomIn));
+        }
+        assert_eq!(app.viewer.zoom().0 > 1.0, zoomed);
+        drop(app.view());
+        let showing = app.viewer.showing().expect("it plays");
+        assert!(showing.is(&gif));
+        for colour in [[1, 2, 253], [4, 200, 6]] {
+            let [r, g, b] = colour;
+            let mut pixels = vec![r, g, b, 255];
+            crate::paint::to_native(&mut pixels);
+            let frame = iced::advanced::image::Handle::from_rgba(1, 1, pixels);
+            app.win.pictures.players.put(&showing, frame);
+            let at = iced::Vector::new(3.0, 3.0);
+            let _ = app.update(Message::Image(Event::ZoomClick(at)));
+            assert_eq!(app.viewer.small_tools_pick.picked, Some(colour));
+        }
+        let shown = app.win.pictures.players.shown();
+        assert!(shown.iter().any(|key| key.0 == Arc::as_ptr(&gif) as usize));
+    }
+    // Animations off, its still is what's read.
+    app.layout.prefs.animate = crate::layout::Animate::Never;
+    drop(app.view());
+    assert!(app.viewer.showing().is_none());
+}
+
 #[test]
 fn the_viewer_closes_when_its_message_goes_and_gives_the_keys_back() {
     let (mut app, _folder) = preview();
@@ -811,9 +887,9 @@ fn a_video_full_screen_plays_pauses_and_moves_five_seconds_from_the_keys() {
     app.playback.clip_time = Some(10_000);
     press(&mut app, key::Named::ArrowRight);
     assert_eq!(video_commands(&mut app), [VideoCommand::Seek(15_000)]);
-    app.playback.clip_time = Some(10_000);
+    app.playback.clip_time = Some(20_000);
     press(&mut app, key::Named::ArrowLeft);
-    assert_eq!(video_commands(&mut app), [VideoCommand::Seek(5_000)]);
+    assert_eq!(video_commands(&mut app), [VideoCommand::Seek(15_000)]);
     press(&mut app, key::Named::Escape);
     assert!(!app.playback.clip_full, "back in its cell");
 }
@@ -941,12 +1017,110 @@ fn a_videos_buttons_move_ten_seconds_and_change_its_speed() {
     app.playback.clip_time = Some(5_000);
     let _ = clip_event(&mut app, Clip::Skip(10_000));
     assert_eq!(video_commands(&mut app), [VideoCommand::Seek(15_000)]);
+    // Its frame there not shown yet, the next goes on from there: this video
+    // has no frames, whose time would stand.
+    app.playback.clip_time = Some(5_000);
+    let _ = clip_event(&mut app, Clip::Skip(10_000));
+    assert_eq!(video_commands(&mut app), [VideoCommand::Seek(25_000)]);
+    // Shown, it goes from the frame.
+    app.playback.clip_time = Some(8_000);
     let _ = clip_event(&mut app, Clip::Skip(-10_000));
     assert_eq!(video_commands(&mut app), [VideoCommand::Seek(0)]);
     let _ = clip_event(&mut app, Clip::Skip(60_000));
     assert_eq!(video_commands(&mut app), [VideoCommand::Seek(40_000)]);
     let _ = clip_event(&mut app, Clip::Speed);
     assert_eq!(video_commands(&mut app), [VideoCommand::Speed(1.25)]);
+}
+
+/// Its room left or its message deleted, a video full screen kept the keys
+/// with nothing showing, and the next one opened full screen.
+#[test]
+fn full_screen_goes_with_its_video() {
+    let (mut app, _folder) = preview();
+    a_video_full_screen(&mut app);
+    change(&mut app, |state| state.video = None);
+    assert!(!app.playback.clip_full);
+}
+
+#[test]
+fn a_video_that_cant_play_says_so_in_its_own_window_and_doesnt_play_on() {
+    use crate::playback::{Clip, clip_event};
+    let (mut app, _folder) = preview();
+    a_video_full_screen(&mut app);
+    let _ = clip_event(&mut app, Clip::Full(false));
+    app.playback.pip = Some(crate::pip::Pip {
+        id: iced::window::Id::unique(),
+        size: iced::Size::new(480.0, 270.0),
+        scale: None,
+    });
+    let reads = |app: &crate::app::App, words: &str| {
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(480.0, 270.0),
+            crate::pip::view(app),
+        );
+        ui.find(words).is_ok()
+    };
+    assert!(reads(&app, "Loading..."));
+    change(&mut app, |state| {
+        let video = state.video.as_mut().unwrap();
+        video.playing = false;
+        video.error = Some("This video is no longer available.".into());
+    });
+    assert!(reads(&app, "This video is no longer available."));
+    assert!(!reads(&app, "Loading...") && !reads(&app, "Paused"));
+    app.client.sent.clear();
+    let _ = clip_event(&mut app, Clip::Toggle);
+    assert!(video_commands(&mut app).is_empty(), "nothing to play on");
+}
+
+#[test]
+fn a_videos_volume_is_kept_for_the_next_start() {
+    use crate::playback::{Clip, clip_event};
+    use backcord_core::chat::VideoCommand;
+    let (mut app, folder) = preview();
+    a_video_full_screen(&mut app);
+    let _ = clip_event(&mut app, Clip::Volume(0.3));
+    // Down to nothing mutes it, its level kept.
+    let _ = clip_event(&mut app, Clip::Volume(0.0));
+    let kept = crate::layout::Layout::read(folder.path());
+    assert_eq!((kept.video_volume, kept.video_muted), (Some(0.3), true));
+    drop(app);
+    let mut app = super::start(&folder, true);
+    a_video_full_screen(&mut app);
+    let play = Clip::Play("i0".into(), 0, iced::Size::new(200.0, 200.0));
+    let _ = clip_event(&mut app, play);
+    assert_eq!(
+        video_commands(&mut app),
+        [VideoCommand::Volume(0.3), VideoCommand::Mute(true)]
+    );
+    let _ = clip_event(&mut app, Clip::Mute(false));
+    let kept = crate::layout::Layout::read(folder.path());
+    assert_eq!((kept.video_volume, kept.video_muted), (Some(0.3), false));
+}
+
+/// A voice message held as its row went was never let go of: another's
+/// waveform still pauses while held, and only its own release plays it on.
+#[test]
+fn a_voice_message_left_held_doesnt_disturb_the_next() {
+    use crate::playback::{Event, voice_event};
+    let (mut app, _folder) = preview();
+    signed_in(&mut app);
+    a_voice_message(&mut app);
+    let _ = voice_event(&mut app, Event::Toggle("i0".into(), 0));
+    let playing = |app: &crate::app::App| {
+        let state = app.client.state();
+        state.voice_message.as_ref().unwrap().playing
+    };
+    assert!(playing(&app));
+    app.playback.voice_held = Some("gone".into());
+    let _ = voice_event(&mut app, Event::Released("i0".into(), 0));
+    assert!(playing(&app), "another's hold ends without pausing it");
+    app.playback.voice_held = Some("gone".into());
+    let _ = voice_event(&mut app, Event::Seek("i0".into(), 0, 0.5));
+    assert!(!playing(&app), "it pauses while held");
+    let _ = voice_event(&mut app, Event::Released("i0".into(), 0));
+    assert!(playing(&app), "and plays on");
 }
 
 #[test]

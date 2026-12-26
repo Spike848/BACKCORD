@@ -42,6 +42,7 @@ impl Layout {
     /// The layout as `layout.json` has it.
     fn kept(root: &Path) -> Self {
         flush(root);
+        let held = held_back(root);
         let bytes = match bytes_on_disk(root) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -78,6 +79,9 @@ impl Layout {
         // The tests keep theirs in the clear, away from the credential store.
         if !cfg!(test) {
             kept_secrets::open(&mut value);
+        }
+        for (key, secret) in held {
+            set_key(&mut value, &key, Some(secret));
         }
         let mut layout = match Self::deserialize(&value) {
             Ok(layout) => layout,
@@ -213,6 +217,9 @@ pub(crate) fn seal_kept(root: &Path) {
     if cfg!(test) || !on_disk(root).is_some_and(|layout| kept_secrets::has_plain(&layout)) {
         return;
     }
+    // As BACKCORD starts or on a thread of its own: without the key, the
+    // copies made next would have the secrets in the clear.
+    kept_secrets::ask();
     pending()
         .entry(root.to_owned())
         .or_insert_with(|| Waiting::new(root));
@@ -504,6 +511,11 @@ struct Waiting {
     /// How many changes it has had, by which the writer tells whether one
     /// came as it wrote.
     changed: u64,
+    /// The keys the file was last written without, or as it had them before,
+    /// for a secret in them that couldn't be sealed yet.
+    held: BTreeSet<String>,
+    /// What `changed` was then: nothing but `held` waits while it's the same.
+    held_at: Option<u64>,
 }
 
 impl Waiting {
@@ -513,11 +525,14 @@ impl Waiting {
             changes: BTreeMap::new(),
             folder: root.is_dir(),
             changed: 0,
+            held: BTreeSet::new(),
+            held_at: None,
         }
     }
 
-    /// The file as it's to be written; none while it can't be read.
-    fn bytes(&mut self, root: &Path) -> Option<Vec<u8>> {
+    /// The file as it's to be written, and its keys with a secret that can't
+    /// be sealed yet ([`without`]); none while it can't be read.
+    fn bytes(&mut self, root: &Path) -> Option<(Vec<u8>, BTreeSet<String>)> {
         if self.layout.is_none() {
             self.layout = on_disk(root);
         }
@@ -525,11 +540,19 @@ impl Waiting {
         for (key, value) in std::mem::take(&mut self.changes) {
             set_key(layout, &key, value);
         }
-        // What keeps its secrets from a copy of the file (`kept_secrets`).
-        if !cfg!(test) {
-            kept_secrets::seal(layout);
-        }
-        Some(serde_json::to_vec(layout).expect("layout serializes"))
+        // What keeps its secrets from a copy of the file (`kept_secrets`),
+        // which never waits for the credential store here. Whether it answered
+        // is seen first: an answer that comes in between has them held back
+        // once more, not written in the clear.
+        let early = unanswered(root);
+        seal(root, layout);
+        let held = if early {
+            kept_secrets::plain_keys(layout)
+        } else {
+            BTreeSet::new()
+        };
+        let bytes = serde_json::to_vec(layout).expect("layout serializes");
+        Some((bytes, held))
     }
 
     fn set(&mut self, key: &str, value: Option<serde_json::Value>) {
@@ -540,6 +563,82 @@ impl Waiting {
                 self.changes.insert(key.to_owned(), value);
             }
         }
+    }
+}
+
+/// What the credential store said, for the tests, which never ask it: none
+/// while it hasn't answered, or the key. By data folder, not by thread, as the
+/// writer's thread needs it too; one that isn't here answered it has none.
+#[cfg(test)]
+static STORES: Mutex<BTreeMap<PathBuf, Option<[u8; 32]>>> = Mutex::new(BTreeMap::new());
+
+#[cfg(test)]
+fn store_said(root: &Path) -> Option<Option<[u8; 32]>> {
+    let stores = STORES.lock().unwrap_or_else(PoisonError::into_inner);
+    stores.get(root).copied()
+}
+
+/// Whether the credential store hasn't said yet what seals `root`'s secrets.
+#[cfg(not(test))]
+fn unanswered(_root: &Path) -> bool {
+    kept_secrets::unanswered()
+}
+
+#[cfg(test)]
+fn unanswered(root: &Path) -> bool {
+    store_said(root) == Some(None)
+}
+
+/// Seals the secrets of `layout`, of `root`, if the key is there.
+#[cfg(not(test))]
+fn seal(_root: &Path, layout: &mut serde_json::Value) {
+    kept_secrets::seal(layout);
+}
+
+#[cfg(test)]
+fn seal(root: &Path, layout: &mut serde_json::Value) {
+    if let Some(Some(key)) = store_said(root) {
+        kept_secrets::seal_all(&key, layout);
+    }
+}
+
+/// `bytes`, `root`'s layout to be written, with its keys `held` as the file
+/// has them now, or left out: whole, as a list's secrets have no name to be
+/// told apart by. None while the file can't be read.
+fn without(root: &Path, bytes: &[u8], held: &BTreeSet<String>) -> Option<Vec<u8>> {
+    let mut layout = layout_of(bytes)?;
+    let before = on_disk(root)?;
+    for key in held {
+        set_key(&mut layout, key, before.get(key).cloned());
+    }
+    Some(serde_json::to_vec(&layout).expect("layout serializes"))
+}
+
+/// The keys of `root`'s settings that `layout.json` is still without, for a
+/// secret in them that couldn't be sealed yet, for who reads the file: taken
+/// before it's read, so what's written meanwhile isn't missed.
+pub(crate) fn held_back(root: &Path) -> Vec<(String, serde_json::Value)> {
+    let pending = pending();
+    let Some(waiting) = pending.get(root) else {
+        return Vec::new();
+    };
+    let value = |key: &String| Some((key.clone(), waiting.layout.as_ref()?.get(key)?.clone()));
+    waiting.held.iter().filter_map(value).collect()
+}
+
+/// Has `to`, a copy just made of a data folder, get what that folder's
+/// `file` was still without as the copy began ([`held_back`]). One with
+/// another `layout.json` has them already, or was there before and keeps its
+/// own settings.
+pub(crate) fn carry_held(to: &Path, held: Vec<(String, serde_json::Value)>, file: Option<&[u8]>) {
+    if held.is_empty() {
+        return;
+    }
+    if !bytes_on_disk(to).is_ok_and(|copied| copied.as_deref() == file) {
+        return;
+    }
+    for (key, value) in held {
+        store(to, &key, value);
     }
 }
 
@@ -836,6 +935,7 @@ fn writer() -> &'static mpsc::Sender<bool> {
                     {
                         now = Some(next);
                     }
+                    ask_for_key();
                     if let Some(unsaved) = failures.count(write_waiting(None))
                         && let Some(tell) =
                             &*ON_UNSAVED.lock().unwrap_or_else(PoisonError::into_inner)
@@ -855,18 +955,38 @@ fn writer() -> &'static mpsc::Sender<bool> {
 }
 
 /// Writes `root`'s waiting changes now; whether none is left waiting, as
-/// a full disk leaves them.
+/// a full disk leaves them. A secret that waits for the credential store's
+/// first answer isn't counted: the writer writes it once that's there.
 pub fn flush(root: &Path) -> bool {
     // One being written stays among those waiting until it's in its place.
     if pending().contains_key(root) {
         write_waiting(Some(root));
     }
-    !pending().contains_key(root)
+    pending()
+        .get(root)
+        .is_none_or(|waiting| waiting.held_at == Some(waiting.changed))
 }
 
 /// Writes every waiting change now, as the window ends.
 pub fn flush_all() {
+    ask_for_key();
     write_waiting(None);
+}
+
+/// Asks the credential store for the key a change waiting to be written is to
+/// be sealed with, before anything is held: it takes seconds where it fails,
+/// and asked as the changes were held, it froze the window at its next one.
+/// Not on the window's thread, but as it ends.
+fn ask_for_key() {
+    if cfg!(test) || !kept_secrets::waits() {
+        return;
+    }
+    let secret = pending()
+        .values()
+        .any(|waiting| waiting.layout.as_ref().is_none_or(kept_secrets::has_plain));
+    if secret {
+        kept_secrets::ask();
+    }
 }
 
 /// Held by the one writing `layout.json`, so two don't write one file at once.
@@ -878,7 +998,9 @@ static WRITING: Mutex<()> = Mutex::new(());
 /// held then. What changed meanwhile, and what a full disk or a scanner
 /// holding the file kept from being written, or read first, waits for the
 /// next change, the writer's next try, or the end. Whether anything was
-/// kept so.
+/// kept so. A secret typed before the credential store's first answer isn't
+/// written in the clear: its key stays as the file had it, and it waits for
+/// the writer, which asks.
 fn write_waiting(only: Option<&Path>) -> bool {
     let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut ready = Vec::new();
@@ -893,25 +1015,48 @@ fn write_waiting(only: Option<&Path>) -> bool {
             failed |= away;
             return away;
         }
-        if let Some(bytes) = waiting.bytes(root) {
-            ready.push((root.clone(), bytes, waiting.changed));
+        // The file has all but what waits for that answer.
+        if waiting.held_at == Some(waiting.changed) && unanswered(root) {
+            return true;
+        }
+        waiting.held_at = None;
+        if let Some((bytes, held)) = waiting.bytes(root) {
+            ready.push((root.clone(), bytes, held, waiting.changed));
         } else {
             failed = true;
         }
         true
     });
-    for (root, bytes, changed) in ready {
+    for (root, bytes, held, changed) in ready {
+        let bytes = if held.is_empty() {
+            bytes
+        } else if let Some(bytes) = without(&root, &bytes, &held) {
+            bytes
+        } else {
+            failed = true;
+            continue;
+        };
         if let Err(error) = backcord_core::layout_file::write(&root, &bytes) {
             tracing::warn!(%error, "could not keep the window's layout");
             failed = true;
             continue;
         }
         let mut pending = pending();
-        if pending
-            .get(&root)
-            .is_some_and(|waiting| waiting.changed == changed)
-        {
-            pending.remove(&root);
+        let Some(waiting) = pending.get_mut(&root) else {
+            continue;
+        };
+        let whole = held.is_empty();
+        let last = waiting.changed == changed;
+        waiting.held_at = (last && !whole).then_some(changed);
+        waiting.held = held;
+        if !whole {
+            // It asks for the key first, and waits for it.
+            writer().send(false).ok();
+        }
+        if last {
+            if whole {
+                pending.remove(&root);
+            }
             outdated().insert(root.clone());
             noter().send(Note::Written(root)).ok();
         }
@@ -936,6 +1081,84 @@ mod writing {
         assert!(layout.members_hidden);
         assert_eq!(layout.zoom, Some(1.25));
         assert_eq!(layout.theme.as_deref(), Some("sakura"), "the rest kept");
+    }
+
+    #[test]
+    fn a_secret_typed_before_the_store_answers_is_never_written_in_the_clear() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let said = |answer: Option<[u8; 32]>| {
+            STORES
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(root.to_owned(), answer);
+        };
+        let file = || std::fs::read_to_string(root.join(LAYOUT)).expect("the file");
+        let kept = || layout_of(file().as_bytes()).expect("a layout");
+        let key = [3; 32];
+        let mut before = serde_json::json!({"theme": "sakura", "tenor_key": "PLACEHOLDER-OLD"});
+        kept_secrets::seal_all(&key, &mut before);
+        std::fs::write(root.join(LAYOUT), before.to_string()).expect("the layout");
+
+        said(None);
+        store(root, "zoom", 1.25);
+        store(root, "tenor_key", "PLACEHOLDER-NEW");
+        store(root, "deepl_key", "PLACEHOLDER-NEW");
+        assert!(flush(root), "the disk kept nothing from being written");
+        assert!(!file().contains("PLACEHOLDER"), "{}", file());
+        let now = kept();
+        assert_eq!(now["zoom"], 1.25, "the rest is written");
+        assert_eq!(now["tenor_key"], before["tenor_key"], "as it was");
+        assert_eq!(now.get("deepl_key"), None, "left out");
+        assert!(pending().contains_key(root), "still to be written");
+        let held = held_back(root);
+        assert_eq!(held.len(), 2, "who reads the file has them");
+        assert!(held.iter().all(|(_, value)| value == "PLACEHOLDER-NEW"));
+        let read = Layout::read(root).prefs.deepl_key;
+        assert_eq!(read.as_deref(), Some("PLACEHOLDER-NEW"));
+        // A copy of the folder (Make Portable) gets them, one of its own not.
+        let (copy, other) = (tempfile::tempdir(), tempfile::tempdir());
+        let (copy, other) = (copy.expect("a folder"), other.expect("a folder"));
+        let as_was = file();
+        std::fs::write(copy.path().join(LAYOUT), &as_was).expect("the copy");
+        std::fs::write(other.path().join(LAYOUT), "{}").expect("the layout");
+        for to in [copy.path(), other.path()] {
+            STORES
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(to.to_owned(), Some(key));
+            carry_held(to, held.clone(), Some(as_was.as_bytes()));
+            assert!(flush(to));
+        }
+        let copied = std::fs::read(copy.path().join(LAYOUT)).expect("the copy");
+        let copied = layout_of(&copied).expect("a layout");
+        assert!(
+            copied["deepl_key"]
+                .as_str()
+                .is_some_and(kept_secrets::is_sealed)
+        );
+        let own = std::fs::read_to_string(other.path().join(LAYOUT)).expect("the layout");
+        assert_eq!(own, "{}");
+
+        said(Some(key));
+        assert!(flush(root));
+        assert!(!file().contains("PLACEHOLDER"), "{}", file());
+        let now = kept();
+        for name in ["tenor_key", "deepl_key"] {
+            assert!(now[name].as_str().is_some_and(kept_secrets::is_sealed));
+        }
+        assert_ne!(now["tenor_key"], before["tenor_key"], "the new one");
+        assert!(!pending().contains_key(root), "nothing left");
+        assert!(held_back(root).is_empty());
+
+        // A store that answered it has none: as written, as ever.
+        STORES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(root);
+        store(root, "deepl_key", "PLACEHOLDER-NEW");
+        assert!(flush(root));
+        assert_eq!(kept()["deepl_key"], "PLACEHOLDER-NEW");
     }
 
     #[test]

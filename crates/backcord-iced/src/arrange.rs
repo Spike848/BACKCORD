@@ -88,10 +88,10 @@ pub struct Moving {
     /// The voice channel the pointer is over.
     pub hovered: Option<String>,
     /// The pointer, in the window.
-    at: Point,
+    pub(crate) at: Point,
     /// What follows the pointer.
-    name: String,
-    avatar: Option<String>,
+    pub(crate) name: String,
+    pub(crate) avatar: Option<String>,
 }
 
 /// Where DMs dragged would land: a DM's row, a folder's heading, or the

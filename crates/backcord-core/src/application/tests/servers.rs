@@ -592,6 +592,39 @@ fn a_discord_category_has_a_menu_that_marks_its_channels_read() {
     );
 }
 
+/// With a thread open, the server's invite lands people in the thread's
+/// channel: Discord makes none to a thread.
+#[test]
+#[cfg(feature = "discord")]
+fn a_servers_invite_with_a_thread_open_goes_to_its_channel() {
+    use backcord_discord::ready::{Channel, Thread, permission};
+    let mut app = discord_server();
+    change_server(&mut app, |server| {
+        let bits = permission::VIEW_CHANNEL | permission::CREATE_INSTANT_INVITE;
+        server.put_role(
+            &serde_json::json!({"id": "10", "name": "@everyone", "position": 0,
+                                            "permissions": bits.to_string()}),
+        );
+        server.threads.push(Channel {
+            id: "30".into(),
+            name: "Plans".into(),
+            parent: Some("12".into()),
+            thread: Some(Box::new(Thread {
+                joined: true,
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+    });
+    app.state.selected = Some("discord:10:30".into());
+    assert!(app.state.selected_room().is_some(), "the thread is listed");
+    assert_eq!(
+        app.invite_channel("discord:10").as_deref(),
+        Some("discord:10:12"),
+        "not the server's first channel, nor the thread"
+    );
+}
+
 /// An Activity is joined in Discord in the browser, or the notice says
 /// why not in Discord's words, and its invite dialog makes an invite of
 /// `target_type` 2 to it.

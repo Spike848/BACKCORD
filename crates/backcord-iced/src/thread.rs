@@ -81,6 +81,10 @@ pub struct Aside {
     pub from_end: f32,
     pub height: f32,
     pub width: f32,
+    /// The message just jumped to here, tinted a moment, and the number of
+    /// that jump: the channel's own is `Timeline::jump_lit`.
+    pub lit: Option<String>,
+    pub jumps: u64,
     reported: Option<Instant>,
     /// A report held back by the throttle is due: the view as it is then
     /// goes, so where a scroll stopped is told.
@@ -107,6 +111,8 @@ impl Aside {
             from_end: 0.0,
             height,
             width,
+            lit: None,
+            jumps: 0,
             reported: None,
             report_due: false,
         }
@@ -205,6 +211,14 @@ impl Aside {
         (first.min(count), last.max(first).min(count))
     }
 
+    /// Puts row `index` at the view's top.
+    fn show_row(&mut self, index: usize) -> Task<Message> {
+        let below = self.total_height() - self.view_height() - self.tops[index];
+        self.from_end = below.max(0.0);
+        let y = Some(self.from_end);
+        operation::scroll_to(LIST, scrollable::AbsoluteOffset { x: None, y })
+    }
+
     fn place_rows(&mut self) {
         self.tops.clear();
         let mut top = 0.0;
@@ -246,6 +260,8 @@ pub enum Event {
     Scrolled(Viewport),
     /// A report the throttle held back fell due.
     Report,
+    /// The tint on the message jumped to is over, for the jump numbered so.
+    LitFaded(u64),
     Measured(Vec<(u64, f32)>),
     Earlier,
     Close,
@@ -310,6 +326,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 aside.report_due = false;
             }
             aside_report(app)
+        }
+        Event::LitFaded(jump) => {
+            // Jumped again meanwhile, that one's tint stays its whole time.
+            if let Some(aside) = &mut app.aside
+                && aside.jumps == jump
+            {
+                aside.lit = None;
+            }
+            Task::none()
         }
         Event::Measured(heights) => {
             let reading = app.aside.as_ref().and_then(|aside| aside.reading());
@@ -516,8 +541,12 @@ pub fn thread_sync(app: &mut App) -> Task<Message> {
     };
     let edge_changed =
         (aside.ready, aside.loading, aside.start, aside.failed) != (ready, loading, start, failed);
-    // What someone reads stays put as messages come, go or change around it.
-    let reading = aside.reading();
+    // What someone reads stays put as messages come, go or change around it,
+    // the next one that stays once it's deleted.
+    let reading =
+        crate::timeline::scroll::staying(&aside.messages, aside.reading(), &messages, |index| {
+            aside.message_top(index)
+        });
     aside.name = name;
     (aside.thread, aside.direct) = (thread, direct);
     aside.ready = ready;
@@ -537,6 +566,21 @@ pub fn thread_sync(app: &mut App) -> Task<Message> {
         app.seen_aside = seen;
         measure_aside(app, &old, edge_changed);
         tasks.push(keep_aside(app, reading));
+        // Whatever was sent there while earlier messages were read shows, as
+        // in the channel.
+        if crate::timeline::scroll::sent_here(&old, &messages)
+            && let Some(aside) = &mut app.aside
+            && aside.from_end > 2.0
+        {
+            aside.from_end = 0.0;
+            tasks.push(operation::scroll_to(
+                LIST,
+                scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(0.0),
+                },
+            ));
+        }
     }
     tasks.push(aside_earlier(app));
     tasks.push(new_thread_sync(app));
@@ -573,6 +617,94 @@ fn new_thread_sync(app: &mut App) -> Task<Message> {
         }
     }
     Task::none()
+}
+
+/// Brings the message `item` of the thread beside to its view's top, tinted
+/// a moment as one jumped to in the channel is; none when it isn't among
+/// those loaded there.
+pub fn jump_beside(app: &mut App, item: &str) -> Option<Task<Message>> {
+    let aside = app.aside.as_mut()?;
+    let index = aside
+        .messages
+        .iter()
+        .position(|message| message.item == item)?;
+    let shown = aside.show_row(index);
+    aside.lit = Some(item.to_owned());
+    aside.jumps += 1;
+    let faded = Message::Thread(Event::LitFaded(aside.jumps));
+    Some(Task::batch([
+        shown,
+        crate::after(crate::timeline::JUMP_LIT, faded),
+    ]))
+}
+
+/// The quote of the reply `from` was clicked: when the reply is in the
+/// thread beside, the message `to` it quotes shows there, or in the thread
+/// opened in full view when it isn't loaded yet, as only the open
+/// conversation loads the messages around one. None when it isn't.
+pub fn jump_quoted(app: &mut App, from: &str, to: &str) -> Option<Task<Message>> {
+    let aside = app.aside.as_ref()?;
+    if !aside.messages.iter().any(|message| message.item == from) {
+        return None;
+    }
+    let (room, whole) = (aside.room.clone(), aside.start);
+    if let Some(task) = jump_beside(app, to) {
+        return Some(task);
+    }
+    // A message of the channel's shows there, as a click on any quote did.
+    if app
+        .timeline
+        .messages
+        .iter()
+        .any(|message| message.item == to)
+    {
+        return None;
+    }
+    app.client.dispatch(if whole {
+        Action::Notice(
+            backcord_iced_kit::i18n::tr(
+                "BACKCORD couldn't find that message. It may have been deleted.",
+            )
+            .to_owned(),
+        )
+    } else {
+        Action::JumpInRoom {
+            room,
+            item: to.to_owned(),
+        }
+    });
+    Some(app.sync())
+}
+
+/// A long message of the thread beside folded: its start shows, as in the
+/// channel (`timeline::unfold`).
+pub fn folded(app: &mut App, item: &str) -> Task<Message> {
+    let Some(aside) = &mut app.aside else {
+        return Task::none();
+    };
+    let Some(index) = aside
+        .messages
+        .iter()
+        .position(|message| message.item == item)
+    else {
+        return Task::none();
+    };
+    if aside.from_end <= 2.0 || aside.tops[index] >= aside.view_top() {
+        return Task::none();
+    }
+    let edge = if index == 0 { aside.edge_height() } else { 0.0 };
+    let height = crate::timeline::row_height(
+        &aside.messages[index],
+        &aside.looks[index],
+        aside.width - 1.0,
+        edge,
+        true,
+    );
+    if height < aside.heights[index] {
+        aside.heights[index] = height;
+        aside.place_rows();
+    }
+    aside.show_row(index)
 }
 
 /// Works out the thread's rows as the timeline's are (`measured_rows`).

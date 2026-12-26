@@ -495,7 +495,8 @@ fn preview(state: &AppState, editor: &ProfileEditor) -> ProfileView {
         joined: fallback.and_then(|own| own.joined.clone()),
         server_name: text(fallback.map(|own| &own.server_name)),
         server_icon: fallback.and_then(|own| own.server_icon.clone()),
-        theme: editor.theme().ok().flatten(),
+        // A code half typed leaves the theme Discord has, as the colour does.
+        theme: editor.theme().unwrap_or(editor.kept_theme),
         style: editor.name_style().map(Arc::new),
         widgets: editor.board().to_vec(),
         board_asked: fallback.is_some_and(|own| own.board_asked),
@@ -1694,6 +1695,26 @@ fn open_remembered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A theme's code half typed doesn't take the theme off the card.
+    #[test]
+    fn a_code_half_typed_leaves_the_theme_on_the_card() {
+        let kept = Some([0x11_22_33, 0x44_55_66]);
+        let mut editor = ProfileEditor {
+            profile: Some(chat::OwnProfile::default()),
+            theme_top: "#ff00".into(),
+            theme_bottom: "#445566".into(),
+            kept_theme: kept,
+            ..Default::default()
+        };
+        let theme = |editor: &ProfileEditor| preview(&AppState::default(), editor).profile.theme;
+        assert_eq!(theme(&editor), kept);
+        editor.theme_top = "#ff0000".into();
+        assert_eq!(theme(&editor), Some([0xff_00_00, 0x44_55_66]));
+        editor.theme_top.clear();
+        editor.theme_bottom.clear();
+        assert_eq!(theme(&editor), None, "taken off");
+    }
 
     /// A theme hidden in the bio is kept to be saved, and doesn't show.
     #[test]

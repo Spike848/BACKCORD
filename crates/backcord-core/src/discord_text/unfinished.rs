@@ -417,6 +417,10 @@ impl Shared {
         if changed.is_empty() {
             return None;
         }
+        // Their key hasn't come: they wait for it.
+        if cache::waits_for_key() && !(ending && cache::try_key()) {
+            return settle(&mut lock(&self.pending), &changed, &HashMap::new());
+        }
         if !cache::keeps_files() {
             // Without files to keep them in, there's nothing to try again.
             return settle(&mut lock(&self.pending), &changed, &changed);

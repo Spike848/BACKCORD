@@ -20,7 +20,7 @@ use crate::{
 };
 
 mod go_back;
-pub use go_back::{GoingBack, part as go_back_part};
+pub use go_back::{GoingBack, part as go_back_part, ran_before};
 
 /// How long between looks while BACKCORD runs. GitHub allows an address 60
 /// requests an hour without an account.

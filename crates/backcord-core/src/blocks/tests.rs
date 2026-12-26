@@ -310,3 +310,20 @@ fn code_closes_with_as_many_backticks_or_the_most_of_fewer() {
     assert_eq!(past_code("```\na\n```b", 0), 9);
     assert_eq!(code_ranges(r"\`a `b` c`"), vec![4..7]);
 }
+
+/// A thousand lines of `|` under a head of five hundred columns were a table
+/// of half a million cells, which hung the window.
+#[test]
+fn a_table_of_missing_cells_stays_text() {
+    let head = vec!["a"; 500].join("|");
+    let dashes = vec!["-"; 500].join("|");
+    let markdown = format!("{head}\n{dashes}\n{}", "|\n".repeat(1000));
+    assert_eq!(split_with(&markdown, true), None);
+    // A few missing, or many rows of a few columns, are a table's.
+    for row in ["|x\n", "|x|\n", "|x|y|z\n"] {
+        let markdown = format!("a|b|c\n-|-|-\n{}", row.repeat(60));
+        let blocks = split_with(&markdown, true).expect("a table");
+        assert_eq!(blocks.len(), 1, "{markdown:?}");
+        assert_eq!(blocks[0].kind, Kind::Table);
+    }
+}

@@ -77,6 +77,7 @@ impl Application {
             let mut effects = self.stop_every_deletion();
             effects.extend(self.sendguard_put_back());
             self.state.busy = true;
+            self.state.sign_out_deletes = true;
             self.state.notice = Some("Signing out...".into());
             effects.push(Effect::Backend(Command::Logout));
             effects
@@ -100,6 +101,7 @@ impl Application {
                 effects.len() - 1,
                 Effect::Backend(Command::Discord(DiscordCommand::SignedOut(account))),
             );
+            self.state.sign_out_deletes = false;
         }
         effects
     }
@@ -126,7 +128,7 @@ impl Application {
                 let sent = self.state.edit_answered(room, item);
                 // The draft's save would find the backend gone too.
                 let _ = self.edit_refused(sent);
-                self.scheduled_edited(room, item, false);
+                self.scheduled_edited(room, item, false, false);
             }
             Command::Send { room, .. } => {
                 if self.state.sending.as_ref() == Some(room) {
@@ -182,7 +184,9 @@ impl Application {
             }
             Command::Recover(_) | Command::RefreshTrust | Command::Logout => {
                 self.state.busy = false;
+                self.state.sign_out_deletes = false;
             }
+            Command::Discord(DiscordCommand::Unlink) => self.state.sign_out_deletes = false,
             Command::Discord(DiscordCommand::DeleteAll { place }) => {
                 self.deleted_all(place.clone(), 0, true, Some(STOPPED.into()));
             }
@@ -552,6 +556,8 @@ impl Application {
     pub fn stopped(&mut self) {
         let was_busy = self.state.busy;
         self.state.busy = false;
+        // One asked for didn't end: a login found gone later wasn't it.
+        self.state.sign_out_deletes = false;
         self.state.online = false;
         self.state.sending = None;
         for sent in std::mem::take(&mut self.state.saving) {

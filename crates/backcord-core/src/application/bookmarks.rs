@@ -311,6 +311,17 @@ impl Application {
         }
     }
 
+    /// Reads from disk again what was read of the bookmarks for this account
+    /// already, as it may have been nothing.
+    pub(super) fn read_bookmarks_again(&mut self) {
+        if self.state.bookmarks.private_read {
+            self.read_private_bookmarks(true);
+        }
+        if !self.state.shelf_unread() {
+            self.read_shelf(true);
+        }
+    }
+
     /// Saves the message `item` as a bookmark, or with `due_at` (Unix
     /// milliseconds) a reminder, or takes it away (`saved` false): at once
     /// here, and undone if Discord says no. One saved already becomes the

@@ -77,6 +77,21 @@ pictures public on Discord's CDN are kept plain, as is the video playing,
 deleted once it stops. Unlinking deletes the login's files; the
 key stays, as other accounts' files are sealed with it.
 
+When the credential store gives no key at the start, nothing is written, least
+of all plain: BACKCORD asks for it again after five seconds and at most a
+minute apart (`cache/late_key.rs`) and says so once. Drafts, what the composers
+hold, scheduled messages, bookmarks and messages waiting to be sent stay in
+memory and are written, with what the disk already had, once the key comes, or
+into the account's own files if another was switched to meanwhile.
+BadgeFarmer's ledger isn't started anew: its dialog shows the badges alone until
+the ledger kept can be read. Encrypted chats' passwords count as unread from
+before the key is used until they're read, so nothing goes in the clear between.
+The scheduled messages and the bookmarks are read again as it comes
+(`Event::FilesKeyCame`). The messages waiting to be sent, and those Auto Delete
+has yet to delete, are set beside for the next start only by the BACKCORD that
+holds them (`cache::hold_waiting`), never by a chat window.
+BACKCORD closing asks once more; what it still can't seal then is lost.
+
 Writes use a private temporary file, flush its contents and replace the prior
 file. Store passwords are preserved separately from active login credentials.
 Logout revokes the server session before clearing its local credentials; failed

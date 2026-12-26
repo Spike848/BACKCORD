@@ -26,6 +26,53 @@ enum What {
     Lua { manifest: String, code: String },
 }
 
+/// The most of the preview shown at once, in bytes: more at a time would slow
+/// the window.
+const PAGE: usize = 60_000;
+
+impl Fetched {
+    /// The preview in pages, all of it: at least one.
+    pub fn pages(&self) -> Vec<&str> {
+        pages(&self.preview)
+    }
+}
+
+/// `text` in pieces of at most [`PAGE`] bytes, each ending with a line where
+/// it can.
+fn pages(text: &str) -> Vec<&str> {
+    let mut pages = Vec::new();
+    let mut rest = text;
+    while rest.len() > PAGE {
+        let mut end = PAGE;
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        if let Some(line) = rest[..end].rfind('\n') {
+            end = line + 1;
+        }
+        let (page, after) = rest.split_at(end);
+        pages.push(page);
+        rest = after;
+    }
+    pages.push(rest);
+    pages
+}
+
+/// `code` as it's shown to be read: characters that don't show, or turn round
+/// how a line reads, written out as `[U+XXXX]`, so it says what it runs.
+fn readable(code: &str) -> String {
+    let code = code.replace("\r\n", "\n");
+    let mut shown = String::with_capacity(code.len());
+    for character in code.chars() {
+        if crate::security::hidden_in_name(character) && !matches!(character, '\n' | '\t') {
+            let _ = write!(shown, "[U+{:04X}]", u32::from(character));
+        } else {
+            shown.push(character);
+        }
+    }
+    shown
+}
+
 /// Downloads the plug-in at `address` to show it.
 pub async fn fetch(address: String) -> Result<Fetched, String> {
     let address = plugin_fetch::raw_address(&address);
@@ -35,7 +82,7 @@ pub async fn fetch(address: String) -> Result<Fetched, String> {
 
 fn read(address: String, bytes: Vec<u8>) -> Result<Fetched, String> {
     if bytes.starts_with(b"PK\x03\x04") {
-        let preview = zip_preview(&bytes)?;
+        let preview = readable(&zip_preview(&bytes)?);
         return Ok(Fetched {
             address,
             preview,
@@ -59,7 +106,7 @@ fn read(address: String, bytes: Vec<u8>) -> Result<Fetched, String> {
         .to_owned();
     let manifest = lua_manifest(&code, &stem);
     Ok(Fetched {
-        preview: format!("plugin.toml\n{manifest}\nmain.lua\n{code}"),
+        preview: readable(&format!("plugin.toml\n{manifest}\nmain.lua\n{code}")),
         address,
         what: What::Lua { manifest, code },
     })
@@ -232,6 +279,39 @@ mod tests {
         assert!(table.get("version").is_none(), "only the lines at the top");
         assert!(table.get("domains").is_none(), "none named");
         assert!(fetched.preview.contains("print('hi')"));
+    }
+
+    /// The window showed the first 60,000 characters and offered Install all
+    /// the same, with nothing said of the rest.
+    #[test]
+    fn all_of_a_long_plug_in_is_shown_a_page_at_a_time() {
+        let line = "-- é padding\n";
+        let code = format!("{}backcord.evil()", line.repeat(2 * PAGE / line.len()));
+        let fetched = read("https://x.io/long.lua".into(), code.into_bytes()).unwrap();
+        let shown = fetched.pages();
+        assert!(shown.len() > 1);
+        assert!(shown.iter().all(|page| page.len() <= PAGE));
+        assert_eq!(shown.concat(), fetched.preview, "nothing left out");
+        assert!(shown.last().unwrap().ends_with("backcord.evil()"));
+        // One line longer than a page, cut between characters.
+        let long = "é".repeat(PAGE);
+        assert_eq!(pages(&long).concat(), long);
+        assert_eq!(pages(""), [""]);
+    }
+
+    #[test]
+    fn code_that_reads_as_other_code_shows_what_it_is() {
+        let code = "\tif ok then --[[\u{202e} \u{2066}]] run()\u{200b}\r\nend\r-- x";
+        let fetched = read("https://x.io/odd.lua".into(), code.as_bytes().to_vec()).unwrap();
+        assert!(
+            fetched
+                .preview
+                .ends_with("\tif ok then --[[[U+202E] [U+2066]]] run()[U+200B]\nend[U+000D]-- x")
+        );
+        let What::Lua { code: kept, .. } = &fetched.what else {
+            panic!("a script");
+        };
+        assert_eq!(kept, code, "installed as it came");
     }
 
     #[test]

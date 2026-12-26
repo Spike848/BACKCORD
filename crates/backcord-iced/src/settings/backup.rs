@@ -361,12 +361,18 @@ fn cleaned(key: &str, mut value: Value) -> Option<Value> {
 /// would be written over a good one, and a restore would lose the secrets here.
 fn current(root: &Path) -> std::io::Result<Map<String, Value>> {
     layout::flush(root);
+    // A secret just typed, which the file may not have yet.
+    let held = layout::held_back(root);
     let read = match layout::bytes_on_disk(root) {
         Ok(None) => return Ok(Map::new()),
         Ok(Some(bytes)) => serde_json::from_slice(&bytes).map_err(std::io::Error::from),
         Err(error) => Err(error),
     };
-    read.map_err(|error| {
+    read.map(|mut layout: Map<String, Value>| {
+        layout.extend(held);
+        layout
+    })
+    .map_err(|error| {
         tracing::warn!(%error, "could not read the settings for a backup");
         std::io::Error::new(
             error.kind(),

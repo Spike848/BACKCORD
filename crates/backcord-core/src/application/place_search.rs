@@ -334,6 +334,9 @@ struct Ranking<'a> {
     guilds: OnceCell<HashMap<&'a str, usize>>,
     /// A name folded, reused from one place to the next.
     folded: RefCell<String>,
+    /// The search as typed, in lower case, when folding leaves nothing of it:
+    /// an emoji or a sign alone.
+    sign: Option<String>,
 }
 
 impl<'a> Ranking<'a> {
@@ -359,7 +362,16 @@ impl<'a> Ranking<'a> {
             server_names: OnceCell::new(),
             guilds: OnceCell::new(),
             folded: RefCell::new(String::new()),
+            sign: None,
         }
+    }
+
+    /// `typed` folded, for this ranking to search for. An emoji alone folds
+    /// to nothing, which every name starts with: it's looked for as it is.
+    fn search(&mut self, typed: &str) -> String {
+        let query = fold(typed);
+        self.sign = (query.is_empty() && !typed.is_empty()).then(|| typed.to_lowercase());
+        query
     }
 
     /// What using the Discord server or channel `id` raises a score by: up
@@ -391,6 +403,10 @@ impl<'a> Ranking<'a> {
 
     /// `name` folded, scored by `score` against `query`, without allocating.
     fn folded(&self, name: &str, query: &str, score: fn(&str, &str) -> u32) -> u32 {
+        if let Some(sign) = &self.sign {
+            let holds = name.to_lowercase().contains(sign.as_str());
+            return if holds { score("", "") } else { 0 };
+        }
         let mut folded = self.folded.borrow_mut();
         name_search::fold_into(name, &mut folded);
         score(&folded, query)
@@ -814,7 +830,7 @@ impl AppState {
                 .filter(|room| room.name.to_lowercase().contains(&query))
                 .collect();
         }
-        let ranking = Ranking::new(self);
+        let mut ranking = Ranking::new(self);
         if query.is_empty() {
             // Those chosen, the latest first, as when the search last
             // changed; and not the message's own conversation, unless it's
@@ -826,7 +842,7 @@ impl AppState {
             return ranking.unsearched(places.filter(|room| !own(room)), &first);
         }
         let (only, query) = Only::of(&query, false);
-        let query = fold(query);
+        let query = ranking.search(query);
         found(
             places.map(|room| (ranking.room(room, only, &query), room)),
             |room| &room.name,
@@ -858,9 +874,9 @@ impl AppState {
         if self.switcher_link().is_some() {
             return vec![];
         }
-        let ranking = Ranking::new(self);
+        let mut ranking = Ranking::new(self);
         let (only, rest) = Only::of(query, true);
-        let query = fold(rest);
+        let query = ranking.search(rest);
         let query = query.as_str();
         let rooms = places.map(|room| (ranking.room(room, only, query), Place::Room(room)));
         let servers = self
@@ -914,6 +930,28 @@ mod tests {
     use super::*;
 
     const NOW: u64 = 1_800_000_000_000;
+
+    /// An emoji alone listed every place there is.
+    #[test]
+    fn an_emoji_alone_finds_the_names_that_hold_it() {
+        let room = |id: &str, name: &str| {
+            let room = crate::application::preview::preview_room(id, name, false, 2);
+            Arc::new(room)
+        };
+        let mut state = AppState {
+            rooms: vec![room("a", "general"), room("b", "🎮 games")],
+            ..AppState::default()
+        };
+        let mut found = |query: &str| -> Vec<String> {
+            state.switcher = Some(query.into());
+            let places = state.switcher_places();
+            places.iter().map(|place| place.name().to_owned()).collect()
+        };
+        assert_eq!(found("🎮"), ["🎮 games"]);
+        assert_eq!(found("#🎮"), ["🎮 games"]);
+        assert_eq!(found("games"), ["🎮 games"]);
+        assert_eq!(found("#").len(), 2, "every channel, as before");
+    }
 
     /// A large account: 5,000 DMs, 300 servers with 20,000 channels,
     /// a thousand friends and a hundred people found.

@@ -325,6 +325,56 @@ fn switching_calls_from_an_event_under_way_leaves_at_once() {
     assert!(app.state.end_event.is_none(), "nothing asked");
 }
 
+/// Call Sleep Timer, Leave when alone and Auto Disconnect leave without the
+/// question, which nobody may be there to answer: the call used to go on
+/// behind it. The event isn't ended.
+#[test]
+fn a_call_that_leaves_by_itself_asks_nothing_and_ends_no_event() {
+    let in_event = || {
+        let mut app = hosting(true);
+        app.state.voice.phase = crate::voice::Phase::Connected;
+        app.state.voice.room = Some("discord:10:15".into());
+        app
+    };
+    let only_leaves = |effects: &[Effect]| {
+        matches!(
+            effects,
+            [Effect::Backend(Command::Voice(
+                crate::voice::Command::Leave
+            ))]
+        )
+    };
+    let mut app = in_event();
+    assert!(only_leaves(&app.dispatch(Action::LeaveCallByItself)));
+    assert!(app.state.end_event.is_none());
+    // Asked already, by a leave by hand nobody answered.
+    let mut app = in_event();
+    app.dispatch(Action::Voice(crate::voice::Command::Leave));
+    assert!(app.state.end_event.is_some());
+    assert!(only_leaves(&app.dispatch(Action::LeaveCallByItself)));
+    assert!(app.state.end_event.is_none());
+    // Auto Disconnect.
+    let mut app = in_event();
+    let config = VoiceAutomations {
+        leave_for: vec!["9".into()],
+        ..Default::default()
+    };
+    app.run_voice_automations(&config, 0);
+    let mut room = preview_room("discord:10:15", "Lounge", false, 3);
+    room.voice = true;
+    room.people = vec![crate::chat::VoicePerson {
+        id: "9".into(),
+        ..Default::default()
+    }];
+    app.state.rooms.push(Arc::new(room));
+    let effects = app.run_voice_automations(&config, 1);
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Voice(crate::voice::Command::Leave))
+    )));
+    assert!(app.state.end_event.is_none());
+}
+
 #[test]
 fn a_host_leaving_their_event_under_way_is_asked_whether_to_end_it() {
     let mut app = hosting(true);

@@ -38,6 +38,10 @@ pub(super) struct Reader<'a> {
     pub spoilers: usize,
     /// Whether its lines may be a list's: a heading's aren't.
     pub lists: bool,
+    /// From where on no `~~`, and no `||`, closes in the range being read:
+    /// looked for once, not again for each that opens after it, which a
+    /// message of nothing but those made of its whole length each time.
+    pub unclosed: std::cell::Cell<[Option<usize>; 2]>,
 }
 
 /// What the text being read is in.
@@ -96,6 +100,8 @@ impl Reader<'_> {
         let mut at = range.start;
         // Where the text no token has taken yet starts.
         let mut from = at;
+        // What closes is told by where the range ends, so each has its own.
+        let around = self.unclosed.take();
         while at < end && depth < DEEPEST {
             if depth == 0
                 && self.lists
@@ -118,6 +124,7 @@ impl Reader<'_> {
             }
             at = next;
         }
+        self.unclosed.set(around);
         push(runs, style, &text[from..end], false);
     }
 
@@ -195,7 +202,10 @@ impl Reader<'_> {
                 };
                 Some((token, link.end))
             }
-            b'<' => {
+            b'<' if rest
+                .get(1..5)
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http")) =>
+            {
                 // An address that asks for no embed, without its brackets.
                 let close = rest.find(|c: char| c == '>' || c.is_whitespace())?;
                 let address = at + 1..at + close;
@@ -270,6 +280,13 @@ impl Reader<'_> {
                 if !inner.hidden && !(self.revealed)(index) {
                     inner.hidden = true;
                     inner.link = Some(spoiler::link(self.item, index));
+                    let covers = format!("||{}||", &text[range.clone()]);
+                    let first = runs.len();
+                    self.read(range, &inner, depth + 1, runs);
+                    if let Some(run) = runs.get_mut(first) {
+                        run.covers = Some(covers.into());
+                    }
+                    return;
                 }
                 range
             }
@@ -370,6 +387,16 @@ impl Reader<'_> {
             return None;
         }
         let start = at + mark.len();
+        // Marks a backslash may escape are read past otherwise than here.
+        let kept = match mark {
+            "~~" => Some(0),
+            "||" => Some(1),
+            _ => None,
+        };
+        let mut unclosed = self.unclosed.get();
+        if kept.is_some_and(|kept| unclosed[kept].is_some_and(|from| from <= start)) {
+            return None;
+        }
         let mut at = start;
         while at < end {
             let rest = &self.text[at..end];
@@ -379,7 +406,14 @@ impl Reader<'_> {
             {
                 return Some((start..at, at + mark.len()));
             }
-            at = self.past(at, end, escapes)?;
+            let Some(next) = self.past(at, end, escapes) else {
+                break;
+            };
+            at = next;
+        }
+        if let Some(kept) = kept {
+            unclosed[kept] = Some(start);
+            self.unclosed.set(unclosed);
         }
         None
     }

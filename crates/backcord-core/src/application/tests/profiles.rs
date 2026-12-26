@@ -1295,6 +1295,26 @@ fn someone_elses_lists_are_asked_for_only_when_a_full_profiles_tab_opens() {
     assert_eq!(profile.widgets[0].games[0].name, "Made-up Racers");
 }
 
+/// A game moved from one list to another between two answers: the board kept
+/// for its names was the old one, as the games alone were the same.
+#[cfg(feature = "discord")]
+#[test]
+fn a_game_moved_to_another_list_shows_there_once_read_again() {
+    let mut app = full_profile_with_tabs(true);
+    app.dispatch(Action::OpenProfileTab(ProfileTab::Board));
+    let mut fetched = app.state.profile.as_ref().unwrap().profile.clone();
+    fetched.widgets[0].title = "Games I Like".into();
+    let view = app.state.profile.as_mut().map(Arc::make_mut).unwrap();
+    view.refreshing = true;
+    app.apply(Event::Profile {
+        room: None,
+        user: "2".into(),
+        result: Ok(fetched),
+    });
+    let profile = &app.state.profile.as_ref().unwrap().profile;
+    assert_eq!(profile.widgets[0].title, "Games I Like");
+}
+
 #[cfg(feature = "discord")]
 #[test]
 fn a_profile_coming_after_a_tab_opened_keeps_what_it_asked_and_asks_what_it_didnt() {

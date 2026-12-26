@@ -73,7 +73,7 @@ macro_rules! with_batches {
     };
     ([$($batch:ident $page:ident [$($work:ident)?] $dialog:ident $on:ident $text:ident,)*]
      maps $($item:tt)*) => {
-        with_batches! { @add [$(
+        with_batches! { @kept [$(
             pub $on: std::collections::BTreeMap<String, bool>,
             pub $text: std::collections::BTreeMap<String, String>,
         )*] $($item)* }
@@ -81,6 +81,116 @@ macro_rules! with_batches {
     (@add [$($more:tt)*] $(#[$meta:meta])* pub $kind:tt $name:ident { $($own:tt)* }) => {
         $(#[$meta])* pub $kind $name { $($own)* $($more)* }
     };
+    (@kept [$($more:tt)*] $(#[$meta:meta])* pub struct $name:ident { $($own:tt)* }) => {
+        kept_by_field! { $(#[$meta])* pub struct $name { $($own)* $($more)* } }
+    };
+}
+
+/// The struct written in it, with a `serde::Deserialize` that begins with its
+/// default and reads each value straight into its field; a key it doesn't
+/// know is left. serde's derive holds every field in a variable of its own
+/// until the last is read, and what lets go of them after an error grows with
+/// the square of their number: for `layout::Prefs`' hundreds of fields it was
+/// over 3 MB of the Windows program.
+///
+/// A field takes doc comments, then at most one `#[serde(...)]`, of those
+/// `kept_key!` and `kept_value!` know; another doesn't compile.
+macro_rules! kept_by_field {
+    ($(#[$meta:meta])* pub struct $name:ident {
+        $(
+            $(#[doc = $doc:literal])*
+            $(#[serde($($how:tt)*)])?
+            pub $field:ident: $type:ty,
+        )*
+    }) => {
+        $(#[$meta])*
+        pub struct $name {
+            $(
+                $(#[doc = $doc])*
+                // Only the tests derive `Serialize`, which reads it.
+                $(#[cfg_attr(test, serde($($how)*))])?
+                pub $field: $type,
+            )*
+        }
+
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(reader: D) -> Result<Self, D::Error> {
+                const KEYS: &[&str] = &[$(kept_key!($field $($($how)*)?)),*];
+
+                struct Fields;
+
+                impl<'de> serde::de::Visitor<'de> for Fields {
+                    type Value = $name;
+
+                    fn expecting(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        to.write_str(concat!("struct ", stringify!($name)))
+                    }
+
+                    fn visit_map<A: serde::de::MapAccess<'de>>(
+                        self,
+                        mut map: A,
+                    ) -> Result<$name, A::Error> {
+                        let mut kept = $name::default();
+                        while let Some(key) = map.next_key::<String>()? {
+                            match key.as_str() {
+                                $(kept_key!($field $($($how)*)?) => {
+                                    kept_value!(map, kept.$field $(, $($how)*)?);
+                                })*
+                                _ => {
+                                    map.next_value::<serde::de::IgnoredAny>()?;
+                                }
+                            }
+                        }
+                        Ok(kept)
+                    }
+                }
+
+                reader.deserialize_struct(stringify!($name), KEYS, Fields)
+            }
+        }
+    };
+}
+
+/// The name a field is kept under. One that isn't kept has its own, which
+/// `kept_value!` leaves unread.
+macro_rules! kept_key {
+    ($field:ident rename = $key:literal) => {
+        $key
+    };
+    ($field:ident skip) => {
+        stringify!($field)
+    };
+    ($field:ident deserialize_with = $with:literal) => {
+        stringify!($field)
+    };
+    ($field:ident) => {
+        stringify!($field)
+    };
+}
+
+/// Reads `map`'s next value into its field.
+macro_rules! kept_value {
+    ($map:ident, $kept:ident.$field:ident, skip) => {
+        $map.next_value::<serde::de::IgnoredAny>()?
+    };
+    ($map:ident, $kept:ident.$field:ident, deserialize_with = "blur_level") => {
+        $kept.$field = $map.next_value::<BlurLevel>()?.0
+    };
+    ($map:ident, $kept:ident.$field:ident $(, rename = $key:literal)?) => {
+        $crate::plugin_batches::read_into(&mut $map, &mut $kept.$field)?
+    };
+}
+
+/// `map`'s next value, read into `field`: on its own, so the program has it
+/// once for each type and not for each field.
+#[inline(never)]
+pub fn read_into<'de, A, T>(map: &mut A, field: &mut T) -> Result<(), A::Error>
+where
+    A: serde::de::MapAccess<'de>,
+    T: serde::Deserialize<'de>,
+{
+    *field = map.next_value()?;
+    Ok(())
 }
 
 /// The pattern of the batches' variants of the enum named after it, or, with

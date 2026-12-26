@@ -451,6 +451,88 @@ fn discord_channels_join_unless_locked_and_hidden_ones_show_on_request() {
     ));
 }
 
+/// With Show Hidden Channels on, a server opens on the first channel this
+/// account can read, not on a hidden one above it.
+#[test]
+#[cfg(feature = "discord")]
+fn a_server_opens_past_the_channels_hidden_from_this_account() {
+    use backcord_discord::{
+        ready::{Access, Channel, Server},
+        service::{Snapshot, Status},
+    };
+    let channel = |id: &str, name: &str, position| Channel {
+        id: id.into(),
+        name: name.into(),
+        position,
+        ..Default::default()
+    };
+    let mut app = connected();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        servers: vec![marked(
+            Server {
+                id: "10".into(),
+                name: "Test".into(),
+                text_channels: vec![channel("11", "staff", 0), channel("12", "general", 1)],
+                ..Default::default()
+            },
+            &[(
+                "11",
+                ChannelMarks {
+                    access: Access::Hidden,
+                    ..Default::default()
+                },
+            )],
+        )],
+        ..Default::default()
+    }));
+    app.dispatch(Action::ShowHiddenChannels(true));
+    assert!(app.state.rooms.iter().any(|room| room.locked));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    assert_eq!(app.state.selected.as_deref(), Some("discord:10:12"));
+}
+
+/// As in Discord, a server whose first category holds voice channels opens
+/// on the text channel under them; one with voice channels alone, on the
+/// first of those.
+#[test]
+#[cfg(feature = "discord")]
+fn a_server_opens_on_a_text_channel_before_a_voice_one() {
+    use backcord_discord::{
+        ready::{self, permission},
+        service::{Snapshot, Status},
+    };
+    let opened = |text: bool| {
+        let mut channels = vec![
+            serde_json::json!({"id": "4", "type": 4, "name": "Voice", "position": 0}),
+            serde_json::json!({"id": "5", "type": 4, "name": "Talk", "position": 1}),
+            serde_json::json!({"id": "14", "type": 2, "name": "Lounge", "position": 0,
+                               "parent_id": "4"}),
+        ];
+        if text {
+            channels.push(serde_json::json!({"id": "11", "type": 0, "name": "general",
+                                             "position": 0, "parent_id": "5"}));
+        }
+        let server = ready::server(&serde_json::json!({
+            "id": "10", "owner_id": "99", "properties": {"name": "Test"},
+            "roles": [{"id": "10", "name": "@everyone", "position": 0,
+                       "permissions": permission::VIEW_CHANNEL.to_string()}],
+            "channels": channels,
+        }))
+        .unwrap();
+        let mut app = connected();
+        app.apply(discord_event(Snapshot {
+            status: Status::Online,
+            servers: vec![marked(server, &[])],
+            ..Default::default()
+        }));
+        app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+        app.state.selected.clone()
+    };
+    assert_eq!(opened(true).as_deref(), Some("discord:10:11"));
+    assert_eq!(opened(false).as_deref(), Some("discord:10:14"));
+}
+
 #[test]
 fn back_and_forward_walk_the_conversations_visited_without_recording_the_walk() {
     let mut app = connected();

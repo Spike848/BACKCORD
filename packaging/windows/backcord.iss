@@ -96,7 +96,7 @@ Type: files; Name: "{app}\is-*.tmp"
 ; The same, and what an update from the ZIP leaves (src/update/install.rs).
 Type: files; Name: "{app}\is-*.tmp"
 Type: files; Name: "{app}\.backcord-old*.exe"
-Type: files; Name: "{app}\.backcord-update.exe"
+Type: files; Name: "{app}\.backcord-update*.exe"
 
 [Icons]
 Name: "{autoprograms}\BACKCORD"; Filename: "{app}\backcord.exe"

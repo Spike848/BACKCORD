@@ -585,6 +585,14 @@ fn toast_tag(room: &str) -> String {
     format!("{hash:016x}")
 }
 
+/// The group of the toasts of one `kind` from the BACKCORD that keeps its
+/// pictures in `folder`: another account's window runs beside it under the
+/// same app ID, and the two may be in the same channel.
+#[cfg(any(windows, test))]
+fn toast_group(kind: &str, folder: &str) -> String {
+    toast_tag(&format!("{kind}\n{folder}"))
+}
+
 /// How many toasts a click still reaches BACKCORD from: the notification center keeps
 /// as many of an app's.
 #[cfg(windows)]
@@ -688,10 +696,10 @@ mod windows {
                 return;
             }
         };
+        let groups = Groups::of(&folder);
         // A call's toast stays until it's taken away: one a crash left goes.
         if let Ok(history) = ToastNotificationManager::History() {
-            let _ = history
-                .RemoveGroupWithId(&HSTRING::from(CALLS), &HSTRING::from(crate::icon::APP_ID));
+            let _ = history.RemoveGroupWithId(&groups.calls, &HSTRING::from(crate::icon::APP_ID));
         }
         // The toasts that can still be clicked. Each keeps its author's picture in a
         // file of its own, which the next toast in its place writes over.
@@ -707,12 +715,12 @@ mod windows {
                 super::Request::Show(alert, style) => (alert, style),
                 super::Request::Read(room) => {
                     if chats.remove(&room).is_some() {
-                        remove(&room, CHATS);
+                        remove(&room, &groups.chats);
                     }
                     continue;
                 }
                 super::Request::Rung(room) => {
-                    remove(&room, CALLS);
+                    remove(&room, &groups.calls);
                     continue;
                 }
                 super::Request::Clear => {
@@ -748,6 +756,7 @@ mod windows {
                 style,
                 picture.as_deref(),
                 messages,
+                &groups,
                 opened.clone(),
             ) {
                 Ok(toast) => {
@@ -825,10 +834,23 @@ mod windows {
         Ok(())
     }
 
-    /// The group of the toasts of conversations, each tagged by its own.
-    const CHATS: &str = "chats";
-    /// And of the calls that ring.
-    const CALLS: &str = "calls";
+    /// The groups of this BACKCORD's toasts: of conversations, each tagged by
+    /// its own, and of the calls that ring.
+    struct Groups {
+        chats: HSTRING,
+        calls: HSTRING,
+    }
+
+    impl Groups {
+        fn of(folder: &Path) -> Self {
+            let folder = folder.to_string_lossy();
+            let group = |kind| HSTRING::from(super::toast_group(kind, &folder));
+            Self {
+                chats: group("chats"),
+                calls: group("calls"),
+            }
+        }
+    }
 
     /// Takes all of BACKCORD's toasts away, off the screen and out of the
     /// notification center.
@@ -842,11 +864,11 @@ mod windows {
 
     /// Takes a conversation's toast of `group` off the screen and out of the
     /// notification center.
-    fn remove(room: &str, group: &str) {
+    fn remove(room: &str, group: &HSTRING) {
         let removed = ToastNotificationManager::History().and_then(|history| {
             history.RemoveGroupedTagWithId(
                 &HSTRING::from(super::toast_tag(room)),
-                &HSTRING::from(group),
+                group,
                 &HSTRING::from(crate::icon::APP_ID),
             )
         });
@@ -863,6 +885,7 @@ mod windows {
         style: Style,
         picture: Option<&Path>,
         messages: Option<u32>,
+        groups: &Groups,
         opened: super::Opened,
     ) -> ::windows::core::Result<ToastNotification> {
         let picture = picture
@@ -893,13 +916,13 @@ mod windows {
         document.LoadXml(&HSTRING::from(xml))?;
         let toast = ToastNotification::CreateToastNotification(&document)?;
         let group = if messages.is_some() {
-            Some(CHATS)
+            Some(&groups.chats)
         } else {
-            super::rings(alert).then_some(CALLS)
+            super::rings(alert).then_some(&groups.calls)
         };
         if let Some(group) = group {
             toast.SetTag(&HSTRING::from(super::toast_tag(&alert.room)))?;
-            toast.SetGroup(&HSTRING::from(group))?;
+            toast.SetGroup(group)?;
         }
         let (room, friend) = (alert.room.clone(), alert.friend.clone());
         toast.Activated(&TypedEventHandler::<
@@ -1084,6 +1107,21 @@ mod tests {
             super::toast_tag("discord:@me:2")
         );
         assert_eq!(super::toast_tag("discord:@me:1").len(), 16);
+    }
+
+    /// Two accounts' windows in the same channel: neither's toast takes the
+    /// other's place, nor goes as the other is read.
+    #[test]
+    fn each_accounts_window_has_its_own_groups() {
+        let main = super::toast_group("chats", r"C:\data\notifications");
+        assert_eq!(main, super::toast_group("chats", r"C:\data\notifications"));
+        assert_ne!(
+            main,
+            super::toast_group("chats", r"C:\data\windows\7\notifications")
+        );
+        assert_ne!(main, super::toast_group("calls", r"C:\data\notifications"));
+        // The most a tag or a group held on early Windows 10.
+        assert_eq!(main.len(), 16);
     }
 
     #[test]

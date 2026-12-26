@@ -630,6 +630,8 @@ pub enum Job {
     FetchPlugin,
     /// The address it was asked of, and what came.
     PluginFetched(String, Result<plugin_url::Fetched, String>),
+    /// Another page of its code, from 0.
+    PluginPage(usize),
     InstallPlugin,
     PluginInstalled(Result<String, String>),
     /// Plugin from URL's Cancel: the download is let go, the dialog empty.
@@ -735,7 +737,12 @@ static FETCHED: Mutex<Option<plugin_url::Fetched>> = Mutex::new(None);
 /// Lets go of Plugin from URL's download, and of one on its way.
 fn forget_download(prefs: &mut Prefs) {
     *FETCHED.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    for key in ["~plugin_url", "~plugin_fetching", "~plugin_status"] {
+    for key in [
+        "~plugin_url",
+        "~plugin_fetching",
+        "~plugin_status",
+        "~plugin_page",
+    ] {
         prefs.tools_text.remove(key);
     }
 }
@@ -990,6 +997,7 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                 return Task::none();
             }
             *FETCHED.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            app.layout.prefs.tools_text.remove("~plugin_page");
             status(app, "~plugin_status", tr("Downloading...").to_owned());
             status(app, "~plugin_fetching", address.clone());
             Task::perform(plugin_url::fetch(address.clone()), move |done| {
@@ -1013,6 +1021,10 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                 }
                 Err(why) => status(app, "~plugin_status", t(why)),
             }
+            app.sync()
+        }
+        Job::PluginPage(page) => {
+            status(app, "~plugin_page", page.to_string());
             app.sync()
         }
         Job::InstallPlugin => {
@@ -1957,10 +1969,15 @@ impl<'a> Page<'a> {
                     .unwrap_or_else(|p| p.into_inner())
                     .as_ref()
                     .map(|fetched| {
-                        let shown: String = fetched.preview.chars().take(60_000).collect();
-                        (fetched.address.clone(), shown)
+                        let pages = fetched.pages();
+                        let last = pages.len() - 1;
+                        let page = text_of(prefs, "~plugin_page")
+                            .parse::<usize>()
+                            .unwrap_or(0)
+                            .min(last);
+                        (fetched.address.clone(), pages[page].to_owned(), page, last)
                     });
-                if let Some((address, shown)) = fetched {
+                if let Some((address, shown, page, last)) = fetched {
                     options.push(form::heading(theme, tr("CODE")));
                     options.push(small(address));
                     options.push(
@@ -1970,8 +1987,37 @@ impl<'a> Page<'a> {
                             .style(move |_| crate::style::rounded(theme.sunken, 6))
                             .into(),
                     );
+                    // Code nobody was shown isn't installed: Install waits for
+                    // the last page.
+                    if last > 0 {
+                        let (at, of) = (page + 1, last + 1);
+                        options.push(small(t(format!("Page {at} of {of}"))));
+                        let to = |page: usize| job(Job::PluginPage(page));
+                        options.push(form::buttons([
+                            action(
+                                theme,
+                                tr("Previous"),
+                                Kind::Plain,
+                                page.checked_sub(1).and_then(to),
+                            )
+                            .into(),
+                            action(
+                                theme,
+                                tr("Next"),
+                                Kind::Plain,
+                                Some(page + 1).filter(|next| *next <= last).and_then(to),
+                            )
+                            .into(),
+                        ]));
+                    }
                     options.push(form::buttons([
-                        action(theme, tr("Install"), Kind::Danger, job(Job::InstallPlugin)).into(),
+                        action(
+                            theme,
+                            tr("Install"),
+                            Kind::Danger,
+                            job(Job::InstallPlugin).filter(|_| page == last),
+                        )
+                        .into(),
                         action(
                             theme,
                             tr("Cancel"),

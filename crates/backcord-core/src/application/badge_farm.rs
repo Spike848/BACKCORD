@@ -416,6 +416,10 @@ impl Application {
                     return self.badge_farm_input(FarmInput::StartTime);
                 }
             }
+            FarmAnswer::Unread(progress) => {
+                farm.loading = false;
+                farm.progress = Some(*progress);
+            }
             FarmAnswer::Found(found) => {
                 if farm.search.trim().chars().count() >= 2 {
                     farm.found = Some(found);

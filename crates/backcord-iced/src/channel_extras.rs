@@ -123,6 +123,22 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
+impl State {
+    /// The account was left: its channels' statistics, summaries, hubs and
+    /// previews go.
+    pub(crate) fn account_left(&mut self) {
+        let Self {
+            panel,
+            // Follow the profile showing.
+            song: _,
+            loading: _,
+            playing: _,
+        } = self;
+        *panel = None;
+        PREVIEWS.with_borrow_mut(HashMap::clear);
+    }
+}
+
 fn on(prefs: &Prefs, plugin: ChannelExtras) -> bool {
     plugins::is_on(prefs, plugin)
 }

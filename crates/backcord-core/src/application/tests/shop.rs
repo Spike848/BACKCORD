@@ -739,6 +739,30 @@ fn an_owned_item_is_put_on_from_the_shop() {
     assert_eq!(app.state.shop.using, None);
 }
 
+/// Discord says nothing of an effect put on, so the account's card went on
+/// showing the one before: it's read again. A decoration comes with an event
+/// of its own.
+#[test]
+fn an_effect_put_on_from_the_shop_has_the_accounts_card_read_again() {
+    let mut app = shop();
+    app.state.discord_user = Some("1".into());
+    app.state.account_profile = Some(Default::default());
+    let mut worn = |kind, result| {
+        let effects = app.apply(Event::Worn { kind, result });
+        let mine = |effect: &&Effect| {
+            matches!(
+                effect,
+                Effect::Backend(Command::Discord(DiscordCommand::Profile { user, .. }))
+                    if user == "1"
+            )
+        };
+        effects.iter().filter(mine).count()
+    };
+    assert_eq!(worn(CollectibleKind::Decoration, Ok(())), 0);
+    assert_eq!(worn(CollectibleKind::Effect, Err("no".into())), 0);
+    assert_eq!(worn(CollectibleKind::Effect, Ok(())), 1);
+}
+
 /// What a catalog read ahead asks the disk cache for.
 fn prefetched(effects: &[Effect]) -> Option<&[String]> {
     effects.iter().find_map(|effect| match effect {

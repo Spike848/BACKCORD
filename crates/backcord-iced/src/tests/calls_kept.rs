@@ -571,3 +571,100 @@ fn a_sleep_mutes_only_the_call_it_interrupted() {
     lounge_says(&mut app, false, false, false);
     assert!(joins_unmuted(&app), "unmuted since");
 }
+
+/// Call Sleep Timer on, as its card in Plugins turns it on.
+fn sleep_timer_on(app: &mut App) {
+    use crate::settings::call_rules_page::CallRules;
+    app.layout
+        .prefs
+        .mp4_on
+        .insert(CallRules::SleepTimer.key().to_owned(), true);
+}
+
+fn sleep_timer_looks(app: &mut App) {
+    let _ = app.update(crate::app::Message::CallRules(
+        crate::call_rules::Event::Tick,
+    ));
+}
+
+/// Call Sleep Timer and Leave when alone leave the call of an event this
+/// account may end without asking whether to: the call went on behind the
+/// question while the notice said it was left.
+#[test]
+fn a_call_left_by_itself_doesnt_ask_about_its_event() {
+    use backcord_core::backcord_discord::ready::{self, permission};
+    use backcord_core::chat::Command as Sent;
+    let hosting = || {
+        let may = permission::CONNECT | permission::SPEAK | permission::MANAGE_EVENTS;
+        let (mut app, folder) = super::server::discord_server(may, |server, _| {
+            let quiz = serde_json::json!({"id": "50", "name": "Quiz", "status": 2,
+                "scheduled_start_time": "2030-01-01T10:00:00+00:00", "entity_type": 2,
+                "channel_id": "14", "creator_id": "2", "user_count": 4});
+            server.put_events(ready::ScheduledEvent::parse(&quiz).into_iter().collect());
+        });
+        lounge_says(&mut app, true, false, false);
+        app.client.sent.clear();
+        (app, folder)
+    };
+    let left = |app: &App| {
+        app.client
+            .sent
+            .iter()
+            .any(|command| matches!(command, Sent::Voice(voice::Command::Leave)))
+    };
+
+    let (mut app, _folder) = hosting();
+    app.client.dispatch(Action::Voice(voice::Command::Leave));
+    assert!(
+        !left(&app) && app.client.state().end_event.is_some(),
+        "by hand"
+    );
+
+    let (mut app, _folder) = hosting();
+    app.layout.prefs.leave_alone_after = 5;
+    app.shell.alone = Some(7);
+    let _ = app.update(crate::app::Message::Shell(crate::shell::Event::AloneLeave(
+        7,
+    )));
+    assert!(
+        left(&app) && app.client.state().end_event.is_none(),
+        "alone"
+    );
+
+    let (mut app, _folder) = hosting();
+    sleep_timer_on(&mut app);
+    crate::call_rules::time_is_up("discord:10:14");
+    sleep_timer_looks(&mut app);
+    assert!(
+        left(&app) && app.client.state().end_event.is_none(),
+        "timer"
+    );
+}
+
+/// A call that drops and is joined again keeps its Sleep Timer, here
+/// stopped by hand; it used to start again from the whole time.
+#[test]
+fn a_call_joined_again_keeps_its_sleep_timer() {
+    use crate::call_rules::{stop_timer, timer_left};
+    let (mut app, _folder) = lounge_to_join();
+    sleep_timer_on(&mut app);
+    lounge_says(&mut app, true, false, false);
+    sleep_timer_looks(&mut app);
+    assert!(timer_left().is_some(), "it runs");
+    stop_timer();
+    change(&mut app, |state| {
+        state.voice = voice::State::default();
+        state.rejoining = Some("discord:10:14".into());
+    });
+    sleep_timer_looks(&mut app);
+    change(&mut app, |state| state.rejoining = None);
+    lounge_says(&mut app, true, false, false);
+    sleep_timer_looks(&mut app);
+    assert!(timer_left().is_none(), "the same call");
+    // Left, the next one is timed anew.
+    change(&mut app, |state| state.voice = voice::State::default());
+    sleep_timer_looks(&mut app);
+    lounge_says(&mut app, true, false, false);
+    sleep_timer_looks(&mut app);
+    assert!(timer_left().is_some());
+}

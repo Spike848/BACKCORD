@@ -53,7 +53,7 @@ that fails where one is left out:
 | What | Where | Test |
 | --- | --- | --- |
 | Its `Pref` and what the switch does | `settings/pages/mod.rs`, or its family's page | the compiler |
-| What's kept | a field of `layout::Prefs` (`layout.rs`), or its family's map | `tests/every_setting.rs`, `tests/plugin_audit.rs` |
+| What's kept | a field of `layout::Prefs` (`layout.rs`; read by `kept_by_field!` in `plugin_batches.rs`, which knows the serde attributes a field may have), or its family's map | `tests/every_setting.rs`, `tests/plugin_audit.rs` |
 | Its card | `extras/cards.rs`, or its family's `ALL` | `tests/every_setting.rs` |
 | Its section of Plugins | `PluginGroup::of` in `extras.rs` | `tests/settings_plugins.rs` |
 | Its page, if not Plugins | `plugin_homes.rs` | none: it stays in Plugins |

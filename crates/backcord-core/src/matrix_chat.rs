@@ -953,7 +953,9 @@ impl Matrix {
             | Command::PlayVoiceMessage { .. }
             | Command::MoveVoiceMessage { .. }
             | Command::PauseVoiceMessage
-            | Command::TuneVoiceMessage(_) => {}
+            | Command::StopVoiceMessage
+            | Command::TuneVoiceMessage(_)
+            | Command::PlayOn(_) => {}
         }
         true
     }

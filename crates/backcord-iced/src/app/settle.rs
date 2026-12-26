@@ -389,6 +389,7 @@ impl App {
                     }
                     Request::StopDevice(device) => crate::hardening::stop_device(self, device),
                     Request::CopySettings => tasks.push(crate::system_tools::copy_now(self)),
+                    Request::AccountForgotten(id) => crate::voice_note::forget_of(self, &id),
                 }
             }
         }

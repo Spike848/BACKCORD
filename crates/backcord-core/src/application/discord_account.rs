@@ -441,9 +441,14 @@ impl Application {
                 return vec![Effect::OpenPage(page)];
             }
             Progress::Failed(error) => {
+                let ended = error == crate::discord_link::SAVED_LOGGED_OUT;
                 *link = DiscordLink::Failed(error);
                 // Not signed in after all: no password to change.
                 self.state.update_password = false;
+                // The saved account it was is listed as signed out now.
+                if ended {
+                    return vec![Effect::ListSavedAccounts];
+                }
             }
             Progress::Refused(_) | Progress::Username { .. } => {}
             Progress::Linked => {
@@ -946,6 +951,12 @@ impl Application {
             self.ask_pictures_again();
             // Another account's servers have others in voice.
             self.voice_seen = None;
+            // Signed in again, it's no longer one to sign in to.
+            if let Some(me) = &snapshot.user_id {
+                self.state
+                    .signed_out_accounts
+                    .retain(|account| account.id != *me);
+            }
         }
         self.state.discord_user.clone_from(&snapshot.user_id);
         self.state.discord_presence =
@@ -1424,6 +1435,7 @@ impl Application {
         }
         self.state.discord_linked = false;
         self.state.discord_online = false;
+        self.state.sign_out_deletes = false;
         // Anti-Disconnect has no account left to join a channel with.
         self.state.rejoining = None;
         if let Some(user) = self.state.discord_user.take() {

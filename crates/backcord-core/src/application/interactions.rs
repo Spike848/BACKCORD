@@ -367,6 +367,24 @@ impl InteractionModal {
             })
     }
 
+    /// How long the first text of the wrong length must be, by its label.
+    fn wrong_length(&self) -> Option<String> {
+        self.fields
+            .iter()
+            .filter(|field| field.kind == TEXT_INPUT && !field.value.is_empty())
+            .find_map(|field| {
+                let (label, min, max) = (&field.label, field.min_length, field.max_length);
+                let length = field.value.chars().count();
+                if length < min {
+                    Some(format!("{label} must be at least {min} characters."))
+                } else if length > max {
+                    Some(format!("{label} must be at most {max} characters."))
+                } else {
+                    None
+                }
+            })
+    }
+
     /// What was entered, as Discord takes it, and the files its file
     /// uploads carry, which their `values` name by place.
     fn submitted(&self) -> (Value, Vec<PathBuf>) {
@@ -1105,7 +1123,11 @@ impl Application {
             return vec![];
         }
         if !modal.valid() {
-            modal.error = Some("Complete the required fields before submitting.".into());
+            modal.error = Some(
+                modal
+                    .wrong_length()
+                    .unwrap_or_else(|| "Complete the required fields before submitting.".into()),
+            );
             return vec![];
         }
         let nonce = self.state.interactions.nonce();
@@ -1249,6 +1271,38 @@ mod tests {
         let nonce = only_pending(&app);
         app.apply(Event::InteractionSucceeded(nonce));
         assert!(app.state.interaction_modal.is_none());
+    }
+
+    /// A text too short or too long only said to complete the form.
+    #[test]
+    fn a_text_of_the_wrong_length_says_how_long_it_must_be() {
+        let mut app = Application::default();
+        app.state.interaction_modal = Some(modal_with(json!({
+            "type": 4, "custom_id": "reason", "min_length": 5, "max_length": 8
+        })));
+        let mut said = |value: &str| {
+            app.dispatch(Action::SetModalField {
+                index: 0,
+                value: value.into(),
+            });
+            let sent = !app.dispatch(Action::SubmitModal).is_empty();
+            let modal = app.state.interaction_modal.as_ref().unwrap();
+            assert_ne!(sent, modal.error.is_some());
+            modal.error.clone()
+        };
+        assert_eq!(
+            said("").as_deref(),
+            Some("Complete the required fields before submitting.")
+        );
+        assert_eq!(
+            said("four").as_deref(),
+            Some("Answer must be at least 5 characters.")
+        );
+        assert_eq!(
+            said("ninechars").as_deref(),
+            Some("Answer must be at most 8 characters.")
+        );
+        assert_eq!(said("enough"), None);
     }
 
     #[test]

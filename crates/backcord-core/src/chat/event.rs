@@ -1258,6 +1258,9 @@ pub enum Event {
         what: Box<Unfinished>,
         gone: bool,
     },
+    /// The key of the login's files came after they were asked for: what
+    /// was read without it is read again.
+    FilesKeyCame,
     /// Another BACKCORD on this login changed the draft this one knew as
     /// `was`, or with an empty `body` sent or cleared it.
     DraftElsewhere {

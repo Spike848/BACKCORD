@@ -64,6 +64,8 @@ pub fn enlarged(corner: Point, drawn: Size, at: Point, zoom: f32) -> Rectangle {
 /// the middle of a box `size` across.
 pub struct Lens {
     handle: Handle,
+    /// A moving picture's frames, shown instead as they play.
+    showing: Option<crate::animated::Showing>,
     drawn: Size,
     pan: Vector,
     size: Size,
@@ -75,12 +77,26 @@ impl Lens {
     pub fn new(handle: Handle, drawn: Size, pan: Vector, size: Size, zoom: f32, lens: f32) -> Self {
         Self {
             handle,
+            showing: None,
             drawn,
             pan,
             size,
             zoom,
             lens,
         }
+    }
+
+    /// Enlarges the frame the picture shows, once it has one. It's the
+    /// very frame drawn under the lens, so the next takes both places.
+    pub fn showing(mut self, showing: Option<crate::animated::Showing>) -> Self {
+        self.showing = showing;
+        self
+    }
+
+    /// What it enlarges now.
+    fn shown(&self) -> Handle {
+        let frame = self.showing.as_ref().and_then(|showing| showing.frame());
+        frame.unwrap_or_else(|| self.handle.clone())
     }
 
     /// The picture's box inside the widget's.
@@ -216,7 +232,7 @@ impl<M> Widget<M, Theme, Renderer> for Lens {
             );
             renderer.draw_image(
                 raster::Image {
-                    handle: self.handle.clone(),
+                    handle: self.shown(),
                     filter_method: raster::FilterMethod::Linear,
                     rotation: iced::Radians(0.0),
                     border_radius: iced::border::Radius::default(),
@@ -264,6 +280,30 @@ mod tests {
         // The pointer is half way across and a quarter down, in both.
         assert_eq!((at.x - large.x) / large.width, 0.5);
         assert_eq!((at.y - large.y) / large.height, 0.25);
+    }
+
+    /// Over a moving picture it enlarges the frame showing now, though made
+    /// before that came; its still until there's one.
+    #[test]
+    fn it_enlarges_the_frame_showing() {
+        let picture = std::sync::Arc::new(backcord_core::chat::Picture {
+            width: 1,
+            height: 1,
+            rgba: backcord_core::chat::Pixels::new(1, 1, vec![0; 4]),
+            ..Default::default()
+        });
+        let players = crate::animated::Players::default();
+        let size = Size::new(1.0, 1.0);
+        let showing = players.showing(&picture, size);
+        let still = crate::pictures::shared(&picture);
+        let lens = Lens::new(still.clone(), size, Vector::ZERO, size, 3.0, 80.0)
+            .showing(Some(showing.clone()));
+        assert_eq!(lens.shown().id(), still.id());
+        for shade in [1, 2] {
+            let frame = Handle::from_rgba(1, 1, vec![shade; 4]);
+            players.put(&showing, frame.clone());
+            assert_eq!(lens.shown().id(), frame.id());
+        }
     }
 
     #[test]

@@ -29,6 +29,8 @@ pub struct Zoomed<'a, M> {
     zoom: f32,
     pan: Vector,
     size: Size,
+    /// Says where the picture is all along a drag ([`Self::live`]).
+    live: bool,
     on_wheel: Box<dyn Fn(f32, Vector) -> M + 'a>,
     on_click: Box<dyn Fn(Vector) -> M + 'a>,
     on_pan: Box<dyn Fn(Vector) -> M + 'a>,
@@ -52,10 +54,25 @@ impl<'a, M> Zoomed<'a, M> {
             zoom,
             pan,
             size,
+            live: false,
             on_wheel: Box::new(on_wheel),
             on_click: Box::new(on_click),
             on_pan: Box::new(on_pan),
         }
+    }
+
+    /// Says where a drag has the picture as it goes, not only where it was
+    /// left: for one drawn under it, which plays.
+    pub fn live(mut self) -> Self {
+        self.live = true;
+        self
+    }
+
+    /// Where a drag in a box `bounds` across has the picture now.
+    fn dragged(&self, state: &State, bounds: Size) -> Vector {
+        // Told all along, `pan` has what was dragged so far.
+        let from = if self.live { state.began } else { self.pan };
+        held_pan(from + state.moved, self.drawn(), bounds)
     }
 
     /// The picture's size as drawn.
@@ -85,6 +102,8 @@ struct State {
     pressed: Option<Point>,
     dragged: bool,
     moved: Vector,
+    /// The picture's place as the button went down.
+    began: Vector,
 }
 
 impl<M> Widget<M, Theme, Renderer> for Zoomed<'_, M> {
@@ -140,6 +159,7 @@ impl<M> Widget<M, Theme, Renderer> for Zoomed<'_, M> {
                     state.pressed = Some(at);
                     state.dragged = false;
                     state.moved = Vector::ZERO;
+                    state.began = self.pan;
                     shell.capture_event();
                 }
             }
@@ -154,7 +174,11 @@ impl<M> Widget<M, Theme, Renderer> for Zoomed<'_, M> {
                 }
                 if state.dragged && self.zoom > 1.0 {
                     state.moved = moved;
-                    shell.request_redraw();
+                    if self.live {
+                        shell.publish((self.on_pan)(self.dragged(state, bounds.size())));
+                    } else {
+                        shell.request_redraw();
+                    }
                 }
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
@@ -163,7 +187,7 @@ impl<M> Widget<M, Theme, Renderer> for Zoomed<'_, M> {
                 };
                 if state.dragged {
                     if self.zoom > 1.0 {
-                        let pan = held_pan(self.pan + state.moved, self.drawn(), bounds.size());
+                        let pan = self.dragged(state, bounds.size());
                         shell.publish((self.on_pan)(pan));
                     }
                 } else {
@@ -177,7 +201,7 @@ impl<M> Widget<M, Theme, Renderer> for Zoomed<'_, M> {
             // where it is, and it's no click.
             iced::Event::Window(iced::window::Event::Unfocused) => {
                 if state.pressed.take().is_some() && state.dragged && self.zoom > 1.0 {
-                    let pan = held_pan(self.pan + state.moved, self.drawn(), bounds.size());
+                    let pan = self.dragged(state, bounds.size());
                     shell.publish((self.on_pan)(pan));
                 }
                 state.dragged = false;
@@ -292,6 +316,36 @@ mod tests {
         ]);
         let said: Vec<Vector> = ui.into_messages().collect();
         assert_eq!(said, [Vector::new(20.0, 0.0)]);
+    }
+
+    /// One that plays under it follows the drag: each move says where it is,
+    /// from where it was as the drag began.
+    #[test]
+    fn a_live_drag_says_where_the_picture_is_all_along() {
+        let size = Size::new(100.0, 100.0);
+        let zoomed = Zoomed::new(
+            None,
+            size,
+            size,
+            2.0,
+            Vector::new(5.0, 0.0),
+            |_, at| at,
+            |at| at,
+            |pan| pan,
+        )
+        .live();
+        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, zoomed);
+        ui.point_at(Point::new(10.0, 10.0));
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))]);
+        for x in [20.0, 30.0] {
+            let position = Point::new(x, 10.0);
+            ui.point_at(position);
+            ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved { position })]);
+        }
+        let said: Vec<Vector> = ui.into_messages().collect();
+        assert_eq!(said, [Vector::new(15.0, 0.0), Vector::new(25.0, 0.0)]);
     }
 
     #[test]

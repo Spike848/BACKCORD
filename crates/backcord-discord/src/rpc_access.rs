@@ -13,7 +13,8 @@ use std::{
 
 use tokio::sync::Notify;
 
-/// The most game invites an application sends in [`EVERY`].
+/// The most game invites an application sends in [`EVERY`], and the most
+/// times it asks to be authorized.
 const MOST: usize = 5;
 const EVERY: Duration = Duration::from_secs(60);
 
@@ -31,6 +32,8 @@ struct Inviters {
     allowed: BTreeSet<String>,
     refused: BTreeSet<String>,
     sent: HashMap<String, VecDeque<Instant>>,
+    /// When each asked to be authorized.
+    asked: HashMap<String, VecDeque<Instant>>,
 }
 
 static INVITERS: Mutex<Option<Inviters>> = Mutex::new(None);
@@ -73,20 +76,30 @@ pub fn inviter(id: &str) -> Inviter {
 
 /// Counts an invite `id` sends at `now`; false when it sent too many.
 pub fn count_invite(id: &str, now: Instant) -> bool {
-    inviters(|kept| {
-        let sent = kept.sent.entry(id.to_owned()).or_default();
-        while sent
-            .front()
-            .is_some_and(|first| now.saturating_duration_since(*first) >= EVERY)
-        {
-            sent.pop_front();
-        }
-        let may = sent.len() < MOST;
-        if may {
-            sent.push_back(now);
-        }
-        may
-    })
+    inviters(|kept| count(kept.sent.entry(id.to_owned()).or_default(), now))
+}
+
+/// Counts a time `id` asks to be authorized, at `now`; false when it asked
+/// too many. One told no could otherwise bring its dialog, and the window,
+/// back at once for ever.
+pub fn count_question(id: &str, now: Instant) -> bool {
+    inviters(|kept| count(kept.asked.entry(id.to_owned()).or_default(), now))
+}
+
+/// Adds `now` to `times`; false when [`MOST`] of them are of the last
+/// [`EVERY`] already.
+fn count(times: &mut VecDeque<Instant>, now: Instant) -> bool {
+    while times
+        .front()
+        .is_some_and(|first| now.saturating_duration_since(*first) >= EVERY)
+    {
+        times.pop_front();
+    }
+    let may = times.len() < MOST;
+    if may {
+        times.push_back(now);
+    }
+    may
 }
 
 /// One connected to the local RPC server now.
@@ -189,6 +202,18 @@ mod tests {
         assert!(!count_invite(id, now));
         assert!(count_invite("test-count-other", now), "each its own");
         assert!(count_invite(id, now + EVERY));
+    }
+
+    #[test]
+    fn questions_are_few_a_minute_and_counted_apart_from_invites() {
+        let (id, now) = ("test-question", Instant::now());
+        for _ in 0..MOST {
+            assert!(count_question(id, now));
+        }
+        assert!(!count_question(id, now));
+        assert!(count_invite(id, now));
+        assert!(count_question("test-question-other", now), "each its own");
+        assert!(count_question(id, now + EVERY));
     }
 
     #[tokio::test]

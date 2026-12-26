@@ -10,17 +10,20 @@
 //! Saving a file, from here, a file's card or a menu, asks where with the
 //! system's dialog, suggesting only the file's own name.
 
+use std::cell::RefCell;
+
 use backcord_core::{
     application::{Action, AppState},
     chat::{Attachment, LinkUse},
 };
 use backcord_iced_kit::widgets::{Zoomed, held_pan};
 use iced::{
-    Alignment, Color, Element, Length, Padding, Size, Task, Vector,
+    Alignment, Color, Element, Length, Padding, Rectangle, Size, Task, Vector,
     widget::{Space, button, container, row, stack, text},
 };
 
 use crate::{
+    animated::Showing,
     app::{App, Message},
     ctx::{Ctx, Cx, Focus, Request},
     media::{Fit, Shot},
@@ -107,6 +110,8 @@ pub struct Viewed {
     /// the last one fetched so.
     back: bool,
     ahead: Option<(String, usize)>,
+    /// The frames of the moving picture the last view played.
+    showing: RefCell<Option<Showing>>,
 }
 
 /// How far past fitting the window the picture is zoomed (1 fits), and how
@@ -261,11 +266,18 @@ impl Viewed {
                 Size::new(across, down),
                 backcord_iced_kit::viewer::room(cx.window),
             );
-            crate::small_tools::colour_at(
-                picture,
-                0.5 + (at.x - pan.x) / across,
-                0.5 + (at.y - pan.y) / down,
-            )
+            let x = 0.5 + (at.x - pan.x) / across;
+            let y = 0.5 + (at.y - pan.y) / down;
+            // One that plays: the frame on screen, not its first.
+            let showing = self.showing.borrow();
+            let frame = showing
+                .as_ref()
+                .filter(|showing| showing.is(picture))
+                .and_then(Showing::frame);
+            match frame {
+                Some(frame) => crate::small_tools::frame_colour_at(&frame, x, y),
+                None => crate::small_tools::colour_at(picture, x, y),
+            }
         });
         let Some(colour) = picked else {
             return Task::none();
@@ -280,6 +292,12 @@ impl Viewed {
     #[cfg(test)]
     pub fn zoom(&self) -> (f32, Vector) {
         (self.zoom.level, self.zoom.pan)
+    }
+
+    /// The moving picture the last view played.
+    #[cfg(test)]
+    pub fn showing(&self) -> Option<Showing> {
+        self.showing.borrow().clone()
     }
 
     /// Zooms to `level` about the point `at` from the middle, for the
@@ -567,6 +585,7 @@ pub fn view<'a>(viewed: &'a Viewed, cx: Ctx<'a>) -> Option<Element<'a, Message>>
         s: &viewed.size,
         zoom: viewed.zoom,
         pick: viewed.small_tools_pick,
+        showing: &viewed.showing,
         cx,
     }
     .view()
@@ -578,12 +597,14 @@ struct View<'a> {
     s: &'a Option<(String, usize, Size)>,
     zoom: Zoom,
     pick: crate::small_tools::Pick,
+    showing: &'a RefCell<Option<Showing>>,
     cx: Ctx<'a>,
 }
 
 impl<'a> View<'a> {
     /// The picture being viewed, over everything.
     fn view(self) -> Option<Element<'a, Message>> {
+        *self.showing.borrow_mut() = None;
         let state = self.cx.state;
         let viewer = state.viewer.as_ref()?;
         let message = state.message(&viewer.item)?;
@@ -616,12 +637,24 @@ impl<'a> View<'a> {
                 // drawn from this one until its copy at the fitted size
                 // comes, and a moving one at the frame it was at.
                 pictures.fitter.borrow_mut().drew(picture, false, &still);
-                pictures.players.keep(picture);
                 let room = backcord_iced_kit::viewer::room(self.cx.look.window);
                 // Image Lens: its lens over the picture, with Alt held.
                 let lens =
                     crate::image_extras::lens(&self.cx.layout.prefs).filter(|_| !self.pick.on);
-                let zoomed = self.zoomed(Some(still.clone()), fitted, room);
+                let zoomed = if self.cx.plays && picture.animation.is_some() {
+                    // It plays on, larger, from the frame it was at.
+                    let at = drawn_at(fitted, self.zoom, room);
+                    let moving = pictures.players.zoomed(picture, room, at).cut();
+                    *self.showing.borrow_mut() = Some(moving.showing());
+                    stack![
+                        moving.still(Some(still.clone())),
+                        self.wheel(None, fitted, room).live()
+                    ]
+                    .into()
+                } else {
+                    pictures.players.keep(picture);
+                    self.zoomed(Some(still.clone()), fitted, room)
+                };
                 let picture = match lens {
                     Some((zoom, size)) => stack![
                         zoomed,
@@ -636,6 +669,7 @@ impl<'a> View<'a> {
                             zoom,
                             size,
                         )
+                        .showing(self.showing.borrow().clone())
                     ]
                     .into(),
                     None => zoomed,
@@ -648,6 +682,16 @@ impl<'a> View<'a> {
                     ground: false,
                     ..Shot::new(shown, fitted)
                 });
+                if self.cx.plays
+                    && let Some(picture) = shown
+                    && picture.animation.is_some()
+                    && picture.width > 0
+                    && picture.height > 0
+                {
+                    let at = crate::media::contained((picture.width, picture.height), fitted);
+                    let players = &self.cx.pictures.players;
+                    *self.showing.borrow_mut() = Some(players.showing(picture, at));
+                }
                 let picture = match shown {
                     Some(picture) => {
                         let mut layers = stack![shot, self.zoomed(None, fitted, fitted)];
@@ -663,14 +707,17 @@ impl<'a> View<'a> {
                                 .previews
                                 .borrow_mut()
                                 .get(picture, crate::pictures::shared);
-                            layers = layers.push(crate::image_lens::Lens::new(
-                                handle,
-                                fitted,
-                                Vector::ZERO,
-                                fitted,
-                                zoom,
-                                size,
-                            ));
+                            layers = layers.push(
+                                crate::image_lens::Lens::new(
+                                    handle,
+                                    fitted,
+                                    Vector::ZERO,
+                                    fitted,
+                                    zoom,
+                                    size,
+                                )
+                                .showing(self.showing.borrow().clone()),
+                            );
                         }
                         layers.into()
                     }
@@ -842,6 +889,15 @@ impl<'a> View<'a> {
         fitted: Size,
         size: Size,
     ) -> Element<'a, Message> {
+        self.wheel(still, fitted, size).into()
+    }
+
+    fn wheel(
+        self,
+        still: Option<iced::advanced::image::Handle>,
+        fitted: Size,
+        size: Size,
+    ) -> Zoomed<'a, Message> {
         Zoomed::new(
             still,
             fitted,
@@ -852,7 +908,6 @@ impl<'a> View<'a> {
             |at| Message::Image(Event::ZoomClick(at)),
             |pan| Message::Image(Event::Pan(pan)),
         )
-        .into()
     }
 
     /// The round buttons either side that step to the previous and next
@@ -1154,6 +1209,20 @@ pub fn media_rows(index: usize, video: bool, preview: bool, link: bool) -> Vec<M
         }
     }
     rows
+}
+
+/// Where a picture `fitted` across, zoomed, is drawn in its room, as
+/// [`Zoomed`] draws one.
+fn drawn_at(fitted: Size, zoom: Zoom, room: Size) -> Rectangle {
+    let drawn = Size::new(fitted.width * zoom.level, fitted.height * zoom.level);
+    let pan = held_pan(zoom.pan, drawn, room);
+    Rectangle::new(
+        iced::Point::new(
+            ((room.width - drawn.width) / 2.0 + pan.x).round(),
+            ((room.height - drawn.height) / 2.0 + pan.y).round(),
+        ),
+        drawn,
+    )
 }
 
 /// A picture `natural` across shrunk to fit a window `window` across, beside

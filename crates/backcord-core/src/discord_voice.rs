@@ -259,6 +259,8 @@ struct Share {
     notify: bool,
     /// The choice of sound its worker last heard ([`sound_choice`]).
     sound: (bool, u32),
+    /// Hide My Eyes as its worker last heard it.
+    eyes: crate::hide_eyes::Eyes,
     /// Discord couldn't be asked to start it, the gateway being away: it's
     /// asked once the gateway is back.
     interrupted: bool,
@@ -332,7 +334,7 @@ impl Share {
         } else {
             stream_worker::Source::Screen
         };
-        let sound = sound_choice();
+        let (sound, eyes) = (sound_choice(), crate::hide_eyes::Eyes::now());
         let (worker, frames, reports) = Worker::share(source, quality)?;
         state.sharing = Some(Sharing {
             phase: SharePhase::Choosing,
@@ -347,6 +349,7 @@ impl Share {
             preview: None,
             notify,
             sound,
+            eyes,
             interrupted: false,
         })
     }
@@ -388,6 +391,22 @@ impl Share {
                 "could not change the stream's sound"
             );
         }
+    }
+
+    /// Tells the worker when Hide My Eyes was turned on or off, or its
+    /// picture changed: the camera it may share is filmed there.
+    fn follow_eyes(&mut self) {
+        let chosen = crate::hide_eyes::Eyes::now();
+        if chosen == self.eyes {
+            return;
+        }
+        if let Err(error) = self.worker.eyes(&chosen) {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "could not tell the stream worker of Hide My Eyes"
+            );
+        }
+        self.eyes = chosen;
     }
 
     /// Uploads a preview of the stream, in place of one still uploading.
@@ -1436,6 +1455,8 @@ pub(crate) async fn call(
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut lively = crate::clips::Lively::default();
         let mut volumes = crate::volume::changes();
+        // Heard at once, for a camera shared: no picture waits for a tick.
+        let mut eyes = crate::hide_eyes::changes();
         // The voice connection dropped, and the call ends when `lost` comes
         // unless Discord says it moved the call meanwhile.
         let mut dropped = false;
@@ -1534,7 +1555,7 @@ pub(crate) async fn call(
                 if gateway_away
                     || now.status != Status::Online
                     || now.voice_unknown
-                    || !answers(since, &backcord_discord::gateway_stats::health())
+                    || !answers(since, &discord.gateway_health())
                 {
                     waking.answers = None;
                 } else if waking.answers.is_none() {
@@ -1689,6 +1710,7 @@ pub(crate) async fn call(
             ));
             if let Some(going) = share.as_mut() {
                 going.follow_sound();
+                going.follow_eyes();
             }
             let late = std::mem::take(&mut *late_clips());
             if !late.is_empty() {
@@ -2904,6 +2926,7 @@ pub(crate) async fn call(
                     }
                 }
                 () = cameras.shown.notified() => {}
+                Ok(()) = eyes.changed() => {}
                 _ = ticks.tick() => {}
             }
         }

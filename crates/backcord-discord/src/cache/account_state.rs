@@ -249,7 +249,10 @@ impl Drop for Keeping {
 /// what changed since the last save, and waits for that at most `within`. A
 /// save that takes longer stops, and the file stays as it was.
 pub fn finish_saving(within: Duration) {
-    write_waiting();
+    if kept_soon_waits() {
+        try_key();
+    }
+    write_waiting_as(true);
     write_changes(true);
     CLOSING.send_replace(true);
     let (keeping, _) = KEPT

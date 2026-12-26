@@ -8,6 +8,7 @@
 //!
 //! What's on disk as not gone is never on its way to Discord: a message
 //! leaves it before it goes, and only comes back when nothing answered. One
+//! that goes though the disk couldn't be written is noted ([`WENT`]). One
 //! that was on disk, goes with files or has had no answer for
 //! [`ANSWERED_WITHIN`] is there as one Discord may have while it's on its
 //! way, and any other is as BACKCORD closes or Windows signs out. So a crash
@@ -240,7 +241,9 @@ impl Waiting {
             .files
             .iter()
             .any(|file| stamp(Path::new(&file.path)) != Some((file.size, file.modified)));
-        let why = if changed {
+        let why = if here && lock(&WENT).contains(&self.nonce) {
+            STOPPED_UNANSWERED
+        } else if changed {
             FILES_CHANGED
         } else if !here {
             CLOSED
@@ -303,6 +306,10 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The nonces of messages that went while the disk still had them as never
+/// gone: a chat started again here would send them once more by itself.
+static WENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     /// Its turn is to come: it waits when one before it in its room does.
@@ -338,7 +345,7 @@ struct List {
     kept: Vec<Waiting>,
     /// Held while this BACKCORD keeps them: none before the ones the last
     /// start left are read, nor once the account left.
-    hold: Option<std::fs::File>,
+    hold: Option<Box<dyn Send>>,
     /// The account left: what's kept is for the next start.
     over: bool,
     /// The last write didn't work, so what's kept isn't on disk.
@@ -578,7 +585,18 @@ impl Sends {
             }
         }
         let list = lock(&self.list);
-        !(list.over && list.keeps(nonce))
+        if list.over && list.keeps(nonce) {
+            return false;
+        }
+        // The write failed, or another login's files are in place.
+        if list
+            .kept
+            .iter()
+            .any(|kept| kept.nonce == nonce && kept.failed.is_none())
+        {
+            lock(&WENT).push(nonce.to_owned());
+        }
+        true
     }
 
     /// It wasn't sent, for `why`: it's kept until it's sent again or
@@ -662,6 +680,9 @@ impl Sends {
         };
         let mut written = true;
         if let Some((waiting, before)) = changed {
+            if over && backcord_discord::cache::waits_for_key() {
+                backcord_discord::cache::try_key();
+            }
             written = backcord_discord::cache::keep_waiting(&waiting);
             let mut list = lock(&self.list);
             list.unwritten = !written;
@@ -689,7 +710,7 @@ impl Sends {
         if list.over || backcord_discord::cache::current_session() != self.session {
             return Some(Vec::new());
         }
-        list.hold = Some(hold);
+        list.hold = Some(Box::new(hold));
         list.take_in(&left);
         Some(left)
     }
@@ -727,7 +748,12 @@ impl Keeper {
     /// it: a test has no login's files.
     #[cfg(test)]
     pub(super) fn hand_over(self) -> Vec<Waiting> {
-        lock(&self.sends.list).waiting(true)
+        let mut list = lock(&self.sends.list);
+        let waiting = list.waiting(true);
+        // As [`Sends::save`] leaves them: this chat sends none of these.
+        list.kept.clone_from(&waiting);
+        list.over = true;
+        waiting
     }
 
     /// Reads the messages the last start left unsent, which come as
@@ -745,6 +771,13 @@ impl Keeper {
                         }
                         // What was written since may wait too.
                         sends.save_soon();
+                        // Without the files' key it couldn't be.
+                        if backcord_discord::cache::waits_for_key() {
+                            tokio::select! {
+                                () = sends.over() => {}
+                                () = backcord_discord::cache::key_comes() => sends.save_soon(),
+                            }
+                        }
                         return;
                     }
                     Err(_) => return,
@@ -1081,6 +1114,27 @@ mod tests {
         assert!(!sends.going("1").await, "the next start shows it");
         assert!(sends.going("2").await);
         sends.kept_over("1").await;
+    }
+
+    /// The disk couldn't be told that it went: the chat started again reads
+    /// it as one that never did, and mustn't send it by itself.
+    #[tokio::test]
+    async fn one_that_went_while_the_disk_had_it_waiting_isnt_sent_again() {
+        let sends = Sends {
+            // Another login's: nothing is written.
+            session: backcord_discord::cache::current_session() + 1,
+            ..Sends::default()
+        };
+        let left = message("a", "went unwritten");
+        assert_eq!(left.why_not(), None, "it would wait on");
+        sends.add(left.clone(), true);
+        {
+            let mut list = lock(&sends.list);
+            list.hold = Some(Box::new(()));
+            list.kept = vec![left.clone()];
+        }
+        assert!(sends.going("went unwritten").await);
+        assert_eq!(left.why_not().as_deref(), Some(STOPPED_UNANSWERED));
     }
 
     #[test]

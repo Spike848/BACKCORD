@@ -220,6 +220,11 @@ impl SleepWatch {
 /// The sleep the tests pretended, in milliseconds.
 static PRETENDED: AtomicU64 = AtomicU64::new(0);
 
+/// Held by the tests a pretended sleep of another would disturb, and by those
+/// that pretend one: the clock is the whole process's.
+#[cfg(test)]
+pub static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Has the computer have slept `time` just now, for the tests: with the fake
 /// Discord only, elsewhere it does nothing.
 pub fn pretend_slept(time: std::time::Duration) {

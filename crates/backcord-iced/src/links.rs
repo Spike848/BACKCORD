@@ -51,6 +51,16 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
         return app.show_expression(crate::info_cards::Expression::Emoji(target));
     }
     if let Some(item) = link.strip_prefix(JUMP_LINK) {
+        // One of the thread beside alone shows there.
+        if !app
+            .timeline
+            .messages
+            .iter()
+            .any(|message| message.item == item)
+            && let Some(task) = crate::thread::jump_beside(app, item)
+        {
+            return task;
+        }
         app.client.dispatch(Action::Jump(item.to_owned()));
         return app.sync();
     }

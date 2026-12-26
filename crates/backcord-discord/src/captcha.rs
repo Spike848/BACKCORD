@@ -187,8 +187,12 @@ impl Page {
             loop {
                 tokio::select! {
                     connection = self.listener.accept(), if requests.len() < MAX_CONNECTIONS => {
-                        let (stream, _) = connection?;
-                        requests.push(tokio::time::timeout(REQUEST_WAIT, self.answer(stream)));
+                        match connection {
+                            Ok((stream, _)) => requests
+                                .push(tokio::time::timeout(REQUEST_WAIT, self.answer(stream))),
+                            Err(error) if given_up(&error) => {}
+                            Err(error) => return Err(error.into()),
+                        }
                     }
                     Some(answer) = requests.next() => match answer {
                         Ok(Ok(Some(solution))) => return Ok(solution),
@@ -235,6 +239,17 @@ impl Page {
             }
         }
     }
+}
+
+/// Whether accepting failed for the one connection alone, which the browser
+/// dropped before it was taken: the next is waited for, where it ended the
+/// sign-in.
+fn given_up(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted};
+    matches!(
+        error.kind(),
+        ConnectionAborted | ConnectionReset | Interrupted
+    )
 }
 
 /// A whole request: its head, and as much body as it says it has.
@@ -368,6 +383,13 @@ mod tests {
             None
         );
         assert_eq!(Captcha::from_body(&json!({"message": "no"})), None);
+    }
+
+    #[test]
+    fn a_connection_the_browser_dropped_doesnt_end_the_captcha() {
+        use std::io::{Error, ErrorKind};
+        assert!(given_up(&Error::from(ErrorKind::ConnectionReset)));
+        assert!(!given_up(&Error::from(ErrorKind::OutOfMemory)));
     }
 
     #[tokio::test]

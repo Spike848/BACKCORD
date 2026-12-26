@@ -56,7 +56,10 @@ fn report(info: &PanicHookInfo<'_>, thread: &str, build: &str, backtrace: &str) 
         .downcast_ref::<&str>()
         .map(|message| (*message).to_owned())
         .or_else(|| info.payload().downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "(no message)".to_owned());
+        .map_or_else(
+            || "(no message)".to_owned(),
+            |message| without_sliced(&message),
+        );
     let place = info.location().map_or_else(
         || "unknown".to_owned(),
         |at| format!("{}:{}:{}", at.file(), at.line(), at.column()),
@@ -153,11 +156,56 @@ pub fn unseen(folder: &Path) -> Option<PathBuf> {
     Some(newest)
 }
 
-/// `text` without anything shaped like a secret: a Discord token, a long
-/// mixed-case run of letters and digits (a key, a cookie), and whatever
-/// follows a word naming one (`token`, `password`, `secret`,
+/// A panic's `message` without the text that was being cut, which Rust puts
+/// in it ("byte index 4 is not a char boundary; it is inside 'é' (bytes 3..5)
+/// of `…`") and which can be somebody's message or name: its size stands in
+/// for it. Where it was cut, and inside which character, stay.
+fn without_sliced(message: &str) -> String {
+    let cut = message.contains("byte index") || message.contains("when slicing");
+    // To the last mark: the text can have some of its own.
+    match (message.find('`'), message.rfind('`')) {
+        (Some(first), Some(last)) if cut && first < last => {
+            let text = &message[first + 1..last];
+            format!(
+                "{}`{HIDDEN}` ({} characters, {} bytes){}",
+                &message[..first],
+                text.chars().count(),
+                text.len(),
+                &message[last + 1..]
+            )
+        }
+        _ => message.to_owned(),
+    }
+}
+
+/// `text` with the name and password of each address in it, as a proxy's
+/// `socks5://name:password@host`, as `[hidden]`.
+fn without_logins(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (before, after) = rest.split_at(at + 3);
+        out.push_str(before);
+        let ends = |c: char| c.is_whitespace() || "/?#\"'`<>".contains(c);
+        let end = after.find(ends).unwrap_or(after.len());
+        rest = match after[..end].rfind('@') {
+            Some(login) => {
+                out.push_str(HIDDEN);
+                &after[login..]
+            }
+            None => after,
+        };
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `text` without anything shaped like a secret: an address's login, a
+/// Discord token, a long mixed-case run of letters and digits (a key, a
+/// cookie), a key in hex, and whatever follows a word naming one (`token`, `password`, `secret`,
 /// `authorization`, `cookie`, `ticket`), each as `[hidden]`.
 pub fn scrub(text: &str) -> String {
+    let text = &without_logins(text);
     let mut out = String::with_capacity(text.len());
     // The word after a word naming a secret goes, if it follows closely
     // (`token: "…"`, `password=…`, `Authorization: Bearer …`).
@@ -222,9 +270,16 @@ pub fn scrub(text: &str) -> String {
 
 /// Whether a run of word characters looks like a secret: a Discord token
 /// (three parts of base64 between dots, or `mfa.` and one), or a long
-/// run with capitals, small letters and digits all in it. A commit's hash,
-/// small letters and digits only, stays.
+/// run with capitals, small letters and digits all in it, or a key in hex
+/// (the headless panel's, the MCP server's). A commit's hash, 8 or 40 digits
+/// of hex, stays.
 fn secret_shaped(run: &str) -> bool {
+    let hex_key = |part: &str| {
+        part.len() >= 32 && part.len() != 40 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+    };
+    if run.split(['.', '/', '=']).any(hex_key) {
+        return true;
+    }
     let parts: Vec<&str> = run.split('.').collect();
     if let [first, second, third] = parts.as_slice()
         && first.len() >= 18
@@ -269,6 +324,41 @@ mod tests {
                     At: crates/backcord-iced/src/looks.rs:536:16\n\
                     59391f96a1b2c3d4e5f60718293a4b5c6d7e8f90";
         assert_eq!(scrub(text), text);
+    }
+
+    #[test]
+    fn a_report_keeps_no_key_or_proxys_login() {
+        let panel = "0123456789abcdef0123456789abcdef0123456789abcdef";
+        let agent = "00112233445566778899aabbccddeeff";
+        let text = format!(
+            "http://127.0.0.1:8080/?key={panel} said {agent}; socks5://anna:pa55@10.0.0.1:1080 \
+             and https://example.com/a@b"
+        );
+        let scrubbed = scrub(&text);
+        for secret in [panel, agent, "anna", "pa55"] {
+            assert!(!scrubbed.contains(secret), "{secret} in {scrubbed}");
+        }
+        assert!(scrubbed.contains("socks5://[hidden]@10.0.0.1:1080"));
+        assert!(scrubbed.contains("https://example.com/a@b"), "{scrubbed}");
+    }
+
+    /// Rust names the whole text a cut failed in, a message's too.
+    #[test]
+    fn a_report_keeps_no_text_that_was_being_cut() {
+        let private = "caf\u{e9}, see `you` at nine";
+        let caught = std::panic::catch_unwind(|| private[..std::hint::black_box(4)].len());
+        let payload = caught.expect_err("cut inside a character");
+        let message = payload.downcast_ref::<String>().expect("words");
+        let kept = without_sliced(message);
+        assert!(!kept.contains("nine") && !kept.contains("you"), "{kept}");
+        assert!(kept.contains("byte index 4"), "{kept}");
+        assert_eq!(
+            without_sliced("begin <= end (4 <= 1) when slicing `a `b` c`[...]"),
+            "begin <= end (4 <= 1) when slicing `[hidden]` (7 characters, 7 bytes)[...]"
+        );
+        // Other panics' words stay whole.
+        let other = "called `Option::unwrap()` on a `None` value";
+        assert_eq!(without_sliced(other), other);
     }
 
     #[test]

@@ -484,6 +484,10 @@ pub fn parse_colour(text: &str) -> Result<Option<u32>, NotAColour> {
         return Ok(None);
     }
     let hex = colour.strip_prefix('#').unwrap_or(colour);
+    // Parsing a number would take a sign, as in `+12345`.
+    if !hex.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        return Err(NotAColour);
+    }
     let hex = match hex.len() {
         3 => hex.chars().flat_map(|digit| [digit, digit]).collect(),
         6 => hex.to_owned(),
@@ -791,7 +795,14 @@ impl Application {
             .edited_profile()
             .filter(|editor| editor.wearing == Some(kind))
         else {
-            return vec![];
+            // Put on from the Shop: Discord has no event for an effect or a
+            // frame, so this account's card is read again.
+            return match (kind, result) {
+                (CollectibleKind::Effect | CollectibleKind::Frame, Ok(())) => {
+                    self.own_look_changed()
+                }
+                _ => vec![],
+            };
         };
         editor.wearing = None;
         editor.rereading = true;
@@ -905,6 +916,12 @@ impl Application {
                 }
                 if unchanged(&editor.colour, kept.map(|sent| sent.colour.as_str())) {
                     editor.colour = colour_text(profile.accent);
+                }
+                // A save that failed part way may have changed the look: what
+                // Discord has now is what Undo goes back to.
+                if refreshed && kept.is_none() && editor.look_loaded {
+                    editor.kept_theme = profile.fallback.theme;
+                    editor.kept_style = profile.fallback.style.as_deref().copied();
                 }
                 // The theme and name style are the main profile's, which is
                 // the fallback in a server.
@@ -1125,6 +1142,14 @@ impl Application {
         } else {
             PictureEdit::Keep
         };
+        // One chosen before and still being read would come back over this.
+        if editor
+            .reading
+            .as_ref()
+            .is_some_and(|(reading, _)| *reading == kind)
+        {
+            editor.reading = None;
+        }
         editor.picture_edits += 1;
         match kind {
             ProfilePicture::Avatar => {
@@ -1179,7 +1204,9 @@ impl Application {
         let Some(editor) = self
             .state
             .edited_profile()
-            .filter(|editor| !editor.saving && editor.reading.is_none())
+            // Until the last save is read back there's no telling what
+            // changed: what's written since would go with the editor.
+            .filter(|editor| !editor.saving && !editor.refreshing && editor.reading.is_none())
         else {
             return vec![];
         };

@@ -555,26 +555,19 @@ impl Discord {
         before: Option<&str>,
         into: Option<&str>,
     ) -> impl Future<Output = Result<()>> + Send + 'static {
-        let moved_list = {
-            let snapshot = self.snapshots.borrow();
-            let entries = settings::server_entries(
-                snapshot
-                    .servers
-                    .iter()
-                    .map(|server| server.server.id.as_str()),
-                &snapshot.folders,
-            );
-            match into {
-                // Dropped onto a server or folder: into a folder.
-                Some(target) => settings::join_in_list(&entries, moved, target, new_folder_id()),
-                None => settings::move_in_list(&entries, moved, before),
-            }
+        let change = match into {
+            // Dropped onto a server or folder: into a folder.
+            Some(target) => settings::ListChange::Join {
+                moved: moved.to_owned(),
+                target: target.to_owned(),
+                new_id: new_folder_id(),
+            },
+            None => settings::ListChange::Move {
+                moved: moved.to_owned(),
+                before: before.map(str::to_owned),
+            },
         };
-        if let Some(list) = moved_list {
-            let _ = self.requests.send(Request::ServerList(list.clone()));
-            // Moves close together go to Discord as one, the last.
-            self.server_lists.send_replace(Some(list));
-        }
+        self.change_server_list(change);
         std::future::ready(Ok(()))
     }
 
@@ -588,22 +581,22 @@ impl Discord {
         name: Option<&str>,
         color: Option<u32>,
     ) -> impl Future<Output = Result<()>> + Send + 'static {
-        let changed = {
-            let snapshot = self.snapshots.borrow();
-            let entries = settings::server_entries(
-                snapshot
-                    .servers
-                    .iter()
-                    .map(|server| server.server.id.as_str()),
-                &snapshot.folders,
-            );
-            settings::set_folder_in_list(&entries, folder, name, color)
-        };
-        if let Some(list) = changed {
-            let _ = self.requests.send(Request::ServerList(list.clone()));
-            self.server_lists.send_replace(Some(list));
-        }
+        self.change_server_list(settings::ListChange::Folder {
+            folder: folder.to_owned(),
+            name: name.map(str::to_owned),
+            color,
+        });
         std::future::ready(Ok(()))
+    }
+
+    /// Has the session make `change` to the server list it holds, not to
+    /// the last snapshot's, which another change may not have reached yet.
+    /// Changes close together go to Discord as one, the last.
+    fn change_server_list(&self, change: settings::ListChange) {
+        let _ = self.requests.send(Request::ServerList {
+            change,
+            saves: self.server_lists.clone(),
+        });
     }
 
     /// Sets the Favorites, in order, as Discord's Favorites server arranges

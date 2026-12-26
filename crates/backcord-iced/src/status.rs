@@ -280,7 +280,10 @@ impl Status {
                 self.popover = None;
                 cx.dispatch(Action::SwitchAccount(None));
             }
-            Event::ForgetAccount(id) => cx.dispatch(Action::ForgetAccount(id)),
+            Event::ForgetAccount(id) => {
+                cx.request(crate::ctx::Request::AccountForgotten(id.clone()));
+                cx.dispatch(Action::ForgetAccount(id));
+            }
             Event::BotField => {
                 if let Some(popover) = &mut self.popover {
                     popover.bot = match popover.bot {

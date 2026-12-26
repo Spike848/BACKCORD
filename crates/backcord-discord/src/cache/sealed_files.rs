@@ -181,7 +181,8 @@ pub(super) fn open_sealed(file: &Path) -> std::io::Result<sealed::Opening<std::f
 }
 
 /// Writes `value` to `file` for this login, encrypted, as it goes. Without
-/// a key it isn't kept. A file that couldn't be read when it was wanted
+/// a key it isn't kept, which is no error: who mustn't lose it asks
+/// [`waits_for_key`]. A file that couldn't be read when it was wanted
 /// ([`read_sealed`]) goes beside it first, to go back in at the next start
 /// ([`take_back`]); while it still can't be, nothing is written over it.
 /// Switched to another account while it's written, it goes with the files of
@@ -205,22 +206,29 @@ pub(super) fn write_sealed_held(file: &Path, value: &impl Serialize) -> anyhow::
 
 /// Keeps `value` in `file` for `owner`, encrypted with the `key` it was made
 /// with, where its files are by now ([`commit`]); an `empty` one deletes it.
+/// False when it's of a login signed out of, whose files are written no more.
 pub(super) fn keep_for(
     file: &Path,
     value: &impl Serialize,
     empty: bool,
     key: &Key,
     owner: &Owner,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     if empty {
         // Another login's file isn't deleted in its place.
         let _swapping = lock(&SWAPPING);
-        if owner.linked() {
-            return Ok(delete_mine_held(file)?);
+        if !owner.forgotten() && owner.linked() {
+            delete_mine_held(file)?;
+            return Ok(true);
         }
     }
     let written = seal_beside(file, value, key, &owner.login)?;
-    commit(&written, file, owner)
+    let _swapping = lock(&SWAPPING);
+    if owner.forgotten() {
+        return Ok(false);
+    }
+    commit_held(&written, file, owner)?;
+    Ok(true)
 }
 
 /// Where `owner`'s `file` is by now, and the login it's under, which may have
@@ -267,7 +275,8 @@ pub(super) fn commit(written: &Partial, file: &Path, owner: &Owner) -> anyhow::R
 
 /// [`commit`] with [`SWAPPING`] held.
 fn commit_held(written: &Partial, file: &Path, owner: &Owner) -> anyhow::Result<()> {
-    if owner.session < FORGOTTEN.load(std::sync::atomic::Ordering::Relaxed) {
+    if owner.forgotten() {
+        tracing::info!("a file of a login signed out of isn't written");
         return Ok(());
     }
     // The login may have been refreshed while it was written.

@@ -553,6 +553,12 @@ impl Session {
                 "BACKCORD can't show this authorization",
             ));
         }
+        if !rpc_access::count_question(client, std::time::Instant::now()) {
+            return Err(Refusal::new(
+                OAUTH2_ERROR,
+                "Too many authorizations; try again in a minute",
+            ));
+        }
         self.context
             .bridge
             .authorize(query)

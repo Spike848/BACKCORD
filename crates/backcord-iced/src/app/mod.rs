@@ -19,6 +19,7 @@ use crate::{
 
 pub(crate) mod focus;
 pub(crate) mod layers;
+mod left;
 mod message;
 mod screens;
 mod settle;
@@ -746,6 +747,7 @@ impl App {
             username_check: None,
             mfa: mfa::Mfa::default(),
         };
+        app.roster.hidden = app.layout.members_hidden;
         app.take_look();
         crate::window_bar::fit_window(&mut app);
         let _ = app.follow_popups();
@@ -909,17 +911,20 @@ impl App {
             let leaves = matches!(event, Event::AccountSwitched { .. } | Event::LoggedOut)
                 || (!cfg!(feature = "matrix") && matches!(event, Event::DiscordUnlinked));
             let signed_out = matches!(event, Event::LoggedOut | Event::DiscordUnlinked);
+            let state = self.client.state();
+            if signed_out
+                && state.sign_out_deletes
+                && let Some(id) = state.discord_user.clone()
+            {
+                crate::voice_note::forget_of(self, &id);
+            }
             self.client.apply(event);
             if signed_out {
                 crate::chatwin::signed_out(self.client.root());
             }
             if leaves {
                 self.backend_left = true;
-                crate::widgets::ghost::forget();
-                // Neither its file open in the viewer nor its log shows over
-                // the next one's window.
-                self.file_view = None;
-                self.message_log = None;
+                self.account_left();
                 // What told of the account left names its people, and its
                 // buttons would answer them as the next one.
                 self.client.take_alerts();

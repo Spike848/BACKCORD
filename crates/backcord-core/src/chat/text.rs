@@ -90,10 +90,53 @@ fn held_names(markdown: &str) -> std::borrow::Cow<'_, str> {
     held.into()
 }
 
-/// `text` with the underscores [`held_names`] held.
+/// What stands for the colon of a line such as `[news]: https://a.example`,
+/// which CommonMark takes away whole as a link's definition.
+const HELD_COLON: char = '\u{fdd1}';
+/// What goes before a line of `-` or `=` alone under another, which
+/// CommonMark takes away as a heading's line.
+const HELD_LINE: char = '\u{fdd2}';
+
+/// `markdown` with what CommonMark would take away held: its emoji's names
+/// ([`held_names`]), and lines Discord shows as typed. [`let_go`] gives
+/// them back.
+fn held(markdown: &str) -> std::borrow::Cow<'_, str> {
+    let names = held_names(markdown);
+    let ruled = |line: &str| {
+        let line = line.trim();
+        !line.is_empty()
+            && (line.bytes().all(|byte| byte == b'-') || line.bytes().all(|byte| byte == b'='))
+    };
+    if !names.contains("]:") && !names.split('\n').skip(1).any(ruled) {
+        return names;
+    }
+    let mut out = String::with_capacity(names.len() + 8);
+    let mut under = false;
+    for (index, line) in names.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        if under && ruled(line) {
+            out.push(HELD_LINE);
+        }
+        under = !line.trim().is_empty();
+        for (part, piece) in line.split("]:").enumerate() {
+            if part > 0 {
+                out.push(']');
+                out.push(HELD_COLON);
+            }
+            out.push_str(piece);
+        }
+    }
+    out.into()
+}
+
+/// `text` with what [`held`] held.
 fn let_go(text: String) -> String {
-    if text.contains(HELD) {
+    if text.contains([HELD, HELD_COLON, HELD_LINE]) {
         text.replace(HELD, "_")
+            .replace(HELD_COLON, ":")
+            .replace(HELD_LINE, "")
     } else {
         text
     }
@@ -102,7 +145,7 @@ fn let_go(text: String) -> String {
 /// The first line of a Markdown body as plain text, for reply quotes.
 pub fn plain_snippet(markdown: &str) -> String {
     let mut text = String::new();
-    first_line(&held_names(markdown), |part, _| text.push_str(part));
+    first_line(&held(markdown), |part, _| text.push_str(part));
     let_go(text)
 }
 
@@ -113,7 +156,7 @@ pub fn reply_snippet(markdown: &str, mut emoji: Vec<CustomEmoji>) -> (String, Ve
     let mut text = String::new();
     // The line's text with each piece of code as a mark no name holds.
     let mut prose = String::new();
-    first_line(&held_names(markdown), |part, code| {
+    first_line(&held(markdown), |part, code| {
         text.push_str(part);
         prose.push_str(if code { "\0" } else { part });
     });
@@ -184,7 +227,7 @@ pub fn notification_text(markdown: &str) -> String {
     use pulldown_cmark::{Event, TagEnd};
     const LIMIT: usize = 300;
     let mut text = String::new();
-    let markdown = held_names(markdown);
+    let markdown = held(markdown);
     for event in plain_pieces(&markdown) {
         match event {
             Event::Text(part) | Event::Code(part) => text.push_str(&part),
@@ -207,5 +250,30 @@ pub fn notification_text(markdown: &str) -> String {
     match text.char_indices().nth(LIMIT) {
         Some((cut, _)) => format!("{}…", text[..cut].trim_end()),
         None => text.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// CommonMark reads these lines as a link's definition or a heading's
+    /// line, and a notification or a reply's quote had nothing of them.
+    #[test]
+    fn lines_only_commonmark_takes_away_stay() {
+        for typed in [
+            "[news]: https://a.example",
+            "[news]: https://a.example\nmore",
+            "Title\n---\nmore",
+            "Title\n===",
+        ] {
+            assert_eq!(notification_text(typed), typed);
+        }
+        assert_eq!(
+            plain_snippet("[a]: https://b.example"),
+            "[a]: https://b.example"
+        );
+        assert_eq!(plain_snippet("**Title**\n---"), "Title");
+        assert_eq!(notification_text(":_a_: [x]:_b_:"), ":_a_: [x]:_b_:");
     }
 }

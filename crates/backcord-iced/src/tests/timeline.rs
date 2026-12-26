@@ -1215,6 +1215,126 @@ fn new_messages_leave_the_earlier_ones_being_read_where_they_are() {
     );
 }
 
+/// Where message `item` starts in the view, under what's over it in its row.
+fn place_in_view(app: &crate::app::App, item: &str) -> f32 {
+    let index = crate::timeline::row_of(app, item).expect("still there");
+    let timeline = &app.timeline;
+    timeline.tops[index] + crate::timeline::top_space(&timeline.looks[index]) - timeline.view_top()
+}
+
+/// One message deleted had every row after it placed by estimates anew, its
+/// text laid out again, so what was read moved.
+#[test]
+fn a_message_deleted_leaves_the_rows_after_it_as_they_were_drawn() {
+    let (mut app, _folder) = preview();
+    let items = long_history(&mut app, 80);
+    scroll_up(&mut app, 900.0);
+    // Drawn far taller than its estimate, below the view.
+    app.timeline.heights[76] = 333.0;
+    app.place_rows();
+    let read = at_top(&app);
+    let from_end = app.timeline.from_end;
+    let laid = app.timeline.looks[76].body.clone();
+    change(&mut app, |state| {
+        Arc::make_mut(&mut state.messages).remove(20);
+    });
+    let index = crate::timeline::row_of(&app, &items[76]).expect("still there");
+    assert_eq!(index, 75);
+    assert_eq!(app.timeline.heights[index], 333.0);
+    assert!(Arc::ptr_eq(&app.timeline.looks[index].body, &laid));
+    let now = at_top(&app);
+    assert_eq!(now.0, read.0);
+    assert!((now.1 - read.1).abs() <= 0.5, "{now:?}, was {read:?}");
+    let moved = (app.timeline.from_end - from_end).abs();
+    assert!(moved <= 0.5, "nothing to scroll, yet {moved} px");
+}
+
+/// The message read deleted as others came, the view moved by those.
+#[test]
+fn the_message_being_read_deleted_leaves_the_next_where_it_is() {
+    let (mut app, _folder) = preview();
+    long_history(&mut app, 80);
+    scroll_up(&mut app, 900.0);
+    let (index, _) = app.timeline.top_row();
+    let next = app.timeline.messages[index + 1].item.clone();
+    let was = place_in_view(&app, &next);
+    let new = numbered(&app, 80, 83);
+    change(&mut app, |state| {
+        let messages = Arc::make_mut(&mut state.messages);
+        messages.remove(index);
+        messages.extend(new);
+    });
+    let now = place_in_view(&app, &next);
+    assert!((now - was).abs() <= 0.5, "{now} px down, was {was} px");
+    assert!(!app.timeline.at_end);
+}
+
+/// Folded by the button at its foot, a long message left the view as far
+/// into it as it was, among the messages after it.
+#[test]
+fn a_long_message_folded_from_its_foot_shows_its_start() {
+    let (mut app, _folder) = preview();
+    let items = long_history(&mut app, 80);
+    app.layout.collapse_long = true;
+    let key = crate::message::fold_key(&items[40]);
+    app.timeline.revealed.insert(key.clone());
+    change(&mut app, |state| {
+        let messages = Arc::make_mut(&mut state.messages);
+        Arc::make_mut(&mut messages[40]).body = vec!["a line"; 80].join("\n");
+    });
+    let whole = app.timeline.heights[40];
+    let timeline = &mut app.timeline;
+    timeline.from_end =
+        timeline.total_height() - timeline.height - timeline.tops[40] - whole + 100.0;
+    timeline.at_end = false;
+    assert!(timeline.view_top() > timeline.tops[40]);
+    let _ = app.update(Message::Timeline(crate::timeline::Event::Unfold(
+        items[40].as_str().into(),
+    )));
+    assert!(!app.timeline.revealed.contains(&key));
+    assert!(app.timeline.heights[40] < whole / 2.0);
+    let off = app.timeline.view_top() - app.timeline.tops[40];
+    assert!(off.abs() <= 0.5, "{off} px past its start");
+}
+
+/// A selection over a blocked person's message copied what it said, though
+/// the timeline showed only "Blocked message.".
+#[test]
+fn a_selection_copies_nothing_of_a_message_not_shown() {
+    use crate::{
+        piece::{Mark, PartNo, Select},
+        timeline::selection::{copied_selection, select},
+    };
+    let (mut app, _folder) = preview();
+    let items = long_history(&mut app, 5);
+    change(&mut app, |state| {
+        let messages = Arc::make_mut(&mut state.messages);
+        Arc::make_mut(&mut messages[2]).blocked = true;
+    });
+    let mark = |row, part, end| Mark {
+        row,
+        part,
+        line: end,
+        index: end,
+    };
+    select(
+        &mut app,
+        Select::Start(mark(1, 0, 0), items[1].as_str().into()),
+    );
+    select(
+        &mut app,
+        Select::To(mark(3, PartNo::MAX, usize::MAX), items[3].as_str().into()),
+    );
+    let copied = copied_selection(&app).expect("a selection");
+    assert!(copied.contains("Message number 1") && copied.contains("Message number 3"));
+    assert!(!copied.contains("Message number 2"), "{copied}");
+    app.timeline
+        .revealed
+        .insert(crate::message::blocked_key(&items[2]));
+    let copied = copied_selection(&app).expect("a selection");
+    assert!(copied.contains("Message number 2"), "shown, it's copied");
+}
+
 /// A window of older messages, `count` long, read at its foot.
 fn window_at_its_foot(app: &mut crate::app::App, count: usize) -> Vec<String> {
     let items = long_history(app, count);
@@ -3144,4 +3264,35 @@ fn a_markdown_table_shows_its_cells_once_tables_are_on() {
     for cell in ["Fruit", "Count", "Pear", "12"] {
         assert!(shows(&app, cell), "{cell:?} in a cell of its own");
     }
+}
+
+/// A long table folds after a whole row: it was cut through one.
+#[test]
+fn a_long_table_folds_after_a_whole_row() {
+    let (mut app, _folder) = preview();
+    app.layout.collapse_long = true;
+    crate::markdown::set_tables(true);
+    let rows: Vec<String> = (1..40).map(|row| format!("\n| cell {row} |")).collect();
+    let rows = rows.concat();
+    change(&mut app, |state| {
+        let mut message = (**state.messages.last().expect("a message")).clone();
+        message.id = "table".into();
+        message.item = "table".into();
+        message.body = format!("| cell 0 |\n|---|{rows}");
+        message.formatted = true;
+        message.reactions = Vec::new();
+        message.reply = None;
+        let mut messages = (*state.messages).clone();
+        messages.push(Arc::new(message));
+        state.messages = Arc::new(messages);
+    });
+    app.measure(&Default::default(), true);
+    let row = crate::timeline::LINE_HEIGHT + crate::markdown::TABLE_PAD.0 * 2.0;
+    let whole = (crate::message::FOLD.1 / row).floor() as usize;
+    assert!(shows(&app, "Show more"));
+    assert!(shows(&app, &format!("cell {}", whole - 1)), "{whole} rows");
+    assert!(
+        !shows(&app, &format!("cell {whole}")),
+        "not half of the next"
+    );
 }

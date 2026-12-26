@@ -13,7 +13,7 @@ use std::{
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{
             AtomicBool, AtomicU32,
             Ordering::{Relaxed, SeqCst},
@@ -42,6 +42,9 @@ use crate::{
 
 /// How often the time played goes to the UI as it plays.
 const REPORT_EVERY: Duration = Duration::from_millis(250);
+/// How long it's paused before its speakers rest: past what they have queued,
+/// and longer than between the moves of a drag.
+const REST_AFTER: Duration = Duration::from_millis(500);
 /// The stretch of sound [`Tempo`] moves at once: 30 ms, about a syllable's
 /// pitch period many times over.
 const WINDOW: usize = RATE as usize * 3 / 100;
@@ -89,6 +92,10 @@ struct Tuning {
     /// Set when it moves elsewhere, or stops.
     interrupt: Arc<AtomicBool>,
     stopped: AtomicBool,
+    /// The speakers it plays on, and whether others were chosen since it
+    /// last looked.
+    speakers: Mutex<Option<String>>,
+    switched: AtomicBool,
 }
 
 impl Tuning {
@@ -98,7 +105,24 @@ impl Tuning {
             volume: AtomicU32::new(Self::volume(tuning).to_bits()),
             interrupt: Arc::new(AtomicBool::new(false)),
             stopped: AtomicBool::new(false),
+            speakers: Mutex::new(None),
+            switched: AtomicBool::new(false),
         }
+    }
+
+    fn play_on(&self, speakers: Option<String>) {
+        *self.speakers.lock().unwrap_or_else(PoisonError::into_inner) = speakers;
+        self.switched.store(true, SeqCst);
+    }
+
+    /// The speakers to play on, when others were chosen since the last look.
+    fn switched(&self) -> Option<Option<String>> {
+        self.switched.swap(false, SeqCst).then(|| self.speakers())
+    }
+
+    fn speakers(&self) -> Option<String> {
+        let speakers = self.speakers.lock();
+        speakers.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     fn stop(&self) {
@@ -282,6 +306,7 @@ impl Player {
     ) -> Self {
         let (control, controls) = mpsc::channel();
         let tuning = Arc::new(Tuning::new(tuning));
+        tuning.play_on(speakers);
         let tuned = tuning.clone();
         let (reported, reports) = tokio::sync::mpsc::unbounded_channel();
         let download = recording.download.take();
@@ -291,11 +316,8 @@ impl Player {
             .name("backcord-voice-message".into())
             .spawn(move || {
                 let open = || recording.open(&tuned, known);
-                let speakers = speakers.as_deref();
                 let failed = || recording.progress.has_failed();
-                let played = play_on(
-                    open, &failed, speakers, &controls, &tuned, &reported, paused_at,
-                );
+                let played = play_on(open, &failed, &controls, &tuned, &reported, paused_at);
                 if let Err(error) = played {
                     tracing::warn!(
                         error = format!("{error:#}"),
@@ -331,6 +353,11 @@ impl Player {
     /// Plays it as fast and loud as `tuning` says, from its next packet.
     pub fn tune(&self, tuning: VoiceTuning) {
         self.tuning.set(tuning);
+    }
+
+    /// Plays it on `speakers` from its next packet, or on the default ones.
+    pub fn play_on(&self, speakers: Option<String>) {
+        self.tuning.play_on(speakers);
     }
 
     /// Plays it on from where it paused, or pauses it.
@@ -395,6 +422,10 @@ trait Speakers {
     fn write(&mut self, samples: &[i16]) -> Result<()>;
     /// How long until what's written now is heard.
     fn latency(&self) -> Duration;
+    /// Plays on `speakers` from now on, once what's queued was heard.
+    fn switch(&mut self, _speakers: Option<String>) {}
+    /// It's paused: nothing plays until the next write.
+    fn rest(&mut self) {}
 }
 
 impl Speakers for LastingOutput<i16> {
@@ -417,6 +448,15 @@ impl Speakers for LastingOutput<i16> {
     fn latency(&self) -> Duration {
         LastingOutput::latency(self)
     }
+
+    fn switch(&mut self, speakers: Option<String>) {
+        self.drain();
+        LastingOutput::switch(self, speakers);
+    }
+
+    fn rest(&mut self) {
+        LastingOutput::rest(self);
+    }
 }
 
 /// The player's thread: plays what `open` opens, whose download `failed`
@@ -425,16 +465,16 @@ impl Speakers for LastingOutput<i16> {
 fn play_on(
     open: impl Fn() -> Result<Video<'static>>,
     failed: &dyn Fn() -> bool,
-    speakers: Option<&str>,
     controls: &mpsc::Receiver<Control>,
     tuning: &Tuning,
     reports: &UnboundedSender<Report>,
     mut paused_at: Option<u64>,
 ) -> Result<()> {
     loop {
+        let speakers = tuning.switched().unwrap_or_else(|| tuning.speakers());
         // Little queued, so pausing is heard at once.
         let played = LastingOutput::<i16>::open(
-            speakers,
+            speakers.as_deref(),
             "Voice message",
             RATE,
             2,
@@ -554,9 +594,9 @@ fn play<'a>(
                 Err(mpsc::TryRecvError::Empty) if playing => break,
                 Err(mpsc::TryRecvError::Empty) => {
                     let _ = reports.send(Report::Position(millis(through)));
-                    match controls.recv() {
-                        Ok(control) => control,
-                        Err(_) => return Ok(false),
+                    match paused(controls, speakers) {
+                        Some(control) => control,
+                        None => return Ok(false),
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => return Ok(false),
@@ -592,6 +632,9 @@ fn play<'a>(
         frames.clear();
         through += tempo.run(&sound, speed, &mut frames);
         louder(&frames, tuning.gain(), &mut samples);
+        if let Some(chosen) = tuning.switched() {
+            speakers.switch(chosen);
+        }
         // The time stretcher gives nothing while it fills its first window,
         // and PulseAudio refuses an empty write.
         if !samples.is_empty() {
@@ -613,6 +656,19 @@ fn play<'a>(
         speakers.write(&samples).context("could not play")?;
     }
     Ok(true)
+}
+
+/// Waits, paused, for what it's told next, its speakers resting meanwhile;
+/// none once the player was dropped.
+fn paused(controls: &mpsc::Receiver<Control>, speakers: &mut impl Speakers) -> Option<Control> {
+    match controls.recv_timeout(REST_AFTER) {
+        Ok(control) => Some(control),
+        Err(mpsc::RecvTimeoutError::Disconnected) => None,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            speakers.rest();
+            controls.recv().ok()
+        }
+    }
 }
 
 /// Puts stereo frames into `samples` at `gain`, as the speakers take them.
@@ -1004,6 +1060,84 @@ mod tests {
         assert_eq!(reports.blocking_recv(), Some(Report::Position(0)));
         drop(control);
         assert_eq!(playing.join().unwrap(), (false, 0));
+    }
+
+    /// Speakers that note how often they rested and where they moved.
+    #[derive(Default)]
+    struct Noting {
+        kept: Kept,
+        rested: Arc<AtomicU32>,
+        moved: Vec<Option<String>>,
+    }
+
+    impl Speakers for Noting {
+        fn write(&mut self, samples: &[i16]) -> Result<()> {
+            self.kept.write(samples)
+        }
+
+        fn latency(&self) -> Duration {
+            Duration::ZERO
+        }
+
+        fn switch(&mut self, speakers: Option<String>) {
+            self.moved.push(speakers);
+        }
+
+        fn rest(&mut self) {
+            self.rested.fetch_add(1, SeqCst);
+        }
+    }
+
+    /// Paused a while, its speakers rest; played on, nothing of it is lost.
+    /// Others chosen meanwhile are moved to, once.
+    #[test]
+    fn paused_its_speakers_rest_and_it_plays_on_on_those_chosen() {
+        let (control, controls) = mpsc::channel();
+        let (reported, _reports) = tokio::sync::mpsc::unbounded_channel();
+        let mut whole = Kept::default();
+        play(
+            &recording(),
+            &mut whole,
+            &controls,
+            &normal(),
+            &reported,
+            None,
+        )
+        .unwrap();
+        control.send(Control::Play(false)).unwrap();
+        let tuning = Arc::new(normal());
+        let rested = Arc::new(AtomicU32::new(0));
+        let playing = {
+            let (tuning, rested) = (tuning.clone(), rested.clone());
+            std::thread::spawn(move || {
+                let mut speakers = Noting {
+                    rested,
+                    ..Noting::default()
+                };
+                let ended = play(
+                    &recording(),
+                    &mut speakers,
+                    &controls,
+                    &tuning,
+                    &reported,
+                    None,
+                );
+                (ended.unwrap(), speakers)
+            })
+        };
+        for _ in 0..1_000 {
+            if rested.load(SeqCst) > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(rested.load(SeqCst), 1, "they rest");
+        tuning.play_on(Some("headphones".into()));
+        control.send(Control::Play(true)).unwrap();
+        let (ended, speakers) = playing.join().unwrap();
+        assert!(ended);
+        assert_eq!(speakers.moved, [Some("headphones".to_owned())]);
+        assert!(speakers.kept.0 == whole.0, "every sample, once");
     }
 
     #[test]

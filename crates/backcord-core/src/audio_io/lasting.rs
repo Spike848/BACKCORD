@@ -290,6 +290,22 @@ impl<S: Sample> LastingOutput<S> {
         }
     }
 
+    /// Nothing is written for a while: the device is let sleep, as a stream
+    /// left started plays silence, which keeps the computer awake. The next
+    /// write plays on. PulseAudio's simple streams can't stop, so there it
+    /// closes and opens again.
+    pub fn rest(&mut self) {
+        #[cfg(windows)]
+        if let Some(stream) = self.lasting.stream.as_mut() {
+            stream.rest();
+        }
+        #[cfg(not(windows))]
+        {
+            self.lasting.stream = None;
+            self.lasting.look = Instant::now();
+        }
+    }
+
     /// How long until what's written now is heard, as [`Output::latency`];
     /// nothing waits while no speakers open.
     pub fn latency(&self) -> Duration {

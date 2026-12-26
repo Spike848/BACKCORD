@@ -1119,6 +1119,33 @@ fn a_pin_marks_its_message_and_goes_to_disk() {
     assert!(!open.message(2).unwrap().pinned);
 }
 
+/// A deleted message's video or voice message stops with it, unless Message
+/// Logger keeps the message; another one's deletion stops nothing.
+#[test]
+fn what_plays_goes_with_its_deleted_message_unless_its_kept() {
+    let room = "discord:10:11";
+    let deleted = |id: &str, playing: &str| {
+        let mut channels = Channels::default();
+        let mut open = OpenChannel::new(room).unwrap();
+        open.loaded(Load::Latest, shown(page([3, 5])));
+        open.live(&Live::Deleted {
+            channel: "11".into(),
+            id: id.into(),
+        });
+        channels.open = Some(open);
+        went(&mut channels, id, room, playing)
+    };
+    crate::extras::test_message_logger(false);
+    assert!(deleted("5", "d:5"));
+    assert!(!deleted("3", "d:5"), "another message");
+    // Scrolled out of what's loaded, it plays on as others are deleted.
+    assert!(!deleted("3", "d:1"));
+    assert!(!deleted("5", "recorded:5"), "one not sent yet");
+    crate::extras::test_message_logger(true);
+    assert!(!deleted("5", "d:5"), "kept, it plays on");
+    crate::extras::test_message_logger(false);
+}
+
 #[test]
 fn closed_channels_follow_live_events_and_open_again() {
     let mut channels = Channels::default();
@@ -1510,6 +1537,25 @@ async fn a_message_slept_through_its_nonce_doesnt_go_again() {
     });
     assert_ne!(after, After::Left);
     assert!(offline.too_late(), "Discord could post it twice");
+}
+
+/// The same where the clock its time is counted by stood still meanwhile, as
+/// Linux's does while the computer sleeps.
+#[tokio::test]
+async fn a_sleep_the_clock_leaves_out_counts_for_a_nonce() {
+    use backcord_discord::api::Lost;
+    let (_states, seen) = watch::channel(Arc::new(Snapshot::default()));
+    let mut unsure = Offline::new(seen.clone(), Sends::default());
+    let attempted = unsure.attempt();
+    unsure.lost(Lost::Unsure, attempted);
+    let mut unreached = Offline::new(seen, Sends::default());
+    let attempted = unreached.attempt();
+    unreached.lost(Lost::Unreached, attempted);
+    crate::clock::pretend_slept(Duration::from_secs(300));
+    assert!(unsure.too_late(), "Discord could post it twice");
+    assert!(!unsure.held(Duration::from_secs(1)));
+    // One that never went still waits.
+    assert!(!unreached.too_late() && !unreached.left().is_zero());
 }
 
 /// What the last start left shows as not sent, with why, to be sent again
@@ -4563,6 +4609,7 @@ fn send_to_general(
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn a_send_whose_connection_breaks_is_never_posted_twice() {
     use std::sync::atomic::Ordering;
+    let _alone = crate::clock::ALONE.lock().await;
     /// Puts Discord's own time back, however the test ends.
     struct Kept;
     impl Drop for Kept {
@@ -4623,6 +4670,7 @@ async fn a_send_whose_connection_breaks_is_never_posted_twice() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn a_chat_started_again_keeps_what_waited() {
+    let _alone = crate::clock::ALONE.lock().await;
     let discord = fake_discord().await;
     let (done, mut work) = tokio::sync::mpsc::unbounded_channel();
     let mut channels = Channels::default();

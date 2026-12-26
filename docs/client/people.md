@@ -23,7 +23,12 @@ member list, the DMs, and the lists still to come build on it.
   whose presence isn't offline; without a presence it says only "Members —
   N". The rows' offsets (a card opening beside one, a right click's menu)
   start below it. Under that a note says the list is loading, why it failed, or that no one else has
-  joined. Hidden (its toggle off, a thread or search in its place), the
+  joined. Its toggle is one for every server and group DM and is kept
+  (`members_hidden`); Ctrl+U where nothing lists members does nothing.
+  With a search, a thread, the New Thread form or a conversation beside in
+  its place, the toggle closes those and shows the list (a form with
+  something written asks first).
+  Hidden (its toggle off, a thread or search in its place), the
   list keeps no lines, cards or pictures and builds none as the roster
   changes; shown again, it's built as the roster is then.
 - A DM's row (`sidebar/dms.rs`) shows the person's face, styled name and server

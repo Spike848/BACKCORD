@@ -46,7 +46,15 @@ uses, and the key's name as associated data
 again; those an earlier version left in the clear are sealed at the next
 start, in Startup Integrity Check's copy too, which is made on a thread of its
 own after the file is sealed. Without a credential store they
-stay as written. On another computer they don't open, and have to be written
+stay as written, and it's asked for the key again five minutes after it gave
+none, so what's written once it answers is sealed. The thread that writes
+`layout.json` asks, before it holds the changes waiting (`kept_secrets::ask`);
+the window's uses the last answer and never waits for one, but as BACKCORD
+starts, before there's a window. Till the store's first answer in a run, a
+secret isn't written in the clear: its key in `layout.json` (a plugin's group
+or a list whole) stays as the file had it, or is left out, while the rest is
+written, and the writer's thread writes it once the answer is there; the last
+write at closing asks first. On another computer they don't open, and have to be written
 again: until then Socket, the MCP server, IRC Bridge and Share to a Browser
 don't listen with one, as every copy of the file says it. Copied from Settings, a secret stays on the clipboard for a minute and
 out of its history (`copy_secret`).
@@ -863,7 +871,9 @@ out of its history (`copy_secret`).
     it closes on leaving a call.
   - LINKS: Block unsafe links (`hardening::link_refusal`, in
     `browser::open`, which every link goes through; on or off, a web
-    view's page gets only web pages opened) and Open links in, a
+    view's page gets only web pages opened, and links to files, scripts
+    and Windows' own parts (`search-ms:`, `ms-msdt:`, `shell:` and others,
+    `hardening::SYSTEM_HANDLERS`) stay closed) and Open links in, a
     browser found on this computer (`links_browser`,
     `links_browser_path`); one gone keeps links closed, with a notice.
 
@@ -1297,7 +1307,8 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   `larpcord_profiles` and the saved ones in `larpcord_saved`; see
   [LarpCord](../discord/people.md#larpcord).
 - Screen Share Alert (`screen_share_alert`): a notification when someone
-  in this account's call starts sharing their screen (`call_sounds`).
+  in this account's call starts sharing their screen (`call_sounds`); none
+  in Do Not Disturb.
   Silent Calls (`silent_calls`): starting a DM or group call rings no one.
 - Stream Bitrate (`stream_bitrate_on`, `stream_bitrate`): 2, 5, 10 (by
   default), 15 or 20 Mbit/s as the most a stream's video may use, from the
@@ -1345,7 +1356,8 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
 `pages/call_rules_page.rs` holds nine cards, each off unless turned on, kept in
 `layout.json` as `mp4_on` and `mp4_text` by key: Call
 Sleep Timer and Input Mode per Channel (Voice and calls; their clock is
-`call_rules.rs`, which ticks only while a call is on), Unmirrored Camera
+`call_rules.rs`, which ticks only while a call is on or about to be joined
+again, one time for both), Unmirrored Camera
 (Streams and camera), Sort Friends by Date (People and friends), Change
 HypeSquad, Fake Connections and Local Fakes (Profile and Nitro), Forum New
 First and AutoMod Context (Servers and lists). Change HypeSquad is the only
@@ -1589,7 +1601,14 @@ the `FunExtras` layer, over Settings.
   Without the panel only the console says one goes on, and closing BACKCORD
   leaves it to the next start. At most 64 connections wait for their
   request at once: past those the oldest is closed, so a program that opens
-  many can't keep the browser out.
+  many can't keep the browser out. The page runs only its own script
+  (`panel.js`) and loads nothing from elsewhere (its
+  `Content-Security-Policy`).
+- **Plugin from URL** (Tools, `backcord_core::plugin_url`): shows all of the
+  downloaded code before Install, 60,000 bytes a page with Previous and
+  Next, and Install waits for the last page. Characters that don't show, or
+  that turn round how a line reads, are written out as `[U+XXXX]`; what's
+  installed is the file as it came.
 - **Custom Plugins** (at Plugins' foot, `pages/extras/page.rs`): Load Plugin,
   Remove, and Install in the playground and in Plugin from URL write and
   delete the plug-in's files off the window's thread. Remove asks first, in

@@ -524,8 +524,13 @@ pub enum Command {
     },
     /// Pause the voice message playing.
     PauseVoiceMessage,
+    /// Stop the voice message playing and let go of its file and speakers.
+    StopVoiceMessage,
     /// Play the voice message playing as fast and loud as this says.
     TuneVoiceMessage(VoiceTuning),
+    /// Play the video and the voice message playing on these speakers from
+    /// now on, or on the default ones.
+    PlayOn(Option<String>),
     /// Look for people to start a DM with; each network answers with
     /// [`Event::People`].
     FindPeople {
@@ -2111,7 +2116,9 @@ impl Command {
             Command::Discord(_)
             | Command::Video(_)
             | Command::PauseVoiceMessage
+            | Command::StopVoiceMessage
             | Command::TuneVoiceMessage(_)
+            | Command::PlayOn(_)
             | Command::Aside(_) => Route::Discord,
             Command::Open(_) | Command::CloseRoom | Command::FindPeople { .. } => Route::Every,
             Command::Send { room, .. }
@@ -2380,6 +2387,10 @@ pub(crate) async fn run_once(
         }
     };
     #[cfg(feature = "discord")]
+    if let Some(discord) = &discord {
+        discord.tell_of_key(&events);
+    }
+    #[cfg(feature = "discord")]
     tracing::info!(
         linked = discord.is_some(),
         "BACKCORD's chat starts, Discord with it when linked"
@@ -2568,6 +2579,7 @@ pub(crate) async fn run_once(
                             });
                             match started {
                                 Ok(started) => {
+                                    started.tell_of_key(&events);
                                     discord = Some(started);
                                     discord_error = None;
                                 }
@@ -2761,12 +2773,19 @@ fn switch_account(
     to: Option<String>,
 ) -> (bool, Option<String>) {
     use backcord_discord::token;
-    if let Some(current) = current {
-        let saved = token::Saved {
-            id: current.id,
-            name: current.name,
-            avatar: current.avatar,
-        };
+    // Before Discord said whose the login is, the login itself does.
+    let current = match current {
+        Some(account) => Some(token::Saved::from(account)),
+        // Not told for sure, it isn't written over: it may be the only copy.
+        None => match token::linked_account() {
+            Ok(linked) => linked,
+            Err(error) => {
+                tracing::warn!(%error, "could not tell whose the linked Discord login is");
+                return (true, Some(SWITCH_UNKEPT.into()));
+            }
+        },
+    };
+    if let Some(saved) = current {
         let kept = token::remember(&saved, to.as_deref());
         // Without its login kept, it isn't left behind.
         if let Err(error) = kept {

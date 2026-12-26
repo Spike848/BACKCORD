@@ -450,6 +450,7 @@ impl Application {
             let added = std::mem::replace(waiting, staged);
             waiting.extend(added);
         }
+        self.leave_command(&room);
         let text = match self.state.drafts.get(&room) {
             Some(written) if !written.trim().is_empty() => format!("{text}\n{written}"),
             _ => text,

@@ -97,7 +97,9 @@
 //!
 //! What the window's thread changes of the scheduled messages and the
 //! bookmarks is written on another (`soon.rs`), for the login and with the
-//! key of when it changed.
+//! key of when it changed. While the credential store gives no key
+//! (`late_key.rs`) nothing is written: it's asked for again, and what the
+//! person wrote waits in memory until it comes.
 //!
 //! The files name the login they belong to by a hash of the token, so another
 //! account linked meanwhile starts empty, and unlinking deletes them all.
@@ -119,6 +121,7 @@ mod account_state;
 mod counts;
 pub mod entry_log;
 mod kept_search;
+mod late_key;
 mod logins;
 mod media;
 mod own_files;
@@ -138,6 +141,7 @@ pub use kept_search::{
     FILE_HITS, FileLine, Held, HeldFile, KEPT_HITS, KeptFound, KeptQuery, change_messages,
     search_kept,
 };
+pub use late_key::{key_comes, try_key, waits_for_key};
 pub use logins::{forget, let_go};
 pub use media::{
     BUDGETS as MEDIA_BUDGETS, DEFAULT_BUDGET as DEFAULT_MEDIA_BUDGET, Usage as MediaUsage,
@@ -159,18 +163,18 @@ pub use pictures::{
 pub use shelf::{BookmarkShelf, change_bookmark_shelf_soon, read_bookmark_shelf};
 pub use soon::{NotKept, on_not_kept};
 pub use texts::{
-    PrivateBookmark, change_drafts, change_private_bookmarks_soon, drafts, hold_unfinished,
-    hold_waiting, keep_drafts, keep_secret_chats, keep_unfinished, keep_waiting, login_known,
-    private_bookmarks, read_drafts, read_private_bookmarks, read_unfinished, secret_chats,
-    secret_chats_in, secret_chats_locked, waiting,
+    PrivateBookmark, WaitingHold, change_drafts, change_private_bookmarks_soon, drafts,
+    hold_unfinished, hold_waiting, keep_drafts, keep_secret_chats, keep_unfinished, keep_waiting,
+    login_known, private_bookmarks, read_drafts, read_private_bookmarks, read_unfinished,
+    secret_chats, secret_chats_in, secret_chats_locked, waiting,
 };
 pub use tool_logs::{
-    Halves, MessageLogBusy, ScheduledHold, Written, badge_farm, clear_message_log,
+    Halves, MessageLogBusy, ScheduledHold, Written, change_scheduled_soon, clear_message_log,
     hold_message_log, hold_scheduled, keep_badge_farm, keep_logged_file, keep_message_log,
     keep_message_log_latest, keep_mutual_scanner, keep_mutual_scanner_latest, keep_presence_lab,
     keep_presence_lab_latest, keep_scheduled_soon, keep_send_trail, keep_send_trail_latest,
     keeps_files, logged_file, message_log, message_log_latest, message_log_written, mutual_scanner,
-    mutual_scanner_latest, new_logged_files, presence_lab, presence_lab_latest,
+    mutual_scanner_latest, new_logged_files, presence_lab, presence_lab_latest, read_badge_farm,
     read_scheduled_messages, retain_logged_files, scheduled_messages, send_trail,
     send_trail_latest, stalking_folder,
 };
@@ -199,6 +203,9 @@ use crate::{
 use account_state::save_since;
 use account_state::{GIVEN_UP, printed};
 pub(crate) use account_state::{Loaded, keep, keep_lists, kept_lists, load};
+pub(crate) use late_key::ask_key_again;
+#[cfg(test)]
+use late_key::key_came;
 pub(crate) use logins::{
     account_files, account_in, adopt, forget_aside, forget_window, linked_login, login_of, relogin,
     set_aside,
@@ -206,15 +213,15 @@ pub(crate) use logins::{
 use logins::{aside_of, beside, delete_kept, place_of, put_beside, swap_in, take_back};
 #[cfg(test)]
 use logins::{delete_unless_open, move_aside, set_aside_folder};
-#[cfg(test)]
-use own_files::write_with;
 pub(crate) use own_files::{
     OwnSeen, change_own, forget_own, keep_own, open_in_folder, read_own, waiting_own, write_bytes,
     write_changes, write_own,
 };
 use own_files::{
-    Partial, set_damaged_aside, wake_keeper, write_lasting, write_partial, write_waiting,
+    Partial, set_damaged_aside, wake_keeper, write_lasting, write_partial, write_waiting_as,
 };
+#[cfg(test)]
+use own_files::{write_waiting, write_with};
 use pickers::{
     favorite_gifs_file, for_each_file, gif_home, gif_home_answer_file, gifs, is_gif_download,
     profile_effects_file, profile_frames_file, sticker_packs_file,
@@ -233,10 +240,12 @@ pub(crate) use sealed_files::{read_owned, write_owned};
 #[cfg(test)]
 use shelf::change_bookmark_shelf;
 use shelf::{SHELF, bookmark_shelf_file};
-use soon::{Soon, kept_soon_waits, tell_not_kept, write_kept_soon};
+use soon::{
+    Soon, forget_kept_soon, kept_soon_waits, lost, tell_not_kept, wake_for_lost, write_kept_soon,
+};
 use texts::{
     DRAFTS_WAIT, PRIVATE, auto_delete_file, drafts_file, private_bookmarks_file, secret_chats_file,
-    unfinished_file, waiting_file,
+    unfinished_file, waiting_file, waiting_held,
 };
 pub(crate) use texts::{auto_deletes, hold_file, keep_auto_deletes};
 #[cfg(test)]
@@ -245,10 +254,10 @@ pub(crate) use tool_logs::hold_now;
 #[cfg(test)]
 use tool_logs::{WRITING_SCHEDULED, keep_scheduled_messages};
 use tool_logs::{
-    account_latest_file, badge_farm_file, keep_unkept_scheduled, message_log_file,
-    message_log_folder, message_log_latest_file, mutual_scanner_file, mutual_scanner_latest_file,
-    presence_lab_file, presence_lab_latest_file, scheduled_messages_file, scheduled_unkept,
-    send_trail_file, send_trail_latest_file,
+    account_latest_file, badge_farm_file, forget_scheduled, keep_unkept_scheduled,
+    message_log_file, message_log_folder, message_log_latest_file, mutual_scanner_file,
+    mutual_scanner_latest_file, presence_lab_file, presence_lab_latest_file,
+    scheduled_messages_file, scheduled_unkept, send_trail_file, send_trail_latest_file,
 };
 
 /// The most channels whose messages are kept; the least lately used go.
@@ -598,6 +607,11 @@ impl Owner {
         }
     }
 
+    /// Whether its login was signed out of since: nothing more of it is kept.
+    fn forgotten(&self) -> bool {
+        self.session < FORGOTTEN.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Whether it's of the login linked now, refreshed since or not.
     fn linked(&self) -> bool {
         current_login().is_some_and(|login| login == self.login || self.here())
@@ -902,6 +916,8 @@ mod tests {
                 shelf.folders.push(name.into());
             }));
         };
+        let (tell, told) = std::sync::mpsc::channel();
+        on_not_kept(move |what| tell.send(what).unwrap_or_default());
         load("soon", Some(KEY));
         // The disk is busy: nothing is written while these are held.
         let busy = (
@@ -922,7 +938,7 @@ mod tests {
         load("soon other", Some(KEY));
         assert!(folders().is_empty() && saved() == 0);
         drop(busy);
-        write_kept_soon();
+        write_kept_soon(false);
         assert!(!kept_soon_waits());
         assert!(folders().is_empty() && saved() == 0 && queued().is_empty());
         load("soon", Some(KEY));
@@ -934,34 +950,275 @@ mod tests {
         set_aside();
         load("soon", Some(KEY));
         assert_eq!(folders(), ["Trips", "Work"]);
-        // Let go of: nothing more of it is written.
-        let busy = lock(&SHELF.writing);
+        assert!(told.try_recv().is_err(), "all of it was kept");
+        // Let go of: nothing more of it is written, and that's said once.
+        let busy = (lock(&SHELF.writing), lock(&WRITING_SCHEDULED));
         folder("Late");
         let_go();
         drop(busy);
-        write_kept_soon();
+        write_kept_soon(false);
         assert!(!kept_soon_waits());
+        assert_eq!(told.try_iter().collect::<Vec<_>>(), [NotKept::Lost]);
+        load("soon", Some(KEY));
+        let busy = (lock(&SHELF.writing), lock(&WRITING_SCHEDULED));
+        keep_scheduled_soon(Some(&["late"]));
+        let_go();
+        drop(busy);
+        write_kept_soon(false);
+        assert_eq!(told.try_iter().collect::<Vec<_>>(), [NotKept::Lost]);
+        // Logged out of, which deletes them: there's nothing to say.
+        load("soon leaves", Some(KEY));
+        let busy = (lock(&SHELF.writing), lock(&WRITING_SCHEDULED));
+        folder("Gone");
+        keep_scheduled_soon(Some(&["gone"]));
+        forget_kept_soon(&[hash("soon leaves")]);
+        assert!(!kept_soon_waits());
+        drop(busy);
+        assert!(told.try_recv().is_err());
         load("soon", Some(KEY));
         assert_eq!(folders(), ["Trips", "Work"]);
+        // Another BACKCORD is changing it: it waits, but for the last write.
+        let theirs = hold_file(
+            &bookmark_shelf_file().unwrap().with_extension("lock"),
+            DRAFTS_WAIT,
+        )
+        .expect("nobody has it");
+        folder("Held");
+        write_kept_soon(false);
+        assert!(kept_soon_waits(), "not written over theirs");
+        assert!(told.try_recv().is_err(), "the disk is fine");
+        write_kept_soon(true);
+        assert!(!kept_soon_waits(), "BACKCORD ends");
+        drop(theirs);
+        assert_eq!(folders(), ["Trips", "Work", "Held"]);
+        change_bookmark_shelf(|shelf| shelf.folders.truncate(2));
         // One that can't be written waits, and is there once it can be.
         let kept = bookmark_shelf_file().unwrap();
         let aside = kept.with_extension("aside");
         std::fs::rename(&kept, &aside).unwrap();
         std::fs::create_dir(&kept).unwrap();
         folder("Later");
-        write_kept_soon();
+        write_kept_soon(false);
         assert!(kept_soon_waits(), "still waiting");
         // Not tried while the file is on its way back.
         let busy = lock(&SHELF.writing);
         std::fs::remove_dir(&kept).unwrap();
         std::fs::rename(&aside, &kept).unwrap();
         drop(busy);
-        write_kept_soon();
+        write_kept_soon(false);
         assert!(!kept_soon_waits());
         assert_eq!(folders(), ["Trips", "Work", "Later"]);
         change_bookmark_shelf(|shelf| *shelf = BookmarkShelf::default());
         keep_private_bookmarks(&[]);
         keep_scheduled_messages(None::<&Vec<String>>);
+        on_not_kept(|_| {});
+    }
+
+    /// A credential store that gives no key at the start lost what was written
+    /// until the next one. Part of the test below.
+    fn what_waits_for_the_key_is_kept_once_it_comes() {
+        let folders = || read_bookmark_shelf().map(|shelf| shelf.folders);
+        let queued = || read_scheduled_messages::<Vec<String>>();
+        let folder = |name: &'static str| {
+            assert!(change_bookmark_shelf_soon(move |shelf| {
+                shelf.folders.retain(|folder| folder != name);
+                shelf.folders.push(name.into());
+            }));
+        };
+        let draft =
+            |room: &str| std::collections::HashMap::from([(room.to_owned(), "a draft".to_owned())]);
+        load("late", Some(KEY));
+        assert!(!waits_for_key());
+        folder("Trips");
+        write_kept_soon(false);
+        assert!(keep_scheduled_messages(Some(&["queued"])));
+        assert!(keep_drafts(&draft("1")));
+        assert!(keep_waiting(&["unsent"]));
+        // The next start has no key: nothing is written nor taken for empty.
+        load("late", None);
+        let hold = hold_waiting().expect("nobody has them");
+        let session = current_session();
+        assert!(waits_for_key() && !keeps_files());
+        let shelf = std::fs::read(bookmark_shelf_file().unwrap()).unwrap();
+        folder("Work");
+        write_kept_soon(false);
+        assert!(kept_soon_waits(), "it waits");
+        assert_eq!(
+            std::fs::read(bookmark_shelf_file().unwrap()).unwrap(),
+            shelf
+        );
+        assert_eq!(folders(), None);
+        assert_eq!(queued(), None);
+        assert_eq!(read_drafts(), None);
+        assert!(!keep_drafts(&draft("2")) && !keep_waiting(&["newer"]));
+        // Not for a login loaded before.
+        assert!(!key_came(session - 1, KEY));
+        assert!(waits_for_key());
+        // It comes: what waited is written with what was there.
+        assert!(key_came(session, KEY));
+        assert!(!waits_for_key() && !key_came(session, KEY));
+        write_kept_soon(false);
+        assert!(!kept_soon_waits());
+        assert_eq!(folders().unwrap(), ["Trips", "Work"]);
+        assert_eq!(queued().unwrap(), ["queued"]);
+        assert_eq!(drafts(), draft("1"));
+        // Read as nothing before, those there aren't written over.
+        assert!(keep_waiting(&["newer"]));
+        load("late", Some(KEY));
+        let mut unsent = waiting::<String>();
+        unsent.sort();
+        assert_eq!(unsent, ["newer", "unsent"]);
+        assert!(keep_waiting(&[] as &[String]));
+        drop(hold);
+    }
+
+    /// The key coming late to a chat window, or while another BACKCORD has
+    /// the messages waiting to be sent, moved its live file away: at the next
+    /// start one sent since showed as not sent. Part of the test below.
+    fn a_late_key_leaves_another_backcords_lists_in_place() {
+        let lists = || [waiting_file().unwrap(), auto_delete_file().unwrap()];
+        let there = || lists().map(|file| file.exists() && beside(&file).is_empty());
+        load("lists", Some(KEY));
+        assert!(keep_waiting(&["unsent"]));
+        write_sealed(&auto_delete_file().unwrap(), &["to delete"]).unwrap();
+        // A chat window, whether or not the main one has them.
+        load("lists", None);
+        crate::service::AS_CHAT_WINDOW.set(true);
+        assert!(key_came(current_session(), KEY));
+        assert_eq!(there(), [true, true]);
+        load("lists", None);
+        let hold = hold_waiting().expect("nobody has them");
+        assert!(key_came(current_session(), KEY));
+        assert_eq!(there(), [true, true]);
+        assert!(!keep_waiting(&["newer"]), "it read none of them");
+        crate::service::AS_CHAT_WINDOW.set(false);
+        drop(hold);
+        lock(&UNREAD).clear();
+        // Another BACKCORD has them: a lock this process doesn't know of.
+        load("lists", None);
+        let lock_file = waiting_file().unwrap().with_extension("lock");
+        let another = hold_file(&lock_file, Duration::ZERO).expect("free");
+        assert!(key_came(current_session(), KEY));
+        assert_eq!(there(), [true, true]);
+        drop(another);
+        // Nobody has them: those to send are read as they're taken.
+        load("lists", None);
+        assert!(key_came(current_session(), KEY));
+        assert_eq!(there(), [true, false]);
+        assert_eq!(waiting::<String>(), ["unsent"]);
+        // This one has: it read none of them, and both go beside.
+        load("lists", None);
+        let hold = hold_waiting().expect("nobody has them");
+        assert!(key_came(current_session(), KEY));
+        assert_eq!(there(), [false, false]);
+        drop(hold);
+        load("lists", Some(KEY));
+        assert_eq!(waiting::<String>(), ["unsent"], "back at the next start");
+        assert!(keep_waiting(&[] as &[String]));
+        delete_mine(&auto_delete_file().unwrap()).unwrap();
+    }
+
+    /// Scheduled while the files had no key, a message was gone with a switch
+    /// or as BACKCORD closed, and nothing said so. BadgeFarmer's ledger was
+    /// set aside for a new one. Part of the test below.
+    fn what_is_scheduled_before_the_queue_is_read_joins_it() {
+        let ids = || {
+            read_scheduled_messages::<Vec<serde_json::Value>>().map(|queue| {
+                let ids = queue.iter().filter_map(|message| message["id"].as_u64());
+                ids.collect::<Vec<_>>()
+            })
+        };
+        let message = |id: u64| json!({"id": id});
+        let (tell, told) = std::sync::mpsc::channel();
+        on_not_kept(move |what| tell.send(what).unwrap_or_default());
+        load("early", Some(KEY));
+        assert!(keep_scheduled_messages(Some(&[message(1)])));
+        keep_badge_farm(&["the ledger"]);
+        load("early", None);
+        assert!(change_scheduled_soon(vec![2, 3], &[message(2), message(3)]));
+        // One of them is taken back.
+        assert!(change_scheduled_soon(vec![2, 3], &[message(3)]));
+        assert!(kept_soon_waits(), "BACKCORD's end counts them");
+        assert_eq!(ids(), None);
+        assert_eq!(read_badge_farm::<Vec<String>>(), None, "not a new one");
+        // Another account is switched to before its key comes.
+        load("early other", Some(KEY));
+        write_kept_soon(false);
+        assert!(!kept_soon_waits());
+        assert_eq!(ids().unwrap(), Vec::<u64>::new());
+        load("early", None);
+        change_scheduled_soon(vec![4], &[message(4)]);
+        assert!(key_came(current_session(), KEY));
+        assert_eq!(ids().unwrap(), [1, 3, 4]);
+        // The ledger is where it was, and nothing waits beside it.
+        let ledger = read_badge_farm::<Vec<String>>();
+        assert_eq!(ledger, Some(Some(vec!["the ledger".to_owned()])));
+        assert!(beside(&badge_farm_file().unwrap()).is_empty());
+        // The whole queue, once read, says what's left of them.
+        let busy = lock(&WRITING_SCHEDULED);
+        change_scheduled_soon(vec![5], &[message(5)]);
+        keep_scheduled_soon(Some(&[message(1)]));
+        drop(busy);
+        write_kept_soon(false);
+        assert_eq!(ids().unwrap(), [1]);
+        // One scheduled while a whole queue still waits joins that.
+        let busy = lock(&WRITING_SCHEDULED);
+        keep_scheduled_soon(Some(&[message(1), message(7)]));
+        change_scheduled_soon(vec![6], &[message(6)]);
+        drop(busy);
+        write_kept_soon(false);
+        assert!(!kept_soon_waits());
+        assert_eq!(ids().unwrap(), [1, 7, 6]);
+        assert!(told.try_recv().is_err(), "nothing was lost");
+        keep_scheduled_messages(None::<&Vec<String>>);
+        delete_mine(&badge_farm_file().unwrap()).unwrap();
+        on_not_kept(|_| {});
+    }
+
+    /// Between the key and the passwords read with it, a chat's password was
+    /// unknown and nothing said so. Part of the test below.
+    fn no_message_goes_in_the_clear_as_the_key_comes() {
+        use crate::secret;
+        let chat = |password: &str| secret::Chat {
+            password: password.into(),
+            send: true,
+        };
+        load("gap", Some(KEY));
+        keep_secret_chats(&std::collections::HashMap::from([(
+            "1".into(),
+            chat("one"),
+        )]));
+        load("gap", None);
+        assert!(secret::unread("1") && secret::chat("1").is_none());
+        let mut asked = None;
+        assert!(secret::key_comes(|| {
+            *lock(&super::KEY) = Some(KEY);
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let answer = (secret::unread("1"), secret::chat("1").is_some());
+                tell.send(answer).unwrap_or_default();
+            });
+            let early = told.recv_timeout(Duration::from_millis(300));
+            assert!(early.is_err(), "nobody is told before they're read");
+            asked = Some(told);
+            true
+        }));
+        let (held_back, known) = asked.unwrap().recv().unwrap();
+        assert!(held_back, "what was written meanwhile is in the clear");
+        assert!(known);
+        // One set before the key joins those on disk.
+        load("gap", None);
+        secret::set("2", Some(chat("two")));
+        assert!(!secret::key_comes(|| false), "another login's");
+        assert!(key_came(current_session(), KEY));
+        let kept = secret_chats().unwrap();
+        assert_eq!((&kept["1"], &kept["2"]), (&chat("one"), &chat("two")));
+        keep_secret_chats(&std::collections::HashMap::new());
+        // With no chat encrypted, nothing is held back.
+        load("gap", None);
+        assert!(key_came(current_session(), KEY));
+        assert!(!secret::unread("1"));
+        secret::forget();
     }
 
     /// Bookmarks' folders and Pin for Me's messages. Part of the test below.
@@ -1450,7 +1707,7 @@ mod tests {
         keep_badge_farm(&vec!["ledger".to_owned()]);
         assert!(load("other", Some(KEY)).snapshot.account.is_none());
         let others = current_session();
-        assert_eq!(badge_farm::<Vec<String>>(), None);
+        assert_eq!(read_badge_farm::<Vec<String>>(), Some(None));
         assert_eq!(favorite_gifs(), None);
         assert_eq!(message_log::<Vec<String>>(), None);
         assert_eq!(message_log_latest::<Vec<String>>(), None);
@@ -1463,8 +1720,8 @@ mod tests {
         assert_eq!(message_log::<Vec<String>>(), Some(vec!["entry".to_owned()]));
         assert_eq!(message_log_latest::<Vec<String>>().unwrap(), ["newer"]);
         assert_eq!(
-            badge_farm::<Vec<String>>(),
-            Some(vec!["ledger".to_owned()]),
+            read_badge_farm::<Vec<String>>(),
+            Some(Some(vec!["ledger".to_owned()])),
             "BadgeFarmer's ledger comes back with its login"
         );
         assert_eq!(messages("40").len(), CHANNEL_MESSAGES);
@@ -1519,7 +1776,8 @@ mod tests {
             scheduled_messages::<Vec<String>>(),
             Some(vec!["later".to_owned()])
         );
-        assert_eq!(badge_farm::<Vec<String>>(), Some(vec!["ledger".to_owned()]));
+        let ledger = read_badge_farm::<Vec<String>>().flatten();
+        assert_eq!(ledger, Some(vec!["ledger".to_owned()]));
 
         // A file the system wouldn't read for a while, here a folder in its
         // place, is neither written over nor deleted until it reads again.
@@ -1681,6 +1939,10 @@ mod tests {
         }
 
         what_is_kept_soon_stays_its_logins();
+        what_waits_for_the_key_is_kept_once_it_comes();
+        a_late_key_leaves_another_backcords_lists_in_place();
+        what_is_scheduled_before_the_queue_is_read_joins_it();
+        no_message_goes_in_the_clear_as_the_key_comes();
 
         // Another window on this folder goes on with one account while this
         // one switches to another: each keeps to its own files.

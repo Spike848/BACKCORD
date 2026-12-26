@@ -14,6 +14,7 @@
 //! started while it's set hears it through [`ENV`].
 
 use std::{
+    collections::HashMap,
     io::{Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     sync::{
@@ -43,6 +44,12 @@ const HEAD: usize = 8 * 1024;
 const HEAD_TIME: Duration = Duration::from_secs(5);
 /// The longest a client may leave what it's sent untaken.
 const SEND_TIME: Duration = Duration::from_secs(10);
+
+/// The most wrong passwords an address may send in [`TRIES_TIME`]: past them
+/// none of its is looked at until that's over, so one whose link got about
+/// isn't guessed.
+const TRIES: u32 = 10;
+const TRIES_TIME: Duration = Duration::from_secs(60);
 
 /// What the server serves on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +133,27 @@ struct Shared {
     came: Condvar,
     watching: AtomicUsize,
     stop: AtomicBool,
+    wrong: Mutex<Wrong>,
+}
+
+/// The wrong passwords each address sent, and since when.
+#[derive(Default)]
+struct Wrong(HashMap<IpAddr, (u32, Instant)>);
+
+impl Wrong {
+    /// Whether `from` sent too many lately.
+    fn held(&self, from: IpAddr, now: Instant) -> bool {
+        self.0.get(&from).is_some_and(|(count, since)| {
+            *count >= TRIES && now.saturating_duration_since(*since) < TRIES_TIME
+        })
+    }
+
+    /// Counts one more of `from`'s, and lets go of the old ones.
+    fn count(&mut self, from: IpAddr, now: Instant) {
+        self.0
+            .retain(|_, (_, since)| now.saturating_duration_since(*since) < TRIES_TIME);
+        self.0.entry(from).or_insert((0, now)).0 += 1;
+    }
 }
 
 impl Shared {
@@ -158,6 +186,7 @@ impl Server {
             came: Condvar::new(),
             watching: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
+            wrong: Mutex::default(),
         });
         let (pictures, made) = mpsc::sync_channel::<(u32, u32, Vec<u8>)>(1);
         let encoder = shared.clone();
@@ -290,6 +319,40 @@ pub enum Asked {
     Nothing,
     /// The key is right but the password missing or wrong.
     Password,
+    /// The key is right, and its address sent too many wrong passwords
+    /// ([`held_back`]).
+    Later,
+}
+
+/// Whether a request's head gives a password, right or wrong.
+fn gives_password(head: &str) -> bool {
+    head.lines()
+        .skip(1)
+        .filter_map(|line| line.split_once(':'))
+        .any(|(name, _)| name.trim().eq_ignore_ascii_case("authorization"))
+}
+
+/// What `head` asks, from `from`: [`asked`], but [`Asked::Later`] for a
+/// password, right or wrong, of an address that sent too many wrong ones.
+fn held_back(head: &str, from: Option<IpAddr>, shared: &Shared, now: Instant) -> Asked {
+    let what = asked(head, &shared.config);
+    let Some(from) = from else {
+        return what;
+    };
+    if shared.config.password.is_empty() || what == Asked::Nothing || !gives_password(head) {
+        return what;
+    }
+    let mut wrong = shared
+        .wrong
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if wrong.held(from, now) {
+        return Asked::Later;
+    }
+    if what == Asked::Password {
+        wrong.count(from, now);
+    }
+    what
 }
 
 /// What a request's head asks of a server at `config`.
@@ -431,7 +494,12 @@ fn answer(mut writer: TcpStream, shared: &Shared) {
         return;
     };
     let config = &shared.config;
-    let _ = match asked(&head, config) {
+    let from = writer.peer_addr().ok().map(|address| address.ip());
+    let _ = match held_back(&head, from, shared, Instant::now()) {
+        Asked::Later => writer.write_all(
+            b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\nContent-Length: 0\r\n\
+              Connection: close\r\n\r\n",
+        ),
         Asked::Nothing => writer
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
         Asked::Password => writer.write_all(
@@ -769,6 +837,39 @@ mod tests {
             Some("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
         );
         sending.join().unwrap();
+    }
+
+    #[test]
+    fn a_password_isnt_guessed() {
+        let shared = Shared {
+            config: config("pw"),
+            latest: Mutex::default(),
+            came: Condvar::new(),
+            watching: AtomicUsize::new(0),
+            stop: AtomicBool::new(false),
+            wrong: Mutex::default(),
+        };
+        let (from, now) = (Some(IpAddr::from([192, 168, 1, 9])), Instant::now());
+        let none = "GET /s/abc123 HTTP/1.1\r\n";
+        // "x:nope" and "anyone:pw".
+        let wrong = "GET /s/abc123 HTTP/1.1\r\nauthorization: Basic eDpub3Bl\r\n";
+        let right = "GET /s/abc123 HTTP/1.1\r\nAuthorization: Basic YW55b25lOnB3\r\n";
+        // The browser's first request has none yet, which isn't a guess.
+        for _ in 0..TRIES * 2 {
+            assert_eq!(held_back(none, from, &shared, now), Asked::Password);
+        }
+        for _ in 0..TRIES {
+            assert_eq!(held_back(wrong, from, &shared, now), Asked::Password);
+        }
+        assert_eq!(held_back(wrong, from, &shared, now), Asked::Later);
+        assert_eq!(held_back(right, from, &shared, now), Asked::Later);
+        let other = Some(IpAddr::from([192, 168, 1, 10]));
+        assert_eq!(held_back(right, other, &shared, now), Asked::Page);
+        // A wrong key is told nothing of it.
+        let nope = "GET /s/nope HTTP/1.1\r\nauthorization: Basic eDpub3Bl\r\n";
+        assert_eq!(held_back(nope, from, &shared, now), Asked::Nothing);
+        let after = now + TRIES_TIME;
+        assert_eq!(held_back(right, from, &shared, after), Asked::Page);
     }
 
     #[test]

@@ -1663,7 +1663,7 @@ impl OpenChannel {
                 if offline.too_late() {
                     break Err(sends.why_unanswered(&nonce, waiting::TOO_LATE.to_owned()));
                 }
-                let attempted = tokio::time::Instant::now();
+                let attempted = offline.attempt();
                 let sending = send_once(
                     &discord,
                     &guild,
@@ -2027,7 +2027,12 @@ impl OpenChannel {
                     .await
             };
             let result = match crate::security::unless_sealed(&channel, &body, editing).await {
-                Ok(edited) => edited.map_err(|error| error.to_string()),
+                Ok(edited) => edited.map_err(|error| match backcord_discord::api::lost(&error) {
+                    // Discord may have saved it, which a scheduled message
+                    // it added is told by.
+                    Some(Lost::Unsure) => crate::chat::STOPPED_UNANSWERED.to_owned(),
+                    _ => error.to_string(),
+                }),
                 Err(why) => Err(why.to_owned()),
             };
             let _ = done.send(Done::Edited { room, item, result });
@@ -3986,6 +3991,12 @@ pub(super) struct Offline {
     sends: Sends,
     /// When it stops waiting.
     until: tokio::time::Instant,
+    /// When it last went to Discord, by [`crate::clock::since_boot`].
+    went: Duration,
+    /// When Discord no longer knows its nonce, by the same clock, once it may
+    /// have taken it: Linux's `Instant`, as `until` is, leaves out the time
+    /// the computer slept, and Discord doesn't.
+    nonce_ends: Option<Duration>,
     tries: u32,
     /// Discord may have taken it already.
     unsure: bool,
@@ -4004,10 +4015,18 @@ impl Offline {
             states,
             sends,
             until: tokio::time::Instant::now() + waiting::LONGEST,
+            went: crate::clock::since_boot(),
+            nonce_ends: None,
             tries: 0,
             unsure: false,
             uploads: 0,
         }
+    }
+
+    /// It goes to Discord now, at the time given back.
+    pub(super) fn attempt(&mut self) -> tokio::time::Instant {
+        self.went = crate::clock::since_boot();
+        tokio::time::Instant::now()
     }
 
     /// Its send, made at `attempted`, was `lost`.
@@ -4017,6 +4036,8 @@ impl Offline {
             Lost::Unsure => {
                 self.unsure = true;
                 self.until = self.until.min(attempted + nonce_kept());
+                let ends = self.went + nonce_kept();
+                self.nonce_ends = Some(self.nonce_ends.map_or(ends, |before| before.min(ends)));
             }
             Lost::Upload => {
                 self.uploads += 1;
@@ -4040,8 +4061,12 @@ impl Offline {
 
     /// How long it may still wait.
     pub(super) fn left(&self) -> Duration {
-        self.until
-            .saturating_duration_since(tokio::time::Instant::now())
+        let left = self
+            .until
+            .saturating_duration_since(tokio::time::Instant::now());
+        self.nonce_ends.map_or(left, |ends| {
+            left.min(ends.saturating_sub(crate::clock::since_boot()))
+        })
     }
 
     /// Whether Discord may have it and its nonce no longer counts: going

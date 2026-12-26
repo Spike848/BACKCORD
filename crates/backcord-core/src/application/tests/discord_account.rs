@@ -434,6 +434,30 @@ fn links_discord_by_token() {
     assert!(app.state.discord_linked);
 }
 
+/// It stayed among those to go on with, refused at each click.
+#[test]
+#[cfg(feature = "discord")]
+fn a_saved_account_discord_refuses_is_listed_again_as_signed_out() {
+    use crate::discord_link::{Progress, SAVED_LOGGED_OUT};
+    let mut app = Application::default();
+    app.dispatch(Action::UseSavedAccount("1".into()));
+    assert!(matches!(
+        app.linking(Progress::Failed(SAVED_LOGGED_OUT.into()))
+            .as_slice(),
+        [Effect::ListSavedAccounts]
+    ));
+    assert!(matches!(
+        app.state.discord_link,
+        Some(DiscordLink::Failed(_))
+    ));
+    // Any other failure says nothing of its login.
+    app.dispatch(Action::UseSavedAccount("1".into()));
+    assert!(
+        app.linking(Progress::Failed("No connection.".into()))
+            .is_empty()
+    );
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn the_add_friend_page_goes_when_the_friends_screen_does() {

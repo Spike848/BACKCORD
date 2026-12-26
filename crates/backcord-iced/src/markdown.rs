@@ -51,6 +51,9 @@ pub struct Run {
     pub color: Option<u32>,
     /// A spoiler not yet revealed: covered, its link reveals it.
     pub hidden: bool,
+    /// On the first run of a covered spoiler, all of it as written with its
+    /// `||`, which a copy has in place of the cover.
+    pub covers: Option<Box<str>>,
     /// A custom emoji: the address of its picture, and its `:name:`. Its
     /// text is [`EMOJI_MARK`], which keeps its picture's room.
     pub emoji: Option<(String, String)>,
@@ -205,22 +208,35 @@ pub fn split_emoji<'a>(
     if emoji.is_empty() {
         return vec![InlinePart::Text(text)];
     }
+    // Where each name comes next: looked for again only once passed, not
+    // every name through the whole text at each emoji.
+    let next = |each: &backcord_core::chat::CustomEmoji, from: usize| {
+        let found = text[from..].find(&each.text)?;
+        (!each.text.is_empty()).then_some(from + found)
+    };
+    let mut places: Vec<Option<usize>> = emoji.iter().map(|each| next(each, 0)).collect();
     let mut parts = Vec::new();
-    let mut rest = text;
-    while let Some((at, found)) = emoji
+    let mut from = 0;
+    while let Some((at, index)) = places
         .iter()
-        .filter(|each| !each.text.is_empty())
-        .filter_map(|each| rest.find(&each.text).map(|at| (at, each)))
-        .min_by_key(|(at, _)| *at)
+        .enumerate()
+        .filter_map(|(index, place)| Some(((*place)?, index)))
+        .min()
     {
-        if at > 0 {
-            parts.push(InlinePart::Text(&rest[..at]));
+        let found = &emoji[index];
+        if at > from {
+            parts.push(InlinePart::Text(&text[from..at]));
         }
         parts.push(InlinePart::Emoji(found));
-        rest = &rest[at + found.text.len()..];
+        from = at + found.text.len();
+        for (place, each) in places.iter_mut().zip(emoji) {
+            if place.is_some_and(|place| place < from) {
+                *place = next(each, from);
+            }
+        }
     }
-    if !rest.is_empty() {
-        parts.push(InlinePart::Text(rest));
+    if from < text.len() {
+        parts.push(InlinePart::Text(&text[from..]));
     }
     parts
 }
@@ -359,11 +375,33 @@ impl Part {
         self.runs.iter().map(|run| run.text.as_str()).collect()
     }
 
-    /// Its custom emoji's names, in order.
-    pub fn emoji_names(&self) -> impl Iterator<Item = &str> {
-        self.runs
-            .iter()
-            .filter_map(|run| run.emoji.as_ref().map(|(_, name)| name.as_str()))
+    /// What a copy has in place of what shows, in order, and where that is
+    /// in [`Self::plain`]: a custom emoji's name, as people type its mark's
+    /// space too, and a covered spoiler as written, its `||` with it.
+    pub fn stand_ins(&self) -> Vec<(std::ops::Range<usize>, &str)> {
+        let mut out: Vec<(std::ops::Range<usize>, &str)> = Vec::new();
+        // The link of the spoiler the run before is of: each has its own.
+        let mut open: Option<&str> = None;
+        let mut end = 0;
+        for run in &self.runs {
+            let at = end;
+            end += run.text.len();
+            let spoiler = run.link.as_deref().filter(|_| run.hidden);
+            if spoiler.is_some() && spoiler == open {
+                if let Some((place, _)) = out.last_mut() {
+                    place.end = end;
+                }
+                continue;
+            }
+            open = None;
+            if let Some((_, name)) = &run.emoji {
+                out.push((at..end, name.as_str()));
+            } else if let Some(written) = run.covers.as_deref() {
+                out.push((at..end, written));
+                open = spoiler;
+            }
+        }
+        out
     }
 }
 
@@ -394,6 +432,15 @@ pub struct Body {
 }
 
 impl Body {
+    /// Which of its parts show as tables.
+    pub fn tables(&self) -> Vec<usize> {
+        let parts = self.parts.iter().enumerate();
+        parts
+            .filter(|(_, part)| part.table.is_some())
+            .map(|(index, _)| index)
+            .collect()
+    }
+
     /// Whether it has no text at all, as [`Self::plain`] would be empty,
     /// told without making that text: every row on screen asks.
     pub fn is_blank(&self) -> bool {
@@ -466,6 +513,32 @@ pub fn parse_bio(
     with_emoji(&mut body, emoji);
     body.jumbo = false;
     body
+}
+
+/// [`parse_among`] of an embed's title or a field's name, all one line of
+/// one kind: a list's, heading's or subtext's mark shows as typed, and
+/// "0. Rules" isn't the first of a list.
+pub fn parse_name(
+    markdown: &str,
+    mentions: &[Mentioned],
+    emoji: &[backcord_core::chat::CustomEmoji],
+    link_color: u32,
+    item: &str,
+    revealed: impl Fn(usize) -> bool,
+) -> Body {
+    parse_in(markdown, mentions, emoji, link_color, item, &revealed, true)
+}
+
+/// What ends a line besides `\n` as the text is shaped: a selection counts
+/// lines, and would copy others than those it's over.
+const OTHER_BREAKS: [char; 6] = ['\r', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2029}'];
+
+/// `run` with no line's end but `\n`: the others show as a space, as
+/// Discord's client shows them, and the `\r` of a `\r\n` goes.
+fn plain_breaks(run: &mut Run) {
+    if run.text.contains(OTHER_BREAKS) {
+        run.text = run.text.replace("\r\n", "\n").replace(OTHER_BREAKS, " ");
+    }
 }
 
 /// [`parse_among`], or [`parse_bio`] of a `bio`.
@@ -548,6 +621,7 @@ fn parse_in(
                 revealed,
                 spoilers,
                 lists: !bio && block.kind == Kind::Text,
+                unclosed: std::cell::Cell::default(),
             };
             let runs = if block.kind == Kind::Table {
                 table = Some(Box::new(Table::of(&mut reader)));
@@ -580,6 +654,11 @@ fn parse_in(
             regex,
         });
     }
+    parts
+        .iter_mut()
+        .flat_map(each_runs)
+        .flatten()
+        .for_each(plain_breaks);
     let mut body = Body {
         jumbo: false,
         parts,
@@ -938,6 +1017,7 @@ pub fn plain(text: &str) -> Body {
     if from < text.len() {
         runs.push(run(&text[from..], None));
     }
+    runs.iter_mut().for_each(plain_breaks);
     Body {
         jumbo: false,
         parts: vec![Part {
@@ -1905,7 +1985,7 @@ impl<'c> crate::ctx::Ctx<'c> {
 }
 
 /// The room inside a table's cell, above and below, and at either side.
-const TABLE_PAD: (f32, f32) = (4.0, 8.0);
+pub const TABLE_PAD: (f32, f32) = (4.0, 8.0);
 
 /// A quote's bar, and the room its text keeps from it.
 const QUOTE_BAR: f32 = 4.0;
@@ -1974,7 +2054,8 @@ mod tests {
         });
         let mut body = parse_among(":__::__: :_sad_: _yes_", &[], &emoji, 0, "m", |_| false);
         with_emoji(&mut body, &emoji);
-        let names: Vec<&str> = body.parts[0].emoji_names().collect();
+        let places = body.parts[0].stand_ins();
+        let names: Vec<&str> = places.into_iter().map(|(_, name)| name).collect();
         assert_eq!(names, [":__:", ":__:", ":_sad_:"]);
         let last = body.parts[0].runs.last().expect("a run");
         assert!(last.italic && last.text == "yes", "{last:?}");
@@ -2401,6 +2482,77 @@ let x;
         let body = notice(&message, &joined, 0xffffff, 0x808080);
         assert_eq!(body.plain(), "Ann joined.");
         assert!(body.ends_inline());
+    }
+
+    /// Each text here made the reader go to its end again for every mark in
+    /// it, or for every emoji's name: seconds for one message, on the
+    /// window's own thread.
+    #[test]
+    fn a_text_made_to_be_slow_is_read_at_once() {
+        let emoji: Vec<_> = (0..400)
+            .map(|index| backcord_core::chat::CustomEmoji {
+                text: format!(":n{index}:"),
+                id: index.to_string(),
+                animated: false,
+                usable: true,
+                picture: "https://example.com/1.png".into(),
+            })
+            .collect();
+        set_tables(true);
+        for (piece, length) in [
+            ("~~_", 90_000),
+            (":n0:", 40_000),
+            ("a|b\n-|-\n\n", 20_000),
+            ("||a", 20_000),
+            ("**a _", 20_000),
+            ("*a  _b", 20_000),
+            ("`a``", 20_000),
+            ("[", 20_000),
+            ("[a](b '", 20_000),
+            ("<", 20_000),
+            ("<http", 20_000),
+            ("\\<", 20_000),
+            (":a", 20_000),
+            ("> # a\n", 5_000),
+            ("- a\n  ", 20_000),
+        ] {
+            let typed = piece.repeat(length / piece.len());
+            let started = std::time::Instant::now();
+            let mut body = parse_among(&typed, &[], &emoji, 0, "m", |_| false);
+            with_emoji(&mut body, &emoji);
+            let took = started.elapsed();
+            assert!(took.as_secs() < 3, "{piece:?}: {took:?}");
+        }
+        set_tables(false);
+    }
+
+    /// What one style holds unclosed closes nothing after it, and what
+    /// doesn't close shows as typed.
+    #[test]
+    fn an_unclosed_strike_in_a_style_leaves_the_next_alone() {
+        let struck = |markdown: &str| -> Vec<(String, bool)> {
+            let runs = runs(markdown).into_iter();
+            runs.map(|run| (run.text, run.strike)).collect()
+        };
+        assert_eq!(
+            struck("*~~_a* ~~b~~"),
+            [
+                ("~~_a".to_owned(), false),
+                (" ".to_owned(), false),
+                ("b".to_owned(), true),
+            ]
+        );
+        assert_eq!(struck("~~_a ~~_b"), [("~~_a ~~_b".to_owned(), false)]);
+    }
+
+    /// Text is shaped as lines at these too, so a selection after one
+    /// copied other words than those it was over.
+    #[test]
+    fn a_line_ends_only_at_a_line_break() {
+        let shown = |markdown: &str| parse(markdown, &[], 0, "m", |_| false).plain();
+        assert_eq!(shown("a\r\nb\u{2029}c\u{85}d"), "a\nb c d");
+        assert_eq!(shown("```\na\u{2029}b\n```"), "a b");
+        assert_eq!(plain("a\u{2029}b").plain(), "a b");
     }
 
     #[test]

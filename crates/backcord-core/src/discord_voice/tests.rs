@@ -507,7 +507,7 @@ fn a_watched_streams_measures_publish_nothing() {
 /// a time: they join as the same account, which sees another's join as
 /// joining elsewhere and ends its call, and the fake's voice controls are
 /// for every call.
-static CALLS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+use crate::clock::ALONE as CALLS;
 
 /// Posts to one of the fake Discord's controls.
 async fn control(path: &str) -> String {
@@ -1348,8 +1348,25 @@ async fn a_drop_keeps_the_mute_and_push_to_talk() {
                 state.phase == Phase::Connected && state.muted == muted
             })
             .await;
-            control("/_control/voice-drop?code=4006").await;
-            reaches(&mut states, "dropped", |state| {
+            // The mute goes to Discord as the call connects. The fake, asked
+            // for anything of a call whose session it gave up, names a server
+            // at once: hearing of it after the drop, it brought the call back
+            // within the second a drop goes unsaid.
+            let mut heard = discord.snapshots();
+            let known = heard.wait_for(|snapshot| {
+                let mut there = snapshot.voice.get(LOUNGE).into_iter().flatten();
+                there.any(|one| one.user_id == ALICE && !one.elsewhere && one.muted == muted)
+            });
+            tokio::time::timeout(Duration::from_secs(10), known)
+                .await
+                .unwrap_or_else(|_| panic!("muted {muted}: Discord never heard of it"))
+                .unwrap();
+            let answer = control("/_control/voice-drop?code=4006").await;
+            assert!(
+                answer.starts_with("HTTP/1.1 200"),
+                "muted {muted}: {answer}"
+            );
+            reaches(&mut states, &format!("dropped, muted {muted}"), |state| {
                 state.phase == Phase::Reconnecting
             })
             .await;

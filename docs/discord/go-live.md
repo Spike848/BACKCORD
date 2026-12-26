@@ -116,10 +116,11 @@ goes straight to the dialog. The worker films the camera through the same
 capture module (`camera::Camera::open_at`), asking for the stream's
 resolution and frame rate rather than the call camera's 720p at 30, and
 copies each picture into one buffer it keeps for the next before the encoder
-takes it. The Virtual Camera's file, Camera Image and Hide My Eyes' picture
-reach the worker in its environment as it starts, so a change shows from the
-next share; Hardening's camera switch refuses a camera shared too. A camera
-that gives no picture for five seconds, as one unplugged, ends the stream,
+takes it. The Virtual Camera's file, Camera Image and Hide My Eyes reach the
+worker in its environment as it starts. A change of the first two shows from
+the next share; Hide My Eyes' switch and picture are told to the one going on
+at once (`Control::Eyes`); Hardening's camera switch refuses a camera shared
+too. A camera that gives no picture for five seconds, as one unplugged, ends the stream,
 saying so (`Captured::look`). Switching between a camera and a screen works as between two
 screens. `BACKCORD_CAMERA_TEST_PATTERN=1` lists a test pattern camera to share.
 

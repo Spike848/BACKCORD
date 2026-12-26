@@ -56,6 +56,20 @@ pub struct Sendguard {
     bypass: bool,
 }
 
+impl Sendguard {
+    /// The account was left: what was asked about was its text.
+    pub(crate) fn account_left(&mut self) {
+        let Self {
+            ask,
+            bypass,
+            // BACKCORD quits all the same.
+            leaving: _,
+        } = self;
+        *ask = None;
+        *bypass = false;
+    }
+}
+
 /// What Quit waits for.
 pub struct Leaving {
     pub since: Instant,

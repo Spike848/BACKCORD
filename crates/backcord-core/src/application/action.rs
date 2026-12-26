@@ -1465,6 +1465,10 @@ pub enum Action {
         user: String,
     },
     DismissVoiceError,
+    /// A leave nobody pressed, as Call Sleep Timer's: the call is left without
+    /// asking whether to end the event under way in it, which goes on, as
+    /// there may be nobody to answer.
+    LeaveCallByItself,
     Voice(voice::Command),
     /// A stream's preview picture in the call, for its tile until it's
     /// watched; [`Event::StreamPreview`] follows.

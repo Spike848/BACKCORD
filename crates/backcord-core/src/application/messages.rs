@@ -599,7 +599,7 @@ impl Application {
             return vec![];
         }
         self.state.voice_message = None;
-        vec![Effect::Backend(Command::PauseVoiceMessage)]
+        vec![Effect::Backend(Command::StopVoiceMessage)]
     }
 
     /// Moves a voice message `fraction` of the way through, from 0 to 1, as

@@ -186,6 +186,9 @@ pub enum Request {
     StopDevice(backcord_core::hardening::Device),
     /// Startup Integrity Check was turned on: its copy of the settings made.
     CopySettings,
+    /// This account was taken off the list of those kept: what the window
+    /// holds of it goes.
+    AccountForgotten(String),
 }
 
 /// Where the keys go.

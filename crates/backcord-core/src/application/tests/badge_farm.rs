@@ -29,6 +29,35 @@ fn loaded(ledger: FarmLedger) -> (Application, Vec<Effect>) {
     (app, effects)
 }
 
+/// A ledger that couldn't be read yet was taken for none, and a new one kept
+/// in its place.
+#[test]
+fn a_ledger_not_read_yet_is_waited_for() {
+    let mut app = connected();
+    app.dispatch(Action::BadgeFarm(FarmInput::Enable(true)));
+    let progress = || Box::new(Ok(Default::default()));
+    app.apply(Event::BadgeFarm(FarmAnswer::Unread(progress())));
+    let farm = &app.state.badge_farm;
+    assert!(farm.progress.is_some() && !farm.loading);
+    for input in [FarmInput::Slots(3), FarmInput::StartTime] {
+        let effects = app.dispatch(Action::BadgeFarm(input));
+        assert!(effects.is_empty(), "nothing is kept nor starts");
+    }
+    // It comes, and goes on as it was.
+    let kept = FarmLedger {
+        live_ms: 7_200_000,
+        time_running: true,
+        ..FarmLedger::new("1")
+    };
+    let effects = app.apply(Event::BadgeFarm(FarmAnswer::Loaded {
+        user: "1".into(),
+        progress: progress(),
+        ledger: Some(kept),
+    }));
+    assert!(time_asked(&effects));
+    assert_eq!(app.state.badge_farm.ledger.live_ms, 7_200_000);
+}
+
 #[test]
 fn game_time_starts_again_after_a_restart() {
     let (mut app, effects) = loaded(FarmLedger {

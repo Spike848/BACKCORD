@@ -710,6 +710,7 @@ impl Application {
             return vec![];
         }
         let (room, body) = (form.room, form.body);
+        self.leave_command(&room);
         let body = match self.state.drafts.get(&room) {
             Some(written) if !written.trim().is_empty() => format!("{body}\n{written}"),
             _ => body,
@@ -764,6 +765,7 @@ impl Application {
             if body.trim().is_empty() {
                 return vec![];
             }
+            self.leave_command(&room);
             let body = match self.state.drafts.get(&room) {
                 Some(written) if !written.trim().is_empty() => format!("{body}\n{written}"),
                 _ => body,

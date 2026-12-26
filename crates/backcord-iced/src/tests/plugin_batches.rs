@@ -99,3 +99,47 @@ fn the_names_batches_are_saved_under_stay() {
         );
     }
 }
+
+/// `layout::Prefs` is read by `kept_by_field!`: by the names its fields are
+/// kept under, a batch's maps too, with the default for what isn't there, and
+/// nothing for a field that isn't kept or a key of another version.
+#[test]
+fn the_preferences_are_read_into_their_fields() {
+    use crate::layout::{Layout, Prefs};
+    use serde::Deserialize as _;
+
+    let kept = serde_json::json!({
+        "show_reactions": false,
+        "reactions": {"👍": 3},
+        "spoilers": 2,
+        "glass_blur": true,
+        "tools_on": {"calendar": true},
+        "mr4_text": {"mr4": "written"},
+        "localedit_target": 7,
+        "defaults": "none",
+        "of_a_later_version": [1, 2],
+    });
+    let layout = Layout::deserialize(&kept).expect("the layout");
+    let prefs = &layout.prefs;
+    assert_eq!(prefs.reactions, Some(false));
+    assert_eq!(prefs.spoilers, 2);
+    assert_eq!(prefs.glass_blur, Some(100));
+    assert_eq!(prefs.tools_on.get("calendar"), Some(&true));
+    assert_eq!(
+        prefs.mr4_text.get("mr4").map(String::as_str),
+        Some("written")
+    );
+    assert!(prefs.localedit_target.is_none());
+    assert!(prefs.defaults == Prefs::default().defaults);
+    assert_eq!(prefs.local_edits, None);
+
+    // A value of the wrong kind is an error, which `Layout` answers by
+    // leaving out that key alone.
+    for wrong in [
+        serde_json::json!({"spoilers": "two"}),
+        serde_json::json!({"glass_blur": "deep"}),
+        serde_json::json!({"mr4_on": [true]}),
+    ] {
+        assert!(Layout::deserialize(&wrong).is_err(), "{wrong}");
+    }
+}

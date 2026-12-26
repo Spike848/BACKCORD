@@ -131,7 +131,19 @@ pub fn start_saved(
     };
     let task = runtime.spawn(async move {
         match token::saved_login(&id) {
-            Ok(login) => checked_login(login, SAVED_LOGGED_OUT, false, report).await,
+            Ok(login) => {
+                let used = login.clone();
+                let report = move |step: Progress| {
+                    // It's offered as signed out from now on.
+                    if matches!(&step, Progress::Failed(said) if said == SAVED_LOGGED_OUT)
+                        && let Err(error) = token::saved_ended(&id, &used)
+                    {
+                        tracing::warn!(%error, "a saved account's ended login stays listed");
+                    }
+                    report(step);
+                };
+                checked_login(login, SAVED_LOGGED_OUT, false, report).await;
+            }
             Err(error) => report(Progress::Failed(words(&error))),
         }
     });
@@ -1270,39 +1282,46 @@ async fn run(progress: impl Fn(Progress)) {
         });
     })
     .await;
-    progress(match linked.and_then(|login| token::store(&login)) {
-        Ok(()) => {
-            Api::signed_in();
-            Progress::Linked
-        }
-        // A ticket Discord no longer takes (spent on a captcha's first
-        // try, as from a hotspot or a new network): the code is over, and a
-        // new one shows at once rather than an error with a button.
-        Err(error)
-            if backcord_discord::api::code(&error)
-                == Some(backcord_discord::api::INVALID_REMOTE_AUTH_TICKET) =>
-        {
-            tracing::warn!(
-                error = format!("{error:#}"),
-                "Discord rejected the QR code's ticket; showing a new code"
-            );
-            Progress::Expired
-        }
-        Err(error) => match error.downcast_ref::<Stopped>() {
-            Some(Stopped::Expired) => {
-                tracing::warn!("the QR code to link Discord expired or was dropped");
+    // As any other sign-in Discord accepted: a credential store that won't
+    // keep it links it while BACKCORD runs.
+    progress(
+        match linked.and_then(|login| token::store_signed_in(&login)) {
+            Ok(kept) => {
+                if !kept {
+                    tracing::warn!("signed in for this run only: the next start asks again");
+                }
+                Api::signed_in();
+                Progress::Linked
+            }
+            // A ticket Discord no longer takes (spent on a captcha's first
+            // try, as from a hotspot or a new network): the code is over, and a
+            // new one shows at once rather than an error with a button.
+            Err(error)
+                if backcord_discord::api::code(&error)
+                    == Some(backcord_discord::api::INVALID_REMOTE_AUTH_TICKET) =>
+            {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "Discord rejected the QR code's ticket; showing a new code"
+                );
                 Progress::Expired
             }
-            Some(Stopped::Cancelled) => {
-                tracing::info!("linking Discord by QR code was cancelled on the phone");
-                Progress::Cancelled
-            }
-            None => {
-                tracing::warn!(error = format!("{error:#}"), "could not link Discord");
-                Progress::Failed(words(&error))
-            }
+            Err(error) => match error.downcast_ref::<Stopped>() {
+                Some(Stopped::Expired) => {
+                    tracing::warn!("the QR code to link Discord expired or was dropped");
+                    Progress::Expired
+                }
+                Some(Stopped::Cancelled) => {
+                    tracing::info!("linking Discord by QR code was cancelled on the phone");
+                    Progress::Cancelled
+                }
+                None => {
+                    tracing::warn!(error = format!("{error:#}"), "could not link Discord");
+                    Progress::Failed(words(&error))
+                }
+            },
         },
-    });
+    );
 }
 
 #[cfg(test)]

@@ -153,7 +153,9 @@ line rather than past the edge, in Italian as in English.
 
 Use Now puts an owned item on through the same endpoint the profile
 editor's wardrobe uses (`DiscordCommand::Wear`); a bundle opens the
-profile editor, where each of its items is chosen.
+profile editor, where each of its items is chosen. An effect or a frame put
+on so comes with no event, so this account's own profile is asked for again
+for its card.
 
 ## Buying
 

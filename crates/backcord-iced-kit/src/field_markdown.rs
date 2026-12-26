@@ -156,9 +156,11 @@ fn line_flags(line: &str, flags: &mut [u8]) {
                     && (!bytes[end - 1].is_ascii_whitespace() || (single && sign == b'*'))
                     && !(sign == b'_' && single && word(end + 1))
             });
+            // What closes this one would close any that opens after it, so
+            // none does: looked for again from each, a long pasted line held
+            // up every key.
             let Some(end) = close else {
-                at += 1;
-                continue;
+                break;
             };
             for index in (at..at + size).chain(end..end + size) {
                 flags[index] |= SYNTAX | TAKEN;
@@ -223,6 +225,36 @@ mod tests {
         for text in ["▢", "*▢", "▢**", "~~▢", "|▢|", "*Organismo  *\n ▢ __"] {
             let _ = runs(text);
         }
+    }
+
+    /// Each of these opened a style and looked to the line's end for what
+    /// closes it.
+    #[test]
+    fn a_long_pasted_line_is_read_at_once() {
+        for piece in ["~~a ", "**a ", "***a ", "__a ", "||a ", " _a", "``a", "`a "] {
+            let line = piece.repeat(200_000 / piece.len());
+            let started = std::time::Instant::now();
+            let _ = runs(&line);
+            let took = started.elapsed();
+            assert!(took.as_secs() < 3, "{piece:?}: {took:?}");
+        }
+    }
+
+    /// One that closes nothing leaves what's before it styled, and other
+    /// marks after it.
+    #[test]
+    fn a_mark_left_open_leaves_the_others_alone() {
+        assert_eq!(
+            shown("**a** ~~b **c** ~~d"),
+            [
+                ("**", Mark::Syntax),
+                ("a", style(true, false, false)),
+                ("**", Mark::Syntax),
+                ("**", Mark::Syntax),
+                ("c", style(true, false, false)),
+                ("**", Mark::Syntax),
+            ]
+        );
     }
 
     #[test]

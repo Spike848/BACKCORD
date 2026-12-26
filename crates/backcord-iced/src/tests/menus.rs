@@ -545,6 +545,28 @@ fn a_members_roles_tick_in_place_and_invite_to_server_lists_the_servers() {
     );
 }
 
+/// Someone's Roles, from under their voice channel, are its server's
+/// whatever is open: with a DM open, or nothing, the row was greyed.
+#[test]
+fn a_voice_members_roles_are_their_servers_with_no_channel_of_it_open() {
+    let (mut app, _folder) = super::preview();
+    app.client.app = member_server(&["30"]);
+    let _ = app.sync();
+    app.client.app.state.selected = None;
+    let _ = crate::call::update(
+        &mut app,
+        crate::call::Event::Person("discord:10:12".into(), "4".into(), Point::new(300.0, 200.0)),
+    );
+    crate::menu_folds::unfold_all(&mut app);
+    assert_eq!(
+        submenu(&app, "Roles"),
+        [
+            ("Crew".into(), Check::Box(true)),
+            ("Wardens".into(), Check::Box(false)),
+        ]
+    );
+}
+
 #[test]
 fn a_channels_management_choices_ask_first() {
     let (mut app, _folder) = discord_server(

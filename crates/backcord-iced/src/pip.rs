@@ -152,7 +152,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
         return Space::new().into();
     };
     let source = format!("clip:{}/{}", video.item, video.index);
-    let picture: Element<'_, Message> = if app.video.has(&source) {
+    let picture: Element<'_, Message> = if let Some(why) = &video.error {
+        crate::playback::problem(why)
+    } else if app.video.has(&source) {
         Video::new(&app.video, source, Color::BLACK)
             .scale(scale(app))
             .into()
@@ -165,7 +167,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .center(Length::Fill)
         .into()
     };
-    let paused = if video.playing {
+    let paused = if video.playing || video.error.is_some() {
         ""
     } else {
         backcord_iced_kit::i18n::tr("Paused")

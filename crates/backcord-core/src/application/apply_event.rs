@@ -21,7 +21,11 @@ impl Application {
                 if state.sharing.is_some() {
                     self.state.family.screen_shared();
                 }
-                let sounds = call_sounds(&self.state.voice, &state);
+                let mut sounds = call_sounds(&self.state.voice, &state);
+                // Do Not Disturb holds back Screen Share Alert, not the sounds.
+                if self.state.do_not_disturb() {
+                    sounds.retain(|effect| !matches!(effect, Effect::Notify(_)));
+                }
                 if self.state.voice.active() && !state.active() {
                     // The call's buffers, pictures and people went with it.
                     crate::memory::free_unused(CALL_SETTLES);
@@ -112,17 +116,27 @@ impl Application {
                 {
                     self.state.pending_camera = None;
                 }
+                // What plays moves to the speakers just chosen.
+                let plays = self.state.video.is_some() || self.state.voice_message.is_some();
+                let speakers = (plays && self.state.voice.speaker != state.speaker)
+                    .then(|| Effect::Backend(Command::PlayOn(state.speaker.clone())));
+                let was_active = self.state.voice.active();
                 self.state.voice = state;
                 self.end_stage_asks();
                 // BadgeFarmer's blank stream: forgotten as soon as it ends,
                 // so a share started after it is never taken for it.
                 self.blank_still_live();
                 let mut effects = sounds;
+                effects.extend(speakers);
                 effects.extend(self.watch_when_connected());
                 effects.extend(self.film_when_connected());
-                // Back in a call, or left by hand: Anti-Disconnect is done.
+                // Back in a call, or one left by hand: Anti-Disconnect is done.
+                // No call before either, it's only news of something else, as
+                // of a headset plugged in, and the wait goes on.
                 if self.state.voice.phase == voice::Phase::Connected
-                    || (!self.state.voice.active() && self.state.voice.error.is_none())
+                    || (was_active
+                        && !self.state.voice.active()
+                        && self.state.voice.error.is_none())
                 {
                     self.state.rejoining = None;
                 }
@@ -1291,7 +1305,10 @@ impl Application {
             }
             Event::EditResult { room, item, result } => {
                 // A scheduled message Message Burst joined to it.
-                self.scheduled_edited(&room, &item, result.is_ok());
+                let unsure = result
+                    .as_ref()
+                    .is_err_and(|why| crate::chat::may_have_gone(why));
+                self.scheduled_edited(&room, &item, result.is_ok(), unsure);
                 let sent = self.state.edit_answered(&room, &item);
                 match result {
                     Ok(()) => {
@@ -1314,6 +1331,8 @@ impl Application {
                 if self.state.drafts.get(&room).is_none_or(String::is_empty)
                     && !self.state.compose.contains_key(&room)
                     && !self.sendguard_holds(&room)
+                    // The draft is a command's option meanwhile.
+                    && !self.writes_command_in(&room)
                 {
                     self.state.drafts.insert(room, body);
                     // The quick switcher lists it under Drafts.
@@ -1323,6 +1342,7 @@ impl Application {
                 }
             }
             Event::Unfinished { room, what, gone } => self.unfinished_back(room, *what, gone),
+            Event::FilesKeyCame => self.files_key_came(),
             Event::DraftElsewhere { room, was, body } => {
                 self.draft_elsewhere(room, &was, body);
             }
@@ -1391,6 +1411,7 @@ impl Application {
             Event::Sync(online) => self.state.online = online,
             Event::Error(error) => {
                 self.state.busy = false;
+                self.state.sign_out_deletes = false;
                 self.state.notice = Some(error);
                 self.sign_in_usable();
             }

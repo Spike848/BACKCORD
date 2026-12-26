@@ -239,7 +239,7 @@ impl Application {
     }
 
     /// Reads them from disk for this account, once, or `again`.
-    fn read_shelf(&mut self, again: bool) {
+    pub(super) fn read_shelf(&mut self, again: bool) {
         if self.state.preview || !(again || self.state.shelf_unread()) {
             return;
         }
@@ -267,7 +267,7 @@ impl Application {
     fn change_shelf(&mut self, change: &Change) {
         self.state.bookmarks.shelf.change(change);
         #[cfg(feature = "discord")]
-        if !self.state.preview && backcord_discord::cache::keeps_files() {
+        if !self.state.preview {
             let change = change.clone();
             backcord_discord::cache::change_bookmark_shelf_soon(move |kept| {
                 let mut shelf = Shelf::from_kept(std::mem::take(kept));

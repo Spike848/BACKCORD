@@ -16,7 +16,7 @@ it's needed.
 | Bridge Names | A bot's or webhook's "[TG] Alice" shows as Alice with a TG badge in APP's place. | `message/mod.rs`, `text_extras::bridged` |
 | Custom Quote | Quote, in a message's menu, writes it in the composer in the format chosen. | `writing_extras::menu_act`, `text_extras::quote` |
 | Edit Messages Locally | Edit Locally, in a message's menu, changes its text on this screen until BACKCORD closes. | `writing_extras`, `timeline/rows.rs` |
-| External Editor | Write in External Editor, in the composer's + menu, opens the draft in an editor and takes back what it leaves, as its chat's draft if another is open. | `writing_extras::open_editor` |
+| External Editor | Write in External Editor, in the composer's + menu, opens the draft in an editor and takes back what it leaves, as its chat's draft if another is open. Its file, in the folder for temporary files, is the account's alone to read. | `writing_extras::open_editor` |
 | Skip Confirmations | Deleting a message and blocking someone don't ask. | `writing_extras::guard` |
 | Confirm First | A reaction on an old message, and every call, ask first. | `writing_extras::guard` |
 | Auto-Save Files | Files that come in a DM or group DM while its chat is loaded are saved in a folder per person. | `writing_extras::arrived` |

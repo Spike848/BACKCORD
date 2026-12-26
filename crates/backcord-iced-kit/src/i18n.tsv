@@ -9430,6 +9430,8 @@ Convert to GIF	Converti in GIF
 Save to Image Folder	Salva nella cartella di immagini
 Image Folder's folder isn't there: choose it again in its settings.	La cartella di Cartella di immagini non c'è: sceglila di nuovo nelle sue impostazioni.
 Converting to GIF…	Conversione in GIF…
+You changed account while the GIF was being made: it isn't attached.	Hai cambiato account mentre la GIF veniva creata: non è stata allegata.
+You changed account while the external editor was open: its text is copied.	Hai cambiato account mentre l'editor esterno era aperto: il suo testo è stato copiato.
 Looking in the folder…	Guardo nella cartella…
 Choose the folder whose pictures show here.	Scegli la cartella le cui immagini compaiono qui.
 No PNG, JPEG, GIF or WebP pictures in this folder.	In questa cartella non ci sono immagini PNG, JPEG, GIF o WebP.
@@ -13193,9 +13195,11 @@ Put in a folder	Metti in una cartella
 No bookmarks in this folder yet. Put one here with the folder button on its card.	Ancora nessun segnalibro in questa cartella. Mettine uno con il pulsante cartella sulla sua scheda.
 You can pin at most 50 messages for yourself in a chat.	Puoi fissare per te al massimo 50 messaggi in una chat.
 Your private bookmarks, folders or pins couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.	Non è ancora stato possibile salvare i tuoi segnalibri privati, le cartelle o i messaggi fissati su questo computer. BACKCORD continua a provare: controlla che ci sia spazio sul disco.
+Signed out before your last changes to scheduled messages, private bookmarks, folders or pins were saved on this computer: they're lost.	Disconnesso prima che le ultime modifiche a messaggi programmati, segnalibri privati, cartelle o messaggi fissati fossero salvate su questo computer: sono andate perse.
 A custom plug-in changed to ask for more isn't held back until you say yes.	Un plugin personale modificato per chiedere di più non resta fermo in attesa del tuo sì.
 Messages that didn't go out are sent by themselves as it starts, if they're less than an hour old.	I messaggi non partiti vengono inviati da soli all'avvio, se hanno meno di un'ora.
 Messages pinned for you and bookmark folders don't show, but stay saved.	I messaggi fissati per te e le cartelle dei segnalibri non si vedono, ma restano salvati.
+The reply, the edit and the files kept with a message being written don't show; its words do.	La risposta, la modifica e i file tenuti con un messaggio che stai scrivendo non si vedono; le parole sì.
 Read new messages to a screen reader	Leggi i nuovi messaggi al lettore di schermo
 While Narrator, NVDA or JAWS runs and the window is in front, it says each message that comes into the open conversation, after what it's saying. Your own, muted conversations and people you blocked are left out.	Mentre l'Assistente vocale, NVDA o JAWS è attivo e la finestra è in primo piano, legge ogni messaggio che arriva nella conversazione aperta, dopo quello che sta dicendo. Restano fuori i tuoi, le conversazioni silenziate e le persone che hai bloccato.
 React with {}	Reagisci con {}
@@ -13245,3 +13249,7 @@ Updated tag	Ha aggiornato il tag
 Stop reconnecting	Smetti di riconnettere
 BACKCORD joins the channel again by itself.	BACKCORD rientra nel canale da solo.
 You were moved to another channel, so your stream ended.	Ti hanno spostato in un altro canale, quindi la tua diretta è terminata.
+{} must be at least {} characters.	{} deve contenere almeno {} caratteri.
+{} must be at most {} characters.	{} deve contenere al massimo {} caratteri.
+This option takes one file: only the first was added.	Questa opzione accetta un solo file: è stato aggiunto solo il primo.
+BACKCORD can't save your drafts, scheduled messages and bookmarks: this computer's password store isn't answering. They stay here while BACKCORD is open and are saved as soon as it answers.	BACKCORD non può salvare le bozze, i messaggi programmati e i segnalibri: l'archivio delle password di questo computer non risponde. Restano qui finché BACKCORD è aperto e vengono salvati appena risponde.

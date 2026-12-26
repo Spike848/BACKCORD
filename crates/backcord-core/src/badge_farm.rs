@@ -307,6 +307,10 @@ pub enum FarmAnswer {
         progress: Box<Result<[TrackProgress; 3], String>>,
         ledger: Option<FarmLedger>,
     },
+    /// The badges' progress alone, as what's kept here for the account can't
+    /// be read yet: [`Self::Loaded`] comes once it can. Until then there's no
+    /// ledger, and none is kept: a new one would take its place.
+    Unread(Box<Result<[TrackProgress; 3], String>>),
     Found(Result<Vec<FarmGame>, String>),
     /// How the run stands.
     Running(FarmRun),

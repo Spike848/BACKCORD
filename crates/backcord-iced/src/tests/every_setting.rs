@@ -713,7 +713,10 @@ const ELSEWHERE: &[(&str, &[&str])] = &[
             "ai_upscale_strength",
         ],
     ),
-    ("The player's own volume", &["audio_volume", "audio_muted"]),
+    (
+        "The players' own volumes",
+        &["audio_volume", "audio_muted", "video_volume", "video_muted"],
+    ),
     (
         "Read no more, kept so an older BACKCORD finds them",
         &["show_idle", "platform_indicators"],

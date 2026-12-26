@@ -2088,7 +2088,9 @@ fn a_sound_file_waits_to_go_as_a_voice_message() {
         }
     });
     assert!(crate::voice_note::offers_file(&app));
+    let me = app.composer.voice_left.choosing();
     let _ = app.update(voice(Voice::FromFileDone(
+        me.clone(),
         selected.clone(),
         Some(Err("not a sound".into())),
     )));
@@ -2104,6 +2106,7 @@ fn a_sound_file_waits_to_go_as_a_voice_message() {
         waveform: vec![100; 150],
     };
     let _ = app.update(voice(Voice::FromFileDone(
+        me,
         selected,
         Some(Ok((path.clone(), clip.clone()))),
     )));
@@ -2290,4 +2293,197 @@ fn a_file_chosen_for_a_command_doesnt_go_to_another() {
     assert_eq!(file(&app), None, "chosen for the other command");
     let _ = app.update(chosen(&id));
     assert_eq!(file(&app), Some("/a.png".into()));
+}
+
+/// A file pasted, dropped or chosen with the + in a command's file option is
+/// that option's: it waited with the channel's next message instead. Of
+/// several it takes the first, and says so.
+#[test]
+fn files_given_in_a_commands_file_option_go_to_it() {
+    use crate::{composer::Event, uploads::Event as Uploads};
+    let (mut app, folder) = with_these_commands(&[serde_json::json!({
+        "id": "501", "application_id": "500", "version": "1", "type": 1,
+        "name": "scan", "description": "Takes a file", "default_member_permissions": null,
+        "options": [{"type": 11, "name": "file", "description": "Which", "required": true}]
+    })]);
+    interact(&mut app, |ui| {
+        ui.click("/scan").expect("scan in the list");
+    });
+    let [first, second] = ["a.png", "b.png"].map(|name| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, "not really a picture").expect("a file");
+        path
+    });
+    let room = || "discord:10:11".to_owned();
+    let one = vec![first.clone()];
+    let two = vec![first.clone(), second];
+    for (given, several) in [
+        (Uploads::Clipboard(room(), Some(one.clone())), false),
+        (Uploads::Chosen(room(), one.clone()), false),
+        (Uploads::Drop, false),
+        (Uploads::Chosen(room(), two), true),
+    ] {
+        app.uploads.drop.gathered = one.clone();
+        app.client.app.state.notice = None;
+        app.client
+            .dispatch(backcord_core::application::Action::SetCommandOption {
+                index: 0,
+                value: String::new(),
+            });
+        let _ = app.update(Message::Write(Event::Uploads(given)));
+        let state = app.client.state();
+        let command = state.command_draft().expect("still written");
+        assert_eq!(command.options[0].file.as_ref(), Some(&first));
+        assert!(state.staged().is_empty());
+        assert_eq!(state.notice.is_some(), several);
+    }
+    // A folder is no file.
+    let _ = app.update(Message::Write(Event::Uploads(Uploads::Chosen(
+        room(),
+        vec![folder.path().to_owned()],
+    ))));
+    assert!(app.uploads.drop.refusal.is_some());
+    let command = app.client.state().command_draft().expect("still written");
+    assert_eq!(command.options[0].file.as_ref(), Some(&first));
+}
+
+/// A picture over the limit was refused in a command's file option, though
+/// Compress Large Files makes it fit. The copy goes nowhere once the command
+/// was left, even if it's picked again, or the option took another file.
+#[test]
+fn a_large_picture_is_made_smaller_for_a_commands_file_option() {
+    use crate::{composer::Event, uploads::Event as Uploads};
+    use backcord_core::application::Action;
+    const LIMIT: u64 = 40_000;
+    let (mut app, folder) = with_these_commands(&[serde_json::json!({
+        "id": "501", "application_id": "500", "version": "1", "type": 1,
+        "name": "scan", "description": "Takes a file", "default_member_permissions": null,
+        "options": [{"type": 11, "name": "file", "description": "Which", "required": true}]
+    })]);
+    interact(&mut app, |ui| {
+        ui.click("/scan").expect("scan in the list");
+    });
+    for room in &mut app.client.app.state.rooms {
+        std::sync::Arc::make_mut(room).upload_limit = LIMIT;
+    }
+    // Noise, which a PNG can't make small.
+    let mut seed = 1_u32;
+    let noise = image::RgbaImage::from_fn(200, 200, |_, _| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let [_, red, green, blue] = seed.to_le_bytes();
+        image::Rgba([red, green, blue, 255])
+    });
+    let large = folder.path().join("large.png");
+    noise.save(&large).expect("a picture");
+    assert!(std::fs::metadata(&large).expect("its size").len() > LIMIT);
+    let small = folder.path().join("small.png");
+    std::fs::write(&small, "small").expect("a file");
+    let paste = |app: &mut crate::app::App, path: &std::path::Path| {
+        app.update(Message::Write(Event::Uploads(Uploads::Clipboard(
+            "discord:10:11".into(),
+            Some(vec![path.to_owned()]),
+        ))))
+    };
+    let done =
+        |message: &Message| matches!(message, Message::Write(Event::Uploads(Uploads::Shrunk(..))));
+    let file = |app: &crate::app::App| {
+        let command = app.client.state().command_draft();
+        command.expect("still written").options[0].file.clone()
+    };
+
+    let task = paste(&mut app, &large);
+    assert!(app.client.state().notice.is_some(), "it's under way");
+    assert!(app.uploads.drop.refusal.is_none());
+    assert_eq!(file(&app), None);
+    super::bring(&mut app, task, done);
+    let made = file(&app).expect("the smaller copy");
+    assert!(std::fs::metadata(&made).expect("its size").len() <= LIMIT);
+    assert!(app.client.state().notice.is_none());
+    std::fs::remove_dir_all(made.parent().expect("its folder")).ok();
+
+    // Another file pasted meanwhile stays.
+    let task = paste(&mut app, &large);
+    let _ = paste(&mut app, &small);
+    assert!(app.client.state().notice.is_none());
+    super::bring(&mut app, task, done);
+    assert_eq!(file(&app).as_ref(), Some(&small));
+
+    // Left and picked again, it's another command.
+    let task = paste(&mut app, &large);
+    app.client.dispatch(Action::CloseCommand(false));
+    assert!(app.client.state().command_draft().is_none());
+    app.client.dispatch(Action::SetDraft("/scan".into()));
+    app.client.dispatch(Action::PickCommand(0));
+    super::bring(&mut app, task, done);
+    assert_eq!(file(&app), None);
+    assert!(app.client.state().notice.is_none());
+
+    // One that can't be made smaller is refused, as is any with it off.
+    let broken = folder.path().join("broken.png");
+    std::fs::write(&broken, vec![7; LIMIT as usize + 1]).expect("a file");
+    let task = paste(&mut app, &broken);
+    super::bring(&mut app, task, done);
+    assert!(app.uploads.drop.refusal.take().is_some());
+    app.layout.prefs.shrink_files = Some(false);
+    let _ = paste(&mut app, &large);
+    assert!(app.uploads.drop.refusal.is_some());
+    assert_eq!(file(&app), None);
+}
+
+/// A long text pasted in a command's option waited as message.txt, which
+/// no command carries.
+#[test]
+fn a_long_text_pasted_in_a_commands_option_stays_text() {
+    use crate::composer::{Event, Writing};
+    let (mut app, _folder) = with_commands(0);
+    interact(&mut app, |ui| {
+        ui.click("/echo").expect("echo in the list");
+    });
+    let long = "a".repeat(2_005);
+    backcord_core::extras::set_split_long(false);
+    let _ = app.update(Message::Write(Event::Pasted(
+        Writing::Draft,
+        Some(long.clone()),
+        false,
+    )));
+    backcord_core::extras::set_split_long(true);
+    let state = app.client.state();
+    assert!(state.staged().is_empty());
+    let command = state.command_draft().expect("still written");
+    assert_eq!(command.options[0].text, long);
+}
+
+/// Of two people named alike, picking the second mentioned the first.
+#[test]
+fn each_of_two_people_named_alike_can_be_mentioned() {
+    use crate::composer::Writing;
+    use backcord_core::{chat, discord, mention};
+    let (mut app, _folder) = in_general(0);
+    let wrote = |item: &str, user: &str| {
+        std::sync::Arc::new(chat::ChatMessage {
+            id: item.into(),
+            item: item.into(),
+            author: "Sam".into(),
+            sender: discord::sender_id(user),
+            body: "Hello".into(),
+            ..Default::default()
+        })
+    };
+    app.client.apply(chat::Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: vec![wrote("d:5", "720"), wrote("d:6", "721")],
+    });
+    let _ = app.sync();
+    let mut mentioned: Vec<String> = (0..2)
+        .map(|index| {
+            crate::composer::replace_text(&mut app, Writing::Draft, "@Sam".into(), 4);
+            crate::suggest::caret_moved(&mut app, Writing::Draft, "@Sam", 4);
+            app.composer.suggest.set_index(index);
+            let _ = crate::suggest::choose_suggestion(&mut app, Writing::Draft);
+            let written = app.composer.draft.text();
+            mention::wire(&written, &app.client.state().mention_candidates())
+        })
+        .collect();
+    mentioned.sort();
+    assert_eq!(mentioned, ["<@720> ", "<@721> "]);
 }

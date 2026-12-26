@@ -1434,6 +1434,24 @@ mod tests {
         assert_eq!(with_pads(&spans, &pads, 1, usize::MAX), usize::MAX);
     }
 
+    /// 4,000 Arabic letters with no space, which the interface's font lacks,
+    /// took a time that grew with the square of their number.
+    #[test]
+    fn a_very_long_arabic_word_is_shaped_at_once() {
+        crate::testing::install_fonts();
+        let word = "مرحبا".repeat(800);
+        assert_eq!(word.chars().count(), 4_000);
+        let started = std::time::Instant::now();
+        let shaped = one_line(&word, 14.0, 18.0);
+        let took = started.elapsed();
+        assert!(took.as_secs() < 5, "{took:?}");
+        let mut seen = vec![false; word.len()];
+        for glyph in shaped.buffer().layout_runs().flat_map(|run| run.glyphs) {
+            seen[glyph.start..glyph.end].fill(true);
+        }
+        assert!(seen.iter().all(|seen| *seen), "every letter has a glyph");
+    }
+
     /// `words` shaped as spans, in `room`.
     fn spanned(words: &[&'static str], room: f32) -> Paragraph {
         let spans: Vec<Span<'_, (), Font>> = words.iter().map(|word| Span::new(*word)).collect();

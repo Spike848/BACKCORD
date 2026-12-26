@@ -110,6 +110,37 @@ pub fn place_read(app: &App) -> Option<(String, f32)> {
     ))
 }
 
+/// What [`reading`] found, by a message still there among `now`: once the one
+/// read is deleted, the next one below it that stays, which is kept where it
+/// is instead.
+pub fn still_there(
+    app: &App,
+    reading: Option<(String, f32)>,
+    now: &[Arc<ChatMessage>],
+) -> Option<(String, f32)> {
+    let timeline = &app.timeline;
+    staying(&timeline.messages, reading, now, |index| {
+        message_top(timeline, index)
+    })
+}
+
+/// [`still_there`] in any list of `old` messages, each starting at `top`.
+pub fn staying(
+    old: &[Arc<ChatMessage>],
+    reading: Option<(String, f32)>,
+    now: &[Arc<ChatMessage>],
+    top: impl Fn(usize) -> f32,
+) -> Option<(String, f32)> {
+    let (item, into) = reading?;
+    let stays = |item: &str| now.iter().any(|message| message.item == item);
+    if stays(&item) {
+        return Some((item, into));
+    }
+    let index = old.iter().position(|message| message.item == item)?;
+    let next = (index + 1..old.len()).find(|&next| stays(&old[next].item))?;
+    Some((old[next].item.clone(), top(index) + into - top(next)))
+}
+
 /// Where row `index`'s message starts among the rows, under what's over it
 /// in its row: the history's edge, a date, the space above a group. Those
 /// come and go as earlier history comes above, and the message itself is

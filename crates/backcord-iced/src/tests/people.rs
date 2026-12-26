@@ -530,6 +530,39 @@ fn the_header_shows_and_hides_the_profile_beside_a_dm_and_remembers_it() {
     assert_eq!(layout["profile_panel_hidden"], true);
 }
 
+/// The header's toggle hides the member list everywhere, and it's as it was
+/// left at the next start; where nothing lists members its shortcut changes
+/// nothing.
+#[test]
+fn a_hidden_member_list_stays_hidden_at_the_next_start() {
+    let toggle = || Message::Members(crate::members::Event::Toggle);
+    let (mut app, folder) = preview();
+    assert!(crate::header::members_shown(&app), "shown until hidden");
+    let _ = app.update(toggle());
+    assert!(!crate::header::members_shown(&app));
+    assert!(crate::layout::flush(folder.path()));
+
+    let mut app = super::start(&folder, true);
+    assert!(app.header.members_available);
+    assert!(!crate::header::members_shown(&app), "as it was left");
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    let _ = app.update(Message::Side(crate::sidebar::Event::Select("riley".into())));
+    assert!(!app.header.members_available);
+    let _ = app.update(toggle());
+    assert!(
+        app.layout.members_hidden,
+        "a DM with one person has no list"
+    );
+
+    let mut app = super::start(&folder, true);
+    let _ = app.update(toggle());
+    assert!(crate::header::members_shown(&app));
+    assert!(crate::layout::flush(folder.path()));
+    let app = super::start(&folder, true);
+    assert!(crate::header::members_shown(&app), "shown again, it stays");
+}
+
 /// A left click on a one-to-one DM's name or avatar in the header opens
 /// their card, as Discord's header does.
 #[test]

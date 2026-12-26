@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 
 use backcord_core::application::{Action, AppState};
 use backcord_core::sounds::Sound;
-use backcord_core::voice::Command;
 use backcord_iced_kit::i18n::tr;
 use iced::{Subscription, Task};
 
@@ -92,7 +91,32 @@ impl Timer {
     }
 }
 
-static TIMER: Mutex<Timer> = Mutex::new(Timer::new());
+/// Call Sleep Timer's clock.
+#[cfg(not(test))]
+fn timer() -> std::sync::MutexGuard<'static, Timer> {
+    static TIMER: Mutex<Timer> = Mutex::new(Timer::new());
+    lock(&TIMER)
+}
+
+/// The same for the tests, which share one process: each its own.
+#[cfg(test)]
+fn timer() -> std::sync::MutexGuard<'static, Timer> {
+    thread_local! {
+        static OWN: &'static Mutex<Timer> = Box::leak(Box::new(Mutex::new(Timer::new())));
+    }
+    lock(OWN.with(|own| *own))
+}
+
+/// Call Sleep Timer's time is up for the call in `room`, for a test.
+#[cfg(test)]
+pub(crate) fn time_is_up(room: &str) {
+    *timer() = Timer {
+        room: Some(room.to_owned()),
+        ends: Some(Instant::now()),
+        warned: true,
+    };
+}
+
 /// The clock's copy of [`MODE`]: it looks from another thread.
 static CLOCK_MODE: AtomicU8 = AtomicU8::new(0);
 thread_local! {
@@ -168,7 +192,7 @@ pub fn toggle(app: &App) -> bool {
 
 /// How long until Call Sleep Timer leaves the call, while it runs.
 pub fn timer_left() -> Option<Duration> {
-    let timer = lock(&TIMER);
+    let timer = timer();
     timer
         .ends
         .map(|ends| ends.saturating_duration_since(Instant::now()))
@@ -176,12 +200,12 @@ pub fn timer_left() -> Option<Duration> {
 
 /// The timer starts again at the next look.
 pub fn restart_timer() {
-    *lock(&TIMER) = Timer::new();
+    *timer() = Timer::new();
 }
 
 /// The timer stops for the call it runs for.
 pub fn stop_timer() {
-    lock(&TIMER).ends = None;
+    timer().ends = None;
 }
 
 /// The server a room is in, by its id.
@@ -267,7 +291,7 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     let on = [CallRules::SleepTimer, CallRules::InputModePerChannel]
         .into_iter()
         .any(|call_rules| page::is_on(prefs, call_rules));
-    let needed = (on && app.client.state().voice.active()) || BUSY.load(Ordering::Relaxed);
+    let needed = (on && call_room(app.client.state()).is_some()) || BUSY.load(Ordering::Relaxed);
     needed.then(|| {
         let looks = iced::time::every(EVERY);
         if app.win.settings.is_open() {
@@ -279,17 +303,17 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     })
 }
 
-/// The call Call Sleep Timer runs for, if it's on.
+/// The call Call Sleep Timer runs for, if it's on. One that dropped and is
+/// about to be joined again is still the same: its time goes on.
 fn timed_room(app: &App) -> Option<String> {
-    let voice = &app.client.state().voice;
-    let timed = voice.active() && page::is_on(&app.layout.prefs, CallRules::SleepTimer);
-    voice.room.clone().filter(|_| timed)
+    let timed = page::is_on(&app.layout.prefs, CallRules::SleepTimer);
+    call_room(app.client.state()).filter(|_| timed).cloned()
 }
 
 /// Whether a tick has something to do, in the timed call room if any.
 fn due(room: Option<&str>) -> bool {
     let mode = CLOCK_MODE.load(Ordering::Relaxed);
-    let timer = lock(&TIMER);
+    let timer = timer();
     timer.wants(room, Instant::now())
         || mode != WATCHED.load(Ordering::Relaxed)
         // Over: the clock stops.
@@ -308,12 +332,12 @@ fn tick(app: &mut App) -> Task<Message> {
     let room = timed_room(app);
 
     let due = {
-        let mut timer = lock(&TIMER);
+        let mut timer = timer();
         let lasts = Duration::from_secs(page::sleep_minutes(prefs) * 60);
         timer.step(room.as_deref(), lasts, now)
     };
 
-    let busy = lock(&TIMER).room.is_some();
+    let busy = timer().room.is_some();
     let mode = MODE.get();
     BUSY.store(busy || mode != 0, Ordering::Relaxed);
     WATCHED.store(mode, Ordering::Relaxed);
@@ -329,7 +353,7 @@ fn tick(app: &mut App) -> Task<Message> {
             ));
         }
         Due::Leave => {
-            app.client.dispatch(Action::Voice(Command::Leave));
+            app.client.dispatch(Action::LeaveCallByItself);
             tasks.push(app.shell.notices.note(
                 tr("Disconnected"),
                 tr("Call Sleep Timer's time was up.").into(),

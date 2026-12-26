@@ -454,6 +454,31 @@ fn the_sound_chosen_goes_to_the_worker() {
     assert_eq!(serde_json::from_str::<Control>(&line).unwrap(), muted);
 }
 
+/// Hide My Eyes used to reach a worker only as it started: turned on while
+/// a camera was shared, the eyes went on uncovered.
+#[test]
+fn hide_my_eyes_reaches_a_worker_going_on() {
+    let mut changes = crate::hide_eyes::changes();
+    changes.mark_unchanged();
+    let (input, mut feed) = std::io::pipe().unwrap();
+    // The job doesn't matter: its controls are read beside it. Off, as no
+    // test turns it on: it's the whole process's.
+    writeln!(feed, "none").unwrap();
+    serve(Box::new(BufReader::new(input)), &mut |_| {});
+    let eyes = Control::Eyes(crate::hide_eyes::Eyes {
+        on: false,
+        picture: None,
+    });
+    let line = serde_json::to_string(&eyes).unwrap();
+    assert_eq!(serde_json::from_str::<Control>(&line).unwrap(), eyes);
+    writeln!(feed, "{line}").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !changes.has_changed().unwrap() {
+        assert!(Instant::now() < deadline, "the worker didn't hear it");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Speakers chosen in the call reach a watching worker, the default
 /// ones as well.
 #[test]

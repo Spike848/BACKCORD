@@ -41,6 +41,28 @@ pub struct State {
     pub emojiplus: crate::emojiplus::State,
 }
 
+impl State {
+    /// The account was left: the members it saw and its dialogs go.
+    pub(crate) fn account_left(&mut self) {
+        let Self {
+            frozen_room,
+            frozen,
+            scan,
+            more,
+            // The look, whoever is signed in.
+            cover: _,
+            accent: _,
+            font: _,
+            font_shown: _,
+            emojiplus: _,
+        } = self;
+        *frozen_room = None;
+        frozen.clear();
+        *scan = None;
+        more.account_left();
+    }
+}
+
 /// Metadata Scanner's dialog: each file's name and, once read, what it
 /// says or why it couldn't be read.
 #[derive(Debug)]

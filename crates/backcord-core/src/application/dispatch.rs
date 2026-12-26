@@ -1298,6 +1298,7 @@ impl Application {
             }
             Action::UnlinkDiscord => {
                 if self.state.discord_linked && self.state.account.is_some() {
+                    self.state.sign_out_deletes = true;
                     vec![Effect::Backend(Command::Discord(DiscordCommand::Unlink))]
                 } else {
                     vec![]
@@ -1874,6 +1875,7 @@ impl Application {
             }
             Action::AnswerRequest(accept) => self.answer_request(accept),
             Action::Voice(voice::Command::Join(id)) => self.dispatch(Action::RequestJoinVoice(id)),
+            Action::LeaveCallByItself => self.leave_call_by_itself(),
             Action::Voice(command) => self.voice_command(command),
             Action::StreamPreview { room, user } => vec![Effect::Backend(Command::Discord(
                 DiscordCommand::StreamPreview { room, user },

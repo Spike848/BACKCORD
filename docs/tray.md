@@ -215,7 +215,8 @@ AppIndicator extension; without it closing quits.
 
 On Wayland a window comes to the front only with an xdg-activation token
 from input the compositor saw. KDE Plasma sends one just before a click on the
-icon or Open BACKCORD, and BACKCORD raises the window with it, as it does with
+icon, Open BACKCORD, Settings or Check for updates, and BACKCORD raises the
+window with it, as it does with
 a later start's token. Without one, as with Waybar, BACKCORD asks the compositor
 through winit's `request_user_attention`, and the compositor decides:
 Hyprland marks the window urgent, or focuses it with
@@ -227,7 +228,9 @@ The icon is `Shell_NotifyIconW` through `windows-sys`, already in the tree for
 winit, on a hidden window of the UI thread, whose messages winit's loop
 dispatches. A left click opens BACKCORD; a right click shows the menu at the
 pointer with `TrackPopupMenu`. When Explorer starts again it sends
-`TaskbarCreated`, and BACKCORD adds the icon again. If the notification area
+`TaskbarCreated`, and BACKCORD adds the icon again. Windows sends it too as
+the main display's scale changes, with the icon still there, which then can't
+be added again: it's only told anew (`put_back`). If the notification area
 won't take the icon, closing quits; BACKCORD offers it again each time what
 the icon shows changes.
 

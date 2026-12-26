@@ -213,6 +213,8 @@ pub struct Reconnects {
     retry: Duration,
     /// When the IDENTIFYs of the last [`IDENTIFY_WINDOW`] went.
     identifies: VecDeque<Instant>,
+    /// How this account's gateway went, told by its connections.
+    own: crate::gateway_stats::Own,
 }
 
 impl Default for Reconnects {
@@ -220,11 +222,20 @@ impl Default for Reconnects {
         Self {
             retry: FIRST_RETRY,
             identifies: VecDeque::new(),
+            own: crate::gateway_stats::Own::default(),
         }
     }
 }
 
 impl Reconnects {
+    /// For the gateway whose drops and sessions `own` hears of.
+    pub(crate) fn telling(own: crate::gateway_stats::Own) -> Self {
+        Self {
+            own,
+            ..Self::default()
+        }
+    }
+
     /// Counts an IDENTIFY about to go, or refuses it past [`IDENTIFY_LIMIT`].
     fn identify(&mut self, now: Instant) -> Result<()> {
         while self
@@ -238,7 +249,7 @@ impl Reconnects {
             return Err(TooManyIdentifies.into());
         }
         self.identifies.push_back(now);
-        crate::gateway_stats::identified();
+        self.own.identified();
         Ok(())
     }
 
@@ -454,6 +465,7 @@ impl Gateway {
         let (losing, lost) = watch::channel(false);
         let mut connection = Connection {
             losing,
+            own: reconnects.own.clone(),
             socket,
             inflater: Decompressor::default(),
             sequence: None,
@@ -1060,6 +1072,8 @@ impl Limiter {
 struct Connection {
     /// Says whether the connection is lost and its session waits to resume.
     losing: watch::Sender<bool>,
+    /// Hears as it drops and resumes.
+    own: crate::gateway_stats::Own,
     socket: Socket,
     inflater: Decompressor,
     sequence: Option<u64>,
@@ -1283,7 +1297,7 @@ impl Connection {
                         );
                         self.resumes = 0;
                         self.losing.send_replace(false);
-                        crate::gateway_stats::resumed();
+                        self.own.resumed();
                     }
                     _ => {}
                 }
@@ -1364,7 +1378,7 @@ impl Connection {
     /// `lost`; Discord then replays what was missed, ending with RESUMED.
     /// Passes on `lost` when the session can't resume.
     async fn resume(&mut self, lost: anyhow::Error) -> Result<()> {
-        crate::gateway_stats::dropped(&lost);
+        self.own.dropped(&lost);
         // A bot's session never said a platform, so none can have changed.
         let said = if self.bot {
             client::emulated()
@@ -1719,6 +1733,7 @@ mod tests {
             bot: false,
             wire: 0,
             json: 0,
+            own: crate::gateway_stats::Own::default(),
         };
         let message = json!({
             "op": DISPATCH,

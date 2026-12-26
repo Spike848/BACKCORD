@@ -94,6 +94,24 @@ fn straight(native: &[u8]) -> Vec<u8> {
     pixels
 }
 
+/// The order of the bytes of a frame [`Player`] made ([`paint::to_native`]).
+pub fn frame_order() -> backcord_core::dominant_colour::Order {
+    if crate::renderer::gpu() {
+        backcord_core::dominant_colour::Order::Rgba
+    } else {
+        backcord_core::dominant_colour::Order::Bgra
+    }
+}
+
+/// A pixel's own colour, its bytes in `order`.
+pub fn colour_of(pixel: &[u8], order: backcord_core::dominant_colour::Order) -> Option<[u8; 3]> {
+    let pixel = match order {
+        backcord_core::dominant_colour::Order::Rgba => pixel.to_vec(),
+        backcord_core::dominant_colour::Order::Bgra => straight(pixel),
+    };
+    pixel.first_chunk().copied()
+}
+
 /// A picture's pixels as a byte slice that keeps the picture alive.
 struct PictureBytes(Arc<Picture>);
 

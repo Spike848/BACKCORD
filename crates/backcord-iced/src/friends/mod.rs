@@ -89,6 +89,17 @@ pub struct Friends {
 }
 
 impl Friends {
+    /// The account was left: what was typed, its group and its link go. The
+    /// asks count on, so none is answered for the next one.
+    pub(crate) fn account_left(&mut self) {
+        *self = Self {
+            all: self.all,
+            note_closed: self.note_closed,
+            link_ask: self.link_ask.wrapping_add(1),
+            ..Self::default()
+        };
+    }
+
     /// Something is asked of friend links: its number, which its answer has.
     fn ask_link(&mut self) -> u64 {
         self.link_ask = self.link_ask.wrapping_add(1);

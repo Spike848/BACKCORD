@@ -210,8 +210,7 @@ impl SideSeen {
         let mut hasher = DefaultHasher::new();
         let server = match &state.navigation {
             Navigation::DirectMessages | Navigation::Favorites => {
-                if extras.last_online || backcord_core::backcord_discord::people_plus::streaks_on()
-                {
+                if extras.last_online || extras.streaks {
                     return None;
                 }
                 state.pinned.hash(&mut hasher);

@@ -539,7 +539,11 @@ fn a_message_that_didnt_go_can_be_taken_back() {
 /// missed, the edit closed, if it didn't.
 #[test]
 fn a_scheduled_message_burst_joins_leaves_the_queue_once() {
-    for saved in [true, false] {
+    for (saved, why) in [
+        (true, ""),
+        (false, "Discord refused it"),
+        (false, chat::STOPPED_UNANSWERED),
+    ] {
         let mut app = discord_channel();
         let room = "discord:10:11".to_owned();
         app.state.scheduled.list.push(ScheduledMessage {
@@ -566,10 +570,14 @@ fn a_scheduled_message_burst_joins_leaves_the_queue_once() {
         app.apply(Event::EditResult {
             room,
             item: "d:6".into(),
-            result: if saved { Ok(()) } else { Err("no".into()) },
+            result: if saved { Ok(()) } else { Err(why.into()) },
         });
         assert!(app.state.edit().is_none());
         assert_eq!(app.state.scheduled.list.is_empty(), saved);
+        if let [missed] = app.state.scheduled.list.as_slice() {
+            // Refused, it surely didn't go.
+            assert_eq!(missed.maybe_sent, chat::may_have_gone(why), "{why}");
+        }
         assert_eq!(app.state.scheduled.missed.is_empty(), saved);
         assert!(
             app.dispatch(Action::Schedule(ScheduleAction::Due))

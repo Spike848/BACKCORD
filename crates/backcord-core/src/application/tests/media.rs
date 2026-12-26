@@ -110,6 +110,35 @@ fn videos_play_in_the_open_room_until_it_closes() {
     assert!(app.state.video.is_none(), "leaving the room stops it");
 }
 
+/// Speakers chosen as something plays take it along; with nothing playing,
+/// or the same ones again, nothing is asked.
+#[test]
+fn what_plays_moves_to_the_speakers_chosen() {
+    let mut app = connected();
+    let choose = |app: &mut Application, id: &str| {
+        let effects = app.apply(Event::Voice(crate::voice::State {
+            speaker: Some(id.into()),
+            ..Default::default()
+        }));
+        effects
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(Command::PlayOn(speakers)) => speakers,
+                _ => None,
+            })
+            .collect::<Vec<String>>()
+    };
+    assert!(choose(&mut app, "one").is_empty(), "nothing plays");
+    app.state.voice_message = Some(chat::VoicePlayback {
+        room: "dm".into(),
+        item: "d:1".into(),
+        playing: true,
+        ..Default::default()
+    });
+    assert_eq!(choose(&mut app, "two"), ["two"]);
+    assert!(choose(&mut app, "two").is_empty(), "there already");
+}
+
 #[test]
 fn a_voice_message_plays_and_pauses_one_at_a_time() {
     let mut app = connected();

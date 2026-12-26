@@ -198,7 +198,8 @@ About's "Install updates automatically" switch stays greyed out and off.
   Unless its SHA-256 matches the release's signed `SHA256SUMS.txt` it is
   deleted. It
   then runs once with `--smoke-test` (a minute at most), so a build that
-  can't start on this computer never replaces one that can. It is renamed
+  can't start on this computer never replaces one that can. A check that runs
+  out of time refuses the update too, as no old file is kept. It is renamed
   over the old file, which is atomic on one filesystem, and BACKCORD
   restarts into that path. The running program keeps the old file open
   until then.
@@ -216,12 +217,21 @@ About's "Install updates automatically" switch stays greyed out and off.
 - **Windows' portable ZIP**, any other copy on Windows x64 whose folder can
   be written to. The release's `BACKCORD-VERSION-windows-x64.zip` is
   downloaded to the temporary folder and checked the same way, and its
-  `backcord.exe` is unpacked to `.backcord-update.exe`: the ZIP keeps
+  `backcord.exe` is unpacked to `.backcord-update-PID-N.exe`, a name of its
+  own for each window and attempt: the ZIP keeps
   everything in one folder, `BACKCORD-VERSION-windows-x64/`, so the program
   is looked for at the top or one folder down, `BACKCORD.exe` in any case,
-  or else the one program there. Once BACKCORD has quit, the running program
+  or else the one program there. It then runs once with `--smoke-test`, as the
+  AppImage does; one that doesn't pass is deleted, and the page says why. A
+  check still running after a minute (a slow disk, an antivirus reading the
+  whole program first) is stopped, noted in the log, and the update goes on. Once
+  BACKCORD has quit, the running program
   is renamed to `.backcord-old.exe`, which Windows allows, the new one takes
-  its name, and BACKCORD starts again; the next start removes the old one.
+  its name, and BACKCORD starts again; the next start removes the old one. If
+  the new one can't be started then (an antivirus took it, a rule blocks it),
+  the old one gets its name back and starts instead (`install::put_in_place`).
+  If it can't get its name back either, it starts from `.backcord-old.exe`,
+  and a new one that never went in is kept beside it.
   A name with a version in it, such as `BACKCORD-1.3.1-windows-x64.exe`,
   takes the new version instead (`versioned_name`), unless another file
   already has that name; `BACKCORD.exe` stays as it is. On Windows a
@@ -248,8 +258,8 @@ About's "Install updates automatically" switch stays greyed out and off.
 An update cut off halfway, by a crash or the power, is done again from About:
 until its last step the old program is untouched. What it left is removed by a
 start more than three days later (`remove_leftovers`): downloads, installers
-and logs in `%TEMP%\backcord-update`, and a `.backcord-update.exe` never put in
-place. A Setup cut off halfway leaves the old program or the new one; running it again
+and logs in `%TEMP%\backcord-update`, and a `.backcord-update-PID-N.exe` never
+put in place. A Setup cut off halfway leaves the old program or the new one; running it again
 finishes, and removes the `is-*.tmp` file the first left. One gap stays: the
 power going between a portable update's two renames leaves the old program
 under `.backcord-old.exe` alone, to be renamed by hand.
@@ -265,7 +275,11 @@ start-up check) is shown on the page with the old BACKCORD still running and
 the downloaded file removed. Cancel stops a download that is still going.
 Before anything is downloaded, `src/update/signature.rs` checks the sums'
 signature, so a release someone changed on GitHub isn't installed; the sums
-then catch a broken or cut-off download.
+then catch a broken or cut-off download. A portable copy's program is unpacked
+from the file that was hashed, still open, which on Windows no other program can
+write to meanwhile. The installer is started by its path, so it's hashed again
+just before, and held open against changes until BACKCORD ends. An AppImage is
+closed before it's tried, as Linux runs no file that's open for writing.
 
 The window ends with `backcord_iced::Exit::Update`, and `main::finish_update`
 finishes it once the window, the tray icon and the session are gone. Test it
@@ -280,12 +294,17 @@ answered. It shows where a copy replaces itself: not for a package manager's,
 whose own command does it, nor for a build from source.
 
 - **Which one** (`src/update/go_back.rs`): the version that installed a newer
-  one on this PC, whose tag is kept as an update becomes ready
+  one on this PC, whose tag is kept once the update is in place
   (`ran_before` in `layout.json`, not in a backup), else the newest listed
   release older than this one, and the question says which of the two it is.
   With its file or signature missing the reason shows; it goes no further
   back than that. From a stable version a nightly is offered only if it ran
-  here. A version put in by hand isn't known to have run.
+  here. A version put in by hand isn't known to have run. The version that
+  leaves hands its tag to the one it starts, in `BACKCORD_UPDATED_FROM`, and
+  that one notes it if it's newer (`go_back::came_from`), so an update that
+  fails leaves the tag that was there. When BACKCORD quits with an update
+  waiting, nothing starts to note it: it's noted once the swap is done, or, for
+  the installer, as Setup starts, whose end nobody waits for.
 - **How**: it's fetched again from its release and goes through the update's
   own path (`install::prepare`): the sums signed by a key this build trusts,
   with that release's tag in the signed comment, and the file's SHA-256 among

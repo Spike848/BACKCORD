@@ -249,13 +249,26 @@ pub(super) fn badge_farm_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-badge-farm.json"))
 }
 
-/// BadgeFarmer's ledger for this login, as [`keep_badge_farm`] kept it. It
-/// reads the disk, so callers read it off the async threads.
-pub fn badge_farm<T: DeserializeOwned>() -> Option<T> {
-    read_sealed(&badge_farm_file()?, "BadgeFarmer's ledger")
+/// BadgeFarmer's ledger for this login, as [`keep_badge_farm`] kept it, or
+/// `Some(None)` without one; none when there may be one that can't be read
+/// now, which a new one mustn't take the place of. It reads the disk, so
+/// callers read it off the async threads.
+pub fn read_badge_farm<T: DeserializeOwned>() -> Option<Option<T>> {
+    let Some(file) = badge_farm_file() else {
+        return Some(None);
+    };
+    if waits_for_key() {
+        return None;
+    }
+    let read = read_sealed(&file, "BadgeFarmer's ledger");
+    if read.is_none() && unread(&mine(&file)) {
+        return None;
+    }
+    Some(read)
 }
 
-/// Keeps BadgeFarmer's ledger for this login, encrypted.
+/// Keeps BadgeFarmer's ledger for this login, encrypted. Only once
+/// [`read_badge_farm`] said what there was.
 pub fn keep_badge_farm(ledger: &impl Serialize) {
     let Some(file) = badge_farm_file() else {
         return;
@@ -326,17 +339,83 @@ pub fn scheduled_messages<T: DeserializeOwned>() -> Option<T> {
 pub fn read_scheduled_messages<T: DeserializeOwned + Default>() -> Option<T> {
     // Switched away from and back while it couldn't be written: what's on disk
     // is older.
-    keep_unkept_scheduled();
+    keep_unkept_scheduled(false);
     let unkept = lock(&UNKEPT);
     if let Some(unkept) = unkept.iter().find(|unkept| unkept.owner.linked()) {
         return T::deserialize(&unkept.queue).ok();
     }
     drop(unkept);
-    let read = scheduled_messages();
-    if read.is_none() && scheduled_messages_file().is_some_and(|file| unread(&mine(&file))) {
+    if waits_for_key() {
         return None;
     }
-    Some(read.unwrap_or_default())
+    let Some(file) = scheduled_messages_file() else {
+        return Some(T::default());
+    };
+    // Those scheduled before the queue was read, still not on disk.
+    let changes = SCHEDULED_EARLY.changes_to(&file);
+    if changes.is_empty() {
+        let read = scheduled_messages();
+        if read.is_none() && unread(&mine(&file)) {
+            return None;
+        }
+        return Some(read.unwrap_or_default());
+    }
+    let read = scheduled_messages::<Vec<serde_json::Value>>();
+    if read.is_none() && unread(&mine(&file)) {
+        return None;
+    }
+    let mut queue = read.unwrap_or_default();
+    for change in changes {
+        change(&mut queue);
+    }
+    serde_json::from_value(serde_json::Value::Array(queue)).ok()
+}
+
+/// The queue's file, changed by what's scheduled before the queue could be
+/// read ([`change_scheduled_soon`]).
+static SCHEDULED_EARLY: Soon<Vec<serde_json::Value>> = Soon::new(
+    "the scheduled messages",
+    Vec::is_empty,
+    false,
+    NotKept::Scheduled,
+);
+
+/// Has the `messages` scheduled before this login's queue could be read, as
+/// while its files have no key, join it soon: they take the place of those
+/// whose `id` is one of `ids`, and the rest of the queue stays. They wait for
+/// the key, a switch and BACKCORD's end as the bookmarks do. Whether a login's
+/// are kept.
+pub fn change_scheduled_soon(ids: Vec<u64>, messages: &[impl Serialize]) -> bool {
+    let Some(file) = scheduled_messages_file() else {
+        return false;
+    };
+    let messages = messages.iter().map(serde_json::to_value);
+    let messages = match messages.collect::<serde_json::Result<Vec<_>>>() {
+        Ok(messages) => messages,
+        Err(error) => {
+            tracing::warn!(%error, "could not keep the scheduled messages");
+            return false;
+        }
+    };
+    let change = move |queue: &mut Vec<serde_json::Value>| {
+        queue.retain(|kept| !kept["id"].as_u64().is_some_and(|id| ids.contains(&id)));
+        queue.extend(messages.iter().cloned());
+    };
+    // A whole queue still waits to be written, from before a switch away and
+    // back: they join that one, which would land over them.
+    let mut unkept = lock(&UNKEPT);
+    if let Some(unkept) = unkept.iter_mut().find(|unkept| unkept.owner.linked())
+        && let Some(queue) = unkept.queue.as_array_mut()
+    {
+        change(queue);
+        unkept.number = next_number();
+    } else {
+        drop(unkept);
+        return SCHEDULED_EARLY.change(file, change);
+    }
+    drop(unkept);
+    wake_keeper();
+    true
 }
 
 /// A queue of scheduled messages not written yet, and whose it is: the thread
@@ -370,13 +449,23 @@ impl Unkept {
 
 /// Whether scheduled messages wait to be written.
 pub(super) fn scheduled_unkept() -> bool {
-    !lock(&UNKEPT).is_empty()
+    !lock(&UNKEPT).is_empty() || SCHEDULED_EARLY.waits()
+}
+
+/// Takes back the queues that wait but those of who's `kept`.
+pub(super) fn forget_scheduled(kept: impl Fn(&Owner) -> bool) {
+    SCHEDULED_EARLY.forget(&kept);
+    lock(&UNKEPT).retain(|unkept| kept(&unkept.owner));
 }
 
 /// Writes the scheduled messages that wait to be. One that can't be stays for
-/// the next try, and the window hears of it once.
-pub(super) fn keep_unkept_scheduled() {
+/// the next try, and the window hears of it once. The `last` time there is,
+/// another BACKCORD changing the file isn't waited for ([`Soon::write`]).
+pub(super) fn keep_unkept_scheduled(last: bool) {
     let _writing = lock(&WRITING_SCHEDULED);
+    // Never beside a whole queue of the same login's ([`scheduled_waits`]),
+    // but for one queued since these began, which is written after them.
+    SCHEDULED_EARLY.write(last);
     let waiting = lock(&UNKEPT).clone();
     for unkept in waiting {
         let Unkept {
@@ -388,9 +477,16 @@ pub(super) fn keep_unkept_scheduled() {
         let Some(at) = waiting.iter().position(|one| one.number == unkept.number) else {
             continue;
         };
-        let Err(error) = written else {
-            waiting.remove(at);
-            continue;
+        let error = match written {
+            Ok(kept) => {
+                waiting.remove(at);
+                drop(waiting);
+                if !kept {
+                    lost("the scheduled messages");
+                }
+                continue;
+            }
+            Err(error) => error,
         };
         tracing::warn!(%error, "could not keep the scheduled messages yet");
         let told = std::mem::replace(&mut waiting[at].told, true);
@@ -415,11 +511,16 @@ pub fn keep_scheduled_soon(queue: Option<&impl Serialize>) {
     }
 }
 
+/// A number no other queue in [`UNKEPT`] has.
+fn next_number() -> u64 {
+    static NUMBERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NUMBERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Puts the queue among those to write, in place of this login's before it;
 /// its number. None without a login whose files are read: without its key
 /// nothing was read, and "none" would delete what it kept.
 fn scheduled_waits(queue: Option<&impl Serialize>) -> Option<u64> {
-    static NUMBERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let file = scheduled_messages_file()?;
     let (owner, key) = keeping()?;
     let queue = match queue {
@@ -428,8 +529,10 @@ fn scheduled_waits(queue: Option<&impl Serialize>) -> Option<u64> {
             .ok()?,
         None => serde_json::Value::Array(Vec::new()),
     };
-    let number = NUMBERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let number = next_number();
     let mut unkept = lock(&UNKEPT);
+    // It has what was scheduled before it was read, as it is by now.
+    SCHEDULED_EARLY.forget(|owner| !owner.linked());
     unkept.retain(|unkept| !unkept.owner.linked());
     unkept.push(Unkept {
         number,
@@ -449,7 +552,7 @@ pub(super) fn keep_scheduled_messages(queue: Option<&impl Serialize>) -> bool {
     let Some(number) = scheduled_waits(queue) else {
         return true;
     };
-    keep_unkept_scheduled();
+    keep_unkept_scheduled(false);
     !lock(&UNKEPT).iter().any(|unkept| unkept.number == number)
 }
 

@@ -38,6 +38,14 @@ const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 /// The most connections still sending their request at once.
 const READING: usize = 64;
 
+/// The page's own script: it loads the page again every 20 seconds while
+/// nothing is typed. A file, so that [`POLICY`] lets no script written into
+/// the page run.
+const SCRIPT: &str = "setInterval(()=>{if(![...document.querySelectorAll('[name=channel],textarea')].some(e=>e.value))location.replace('./')},20000)";
+/// What the browser may do on the panel: only its own script and forms, in no
+/// other page's frame, and nothing from anywhere else.
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
 /// What the panel shows and acts on.
 pub struct Panel {
     pub status: Arc<Mutex<Status>>,
@@ -279,7 +287,7 @@ impl Answer {
 
     fn bytes(&self) -> Vec<u8> {
         let mut head = format!(
-            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n",
+            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nContent-Security-Policy: {POLICY}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n",
             self.status,
             self.kind,
             self.body.len()
@@ -344,6 +352,12 @@ pub fn route(panel: &Panel, request: &Request) -> Result<Answer, (String, String
             &panel.form,
             request.query("said").unwrap_or(""),
         )),
+        ("GET", "/panel.js") => Answer {
+            status: "200 OK",
+            kind: "text/javascript; charset=utf-8",
+            headers: Vec::new(),
+            body: SCRIPT.to_owned(),
+        },
         ("GET", "/status.json") => Answer {
             status: "200 OK",
             kind: "application/json",
@@ -417,9 +431,7 @@ fn deletion(html: &mut String, key: &str, title: &str, of: &str, action: &str, r
 pub fn page(status: &Status, key: &str, said: &str) -> String {
     let mut html = String::from(
         "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>\
-         <title>BACKCORD headless</title><script>\
-         setInterval(()=>{if(![...document.querySelectorAll('[name=channel],textarea')].some(e=>e.value))location.replace('./')},20000)\
-         </script><style>\
+         <title>BACKCORD headless</title><script src=panel.js></script><style>\
          body{font:14px system-ui,sans-serif;background:#1e1f22;color:#dbdee1;margin:24px;max-width:900px}\
          h1{font-size:20px}h2{font-size:15px;margin-top:22px;color:#b5bac1}td{padding:2px 12px 2px 0}\
          input,textarea,button{font:inherit;background:#2b2d31;color:#dbdee1;border:1px solid #3f4147;border-radius:4px;padding:6px}\
@@ -742,6 +754,32 @@ mod tests {
             )),
         );
         assert_eq!(send.err(), Some(("1".to_owned(), "hi".to_owned())));
+    }
+
+    /// Words of a server's, a plug-in's or an account's on the page can't run
+    /// as a script there, even if one weren't escaped.
+    #[test]
+    fn the_page_runs_its_own_script_alone() {
+        let panel = panel();
+        let (place, cookie) = (&panel.place, &panel.cookie);
+        let get = |path: &str| {
+            let asked = format!("GET /{place}{path} HTTP/1.1\r\nCookie: bkpanel={cookie}\r\n\r\n");
+            route(&panel, &request(&asked)).expect("an answer")
+        };
+        let page = get("/");
+        assert_eq!(page.body.matches("<script").count(), 1);
+        assert!(page.body.contains("<script src=panel.js></script>"));
+        let sent = String::from_utf8(page.bytes()).expect("text");
+        let (head, _) = sent.split_once("\r\n\r\n").expect("a head");
+        assert!(head.contains("script-src 'self';"), "{head}");
+        assert!(head.contains("X-Content-Type-Options: nosniff"), "{head}");
+        let script = get("/panel.js");
+        assert_eq!(script.body, SCRIPT);
+        assert!(script.kind.starts_with("text/javascript"));
+        // As the rest of the panel, only for who signed in.
+        let asked = format!("GET /{place}/panel.js HTTP/1.1\r\n\r\n");
+        let refused = route(&panel, &request(&asked)).expect("an answer");
+        assert_eq!(refused.status, "403 Forbidden");
     }
 
     /// It went in the clear, where the window sends encrypted.

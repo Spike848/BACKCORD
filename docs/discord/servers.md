@@ -233,7 +233,8 @@ The dialog asks for one at once with the defaults of Discord's dialog,
 7 days and any number of uses, and makes another when asked with its
 other choices. Discord answers 204, with no invite, when a server paused
 invites, which the dialog says. A channel's invite lands people in it. A
-server's lands them in the open channel when that's in the server, else
+server's lands them in the open channel when that's in the server (an open
+thread's channel, as an invite can't be to a thread), else
 in the first of its channels in Discord's order; each only where the
 account may see the channel and create invites (`CREATE_INSTANT_INVITE`),
 and the choice shows only then. docs.discord.food doesn't say which
@@ -793,7 +794,9 @@ Leaving the voice or stage channel of an event under way that this
 account may manage asks "Do you want to also end the event?" ("If no one
 is in the channel, the event will automatically end once it feels
 lonely."): Yes, end the event sends `status` 3 and leaves, No, just
-disconnect leaves, Escape stays (`AppState::end_event`).
+disconnect leaves, Escape stays (`AppState::end_event`). A call that leaves by
+itself, with Call Sleep Timer, Leave when alone or Auto Disconnect, asks
+nothing and leaves the event running (`Action::LeaveCallByItself`).
 
 When an event this account is interested in (or in the occurrence it
 shows) starts, a desktop notification says so as Discord's: "Your event

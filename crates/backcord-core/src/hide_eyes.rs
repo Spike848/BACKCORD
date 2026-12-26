@@ -4,18 +4,25 @@
 //! (Markuš et al., "Object Detection with Pixel Intensity Comparisons
 //! Organized in Decision Trees"), its `facefinder` built in
 //! (`facefinder.bin`, MIT, `facefinder.LICENSE`): plain Rust,
-//! no library, on a quarter-size grey copy of the picture. Where no face
-//! has been found for a moment, the whole picture is a mark of BACKCORD's
-//! own, or a picture chosen, so nothing of the room shows either.
+//! no library, on a quarter-size grey copy of each picture: none goes on
+//! that wasn't looked through. With no face found, or one that was there
+//! lost, the whole picture is a mark of BACKCORD's own, or a picture chosen,
+//! so nothing of the room shows either.
 //!
 //! Off, a picture passes through untouched with no copy. It's
 //! process-wide, set by the window and read by the camera's thread; a Go
-//! Live worker sharing a camera hears it through [`ENV`].
+//! Live worker sharing a camera hears it through [`ENV`] as it starts, and
+//! each change after ([`Eyes`]).
 
-use std::sync::{
-    Mutex, OnceLock,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    sync::{
+        LazyLock, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Instant,
 };
+
+use tokio::sync::watch;
 
 use crate::{camera::Sink, picture::I420};
 
@@ -38,18 +45,67 @@ const SEARCH_WIDTH: usize = 320;
 /// How sure a face must be: the sum of its cluster's scores, as pico's
 /// own sample takes it.
 const SURE: f32 = 5.0;
-/// Faces are looked for on every other picture; the mark shows after this
-/// many looks in a row find none (about half a second at 30 fps).
-const LOOK_EVERY: u64 = 2;
-const MISSES: u32 = 8;
+/// A face not found keeps its place covered, wider each time, for this many
+/// pictures (a tenth of a second at 30 fps); then the mark shows.
+const HELD: u32 = 3;
+/// Only one found in this many in a row brings the mark once lost: a hit in
+/// a picture or two may be no face at all. Its place stays covered instead,
+/// until it has left.
+const STEADY: u32 = 3;
+/// Its band widens for this many pictures at most, by then to nearly a side
+/// of the face all round.
+const WIDENS: u32 = 6;
+/// One not found again in this many (three seconds) has left: the mark goes
+/// if others are in view.
+const GONE: u32 = 90;
+/// After a look, it rests for this many times as long as the look took,
+/// from its start: looking takes a third of a processor at most, and a slow
+/// one films fewer pictures rather than send one not looked through.
+const RESTS: u32 = 3;
 /// The side of a square of noise, in pixels.
 const GRAIN: usize = 6;
 /// The largest picture taken for the mark, either side.
 const PICTURE_SIDE: u32 = 4096;
 
+/// Told of each change, for a stream worker going on to hear it.
+static CHANGED: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::Sender::new(()));
+
+/// Changes of what [`Eyes::now`] gives.
+pub fn changes() -> watch::Receiver<()> {
+    CHANGED.subscribe()
+}
+
+/// The switch and the picture chosen, as a stream worker is told them.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Eyes {
+    pub on: bool,
+    pub picture: Option<std::path::PathBuf>,
+}
+
+impl Eyes {
+    /// What's chosen in this process now.
+    pub fn now() -> Self {
+        Self {
+            on: on(),
+            picture: picture_path(),
+        }
+    }
+
+    /// Makes it this process's choice: on first, before a picture is read.
+    #[cfg(feature = "discord")]
+    pub(crate) fn apply(self) {
+        set(self.on);
+        if let Err(error) = set_picture(self.picture.as_deref()) {
+            tracing::warn!(error, "Hide My Eyes shows its mark instead of the picture");
+            let _ = set_picture(None);
+        }
+    }
+}
+
 /// Turns it on or off, from the next picture on.
 pub fn set(on: bool) {
     ON.store(on);
+    CHANGED.send_replace(());
 }
 
 pub fn on() -> bool {
@@ -86,6 +142,7 @@ pub fn set_picture(path: Option<&std::path::Path>) -> Result<(), String> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = path.map(Into::into);
     PICTURE_TURN.fetch_add(1, Ordering::Relaxed);
+    CHANGED.send_replace(());
     Ok(())
 }
 
@@ -265,13 +322,28 @@ impl Face {
     /// The eyes sit a little over the square's middle, about a third of
     /// its side apart; the band is wider and taller than them.
     pub fn eye_band(&self, width: usize, height: usize) -> (usize, usize, usize, usize) {
+        self.band(width, height, 0.0)
+    }
+
+    /// [`Self::eye_band`] with `margin` pixels more on each side.
+    fn band(&self, width: usize, height: usize, margin: f32) -> (usize, usize, usize, usize) {
         let clamp = |value: f32, most: usize| (value.max(0.0) as usize).min(most);
         (
-            clamp(self.column - 0.45 * self.size, width),
-            clamp(self.row - 0.24 * self.size, height),
-            clamp(self.column + 0.45 * self.size, width),
-            clamp(self.row + 0.06 * self.size, height),
+            clamp(self.column - 0.45 * self.size - margin, width),
+            clamp(self.row - 0.24 * self.size - margin, height),
+            clamp(self.column + 0.45 * self.size + margin, width),
+            clamp(self.row + 0.06 * self.size + margin, height),
         )
+    }
+
+    /// It in a picture `scale` times as large.
+    fn times(&self, scale: f32) -> Self {
+        Self {
+            row: self.row * scale,
+            column: self.column * scale,
+            size: self.size * scale,
+            score: self.score,
+        }
     }
 }
 
@@ -290,6 +362,37 @@ fn detect_with(cascade: &Cascade, grey: &Grey<'_>) -> Vec<Face> {
         .into_iter()
         .filter(|face| face.score >= SURE)
         .collect()
+}
+
+/// The face `lost` in `grey`, looked for closer than [`detect`] does, about
+/// where it was and as large; none when it isn't surely there.
+fn detect_near(grey: &Grey<'_>, lost: &Face) -> Option<Face> {
+    let cascade = faces_cascade()?;
+    let mut found = Vec::new();
+    for grown in [0.8, 0.9, 1.0, 1.1, 1.25] {
+        let size = lost.size * grown;
+        let step = (size * 0.05).max(1.0);
+        for down in -6_i8..=6 {
+            for across in -6_i8..=6 {
+                let (row, column) = (
+                    (lost.row + f32::from(down) * step) as i32,
+                    (lost.column + f32::from(across) * step) as i32,
+                );
+                if let Some(score) = cascade.classify(row, column, size as i32, grey)
+                    && score > 0.0
+                {
+                    found.push(Face {
+                        row: row as f32,
+                        column: column as f32,
+                        size,
+                        score,
+                    });
+                }
+            }
+        }
+    }
+    // The surest is the first.
+    cluster(found).into_iter().find(|face| face.score >= SURE)
 }
 
 /// Every face found, however unsure.
@@ -464,15 +567,114 @@ fn mark(width: u32, height: u32, picture: Option<&image::RgbaImage>) -> Planes {
     planes
 }
 
+/// A face followed from one picture to the next.
+#[derive(Clone, Copy, Debug)]
+struct Followed {
+    face: Face,
+    /// The pictures in a row it was found in, up to [`STEADY`], where it
+    /// stays.
+    finds: u32,
+    /// The pictures in a row it wasn't found in.
+    misses: u32,
+}
+
+impl Followed {
+    fn new(face: Face) -> Self {
+        Self {
+            face,
+            finds: 1,
+            misses: 0,
+        }
+    }
+
+    fn found(&mut self, face: Face) {
+        self.face = face;
+        self.finds = (self.finds + 1).min(STEADY);
+        self.misses = 0;
+    }
+
+    fn missed(&mut self) {
+        self.misses += 1;
+        if !self.steady() {
+            self.finds = 0;
+        }
+    }
+
+    /// Whether it's surely a face, whose loss brings the mark.
+    fn steady(&self) -> bool {
+        self.finds >= STEADY
+    }
+
+    /// The band over its eyes, wider and taller by each picture that missed
+    /// it: it may have moved since.
+    fn band(&self, width: usize, height: usize) -> (usize, usize, usize, usize) {
+        let margin = 0.15 * self.misses.min(WIDENS) as f32 * self.face.size;
+        self.face.band(width, height, margin)
+    }
+
+    /// How far `found` is from where it was, in sides of it; none when it's
+    /// too far, or too large or small, to be the same face.
+    fn far(&self, found: &Face) -> Option<f32> {
+        let far = (self.face.row - found.row).hypot(self.face.column - found.column)
+            / self.face.size.max(1.0);
+        let reach = (0.5 + 0.1 * self.misses as f32).min(2.0);
+        let grown = found.size / self.face.size.max(1.0);
+        (far <= reach && (0.4..=2.5).contains(&grown)).then_some(far)
+    }
+}
+
+/// Goes on with the faces `followed` from those `found` in the next picture:
+/// each is the nearest of them, or what `again` finds looking closer where it
+/// was, or missed once more. Those found that were none of them are new.
+fn follow(followed: &mut Vec<Followed>, found: &[Face], again: impl Fn(&Face) -> Option<Face>) {
+    let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+    for (at, one) in followed.iter().enumerate() {
+        for (which, face) in found.iter().enumerate() {
+            if let Some(far) = one.far(face) {
+                pairs.push((far, at, which));
+            }
+        }
+    }
+    // What was hit once and lost takes no face from one surely followed.
+    let stale = |at: usize| followed[at].misses > 0 && !followed[at].steady();
+    pairs.sort_by(|a, b| stale(a.1).cmp(&stale(b.1)).then(a.0.total_cmp(&b.0)));
+    let mut whose: Vec<Option<usize>> = vec![None; found.len()];
+    let mut seen = vec![false; followed.len()];
+    for (_, at, which) in pairs {
+        if !seen[at] && whose[which].is_none() {
+            seen[at] = true;
+            whose[which] = Some(at);
+        }
+    }
+    for (at, one) in followed.iter_mut().enumerate() {
+        if let Some(which) = whose.iter().position(|whose| *whose == Some(at)) {
+            one.found(found[which]);
+            continue;
+        }
+        // Another's face beside it isn't it.
+        match again(&one.face).filter(|face| found.iter().all(|other| face.overlap(other) <= 0.2)) {
+            Some(face) => one.found(face),
+            None => one.missed(),
+        }
+    }
+    followed.retain(|one| one.misses <= GONE);
+    let new = found
+        .iter()
+        .zip(&whose)
+        .filter(|(_, whose)| whose.is_none());
+    followed.extend(new.map(|(face, _)| Followed::new(*face)));
+}
+
 /// What `hiding`'s sink keeps from one picture to the next.
 struct Hider {
     grey: Vec<u8>,
     copy: Planes,
-    faces: Vec<Face>,
-    /// Looks in a row that found none; starts past [`MISSES`], so the
-    /// mark shows until a face is found.
-    missed: u32,
-    pictures: u64,
+    /// The faces in view, and those lost lately.
+    faces: Vec<Followed>,
+    /// The size of the pictures they were found in.
+    size: (u32, u32),
+    /// Until when no picture is looked through, nor sent.
+    rests: Option<Instant>,
     noise: Noise,
     /// The mark made, and the turn of the picture chosen it was made of.
     mark: Option<(Planes, u64)>,
@@ -487,18 +689,19 @@ impl Hider {
             grey: Vec::new(),
             copy: Planes::default(),
             faces: Vec::new(),
-            missed: MISSES + 1,
-            pictures: 0,
+            size: (0, 0),
+            rests: None,
             noise: Noise(seed | 1),
             mark: None,
         }
     }
 
-    /// Looks for faces in `picture`, every [`LOOK_EVERY`] pictures.
+    /// Looks for faces in the whole of `picture`, and closer where one it
+    /// followed isn't found.
     fn look(&mut self, picture: &I420<'_>) {
-        self.pictures += 1;
-        if !self.pictures.is_multiple_of(LOOK_EVERY) && self.pictures > 1 {
-            return;
+        if self.size != (picture.width, picture.height) {
+            self.size = (picture.width, picture.height);
+            self.faces.clear();
         }
         let (width, height) = (picture.width as usize, picture.height as usize);
         let stride = picture.strides[0] as usize;
@@ -517,28 +720,36 @@ impl Hider {
             width: grey_width,
             height: grey_height,
         };
-        let found = detect(&grey);
-        if found.is_empty() {
-            self.missed = self.missed.saturating_add(1);
-        } else {
-            let scale = every as f32;
-            self.faces = found
-                .into_iter()
-                .map(|face| Face {
-                    row: face.row * scale,
-                    column: face.column * scale,
-                    size: face.size * scale,
-                    score: face.score,
-                })
-                .collect();
-            self.missed = 0;
-        }
+        let scale = every as f32;
+        let found: Vec<Face> = detect(&grey).iter().map(|face| face.times(scale)).collect();
+        follow(&mut self.faces, &found, |lost| {
+            detect_near(&grey, &lost.times(1.0 / scale)).map(|face| face.times(scale))
+        });
     }
 
-    /// `picture` as it goes on: its eyes covered, or the mark.
-    fn hide(&mut self, picture: &I420<'_>, sink: &mut Sink) {
+    /// Whether the mark shows in place of the whole picture: with no face
+    /// found lately, or a steady one lost, whose eyes may be anywhere by now.
+    fn marked(&self) -> bool {
+        let lost = |one: &Followed| one.misses > HELD;
+        self.faces.iter().all(lost) || self.faces.iter().any(|one| one.steady() && lost(one))
+    }
+
+    /// Looks through `picture` and sends it on with its eyes covered, or the
+    /// mark. One that comes while it rests from the last look isn't sent at
+    /// all: none goes on that wasn't looked through.
+    fn take(&mut self, picture: &I420<'_>, sink: &mut Sink) {
+        let now = Instant::now();
+        if self.rests.is_some_and(|until| now < until) {
+            return;
+        }
         self.look(picture);
-        if self.missed > MISSES {
+        self.rests = Some(now + now.elapsed() * RESTS);
+        self.send(picture, sink);
+    }
+
+    /// `picture`, looked through, as it goes on.
+    fn send(&mut self, picture: &I420<'_>, sink: &mut Sink) {
+        if self.marked() {
             let turn = PICTURE_TURN.load(Ordering::Relaxed);
             let fits = self.mark.as_ref().is_some_and(|(planes, made)| {
                 (planes.width, planes.height) == (picture.width, picture.height) && *made == turn
@@ -563,9 +774,8 @@ impl Hider {
             to.extend_from_slice(from);
         }
         let (width, height) = (picture.width as usize, picture.height as usize);
-        for face in &self.faces {
-            let (left, top, right, bottom) = face.eye_band(width, height);
-            cover(copy, &mut self.noise, (left, top, right, bottom));
+        for one in &self.faces {
+            cover(copy, &mut self.noise, one.band(width, height));
         }
         sink(&copy.picture());
     }
@@ -616,7 +826,7 @@ pub fn hiding(mut sink: Sink) -> Sink {
         }
         hider
             .get_or_insert_with(Hider::new)
-            .hide(picture, &mut sink);
+            .take(picture, &mut sink);
     })
 }
 
@@ -738,7 +948,7 @@ mod tests {
                 ));
             }
         });
-        Hider::new().hide(&picture, &mut sink);
+        Hider::new().take(&picture, &mut sink);
         let seen = seen.lock().unwrap();
         assert_eq!(seen[0].0, y.as_ptr() as usize, "the camera's own planes");
         let made = mark(64, 48, None);
@@ -749,6 +959,209 @@ mod tests {
             mark_y.iter().any(|luma| *luma > 200),
             "the mark has its ink"
         );
+    }
+
+    fn at(row: f32, column: f32) -> Face {
+        Face {
+            row,
+            column,
+            size: 40.0,
+            score: 9.0,
+        }
+    }
+
+    const NOWHERE: fn(&Face) -> Option<Face> = |_| None;
+
+    /// One face found used to stand for all: another missed beside it, of a
+    /// second person or a poster's, was uncovered at once.
+    #[test]
+    fn a_face_missed_beside_another_stays_covered_then_the_mark_shows() {
+        let mut hider = Hider::new();
+        assert!(hider.marked(), "until a face is found");
+        let both = [at(50.0, 50.0), at(50.0, 200.0)];
+        for _ in 0..STEADY {
+            follow(&mut hider.faces, &both, NOWHERE);
+            assert!(!hider.marked());
+        }
+        let mut last = hider.faces[1].band(320, 180);
+        for missed in 1..=HELD {
+            // The first moves on, the second isn't found.
+            follow(&mut hider.faces, &[at(50.0, 50.0 + missed as f32)], NOWHERE);
+            assert_eq!(hider.faces.len(), 2);
+            assert_eq!(hider.faces[0].misses, 0);
+            let band = hider.faces[1].band(320, 180);
+            assert!(band.0 < last.0 && band.2 > last.2, "wider each time");
+            assert!(band.1 <= last.1 && band.3 > last.3, "and taller");
+            assert!(!hider.marked());
+            last = band;
+        }
+        follow(&mut hider.faces, &[at(50.0, 50.0)], NOWHERE);
+        assert!(hider.marked(), "lost: nothing of the picture shows");
+        // Found again, a little further on: both are covered.
+        let both = [at(50.0, 50.0), at(60.0, 215.0)];
+        follow(&mut hider.faces, &both, NOWHERE);
+        assert!(!hider.marked());
+        assert_eq!(hider.faces.len(), 2);
+        assert_eq!(hider.faces[1].face, at(60.0, 215.0));
+        // Walked off: the mark goes once it's been away long enough.
+        for _ in 0..GONE {
+            follow(&mut hider.faces, &[at(50.0, 50.0)], NOWHERE);
+        }
+        assert!(hider.marked());
+        follow(&mut hider.faces, &[at(50.0, 50.0)], NOWHERE);
+        assert!(!hider.marked());
+        assert_eq!(hider.faces.len(), 1);
+    }
+
+    /// A false hit in one picture used to turn the whole picture into the
+    /// mark for three seconds.
+    #[test]
+    fn a_face_found_once_is_covered_but_its_loss_brings_no_mark() {
+        let (real, hit) = (at(50.0, 50.0), at(50.0, 200.0));
+        let mut hider = Hider::new();
+        for _ in 0..STEADY {
+            follow(&mut hider.faces, &[real], NOWHERE);
+        }
+        // Found in fewer pictures in a row than it takes, twice over.
+        for _ in 0..2 {
+            for _ in 1..STEADY {
+                follow(&mut hider.faces, &[real, hit], NOWHERE);
+                assert_eq!(hider.faces.len(), 2, "covered at once");
+            }
+            follow(&mut hider.faces, &[real], NOWHERE);
+        }
+        // It may be a face all the same: its eyes stay covered till it left.
+        let eyes = hit.eye_band(320, 180);
+        for missed in 2..=GONE {
+            follow(&mut hider.faces, &[real], NOWHERE);
+            assert!(!hider.marked(), "after {missed} misses");
+            let band = hider.faces[1].band(320, 180);
+            assert!(band.0 < eyes.0 && band.1 < eyes.1);
+            assert!(band.2 > eyes.2 && band.3 > eyes.3);
+            assert!(band.0 > 100, "not over the whole picture");
+        }
+        follow(&mut hider.faces, &[real], NOWHERE);
+        assert_eq!(hider.faces.len(), 1);
+
+        // Alone in the picture, it leaves no face there: the mark, as before.
+        let mut hider = Hider::new();
+        follow(&mut hider.faces, &[hit], NOWHERE);
+        for _ in 0..HELD {
+            follow(&mut hider.faces, &[], NOWHERE);
+            assert!(!hider.marked());
+        }
+        follow(&mut hider.faces, &[], NOWHERE);
+        assert!(hider.marked());
+    }
+
+    /// One steady passing by where a false hit was goes on as itself.
+    #[test]
+    fn a_false_hit_takes_no_face_from_a_steady_one() {
+        let mut faces = vec![Followed::new(at(50.0, 70.0))];
+        faces[0].missed();
+        let mut steady = Followed::new(at(50.0, 50.0));
+        steady.finds = STEADY;
+        faces.push(steady);
+        follow(&mut faces, &[at(50.0, 65.0)], NOWHERE);
+        assert_eq!((faces[1].face, faces[1].misses), (at(50.0, 65.0), 0));
+        assert_eq!(faces[0].misses, 2);
+    }
+
+    #[test]
+    fn each_face_goes_on_as_the_nearest_or_as_found_looking_closer() {
+        let mut faces = Vec::new();
+        follow(&mut faces, &[at(50.0, 50.0), at(50.0, 100.0)], NOWHERE);
+        // Both moved to the right, the first near where the second was not.
+        follow(&mut faces, &[at(50.0, 110.0), at(50.0, 62.0)], NOWHERE);
+        assert_eq!(faces.len(), 2);
+        assert_eq!(faces[0].face, at(50.0, 62.0));
+        assert_eq!(faces[1].face, at(50.0, 110.0));
+        // Missed by the whole look, found by the closer one.
+        follow(&mut faces, &[at(50.0, 110.0)], |lost| {
+            Some(at(lost.row, lost.column + 4.0))
+        });
+        assert_eq!((faces[0].face, faces[0].misses), (at(50.0, 66.0), 0));
+        // The closer look came upon the other's: it's still missed.
+        follow(&mut faces, &[at(50.0, 110.0)], |_| Some(at(50.0, 108.0)));
+        assert_eq!(faces[0].misses, 1);
+    }
+
+    /// Every picture sent was looked through: while it rests, none is.
+    #[test]
+    fn a_picture_not_looked_through_is_not_sent() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let keeps = sent.clone();
+        let mut sink: Sink = Box::new(move |picture| {
+            keeps.lock().unwrap().push(picture.y.to_vec());
+        });
+        let (y, u) = (vec![100u8; 64 * 48], vec![128u8; 32 * 24]);
+        let picture = I420 {
+            width: 64,
+            height: 48,
+            y: &y,
+            u: &u,
+            v: &u,
+            strides: [64, 32, 32],
+        };
+        let mut hider = Hider::new();
+        hider.take(&picture, &mut sink);
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        assert!(hider.rests.is_some());
+        hider.rests = Some(Instant::now() + std::time::Duration::from_secs(60));
+        hider.take(&picture, &mut sink);
+        assert_eq!(sent.lock().unwrap().len(), 1, "held back");
+        // A face known, missed in this flat one: its place is covered in the
+        // first pictures, then the whole.
+        hider.faces = vec![Followed::new(at(24.0, 32.0))];
+        for _ in 0..=HELD {
+            hider.rests = None;
+            hider.take(&picture, &mut sink);
+        }
+        let sent = sent.lock().unwrap();
+        let mark = mark(64, 48, None).y;
+        assert_eq!(sent.len(), 2 + HELD as usize);
+        assert!(sent[1] != y && sent[1] != mark, "covered");
+        assert_eq!(sent[1][0], 100, "the rest shows");
+        assert_eq!(sent.last(), Some(&mark));
+    }
+
+    /// Asks how long a look takes, on a picture of 720p full of edges.
+    #[test]
+    #[ignore = "a measurement"]
+    fn how_long_a_look_takes() {
+        let mut noise = Noise(7);
+        let y: Vec<u8> = (0..1280 * 720).map(|_| noise.next()).collect();
+        let u = vec![128u8; 640 * 360];
+        let picture = I420 {
+            width: 1280,
+            height: 720,
+            y: &y,
+            u: &u,
+            v: &u,
+            strides: [1280, 640, 640],
+        };
+        let mut hider = Hider::new();
+        let began = Instant::now();
+        for _ in 0..50 {
+            hider.look(&picture);
+        }
+        println!("a look: {:?}", began.elapsed() / 50);
+    }
+
+    /// A worker is told it as a line, and each change is heard of.
+    #[test]
+    fn the_switch_and_the_picture_reach_a_worker_whole() {
+        let mut changes = changes();
+        changes.mark_unchanged();
+        let eyes = Eyes {
+            on: true,
+            picture: Some("me.png".into()),
+        };
+        let line = serde_json::to_string(&eyes).unwrap();
+        assert_eq!(serde_json::from_str::<Eyes>(&line).unwrap(), eyes);
+        // Off, as it is: no test turns it on.
+        set(false);
+        assert!(changes.has_changed().unwrap());
     }
 
     #[test]

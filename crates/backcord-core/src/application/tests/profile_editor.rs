@@ -626,6 +626,109 @@ fn a_save_that_fails_part_way_keeps_what_was_written_and_reads_back_the_rest() {
     assert_eq!(change.bio.as_deref(), Some("hi"));
 }
 
+/// A save that failed after the look went through: Reset goes back to what
+/// Discord has now, not to what it had. Until it's read back, Save neither
+/// sends anything nor closes the editor over what's written since.
+#[test]
+#[cfg(feature = "discord")]
+fn a_save_that_fails_part_way_leaves_reset_the_look_discord_has_now() {
+    use chat::OwnProfile;
+    let mut app = discord_server();
+    app.state.discord_user = Some("1".into());
+    app.dispatch(Action::EditProfile);
+    let (old, new) = ([0x11_11_11, 0x22_22_22], [0x33_33_33, 0x44_44_44]);
+    let profile = |theme| OwnProfile {
+        fallback: Profile {
+            id: "1".into(),
+            theme: Some(theme),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(profile(old)),
+    });
+    app.state.profile_editor.as_mut().unwrap().premium = 2;
+    for (field, text) in [
+        (ProfileText::ThemeTop, "#333333"),
+        (ProfileText::ThemeBottom, "#444444"),
+    ] {
+        app.dispatch(Action::WriteProfile {
+            field,
+            text: text.into(),
+        });
+    }
+    assert_eq!(app.dispatch(Action::SaveProfile).len(), 1);
+    app.apply(Event::ProfileSaved {
+        server: None,
+        result: Err("the board was refused".into()),
+    });
+    app.dispatch(Action::WriteProfile {
+        field: ProfileText::Bio,
+        text: "since".into(),
+    });
+    assert!(app.dispatch(Action::SaveProfile).is_empty());
+    assert!(app.state.profile_editor.is_some(), "still open");
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(profile(new)),
+    });
+    let change = app.state.profile_editor.as_ref().unwrap().change();
+    let change = change.expect("the bio is still to save");
+    assert_eq!(change.bio.as_deref(), Some("since"));
+    assert_eq!(change.theme, None, "Discord has it");
+    app.dispatch(Action::UndoProfileEdits);
+    let editor = app.state.profile_editor.as_ref().unwrap();
+    assert_eq!(editor.theme(), Ok(Some(new)));
+    assert!(editor.change().is_none());
+}
+
+/// Removing the avatar while one chosen is still being read leaves it
+/// removed when that comes.
+#[test]
+#[cfg(feature = "discord")]
+fn a_picture_read_after_a_reset_doesnt_come_back() {
+    use chat::{OwnProfile, ProfilePicture};
+    let mut app = discord_server();
+    app.state.discord_user = Some("1".into());
+    app.dispatch(Action::EditProfile);
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(OwnProfile {
+            avatar: Some("old.webp".into()),
+            ..Default::default()
+        }),
+    });
+    let path = std::path::PathBuf::from("new.png");
+    let pick = Action::PickProfilePicture {
+        kind: ProfilePicture::Avatar,
+        path: path.clone(),
+    };
+    assert_eq!(app.dispatch(pick).len(), 1);
+    app.dispatch(Action::ResetProfilePicture(ProfilePicture::Avatar));
+    app.apply(Event::ProfilePicture {
+        kind: ProfilePicture::Avatar,
+        path,
+        result: Err("read too late".into()),
+    });
+    let editor = app.state.profile_editor.as_ref().unwrap();
+    assert!(editor.reading.is_none() && editor.error.is_none());
+    let change = editor.change().expect("the avatar goes");
+    assert!(matches!(change.avatar, Some(None)));
+}
+
+/// A colour's code is hexadecimal digits alone: a sign isn't one.
+#[test]
+fn a_colours_code_takes_no_sign() {
+    use crate::application::{NotAColour, parse_colour};
+    assert_eq!(parse_colour("#+12345"), Err(NotAColour));
+    assert_eq!(parse_colour("+12"), Err(NotAColour));
+    assert_eq!(parse_colour("€"), Err(NotAColour));
+    assert_eq!(parse_colour(" #0Af "), Ok(Some(0x00_aa_ff)));
+    assert_eq!(parse_colour(""), Ok(None));
+}
+
 /// The editor names its board's games once, from the profile it reads, as
 /// the full profile does; the look comes with that profile too.
 #[cfg(feature = "discord")]

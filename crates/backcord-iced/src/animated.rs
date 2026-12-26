@@ -25,7 +25,7 @@ use iced::{
 use crate::{
     pictures::{Player, budget, decode_later, decode_spent, decode_threads, shared},
     swaps,
-    widgets::{Renderer, draw_picture},
+    widgets::{Renderer, draw_picture_in},
 };
 
 /// The most bytes of players no longer shown that [`Players`] keeps, each
@@ -438,6 +438,31 @@ impl Players {
         self.shows(animated)
     }
 
+    /// What `picture` shows as [`Self::animated`] plays it at `at` across.
+    pub fn showing(&self, picture: &Arc<CorePicture>, at: Size) -> Showing {
+        let shown = (at.width as u32, at.height as u32);
+        let (width, height) = frame_size((picture.width, picture.height), shown, self.scale.get());
+        Showing {
+            players: Rc::downgrade(&self.0),
+            key: (Arc::as_ptr(picture) as usize, width, height),
+        }
+    }
+
+    /// Puts `frame` where `showing` has the one it shows.
+    #[cfg(test)]
+    pub(crate) fn put(&self, showing: &Showing, frame: Handle) {
+        let mut playing = self.playing.borrow_mut();
+        let entry = playing.entry(showing.key).or_insert(Playing {
+            player: None,
+            frame: None,
+            first: None,
+            from: None,
+            late: 0,
+            beat: None,
+        });
+        entry.frame = Some(frame);
+    }
+
     /// Notes that the view being built shows `animated`.
     fn shows<'a>(&self, mut animated: Animated<'a>) -> Animated<'a> {
         animated.thrift = self.thrift.get();
@@ -460,8 +485,8 @@ impl Players {
 
     /// Keeps `picture`'s players, each at the frame it's showing, through
     /// a view that shows the picture but not them: the picture viewer
-    /// zoomed in, which draws its still, and which zooming back out shows
-    /// playing again at once.
+    /// zoomed in with animations off, which draws its still, and which
+    /// zooming back out shows at once.
     pub fn keep(&self, picture: &Arc<CorePicture>) {
         let at = Arc::as_ptr(picture) as usize;
         let playing = self.playing.borrow();
@@ -615,6 +640,28 @@ fn frame_size(picture: (u32, u32), shown: (u32, u32), scale: f32) -> (u32, u32) 
     }
 }
 
+/// The frame a moving picture shows, whenever asked: for what reads it or
+/// draws it elsewhere than in its place, as it plays. Holds no player.
+#[derive(Clone)]
+pub struct Showing {
+    players: Weak<Shared>,
+    key: PlayKey,
+}
+
+impl Showing {
+    /// None until its player's first.
+    pub fn frame(&self) -> Option<Handle> {
+        let players = self.players.upgrade()?;
+        let playing = players.playing.borrow();
+        playing.get(&self.key)?.frame.clone()
+    }
+
+    /// Whether it's `picture` that plays.
+    pub fn is(&self, picture: &Arc<CorePicture>) -> bool {
+        self.key.0 == Arc::as_ptr(picture) as usize
+    }
+}
+
 /// Whether two sizes have one shape, up to a pixel's rounding.
 pub(crate) fn same_shape(one: (u32, u32), other: (u32, u32)) -> bool {
     let across = u64::from(one.0) * u64::from(other.1);
@@ -639,6 +686,8 @@ pub struct Animated<'a> {
     still: Option<Handle>,
     /// It loops whatever count of plays the picture names.
     forever: bool,
+    /// What of it is outside its layout isn't drawn.
+    cut: bool,
     players: &'a Players,
     /// It lies under a screen over the whole window, and rests.
     covered: bool,
@@ -664,6 +713,7 @@ impl<'a> Animated<'a> {
             opacity: 1.0,
             still: None,
             forever: false,
+            cut: false,
             players,
             covered: false,
             thrift: None,
@@ -676,12 +726,26 @@ impl<'a> Animated<'a> {
         self
     }
 
+    /// Drawn no further than its layout, which it may be larger than.
+    pub fn cut(mut self) -> Self {
+        self.cut = true;
+        self
+    }
+
     pub fn key(&self) -> PlayKey {
         (
             Arc::as_ptr(&self.picture) as usize,
             self.pixels.0,
             self.pixels.1,
         )
+    }
+
+    /// What it shows, whenever asked.
+    pub fn showing(&self) -> Showing {
+        Showing {
+            players: Rc::downgrade(&self.players.0),
+            key: self.key(),
+        }
     }
 
     pub fn radius(mut self, radius: f32) -> Self {
@@ -949,7 +1013,12 @@ impl Animated<'_> {
         let Some(frame) = self.frame() else {
             return swaps::drew_otherwise(self.name());
         };
-        draw_picture(renderer, &frame, bounds, self.radius, self.opacity);
+        let room = if self.cut {
+            Rectangle::new(origin, self.size)
+        } else {
+            bounds
+        };
+        draw_picture_in(renderer, &frame, bounds, room, self.radius, self.opacity);
         // Its own frame, which no still of it stands at elsewhere: the next
         // may take its place alone.
         let own = {

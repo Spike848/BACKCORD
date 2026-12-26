@@ -56,6 +56,57 @@ static MARKS: Mutex<Marks> = Mutex::new(Marks {
     next: None,
 });
 
+/// The same of one account's gateway alone, for what must know its own: Alt
+/// Viewer's second account has a gateway too, whose drops and sessions the
+/// numbers above count as well.
+#[derive(Clone, Default)]
+pub(crate) struct Own(std::sync::Arc<Mutex<OwnMarks>>);
+
+#[derive(Clone, Copy, Default)]
+struct OwnMarks {
+    dropped: Option<(Instant, Drop)>,
+    resumed: Option<Instant>,
+    began: Option<Instant>,
+}
+
+impl Own {
+    fn marks(&self) -> std::sync::MutexGuard<'_, OwnMarks> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// As [`dropped`], which it tells too.
+    pub(crate) fn dropped(&self, error: &anyhow::Error) {
+        dropped(error);
+        self.marks().dropped = Some((Instant::now(), Drop::of(error)));
+    }
+
+    /// As [`resumed`], which it tells too.
+    pub(crate) fn resumed(&self) {
+        resumed();
+        self.marks().resumed = Some(Instant::now());
+    }
+
+    /// As [`identified`], which it tells too.
+    pub(crate) fn identified(&self) {
+        identified();
+        self.marks().began = Some(Instant::now());
+    }
+
+    /// When this gateway last dropped, resumed and began a session; the rest
+    /// of [`Health`] isn't kept for one alone.
+    pub(crate) fn health(&self) -> Health {
+        let marks = *self.marks();
+        Health {
+            dropped: marks.dropped.map(|(at, why)| (at.elapsed(), why)),
+            resumed: marks.resumed.map(|at| at.elapsed()),
+            began: marks.began.map(|at| at.elapsed()),
+            ..Health::default()
+        }
+    }
+}
+
 /// When the sessions of the last hour began, the oldest first.
 static SESSIONS: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
 
@@ -185,6 +236,22 @@ mod tests {
         assert_eq!(Drop::of(&TooManyIdentifies.into()), Drop::Limit);
         let proxy = anyhow::anyhow!("no answer from socks5://name:password@host");
         assert_eq!(Drop::of(&proxy), Drop::Broken);
+    }
+
+    /// Alt Viewer's gateway dropping as the computer woke could keep the main
+    /// account's call from coming back.
+    #[test]
+    fn one_gateways_drop_isnt_anothers() {
+        let (main, alt) = (Own::default(), Own::default());
+        alt.dropped(&Invalidated.into());
+        alt.identified();
+        assert_eq!(main.health(), Health::default());
+        let health = alt.health();
+        assert_eq!(health.dropped.map(|(_, why)| why), Some(Drop::Ended));
+        assert!(health.began.is_some() && health.resumed.is_none());
+        let same = main.clone();
+        same.resumed();
+        assert!(main.health().resumed.is_some(), "a clone is the same one");
     }
 
     #[test]

@@ -507,10 +507,20 @@ pub fn choose_suggestion(app: &mut App, which: Writing) -> Task<Message> {
             if text.get(at..end) != Some(format!("{sigil}{query}").as_str()) {
                 return Task::none();
             }
+            // Of two written alike the name means the first listed: the other
+            // goes in by Discord's tag, as in an edit.
+            let named = format!("{}{}", chosen.sigil(), chosen.name);
+            let inserted = if chosen.mention.starts_with('<')
+                && mention::wire(&named, &state.mention_candidates()) != chosen.mention
+            {
+                chosen.mention
+            } else {
+                named
+            };
             app.composer.suggest.mention_at = None;
             app.client.dispatch(Action::MentionQuery(None));
             mentions_sync(app);
-            (at, end, format!("{}{} ", chosen.sigil(), chosen.name))
+            (at, end, format!("{inserted} "))
         }
         Some(Shown::Times) => {
             let Some((at, typed)) = app.composer.suggest.time_word.take() else {

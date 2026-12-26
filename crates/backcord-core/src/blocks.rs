@@ -186,8 +186,8 @@ enum Part {
 /// and subtext where `headings` does, and tables where `tables` does.
 fn scan(text: &str, quotes: bool, headings: bool, tables: bool) -> Vec<Part> {
     let bytes = text.as_bytes();
-    let spoilers = crate::spoiler::spans(text);
-    let mut spoilers = spoilers.iter().peekable();
+    let hidden = crate::spoiler::spans(text);
+    let mut spoilers = hidden.iter().peekable();
     let mut parts = Vec::new();
     // Where the text not yet in a part starts.
     let mut start = 0;
@@ -230,7 +230,7 @@ fn scan(text: &str, quotes: bool, headings: bool, tables: bool) -> Vec<Part> {
                 (start, at, fresh) = (end, end, true);
                 continue;
             }
-            if tables && let Some((content, end)) = table(text, at) {
+            if tables && let Some((content, end)) = table(text, at, &hidden) {
                 flush(&mut parts, start, at);
                 parts.push(Part::Block(Kind::Table, content));
                 (start, at, fresh) = (end, end, true);
@@ -363,11 +363,18 @@ fn quoted(text: &str, at: usize) -> Option<(Vec<Range<usize>>, usize)> {
     }
 }
 
+/// How many cells of a table may be missing from its rows, over as many as
+/// are written.
+const SPARE_CELLS: usize = 100;
+
 /// The table on the line at `at`: its lines' range, the line break after its
 /// last left out, and where the next line starts. Its head has as many cells
 /// as its row of dashes, as GitHub asks; its rows go on to a blank line or
-/// one with no `|`. A spoiler it would cut leaves it text.
-fn table(text: &str, at: usize) -> Option<(Range<usize>, usize)> {
+/// one with no `|`. One of the text's `spoilers` it would cut leaves it
+/// text, as do rows that are mostly cells nobody typed: a head of hundreds
+/// of columns over a thousand lines of `|` would be half a million cells,
+/// from one message.
+fn table(text: &str, at: usize, spoilers: &[Range<usize>]) -> Option<(Range<usize>, usize)> {
     let line_end = |from: usize| text[from..].find('\n').map_or(text.len(), |end| from + end);
     let head_end = line_end(at);
     let head = &text[at..head_end];
@@ -376,9 +383,12 @@ fn table(text: &str, at: usize) -> Option<(Range<usize>, usize)> {
     }
     let dashes_end = line_end(head_end + 1);
     let aligns = table_aligns(&text[head_end + 1..dashes_end])?;
-    if table_cells(head).len() != aligns.len() {
+    let columns = aligns.len();
+    if table_cells(head).len() != columns {
         return None;
     }
+    // Its cells, and about how many of them are written.
+    let (mut cells, mut written) = (columns, columns);
     let mut end = dashes_end;
     while end < text.len() {
         let next_end = line_end(end + 1);
@@ -386,9 +396,14 @@ fn table(text: &str, at: usize) -> Option<(Range<usize>, usize)> {
         if line.trim().is_empty() || !line.contains('|') {
             break;
         }
+        cells += columns;
+        written += columns.min(line.matches('|').count() + 1);
         end = next_end;
     }
-    if crate::spoiler::spans(text)
+    if cells > written * 2 + SPARE_CELLS {
+        return None;
+    }
+    if spoilers
         .iter()
         .any(|spoiler| spoiler.start < end && spoiler.end > end)
     {

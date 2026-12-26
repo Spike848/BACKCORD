@@ -106,7 +106,8 @@ pub fn unicode(text: &str) -> String {
 
 /// `text` with the `:name:` that ends at `caret`, if it names one of
 /// `custom`'s emoji, as that emoji's [`tag`], and the caret after it: what
-/// typing the closing colon does, as in Discord's field.
+/// typing the closing colon does, as in Discord's field; in code it stays as
+/// typed.
 pub fn typed(text: &str, caret: usize, custom: &[EmojiSet]) -> Option<(String, usize)> {
     let before = text.get(..caret)?.strip_suffix(':')?;
     let colon = before.rfind(':')?;
@@ -115,7 +116,7 @@ pub fn typed(text: &str, caret: usize, custom: &[EmojiSet]) -> Option<(String, u
         .chars()
         .next_back()
         .is_none_or(|previous| !(previous.is_ascii_alphanumeric() || "<:`_".contains(previous)));
-    if !starts_word || name.len() < MIN_QUERY {
+    if !starts_word || name.len() < MIN_QUERY || in_code(text, colon) {
         return None;
     }
     let emoji = custom
@@ -125,6 +126,43 @@ pub fn typed(text: &str, caret: usize, custom: &[EmojiSet]) -> Option<(String, u
     let tag = tag(emoji);
     let text = format!("{}{tag}{}", &text[..colon], &text[caret..]);
     Some((text, colon + tag.len()))
+}
+
+/// Whether the byte `at` of `text` is in code, that whose closing backtick
+/// isn't written yet included: a fence, or a backtick on the same line that
+/// starts a word, so the one of "it`s" opens none.
+fn in_code(text: &str, at: usize) -> bool {
+    let mut from = 0;
+    for code in crate::blocks::code_ranges(text) {
+        if code.contains(&at) {
+            return true;
+        }
+        if code.end <= at {
+            from = code.end;
+        }
+    }
+    let bytes = text.as_bytes();
+    while from < at {
+        match bytes[from] {
+            b'`' => {
+                let run = bytes[from..]
+                    .iter()
+                    .take_while(|&&byte| byte == b'`')
+                    .count();
+                let opens = !text[..from]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_alphanumeric);
+                if run >= 3 || (opens && !text[from..at].contains('\n')) {
+                    return true;
+                }
+                from += run;
+            }
+            b'\\' => from += 2,
+            _ => from += 1,
+        }
+    }
+    false
 }
 
 /// An emoji's name as a picker shows it: "Thumbs up", or a custom one's
@@ -515,6 +553,32 @@ mod tests {
             suggestions("pizza", &[], |_| false, 10).is_empty(),
             "only what the client draws"
         );
+    }
+
+    /// A custom emoji typed in code took its tag's form there, unless the
+    /// backtick stood right before it.
+    #[test]
+    fn an_emoji_typed_in_code_stays_as_typed() {
+        let sets = [EmojiSet {
+            id: "90".into(),
+            server: "Games".into(),
+            icon: None,
+            emoji: vec![custom(":pog:", "5", true)],
+        }];
+        for kept in ["`say :pog:", "```\nsay :pog:", "`a` `b :pog:"] {
+            assert_eq!(typed(kept, kept.len(), &sets), None, "{kept}");
+        }
+        assert_eq!(typed("`say :pog: now`", 10, &sets), None, "closed after it");
+        for (written, tagged) in [
+            ("say :pog:", "say <:pog:5>"),
+            ("`a` :pog:", "`a` <:pog:5>"),
+            ("it`s :pog:", "it`s <:pog:5>"),
+            ("a `\nb :pog:", "a `\nb <:pog:5>"),
+            ("\\` :pog:", "\\` <:pog:5>"),
+        ] {
+            let after = typed(written, written.len(), &sets);
+            assert_eq!(after, Some((tagged.to_owned(), tagged.len())));
+        }
     }
 
     #[test]

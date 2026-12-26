@@ -67,6 +67,8 @@ pub struct Composer {
     pub writing_last: Writing,
     /// A voice message being recorded, or waiting to go.
     pub voice: Option<crate::voice_note::VoiceNote>,
+    /// Those of the accounts left, each kept for its own.
+    pub voice_left: crate::voice_note::Left,
     /// "Your message is too long.", over the window: the draft's length
     /// and Discord's limit.
     pub too_long: Option<(usize, usize)>,
@@ -205,6 +207,42 @@ fn preview_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
 }
 
 impl Composer {
+    /// The account was left: what waits over the composer goes. A voice
+    /// message waits aside for its account, from the next sync
+    /// ([`crate::voice_note::follow_account`]).
+    pub(crate) fn account_left(&mut self) {
+        let Self {
+            chat_extras_sticker,
+            too_long,
+            slow_until,
+            translation,
+            preview,
+            launcher,
+            // Follow the room and the core's draft, at the next sync.
+            draft: _,
+            draft_known: _,
+            editing: _,
+            edit: _,
+            suggest: _,
+            unsent: _,
+            voice: _,
+            voice_left: _,
+            // The person's, whoever is signed in.
+            focused: _,
+            pointed: _,
+            writing_last: _,
+            spelling: _,
+            timed: _,
+            predict: _,
+        } = self;
+        *chat_extras_sticker = None;
+        *too_long = None;
+        slow_until.clear();
+        *translation = None;
+        *preview = None;
+        *launcher = None;
+    }
+
     /// How long until this account may send in `room` again, while its
     /// slowmode holds it back.
     pub fn cooling(&self, room: &str) -> Option<std::time::Duration> {
@@ -493,6 +531,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 && !plain
                 && !backcord_core::extras::split_long()
                 && app.client.state().can_attach()
+                // A command's option takes no waiting file: text stays text.
+                && app.client.state().command_draft().is_none()
                 && draft_limit(app).is_some_and(|limit| text.chars().count() > limit)
             {
                 return stage_text(app, text, false);

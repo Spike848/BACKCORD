@@ -374,7 +374,8 @@ mod linux {
         // KDE Plasma sends a click on the icon or a menu item its
         // xdg-activation token just before the click, and ksni hands it to
         // the click. Most other trays, such as Waybar, send none.
-        if choice == Choice::Open {
+        // Settings and Check for updates open the window too.
+        if matches!(choice, Choice::Open | Choice::Settings | Choice::Updates) {
             *super::TOKEN
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) =
@@ -636,6 +637,13 @@ mod windows {
         unsafe { Shell_NotifyIconW(message, data) != 0 }
     }
 
+    /// Puts the icon back where Explorer says the taskbar was made: whether
+    /// it's there. One still there can't be added, and was taken for gone:
+    /// the window opened by itself, and closing it quit BACKCORD.
+    fn put_back(mut notify: impl FnMut(NOTIFY_ICON_MESSAGE) -> bool) -> bool {
+        notify(NIM_ADD) || notify(NIM_MODIFY)
+    }
+
     /// The logo with its badge as an icon.
     fn icon(size: u32, badge: super::Badge) -> HICON {
         super::logo(size, badge).map_or(std::ptr::null_mut(), |pixels| crate::icon::hicon(&pixels))
@@ -655,10 +663,11 @@ mod windows {
             }
             return 0;
         }
-        // Explorer started again, with an empty notification area.
+        // Explorer started again, with an empty notification area, or the main
+        // display's scale changed, with the icon still in it.
         if message == TASKBAR_CREATED.get() && message != 0 {
             if let Some(data) = ICON.with_borrow(|icon| icon.as_ref().map(|icon| icon.data)) {
-                let added = notify(NIM_ADD, &data);
+                let added = put_back(|how| notify(how, &data));
                 ICON.with_borrow_mut(|icon| {
                     if let Some(icon) = icon {
                         icon.added = added;
@@ -722,6 +731,26 @@ mod windows {
         };
         if let Some(Some((_, choice, _))) = picked.checked_sub(FIRST).and_then(|at| rows.get(at)) {
             choose(*choice);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{NIM_ADD, NIM_MODIFY, put_back};
+
+        #[test]
+        fn an_icon_still_there_as_the_taskbar_is_made_isnt_taken_for_gone() {
+            // As Windows answers: it adds none twice, and changes none gone.
+            let area = |there: bool| {
+                move |how| match how {
+                    NIM_ADD => !there,
+                    NIM_MODIFY => there,
+                    _ => false,
+                }
+            };
+            assert!(put_back(area(true)), "a scale changed");
+            assert!(put_back(area(false)), "Explorer started again");
+            assert!(!put_back(|_| false), "no notification area");
         }
     }
 }

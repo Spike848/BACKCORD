@@ -48,7 +48,7 @@ pub const TIMELINE: &str = "timeline";
 /// How long the pictures rows want wait to be asked for together.
 pub const ASK_EVERY: Duration = Duration::from_millis(50);
 /// How long a message jumped to stays tinted.
-const JUMP_LIT: Duration = Duration::from_secs(2);
+pub(crate) const JUMP_LIT: Duration = Duration::from_secs(2);
 /// How long a code block's Copy says it copied.
 const COPIED: Duration = Duration::from_millis(1500);
 /// How long the date over the timeline stays after it last scrolled.
@@ -615,7 +615,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::JumpPresent => scroll::to_present(app),
         Event::JumpQuoted(from, to) => {
-            // A reply in the thread beside isn't the channel's to go back to.
+            // A reply in the thread beside isn't the channel's to go back to,
+            // and quotes a message of the thread.
             if app
                 .timeline
                 .messages
@@ -624,6 +625,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             {
                 app.timeline.came_from.push((from, to.clone()));
                 app.timeline.back_ready = false;
+            } else if let Some(task) = crate::thread::jump_quoted(app, &from, &to) {
+                return task;
             }
             app.client.dispatch(Action::Jump(to));
             app.sync()
@@ -908,10 +911,53 @@ pub fn reveal(app: &mut App, item: &str, attachment: usize) -> Task<Message> {
 /// A long message shows whole, or folds again.
 pub fn unfold(app: &mut App, item: &str) -> Task<Message> {
     let key = crate::message::fold_key(item);
-    if !app.timeline.revealed.remove(&key) {
-        app.timeline.revealed.insert(key);
+    if app.timeline.revealed.remove(&key) {
+        return folded(app, item);
     }
+    app.timeline.revealed.insert(key);
     Task::none()
+}
+
+/// A long message folded, by the button at its foot: its row takes about
+/// the height it will have, and its start shows if it was above the view,
+/// which would be past the message otherwise.
+fn folded(app: &mut App, item: &str) -> Task<Message> {
+    let Some(index) = app
+        .timeline
+        .messages
+        .iter()
+        .position(|message| message.item == item)
+    else {
+        return crate::thread::folded(app, item);
+    };
+    let reading = scroll::reading(app);
+    let timeline = &mut app.timeline;
+    let above = timeline.tops[index] < timeline.view_top();
+    let edge = if index == 0 {
+        timeline.edge.height()
+    } else {
+        0.0
+    };
+    let foot = if index + 1 == timeline.messages.len() {
+        timeline.edge.foot()
+    } else {
+        0.0
+    };
+    let (message, look) = (&timeline.messages[index], &timeline.looks[index]);
+    let height = row_height(message, look, timeline.width, edge, true) + foot;
+    if height < timeline.heights[index] {
+        timeline.heights[index] = height;
+        app.place_rows();
+    }
+    // At the end the list is held by its foot, and so is the message.
+    let kept = if app.timeline.at_end {
+        Task::none()
+    } else if above {
+        scroll::scroll_to_row(app, index, false)
+    } else {
+        scroll::keep_reading(app, reading)
+    };
+    Task::batch([kept, app.report()])
 }
 
 /// The key a message's spoiler shown goes by in `revealed`: its item and

@@ -821,6 +821,9 @@ pub struct AppState {
     pub account_status: Option<String>,
     pub preview: bool,
     pub busy: bool,
+    /// The sign-out under way was asked for, and to delete what's kept of
+    /// the account: not one that keeps it, nor a login that was lost.
+    pub sign_out_deletes: bool,
     pub trusted: bool,
     pub online: bool,
     pub storage: Option<&'static str>,

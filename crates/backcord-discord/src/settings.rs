@@ -422,6 +422,48 @@ pub fn set_folder_in_list(
     Some(list)
 }
 
+/// A change to the server list, made to the list as it is once its turn
+/// comes: two made at once both stay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListChange {
+    /// See [`move_in_list`].
+    Move {
+        moved: String,
+        before: Option<String>,
+    },
+    /// See [`join_in_list`].
+    Join {
+        moved: String,
+        target: String,
+        new_id: u64,
+    },
+    /// See [`set_folder_in_list`].
+    Folder {
+        folder: String,
+        name: Option<String>,
+        color: Option<u32>,
+    },
+}
+
+impl ListChange {
+    /// The server list with this change; `None` when nothing changes.
+    pub fn apply(&self, entries: &[Folder]) -> Option<Vec<Folder>> {
+        match self {
+            Self::Move { moved, before } => move_in_list(entries, moved, before.as_deref()),
+            Self::Join {
+                moved,
+                target,
+                new_id,
+            } => join_in_list(entries, moved, target, *new_id),
+            Self::Folder {
+                folder,
+                name,
+                color,
+            } => set_folder_in_list(entries, folder, name.as_deref(), *color),
+        }
+    }
+}
+
 /// Whether an entry is the folder or server `id`, or holds that server.
 fn holds(entry: &Folder, id: &str) -> bool {
     (!entry.id.is_empty() && entry.id == id) || entry.servers.iter().any(|server| server == id)

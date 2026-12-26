@@ -1017,15 +1017,22 @@ impl AppState {
     /// Whether a Discord voice channel is full for this account: it holds as
     /// many as its limit, and this account may not move members, who may join
     /// one anyway. Discord's client checks it before asking to join, as
-    /// Discord answers nothing to a join it refuses.
+    /// Discord answers nothing to a join it refuses. This account's own place
+    /// there, as a call that dropped leaves it for a while, is its to take.
     pub fn voice_full(&self, id: &str) -> bool {
+        let me = self.discord_user.as_deref();
         self.rooms.iter().any(|room| {
             room.id == id
                 && room.voice
                 && !room.direct
                 && room.voice_limit > 0
                 && !room.voice_moves
-                && room.people.len() >= room.voice_limit as usize
+                && room
+                    .people
+                    .iter()
+                    .filter(|person| me != Some(super::rooms::network_id(&person.id)))
+                    .count()
+                    >= room.voice_limit as usize
         })
     }
 

@@ -6,6 +6,12 @@ use super::*;
 /// Discord's premium source for Nitro that comes from a premium
 /// subscription group, a Nitro Squad.
 const SUBSCRIPTION_GROUP: u64 = 4;
+/// How many server lists of this session's own wait at most for Discord's
+/// word of them.
+const MOVED_LISTS: usize = 16;
+/// How long after the last move they wait for it: one sent takes about a
+/// second, and past that a list like an older one is another device's.
+const MOVES_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The account's place in a Nitro Squad, as READY's `premium_state` gives
 /// it: its group role when its Nitro comes from a group, else 0. See
@@ -88,7 +94,9 @@ impl Tracker {
         if let Some(hidden) = settings::stream_previews_hidden(encoded) {
             self.stream_previews_hidden = hidden;
         }
-        if let Some(list) = settings::server_list(encoded) {
+        if let Some(list) = settings::server_list(encoded)
+            && !self.outdated(&list)
+        {
             self.order = list.order;
             if *self.folders != *list.folders {
                 self.folders = list.folders.into();
@@ -126,6 +134,65 @@ impl Tracker {
             self.folders = folders.into();
         }
         self.sort_servers();
+    }
+
+    /// Makes a change to the server list as it is now; returns the whole
+    /// list for the settings, or `None` when nothing changes.
+    pub(in crate::service) fn change_server_list(
+        &mut self,
+        change: &settings::ListChange,
+    ) -> Option<Vec<settings::Folder>> {
+        let list = change.apply(&settings::server_entries(
+            self.servers.iter().map(|server| server.id.as_str()),
+            &self.folders,
+        ))?;
+        self.set_server_list(&list);
+        self.forget_old_moves();
+        // Those Discord never tells of, as several sent as one, don't pile up.
+        if self.moved_lists.len() >= MOVED_LISTS {
+            self.moved_lists.remove(0);
+        }
+        self.moved_lists.push(settings::ServerList {
+            order: self.order.clone(),
+            folders: self.folders.to_vec(),
+        });
+        self.moves_until = Some(std::time::Instant::now() + MOVES_WAIT);
+        Some(list)
+    }
+
+    /// Lets go of the lists made that waited [`MOVES_WAIT`] for Discord's
+    /// word of them.
+    fn forget_old_moves(&mut self) {
+        if self
+            .moves_until
+            .is_none_or(|until| std::time::Instant::now() >= until)
+        {
+            self.moved_lists.clear();
+        }
+    }
+
+    /// Whether `list`, which Discord just told of, is one this session made
+    /// and has changed since, or the one it told of last, said again: the
+    /// newer one is on its way. Any other, the last made or another
+    /// device's, is the list from now on. Discord tells of them in the order
+    /// they were made, so a list made twice is the first of the two.
+    fn outdated(&mut self, list: &settings::ServerList) -> bool {
+        self.forget_old_moves();
+        if !self.moved_lists.is_empty() && self.told_list.as_ref() == Some(list) {
+            return true;
+        }
+        self.told_list = Some(list.clone());
+        let made = self.moved_lists.iter().position(|made| made == list);
+        match made {
+            Some(at) if at + 1 < self.moved_lists.len() => {
+                self.moved_lists.drain(..=at);
+                true
+            }
+            _ => {
+                self.moved_lists.clear();
+                false
+            }
+        }
     }
 
     /// A server to change, copied first if a snapshot shares it.
@@ -384,6 +451,142 @@ mod tests {
             ["Echo", "Bravo", "Delta", "Alpha", "Charlie"]
         );
         assert_eq!(*tracker.snapshot().folders, [games]);
+    }
+
+    /// Two servers dragged one right after the other: the second move was
+    /// made to the list of the last snapshot, which the first hadn't
+    /// reached, and undid it; and Discord's word of the first, come after
+    /// the second, put the list back.
+    #[test]
+    fn two_server_moves_in_a_row_both_stay() {
+        let guild = |id: &str| {
+            json!({"id": id, "name": id, "joined_at": "2026-01-01T00:00:00+00:00",
+                   "channels": [], "roles": []})
+        };
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [guild("10"), guild("20"), guild("30")],
+            "user_settings_proto": settings::write_server_order(&[&[10], &[20], &[30]]),
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let order = |tracker: &Tracker| -> Vec<String> {
+            tracker
+                .servers
+                .iter()
+                .map(|server| server.id.clone())
+                .collect()
+        };
+        let before = |moved: &str, before: &str| settings::ListChange::Move {
+            moved: moved.into(),
+            before: Some(before.into()),
+        };
+        let told = |tracker: &mut Tracker, proto: String| {
+            tracker.apply(
+                &Event::UserSettingsProtoUpdate,
+                &json!({"settings": {"type": 1, "proto": proto}, "partial": true}),
+            )
+        };
+        let first = tracker.change_server_list(&before("30", "10")).unwrap();
+        let second = tracker.change_server_list(&before("20", "30")).unwrap();
+        assert_eq!(order(&tracker), ["20", "30", "10"], "both moves");
+        assert_eq!(
+            tracker.change_server_list(&before("20", "30")),
+            None,
+            "nothing changes"
+        );
+        told(&mut tracker, settings::write_server_list(&first));
+        assert_eq!(order(&tracker), ["20", "30", "10"], "the older one");
+        told(&mut tracker, settings::write_server_list(&second));
+        assert_eq!(order(&tracker), ["20", "30", "10"]);
+        // Another device's list is taken as ever, be it one had before.
+        told(&mut tracker, settings::write_server_list(&first));
+        assert_eq!(order(&tracker), ["30", "10", "20"]);
+    }
+
+    /// A server dragged away and back: Discord's word of the first list,
+    /// the same as the last, was taken for the last's, and the one between
+    /// then showed for a moment.
+    #[test]
+    fn a_server_moved_away_and_back_stays_through_discords_word_of_each() {
+        let guild = |id: &str| {
+            json!({"id": id, "name": id, "joined_at": "2026-01-01T00:00:00+00:00",
+                   "channels": [], "roles": []})
+        };
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [guild("10"), guild("20"), guild("30")],
+            "user_settings_proto": settings::write_server_order(&[&[10], &[20], &[30]]),
+        });
+        let order = |tracker: &Tracker| -> Vec<String> {
+            tracker
+                .servers
+                .iter()
+                .map(|server| server.id.clone())
+                .collect()
+        };
+        let moves = |tracker: &mut Tracker, moved: &str, before: &str| {
+            let change = settings::ListChange::Move {
+                moved: moved.into(),
+                before: Some(before.into()),
+            };
+            assert!(tracker.change_server_list(&change).is_some());
+        };
+        let (a, b) = (["30", "10", "20"], ["30", "20", "10"]);
+        let told = |tracker: &mut Tracker, list: [&str; 3]| {
+            let entries = list.map(|id| settings::Folder {
+                servers: vec![id.into()],
+                ..Default::default()
+            });
+            tracker.apply(
+                &Event::UserSettingsProtoUpdate,
+                &json!({"settings": {"type": 1, "proto": settings::write_server_list(&entries)},
+                        "partial": true}),
+            );
+        };
+        let start = || {
+            let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+            moves(&mut tracker, "30", "10");
+            assert_eq!(order(&tracker), a);
+            tracker
+        };
+        let there_and_back = |tracker: &mut Tracker| {
+            moves(tracker, "20", "10");
+            assert_eq!(order(tracker), b);
+            moves(tracker, "10", "20");
+            assert_eq!(order(tracker), a);
+        };
+
+        // Word of each, all late, once and then twice over.
+        for echoes in [vec![a, b, a], vec![a, a, b, b, a, a]] {
+            let mut tracker = start();
+            there_and_back(&mut tracker);
+            for echo in echoes {
+                told(&mut tracker, echo);
+                assert_eq!(order(&tracker), a);
+            }
+            // Nothing waits any more: another device's is taken.
+            told(&mut tracker, b);
+            assert_eq!(order(&tracker), b);
+        }
+
+        // The first's before the other moves, and again after them.
+        let mut tracker = start();
+        told(&mut tracker, a);
+        there_and_back(&mut tracker);
+        for echo in [a, b, a] {
+            told(&mut tracker, echo);
+            assert_eq!(order(&tracker), a);
+        }
+
+        // All three sent as one, so told of once: after the wait, another
+        // device's list is taken though this session made the same.
+        let mut tracker = start();
+        there_and_back(&mut tracker);
+        told(&mut tracker, a);
+        assert_eq!(order(&tracker), a);
+        tracker.moves_until = Some(std::time::Instant::now());
+        told(&mut tracker, b);
+        assert_eq!(order(&tracker), b);
     }
 
     #[test]

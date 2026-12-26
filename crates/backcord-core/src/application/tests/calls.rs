@@ -887,7 +887,16 @@ fn screen_share_alert_tells_who_started_sharing() {
     crate::extras::test_screen_share_alert(true);
     let told = alerts(app.apply(Event::Voice(call(&[("sam", true)]))));
     let again = alerts(app.apply(Event::Voice(call(&[("sam", true)]))));
+    app.apply(Event::Voice(call(&[("sam", false)])));
+    app.state.discord_presence = Some("dnd".into());
+    let effects = app.apply(Event::Voice(call(&[("sam", true)])));
+    let sounded = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Sound(Sound::StreamStart)));
+    assert!(sounded, "a call still sounds in Do Not Disturb");
+    let disturbed = alerts(effects);
     crate::extras::test_screen_share_alert(false);
+    assert!(disturbed.is_empty(), "none in Do Not Disturb");
     assert_eq!(told, ["sam started sharing their screen."]);
     assert!(again.is_empty(), "once");
 }
@@ -1366,43 +1375,59 @@ fn discord_lounge() -> Application {
     app
 }
 
-#[test]
-fn anti_disconnect_joins_a_channel_again_when_someone_disconnects_this_account() {
+/// The Lounge of [`server_lounge`].
+const LOUNGE: &str = "discord:10:14";
+
+/// `discord_lounge`, the Lounge under an id as a Discord server's channel has.
+fn server_lounge() -> Application {
     let mut app = discord_lounge();
-    let disconnected = || {
-        Event::Voice(voice::State {
-            error: Some("You were disconnected from the voice channel.".into()),
-            ..Default::default()
-        })
-    };
-    app.apply(call(Phase::Connected, "lounge", vec![]));
-    assert!(joins(&app.apply(disconnected())).is_empty(), "off");
-    app.dispatch(Action::AntiDisconnect(true));
-    app.apply(call(Phase::Connected, "lounge", vec![]));
-    assert_eq!(joins(&app.apply(disconnected())), ["lounge"]);
-    // As a call ends: leaving first, then the error.
-    app.apply(call(Phase::Connected, "lounge", vec![]));
-    app.rejoined_at = 0;
-    assert!(joins(&app.apply(call(Phase::Leaving, "lounge", vec![]))).is_empty());
-    assert_eq!(joins(&app.apply(disconnected())), ["lounge"]);
-    // A join that failed isn't joined again.
-    app.apply(call(Phase::Joining, "lounge", vec![]));
-    app.apply(call(Phase::Leaving, "lounge", vec![]));
-    assert!(
-        joins(&app.apply(disconnected())).is_empty(),
-        "never connected"
-    );
-    // Leaving by hand stays left.
-    app.apply(call(Phase::Connected, "lounge", vec![]));
-    assert!(joins(&app.apply(Event::Voice(voice::State::default()))).is_empty());
-    // Not into a channel this account may no longer join.
-    app.apply(call(Phase::Connected, "lounge", vec![]));
     let lounge = app
         .state
         .rooms
         .iter_mut()
         .map(Arc::make_mut)
         .find(|room| room.id == "lounge");
+    lounge.unwrap().id = LOUNGE.into();
+    app
+}
+
+#[test]
+fn anti_disconnect_joins_a_channel_again_when_someone_disconnects_this_account() {
+    let mut app = server_lounge();
+    let disconnected = || {
+        Event::Voice(voice::State {
+            error: Some("You were disconnected from the voice channel.".into()),
+            ..Default::default()
+        })
+    };
+    app.apply(call(Phase::Connected, LOUNGE, vec![]));
+    assert!(joins(&app.apply(disconnected())).is_empty(), "off");
+    app.dispatch(Action::AntiDisconnect(true));
+    app.apply(call(Phase::Connected, LOUNGE, vec![]));
+    assert_eq!(joins(&app.apply(disconnected())), [LOUNGE]);
+    // As a call ends: leaving first, then the error.
+    app.apply(call(Phase::Connected, LOUNGE, vec![]));
+    app.rejoined_at = 0;
+    assert!(joins(&app.apply(call(Phase::Leaving, LOUNGE, vec![]))).is_empty());
+    assert_eq!(joins(&app.apply(disconnected())), [LOUNGE]);
+    // A join that failed isn't joined again.
+    app.apply(call(Phase::Joining, LOUNGE, vec![]));
+    app.apply(call(Phase::Leaving, LOUNGE, vec![]));
+    assert!(
+        joins(&app.apply(disconnected())).is_empty(),
+        "never connected"
+    );
+    // Leaving by hand stays left.
+    app.apply(call(Phase::Connected, LOUNGE, vec![]));
+    assert!(joins(&app.apply(Event::Voice(voice::State::default()))).is_empty());
+    // Not into a channel this account may no longer join.
+    app.apply(call(Phase::Connected, LOUNGE, vec![]));
+    let lounge = app
+        .state
+        .rooms
+        .iter_mut()
+        .map(Arc::make_mut)
+        .find(|room| room.id == LOUNGE);
     lounge.unwrap().join_locked = true;
     app.rejoined_at = 0;
     assert!(joins(&app.apply(disconnected())).is_empty());
@@ -1414,11 +1439,11 @@ fn anti_disconnect_joins_a_channel_again_when_someone_disconnects_this_account()
 
 #[test]
 fn anti_disconnect_never_gives_up() {
-    let mut app = discord_lounge();
+    let mut app = server_lounge();
     app.dispatch(Action::AntiDisconnect(true));
     let mut rejoined = 0;
     for _ in 0..8 {
-        app.apply(call(Phase::Connected, "lounge", vec![]));
+        app.apply(call(Phase::Connected, LOUNGE, vec![]));
         app.rejoined_at = 0;
         let effects = app.apply(Event::Voice(voice::State {
             error: Some("Discord voice disconnected. Join again to reconnect.".into()),
@@ -1429,35 +1454,32 @@ fn anti_disconnect_never_gives_up() {
     assert_eq!(rejoined, 8);
     // A join again that failed is tried again as its time comes, until
     // it's back in the call.
-    app.apply(call(Phase::Joining, "lounge", vec![]));
+    app.apply(call(Phase::Joining, LOUNGE, vec![]));
     app.apply(Event::Voice(voice::State {
         error: Some("Discord voice disconnected. Join again to reconnect.".into()),
         ..Default::default()
     }));
-    assert_eq!(app.state.rejoining.as_deref(), Some("lounge"));
-    assert_eq!(joins(&app.voice_retries(u64::MAX)), ["lounge"]);
-    app.apply(call(Phase::Connected, "lounge", vec![]));
+    assert_eq!(app.state.rejoining.as_deref(), Some(LOUNGE));
+    assert_eq!(joins(&app.voice_retries(u64::MAX)), [LOUNGE]);
+    app.apply(call(Phase::Connected, LOUNGE, vec![]));
     assert!(app.state.rejoining.is_none());
     assert!(joins(&app.voice_retries(u64::MAX)).is_empty());
 }
 
 #[test]
 fn anti_disconnect_waits_between_joins_when_dropped_again_at_once() {
-    let mut app = discord_lounge();
+    let mut app = server_lounge();
     app.dispatch(Action::AntiDisconnect(true));
     let now = 1_000_000;
-    assert_eq!(
-        joins(&app.rejoin_voice_at("lounge".into(), now)),
-        ["lounge"]
-    );
+    assert_eq!(joins(&app.rejoin_voice_at(LOUNGE.into(), now)), [LOUNGE]);
     // Dropped again a moment after joining: no join straight away...
-    assert!(joins(&app.rejoin_voice_at("lounge".into(), now + 100)).is_empty());
-    assert_eq!(app.state.rejoining.as_deref(), Some("lounge"));
+    assert!(joins(&app.rejoin_voice_at(LOUNGE.into(), now + 100)).is_empty());
+    assert_eq!(app.state.rejoining.as_deref(), Some(LOUNGE));
     assert!(joins(&app.voice_retries(now + 200)).is_empty());
     // ...but once the gap has passed, as the window ticks.
     assert_eq!(
         joins(&app.voice_retries(now + crate::application::calls::RETRY_MS)),
-        ["lounge"]
+        [LOUNGE]
     );
 }
 
@@ -1480,15 +1502,15 @@ fn anti_disconnect_never_joins_again_a_call_that_was_left() {
     let wrong = |phase: Phase| {
         Event::Voice(voice::State {
             phase,
-            room: (phase != Phase::Disconnected).then(|| "lounge".into()),
+            room: (phase != Phase::Disconnected).then(|| LOUNGE.into()),
             error: Some("Discord ended your stream.".into()),
             ..Default::default()
         })
     };
     for (index, leave) in ways.into_iter().enumerate() {
-        let mut app = discord_lounge();
+        let mut app = server_lounge();
         app.dispatch(Action::AntiDisconnect(true));
-        app.apply(call(Phase::Connected, "lounge", vec![]));
+        app.apply(call(Phase::Connected, LOUNGE, vec![]));
         app.apply(wrong(Phase::Connected));
         assert!(
             leave(&mut app).iter().any(|effect| matches!(
@@ -1505,11 +1527,11 @@ fn anti_disconnect_never_joins_again_a_call_that_was_left() {
             "way {index}"
         );
         assert!(app.state.rejoining.is_none(), "way {index}");
-        app.apply(call(Phase::Joining, "lounge", vec![]));
-        app.apply(call(Phase::Connected, "lounge", vec![]));
+        app.apply(call(Phase::Joining, LOUNGE, vec![]));
+        app.apply(call(Phase::Connected, LOUNGE, vec![]));
         assert_eq!(
             joins(&app.apply(wrong(Phase::Disconnected))),
-            ["lounge"],
+            [LOUNGE],
             "the next call, way {index}"
         );
     }
@@ -1520,10 +1542,10 @@ fn a_wait_to_join_again_ends_when_the_person_says_so() {
     use crate::application::calls::RETRY_MS;
     let now = 1_000_000;
     let waiting = || {
-        let mut app = discord_lounge();
+        let mut app = server_lounge();
         app.dispatch(Action::AntiDisconnect(true));
         app.state.discord_online = false;
-        app.rejoin_voice_at("lounge".into(), now);
+        app.rejoin_voice_at(LOUNGE.into(), now);
         app.state.voice.error = Some("Lost the connection to Discord.".into());
         app.state.discord_online = true;
         app
@@ -1570,24 +1592,24 @@ fn a_wait_to_join_again_ends_when_the_person_says_so() {
 #[test]
 fn anti_disconnect_waits_for_discord_to_be_back() {
     use crate::application::calls::{REJOIN_WAIT_MS, RETRY_MS};
-    let mut app = discord_lounge();
+    let mut app = server_lounge();
     app.dispatch(Action::AntiDisconnect(true));
     // The network went, Discord's connection and the call with it.
     app.state.discord_online = false;
     let now = 1_000_000;
-    assert!(joins(&app.rejoin_voice_at("lounge".into(), now)).is_empty());
+    assert!(joins(&app.rejoin_voice_at(LOUNGE.into(), now)).is_empty());
     assert!(joins(&app.voice_retries(now + RETRY_MS)).is_empty());
-    assert_eq!(app.state.rejoining.as_deref(), Some("lounge"));
+    assert_eq!(app.state.rejoining.as_deref(), Some(LOUNGE));
     app.state.discord_online = true;
-    assert_eq!(joins(&app.voice_retries(now + 2 * RETRY_MS)), ["lounge"]);
+    assert_eq!(joins(&app.voice_retries(now + 2 * RETRY_MS)), [LOUNGE]);
     // Away for too long, it isn't joined out of the blue once back.
     app.state.discord_online = false;
     let now = 2_000_000;
-    assert!(joins(&app.rejoin_voice_at("lounge".into(), now)).is_empty());
+    assert!(joins(&app.rejoin_voice_at(LOUNGE.into(), now)).is_empty());
     assert!(joins(&app.voice_retries(now + REJOIN_WAIT_MS)).is_empty());
     assert!(app.state.rejoining.is_none());
     // Nor with the account signed out.
-    app.rejoin_voice_at("lounge".into(), 2 * now);
+    app.rejoin_voice_at(LOUNGE.into(), 2 * now);
     assert!(app.state.rejoining.is_some());
     app.forget_discord();
     assert!(app.state.rejoining.is_none());
@@ -1595,13 +1617,80 @@ fn anti_disconnect_waits_for_discord_to_be_back() {
 
 #[test]
 fn anti_disconnect_stops_ticking_once_the_channel_is_gone() {
-    let mut app = discord_lounge();
+    let mut app = server_lounge();
     app.dispatch(Action::AntiDisconnect(true));
     let now = 1_000_000;
-    app.rejoin_voice_at("lounge".into(), now);
-    app.state.rooms.retain(|room| room.id != "lounge");
+    app.rejoin_voice_at(LOUNGE.into(), now);
+    app.state.rooms.retain(|room| room.id != LOUNGE);
     assert!(joins(&app.voice_retries(now + crate::application::calls::RETRY_MS)).is_empty());
     assert!(app.state.rejoining.is_none());
+}
+
+/// Voice settings opened, or a headset plugged in, has the voice thread say
+/// there is no call and no error: the wait to join again goes on.
+#[test]
+fn news_of_something_else_doesnt_end_a_wait_to_join_again() {
+    use crate::application::calls::RETRY_MS;
+    let mut app = server_lounge();
+    app.dispatch(Action::AntiDisconnect(true));
+    let now = 1_000_000;
+    app.rejoin_voice_at(LOUNGE.into(), now);
+    app.apply(Event::Voice(voice::State::default()));
+    assert_eq!(app.state.rejoining.as_deref(), Some(LOUNGE));
+    assert_eq!(joins(&app.voice_retries(now + RETRY_MS)), [LOUNGE]);
+    // The join it made, left without an error, ends it.
+    app.apply(call(Phase::Joining, LOUNGE, vec![]));
+    app.apply(Event::Voice(voice::State::default()));
+    assert!(app.state.rejoining.is_none());
+}
+
+/// Only a server's channel is joined again: a DM's or a Matrix room's call
+/// that dropped doesn't say it's about to be, offline or not.
+#[test]
+fn a_dms_call_that_drops_promises_no_join() {
+    for room in ["discord:@me:30", "!call:test"] {
+        for online in [true, false] {
+            let mut app = server_lounge();
+            app.dispatch(Action::AntiDisconnect(true));
+            app.state.discord_online = online;
+            app.apply(call(Phase::Connected, room, vec![]));
+            let effects = app.apply(Event::Voice(voice::State {
+                error: Some("Discord voice disconnected. Join again to reconnect.".into()),
+                ..Default::default()
+            }));
+            assert!(joins(&effects).is_empty(), "{room}");
+            assert!(app.state.rejoining.is_none(), "{room}");
+            assert!(app.state.voice.error.is_some(), "it says so instead");
+        }
+    }
+}
+
+/// The place this account's dropped call still holds is its own to take.
+#[test]
+fn a_channel_isnt_full_for_the_account_already_in_it() {
+    let mut app = server_lounge();
+    app.dispatch(Action::AntiDisconnect(true));
+    app.state.discord_user = Some("7".into());
+    let fill = |app: &mut Application, who: &str| {
+        let lounge = app
+            .state
+            .rooms
+            .iter_mut()
+            .map(Arc::make_mut)
+            .find(|room| room.id == LOUNGE)
+            .unwrap();
+        lounge.voice_limit = 1;
+        lounge.people = vec![chat::VoicePerson {
+            id: who.into(),
+            ..Default::default()
+        }];
+    };
+    fill(&mut app, "8");
+    assert!(app.state.voice_full(LOUNGE));
+    fill(&mut app, "7");
+    assert!(!app.state.voice_full(LOUNGE));
+    let joined = app.rejoin_voice_at(LOUNGE.into(), 1_000_000);
+    assert_eq!(joins(&joined), [LOUNGE]);
 }
 
 #[test]

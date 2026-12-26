@@ -1566,13 +1566,19 @@ impl Settings {
                 cx.request(Request::Changed(Shown::Roster));
             }
             Pref::MakePortable => {
-                crate::layout::flush(cx.client.root());
-                let made = backcord_core::make_portable(cx.client.root());
+                let root = cx.client.root();
+                crate::layout::flush(root);
+                // A secret just typed, which the file may not have yet: the
+                // copy gets it too, sealed as BACKCORD closes.
+                let held = crate::layout::held_back(root);
+                let file = crate::layout::bytes_on_disk(root).ok().flatten();
+                let made = backcord_core::make_portable(root);
                 if let Some(request) = once_portable(&made) {
                     cx.request(request);
                 }
                 match made {
                     Ok(folder) => {
+                        crate::layout::carry_held(&folder, held, file.as_deref());
                         tracing::info!(folder = %folder.display(), "BACKCORD restarts as portable");
                     }
                     Err(error) => {

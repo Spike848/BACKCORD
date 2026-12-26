@@ -551,6 +551,31 @@ fn tab_reaches_a_dialogs_rows_to_tick() {
     reached(&app, "general", Role::Switch(true));
 }
 
+/// A menu of members opened in a form left the keys where they were, though
+/// it has a search; one of plain options has none.
+#[test]
+fn a_menu_in_a_form_focuses_its_search() {
+    use crate::bot_modal::Event;
+    let opened = |kind: u64| {
+        let (mut app, _folder) = preview();
+        app.client
+            .apply(backcord_core::chat::Event::InteractionModal(
+                serde_json::json!({
+                    "id": "42", "channel_id": "7", "guild_id": "10", "custom_id": "report",
+                    "application": {"id": "3"}, "title": "Report",
+                    "components": [{"type": 18, "label": "Who",
+                                    "component": {"type": kind, "custom_id": "who",
+                                                  "options": [{"label": "A", "value": "a"}]}}]
+                }),
+            ));
+        let _ = app.sync();
+        let task = app.update(Message::Modal(Event::OpenSelect(0)));
+        assert!(app.client.state().select_menu.is_some());
+        task.units()
+    };
+    assert!(opened(5) > opened(3));
+}
+
 /// Files chosen for an app's form go to that form, not to another opened
 /// while the file dialog was.
 #[test]

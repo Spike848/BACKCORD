@@ -251,7 +251,7 @@ impl Application {
             .any(|id| config.leave_for.iter().any(|chosen| chosen == id))
         {
             tracing::info!("Auto Disconnect: leaving, as someone chosen joined");
-            effects.extend(self.voice_command(voice::Command::Leave));
+            effects.extend(self.leave_call_by_itself());
             return effects;
         }
         // Auto Mute, for someone outside this account's friends.

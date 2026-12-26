@@ -191,6 +191,11 @@ pub struct Overlay {
 }
 
 impl Overlay {
+    /// The account was left: the messages it was told of go.
+    pub(crate) fn account_left(&mut self) {
+        self.notes.clear();
+    }
+
     /// Closed, keeping the count of notifications: an Expire of one shown
     /// before can't close a new one.
     pub(crate) fn fresh(&self) -> Overlay {

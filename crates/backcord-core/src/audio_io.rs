@@ -589,6 +589,19 @@ impl<S: Sample> Output<S> {
         }
     }
 
+    /// Stops playing silence while nothing is written, what's queued kept.
+    #[cfg(windows)]
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
+    pub fn rest(&mut self) {
+        match &mut self.stream {
+            OutputStream::Device(stream) => stream.rest(),
+            OutputStream::Silent(_) => {}
+        }
+    }
+
     /// How long until what's written now is heard.
     #[cfg_attr(
         not(feature = "discord"),

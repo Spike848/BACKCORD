@@ -89,7 +89,8 @@ sha2 = { version = "0.10", optional = true }
 # Checks the minisign signature on those sums, with the keys in packaging/keys.
 minisign-verify = { version = "0.3", optional = true }
 # Unpacks the portable ZIP an update of an unpacked Windows copy downloads.
-zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
+# Not "deflate", which adds zopfli: only a compression level over 9 uses it.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 # Unpacks the smaller file a release carries beside that ZIP; the version
 # backcord-discord already builds for the gateway.
 zstd-safe = { version = "7", default-features = false, features = ["std"], optional = true }
@@ -126,7 +127,7 @@ x11rb = { version = "0.13.2", default-features = false, features = ["xinput"], o
 # later start sets to show the window, the clipboard's files and pictures for
 # a paste, and keybinds' keys. Already in the tree through winit.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Accessibility", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_Security", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"], optional = true }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Accessibility", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Console", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"], optional = true }
 # Keybinds' hook names keys as the window's winit does.
 winit = { version = "0.30.13", default-features = false, optional = true }
 # Toasts, through WinRT, in the version backcord-core already builds, and

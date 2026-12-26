@@ -1,9 +1,9 @@
 # Rail and sidebar
 
 The rail (`rail.rs`: what it holds is worked out in `rail/items.rs`, drawn in
-`rail/view.rs`, the DM home's picture in `rail/home_icon.rs`) holds, from the top: the DM home (the logo; its
-badge counts DM mentions and friend
-requests), the DMs with unread messages, a line, then the Favorites'
+`rail/view.rs`, the DM home's picture in `rail/home_icon.rs`) holds, from the top: the DM home (the logo,
+with no unread mark or count of its own; friend requests are counted on the
+sidebar's Requests row), the DMs with unread messages, a line, then the Favorites'
 star while they hold anything or are open (Discord's star on the raised
 ground, lit in the accent; unread while any of them is, its badge their
 mentions; a click opens them, a right click offers Create Category; see
@@ -218,7 +218,8 @@ Sync Permissions or Keep Current Permissions, closing it leaving the
 channel where it was. A channel this account could move but that can't
 drag asks why, as Discord's client does (`ReorderAsk`): one pinned to
 the top, "Trying to reorder a pinned channel?", whose Unpin Channel unpins
-it, and one listed while Show All Channels is off, "Trying to reorder
+it (a pinned voice channel still joins on a click and takes someone dragged
+onto it), and one listed while Show All Channels is off, "Trying to reorder
 channels?", whose Take Me There turns Show All Channels on (Discord's
 opens the server menu instead).
 

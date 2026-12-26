@@ -984,21 +984,31 @@ All four are off unless turned on; `settings::web_extras_page::apply` hands
 the core their switches at the start and after each change.
 
 - Hide My Eyes: `backcord_core::hide_eyes::hiding`, wrapped round the
-  sink in `Camera::open_at`, looks for faces on every other picture with
+  sink in `Camera::open_at`, looks for faces in every picture it sends with
   pico's built-in `facefinder` cascade on a grey copy at most 320 pixels
-  wide, and fills a band over each face's eyes with squares of noise. With
-  no face found for eight looks (about half a second), the whole picture
-  is BACKCORD's mark or the picture chosen, which is read from its file as a
+  wide, and fills a band over each face's eyes with squares of noise. A
+  look takes a third of a processor at most: on a slow one, pictures that
+  come before the next look are left out rather than sent unsearched. Each
+  face is followed on its own: one missed is looked for closer where it was,
+  and its band grows for three pictures; not found by then, the whole
+  picture is the mark until it's found again, or for three seconds, when it
+  has left. One found in fewer than three pictures in a row may be no face:
+  it's covered at once and its band stays those three seconds, but losing it
+  brings no mark while another face is in view. With no face at all it's the mark too: BACKCORD's own or the
+  picture chosen, which is read from its file as a
   camera first shows it and kept at the camera's size alone. Off, a picture passes through
   with no copy. A stream worker sharing a camera hears it through
-  `BACKCORD_MR2_EYES`.
+  `BACKCORD_MR2_EYES` as it starts, and each change at once
+  (`Control::Eyes`).
 - Share to a Browser: `backcord_core::browser_share`. The window sets the
   configuration (port, the link's key, an optional password, pictures a
   second); a stream worker started for a share gets it as
   `BACKCORD_MR2_WEB` and serves `http://<address>:<port>/s/<key>`: a page,
   and the picture as Motion JPEG to at most three watchers, HTTP Basic
   for the password. A request's head has five seconds in all to come, so
-  slow ones can't hold every place. `Sink::frame` makes a copy at most 1280×720 only
+  slow ones can't hold every place. An address that sent ten wrong
+  passwords in a minute gets 429 until the minute is over, for a right one
+  too. `Sink::frame` makes a copy at most 1280×720 only
   while someone watches and a picture is due; a thread of its own makes
   the JPEG, and the server stops with the share. Chat windows leave it off.
 - YouTube Ad Block: `backcord_core::youtube_ad_block`. Both web views (a

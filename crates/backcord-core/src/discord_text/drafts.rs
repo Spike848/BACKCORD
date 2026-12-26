@@ -69,7 +69,13 @@ enum Left {
 /// `known` then has them.
 fn write(pending: &Pending, known: Option<&Pending>, last: bool) -> Left {
     use backcord_discord::cache;
+    // As the account changes or BACKCORD ends, nobody waits for the answer.
+    let ending = known.is_none();
     write_by(pending, known, last, |changed| {
+        // Their key hasn't come: they wait for it.
+        if cache::waits_for_key() && !(ending && cache::try_key()) {
+            return false;
+        }
         let written = cache::change_drafts(|kept| {
             for (room, body) in changed {
                 if body.trim().is_empty() {
@@ -79,8 +85,7 @@ fn write(pending: &Pending, known: Option<&Pending>, last: bool) -> Left {
                 }
             }
         });
-        // Without files to keep them in, as with no key, there's nothing to
-        // try again.
+        // Without files to keep them in, there's nothing to try again.
         written || !cache::keeps_files()
     })
 }

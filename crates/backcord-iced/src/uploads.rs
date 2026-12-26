@@ -88,6 +88,9 @@ pub enum Event {
     /// couldn't; and whether they were dropped with Shift, to be sent at
     /// once.
     Split(String, bool, Result<Vec<PathBuf>, String>),
+    /// Compress Large Files is done with a command option's file, by its
+    /// number among [`Uploads::shrinking`]: the smaller copy, or none.
+    Shrunk(u64, Option<PathBuf>),
 }
 
 /// The platform's pointer over the window, while files hover over it.
@@ -119,6 +122,24 @@ pub struct Uploads {
     /// length: the channel's and the thread's.
     pub staged_seen: [usize; 4],
     pub drop: Drop,
+    /// The files of commands' options being made smaller, and how many
+    /// were so far, which numbers each.
+    shrinking: Vec<Shrinking>,
+    shrunk: u64,
+}
+
+/// A file being made smaller for a command's file option.
+struct Shrinking {
+    number: u64,
+    /// The command, by its serial, and the option's place among its own.
+    command: u64,
+    index: usize,
+    /// The file the option had: another by then was chosen meanwhile, and
+    /// stays.
+    had: Option<PathBuf>,
+    /// It came with others, which the option doesn't take.
+    several: bool,
+    limit: u64,
 }
 
 #[derive(Default)]
@@ -436,7 +457,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
             app.sync()
         }
+        Event::Shrunk(number, made) => option_shrunk(app, number, made),
         Event::Chosen(room, files) => {
+            if let Some(task) = to_option(app, &room, &files) {
+                return task;
+            }
             if let Some(task) = split_first(app, &files, Some(room.clone()), false) {
                 return task;
             }
@@ -529,6 +554,150 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     }
 }
 
+/// The file option the composer of `room` writes, by its place among the
+/// command's: none without a command there, or on another option.
+fn file_option(app: &App, room: &str) -> Option<usize> {
+    let state = app.client.state();
+    let command = state
+        .command_draft()
+        .filter(|_| state.selected.as_deref() == Some(room))?;
+    command
+        .options
+        .get(command.focused)
+        .filter(|option| option.is_attachment())
+        .map(|_| command.focused)
+}
+
+/// Files pasted, dropped or chosen while a command's file option is written
+/// go to it, which takes one: the command carries none of those waiting. One
+/// too large is made smaller first with Compress Large Files on, never split.
+/// None where no such option is, for them to wait as usual.
+fn to_option(app: &mut App, room: &str, files: &[PathBuf]) -> Option<Task<Message>> {
+    let index = file_option(app, room)?;
+    let limit = app
+        .client
+        .state()
+        .selected_room()
+        .map_or(0, |room| room.upload_limit);
+    let first = files.first()?;
+    let command = app.client.state().command_draft()?;
+    let (serial, had) = (command.serial, command.options.get(index)?.file.clone());
+    let several = files.len() > 1;
+    if let Some(refusal) = chat::Refusal::of(std::slice::from_ref(first), 0, limit) {
+        if matches!(refusal, chat::Refusal::TooLarge(_)) && shrinks(app, first) {
+            supersede(app, serial, index);
+            app.uploads.shrunk += 1;
+            let shrinking = Shrinking {
+                number: app.uploads.shrunk,
+                command: serial,
+                index,
+                had,
+                several,
+                limit,
+            };
+            return Some(shrink_for_option(app, first.clone(), shrinking));
+        }
+        app.uploads.drop.refusal = Some((refusal.title().to_owned(), refusal.help()));
+        return Some(Task::none());
+    }
+    supersede(app, serial, index);
+    fill_option(app, index, first, several);
+    Some(Task::batch([app.sync(), crate::composer::refocus(app)]))
+}
+
+/// Puts `file` in the option at `index` of the command being written, and
+/// says so when it came with `several`.
+fn fill_option(app: &mut App, index: usize, file: &std::path::Path, several: bool) {
+    let value = file.to_string_lossy().into_owned();
+    app.client
+        .dispatch(Action::SetCommandOption { index, value });
+    if several {
+        app.client.app.state.notice = Some(
+            backcord_iced_kit::i18n::tr("This option takes one file: only the first was added.")
+                .to_owned(),
+        );
+    }
+}
+
+/// Whether Compress Large Files, when on, may make `path` smaller: a picture
+/// or a video.
+fn shrinks(app: &App, path: &std::path::Path) -> bool {
+    use backcord_core::clips::shrink;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    app.layout.prefs.shrink_files.unwrap_or(true)
+        && (shrink::is_picture(&name) || shrink::is_video(&name))
+}
+
+/// Another file goes in that option: one still being made smaller for it
+/// doesn't any more.
+fn supersede(app: &mut App, command: u64, index: usize) {
+    app.uploads
+        .shrinking
+        .retain(|other| (other.command, other.index) != (command, index));
+    shrinking_said(app);
+}
+
+/// The notice that files are being made smaller goes once none is.
+fn shrinking_said(app: &mut App) {
+    let said = backcord_iced_kit::i18n::tr("Compressing the large files…");
+    let notice = &mut app.client.app.state.notice;
+    if app.uploads.shrinking.is_empty() && notice.as_deref() == Some(said) {
+        *notice = None;
+    }
+}
+
+/// Makes `path` smaller for a command's option, off the window's thread, a
+/// notice saying so meanwhile.
+fn shrink_for_option(app: &mut App, path: PathBuf, shrinking: Shrinking) -> Task<Message> {
+    let (number, limit) = (shrinking.number, shrinking.limit);
+    app.uploads.shrinking.push(shrinking);
+    app.client.app.state.notice =
+        Some(backcord_iced_kit::i18n::tr("Compressing the large files…").to_owned());
+    let folder = std::env::temp_dir().join("backcord-compressed");
+    Task::batch([
+        app.sync(),
+        crate::composer::refocus(app),
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    tidy(&folder);
+                    shrunk(&path, limit, &folder)
+                })
+                .await
+                .ok()
+                .flatten()
+            },
+            move |made| Message::Write(Write::Uploads(Event::Shrunk(number, made))),
+        ),
+    ])
+}
+
+/// A command option's file was made smaller, or couldn't be, which refuses
+/// it. Nothing happens once the command is gone or the option took another.
+fn option_shrunk(app: &mut App, number: u64, made: Option<PathBuf>) -> Task<Message> {
+    let mut all = app.uploads.shrinking.iter();
+    let Some(at) = all.position(|one| one.number == number) else {
+        return Task::none();
+    };
+    let done = app.uploads.shrinking.remove(at);
+    shrinking_said(app);
+    let waits = app
+        .client
+        .state()
+        .command_started(done.command)
+        .and_then(|command| command.options.get(done.index))
+        .is_some_and(|option| option.file == done.had);
+    if waits {
+        if let Some(made) = made {
+            fill_option(app, done.index, &made, done.several);
+        } else {
+            let refusal = chat::Refusal::TooLarge(done.limit);
+            app.uploads.drop.refusal = Some((refusal.title().to_owned(), refusal.help()));
+        }
+    }
+    app.sync()
+}
+
 /// Whether files dropped with Shift are sent at once: with nothing written
 /// or waiting there, which would go with them half done, nor a command being
 /// filled in, which Enter would run.
@@ -561,6 +730,13 @@ fn dropped(app: &mut App) -> Task<Message> {
     } else {
         Action::Stage
     };
+    // Over a command's file option, they're its own.
+    if !aside
+        && let Some(room) = room_of(app, false)
+        && let Some(task) = to_option(app, &room, &paths)
+    {
+        return task;
+    }
     // Staging says why it can't, as in a message being edited.
     if !can_attach {
         app.client.dispatch(stage(paths));

@@ -84,7 +84,10 @@ impl Shown {
                     cx.dispatch(Action::SetModalField { index, value });
                 }
             }
-            Event::OpenSelect(index) => cx.dispatch(Action::OpenModalSelect(index)),
+            Event::OpenSelect(index) => {
+                cx.dispatch(Action::OpenModalSelect(index));
+                return crate::bot_select::focus_search(cx);
+            }
             Event::ChooseFiles(index) => {
                 let Some(form) = cx.state().interaction_modal.as_ref() else {
                     return Task::none();

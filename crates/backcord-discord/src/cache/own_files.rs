@@ -326,8 +326,13 @@ static WRITING_WAITING: Mutex<()> = Mutex::new(());
 /// one login keeps soon ([`write_kept_soon`]). One that can't be stays for the
 /// next try.
 pub(super) fn write_waiting() {
+    write_waiting_as(false);
+}
+
+/// [`write_waiting`], the `last` time as BACKCORD ends or not.
+pub(super) fn write_waiting_as(last: bool) {
     let _writing = lock(&WRITING_WAITING);
-    write_kept_soon();
+    write_kept_soon(last);
     let waiting = lock(&OWN_WAITING).clone();
     for (file, data) in waiting {
         if let Err(error) = write_own(&file, &data) {

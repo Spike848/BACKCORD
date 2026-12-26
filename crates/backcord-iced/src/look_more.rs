@@ -41,6 +41,15 @@ pub struct State {
     wrong: bool,
 }
 
+impl State {
+    /// The account was left: Invisible Chat's secret and passwords, and the
+    /// room Password Protect opened, aren't the next one's.
+    pub(crate) fn account_left(&mut self) {
+        *self = Self::default();
+        ARRIVED.set(None);
+    }
+}
+
 /// Invisible Chat's dialog that hides a message: what's typed in it.
 #[derive(Debug, Default)]
 pub struct Hide {

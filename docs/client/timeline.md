@@ -99,7 +99,8 @@ thread beside the channel; when they're refused, the retry shows there and
 asks for the conversation anew. A short history
 is held down over the composer. Earlier messages being read stay where they
 are as others come, go or change height, in the channel and in the thread
-beside it (`keep_reading`), and at the foot of a window of older messages
+beside it (`keep_reading`; once the one read is deleted, the next that stays,
+`scroll::staying`), and at the foot of a window of older messages
 as its next page comes (`scroll::place_read`); a message just jumped to is what stays, while
 it's in view (`Timeline::anchor_row`). A conversation left while reading
 earlier messages opens there again for half an hour, if that message is
@@ -320,7 +321,8 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   room between the bars, a drag moves it, held against its edges, and the
   picture already loaded is drawn larger by the renderer
   (`widgets::Zoomed`), with no copy made at each size, a moving picture
-  held at its first frame. A video zooms so only full screen and in
+  playing on (`Players::zoomed`), whose frame on screen is the one Image
+  Lens enlarges and Image Colour Picker reads (`animated::Showing`). A video zooms so only full screen and in
   Picture in Picture: in its message the wheel over it scrolls the chat.
   Zoomed back out, the fitted picture shows at
   once: the picture itself stands in until its copy at the fitted size is
@@ -352,20 +354,26 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   first, then rewind and skip, then the time); a volume slider rises
   over the mute button under the pointer, the wheel over either turning it
   5 % a step (a touchpad by the part of a step it moved, a turn sideways
-  not at all), and the last button shows it full screen in the viewer
+  not at all; `layout.json` keeps how loud videos play for the next start,
+  `video_volume` and `video_muted`), and the last button shows it full screen in the viewer
   (`viewer::Viewer`), its name, Save and Exit full screen above it and the
   same bar below, its frames made at the viewer's size. Full screen it
   takes the keys, and in its cell those no field took while the pointer
   is on it (`playback::clip_key`): Space or K plays or pauses, Left and
   Right move five seconds, Up and Down turn the volume 5 %, M mutes or
-  unmutes, F goes full screen or back, and Escape brings it back; a right
+  unmutes, F goes full screen or back, and Escape brings it back; skips
+  pressed before the last one's frame shows add up (`Playback::clip_at`);
+  the video gone, full screen goes too (`playback::clip_sync`). A right
   click on it opens the video's rows of the menu alone. The window minimized (asked
   after it moves or resizes, `playback::placed`) or closed to the tray
   pauses it, and "Video paused because the window is not visible" shows
   over it until it plays again. A video that can't play shows why in a
   box over its poster (`playback::problem`, also full screen): Discord's
   title, and under it the reason when known; in its cell, Download (the
-  Save dialog) and Open in Browser under it, unless the video is gone. A
+  Save dialog) and Open in Browser under it, unless the video is gone;
+  Picture in Picture says why too, and the file downloads no further. A
+  deleted message's video or voice message stops, unless Message Logger
+  keeps the message. A
   video with no poster to come (Discord gave the file no size, or a link's
   embed no picture) shows black at its size and plays as one with a
   poster.
@@ -412,7 +420,11 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   two share one volume,
   which the core's player applies to the samples as it changes (squared,
   so half way sounds about half as loud) and `layout.json` keeps for the
-  next start (`audio_volume`, fully when unset, and `audio_muted`).
+  next start (`audio_volume`, fully when unset, and `audio_muted`). Other
+  speakers chosen take along at once what plays, video or sound
+  (`Command::PlayOn`); paused half a second, a sound's stream rests, as a
+  video's does once paused, so neither keeps the computer awake
+  (`LastingOutput::rest`).
 - An app's components (`components.rs`): text beside a thumbnail or a button,
   galleries and files, gaps and dividers, rows of buttons and menus, in a
   frame with the colour's bar when they're in a container. A container
@@ -435,7 +447,11 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   value to a line. Both wrap long names inside the card. Only a kind newer
   than BACKCORD shows "BACKCORD can't show this part of the message yet."
 - With `collapse_long` in `layout.json`, a long message folds to its first
-  lines with Show more.
+  lines with Show more, a table after a whole row. Show less, at its foot,
+  brings its start back into view when it was above it.
+- A selection that runs over a message shown as a line in its place (a
+  blocked person's, or one Stream Proof, Content Warning or Mass Mention
+  Shield covers) copies nothing of it until it's shown.
 - Under the pointer a message shows its hover bar: the three reactions
   this device uses most (custom emoji this account can't react with here
   left out), Add reaction, Edit (one's own) or Reply, Forward,
@@ -562,7 +578,8 @@ its widest cell, the whole as wide as its cells ask, up to the message's.
 Its cells have their inline styles, mentions, links, spoilers and emoji; a
 row with too few cells shows empty ones, one with too many loses the rest,
 and a table that isn't one (no row of dashes, or not as many cells as the
-head) shows as typed. Its text isn't selected; copying the message copies
+head), or whose rows are mostly cells nobody typed (over a hundred more than
+twice those written), shows as typed. Its text isn't selected; copying the message copies
 it as typed. A web address opens the browser; a
 mention or a notice's name opens the person's card, and a role's mention
 the role's card beside it (`info_cards.rs`):

@@ -192,8 +192,10 @@ impl Playback {
         true
     }
 
-    /// The worker's gone; what it showed stays, with why.
+    /// The worker's gone; what it showed stays, with why. Nothing reads the
+    /// rest of the file, so it stops downloading.
     fn stopped(&mut self, error: Option<String>) {
+        self.download.abort();
         self.reports = None;
         self.video.playing = false;
         self.video.loading = false;
@@ -201,8 +203,23 @@ impl Playback {
         self.video.error = error;
     }
 
+    /// Plays its sound on `speakers` from now on, or on the default ones.
+    pub fn play_on(&mut self, speakers: Option<String>) {
+        if let Err(error) = self.worker.tell(&Control::Speakers(speakers)) {
+            tracing::debug!(error = format!("{error:#}"), "the video's worker is gone");
+        }
+    }
+
     /// Applies one of the person's controls.
     pub fn command(&mut self, command: VideoCommand) {
+        // Its worker gone, it would only seem to play or move.
+        let plays = matches!(
+            command,
+            VideoCommand::Play | VideoCommand::Pause | VideoCommand::Seek(_)
+        );
+        if plays && self.reports.is_none() {
+            return;
+        }
         let control = match command {
             VideoCommand::Play => {
                 self.video.playing = true;

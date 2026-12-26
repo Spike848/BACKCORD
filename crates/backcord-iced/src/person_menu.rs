@@ -1154,7 +1154,7 @@ pub(crate) fn acts(choice: MenuChoice) -> bool {
 
 /// Gives a row of someone's menu, or a conversation's, the submenu its
 /// choice opens, built as the menu opens: the roles `user` may be given in
-/// the open channel's server, the servers to invite them to, how long to
+/// the server their menu is in, the servers to invite them to, how long to
 /// mute their DM for, the user commands `apps` (a room) offers, the voice
 /// channels to move them to from `voice`'s. A row that has none to offer
 /// keeps none.
@@ -1168,7 +1168,15 @@ pub(crate) fn submenu(
 ) {
     let state = &app.state;
     row.submenu = match choice {
-        MenuChoice::Roles => match (state.selected.as_deref(), user) {
+        // In the server their choice acts in: the voice channel's, or the one
+        // whose settings list them, before the open channel's.
+        MenuChoice::Roles => match (
+            voice
+                .map(|(room, _)| room)
+                .or_else(|| user.and_then(|user| app.member_place(user)))
+                .or(state.selected.as_deref()),
+            user,
+        ) {
             (Some(place), Some(user)) => app
                 .role_choices(place, user)
                 .into_iter()

@@ -515,6 +515,7 @@ impl SignIn {
                 };
             }
             Event::ForgetSignedOut(id) => {
+                cx.request(crate::ctx::Request::AccountForgotten(id.clone()));
                 cx.dispatch(Action::ForgetAccount(id));
                 return Task::none();
             }

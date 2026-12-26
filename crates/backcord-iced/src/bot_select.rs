@@ -41,20 +41,28 @@ pub fn update(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
     match event {
         Event::Open(item, custom_id) => {
             cx.dispatch(Action::OpenSelect { item, custom_id });
-            let searchable = cx
-                .state()
-                .select_menu
-                .as_ref()
-                .is_some_and(|select| matches!(select.kind, 5..=8));
-            if searchable {
-                return iced::widget::operation::focus(SEARCH);
-            }
+            return focus_search(cx);
         }
         Event::Toggle(index) => cx.dispatch(Action::ToggleSelect(index)),
         Event::Search(query) => cx.dispatch(Action::SearchSelect(query)),
         Event::Close => cx.dispatch(Action::CloseSelect),
     }
     Task::none()
+}
+
+/// The keys go to the search of the menu just opened, where it has one: of
+/// members, roles or channels.
+pub fn focus_search(cx: &Cx<'_>) -> Task<Message> {
+    let searchable = cx
+        .state()
+        .select_menu
+        .as_ref()
+        .is_some_and(|select| matches!(select.kind, 5..=8));
+    if searchable {
+        iced::widget::operation::focus(SEARCH)
+    } else {
+        Task::none()
+    }
 }
 
 /// The open select menu's options, under the box that opened it.

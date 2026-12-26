@@ -84,14 +84,15 @@ pub fn disarm_timed_for(window: u64, channel: Option<&str>) {
 #[cfg(test)]
 thread_local! {
     /// Makes this test's thread a chat window.
-    static AS_CHAT_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static AS_CHAT_WINDOW: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 /// Whether this BACKCORD is a chat window (`chatwin::ROOM` in
 /// backcord-iced). The queue and its file are the main window's: a chat
 /// window went on deleting once Auto Delete was turned off there, and the
 /// two wrote over each other's queue.
-fn chat_window() -> bool {
+pub(crate) fn chat_window() -> bool {
     #[cfg(test)]
     if AS_CHAT_WINDOW.get() {
         return true;
@@ -325,6 +326,9 @@ pub(super) async fn run(api: Arc<Api>) {
     }
     if let Some((waiting, owner)) = left {
         let _ = tokio::task::spawn_blocking(move || {
+            if crate::cache::waits_for_key() {
+                crate::cache::try_key();
+            }
             crate::cache::keep_auto_deletes(&waiting, &owner);
         })
         .await;
@@ -438,8 +442,16 @@ pub(super) async fn run(api: Arc<Api>) {
     }
 }
 
-/// Writes the queue to disk when it changed.
+/// The files' key came late: what changed without it is written.
+pub(crate) fn key_came() {
+    WAKE.notify_one();
+}
+
+/// Writes the queue to disk when it changed, once its key is there.
 async fn save() {
+    if crate::cache::waits_for_key() {
+        return;
+    }
     let (waiting, owner) = {
         let mut queue = queue();
         let Some(owner) = queue.owner.clone().filter(|_| queue.changed) else {

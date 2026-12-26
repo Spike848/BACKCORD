@@ -383,6 +383,25 @@ impl Chat {
         self.discord.clone()
     }
 
+    /// Tells the application once the files' key comes, when it hasn't yet
+    /// ([`Event::FilesKeyCame`]).
+    pub(crate) fn tell_of_key(&self, events: &UnboundedSender<Event>) {
+        if !backcord_discord::cache::waits_for_key() {
+            return;
+        }
+        // Weak: the stream still ends with the backend.
+        let events = events.downgrade();
+        let session = backcord_discord::cache::current_session();
+        tokio::spawn(async move {
+            backcord_discord::cache::key_comes().await;
+            if backcord_discord::cache::current_session() == session
+                && let Some(events) = events.upgrade()
+            {
+                let _ = events.send(Event::FilesKeyCame);
+            }
+        });
+    }
+
     pub(crate) fn command(&mut self, command: Command, events: &UnboundedSender<Event>) {
         self.carry_out(command, events);
         self.tell_unsent(events);
@@ -513,11 +532,24 @@ impl Chat {
                 }
                 return;
             }
+            Command::PlayOn(speakers) => {
+                if let Some(playback) = &mut self.video {
+                    playback.play_on(speakers.clone());
+                }
+                if let Some(player) = &self.voice_message {
+                    player.play_on(speakers);
+                }
+                return;
+            }
             Command::PauseVoiceMessage => {
                 if let Some(player) = &mut self.voice_message {
                     player.set_playing(false);
                     let _ = events.send(Event::VoiceMessage(Some(player.playback.clone())));
                 }
+                return;
+            }
+            Command::StopVoiceMessage => {
+                self.stop_voice_message(events);
                 return;
             }
             // A video or voice message plays only while its channel is
@@ -566,6 +598,25 @@ impl Chat {
         if self.voice_message.take().is_some() {
             self.shelf.settle();
             let _ = events.send(Event::VoiceMessage(None));
+        }
+    }
+
+    /// Stops what plays from the message `id`, just deleted: its controls
+    /// went with it.
+    fn stop_deleted(&mut self, id: &str, events: &UnboundedSender<Event>) {
+        let video = self.video.as_ref().is_some_and(|playback| {
+            let video = &playback.video;
+            went(&mut self.channels, id, &video.room, &video.item)
+        });
+        let voice_message = self.voice_message.as_ref().is_some_and(|player| {
+            let playback = &player.playback;
+            went(&mut self.channels, id, &playback.room, &playback.item)
+        });
+        if video {
+            self.stop_video(events);
+        }
+        if voice_message {
+            self.stop_voice_message(events);
         }
     }
 
@@ -903,7 +954,14 @@ impl Chat {
                 }
             }
             Wake::Live(Some(event)) => {
+                let deleted = match &event {
+                    Ok(Live::Deleted { id, .. }) => Some(id.clone()),
+                    _ => None,
+                };
                 live(event, &self.discord, &mut self.channels, &self.done, events);
+                if let Some(id) = deleted {
+                    self.stop_deleted(&id, events);
+                }
             }
             Wake::Finished(done) => {
                 let mut done = *done;
@@ -996,6 +1054,15 @@ fn follow_saver(
 fn played_directory() -> PathBuf {
     backcord_discord::cache::videos()
         .unwrap_or_else(|| std::env::temp_dir().join("backcord-videos"))
+}
+
+/// Whether the timeline's `item` of `room` is the message `id`, deleted, and
+/// no longer shows: what Message Logger keeps does.
+fn went(channels: &mut Channels, id: &str, room: &str, item: &str) -> bool {
+    render::sent_id(item) == Some(id)
+        && channels
+            .shown_mut(room)
+            .is_none_or(|channel| channel.sent_message(item).is_none())
 }
 
 /// What the playing video next does, or never without one.

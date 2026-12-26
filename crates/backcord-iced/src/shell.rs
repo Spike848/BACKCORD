@@ -600,7 +600,7 @@ impl App {
             Event::AloneLeave(count) if self.shell.alone == Some(count) => {
                 self.shell.alone = None;
                 let minutes = self.layout.prefs.leave_alone_after;
-                self.client.dispatch(Action::Voice(voice::Command::Leave));
+                self.client.dispatch(Action::LeaveCallByItself);
                 let noted = self.shell.notices.note(
                     backcord_iced_kit::i18n::tr("Disconnected"),
                     backcord_iced_kit::i18n::t(format!(
@@ -1524,6 +1524,23 @@ impl App {
                 .any(|person| person.local && person.streaming)
     }
 
+    /// No DM While Streaming: whether `alert` is a DM's message, which waits
+    /// unread, unnoticed, while this account shares its screen. Asked before
+    /// App Lock hides whose it is.
+    fn held_while_sharing(&self, alert: &Alert) -> bool {
+        !alert.call
+            && alert.notice.is_none()
+            && alert.friend.is_none()
+            && crate::settings::Tweak::NoDmWhileStreaming.on(&self.layout.prefs)
+            && self.sharing_screen()
+            && self
+                .client
+                .state()
+                .rooms
+                .iter()
+                .any(|room| room.id == alert.room && room.direct)
+    }
+
     /// The number on the taskbar's icon, as Discord's unread badge counts
     /// it: each conversation's mentions, and a DM's unread messages unless
     /// it's muted; none with Enable Unread Message Badge off.
@@ -1578,7 +1595,7 @@ impl App {
             // App Lock: while shut, only that something came, unless its
             // conversation's own window is in front and tells of it.
             let alert = if self.lock.locked {
-                if crate::chatwin::hushes(&alert) {
+                if crate::chatwin::hushes(&alert) || self.held_while_sharing(&alert) {
                     continue;
                 }
                 crate::app_lock::hidden(alert)
@@ -1684,30 +1701,19 @@ impl App {
                 ..alert
             }
         };
-        // No DM While Streaming: a DM's message waits unread, unnoticed,
-        // while this account shares its screen.
-        if !alert.call
-            && alert.notice.is_none()
-            && alert.friend.is_none()
-            && crate::settings::Tweak::NoDmWhileStreaming.on(&self.layout.prefs)
-            && self.sharing_screen()
-            && self
-                .client
-                .state()
-                .rooms
-                .iter()
-                .any(|room| room.id == alert.room && room.direct)
-        {
+        if self.held_while_sharing(&alert) {
             return Task::none();
         }
         let focused = self.shell.focused;
         // A spot that opened up tells even in front of its channel, and so
-        // does what a watching plug-in saw.
+        // do a reminder, which the conversation says nothing of, and what a
+        // watching plug-in saw.
         let open = focused
             && !matches!(
                 alert.notice,
                 Some(OwnNotice::Spot | OwnNotice::Watched | OwnNotice::Status)
             )
+            && alert.notice != Some(OwnNotice::Reminder)
             && self.client.state().selected.as_ref() == Some(&alert.room);
         // Under Settings or another screen of its own, nobody sees it.
         let reading = open && !crate::call::dm::screen_over(self);

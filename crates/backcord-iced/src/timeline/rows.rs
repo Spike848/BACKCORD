@@ -336,17 +336,15 @@ pub fn body_of(
     // spoilers covered and its custom emoji (animated ones too) as
     // pictures, as a message's body does.
     let counted = std::cell::Cell::new(CARD_SPOILERS);
-    let laid = |markdown: &str, mentions: &[backcord_core::mention::Mentioned]| {
+    let laid_as = |markdown: &str, mentions: &[backcord_core::mention::Mentioned], name: bool| {
         let from = counted.replace(counted.get() + TEXT_SPOILERS);
         let shown = |index| revealed(from + index);
-        let mut body = markdown::parse_among(
-            markdown,
-            mentions,
-            &message.emoji,
-            mention,
-            &message.item,
-            shown,
-        );
+        let (emoji, item) = (&message.emoji, &message.item);
+        let mut body = if name {
+            markdown::parse_name(markdown, mentions, emoji, mention, item, shown)
+        } else {
+            markdown::parse_among(markdown, mentions, emoji, mention, item, shown)
+        };
         count_spoilers_from(&mut body, from);
         markdown::with_emoji(&mut body, &message.emoji);
         markdown::link_emoji(&mut body, &message.emoji, crate::picker::drawn);
@@ -354,12 +352,13 @@ pub fn body_of(
         body.jumbo = false;
         body
     };
+    let laid = |markdown: &str, mentions: &[backcord_core::mention::Mentioned]| {
+        laid_as(markdown, mentions, false)
+    };
     // A title and a field's name: bold throughout, and of one kind, a
-    // heading's or a list's mark shown as typed.
+    // heading's, a list's or a quote's mark shown as typed.
     let bold = |markdown: &str, mentions: &[backcord_core::mention::Mentioned]| {
-        let marked = ["# ", "## ", "### ", "-# ", "- ", "* ", "> ", ">>> "]
-            .iter()
-            .any(|mark| markdown.starts_with(mark));
+        let marked = ["> ", ">>> "].iter().any(|mark| markdown.starts_with(mark));
         let mut body = if marked {
             let mentions: Vec<_> = mentions
                 .iter()
@@ -369,9 +368,9 @@ pub fn body_of(
                     mention
                 })
                 .collect();
-            laid(&format!("\\{markdown}"), &mentions)
+            laid_as(&format!("\\{markdown}"), &mentions, true)
         } else {
-            laid(markdown, mentions)
+            laid_as(markdown, mentions, true)
         };
         for run in body.parts.iter_mut().flat_map(|part| &mut part.runs) {
             run.bold = true;
@@ -582,15 +581,26 @@ pub fn row_height(
     };
     let text_width = (width - GUTTER - END_PAD - inset).max(100.0);
     let per_line = (text_width / CHAR).floor().max(1.0) as usize;
-    let text = look.body.plain();
-    let lines: usize = if text.is_empty() {
-        0
-    } else {
-        text.split('\n')
-            .map(|line| line.chars().count().div_ceil(per_line).max(1))
-            .sum()
-    };
-    let mut content = lines as f32 * LINE_HEIGHT;
+    let wrapped = |line: &str| line.chars().count().div_ceil(per_line).max(1);
+    let (mut lines, mut rows) = (0, 0);
+    if !look.body.is_blank() {
+        for part in &look.body.parts {
+            let text = part.plain();
+            if let Some(table) = &part.table {
+                // The dashes under its head aren't drawn, and each row has
+                // room around its text.
+                let typed = text.split('\n').enumerate();
+                lines += typed
+                    .filter(|(at, _)| *at != 1)
+                    .map(|(_, line)| wrapped(line))
+                    .sum::<usize>();
+                rows += table.rows.len();
+            } else {
+                lines += text.split('\n').map(wrapped).sum::<usize>();
+            }
+        }
+    }
+    let mut content = lines as f32 * LINE_HEIGHT + rows as f32 * markdown::TABLE_PAD.0 * 2.0;
     if look.body.jumbo {
         content *= 2.2;
     }
@@ -744,6 +754,39 @@ mod tests {
         assert!(height(40, true) < height(15, false));
     }
 
+    /// It counted a table's typed lines, its dashes too and not the room
+    /// each row has.
+    #[test]
+    fn a_table_is_estimated_by_its_rows() {
+        let height = |body: String| {
+            let messages = [Arc::new(ChatMessage {
+                body,
+                formatted: true,
+                ..message("ann", 1_000_000)
+            })];
+            let looks = row_looks(
+                &messages,
+                Marks::default(),
+                Clock::default(),
+                |_| None,
+                |index| Arc::new(body_of(&messages[index], 0, 0, 0, |_| false)),
+                |_| None,
+            );
+            let tables = looks[0].body.tables().len();
+            (
+                tables,
+                row_height(&messages[0], &looks[0], 800.0, 0.0, false),
+            )
+        };
+        markdown::set_tables(true);
+        let (tables, table) = height(format!("| a | b |\n|---|---|{}", "\n| c | d |".repeat(9)));
+        let (_, text) = height(["line"; 10].join("\n"));
+        markdown::set_tables(false);
+        assert_eq!(tables, 1);
+        let room = 10.0 * markdown::TABLE_PAD.0 * 2.0;
+        assert!((table - text - room).abs() < 0.01, "{table} and {text}");
+    }
+
     #[test]
     fn a_changed_row_keeps_what_was_drawn_past_its_estimate() {
         assert_eq!(changed_height(50.0, 40.0, 62.0), 72.0, "a line more");
@@ -895,6 +938,24 @@ mod tests {
         let laid = body_of(&card, 0, 0, 0, |clicked| clicked == index);
         assert!(laid.body.parts[0].runs[0].hidden);
         assert!(!laid.embeds[0].description.parts[0].runs[0].hidden);
+    }
+
+    /// "0. Rules" was a list, which starts at 1.
+    #[test]
+    fn an_embeds_names_are_no_lists() {
+        for typed in ["0. Rules", "007. Bond", "- a", "* a", "> a", "# a", "-# a"] {
+            let card = ChatMessage {
+                formatted: true,
+                embeds: vec![chat::Embed {
+                    title: typed.into(),
+                    ..chat::Embed::default()
+                }],
+                ..message("bot", 1_000_000)
+            };
+            let laid = body_of(&card, 0, 0, 0, |_| false);
+            let title = laid.embeds[0].title.as_ref().expect("a title");
+            assert_eq!(title.plain(), typed);
+        }
     }
 
     #[test]

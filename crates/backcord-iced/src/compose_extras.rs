@@ -125,6 +125,30 @@ pub struct State {
     pub folder: Option<Folder>,
     /// GIF Converter is making one.
     pub(crate) converting: bool,
+    /// The account it's for was left meanwhile.
+    converting_left: bool,
+}
+
+impl State {
+    /// The account was left: Image Folder's pictures would be attached as the
+    /// next one, and so would the GIF being made.
+    pub(crate) fn account_left(&mut self) {
+        let Self {
+            folder,
+            converting,
+            converting_left,
+            // Follow the conversation showing.
+            place_room: _,
+            place_item: _,
+            place_restoring: _,
+            place_changed: _,
+            buzz_seen: _,
+            buzzed: _,
+            shake: _,
+        } = self;
+        *folder = None;
+        *converting_left = *converting;
+    }
 }
 
 fn on(prefs: &Prefs, plugin: ComposeExtras) -> bool {
@@ -846,7 +870,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::GifMade(room, made) => {
             app.compose_extras.converting = false;
+            let left = std::mem::take(&mut app.compose_extras.converting_left);
             match made {
+                Ok(_) if left => app.client.dispatch(Action::Notice(
+                    tr("You changed account while the GIF was being made: it isn't attached.")
+                        .to_owned(),
+                )),
                 Ok(path) => {
                     app.client.app.state.notice = None;
                     app.client.dispatch(Action::StageIn {

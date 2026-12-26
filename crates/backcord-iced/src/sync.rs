@@ -568,6 +568,7 @@ impl App {
         crate::saved_groups::sync(self);
         crate::larpcord::sync(self);
         let mut tasks = vec![
+            crate::voice_note::follow_account(self),
             crate::profile::profile_sync(self),
             self.status.sync(self.client.state()),
             crate::look_plugins::sync(self),
@@ -737,6 +738,7 @@ impl App {
                 crate::timeline::scroll::reading(self)
             };
             let messages = self.client.state().messages.clone();
+            let reading = crate::timeline::scroll::still_there(self, reading, &messages);
             let old = std::mem::replace(&mut self.timeline.messages, messages);
             self.measure(&old, edge_changed);
             if messages_changed && !switched && followed && !windowed && !older {
@@ -784,6 +786,7 @@ impl App {
         crate::call::call_sync(self);
         tasks.push(crate::call::popout::popout_sync(self));
         tasks.push(crate::pip::sync(self));
+        tasks.push(crate::playback::clip_sync(self));
         tasks.push(crate::overlay::sync(self));
         {
             let mut cx = crate::ctx::cx!(self);
@@ -1124,14 +1127,25 @@ impl App {
                         .map(|at| -(at as isize))
                 })
             });
+        // One deleted or come among them moves those after it by one more:
+        // they're looked for by item.
+        let by_item = std::cell::OnceCell::<std::collections::HashMap<&str, usize>>::new();
         let before = |index: usize| {
-            shift
+            let item = messages[index].item.as_str();
+            let near = shift
                 .and_then(|shift| usize::try_from(index as isize - shift).ok())
-                .filter(|&before| {
-                    before < old.len()
-                        && before < old_looks.len()
-                        && old[before].item == messages[index].item
-                })
+                .filter(|&near| old.get(near).is_some_and(|message| message.item == item));
+            let there = if let Some(near) = near {
+                near
+            } else {
+                let places = by_item.get_or_init(|| {
+                    let old = old.iter().enumerate();
+                    old.map(|(place, message)| (message.item.as_str(), place))
+                        .collect()
+                });
+                *places.get(item)?
+            };
+            (there < old_looks.len()).then_some(there)
         };
         // The same message: its look and height stay.
         let old_at = |index: usize| {

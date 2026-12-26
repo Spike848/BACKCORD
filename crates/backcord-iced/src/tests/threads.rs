@@ -57,6 +57,113 @@ fn a_thread_beside_shows_its_messages_and_writes_in_its_own_room() {
     );
 }
 
+/// The thread beside, sixty messages long.
+fn long_thread_beside() -> (crate::app::App, tempfile::TempDir) {
+    let (mut app, folder) = thread_beside();
+    change(&mut app, |state| {
+        let aside = state.aside.as_mut().expect("the thread beside");
+        let message = |index: u64| {
+            Arc::new(ChatMessage {
+                item: format!("t{index}"),
+                id: format!("t{index}"),
+                sender: format!("person {index}"),
+                author: "Sam".into(),
+                body: format!("Plan number {index}"),
+                timestamp: 1_700_000_000 + index,
+                ..Default::default()
+            })
+        };
+        aside.messages = Arc::new((0..60).map(message).collect());
+    });
+    app.aside.as_mut().expect("the thread beside").height = 400.0;
+    (app, folder)
+}
+
+/// A quote clicked in the thread took the channel to the messages of that
+/// time, and said the one quoted wasn't found.
+#[test]
+fn a_quote_in_the_thread_beside_shows_its_message_there() {
+    use crate::{app::Message, timeline::Event};
+    let (mut app, _folder) = long_thread_beside();
+    let quoted = |app: &mut crate::app::App, to: &str| {
+        let event = Event::JumpQuoted("t59".into(), to.into());
+        let _ = app.update(Message::Timeline(event));
+    };
+    let selected = app.client.state().selected.clone();
+    quoted(&mut app, "t5");
+    let aside = app.aside.as_ref().expect("the thread beside");
+    let off = aside.view_top() - aside.tops[5];
+    assert!(off.abs() <= 0.5, "{off} px past it");
+    assert_eq!(aside.lit.as_deref(), Some("t5"));
+    assert_eq!(app.timeline.jump_lit, None, "the channel's own");
+    assert!(app.client.state().jump.is_none(), "the channel stays");
+    assert!(app.client.state().notice.is_none());
+    // One that isn't in the thread, whose messages are all there.
+    quoted(&mut app, "gone");
+    assert!(app.client.state().notice.is_some());
+    assert_eq!(app.client.state().selected, selected);
+}
+
+/// A quote followed in the thread took the tint of the one just followed in
+/// the channel, whose way back to the reply was then lost.
+#[test]
+fn a_quote_in_the_thread_leaves_the_channels_way_back() {
+    use crate::{app::Message, thread, timeline::Event};
+    let (mut app, _folder) = long_thread_beside();
+    let items = super::long_history(&mut app, 80);
+    let quoted = |app: &mut crate::app::App, from: &str, to: &str| {
+        let event = Event::JumpQuoted(from.into(), to.into());
+        let _ = app.update(Message::Timeline(event));
+    };
+    let lit = |app: &crate::app::App| app.aside.as_ref().and_then(|aside| aside.lit.clone());
+    quoted(&mut app, &items[79], &items[30]);
+    let _ = app.sync();
+    let (_, count) = app.timeline.jumped.clone().expect("a jump");
+    quoted(&mut app, "t59", "t5");
+    assert_eq!(app.timeline.jump_lit.as_ref(), Some(&items[30]));
+    assert_eq!(lit(&app).as_deref(), Some("t5"));
+    // The channel's tint ends: the way back stays, and so does the thread's.
+    let faded = Event::JumpFaded(items[30].clone(), count);
+    let _ = app.update(Message::Timeline(faded));
+    assert_eq!(app.timeline.jump_lit, None);
+    assert!(app.timeline.back_ready);
+    assert_eq!(app.timeline.origin().map(|from| &**from), Some("long-79"));
+    assert_eq!(lit(&app).as_deref(), Some("t5"));
+    // Followed again, the thread's is tinted for the second one's time.
+    quoted(&mut app, "t59", "t5");
+    let _ = app.update(Message::Thread(thread::Event::LitFaded(1)));
+    assert_eq!(lit(&app).as_deref(), Some("t5"));
+    let _ = app.update(Message::Thread(thread::Event::LitFaded(2)));
+    assert_eq!(lit(&app), None);
+}
+
+/// What's sent in the thread while earlier messages are read there shows.
+#[test]
+fn a_sticker_sent_in_the_thread_beside_shows_at_its_end() {
+    let (mut app, _folder) = long_thread_beside();
+    app.aside.as_mut().expect("the thread beside").from_end = 900.0;
+    let send = |app: &mut crate::app::App, item: &str, own: bool| {
+        change(app, |state| {
+            let aside = state.aside.as_mut().expect("the thread beside");
+            Arc::make_mut(&mut aside.messages).push(Arc::new(ChatMessage {
+                item: item.into(),
+                id: item.into(),
+                own,
+                delivery: if own {
+                    backcord_core::chat::Delivery::Sending
+                } else {
+                    backcord_core::chat::Delivery::Sent
+                },
+                timestamp: 1_700_000_100,
+                ..Default::default()
+            }));
+        });
+        app.aside.as_ref().expect("the thread beside").from_end
+    };
+    assert!(send(&mut app, "theirs", false) > 900.0, "still reading");
+    assert_eq!(send(&mut app, "mine", true), 0.0);
+}
+
 /// A thread or a channel whose messages are refused offers to try again,
 /// where rows of a skeleton stayed for ever.
 #[test]
@@ -1003,4 +1110,85 @@ fn a_search_of_the_threads_that_finds_none_says_so() {
     });
     assert!(shows(&app, "No results found"));
     assert!(!shows(&app, "There are no threads."));
+}
+
+/// The header's member list button, which Ctrl+U presses too.
+fn toggle_members(app: &mut crate::app::App) {
+    let _ = app.update(crate::app::Message::Members(crate::members::Event::Toggle));
+}
+
+/// With a thread in the member list's place its button closes the thread
+/// and shows the list, also at the next start; pressed again, it hides it.
+#[test]
+fn the_member_lists_button_closes_the_thread_over_it() {
+    let (mut app, folder) = thread_beside();
+    assert!(!crate::header::members_shown(&app), "the thread's place");
+    toggle_members(&mut app);
+    assert!(app.client.state().aside.is_none());
+    assert!(crate::header::members_shown(&app));
+    crate::layout::flush(folder.path());
+    assert!(!crate::layout::Layout::read(folder.path()).members_hidden);
+    toggle_members(&mut app);
+    assert!(
+        !crate::header::members_shown(&app),
+        "nothing over it: hidden"
+    );
+    assert!(app.layout.members_hidden);
+
+    // Hidden before the thread opened, it shows all the same, and stays.
+    let (mut app, _folder) = thread_beside();
+    app.roster.hidden = true;
+    app.layout.members_hidden = true;
+    toggle_members(&mut app);
+    assert!(crate::header::members_shown(&app));
+    assert!(!app.layout.members_hidden);
+}
+
+#[test]
+fn the_member_lists_button_ends_the_search_and_the_thread_under_it() {
+    let (mut app, _folder) = thread_beside();
+    change(&mut app, |state| {
+        for room in &mut state.rooms {
+            Arc::make_mut(room).capabilities.search = true;
+        }
+        let place = state.search_place().expect("a place to search");
+        state.search = Some(backcord_core::application::Search {
+            place,
+            query: "seeds".into(),
+            ..Default::default()
+        });
+    });
+    assert!(crate::search::search_shown(&app));
+    toggle_members(&mut app);
+    assert!(!crate::search::search_shown(&app));
+    assert!(app.client.state().aside.is_none());
+    assert!(crate::header::members_shown(&app));
+    assert!(!app.layout.members_hidden);
+}
+
+/// A New Thread form with something written asks before it goes; the list
+/// shows once it's left.
+#[test]
+fn the_member_lists_button_closes_the_new_thread_form_as_its_close_does() {
+    for name in ["", "Snacks"] {
+        let (mut app, _folder) = preview();
+        change(&mut app, |state| {
+            let room = state.selected.clone().expect("an open channel");
+            // The core's type isn't named outside it; its fields are.
+            state.new_thread = Some(Default::default());
+            let form = state.new_thread.as_mut().expect("the form");
+            form.room = room;
+            form.name = name.into();
+        });
+        assert!(!crate::header::members_shown(&app), "the form's place");
+        toggle_members(&mut app);
+        assert!(!app.layout.members_hidden);
+        if !name.is_empty() {
+            let form = app.client.state().new_thread().expect("still open");
+            assert!(form.leaving, "asked first");
+            let _ = app.update(crate::app::Message::Thread(crate::thread::Event::Leave));
+        }
+        assert!(app.client.state().new_thread().is_none());
+        assert!(crate::header::members_shown(&app));
+    }
 }

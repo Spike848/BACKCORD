@@ -89,13 +89,14 @@ pub(super) async fn run(
     mut token: String,
     mut requests: mpsc::UnboundedReceiver<Request>,
     mut shared: Shared,
+    own: crate::gateway_stats::Own,
 ) {
     tracing::info!(
         login = %crate::token::fingerprint(&token),
         "the Discord session starts"
     );
     let snapshots = shared.snapshots.clone();
-    let mut reconnects = Reconnects::default();
+    let mut reconnects = Reconnects::telling(own.clone());
     crate::network::watch();
     let mut network = crate::network::changes();
     // Auto Delete's deleter, for as long as the service runs.
@@ -164,7 +165,7 @@ pub(super) async fn run(
                 }
             }
             Err(error) => {
-                crate::gateway_stats::dropped(&error);
+                own.dropped(&error);
                 (error, None)
             }
         };
@@ -432,6 +433,36 @@ fn refuse(request: Request, shared: &mut Shared) {
                 snapshot.show_game = shown;
                 snapshot.playing = None;
             });
+        }
+        // Shown at once here too, so the next change starts from it; the
+        // settings take it once Discord can be reached.
+        Request::ServerList { change, saves } => {
+            let list = {
+                let snapshot = shared.snapshots.borrow();
+                change.apply(&settings::server_entries(
+                    snapshot
+                        .servers
+                        .iter()
+                        .map(|server| server.server.id.as_str()),
+                    &snapshot.folders,
+                ))
+            };
+            if let Some(list) = list {
+                shared.snapshots.send_modify(|snapshot| {
+                    let snapshot = Arc::make_mut(snapshot);
+                    snapshot.servers.sort_by_key(|server| {
+                        list.iter()
+                            .flat_map(|entry| &entry.servers)
+                            .position(|id| *id == server.server.id)
+                    });
+                    snapshot.folders = list
+                        .iter()
+                        .filter(|entry| !entry.id.is_empty())
+                        .cloned()
+                        .collect();
+                });
+                saves.send_replace(Some(list));
+            }
         }
         _ => {}
     }
@@ -1105,9 +1136,11 @@ impl Session<'_> {
                 self.publisher.changed();
                 self.show_presence().await
             }
-            Request::ServerList(entries) => {
-                self.tracker.set_server_list(&entries);
-                self.publisher.changed();
+            Request::ServerList { change, saves } => {
+                if let Some(list) = self.tracker.change_server_list(&change) {
+                    self.publisher.changed();
+                    saves.send_replace(Some(list));
+                }
                 Ok(())
             }
             Request::Favorites(favorites) => {

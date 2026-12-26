@@ -79,6 +79,22 @@ pub struct State {
     pub group: Option<crate::saved_groups::Key>,
 }
 
+impl State {
+    /// The account was left: its GIF, its search or its saved group closes.
+    pub(crate) fn account_left(&mut self) {
+        let Self {
+            frames,
+            game,
+            group,
+            // Counts on, so a late answer isn't taken for the next one's.
+            opened: _,
+        } = self;
+        *frames = None;
+        *game = None;
+        *group = None;
+    }
+}
+
 /// A GIF as it came: its bytes and how many frames it has.
 #[derive(Clone)]
 pub struct Gif {

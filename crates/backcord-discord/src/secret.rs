@@ -354,6 +354,32 @@ pub(crate) fn forget() {
     VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The files' key comes late: `publish` has the files read with it, or
+/// answers false. The passwords count as unread from before it does until
+/// they're read, those set meanwhile kept with them, and nobody asks for one
+/// in between: a message that went by the key alone went in the clear, and a
+/// password set then was written over the others. The passwords' lock is
+/// taken before the files' (`cache::SWAPPING`), as [`with_chats`] does.
+pub(crate) fn key_comes(publish: impl FnOnce() -> bool) -> bool {
+    let mut chats = CHATS
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let was = std::mem::replace(&mut *kept(), Kept::Unread(Instant::now()));
+    if !publish() {
+        *kept() = was;
+        return false;
+    }
+    read_in(&mut chats);
+    // No chat has a password: none can have been missed.
+    if chats.as_ref().is_some_and(HashMap::is_empty) {
+        let mut kept = kept();
+        if matches!(*kept, Kept::Late(_)) {
+            *kept = Kept::Read;
+        }
+    }
+    true
+}
+
 /// Counts the changes to the passwords.
 pub fn version() -> u32 {
     VERSION.load(std::sync::atomic::Ordering::Relaxed)

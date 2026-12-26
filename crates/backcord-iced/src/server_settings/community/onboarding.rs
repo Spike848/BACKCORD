@@ -1143,7 +1143,8 @@ impl<'a> View<'a> {
                 .map(|role| Some(form::Mark::Dot(role_colour(role.color.unwrap_or(0))))),
         )
         .face(t(format!("Roles ({})", option.roles.len())))
-        .enabled(ready)
+        // Without Manage Roles there may be none to list.
+        .enabled(ready && !known.is_empty())
         .view(self.cx.look);
         let fields = column![
             row![

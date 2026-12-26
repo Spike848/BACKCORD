@@ -30,6 +30,8 @@ const ROTATE_MS: u64 = 12 * 60 * 60 * 1000;
 /// Game Variety's games a request, and the wait between requests.
 const BATCH: usize = 20;
 const BATCH_GAP: Duration = Duration::from_millis(550);
+/// How long until a ledger the system won't read is read again.
+const LEDGER_AGAIN: Duration = Duration::from_secs(15);
 /// Failed requests in a row before a run stops.
 const MOST_FAILURES: u32 = 5;
 
@@ -40,6 +42,11 @@ pub(super) struct BadgeFarm {
     run: Option<tokio::task::JoinHandle<()>>,
     /// Stops the watching account, which then leaves the call and signs out.
     alt: Option<tokio::sync::oneshot::Sender<()>>,
+    /// The badges and the ledger being read, which may wait for the ledger's
+    /// key: not past the account.
+    load: Option<tokio::task::JoinHandle<()>>,
+    /// The ledger kept was read: until then none is written over it.
+    ledger_read: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Saves asked so far, and the latest one written: saves run on their
     /// own threads and may finish out of order, so an older one never
     /// writes over a newer (Game Time left running after a quick Stop).
@@ -51,6 +58,9 @@ impl Drop for BadgeFarm {
     fn drop(&mut self) {
         self.stop();
         self.stop_alt();
+        if let Some(load) = self.load.take() {
+            load.abort();
+        }
     }
 }
 
@@ -129,7 +139,8 @@ impl BadgeFarm {
             .unwrap_or_default();
         match ask {
             FarmAsk::Load => {
-                tokio::spawn(async move {
+                let ledger_read = self.ledger_read.clone();
+                let load = tokio::spawn(async move {
                     // At startup Discord may not have said who this is yet:
                     // wait for it, so a run kept from before can start again.
                     let mut user = user;
@@ -151,12 +162,15 @@ impl BadgeFarm {
                             break;
                         }
                     }
-                    let kept: Option<FarmLedger> =
-                        tokio::task::spawn_blocking(backcord_discord::cache::badge_farm)
-                            .await
-                            .ok()
-                            .flatten();
-                    let ledger = kept.filter(|ledger| ledger.user == user);
+                    let read = || async {
+                        tokio::task::spawn_blocking(
+                            backcord_discord::cache::read_badge_farm::<FarmLedger>,
+                        )
+                        .await
+                        .ok()
+                        .flatten()
+                    };
+                    let mut kept = read().await;
                     let progress = discord
                         .farm_badges()
                         .await
@@ -182,12 +196,32 @@ impl BadgeFarm {
                         .map_err(|error| {
                             format!("Couldn't read your badges: {}", in_words(&error))
                         });
+                    if kept.is_none() {
+                        say(FarmAnswer::Unread(Box::new(progress.clone())));
+                    }
+                    let kept = loop {
+                        if let Some(kept) = kept {
+                            break kept;
+                        }
+                        if backcord_discord::cache::waits_for_key() {
+                            backcord_discord::cache::key_comes().await;
+                        } else {
+                            tokio::time::sleep(LEDGER_AGAIN).await;
+                        }
+                        kept = read().await;
+                    };
+                    ledger_read.store(true, std::sync::atomic::Ordering::Relaxed);
+                    let ledger = kept.filter(|ledger| ledger.user == user);
                     say(FarmAnswer::Loaded {
                         user,
                         progress: Box::new(progress),
                         ledger,
                     });
                 });
+                // Sync again: this one reads it all.
+                if let Some(before) = self.load.replace(load) {
+                    before.abort();
+                }
             }
             FarmAsk::Search(query) => {
                 tokio::spawn(async move {
@@ -210,6 +244,9 @@ impl BadgeFarm {
                 });
             }
             FarmAsk::Save(ledger) => {
+                if !self.ledger_read.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
                 self.saves_asked += 1;
                 let (asked, saved) = (self.saves_asked, self.saved.clone());
                 tokio::task::spawn_blocking(move || {

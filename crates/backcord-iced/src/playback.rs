@@ -306,6 +306,8 @@ pub struct Playback {
     pub clip_full: bool,
     pub clip_cell: (u32, u32),
     pub clip_volume: u8,
+    /// The last move through the video, until its frame shows.
+    clip_sought: Option<Sought>,
     /// The video was paused as the window went out of sight: Discord's
     /// notice says so over it until it plays again.
     pub clip_hidden: bool,
@@ -314,6 +316,35 @@ pub struct Playback {
     pub web: Option<crate::web_video::Playing>,
     /// Picture in Picture's window, while the video plays in it.
     pub pip: Option<crate::pip::Pip>,
+}
+
+/// A move through the video playing, in milliseconds: from the frame shown
+/// then, to where, and when it was asked.
+struct Sought {
+    from: u64,
+    to: u64,
+    at: Instant,
+}
+
+impl Playback {
+    /// Where the video is, its newest frame being at `shown`: where it was
+    /// last moved to while that frame is still on its way, so skips pressed
+    /// quickly add up.
+    fn clip_at(&self, shown: u64) -> u64 {
+        // Played at 2x, it takes longer than this to come back to `from`.
+        const WAITS: std::time::Duration = std::time::Duration::from_secs(2);
+        const FAR: u64 = 4000;
+        match &self.clip_sought {
+            Some(Sought { from, to, at })
+                if shown.abs_diff(*from) < 250
+                    && to.abs_diff(*from) >= FAR
+                    && at.elapsed() < WAITS =>
+            {
+                *to
+            }
+            _ => shown,
+        }
+    }
 }
 
 /// What a voice message's card asks for.
@@ -451,7 +482,8 @@ pub fn voice_event(app: &mut App, event: Event) -> Task<Message> {
                 .is_some_and(|playback| {
                     playback.item == item && playback.index == index && playback.playing
                 });
-            if playing && app.playback.voice_held.is_none() {
+            // One held as its row went was never let go of: it's not this.
+            if playing {
                 app.playback.voice_held = Some(item.clone());
                 app.client
                     .dispatch(Action::ToggleVoiceMessage(item.clone(), index));
@@ -460,7 +492,8 @@ pub fn voice_event(app: &mut App, event: Event) -> Task<Message> {
                 .dispatch(Action::MoveVoiceMessage(item, index, at));
         }
         Event::Released(item, index) => {
-            if app.playback.voice_held.take().is_some() {
+            let held = app.playback.voice_held.take();
+            if held.is_some_and(|held| held == item) {
                 app.client.dispatch(Action::ToggleVoiceMessage(item, index));
             }
         }
@@ -558,6 +591,35 @@ fn keep_volume(app: &mut App) {
     }
 }
 
+/// Keeps how loud videos play in `layout.json` for the next start, as
+/// [`keep_volume`] does the voice messages': 0 mutes them, keeping their
+/// level.
+fn keep_clip_volume(app: &mut App, volume: f32) {
+    if volume > 0.0 && app.layout.video_volume != Some(volume) {
+        app.layout.video_volume = Some(volume);
+        crate::layout::store(app.client.root(), "video_volume", volume);
+    }
+    keep_clip_mute(app, volume <= 0.0);
+}
+
+fn keep_clip_mute(app: &mut App, muted: bool) {
+    if app.layout.video_muted != muted {
+        app.layout.video_muted = muted;
+        crate::layout::store(app.client.root(), "video_muted", muted);
+    }
+}
+
+/// The video went (its room left, its message deleted): full screen goes
+/// with it, or it would keep the keys, and the next video open so.
+pub fn clip_sync(app: &mut App) -> Task<Message> {
+    if app.client.state().video.is_some() || !app.playback.clip_full {
+        return Task::none();
+    }
+    app.playback.clip_full = false;
+    app.playback.clip_volume = 0;
+    crate::composer::refocus(app)
+}
+
 /// A key no field took while a voice message's volume is open: Up and
 /// Down turn it 5 %, Page Up and Page Down 20 %, Escape closes it.
 pub fn voice_key(
@@ -592,6 +654,7 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
             let scale = app.device_scale();
             let pixels = |side: f32| ((side * scale).round() as u32).max(1);
             app.playback.clip_time = None;
+            app.playback.clip_sought = None;
             app.playback.clip_hidden = false;
             // A slider gone with the last video's controls never said the
             // pointer left it.
@@ -612,8 +675,20 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
                 width,
                 height,
             });
+            // As loud as the last one, before a restart too.
+            if let Some(volume) = app.layout.video_volume {
+                app.client
+                    .dispatch(Action::Video(VideoCommand::Volume(volume)));
+            }
+            if app.layout.video_muted {
+                app.client.dispatch(Action::Video(VideoCommand::Mute(true)));
+            }
         }
         Clip::Toggle => {
+            // One that can't play has nothing to play on.
+            if video.is_some_and(|video| video.error.is_some()) {
+                return Task::none();
+            }
             app.playback.clip_hidden = false;
             let command = if video.is_some_and(|video| video.playing) {
                 VideoCommand::Pause
@@ -627,22 +702,28 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
                 return Task::none();
             };
             let at = (f64::from(at.clamp(0.0, 1.0)) * duration as f64) as u64;
-            app.client.dispatch(Action::Video(VideoCommand::Seek(at)));
+            seek(app, at);
         }
-        Clip::Mute(muted) => app
-            .client
-            .dispatch(Action::Video(VideoCommand::Mute(muted))),
-        Clip::Volume(volume) => app
-            .client
-            .dispatch(Action::Video(VideoCommand::Volume(volume.clamp(0.0, 1.0)))),
+        Clip::Mute(muted) => {
+            app.client
+                .dispatch(Action::Video(VideoCommand::Mute(muted)));
+            keep_clip_mute(app, muted);
+        }
+        Clip::Volume(volume) => {
+            let volume = volume.clamp(0.0, 1.0);
+            app.client
+                .dispatch(Action::Video(VideoCommand::Volume(volume)));
+            keep_clip_volume(app, volume);
+        }
         Clip::Turn(steps) => {
             let Some(video) = video.filter(|_| steps != 0.0) else {
                 return Task::none();
             };
             let shown = if video.muted { 0.0 } else { video.volume };
-            let turned = shown + steps * VOICE_TURN;
+            let turned = (shown + steps * VOICE_TURN).clamp(0.0, 1.0);
             app.client
-                .dispatch(Action::Video(VideoCommand::Volume(turned.clamp(0.0, 1.0))));
+                .dispatch(Action::Video(VideoCommand::Volume(turned)));
+            keep_clip_volume(app, turned);
         }
         Clip::VolumeHover(entered) => {
             app.playback.clip_volume = if entered {
@@ -696,18 +777,12 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
             else {
                 return Task::none();
             };
-            // Its newest frame's time: the one kept is by the second.
-            let newest = video.and_then(|video| {
-                let source = format!("clip:{}/{}", video.item, video.index);
-                app.video.time_of(&source)
-            });
             let at = if ended {
                 duration
             } else {
-                newest.or(app.playback.clip_time).unwrap_or(0)
+                app.playback.clip_at(clip_shown(app))
             };
-            let to = at.saturating_add_signed(by).min(duration);
-            app.client.dispatch(Action::Video(VideoCommand::Seek(to)));
+            seek(app, at.saturating_add_signed(by).min(duration));
         }
         Clip::Speed => {
             let speed = video.map_or(1.0, |video| video.speed);
@@ -730,6 +805,26 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
         Clip::Minimized(_) => return Task::none(),
     }
     app.sync()
+}
+
+/// The time of the video's newest frame: the one kept is by the second.
+fn clip_shown(app: &App) -> u64 {
+    let video = app.client.state().video.as_ref();
+    let newest = video.and_then(|video| {
+        let source = format!("clip:{}/{}", video.item, video.index);
+        app.video.time_of(&source)
+    });
+    newest.or(app.playback.clip_time).unwrap_or(0)
+}
+
+/// Moves the video playing to `to`, in milliseconds.
+fn seek(app: &mut App, to: u64) {
+    app.playback.clip_sought = Some(Sought {
+        from: clip_shown(app),
+        to,
+        at: Instant::now(),
+    });
+    app.client.dispatch(Action::Video(VideoCommand::Seek(to)));
 }
 
 /// The video playing whole again: the wheel zooms it full screen and in

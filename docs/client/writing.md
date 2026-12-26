@@ -167,7 +167,13 @@ types nothing for Alt with a letter alone, outside macOS. Opening another
 conversation stops the one going (`voice_note::moved_room`), which waits
 in its own to go: its bar shows only there. So do closing the window to the
 tray and App Lock shutting (`voice_note::out_of_sight`). One waiting in a conversation
-that's gone makes way for the next.
+that's gone makes way for the next. It's the account's it was recorded for:
+as another is switched to, a recording going stops, and it waits aside with
+that account's id (`voice_note::follow_account`), neither shown to the next
+one nor sent as it, until the first is back in the same run. A sign-out
+asked to delete the account's data (`AppState::sign_out_deletes`) deletes
+it, and so does forgetting the account in Switch Accounts; a login found
+gone doesn't.
 
 A message of one's own is edited in its row (`edit.rs`), tinted with
 Discord's edit tint: the text becomes a field of its own there, with the
@@ -224,7 +230,8 @@ until turned off and the rest off until turned on (`settings/pages/composing.rs`
   a delay (5 or 30 minutes, 1 or 3 hours, a day) or a day and a time,
   and Send silently. They're kept, encrypted for the login, in
   `discord-scheduled-messages.json` (`application/scheduled.rs`), off the
-  window's thread (`cache::keep_scheduled_soon`), and
+  window's thread (`cache::keep_scheduled_soon`; one scheduled before the
+  queue could be read joins it by its id, `cache::change_scheduled_soon`), and
   sent one by one as their time comes, checked every ten seconds, every
   second once one is near, only while the plug-in is on, in the room on
   screen or not (straight to Discord, as a notification's reply goes). One
@@ -234,7 +241,8 @@ until turned off and the rest off until turned on (`settings/pages/composing.rs`
   never came as the backend stopped, waits with those missed. One Discord
   may have all the same (no answer came, a part of it went, or BACKCORD
   closed while it was on its way) says there that it may have been sent
-  already (`ScheduledMessage::maybe_sent`, kept as it goes). Those whose
+  already (`ScheduledMessage::maybe_sent`, kept as it goes); one Discord
+  refused, as a message or as Message Burst's edit, doesn't. Those whose
   time passed while BACKCORD was closed aren't sent: on connecting it asks,
   each to Send or Discard, or Send All, Discard All or Later. Editing one
   that went meanwhile says it was already sent rather than queue it
@@ -291,7 +299,8 @@ round the lit one (`suggest::rows_shown`). Over the field typed in last
 (`suggest.rs`), an `@` or `#` word suggests
 the people, roles and channels the core finds, and a `:name` word of two
 letters or more the emoji whose names hold it, a server's own first
-(`backcord_core::emoji`), and in the composer, once Chat's "Show stickers
+(`backcord_core::emoji`; a custom one's name typed whole in code stays as
+typed), and in the composer, once Chat's "Show stickers
 in autocomplete results" is on (Discord's
 `include_stickers_in_autocomplete`, off unless set, kept in the account's
 settings), up to four stickers under "Stickers matching" the word, those
@@ -548,7 +557,7 @@ long"). Past the limit the + menu offers "Upload your message as a file".
 With the feature off, Enter opens Discord's "Your message is too long."
 with its length and the limit, Back and Upload as File (Enter), and a text
 pasted past the limit goes as a file at once, as Discord's composer makes
-it (Ctrl+Shift+V keeps it text). As a file, the text is written to
+it (Ctrl+Shift+V keeps it text, as a command's option does). As a file, the text is written to
 `message.txt` in a folder of its own under the system's temporary folder
 (`backcord-text-files`, where the next one written deletes those over a
 day old, and BACKCORD as it starts those over two) and waits with the message's files; the

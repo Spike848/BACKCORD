@@ -76,7 +76,11 @@ mod tracker;
 mod unnamed;
 mod voice_join;
 
-pub(crate) use auto_delete::Waiting as AutoDeleteWaiting;
+#[cfg(test)]
+pub(crate) use auto_delete::AS_CHAT_WINDOW;
+pub(crate) use auto_delete::{
+    Waiting as AutoDeleteWaiting, chat_window, key_came as auto_delete_key_came,
+};
 pub use auto_delete::{
     arm_timed, arm_timed_for, disarm_timed, disarm_timed_for, set_auto_delete,
     set_edit_before_delete,
@@ -1248,8 +1252,12 @@ enum Request {
     Status(String, Option<u64>),
     /// Sharing the game played changed in the settings.
     ShowGame(bool),
-    /// The server list's order and folders, as this session set them.
-    ServerList(Vec<settings::Folder>),
+    /// A change to the server list's order or folders: shown at once, then
+    /// the list it makes goes to `saves`, on its way to the settings.
+    ServerList {
+        change: settings::ListChange,
+        saves: Arc<watch::Sender<Option<Vec<settings::Folder>>>>,
+    },
     /// The Favorites, as this session set them.
     Favorites(crate::favorites::Favorites),
     /// Nobody has used BACKCORD since then, in Unix milliseconds, or someone
@@ -1340,6 +1348,8 @@ pub struct Discord {
     detected: watch::Receiver<Option<Arc<Value>>>,
     /// The people mentioned with no name known; see [`Self::ask_unnamed`].
     unnamed: Arc<Mutex<unnamed::Unnamed>>,
+    /// How this account's gateway went; see [`Self::gateway_health`].
+    gateway: crate::gateway_stats::Own,
 }
 
 /// Live events a slow receiver may fall behind by before it misses some and
@@ -1351,6 +1361,13 @@ const LIVE_BACKLOG: usize = 1024;
 type Coming<'a> = dyn FnMut(&[u8], Option<u64>) + Send + 'a;
 
 impl Discord {
+    /// When this account's own gateway last dropped, resumed and began a
+    /// session, whatever Alt Viewer's does; only these of
+    /// [`crate::gateway_stats::Health`].
+    pub fn gateway_health(&self) -> crate::gateway_stats::Health {
+        self.gateway.health()
+    }
+
     /// Connects on the current Tokio runtime and keeps reconnecting until
     /// Discord rejects the token.
     pub fn start(token: String) -> Result<Self> {
@@ -1373,6 +1390,7 @@ impl Discord {
                 .inspect_err(|error| tracing::warn!(%error, "Discord's files won't be kept"))
                 .ok();
             let loaded = cache::load(&token, key);
+            cache::ask_key_again();
             // Small files, before anything asks: the open channel's messages
             // are asked for while the session still connects, and every
             // request says the client's build.
@@ -1465,6 +1483,7 @@ impl Discord {
         let (asks, asked) = mpsc::unbounded_channel();
         let (last, left) = tokio::sync::oneshot::channel();
         tokio::spawn(cache::keep(watcher.clone(), names.clone(), asks, left));
+        let gateway = crate::gateway_stats::Own::default();
         tokio::spawn(session::run(
             token,
             receiver,
@@ -1494,6 +1513,7 @@ impl Discord {
                 asked,
                 last: Some(last),
             },
+            gateway.clone(),
         ));
         let kept_commands = commands::Kept::watching(live.subscribe());
         let (server_lists, lists) = watch::channel(None);
@@ -1511,6 +1531,7 @@ impl Discord {
             "change the Favorites",
         ));
         Ok(Self {
+            gateway,
             requests,
             rpc,
             server_lists: Arc::new(server_lists),

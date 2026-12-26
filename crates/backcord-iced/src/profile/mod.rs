@@ -396,6 +396,17 @@ pub struct Profiles {
 }
 
 impl Profiles {
+    /// The account was left: what was typed on its cards goes. The editor
+    /// closes with the core's.
+    pub(crate) fn account_left(&mut self) {
+        *self = Self {
+            editor: std::mem::take(&mut self.editor),
+            // Its timers are told apart by their number.
+            effect: std::mem::take(&mut self.effect),
+            ..Self::default()
+        };
+    }
+
     /// Opens `user`'s card at `at`.
     pub fn open_card(&mut self, user: String, at: Point, cx: &mut Cx<'_>) {
         cx.dispatch(Action::ShowProfile {

@@ -6,8 +6,11 @@
 //! of its own in the system's temporary folder, which sending uploads.
 //! Alt+R, Discord's Record Voice Message keybind (`shortcuts.rs`), starts a
 //! recording where the button would, and stops one going.
+//! One belongs to the account it was recorded for ([`Left`]): another sees
+//! and sends none of it.
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering::Relaxed},
@@ -86,6 +89,44 @@ impl VoiceNote {
     }
 }
 
+/// The voice messages of accounts left in this run, each back as its account
+/// is.
+#[derive(Default)]
+pub struct Left {
+    /// The Discord account the composer's own is of.
+    of: Option<String>,
+    /// The others', by their account.
+    notes: HashMap<Option<String>, VoiceNote>,
+    /// How many times each account was forgotten: a sound file it chose
+    /// before isn't taken in after.
+    forgotten: HashMap<String, u32>,
+}
+
+/// Who chose a sound file to make a voice message of.
+#[derive(Clone, Debug)]
+pub struct Chosen {
+    by: Option<String>,
+    /// [`Left::times_forgotten`] then.
+    forgotten: u32,
+}
+
+impl Left {
+    /// The account the composer's is of, choosing a file now.
+    pub fn choosing(&self) -> Chosen {
+        Chosen {
+            by: self.of.clone(),
+            forgotten: self.times_forgotten(self.of.as_deref()),
+        }
+    }
+
+    fn times_forgotten(&self, account: Option<&str>) -> u32 {
+        account
+            .and_then(|id| self.forgotten.get(id))
+            .copied()
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Event {
     /// The microphone button: start recording.
@@ -102,9 +143,10 @@ pub enum Event {
     /// The composer's + menu: a sound file chosen, made a voice message to
     /// play first and send as a recording is.
     FromFile,
-    /// The file made one, in its room: nothing when none was chosen or it
-    /// was too short, else the recording or why not.
-    FromFileDone(String, Option<Result<(PathBuf, VoiceClip), String>>),
+    /// The file made one, for the account that chose it, in its room: nothing
+    /// when none was chosen or it was too short, else the recording or why
+    /// not.
+    FromFileDone(Chosen, String, Option<Result<(PathBuf, VoiceClip), String>>),
     /// The recording of this number written to its file, or why not.
     Saved(u64, Kept),
 }
@@ -150,6 +192,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if app.composer.voice.is_some() {
                 return Task::none();
             }
+            let chosen = app.composer.voice_left.choosing();
             Task::perform(
                 async move {
                     let file = crate::file_dialog::new()
@@ -169,25 +212,48 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         .and_then(|made| made);
                     made.transpose()
                 },
-                move |made| message(Event::FromFileDone(room, made)),
+                move |made| message(Event::FromFileDone(chosen, room, made)),
             )
         }
-        Event::FromFileDone(room, made) => {
-            match made {
-                Some(Ok((path, clip))) if app.composer.voice.is_none() => {
-                    app.composer.voice = Some(VoiceNote::Recorded { room, path, clip });
+        Event::FromFileDone(chosen, room, made) => {
+            let composer = &mut app.composer;
+            let owner = chosen.by;
+            // The account was forgotten meanwhile, with all it had.
+            if composer.voice_left.times_forgotten(owner.as_deref()) != chosen.forgotten {
+                if let Some(Ok((path, _))) = made {
+                    throw_away(&path);
                 }
-                Some(Ok((path, _))) => throw_away(&path),
+                return Task::none();
+            }
+            // Another account's by now, it waits for the one that chose it.
+            let here = owner == composer.voice_left.of;
+            let free = if here {
+                composer.voice.is_none()
+            } else {
+                !composer.voice_left.notes.contains_key(&owner)
+            };
+            let note = match made {
+                Some(Ok((path, clip))) if free => VoiceNote::Recorded { room, path, clip },
+                Some(Ok((path, _))) => {
+                    throw_away(&path);
+                    return Task::none();
+                }
                 Some(Err(error)) => {
                     tracing::warn!(error, "could not make a voice message of a file");
-                    if app.composer.voice.is_none() {
-                        app.composer.voice = Some(VoiceNote::Failed {
-                            room,
-                            from_file: true,
-                        });
+                    if !free {
+                        return Task::none();
+                    }
+                    VoiceNote::Failed {
+                        room,
+                        from_file: true,
                     }
                 }
-                None => {}
+                None => return Task::none(),
+            };
+            if here {
+                composer.voice = Some(note);
+            } else {
+                composer.voice_left.notes.insert(owner, note);
             }
             Task::none()
         }
@@ -290,10 +356,24 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 }) if waiting == save => {
                     app.composer.voice = kept(room, made);
                 }
-                // Cancelled as it was written.
                 other => {
                     app.composer.voice = other;
-                    if let Ok(Some((path, _))) = made {
+                    let notes = &mut app.composer.voice_left.notes;
+                    let owner = notes
+                        .iter()
+                        .find(|(_, note)| {
+                            matches!(note, VoiceNote::Saving { save: waiting, .. } if *waiting == save)
+                        })
+                        .map(|(owner, _)| owner.clone());
+                    // Its account was left as it was written.
+                    if let Some(owner) = owner {
+                        if let Some(VoiceNote::Saving { room, .. }) = notes.remove(&owner)
+                            && let Some(note) = kept(room, made)
+                        {
+                            notes.insert(owner, note);
+                        }
+                    } else if let Ok(Some((path, _))) = made {
+                        // Cancelled as it was written.
                         throw_away(&path);
                     }
                 }
@@ -350,6 +430,44 @@ pub fn moved_room(app: &mut App) -> Task<Message> {
         update(app, Event::Stop)
     } else {
         Task::none()
+    }
+}
+
+/// Another account is in use, or none: the voice message of the one left
+/// stops recording and waits aside for it, and the one this account left
+/// comes back.
+pub fn follow_account(app: &mut App) -> Task<Message> {
+    if app.composer.voice_left.of == app.client.state().discord_user {
+        return Task::none();
+    }
+    let stopped = out_of_sight(app);
+    if app.composer.voice.is_some() {
+        app.client.dispatch(Action::StopRecording);
+    }
+    let now = app.client.state().discord_user.clone();
+    let composer = &mut app.composer;
+    let back = composer.voice_left.notes.remove(&now);
+    let left = std::mem::replace(&mut composer.voice_left.of, now);
+    if let Some(note) = std::mem::replace(&mut composer.voice, back) {
+        composer.voice_left.notes.insert(left, note);
+    }
+    stopped
+}
+
+/// What's kept of the account `id` on this computer goes, as it signs out or
+/// is forgotten: so does its voice message. One still being written, or made
+/// of a sound file, goes once it is.
+pub fn forget_of(app: &mut App, id: &str) {
+    let composer = &mut app.composer;
+    let left = &mut composer.voice_left;
+    *left.forgotten.entry(id.to_owned()).or_default() += 1;
+    let note = if left.of.as_deref() == Some(id) {
+        composer.voice.take()
+    } else {
+        left.notes.remove(&Some(id.to_owned()))
+    };
+    if let Some(VoiceNote::Recorded { path, .. }) = note {
+        throw_away(&path);
     }
 }
 

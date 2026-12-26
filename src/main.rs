@@ -122,9 +122,12 @@ fn main() -> Result<()> {
     }
     let mut arguments: Vec<_> = std::env::args().skip(1).collect();
     #[cfg(feature = "desktop")]
+    let updated_from;
+    #[cfg(feature = "desktop")]
     {
         let restarted = std::env::var_os(instance::RESTARTED).is_some();
         instance::set_restarted(restarted);
+        updated_from = std::env::var(update::install::UPDATED_FROM).ok();
         for name in not_for_others(restarted, &arguments) {
             // SAFETY: BACKCORD has started no other thread yet.
             unsafe { std::env::remove_var(name) };
@@ -266,6 +269,8 @@ fn main() -> Result<()> {
         account,
         arguments: &arguments,
         open_link,
+        #[cfg(feature = "desktop")]
+        updated_from,
     };
     let outcome = match arguments.as_slice() {
         [] => launch(runtime, backcord_core::default_directory()?, false, start),
@@ -506,7 +511,7 @@ const GPU_FALLBACK_REASON: &str = "BACKCORD_GPU_FALLBACK_REASON";
 /// link.
 #[cfg(feature = "desktop")]
 fn not_for_others(restarted: bool, arguments: &[String]) -> Vec<&'static str> {
-    let mut names = vec![instance::RESTARTED];
+    let mut names = vec![instance::RESTARTED, update::install::UPDATED_FROM];
     if !restarted && arguments.iter().any(|argument| argument == OPEN_LINK) {
         names.extend([
             backcord_iced::CHAT_WINDOW,
@@ -536,31 +541,55 @@ struct Start<'a> {
     arguments: &'a [String],
     /// A link handed to this start, as one word.
     open_link: Option<String>,
+    /// The version whose update started this one, as it said.
+    #[cfg(feature = "desktop")]
+    updated_from: Option<String>,
 }
 
 /// Starts the program an update put in place. An AppImage is replaced already,
 /// so its new file starts; an installer runs once this process is gone, and
 /// starts the program again itself. If it can't run, the old program starts
-/// again, which is what the update promised on failure.
+/// again, which is what the update promised on failure. The new one is told
+/// it came from `left`, this version, unless it's gone back from.
 #[cfg(feature = "desktop")]
-fn finish_update(prepared: update::install::Prepared, arguments: &[String]) -> Result<()> {
-    use update::install::Prepared;
+fn finish_update(
+    (prepared, left): (update::install::Prepared, Option<String>),
+    arguments: &[String],
+) -> Result<()> {
+    use update::install::{NotInPlace, Prepared, UPDATED_FROM};
+    let updated = |program: &std::path::Path| {
+        let mut command = start_again(program, arguments, None, None);
+        if let Some(left) = &left {
+            command.env(UPDATED_FROM, left);
+        }
+        command
+    };
     match prepared {
-        Prepared::Replaced(program) => relaunch_program(&program, arguments, None, None),
+        Prepared::Replaced(program) => go_on(updated(&program)),
         Prepared::Portable {
             new,
             program,
             named,
-        } => match update::install::swap_in(&new, &program, &named) {
-            Ok(()) => relaunch_program(&named, arguments, None, None),
-            Err(error) => {
-                tracing::error!(%error, "could not put the update in place; starting the old version");
-                let _ = std::fs::remove_file(&new);
-                relaunch(arguments, None, None)
+        } => {
+            let placed = update::install::put_in_place(&new, &program, &named, |named| {
+                updated(named).spawn().map(drop)
+            });
+            match placed {
+                Ok(()) => std::process::exit(0),
+                Err(NotInPlace { why, old }) => {
+                    tracing::error!(%why, old = %old.display(), "could not put the update in place; starting the old version");
+                    relaunch_program(&old, arguments, None, None)
+                }
             }
-        },
-        Prepared::Installer { installer, program } => {
-            match update::install::run_installer(&installer, Some(&program), arguments) {
+        }
+        Prepared::Installer {
+            installer,
+            sum,
+            program,
+        } => {
+            let left = left.as_deref();
+            match update::install::run_installer(&installer, &sum, Some(&program), arguments, left)
+            {
                 Ok(()) => Ok(()),
                 Err(error) => {
                     tracing::error!(%error, "could not run the installer; starting the old version");
@@ -572,9 +601,15 @@ fn finish_update(prepared: update::install::Prepared, arguments: &[String]) -> R
 }
 
 /// Puts an update in place as BACKCORD quits, starting nothing after it. One
-/// that fails leaves the old version, which offers it again.
+/// that fails leaves the old version, which offers it again; the log says
+/// where it lies if it couldn't get its name back. With nothing
+/// started to note that it came from `left`, this version, that's noted in
+/// `root` here, once it's in place or its installer runs.
 #[cfg(feature = "desktop")]
-fn install_quietly(prepared: update::install::Prepared) {
+fn install_quietly(
+    (prepared, left): (update::install::Prepared, Option<String>),
+    root: &std::path::Path,
+) {
     use update::install::Prepared;
     let done = match prepared {
         // Its file is the new version already.
@@ -584,16 +619,19 @@ fn install_quietly(prepared: update::install::Prepared) {
             program,
             named,
         } => update::install::swap_in(&new, &program, &named)
-            .inspect(|()| autostart::follow(&named))
-            .inspect_err(|_| {
-                let _ = std::fs::remove_file(&new);
-            }),
-        Prepared::Installer { installer, .. } => {
-            update::install::run_installer(&installer, None, &[])
+            .map(|_old| autostart::follow(&named))
+            .map_err(|failed| format!("{} (the old one: {})", failed.why, failed.old.display())),
+        Prepared::Installer { installer, sum, .. } => {
+            update::install::run_installer(&installer, &sum, None, &[], None)
         }
     };
     match done {
-        Ok(()) => tracing::info!("the update that waited goes in as BACKCORD quits"),
+        Ok(()) => {
+            tracing::info!("the update that waited goes in as BACKCORD quits");
+            if let Some(left) = left {
+                backcord_iced::ran_before(root, &left);
+            }
+        }
         Err(error) => tracing::error!(%error, "could not put the update in place"),
     }
 }
@@ -617,6 +655,18 @@ fn relaunch_program(
     gpu_failure: Option<&str>,
     link: Option<&str>,
 ) -> Result<()> {
+    go_on(start_again(program, arguments, gpu_failure, link))
+}
+
+/// What starts `program` in this one's place, with what ran beside this one
+/// stopped.
+#[cfg(feature = "desktop")]
+fn start_again(
+    program: &std::path::Path,
+    arguments: &[String],
+    gpu_failure: Option<&str>,
+    link: Option<&str>,
+) -> std::process::Command {
     // Bot Manager's bots stop here; the new BACKCORD starts its own.
     backcord_core::bot_manager::stop_all();
     // VLESS Tunnel's Xray too: on Unix this process becomes the next one.
@@ -641,6 +691,12 @@ fn relaunch_program(
     if let Some(link) = link {
         command.args([OPEN_LINK, link]);
     }
+    command
+}
+
+/// Ends this process with `command` going on in its place.
+#[cfg(feature = "desktop")]
+fn go_on(mut command: std::process::Command) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -686,6 +742,14 @@ fn launch(
             }
         }
     };
+    // An update that's in place notes which version it took the place of.
+    if !preview
+        && !chat_window
+        && let Some(current) = update::Version::parse(build_info::current().version())
+        && let Some(tag) = update::go_back::came_from(start.updated_from.clone(), &current)
+    {
+        backcord_iced::ran_before(&root, &tag);
+    }
     // A program named for another version goes on from its own name, with
     // all this start was given; the new one waits for this one's hold.
     if !preview
@@ -816,7 +880,7 @@ fn launch(
                 return Ok(());
             }
             if let Some(prepared) = shell.take_prepared() {
-                install_quietly(prepared);
+                install_quietly(prepared, &root);
             }
             Ok(())
         }
@@ -1056,6 +1120,7 @@ mod tests {
         let taken = not_for_others(false, &link);
         for name in [
             instance::RESTARTED,
+            update::install::UPDATED_FROM,
             backcord_iced::CHAT_WINDOW,
             "BACKCORD_CHAT_WINDOW_PARENT",
             "BACKCORD_WINDOW_ACCOUNT",
@@ -1064,9 +1129,10 @@ mod tests {
         }
         // A restart, with the link nothing opened yet, and a window started
         // for a chat or an account keep what they are.
-        assert_eq!(not_for_others(true, &link), [instance::RESTARTED]);
+        let always = [instance::RESTARTED, update::install::UPDATED_FROM];
+        assert_eq!(not_for_others(true, &link), always);
         let window = strings(&["--data-dir", "folder"]);
-        assert_eq!(not_for_others(false, &window), [instance::RESTARTED]);
+        assert_eq!(not_for_others(false, &window), always);
     }
 
     #[test]

@@ -39,8 +39,12 @@ pub(super) fn bookmark_shelf_file() -> Option<PathBuf> {
 
 /// The shelf's file, which the window's thread changes. One the system
 /// wouldn't read isn't taken for empty: a change waits for it.
-pub(super) static SHELF: Soon<BookmarkShelf> =
-    Soon::new("the bookmarks' folders", BookmarkShelf::is_empty, false);
+pub(super) static SHELF: Soon<BookmarkShelf> = Soon::new(
+    "the bookmarks' folders",
+    BookmarkShelf::is_empty,
+    false,
+    NotKept::Bookmarks,
+);
 
 /// The folders and pins kept for this login, the changes not on disk yet
 /// among them; none when there may be some that can't be read now, so what's
@@ -67,7 +71,10 @@ pub(super) fn change_bookmark_shelf(
 ) -> Option<BookmarkShelf> {
     let file = bookmark_shelf_file()?;
     let (owner, key) = keeping()?;
-    SHELF.change_now(&file, &owner, &key, change).ok()
+    SHELF
+        .change_now(&file, &owner, &key, false, change)
+        .ok()
+        .flatten()
 }
 
 #[cfg(test)]

@@ -148,7 +148,7 @@ pub(super) fn place_of(file: &Path, login: &str) -> PathBuf {
 pub(crate) fn relogin(old: &str, token: &str) -> bool {
     let login = hash(token);
     // What waits to be written is the replaced login's.
-    write_kept_soon();
+    write_kept_soon(false);
     // Only while the files are still the replaced login's: switched to
     // another account meanwhile (its files loaded in their place), its
     // files would be labelled as the refreshed one's and written as them.
@@ -223,6 +223,7 @@ pub fn forget(token: Option<&str>) {
     // put the account back.
     let _swapping = lock(&SWAPPING);
     let ours: Vec<String> = current_login().into_iter().chain(token.map(hash)).collect();
+    forget_kept_soon(&ours);
     for file in login_files().into_iter().flatten() {
         match sealed::owner(&file) {
             // Another account's, which couldn't be moved as it was switched
@@ -291,8 +292,10 @@ fn unlinked() {
 /// it: this one writes nothing more of it, or its last save would put back
 /// what the other deleted.
 pub fn let_go() {
-    let _swapping = lock(&SWAPPING);
+    let swapping = lock(&SWAPPING);
     unlinked();
+    drop(swapping);
+    wake_for_lost();
 }
 
 pub(super) fn delete_kept(file: &Path) {
@@ -391,9 +394,10 @@ pub(crate) fn linked_login() -> Option<String> {
 /// signed the account out, or its data is to stay on this computer.
 /// [`adopt`] gives them to its next login.
 pub(crate) fn set_aside() {
-    // Nothing of its session is written once its files are aside.
-    write_kept_soon();
-    let _swapping = lock(&SWAPPING);
+    // Nothing of its session is written once its files are aside, so this is
+    // the last time for it.
+    write_kept_soon(true);
+    let swapping = lock(&SWAPPING);
     for file in login_files().into_iter().flatten() {
         if let Ok(owner) = sealed::owner(&file) {
             // One that can't move stays, still the login's.
@@ -401,6 +405,8 @@ pub(crate) fn set_aside() {
         }
     }
     unlinked();
+    drop(swapping);
+    wake_for_lost();
 }
 
 /// Each account file here, in its place or set aside, and the hash of the
@@ -451,7 +457,7 @@ pub(crate) fn adopt(earlier: &str, token: &str) -> bool {
         return true;
     }
     // What waits to be written of the earlier login is the new one's too.
-    write_kept_soon();
+    write_kept_soon(false);
     let _swapping = lock(&SWAPPING);
     let Some(aside) = set_aside_folder(earlier) else {
         return false;

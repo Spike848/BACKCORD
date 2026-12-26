@@ -344,6 +344,8 @@ pub use pictures::straight_pixels;
 /// BACKCORD's logo, a PNG: the program holds it once.
 pub use rail::LOGO;
 pub use settings::Build;
+/// Notes which version an update took the place of.
+pub use updates::ran_before;
 
 /// How the window starts.
 pub struct Options {

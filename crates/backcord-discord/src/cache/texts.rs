@@ -179,17 +179,37 @@ pub(super) fn waiting_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-waiting.json"))
 }
 
-/// Takes the messages waiting to be sent for this process, until the file
-/// it returns is dropped: of several BACKCORDs on one folder, one keeps and
+/// The messages waiting to be sent, held for this process ([`hold_waiting`]).
+pub struct WaitingHold {
+    /// Let go of before the lock is.
+    _here: std::sync::Arc<()>,
+    _lock: std::fs::File,
+}
+
+/// Whether this process has a [`WaitingHold`].
+static WAITING_HELD: Mutex<std::sync::Weak<()>> = Mutex::new(std::sync::Weak::new());
+
+/// Whether the messages waiting to be sent are this process's.
+pub(super) fn waiting_held() -> bool {
+    lock(&WAITING_HELD).strong_count() > 0
+}
+
+/// Takes the messages waiting to be sent for this process, until what it
+/// returns is dropped: of several BACKCORDs on one folder, one keeps and
 /// shows them. None while another has them.
-pub fn hold_waiting() -> Option<std::fs::File> {
+pub fn hold_waiting() -> Option<WaitingHold> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(false);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let lock = open_in_folder(&options, &waiting_file()?.with_extension("lock")).ok()?;
-    lock.try_lock().ok()?;
-    Some(lock)
+    let file = open_in_folder(&options, &waiting_file()?.with_extension("lock")).ok()?;
+    file.try_lock().ok()?;
+    let here = std::sync::Arc::new(());
+    *lock(&WAITING_HELD) = std::sync::Arc::downgrade(&here);
+    Some(WaitingHold {
+        _here: here,
+        _lock: file,
+    })
 }
 
 /// The messages waiting to be sent for this login, as [`keep_waiting`] kept
@@ -246,8 +266,12 @@ pub fn private_bookmarks() -> Vec<PrivateBookmark> {
 }
 
 /// Private Bookmarks' file, which the window's thread changes.
-pub(super) static PRIVATE: Soon<Vec<PrivateBookmark>> =
-    Soon::new("the private bookmarks", Vec::is_empty, true);
+pub(super) static PRIVATE: Soon<Vec<PrivateBookmark>> = Soon::new(
+    "the private bookmarks",
+    Vec::is_empty,
+    true,
+    NotKept::Bookmarks,
+);
 
 /// [`private_bookmarks`], the changes not on disk yet among them, or none
 /// when there may be some that can't be read now, so what's missing isn't
@@ -272,7 +296,8 @@ pub(super) fn change_private_bookmarks(change: impl FnOnce(&mut Vec<PrivateBookm
     let (Some(file), Some((owner, key))) = (private_bookmarks_file(), keeping()) else {
         return false;
     };
-    PRIVATE.change_now(&file, &owner, &key, change).is_ok()
+    let kept = PRIVATE.change_now(&file, &owner, &key, false, change);
+    kept.is_ok_and(|kept| kept.is_some())
 }
 
 /// Keeps Private Bookmarks' messages for this login, encrypted; none

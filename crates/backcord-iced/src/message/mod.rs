@@ -430,7 +430,7 @@ pub fn message_content<'a>(
             let cut_off = edited
                 .filter(|_| look.body.ends_inline())
                 .map(|words| (words, message.edited_at));
-            folding(ctx, index, body, cut_off)
+            folding(ctx, index, body, look.body.tables(), cut_off)
         } else {
             body
         });
@@ -1682,11 +1682,13 @@ fn dated<'a>(
 /// A body that folds, when long messages fold: once it's a few lines past
 /// twelve, so Show more never uncovers only a line or two, it's cut to
 /// twelve with Show more under it, and `edited`, the mark cut off with the
-/// text's end and when that edit was.
+/// text's end and when that edit was. A table, one of the `tables` among its
+/// parts, is cut after a whole row.
 fn folding<'a>(
     ctx: crate::ctx::Ctx<'a>,
     index: usize,
     body: Element<'a, Message>,
+    tables: Vec<usize>,
     edited: Option<(&'a str, u64)>,
 ) -> Element<'a, Message> {
     let item = ctx.row_item(index);
@@ -1707,7 +1709,7 @@ fn folding<'a>(
         let mark = text(edited).size(10).color(theme.muted);
         under = under.push(dated(ctx, at, mark));
     }
-    Fold::new(body, under, !whole, FOLD).into()
+    Fold::new(body, under, !whole, FOLD).tables(tables).into()
 }
 
 /// The thread a message started: its name, how many messages it has and

@@ -483,7 +483,12 @@ impl Application {
     }
 
     pub(super) fn rejoin_voice_at(&mut self, room: String, now: u64) -> Vec<Effect> {
-        if !self.state.anti_disconnect {
+        // Only a Discord server's channel is joined again, which its id tells
+        // also while nothing is listed: any other call would only look as if
+        // it were about to be.
+        let server_channel =
+            discord::parse_room(&room).is_some_and(|(guild, _)| guild != discord::DM_GUILD);
+        if !self.state.anti_disconnect || !server_channel {
             return vec![];
         }
         self.state.rejoining = Some(room.clone());
@@ -538,7 +543,8 @@ impl Application {
             known.id == room && known.voice && !known.direct && known.network == Network::Discord
         });
         // The channel gone, not joinable, or full, or this account in another
-        // by now: Anti-Disconnect is done with it, rather than ticking on and joining hours later.
+        // by now: Anti-Disconnect is done with it, rather than ticking on and
+        // joining hours later.
         if !self.state.anti_disconnect
             || !server_channel
             || !self.state.can_join_voice(&room)
@@ -965,15 +971,27 @@ impl Application {
         if matches!(command, voice::Command::Leave) && self.ask_end_event() {
             return vec![];
         }
-        // Exit Sounds: its sound first, the leave a moment later.
-        if matches!(command, voice::Command::Leave)
-            && let Some(effects) = self.exit_sound()
-        {
-            return effects;
+        if matches!(command, voice::Command::Leave) {
+            return self.leave_call();
         }
         let mut effects = self.voice_command_quietly(command);
         effects.extend(sound.map(Effect::Sound));
         effects
+    }
+
+    /// Leaves the call; with Exit Sounds, its sound first and the leave a
+    /// moment later.
+    fn leave_call(&mut self) -> Vec<Effect> {
+        match self.exit_sound() {
+            Some(effects) => effects,
+            None => self.voice_command_quietly(voice::Command::Leave),
+        }
+    }
+
+    /// Leaves the call by itself, as [`Action::LeaveCallByItself`] says.
+    pub(super) fn leave_call_by_itself(&mut self) -> Vec<Effect> {
+        self.state.end_event = None;
+        self.leave_call()
     }
 
     pub(super) fn voice_command_quietly(&mut self, command: voice::Command) -> Vec<Effect> {

@@ -195,8 +195,6 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
     place_menu(app, id, at, header, choices)
 }
 
-/// Whether Bypass Do Not Disturb may list the place `id`: a Discord
-/// server, or a Discord channel, DM or group with messages.
 /// Where the rows that go before View Icons and copying go: before the
 /// first of those, or at the end.
 fn before_copying(choices: &[MenuChoice]) -> usize {
@@ -214,6 +212,8 @@ fn before_copying(choices: &[MenuChoice]) -> usize {
         .unwrap_or(choices.len())
 }
 
+/// Whether Bypass Do Not Disturb may list the place `id`: a Discord
+/// server, or a Discord channel, DM or group with messages.
 fn bypassable(core: &backcord_core::application::Application, id: &str) -> bool {
     let state = &core.state;
     state

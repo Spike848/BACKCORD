@@ -55,20 +55,18 @@ fn next_piece(file: &File, piece: &mut Vec<u8>) -> Result<(), Failed> {
         .map_err(disk)
 }
 
-/// Unpacks the program in `packed` to `to`. On a failure nothing is left
-/// there.
-pub fn unpack(packed: &Path, to: &Path) -> Result<(), Failed> {
-    let file = File::open(packed).map_err(disk)?;
+/// Unpacks the program in `file`, read from its start, to `to`. On a failure
+/// nothing is left there.
+pub fn unpack(file: &File, to: &Path) -> Result<(), Failed> {
     let mut piece = Vec::with_capacity(DCtx::in_size());
-    next_piece(&file, &mut piece)?;
+    next_piece(file, &mut piece)?;
     let size = promised(&piece).ok_or_else(|| bad("it isn't one zstd frame"))?;
     if size > LARGEST_PROGRAM {
         return Err(bad("it's too large"));
     }
     let _ = std::fs::remove_file(to);
     let mut out = File::create(to).map_err(disk)?;
-    let result =
-        write_out(&file, piece, size, &mut out).and_then(|()| out.sync_all().map_err(disk));
+    let result = write_out(file, piece, size, &mut out).and_then(|()| out.sync_all().map_err(disk));
     if result.is_err() {
         drop(out);
         let _ = std::fs::remove_file(to);
@@ -155,7 +153,7 @@ mod tests {
         let (from, to) = (folder.path().join("a.zst"), folder.path().join("a.exe"));
         std::fs::write(&from, packed).unwrap();
         std::fs::write(&to, b"left by an earlier try").unwrap();
-        match unpack(&from, &to) {
+        match unpack(&File::open(&from).unwrap(), &to) {
             Ok(()) => Ok(std::fs::read(&to).unwrap()),
             Err(failed) => {
                 assert!(matches!(failed, Failed::File(_)), "the ZIP may still do");

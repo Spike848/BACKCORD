@@ -313,6 +313,13 @@ impl Application {
         vec![]
     }
 
+    /// This account wears something else, which no event says: its card's
+    /// profile is asked for again, if there's one.
+    pub(super) fn own_look_changed(&mut self) -> Vec<Effect> {
+        self.own_profile_asks.changed |= self.state.account_profile.is_some();
+        self.refresh_own_profile()
+    }
+
     /// Asks again for this account's own profile once it changed, for its
     /// card. A save of the editor's reads it back itself.
     fn refresh_own_profile(&mut self) -> Vec<Effect> {
@@ -868,18 +875,23 @@ fn fill_profile(view: &mut ProfileView, profile: &Profile) {
 
 /// Whether `new` has the board `old` already asked Discord to name.
 pub(super) fn same_board(old: &Profile, new: &Profile) -> bool {
-    // Their names aside, which come after.
-    fn games(
-        widgets: &[ProfileWidget],
-    ) -> impl Iterator<Item = (&String, &Option<String>, &[String])> {
-        widgets
-            .iter()
-            .flat_map(|widget| &widget.games)
-            .map(|game| (&game.id, &game.comment, game.tags.as_slice()))
+    // Their names aside, which come after: a game's, and an application's,
+    // which becomes its widget's title.
+    fn same(old: &ProfileWidget, new: &ProfileWidget) -> bool {
+        old.application == new.application
+            && (old.application.is_some() || old.title == new.title)
+            && old.games.len() == new.games.len()
+            && old.games.iter().zip(&new.games).all(|(old, new)| {
+                old.id == new.id && old.comment == new.comment && old.tags == new.tags
+            })
     }
     old.board_asked
         && old.widgets.len() == new.widgets.len()
-        && games(&old.widgets).eq(games(&new.widgets))
+        && old
+            .widgets
+            .iter()
+            .zip(&new.widgets)
+            .all(|(old, new)| same(old, new))
 }
 
 /// Moves the board `old` asked to name, and its names, to `new`.

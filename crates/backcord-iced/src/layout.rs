@@ -37,7 +37,7 @@ pub use disk::{
     Recovered, finish_last, finish_notes, flush, flush_all, forget, keep_lock, on_unsaved, store,
     store_in, store_now, sysplus_hold, sysplus_unheld, take_recovered,
 };
-pub(crate) use disk::{seal_kept, snapshot};
+pub(crate) use disk::{carry_held, held_back, seal_kept, snapshot};
 pub use voice::{ChosenSound, InputMode, InputProfile, RankedDevice, SoundPreset, Voice};
 
 /// A voice channel to join again, and whose.
@@ -147,6 +147,8 @@ pub struct Layout {
     /// Each server's collapsed categories, by server id: a Discord category
     /// by its room id, any other by its heading.
     pub collapsed: HashMap<String, BTreeSet<String>>,
+    /// The member list is hidden, in every server and group DM alike, as
+    /// Discord keeps its toggle.
     pub members_hidden: bool,
     /// Focus Mode, the title bar's button by the Inbox: the server rail
     /// gone, only the server you're in.
@@ -254,6 +256,9 @@ pub struct Layout {
     /// (unset, fully), and whether they're muted; their players share it.
     pub audio_volume: Option<f32>,
     pub audio_muted: bool,
+    /// The same of the videos sent; see [`crate::playback`].
+    pub video_volume: Option<f32>,
+    pub video_muted: bool,
     /// Clipping, as the Clips page keeps it; see [`crate::clips`].
     pub clips: crate::clips::ClipsPrefs,
     /// The game overlay, as the Game Overlay page keeps it; see
@@ -398,12 +403,20 @@ fn blur_level<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<Option<u8>,
     }))
 }
 
+/// [`Prefs::glass_blur`] as `layout.json` has it.
+struct BlurLevel(Option<u8>);
+
+impl<'de> serde::Deserialize<'de> for BlurLevel {
+    fn deserialize<D: serde::Deserializer<'de>>(reader: D) -> Result<Self, D::Error> {
+        blur_level(reader).map(Self)
+    }
+}
+
 // With two maps for each batch of plug-ins, its switches and its settings as
-// written, by key (`plugin_batches.rs`).
+// written, by key, and with its `serde::Deserialize` (`plugin_batches.rs`).
 plugin_batches! { with_batches maps
-#[derive(Default, serde::Deserialize)]
+#[derive(Default)]
 #[cfg_attr(test, derive(serde::Serialize))]
-#[serde(default)]
 pub struct Prefs {
     /// What the theme shown has for the settings never set here
     /// ([`Prefs::take_theme`]); not kept.

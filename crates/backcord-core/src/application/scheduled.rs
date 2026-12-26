@@ -70,6 +70,9 @@ pub struct Scheduled {
     pub elsewhere: bool,
     /// Read from disk since Discord connected.
     loaded: bool,
+    /// Those scheduled here before it was, by id, the ones gone since too:
+    /// each change says all of them again ([`Self::early`]).
+    early: Vec<u64>,
     /// Those sent and not answered for yet: each stays listed, and kept on
     /// disk, until Discord took it. It used to leave the queue as it went,
     /// and one Discord refused was gone.
@@ -148,6 +151,12 @@ const UNDELETED: &str = "The last scheduled message left the list, but its copy 
 /// The same of Private Bookmarks, the bookmarks' folders and Pin for Me.
 #[cfg(feature = "discord")]
 const BOOKMARKS_UNKEPT: &str = "Your private bookmarks, folders or pins couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.";
+/// Said once when the credential store gives no key to encrypt them with.
+#[cfg(feature = "discord")]
+const NO_KEY: &str = "BACKCORD can't save your drafts, scheduled messages and bookmarks: this computer's password store isn't answering. They stay here while BACKCORD is open and are saved as soon as it answers.";
+/// Said when the account was signed out of first: none is tried again.
+#[cfg(feature = "discord")]
+const LOST: &str = "Signed out before your last changes to scheduled messages, private bookmarks, folders or pins were saved on this computer: they're lost.";
 
 /// Has `tell` hear, from the thread that writes them, what to say when the
 /// scheduled messages or the bookmarks kept on this computer couldn't be
@@ -160,6 +169,8 @@ pub fn on_not_kept(tell: impl Fn(&'static str) + Send + 'static) {
             NotKept::Scheduled => UNKEPT,
             NotKept::Unscheduled => UNDELETED,
             NotKept::Bookmarks => BOOKMARKS_UNKEPT,
+            NotKept::NoKey => NO_KEY,
+            NotKept::Lost => LOST,
         });
     });
 }
@@ -226,6 +237,21 @@ impl Scheduled {
             .filter(|message| self.missed.contains(&message.id))
     }
 
+    /// The messages scheduled before the queue was read, by id, as they're
+    /// kept among those on disk: one that's no longer listed leaves them.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord keeps them")
+    )]
+    fn early(&mut self) -> Vec<u64> {
+        for message in &self.list {
+            if !self.early.contains(&message.id) {
+                self.early.push(message.id);
+            }
+        }
+        self.early.clone()
+    }
+
     /// The queue as read from disk at `now`: those already due are missed.
     /// What was scheduled here before it was read joins it.
     fn loaded(&mut self, mut list: Vec<ScheduledMessage>, now: u64) {
@@ -275,6 +301,32 @@ impl Application {
         }
     }
 
+    /// The key of the account's files came late: the scheduled messages and
+    /// the bookmarks kept are read now, rather than at the next snapshot, or
+    /// as they're next opened, by when one may be due.
+    pub(super) fn files_key_came(&mut self) {
+        #[cfg(feature = "discord")]
+        {
+            self.scheduled_hold.asked = None;
+        }
+        self.load_scheduled();
+        self.read_bookmarks_again();
+    }
+
+    /// Takes the account's queue for this window before Discord connected, as
+    /// something is about to be scheduled: it's kept at once then too.
+    #[cfg(feature = "discord")]
+    fn hold_before_loaded(&mut self) {
+        let known = self
+            .discord_real
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.user_id.as_deref().is_some_and(|id| !id.is_empty()));
+        let waits = !self.state.scheduled.loaded && !self.state.preview;
+        if known && waits && !self.scheduled_hold.here {
+            self.hold_scheduled();
+        }
+    }
+
     /// Whether the account's queue is this window's: two that read it each
     /// sent all of it, and wrote over what the other changed.
     #[cfg(feature = "discord")]
@@ -319,9 +371,19 @@ impl Application {
 
     /// Keeps the queue on disk, encrypted for the login; none deletes it. A
     /// thread of its own writes it, and [`on_not_kept`] says when it can't.
-    /// Not before it was read, which would write over it.
-    fn keep_scheduled(&self) {
-        if self.state.preview || !self.state.scheduled.loaded {
+    /// Before it was read, which would write over it, what's scheduled here
+    /// joins it there instead.
+    fn keep_scheduled(&mut self) {
+        if self.state.preview {
+            return;
+        }
+        if !self.state.scheduled.loaded {
+            #[cfg(feature = "discord")]
+            if self.scheduled_hold.here {
+                let ids = self.state.scheduled.early();
+                let list = &self.state.scheduled.list;
+                backcord_discord::cache::change_scheduled_soon(ids, list);
+            }
             return;
         }
         #[cfg(feature = "discord")]
@@ -339,6 +401,8 @@ impl Application {
         ) {
             // The window that had it may have closed since.
             self.load_scheduled();
+            #[cfg(feature = "discord")]
+            self.hold_before_loaded();
             if self.state.scheduled.elsewhere {
                 match &mut self.state.scheduled.dialog {
                     Some(dialog) => dialog.error = Some(ELSEWHERE),
@@ -464,7 +528,14 @@ impl Application {
                 self.keep_scheduled();
                 effects
             }
-            ScheduleAction::Due => self.send_scheduled(now),
+            ScheduleAction::Due => {
+                // Those kept are this window's, but couldn't be read yet.
+                #[cfg(feature = "discord")]
+                if self.scheduled_hold.here {
+                    self.load_scheduled();
+                }
+                self.send_scheduled(now)
+            }
             // Sent: no longer missed, they go as the next ones due do.
             ScheduleAction::SendMissed(id) => {
                 let sent: Vec<u64> = scheduled
@@ -752,9 +823,10 @@ impl Application {
     }
 
     /// Discord's answer about an edit: the scheduled message Message Burst
-    /// added to `item` by it went, or didn't. Its edit then closes, as the
-    /// message waits among those missed.
-    pub(super) fn scheduled_edited(&mut self, room: &str, item: &str, saved: bool) {
+    /// added to `item` by it went, or didn't, and Discord may have it all the
+    /// same where that's `unsure`. Its edit then closes, as the message waits
+    /// among those missed.
+    pub(super) fn scheduled_edited(&mut self, room: &str, item: &str, saved: bool, unsure: bool) {
         let in_flight = &mut self.state.scheduled.in_flight;
         let Some(at) = in_flight
             .iter()
@@ -762,11 +834,12 @@ impl Application {
         else {
             return;
         };
-        let id = in_flight.remove(at).id;
+        let going = in_flight.remove(at);
         if !saved {
+            self.scheduled_maybe(going.id, going.maybe || unsure);
             self.state.edit.take_if(|edit| edit.item == item);
         }
-        self.scheduled_done(id, saved);
+        self.scheduled_done(going.id, saved);
     }
 
     /// A scheduled message ended: one Discord took leaves the queue; one
@@ -818,6 +891,21 @@ mod tests {
         }
     }
 
+    /// Read without the files' key, the queue waited for the next snapshot
+    /// to be read, and one due went late.
+    #[test]
+    #[cfg(feature = "discord")]
+    fn the_queue_is_read_as_the_files_key_comes() {
+        let mut app = Application::default();
+        app.state.discord_online = true;
+        app.scheduled_hold.here = true;
+        app.scheduled_hold.asked = Some(std::time::Instant::now());
+        app.load_scheduled();
+        assert!(!app.state.scheduled.loaded, "asked for just now");
+        app.apply(Event::FilesKeyCame);
+        assert!(app.state.scheduled.loaded);
+    }
+
     #[test]
     fn what_came_due_while_closed_is_missed_and_waits_to_be_asked() {
         let mut scheduled = Scheduled::default();
@@ -849,6 +937,20 @@ mod tests {
         let ids: Vec<u64> = scheduled.list.iter().map(|message| message.id).collect();
         assert_eq!(ids, [1, 3, 2]);
         assert_eq!(scheduled.missed, [1]);
+    }
+
+    /// Taken back before the queue was read, one stayed among those kept and
+    /// would have gone.
+    #[test]
+    fn those_scheduled_early_are_named_once_gone() {
+        let mut scheduled = Scheduled {
+            list: vec![waiting(3, 3_000), waiting(4, 4_000)],
+            ..Default::default()
+        };
+        assert_eq!(scheduled.early(), [3, 4]);
+        scheduled.list.remove(0);
+        scheduled.list.push(waiting(5, 5_000));
+        assert_eq!(scheduled.early(), [3, 4, 5]);
     }
 
     #[test]

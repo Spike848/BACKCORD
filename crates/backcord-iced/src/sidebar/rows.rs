@@ -116,6 +116,8 @@ pub struct Extras {
     pub peek: bool,
     /// Last Online.
     pub last_online: bool,
+    /// Streaks.
+    pub streaks: bool,
     /// Channel Badges, Clean Channel Names, Cleaner Channel Groups and No
     /// Pending Count (`settings/pages/tweaks.rs`).
     pub badges: bool,
@@ -136,6 +138,7 @@ impl Extras {
             counts_muted: prefs.unread_count_muted.unwrap_or(false),
             peek: prefs.message_peek.unwrap_or(false),
             last_online: prefs.last_online.unwrap_or(false),
+            streaks: prefs.people_plus.get("streaks") == Some(&true),
             badges: Tweak::ChannelBadges.on(prefs),
             clean_names: Tweak::CleanChannelNames.on(prefs),
             cleaner_groups: Tweak::CleanerChannelGroups.on(prefs),

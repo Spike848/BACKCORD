@@ -378,9 +378,17 @@ impl<'a> super::View<'a> {
                     return inset;
                 };
                 let id = room.id.clone();
+                // A voice channel's click joins it, and someone dragged may
+                // drop on it, as where it isn't pinned.
+                let click = if room.voice {
+                    Event::Voice(room.id.clone())
+                } else {
+                    Event::Select(room.id.clone())
+                };
                 Drags::new(inset)
-                    .click(Message::Side(Event::Select(room.id.clone())))
+                    .click(Message::Side(click))
                     .head(room.row_height())
+                    .tracking(moving && onto.is_some(), move |on| over(None, on))
                     .drag(move |_| Message::Arrange(crate::arrange::Event::Refused(id.clone())))
                     .into()
             }

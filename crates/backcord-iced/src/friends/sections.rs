@@ -326,14 +326,18 @@ pub fn place<'a>(
     (lines, top)
 }
 
-/// The lines within `scroll`'s view and its margin.
+/// The lines within `scroll`'s view and its margin. A list grown short
+/// enough to fit, as one of its sections folds, reports nothing, so one
+/// scrolled further than its lines reach is at their end.
 pub fn in_view<'a, 'b>(
     lines: &'b [Placed<'a>],
     scroll: crate::sync::Scroll,
 ) -> impl Iterator<Item = &'b Placed<'a>> {
+    let end = lines.last().map_or(0.0, |line| line.top + line.height);
+    let offset = scroll.offset.min((end - scroll.height).max(0.0));
     let (from, to) = (
-        scroll.offset - crate::sync::MARGIN,
-        scroll.offset + scroll.height + crate::sync::MARGIN,
+        offset - crate::sync::MARGIN,
+        offset + scroll.height + crate::sync::MARGIN,
     );
     lines
         .iter()
@@ -408,6 +412,29 @@ mod tests {
 
     fn names(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_list_grown_short_shows_wherever_it_was_scrolled() {
+        fn section(friends: &[Friend]) -> Section<'_> {
+            Section {
+                kind: Kind::Rest,
+                title: "Online".into(),
+                friends: friends.iter().collect(),
+            }
+        }
+        let friends: Vec<Friend> = (0..40)
+            .map(|index| friend(&index.to_string(), "someone"))
+            .collect();
+        let scroll = crate::sync::Scroll {
+            offset: 2_000.0,
+            height: 600.0,
+        };
+        let (long, _) = place(vec![section(&friends)], &BTreeSet::new(), 40.0, 60.0);
+        assert!(in_view(&long, scroll).all(|line| line.top > 0.0));
+        // Most of them went: what's left fits, and shows whole.
+        let (short, _) = place(vec![section(&friends[..3])], &BTreeSet::new(), 40.0, 60.0);
+        assert_eq!(in_view(&short, scroll).count(), 4, "a heading and three");
     }
 
     #[test]

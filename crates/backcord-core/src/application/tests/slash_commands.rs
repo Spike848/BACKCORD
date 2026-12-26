@@ -723,3 +723,158 @@ fn an_apps_command_of_a_built_in_name_comes_first() {
         r"hi ¯\_(ツ)_/¯"
     );
 }
+
+/// In #general with `/echo` being written, its text option holding `text`.
+fn writing_echo(app: &mut Application, room: &str, text: &str) {
+    app.dispatch(Action::SetDraft("/".into()));
+    app.apply(Event::CommandIndex {
+        room: room.to_owned(),
+        index: Ok(command_index()),
+    });
+    app.dispatch(Action::SetDraft("/echo".into()));
+    app.dispatch(Action::PickCommand(0));
+    app.dispatch(Action::SetDraft(text.into()));
+    assert!(app.state.command_draft().is_some());
+}
+
+/// The room's draft, kept or changed in another window, showed as the text
+/// of the option being written.
+#[test]
+fn a_draft_that_comes_leaves_a_command_being_written_alone() {
+    let (mut app, room) = in_discord_channel();
+    writing_echo(&mut app, &room, "");
+    app.apply(Event::Draft {
+        room: room.clone(),
+        body: "Saved earlier".into(),
+    });
+    assert_eq!(app.state.draft(), "");
+    app.apply(Event::DraftElsewhere {
+        room,
+        was: String::new(),
+        body: "Written elsewhere".into(),
+    });
+    assert_eq!(app.state.draft(), "");
+    assert!(app.state.command_draft().is_some());
+}
+
+/// Undo with a command being written put the message in its option, where
+/// the next Tab lost it.
+#[test]
+fn a_message_taken_back_takes_the_place_of_a_command() {
+    let (mut app, room) = in_discord_channel();
+    app.dispatch(Action::SetDraft("Oops".into()));
+    app.dispatch(Action::Sendguard(SendguardAct::Hold(
+        std::time::SystemTime::now() + std::time::Duration::from_secs(5),
+    )));
+    let id = app.sendguard_held()[0].id;
+    writing_echo(&mut app, &room, "hi");
+    app.dispatch(Action::Sendguard(SendguardAct::Undo(id)));
+    assert!(app.state.command_draft().is_none());
+    assert_eq!(app.state.draft(), "Oops");
+    assert_eq!(sent(app.dispatch(Action::Send)).unwrap().0, "Oops");
+}
+
+/// `@silent` alone went as an empty message, which Discord refuses.
+#[test]
+fn silent_alone_sends_nothing() {
+    let (mut app, _room) = in_discord_channel();
+    for alone in ["@silent", "@silent  "] {
+        app.dispatch(Action::SetDraft(alone.into()));
+        assert!(sent(app.dispatch(Action::Send)).is_none());
+        assert!(app.state.sending.is_none());
+        assert_eq!(app.state.draft(), alone, "it stays to be finished");
+    }
+    app.dispatch(Action::SetDraft("@silent hi".into()));
+    let (body, options) = sent(app.dispatch(Action::Send)).expect("with words it goes");
+    assert_eq!(body, "hi");
+    assert!(options.silent);
+}
+
+/// Of two apps' commands of one name, the name and a space took the last,
+/// though the picker lit the first.
+#[test]
+fn a_name_two_apps_share_picks_the_one_listed_first() {
+    let (mut app, room) = in_discord_channel();
+    let command = |id: &str, app: &str| {
+        serde_json::json!({"id": id, "application_id": app, "version": "1", "type": 1,
+                           "name": "play", "description": "Plays",
+                           "default_member_permissions": null,
+                           "options": [{"type": 3, "name": "song", "description": "Which"}]})
+    };
+    let index = serde_json::json!({
+        "version": "1",
+        "applications": [
+            {"id": "500", "name": "First", "flags": "0"},
+            {"id": "600", "name": "Second", "flags": "0"}
+        ],
+        "application_commands": [command("501", "500"), command("601", "600")]
+    });
+    app.dispatch(Action::SetDraft("/".into()));
+    app.apply(Event::CommandIndex {
+        room,
+        index: Ok(Arc::new(crate::chat::CommandIndex::parse(&index, false))),
+    });
+    app.dispatch(Action::SetDraft("/play".into()));
+    let first = app.command_rows()[0].app.clone();
+    app.dispatch(Action::PickCommand(0));
+    let lit = app.state.command_draft().expect("picked").id();
+    app.dispatch(Action::CloseCommand(false));
+    app.dispatch(Action::SetDraft("/play ".into()));
+    let typed = app.state.command_draft().expect("typed").id();
+    assert_eq!(first, "First");
+    assert_eq!(typed, lit);
+}
+
+/// The list offered "Élite" and "Émile" for a name in small letters, which
+/// Enter then refused; and of names apart only by case, the one written goes.
+#[test]
+fn an_options_names_match_in_any_case_and_alphabet() {
+    let (mut app, room) = in_discord_channel();
+    app.apply(Event::Members {
+        room: room.clone(),
+        members: Ok(vec![
+            member("200000000000000002", "Émile"),
+            member("200000000000000003", "Bob"),
+            member("200000000000000004", "bob"),
+        ]),
+    });
+    let index = serde_json::json!({
+        "version": "1",
+        "applications": [{"id": "500", "name": "Status Bot", "flags": "0"}],
+        "application_commands": [
+            {"id": "507", "application_id": "500", "version": "1", "type": 1,
+             "name": "rank", "description": "Ranks", "default_member_permissions": null,
+             "options": [
+                {"type": 3, "name": "level", "description": "Which", "required": true,
+                 "choices": [{"name": "Élite", "value": "e"}]},
+                {"type": 6, "name": "who", "description": "Whom", "required": true}
+             ]}
+        ]
+    });
+    app.dispatch(Action::SetDraft("/".into()));
+    app.apply(Event::CommandIndex {
+        room,
+        index: Ok(Arc::new(crate::chat::CommandIndex::parse(&index, false))),
+    });
+    for (who, id) in [
+        ("émile", "200000000000000002"),
+        ("bob", "200000000000000004"),
+        ("BOB", "200000000000000003"),
+    ] {
+        app.dispatch(Action::SetDraft("/rank".into()));
+        app.dispatch(Action::PickCommand(0));
+        app.dispatch(Action::SetDraft("élite".into()));
+        app.dispatch(Action::FocusCommandOption(1));
+        app.dispatch(Action::SetDraft(who.into()));
+        let run = app
+            .dispatch(Action::Send)
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Backend(Command::Discord(DiscordCommand::RunCommand(run))) => Some(run),
+                _ => None,
+            })
+            .expect("the command runs");
+        assert_eq!(run.options[0]["value"], "e");
+        assert_eq!(run.options[1]["value"], id, "{who}");
+    }
+}

@@ -378,7 +378,7 @@ fn found<'a>(text: &str, candidates: &'a [Candidate]) -> Vec<(Range<usize>, &'a 
                 candidate.sigil() == next
                     && after
                         .get(..name.len())
-                        .is_some_and(|head| head.eq_ignore_ascii_case(name))
+                        .is_some_and(|head| same_name(head, name))
                     && ends_name(&after[name.len()..])
             });
             let longest = fits.next();
@@ -400,6 +400,17 @@ fn found<'a>(text: &str, candidates: &'a [Candidate]) -> Vec<(Range<usize>, &'a 
         previous = Some(next);
     }
     found
+}
+
+/// Whether `written` is `name` but for case, in any alphabet, without
+/// allocating: every candidate is tried at each `@`.
+fn same_name(written: &str, name: &str) -> bool {
+    written.eq_ignore_ascii_case(name)
+        || (!name.is_ascii()
+            && written
+                .chars()
+                .flat_map(char::to_lowercase)
+                .eq(name.chars().flat_map(char::to_lowercase)))
 }
 
 #[cfg(test)]
@@ -572,6 +583,14 @@ mod tests {
         // The longest still wins first.
         let candidates = [person("Ann", "<@1>"), person("ann lee", "<@2>")];
         assert_eq!(wire("@Ann Lee", &candidates), "<@2>");
+    }
+
+    /// `@élodie` stayed text where `@ann` mentioned Ann.
+    #[test]
+    fn a_name_with_accents_is_found_in_another_case() {
+        let candidates = [person("Élodie", "<@1>"), person("Юля", "<@2>")];
+        assert_eq!(wire("@élodie, @ЮЛЯ", &candidates), "<@1>, <@2>");
+        assert_eq!(wire("@elodie", &candidates), "@elodie");
     }
 
     #[test]

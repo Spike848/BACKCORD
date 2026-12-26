@@ -21,8 +21,13 @@ pub struct Fold<'a, M> {
     parts: [Element<'a, M>; 2],
     folded: bool,
     long: f32,
+    /// Where it's cut as laid out: at `most`, or before a table's row that
+    /// would be cut in two.
     cut: f32,
+    most: f32,
     gap: f32,
+    /// Which of the body's parts are tables ([`Fold::tables`]).
+    tables: Vec<usize>,
     /// How many lines of text show folded, and each part's line height
     /// ([`Fold::lines`]).
     lines: Option<(usize, Vec<f32>)>,
@@ -40,9 +45,18 @@ impl<'a, M> Fold<'a, M> {
             folded,
             long,
             cut,
+            most: cut,
             gap,
+            tables: Vec::new(),
             lines: None,
         }
+    }
+
+    /// Cuts between a table's rows rather than through one, where the body
+    /// is a column and `tables` which of its parts are tables.
+    pub fn tables(mut self, tables: Vec<usize>) -> Self {
+        self.tables = tables;
+        self
     }
 
     /// Cuts after `count` lines of text whatever their sizes and the space
@@ -75,6 +89,39 @@ fn cut_after(body: &layout::Node, count: usize, heights: &[f32]) -> f32 {
         }
     }
     body.size().height
+}
+
+/// Where each row of a table laid out as `part` starts and ends, down the
+/// column the part is in: none for one of a single row.
+fn rows_of(part: &layout::Node) -> Vec<(f32, f32)> {
+    let (mut within, mut top) = (part, part.bounds().y);
+    // The rows are the first boxes inside it that lie one under another.
+    while let Some(first) = within.children().first() {
+        if let Some(second) = within.children().get(1)
+            && second.bounds().y + 0.5 >= first.bounds().y + first.bounds().height
+        {
+            let rows = within.children().iter().map(layout::Node::bounds);
+            return rows
+                .map(|row| (top + row.y, top + row.y + row.height))
+                .collect();
+        }
+        within = first;
+        top += first.bounds().y;
+    }
+    Vec::new()
+}
+
+/// Where `body` is cut to show no more than `most` pixels: before the row of
+/// one of its `tables` that would be cut in two, unless that row is so tall
+/// that less than half would show.
+fn cut_at_rows(body: &layout::Node, most: f32, tables: &[usize]) -> f32 {
+    let parts = tables
+        .iter()
+        .filter_map(|table| body.children().get(*table));
+    parts
+        .flat_map(rows_of)
+        .find(|(top, end)| *top < most && *end > most + 0.5)
+        .map_or(most, |(top, _)| if top < most / 2.0 { most } else { top })
 }
 
 impl<M> Fold<'_, M> {
@@ -199,6 +246,8 @@ impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
         if let Some((count, heights)) = &self.lines {
             self.cut = cut_after(&body, *count, heights);
             self.long = self.cut + 1.0;
+        } else {
+            self.cut = cut_at_rows(&body, self.most, &self.tables);
         }
         let long = body.size().height > self.long;
         tree.state.downcast_mut::<FoldState>().long = long;
@@ -427,6 +476,41 @@ mod tests {
     fn part(y: f32, above: f32, height: f32) -> layout::Node {
         let text = layout::Node::new(Size::new(100.0, height)).move_to((0.0, above));
         layout::Node::with_children(Size::new(100.0, above + height), vec![text]).move_to((0.0, y))
+    }
+
+    /// A table under a text of 40 px, its rows `heights` tall, each of two
+    /// cells, in boxes as the window's are.
+    fn with_table(heights: &[f32]) -> layout::Node {
+        let mut below = 0.0_f32;
+        let mut rows = Vec::new();
+        for &height in heights {
+            let cells = vec![part(0.0, 4.0, height - 4.0), part(0.0, 4.0, height - 4.0)];
+            let line = layout::Node::with_children(Size::new(200.0, height), cells);
+            let row = layout::Node::with_children(Size::new(200.0, height), vec![line]);
+            rows.push(row.move_to((0.0, below)));
+            below += height;
+        }
+        let size = Size::new(200.0, below);
+        let column = layout::Node::with_children(size, rows);
+        let table = layout::Node::with_children(size, vec![column]).move_to((0.0, 8.0));
+        let boxed = Size::new(200.0, below + 8.0);
+        let table = layout::Node::with_children(boxed, vec![table]).move_to((0.0, 40.0));
+        let whole = Size::new(200.0, below + 48.0);
+        layout::Node::with_children(whole, vec![part(0.0, 0.0, 40.0), table])
+    }
+
+    #[test]
+    fn a_fold_cuts_between_a_tables_rows() {
+        // Its rows start at 48 px: 25, 25, 50 and 25 px tall.
+        let body = with_table(&[25.0, 25.0, 50.0, 25.0]);
+        assert_eq!(cut_at_rows(&body, 130.0, &[1]), 98.0, "not in the third");
+        assert_eq!(cut_at_rows(&body, 148.0, &[1]), 148.0, "after it");
+        assert_eq!(cut_at_rows(&body, 60.0, &[1]), 48.0, "none of its rows");
+        assert_eq!(cut_at_rows(&body, 30.0, &[1]), 30.0, "in the text");
+        assert_eq!(cut_at_rows(&body, 130.0, &[]), 130.0, "no table");
+        // A row taller than what shows is cut, or next to nothing would.
+        let tall = with_table(&[25.0, 900.0]);
+        assert_eq!(cut_at_rows(&tall, 200.0, &[1]), 200.0);
     }
 
     #[test]

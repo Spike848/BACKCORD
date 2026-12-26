@@ -594,14 +594,39 @@ pub fn colour_at(
     across: f32,
     down: f32,
 ) -> Option<[u8; 3]> {
+    let order = crate::pictures::byte_order(picture);
+    let pixel = pixel_at(&picture.rgba, (picture.width, picture.height), across, down)?;
+    crate::pictures::colour_of(pixel, order)
+}
+
+/// As [`colour_at`], of the frame a moving picture shows.
+pub fn frame_colour_at(
+    frame: &iced::advanced::image::Handle,
+    across: f32,
+    down: f32,
+) -> Option<[u8; 3]> {
+    let iced::advanced::image::Handle::Rgba {
+        width,
+        height,
+        pixels,
+        ..
+    } = frame
+    else {
+        return None;
+    };
+    let pixel = pixel_at(pixels, (*width, *height), across, down)?;
+    crate::pictures::colour_of(pixel, crate::pictures::frame_order())
+}
+
+/// The four bytes at a point of `pixels`, `width` by `height`.
+fn pixel_at(pixels: &[u8], (width, height): (u32, u32), across: f32, down: f32) -> Option<&[u8]> {
     if !(0.0..1.0).contains(&across) || !(0.0..1.0).contains(&down) {
         return None;
     }
-    let x = (across * picture.width as f32) as usize;
-    let y = (down * picture.height as f32) as usize;
-    let at = (y * picture.width as usize + x) * 4;
-    let pixel = picture.rgba.get(at..at + 3)?;
-    Some([pixel[0], pixel[1], pixel[2]])
+    let x = (across * width as f32) as usize;
+    let y = (down * height as f32) as usize;
+    let at = (y * width as usize + x) * 4;
+    pixels.get(at..at + 4)
 }
 
 /// A colour's code, as CSS writes it.
@@ -707,6 +732,11 @@ mod tests {
         assert_eq!(colour_at(&picture, 1.2, 0.5), None);
         assert_eq!(colour_at(&picture, 0.5, -0.1), None);
         assert_eq!(hex([0, 16, 255]), "#0010FF");
+        // As the CPU draws them: blue first, darkened by what shows through.
+        use backcord_core::dominant_colour::Order;
+        let colour = |pixel: [u8; 4]| crate::pictures::colour_of(&pixel, Order::Bgra);
+        assert_eq!(colour([255, 16, 0, 255]), Some([0, 16, 255]));
+        assert_eq!(colour([0, 0, 128, 128]), Some([255, 0, 0]));
     }
 
     #[test]

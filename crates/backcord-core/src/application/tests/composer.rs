@@ -1047,7 +1047,7 @@ fn a_recording_plays_before_it_goes_and_stops_as_it_does() {
     assert!(
         effects
             .iter()
-            .any(|effect| matches!(effect, Effect::Backend(Command::PauseVoiceMessage))),
+            .any(|effect| matches!(effect, Effect::Backend(Command::StopVoiceMessage))),
         "the recording stopped playing"
     );
     assert!(app.state.voice_message.is_none(), "it stopped as it went");

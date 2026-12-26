@@ -485,6 +485,8 @@ impl Output {
     pub fn drain(&mut self) -> Result<()> {
         com();
         if self.stream.padding()? == 0 {
+            // Started, it would go on playing silence.
+            self.stream.stop();
             return Ok(());
         }
         self.stream.start()?;
@@ -496,6 +498,12 @@ impl Output {
         }
         self.stream.stop();
         Ok(())
+    }
+
+    /// Stops until the next writes fill its queue, which keeps what it has.
+    pub fn rest(&mut self) {
+        com();
+        self.stream.stop();
     }
 
     pub fn flush(&mut self) {

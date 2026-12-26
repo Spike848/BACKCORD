@@ -834,7 +834,9 @@ mod tests {
         assert_eq!(drawn.whole, window::RedrawRequest::Wait);
         assert!(drawn.parts.is_some(), "it falls");
         for frame in 1..=3 {
-            let now = drawn.now + std::time::Duration::from_millis(17) * frame;
+            // A frame drawn just before a beat waits for the one after it: a
+            // quarter more than the screen's 17 ms.
+            let now = drawn.now + std::time::Duration::from_millis(22) * frame;
             let (new, next) = window.frame(now).expect("no whole frame");
             assert_eq!(new.len(), 1);
             assert_eq!(new[0].len(), FLAKES);

@@ -687,6 +687,8 @@ impl Api {
                 .get(url.clone())
                 .send()
                 .await
+                // The link signs in or resets a password: never in the log.
+                .map_err(reqwest::Error::without_url)
                 .context("Can't reach Discord.")?;
             let Some(next) = response
                 .headers()

@@ -39,3 +39,9 @@ Changes, marked `BACKCORD port` in the source:
    Hebrew with Latin words or numbers such a word ran out of the room. What
    it's joined to without a blank goes with it, and the blanks before it
    hang. A test in `crates/backcord-iced-kit/src/piece.rs`.
+6. `src/shape/swap_glyphs.rs`, called by `shape_run` in `src/shape.rs`: a
+   fallback font's glyphs take the missing ones' places in one walk of the
+   run. Stock walked and moved it for each, so a word of thousands of Arabic
+   letters held up the window. The glyphs are the same, one for one: the
+   tests in `crates/backcord-iced-kit/src/swap_glyphs_tests.rs` compare the
+   two ways.

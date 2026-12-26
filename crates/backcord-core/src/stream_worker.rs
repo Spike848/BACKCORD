@@ -192,6 +192,10 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
     let stop = Arc::new(AtomicBool::new(false));
     let stopper = stop.clone();
     let (controls, received) = channel::channel();
+    // Before a control is read, which may say otherwise.
+    if matches!(job, Ok(Job::Share { .. })) {
+        crate::hide_eyes::from_env();
+    }
     // Reading stdin blocks, so a thread waits for controls, the stop line or the end.
     std::thread::spawn(move || {
         for line in input.lines() {
@@ -200,6 +204,8 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 break;
             }
             match serde_json::from_str::<Control>(&line) {
+                // Not left for the job's next turn: pictures go on meanwhile.
+                Ok(Control::Eyes(eyes)) => eyes.apply(),
                 Ok(control) => {
                     let _ = controls.send(control);
                 }
@@ -234,10 +240,9 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             if bitrate.is_some() {
                 stream_connection::set_stream_bitrate(bitrate);
             }
-            // The camera's settings, Hide My Eyes and Share to a Browser, as
-            // the window has them.
+            // The camera's settings and Share to a Browser, as the window
+            // has them.
             crate::camera::from_env();
-            crate::hide_eyes::from_env();
             let _web = crate::browser_share::serve_for_share();
             let media = media.and_then(|path| {
                 stream_media::Mix::open(&path)

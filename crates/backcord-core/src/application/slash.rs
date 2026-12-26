@@ -52,6 +52,8 @@ pub struct Slash {
     dismissed: bool,
     /// The command being written.
     command: Option<CommandDraft>,
+    /// How many commands were started, which numbers each.
+    started: u64,
     /// Commands sent, until their answers come.
     sent: Vec<SentCommand>,
     /// The commands this account used, which come first in the picker.
@@ -157,6 +159,8 @@ const SENT_COMMAND: &str = "c:";
 
 /// A command picked from the picker, with what was entered for its options.
 pub struct CommandDraft {
+    /// Its number among those started, as the same one may be picked again.
+    pub serial: u64,
     room: String,
     application: String,
     app_name: String,
@@ -337,6 +341,13 @@ impl AppState {
             .filter(|command| command.room == room)
     }
 
+    /// The command being written, in whichever room, if it's still the one
+    /// numbered `serial`.
+    pub fn command_started(&self, serial: u64) -> Option<&CommandDraft> {
+        let command = self.slash.command.as_ref();
+        command.filter(|command| command.serial == serial)
+    }
+
     /// The `/` picker is open over the selected room's composer, with what
     /// follows the `/`.
     pub fn slash_query(&self) -> Option<&str> {
@@ -502,12 +513,10 @@ impl AppState {
         }
         let choices = list(&option.spec, "choices");
         if !choices.is_empty() {
-            return choices
-                .iter()
-                .find(|choice| {
-                    choice_name(choice).eq_ignore_ascii_case(typed)
-                        || text(choice, "name").eq_ignore_ascii_case(typed)
-                })
+            let choice = named(choices, typed, |choice| {
+                [choice_name(choice), text(choice, "name")]
+            });
+            return choice
                 .and_then(|choice| choice.get("value").cloned())
                 .map(Some)
                 .ok_or_else(|| "Pick one of the choices".into());
@@ -569,11 +578,12 @@ impl AppState {
                     return Ok(Some(Value::String(id.to_owned())));
                 }
                 let name = typed.trim_start_matches(['@', '#']);
-                known
+                let candidates: Vec<&Candidate> = known
                     .get_or_init(|| self.mention_candidates())
                     .iter()
                     .filter(|candidate| takes(option, candidate))
-                    .find(|candidate| candidate.name.eq_ignore_ascii_case(name))
+                    .collect();
+                named(&candidates, name, |candidate| [candidate.name.as_str()])
                     .and_then(|candidate| mention_id(&candidate.mention).map(str::to_owned))
                     .map(|id| Some(Value::String(id)))
                     .ok_or_else(|| {
@@ -605,6 +615,23 @@ impl AppState {
             })
             .collect()
     }
+}
+
+/// Which of `list` is called `typed`: the one written so, else the first that
+/// differs only in case, in any alphabet, as the list above the composer
+/// matches them.
+fn named<'a, T, const N: usize>(
+    list: &'a [T],
+    typed: &str,
+    names: impl Fn(&'a T) -> [&'a str; N],
+) -> Option<&'a T> {
+    let lower = typed.to_lowercase();
+    list.iter()
+        .find(|one| names(one).contains(&typed))
+        .or_else(|| {
+            list.iter()
+                .find(|one| names(one).iter().any(|name| name.to_lowercase() == lower))
+        })
 }
 
 /// Whether a mention candidate fits a user, role, mentionable or channel
@@ -899,9 +926,35 @@ impl Application {
                     .is_some_and(|head| head.to_lowercase() == command.name.to_lowercase())
                     && query[len..].starts_with(char::is_whitespace)
             })
+            // Of two apps' commands of one name, the one listed first, as the
+            // picker lights it: `max_by_key` takes the last.
+            .rev()
             .max_by_key(|command| command.name.len())?;
         let rest = query[picked.name.len()..].trim_start().to_owned();
         Some((picked, rest))
+    }
+
+    /// A command is being written in `room`: its draft is the focused
+    /// option's text, not a message's.
+    pub(super) fn writes_command_in(&self, room: &str) -> bool {
+        self.state
+            .slash
+            .command
+            .as_ref()
+            .is_some_and(|command| command.room == room)
+    }
+
+    /// A message's text comes back to `room`'s composer: a command being
+    /// written there goes, and the picker closes. As an option's text, the
+    /// message was lost at the next Tab, or went to the app.
+    pub(super) fn leave_command(&mut self, room: &str) {
+        if self.writes_command_in(room) {
+            self.state.slash.command = None;
+            self.state.drafts.remove(room);
+        }
+        if self.slash_open_in(room) {
+            self.state.slash.query = None;
+        }
     }
 
     /// The `/` picker is open in `room`.
@@ -1034,7 +1087,9 @@ impl Application {
         let Some((command, options)) = self.slash_command_spec(&room, &picked) else {
             return vec![];
         };
+        self.state.slash.started += 1;
         let draft = CommandDraft {
+            serial: self.state.slash.started,
             room: room.clone(),
             application: picked.app,
             app_name: picked.app_name,

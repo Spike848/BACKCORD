@@ -345,6 +345,9 @@ pub enum Control {
     Blur(bool),
     /// Share this sound with the stream from now on.
     Sound(SharedSound),
+    /// Hide My Eyes turned on or off, or its picture changed: heard as it's
+    /// read ([`serve`]), from the camera's next picture on.
+    Eyes(crate::hide_eyes::Eyes),
     /// Show a watched stream's frames at most `height` lines tall and
     /// `fps` a second, 0 for no limit.
     Limit {
@@ -353,8 +356,8 @@ pub enum Control {
     },
     /// Play a watched stream's or a video's sound this loud.
     Volume(f32),
-    /// Play a watched stream's sound on these speakers from now on, or on
-    /// the default ones.
+    /// Play a watched stream's or a video's sound on these speakers from now
+    /// on, or on the default ones.
     Speakers(Option<String>),
     /// Play a watched stream's sound this many percent quieter, as people
     /// talk in the call, or as loud as before for 0.

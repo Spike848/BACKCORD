@@ -7,7 +7,9 @@ BACKCORD lists the linked account's Discord servers in the rail with their
 channels. Channels the account's roles and channel overwrites keep it out of
 show greyed out with a lock, as in Discord; channels hidden from it appear the
 same way only with Plugins' Show Hidden Channels, which is off by
-default. Discord obfuscates such channels: it sends them named `___hidden___`
+default; a server never opens on one by itself while it has a channel the
+account can read. Opened for the first time, a server shows its first text
+channel, as in Discord, and a voice one only when it has no other. Discord obfuscates such channels: it sends them named `___hidden___`
 with little else, so BACKCORD shows the name it saw before, when the account
 could see them, which its cache keeps, and else "Hidden channel". Server text channels are listed under their Discord categories and
 open in BACKCORD's timeline. Clicking a category's heading collapses it, leaving
@@ -165,6 +167,8 @@ or hidden as blocked, has no divider once its newest page has come, and reads
 then. A muted channel, forum or DM shows no unread mark, but while it has
 something to read (`ChannelMarks::behind`) opening it, its menu's Mark as read
 and a notification's read it the same way, so it isn't unread once unmuted.
+A category's Mark as read reads the threads under its channels too; Mark All
+as Read leaves message requests as they are, read only by opening them.
 With the "Mark messages read on Discord" setting, on by default,
 BACKCORD acknowledges it on Discord within a second; reads still waiting
 that second when the connection drops or BACKCORD closes go then
@@ -266,7 +270,10 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   of them. It, `discord-private-bookmarks.json` and the scheduled messages
   are written off the window's thread (`cache/soon.rs`), for the login and
   with the key of when they changed, tried again until they are, and as
-  BACKCORD closes; a notice says so once when one can't be.
+  BACKCORD closes; a notice says so once when one can't be, or when
+  the account was signed out of first and the change is lost. While another
+  BACKCORD changes the bookmarks' files, a change waits, but for the last
+  write.
 - `discord-media/` holds avatars, server icons, emoji, stickers and banners,
   and the media proxy's previews of attachments and links, up to 8 MiB
   each (`cache/media.rs`), laid out as Discord Phoenix lays out its media
@@ -352,7 +359,9 @@ BACKCORD is back, rather than showing an error.
 - Discord servers keep the order the account's server list has in Discord,
   from `guild_folders` in its settings, and follow it when it changes
   elsewhere. A server the settings don't list yet, such as one just joined,
-  goes first.
+  goes first. A move is made to the list as the session holds it
+  (`settings::ListChange`), so two one right after the other both stay, and
+  Discord's word of a list moved again since doesn't put it back.
 - Folders show in the rail as in Discord. Closed, a folder is a tile of its
   colour holding its first four servers' icons, with the pill, unread dot
   and mention count of all its servers; its tooltip is its name, or its
@@ -468,7 +477,8 @@ BACKCORD is back, rather than showing an error.
   each open their address; a white `color` is no colour; the `timestamp` reads
   after the footer as a message's time does; and every embed under the
   address of an earlier one adds only its picture to that one's card. The
-  title and the fields' names are bold, and write a person's or a role's
+  title and the fields' names are bold, show a list's, heading's or quote's
+  mark as typed (`markdown::parse_name`), and write a person's or a role's
   mention as typed. `||spoilers||` in a card are covered until clicked, apart
   from the message's own. In the iced client the card on a dark theme is a
   darker ground (#242429) with a 1px line (#313137) round it that its 4px bar
@@ -712,7 +722,8 @@ BACKCORD is back, rather than showing an error.
   request on its way, or an answer came cut short, Discord may have it, so it
   goes again only within two minutes, under the same nonce, which
   `enforce_nonce` has Discord answer with the message it took; after that,
-  also when the computer slept through the two minutes (`Offline::too_late`), it
+  also when the computer slept through the two minutes (`Offline::too_late`,
+  by `clock::since_boot`, as Linux's `Instant` leaves the sleep out), it
   fails as one that may have been sent (`Sends::why_unanswered`). When it broke
   while files went, or their storage failed (a 5xx or 408), no message was
   posted (`Lost::Upload`): they go again, up to five times.
@@ -740,7 +751,9 @@ BACKCORD is back, rather than showing an error.
   those that may have gone say so; each message is kept with a random id of
   the process that wrote it (`waiting::PROCESS`). Those that failed are
   kept too, with why, until Send again or Delete. A message is no longer in
-  the file as one that never went before it goes to Discord. One that waited,
+  the file as one that never went before it goes to Discord; one that goes
+  though the file couldn't be written is remembered (`waiting::WENT`), so a
+  chat started again doesn't send it by itself. One that waited,
   lost its answer, is sent again, goes with files or has had no answer for half a second
   (`ANSWERED_WITHIN`) is there as "It may have been sent" while it's on its
   way, and any other is as BACKCORD closes or Windows signs out
@@ -786,15 +799,18 @@ BACKCORD is back, rather than showing an error.
   results show blocks too, a found message's up to 8 lines each. A reply's
   quote of the message above shows it on one line. A quote's and a
   notification's plain text keeps as typed what only CommonMark would read:
-  `<tags>`, `&amp;`, a `---` line and the shrug's arm
-  (`plain_pieces` in `backcord-core/src/chat/text.rs`). Texts kept apart from the
+  `<tags>`, `&amp;`, a `---` line, under a line of text too, a line such as
+  `[news]: https://a.example` and the shrug's arm
+  (`plain_pieces` and `held` in `backcord-core/src/chat/text.rs`). Texts kept apart from the
   timeline as Discord sent them (the message log, Backy's history, Channel
   Preview, the data package's found messages) show their emoji, mentions and
   times by name too (`Application::written`).
 - Spoilers, `||like this||`, show under an opaque cover that a click lifts.
   A covered run is drawn blank on a ground of its own colour, with a link to
   `backcord:spoiler/{item}/{n}` that the click follows
-  (`Ctx::run_span` in `crates/backcord-iced/src/markdown.rs`). A spoiler in
+  (`Ctx::run_span` in `crates/backcord-iced/src/markdown.rs`). Selected while
+  covered, however little of it, it copies whole as written, `||` included
+  (`Part::stand_ins`). A spoiler in
   a reply, a forward's or a deletion's dialog
   or a notification reads "(spoiler)". Attachments named `SPOILER_...` or
   flagged as spoilers, and pictures linked inside a spoiler, show blurred with
@@ -1164,7 +1180,8 @@ click or a submit sends one, and none is sent again on its own.
   client sends it. A part BACKCORD can't fill shows as such,
   and the form can't be sent from BACKCORD; a form BACKCORD can't read at all
   says so. A form that fails, or isn't complete, stays open with what was
-  entered and why, in the form, until something is changed.
+  entered and why, in the form, until something is changed: for a text too
+  short or too long, how long it must be.
 - The people, role, mentionable and channel menus offer the people, roles and
   channels BACKCORD knows, and searching people asks Discord for the server's
   members who match. Channel menus keep to the bot's channel types, visible
@@ -1289,7 +1306,10 @@ composer offers the slash commands:
   between them, as does a click on a pill. Escape stops writing the command,
   and Backspace in an empty first option puts its name back to pick again.
   The `/word` typed to find it isn't kept as a draft, and neither is what an
-  option holds.
+  option holds. A draft that comes meanwhile doesn't touch it; a message
+  that comes back to the composer (Undo Send, Edit on one that didn't go)
+  takes its place. A name two apps share, with a space, picks the one
+  listed first.
 - An option with `choices` lists them, a boolean lists True and False, and
   user, role, mentionable and channel options list the people, roles and
   channels mentions would offer. A user or mentionable option asks Discord
@@ -1298,8 +1318,12 @@ composer offers the slash commands:
   channel option keeps to its `channel_types`, by each channel's own type,
   as the command was picked. An option with `autocomplete` lists the app's
   answer to what was typed (see below). A file option opens the file picker
-  on Enter or a click. In a text option, people, roles and channels named
-  and emoji go in Discord's form, as in a message.
+  on Enter or a click, and takes one pasted, dropped or chosen with the +
+  (of several the first, and a notice says so). A picture or video too large
+  is made smaller first with Compress Large Files on, never split, a notice
+  saying so meanwhile; it's dropped if the command was left or the option took
+  another file by then. In a text option, people,
+  roles and channels named and emoji go in Discord's form, as in a message.
 - Discord leaves the checks to the client ("This validation is client-side
   only"), so Enter runs the command only when each option passes them:
   required options filled, whole numbers and numbers within `min_value` and

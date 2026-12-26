@@ -252,6 +252,15 @@ impl Worker {
         self.control(&Control::Sound(SharedSound::chosen()))
     }
 
+    /// Tells a sharing worker Hide My Eyes' switch and picture. One in this
+    /// process reads them itself.
+    pub fn eyes(&mut self, eyes: &crate::hide_eyes::Eyes) -> Result<()> {
+        if self.child.is_none() {
+            return Ok(());
+        }
+        self.control(&Control::Eyes(eyes.clone()))
+    }
+
     /// Whether a clip asked for is still being saved.
     pub fn saving(&self) -> bool {
         self.saving.load(Ordering::Relaxed) > 0

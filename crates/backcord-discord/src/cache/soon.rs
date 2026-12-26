@@ -16,6 +16,12 @@ pub enum NotKept {
     Unscheduled,
     /// The bookmarks this computer alone keeps, their folders or Pin for Me.
     Bookmarks,
+    /// Nothing the person writes, as the credential store gives no key: it
+    /// waits in memory ([`waits_for_key`]).
+    NoKey,
+    /// Any of these, of a login signed out of before they were written: they
+    /// aren't tried again.
+    Lost,
 }
 
 type Tell = Box<dyn Fn(NotKept) + Send>;
@@ -28,13 +34,16 @@ pub fn on_not_kept(tell: impl Fn(NotKept) + Send + 'static) {
     *lock(&TELL) = Some(Box::new(tell));
 }
 
-pub(super) fn tell_not_kept(what: NotKept) {
-    if let Some(tell) = &*lock(&TELL) {
+/// Tells the window; whether one hears.
+pub(super) fn tell_not_kept(what: NotKept) -> bool {
+    let tell = lock(&TELL);
+    if let Some(tell) = &*tell {
         tell(what);
     }
+    tell.is_some()
 }
 
-type Change<T> = Arc<dyn Fn(&mut T) + Send + Sync>;
+pub(super) type Change<T> = Arc<dyn Fn(&mut T) + Send + Sync>;
 
 /// A change to a file, and whose it is.
 #[derive(Clone)]
@@ -42,7 +51,8 @@ struct Waiting<T> {
     number: u64,
     file: PathBuf,
     owner: Owner,
-    key: Key,
+    /// None while it hasn't come: it's written once it has.
+    key: Option<Key>,
     change: Change<T>,
     /// The window heard that it couldn't be kept.
     told: bool,
@@ -58,6 +68,8 @@ pub(super) struct Soon<T> {
     /// One the system wouldn't read goes beside what's written, to go back in
     /// at the next start ([`take_back`]), rather than hold the change up.
     beside_unread: bool,
+    /// What the window hears when it can't be written.
+    unkept: NotKept,
     waiting: Mutex<Vec<Waiting<T>>>,
     /// Held by the one writing, so an older change never lands last. Taken
     /// before [`SWAPPING`].
@@ -72,11 +84,13 @@ impl<T: Clone + Default + Serialize + DeserializeOwned> Soon<T> {
         what: &'static str,
         empty: fn(&T) -> bool,
         beside_unread: bool,
+        unkept: NotKept,
     ) -> Self {
         Self {
             what,
             empty,
             beside_unread,
+            unkept,
             waiting: Mutex::new(Vec::new()),
             writing: Mutex::new(()),
         }
@@ -84,16 +98,17 @@ impl<T: Clone + Default + Serialize + DeserializeOwned> Soon<T> {
 
     /// Has `file` changed soon, for the login linked now. Made twice,
     /// `change` must do what it does once: who reads makes it too. False
-    /// without a login whose files are kept.
+    /// without a login; while its files have no key, it waits for it.
     pub(super) fn change(
         &self,
         file: PathBuf,
         change: impl Fn(&mut T) + Send + Sync + 'static,
     ) -> bool {
         static NUMBERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let Some((owner, key)) = keeping() else {
+        let Some(owner) = Owner::now() else {
             return false;
         };
+        let key = current_key();
         lock(&self.waiting).push(Waiting {
             number: NUMBERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             file,
@@ -110,11 +125,7 @@ impl<T: Clone + Default + Serialize + DeserializeOwned> Soon<T> {
     /// none when there may be some that can't be read now.
     pub(super) fn read(&self, file: &Path) -> Option<T> {
         // Before the file is: one written in between is made twice, not lost.
-        let changes: Vec<Change<T>> = lock(&self.waiting)
-            .iter()
-            .filter(|waiting| waiting.file == file && waiting.owner.linked())
-            .map(|waiting| waiting.change.clone())
-            .collect();
+        let changes = self.changes_to(file);
         let read = read_sealed(file, self.what);
         let place = mine(file);
         if unread(&place) || (read.is_none() && place.exists()) {
@@ -127,13 +138,28 @@ impl<T: Clone + Default + Serialize + DeserializeOwned> Soon<T> {
         Some(kept)
     }
 
-    fn waits(&self) -> bool {
+    /// The changes to `file` for this login not on disk yet, in order.
+    pub(super) fn changes_to(&self, file: &Path) -> Vec<Change<T>> {
+        lock(&self.waiting)
+            .iter()
+            .filter(|waiting| waiting.file == file && waiting.owner.linked())
+            .map(|waiting| waiting.change.clone())
+            .collect()
+    }
+
+    pub(super) fn waits(&self) -> bool {
         !lock(&self.waiting).is_empty()
     }
 
+    /// Takes back the changes that wait but those of who's `kept`.
+    pub(super) fn forget(&self, kept: impl Fn(&Owner) -> bool) {
+        lock(&self.waiting).retain(|waiting| kept(&waiting.owner));
+    }
+
     /// Writes the changes that wait, a file's all at once. Those that can't
-    /// be written stay for the next try.
-    pub(super) fn write(&self) {
+    /// be written stay for the next try, unless it's the `last`
+    /// ([`Self::change_now`]).
+    pub(super) fn write(&self, last: bool) {
         let _writing = lock(&self.writing);
         let mut left = lock(&self.waiting).clone();
         while let Some(first) = left.first() {
@@ -143,47 +169,74 @@ impl<T: Clone + Default + Serialize + DeserializeOwned> Soon<T> {
                 .partition(|waiting| waiting.file == file && waiting.owner.session == session);
             left = others;
             // Of one session, refreshed since or not: the last has its login.
-            let Some(last) = together.last() else {
+            let Some(latest) = together.last() else {
                 return;
             };
-            let written = self.change_now(&file, &last.owner, &last.key, |kept| {
-                for waiting in &together {
-                    (waiting.change)(kept);
-                }
-            });
+            // Every login's files have this computer's one key.
+            let written = match latest.key.or_else(current_key) {
+                Some(key) => self.change_now(&file, &latest.owner, &key, last, |kept| {
+                    for waiting in &together {
+                        (waiting.change)(kept);
+                    }
+                }),
+                None if latest.owner.forgotten() => Ok(None),
+                None => continue,
+            };
             let among =
                 |waiting: &Waiting<T>| together.iter().any(|one| one.number == waiting.number);
-            let Err(error) = written else {
-                lock(&self.waiting).retain(|waiting| !among(waiting));
-                continue;
+            let error = match written {
+                Ok(kept) => {
+                    let mut waiting = lock(&self.waiting);
+                    let before = waiting.len();
+                    waiting.retain(|waiting| !among(waiting));
+                    // Those [`forget_kept_soon`] took meanwhile are no loss.
+                    let took = waiting.len() < before;
+                    drop(waiting);
+                    if kept.is_none() && took {
+                        lost(self.what);
+                    }
+                    continue;
+                }
+                Err(error) => error,
             };
             tracing::warn!(%error, "could not keep {} yet", self.what);
+            // Another BACKCORD is changing it: over in a moment, and nothing
+            // the window could ask for.
+            if error.is::<std::fs::TryLockError>() {
+                continue;
+            }
             let mut news = false;
             for waiting in lock(&self.waiting).iter_mut().filter(|one| among(one)) {
                 news |= !std::mem::replace(&mut waiting.told, true);
             }
             if news {
-                tell_not_kept(NotKept::Bookmarks);
+                tell_not_kept(self.unkept);
             }
         }
     }
 
     /// Changes what `owner` keeps in `file`, wherever its files are by now:
     /// read, changed and kept again, encrypted with `key`, with no other
-    /// BACKCORD on this folder doing so in between. What it is then.
+    /// BACKCORD on this folder doing so in between: while one does, it's for
+    /// the next try, unless this is the `last`. What it is then; none when
+    /// the login was signed out of, whose files are no longer written.
     pub(super) fn change_now(
         &self,
         file: &Path,
         owner: &Owner,
         key: &Key,
+        last: bool,
         change: impl FnOnce(&mut T),
-    ) -> anyhow::Result<T> {
-        // Logged out of since: nothing of it is kept.
-        if owner.session < FORGOTTEN.load(std::sync::atomic::Ordering::Relaxed) {
-            return Ok(T::default());
+    ) -> anyhow::Result<Option<T>> {
+        if owner.forgotten() {
+            return Ok(None);
         }
-        // Until this returns; without the lock, it's changed all the same.
-        let _held = hold_file(&file.with_extension("lock"), SOON_WAIT);
+        // Until this returns. A folder that can't be locked is written all
+        // the same.
+        let held = hold_file(&file.with_extension("lock"), SOON_WAIT);
+        if !last && matches!(held, Err(std::fs::TryLockError::WouldBlock)) {
+            return Err(std::fs::TryLockError::WouldBlock.into());
+        }
         let (read, place, login) = read_for(file, self.what, owner, key);
         if unread(&place) {
             if !self.beside_unread {
@@ -201,8 +254,8 @@ impl<T: Clone + Default + Serialize + DeserializeOwned> Soon<T> {
         }
         let mut kept = read.unwrap_or_default();
         change(&mut kept);
-        keep_for(file, &kept, (self.empty)(&kept), key, owner)?;
-        Ok(kept)
+        let written = keep_for(file, &kept, (self.empty)(&kept), key, owner)?;
+        Ok(written.then_some(kept))
     }
 }
 
@@ -212,9 +265,33 @@ pub(super) fn kept_soon_waits() -> bool {
 }
 
 /// Writes what's kept soon now, on this thread. Before a login's files go
-/// aside or are another's, which would leave a change nowhere to go.
-pub(super) fn write_kept_soon() {
-    keep_unkept_scheduled();
-    SHELF.write();
-    PRIVATE.write();
+/// aside or are another's, which would leave a change nowhere to go. The
+/// `last` time there is, another BACKCORD changing a file is waited for no
+/// longer than a moment.
+pub(super) fn write_kept_soon(last: bool) {
+    keep_unkept_scheduled(last);
+    SHELF.write(last);
+    PRIVATE.write(last);
+}
+
+/// Says that a change to `what` was dropped, its login signed out of.
+pub(super) fn lost(what: &str) {
+    tracing::warn!("signed out before {what} were written: their last changes are lost");
+    tell_not_kept(NotKept::Lost);
+}
+
+/// Has what waits of a login just signed out of said to be lost, soon.
+pub(super) fn wake_for_lost() {
+    if kept_soon_waits() {
+        wake_keeper();
+    }
+}
+
+/// Takes back what waits of the login linked now and of those `ours`, whose
+/// files are being deleted as asked: there's nothing to say of it.
+pub(super) fn forget_kept_soon(ours: &[String]) {
+    let kept = |owner: &Owner| !owner.linked() && !ours.contains(&owner.login);
+    SHELF.forget(kept);
+    PRIVATE.forget(kept);
+    forget_scheduled(kept);
 }

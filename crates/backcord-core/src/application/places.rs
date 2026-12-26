@@ -900,8 +900,9 @@ impl Application {
 
     /// The channel an invite from a Discord server's or channel's menu
     /// lands people in, by its room id: the channel itself, or for the
-    /// server the open channel, else the first in Discord's order, as
-    /// Discord's client picks; each only if this account may invite there.
+    /// server the open channel (a thread's own channel, as Discord makes no
+    /// invite to a thread), else the first in Discord's order, as Discord's
+    /// client picks; each only if this account may invite there.
     pub fn invite_channel(&self, place: &str) -> Option<String> {
         let invitable = |room: &str| {
             self.may(room, chat::Permission::ViewChannel)
@@ -917,9 +918,10 @@ impl Application {
             return invitable(place).then(|| place.to_owned());
         };
         self.state
-            .selected
-            .iter()
-            .filter(|open| server.channels.contains(open))
+            .selected_room()
+            .filter(|open| server.channels.contains(&open.id))
+            .map(|open| open.parent.as_ref().unwrap_or(&open.id))
+            .into_iter()
             .chain(&server.channels)
             .find(|room| invitable(room))
             .cloned()
@@ -1668,7 +1670,8 @@ impl Application {
         choices
     }
 
-    /// The room ids of a Discord category's listed channels with messages to read.
+    /// The room ids of a Discord category's listed channels, and of the
+    /// threads under them, with messages to read.
     pub(super) fn unread_in_category(&self, id: &str) -> Vec<String> {
         #[cfg(feature = "discord")]
         if let Some((server, Some(category), _)) = self.discord_place(id) {
@@ -1683,7 +1686,14 @@ impl Application {
                 .state
                 .rooms
                 .iter()
-                .filter(|room| inside.contains(&room.id) && rooms::unread(room))
+                .filter(|room| {
+                    let listed = inside.contains(&room.id)
+                        || room
+                            .parent
+                            .as_ref()
+                            .is_some_and(|parent| inside.contains(parent));
+                    listed && rooms::unread(room)
+                })
                 .map(|room| room.id.clone())
                 .collect();
         }

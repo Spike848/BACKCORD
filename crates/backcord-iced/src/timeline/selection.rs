@@ -4,6 +4,8 @@
 //! of text, so one thing is selected at a time. The pieces that draw it and report presses and drags are
 //! the kit's ([`crate::piece`]).
 
+use std::ops::Range;
+
 use backcord_core::chat::ChatMessage;
 
 use crate::piece::{Mark, Part, PartNo, Select, copied};
@@ -101,8 +103,30 @@ pub fn select_end(app: &mut crate::app::App) {
 /// What Ctrl+C copies of the selection: the timeline's, or a bio's.
 pub fn copied_selection(app: &crate::app::App) -> Option<String> {
     crate::timeline::lanes(app)
-        .copied()
+        .copied(|message| unseen(app, message))
         .or_else(|| copied_bio(app))
+}
+
+/// Whether the timeline shows a line in place of the whole `message`: a
+/// blocked person's, or one Stream Proof, Content Warning or Mass Mention
+/// Shield covers, not shown yet. A selection that runs over one copies
+/// nothing of it.
+fn unseen(app: &crate::app::App, message: &ChatMessage) -> bool {
+    use crate::message::{blocked_key, cover_key};
+    let shown = |key: String| app.timeline.revealed.contains(&key);
+    let item = &message.item;
+    if message.blocked && !shown(blocked_key(item)) {
+        return true;
+    }
+    if message.notice.is_some() {
+        return false;
+    }
+    app.stream_hidden() && !shown(crate::stream_proof::reveal_key(item))
+        || !message.own
+            && backcord_core::extras::content_warned(&message.body)
+            && !shown(cover_key(item, "cw"))
+        || crate::mention_shield::covers(&app.layout.prefs, message)
+            && !shown(cover_key(item, "shield"))
 }
 
 /// What's selected of a bio, as text: none when the selection is the
@@ -207,14 +231,18 @@ impl crate::timeline::Lanes<'_> {
 
     /// The timeline's selection as text: each message's author and time on
     /// a line, then its text, as far as the selection reaches, and
-    /// `[Picture]` on a line for each picture it runs through.
-    pub fn copied(self) -> Option<String> {
+    /// `[Picture]` on a line for each picture it runs through; nothing of
+    /// those `unseen`.
+    pub fn copied(self, unseen: impl Fn(&ChatMessage) -> bool) -> Option<String> {
         let (from, to) = self.marks()?;
         let mut out = String::new();
         for row in from.row..=to.row {
             let (Some(message), Some(look)) = (self.row_message(row), self.row_look(row)) else {
                 continue;
             };
+            if unseen(message) {
+                continue;
+            }
             let line = copied_message(message, look, from, to, row);
             if !line.is_empty() {
                 if !out.is_empty() {
@@ -244,7 +272,7 @@ fn copied_message(
         if shown == Part::None {
             continue;
         }
-        let (text, names): (String, Vec<&str>) = match part {
+        let (text, names): (String, Vec<(Range<usize>, &str)>) = match part {
             0 => (message.author.clone(), Vec::new()),
             // The time as drawn ("Yesterday at 9:41 PM"), which the
             // selection's byte range is in.
@@ -252,7 +280,7 @@ fn copied_message(
             1 => (message.time.clone(), Vec::new()),
             _ => {
                 let part = &look.body.parts[usize::from(part - FIRST_PART)];
-                (part.plain(), part.emoji_names().collect())
+                (part.plain(), part.stand_ins())
             }
         };
         let piece = copied_names(&text, &names, shown);
@@ -291,8 +319,7 @@ fn copied_body(body: &Body, from: Mark, to: Mark, row: usize, first: PartNo) -> 
         if shown == Part::None {
             continue;
         }
-        let names: Vec<&str> = part.emoji_names().collect();
-        let piece = copied_names(&part.plain(), &names, shown);
+        let piece = copied_names(&part.plain(), &part.stand_ins(), shown);
         if piece.is_empty() {
             continue;
         }
@@ -304,39 +331,40 @@ fn copied_body(body: &Body, from: Mark, to: Mark, row: usize, first: PartNo) -> 
     out
 }
 
-/// The part `shown` of a piece's `text`, each custom emoji in it by its
-/// name.
-fn copied_names(text: &str, names: &[&str], shown: Part) -> String {
-    let piece = copied(text, shown);
-    // A custom emoji copies as its name, those before the selection
-    // counted out.
-    if names.is_empty() {
-        return piece;
-    }
-    let before = match shown {
-        Part::Range(from, _) => {
-            let start = text
-                .split('\n')
-                .take(from.0)
-                .map(|line| line.len() + 1)
-                .sum::<usize>()
-                + from.1;
-            text.get(..start.min(text.len()))
-                .map_or(0, |head| head.matches(crate::markdown::EMOJI_MARK).count())
-                .min(names.len())
-        }
-        _ => 0,
+/// The part `shown` of a piece's `text` with each of `names` in the place
+/// it stands for ([`crate::markdown::Part::stand_ins`]), in order: whole,
+/// however little of that is selected, so a covered spoiler's words never
+/// come without its `||`.
+fn copied_names(text: &str, names: &[(Range<usize>, &str)], shown: Part) -> String {
+    // Where a line's byte is in the text.
+    let offset = |(line, index): (usize, usize)| {
+        let mut lines = text.split('\n');
+        let above: usize = lines.by_ref().take(line).map(|line| line.len() + 1).sum();
+        let within = index.min(lines.next().map_or(0, str::len));
+        text.floor_char_boundary(above + within)
     };
-    let mut names = names[before..].iter();
-    piece
-        .chars()
-        .map(|c| match c {
-            crate::markdown::EMOJI_MARK => names
-                .next()
-                .map_or(c.to_string(), |name| (*name).to_owned()),
-            c => c.to_string(),
-        })
-        .collect()
+    let (start, end) = match shown {
+        Part::Range(from, to) if !names.is_empty() => (offset(from), offset(to)),
+        Part::All if !names.is_empty() => (0, text.len()),
+        _ => return copied(text, shown),
+    };
+    let mut out = String::new();
+    let mut at = start;
+    let first = names.partition_point(|(place, _)| place.end <= start);
+    for (place, name) in &names[first..] {
+        if place.start >= end {
+            break;
+        }
+        if at < place.start {
+            out.push_str(&text[at..place.start]);
+        }
+        out.push_str(name);
+        at = place.end;
+    }
+    if at < end {
+        out.push_str(&text[at..end]);
+    }
+    out
 }
 
 /// Reply with Quote, in Plugins: what's selected of the message `item`'s
@@ -362,8 +390,56 @@ mod tests {
 
     use backcord_core::chat::ChatMessage;
 
-    use super::{Mark, PartNo, copied_message};
+    use super::{Mark, Part, PartNo, copied_message, copied_names};
     use crate::timeline::{RowLook, body_of};
+
+    /// An emoji's mark is a space people type too: one before the emoji
+    /// took its name.
+    #[test]
+    fn a_typed_wide_space_copies_as_itself_beside_an_emoji() {
+        let text = "a\u{2003}b\n\u{2003}\u{2003}c";
+        let names = [(6..9, ":one:")];
+        assert_eq!(
+            copied_names(text, &names, Part::All),
+            "a\u{2003}b\n:one:\u{2003}c"
+        );
+        let from = |line, index| Part::Range((line, index), (1, usize::MAX));
+        assert_eq!(copied_names(text, &names, from(0, 4)), "b\n:one:\u{2003}c");
+        assert_eq!(copied_names(text, &names, from(1, 0)), ":one:\u{2003}c");
+        assert_eq!(copied_names(text, &names, from(1, 3)), "\u{2003}c");
+    }
+
+    /// It copied the words alone, a square for each emoji, and nothing said
+    /// they were a spoiler's.
+    #[test]
+    fn a_covered_spoiler_copies_as_written() {
+        let typed = "a ||won 🎉 **1st**|| b ||x||";
+        let copy = |typed: &str, shown: Part, revealed: &dyn Fn(usize) -> bool| {
+            let body = crate::markdown::parse(typed, &[], 0, "m", revealed);
+            let part = &body.parts[0];
+            copied_names(&part.plain(), &part.stand_ins(), shown)
+        };
+        let covered = |_: usize| false;
+        assert_eq!(copy(typed, Part::All, &covered), typed);
+        // The text drawn is "a won ■ 1st b x": any of a spoiler takes all.
+        for (from, to, copied) in [
+            (0, 3, "a ||won 🎉 **1st**||"),
+            (3, 5, "||won 🎉 **1st**||"),
+            (11, 15, "||won 🎉 **1st**|| b"),
+            (13, 16, " b "),
+            (14, usize::MAX, "b ||x||"),
+        ] {
+            let shown = Part::Range((0, from), (0, to));
+            assert_eq!(copy(typed, shown, &covered), copied, "{from} to {to}");
+        }
+        // One that shows copies as it shows.
+        let first = |index: usize| index == 0;
+        assert_eq!(copy(typed, Part::All, &first), "a won 🎉 1st b ||x||");
+        // From its second line.
+        let second = Part::Range((1, 0), (1, usize::MAX));
+        let lines = "||one\ntwo|| three ||four||";
+        assert_eq!(copy(lines, second, &covered), lines);
+    }
 
     #[test]
     fn a_message_of_hundreds_of_parts_copies_whole() {

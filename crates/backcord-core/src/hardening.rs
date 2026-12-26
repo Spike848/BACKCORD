@@ -344,11 +344,29 @@ pub fn block_unsafe_links() -> bool {
     BLOCK_UNSAFE_LINKS.load()
 }
 
+/// Schemes Windows' own parts answer to, through which a link alone has shown
+/// another computer's files as this one's, or run a program: no chat links to
+/// them, so they never open.
+const SYSTEM_HANDLERS: [&str; 11] = [
+    "search-ms",
+    "search",
+    "ms-msdt",
+    "ms-officecmd",
+    "ms-appinstaller",
+    "shell",
+    "hcp",
+    "mhtml",
+    "mk",
+    "its",
+    "ms-its",
+];
+
 /// Why BACKCORD won't open `link`, if it won't. With `strict` (Block
 /// unsafe links) only `http`, `https`, `mailto` and `discord` links
 /// open, and none with a name or password in it; without, any scheme does
 /// but those that run or read what's on this computer (`file`,
-/// `javascript`, `vbscript`, `data`). Hidden characters never do.
+/// `javascript`, `vbscript`, `data`, [`SYSTEM_HANDLERS`]). Hidden characters
+/// never do.
 pub fn link_refusal(link: &str, strict: bool) -> Option<&'static str> {
     let link = link.trim();
     if link
@@ -369,6 +387,7 @@ pub fn link_refusal(link: &str, strict: bool) -> Option<&'static str> {
     if !valid
         || scheme.len() == 1
         || matches!(scheme.as_str(), "file" | "javascript" | "vbscript" | "data")
+        || SYSTEM_HANDLERS.contains(&scheme.as_str())
     {
         return Some("BACKCORD doesn't open links to files or scripts.");
     }
@@ -531,5 +550,12 @@ mod tests {
         assert!(link_refusal("file:///etc/passwd", false).is_some());
         assert!(link_refusal(r"C:\x.exe", false).is_some());
         assert!(link_refusal("JavaScript:alert(1)", false).is_some());
+        for link in [
+            "search-ms:query=invoice&crumb=location:\\\\evil.example\\share",
+            "MS-MSDT:/id PCWDiagnostic",
+            "shell:startup",
+        ] {
+            assert!(link_refusal(link, false).is_some(), "{link}");
+        }
     }
 }

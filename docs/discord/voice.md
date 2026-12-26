@@ -433,7 +433,8 @@ Windows and Linux) the call comes back by itself, always muted: the microphone o
 once the person unmutes. Deafened stays as it was, the camera and the shared
 screen stay off, and the streams watched are asked for again. What the gateway
 said before the sleep isn't believed: the call waits until it resumed, began a
-session or answered its probe (`answers`), then connects as after a drop
+session or answered its probe (`answers`, of this account's own gateway,
+`Discord::gateway_health`: Alt Viewer's has its own drops), then connects as after a drop
 (`after_sleep`), trying again every 5 s for 80 s (`WAKE_GRACE`, within the
 90 s its connection waits to be told where to go). Until then nothing about
 the call is sent on the gateway, which Discord would take for joining it. The
@@ -1348,15 +1349,20 @@ than when the connection drops (the update names the session whose state
 went, as the fake's `/_control/voice-kick` does). The call leaves on its way
 out, so the error comes after `Phase::Leaving`, not straight after
 `Connected`. With Anti-Disconnect on, a call that got connected and ends
-with an error (that, or a dropped connection) joins its channel again (`Application::rejoin_voice`), if it's a server's voice
-channel still listed that this account may join and isn't full. It never
+with an error (that, or a dropped connection) joins its channel again
+(`Application::rejoin_voice`), if it's a Discord server's voice channel still
+listed that this account may join and isn't full, its own place left in it
+aside (`AppState::voice_full`). A DM's or a Matrix call isn't, and doesn't
+say it is about to be. It never
 gives up on a join that fails: the next comes 3 seconds later
 (`RETRY_MS`). When Discord's own connection went along with the call, it
 waits for that to be back, for 10 minutes at most (`REJOIN_WAIT_MS`).
 Meanwhile the dock says it reconnects, with Stop reconnecting; the keybind
 that disconnects, joining another channel, or this account turning up in
-another one with another client end the wait too. Push to talk stays as in the
-call that dropped (`game_rules::follow_input`, `call_rules::synced`).
+another one with another client end the wait too; news of something else, as
+of a headset plugged in, doesn't. Push to talk stays as in the
+call that dropped (`game_rules::follow_input`, `call_rules::synced`), and
+Call Sleep Timer's time goes on.
 Leaving by hand, or joining on another client, ends without an error,
 whatever went wrong earlier in the call, and stays left
 (`Application::left_on_purpose`); so does a call that drops while Exit Sounds

@@ -275,6 +275,12 @@ pub(super) struct Tracker {
     order: Vec<String>,
     /// Shared with the snapshots while they stay the same.
     folders: Arc<[settings::Folder]>,
+    /// The server lists this session made that Discord hasn't told of yet,
+    /// oldest first: its word of one before the last doesn't undo the last.
+    moved_lists: Vec<settings::ServerList>,
+    /// Until when they wait for it, and the list Discord last told of.
+    moves_until: Option<std::time::Instant>,
+    told_list: Option<settings::ServerList>,
     /// The Favorites, from the settings.
     favorites: Arc<crate::favorites::Favorites>,
     /// This account's status and custom status, from its settings.
@@ -538,6 +544,9 @@ impl Tracker {
             friends_since: HashMap::new(),
             order: Vec::new(),
             folders: Arc::from([]),
+            moved_lists: Vec::new(),
+            moves_until: None,
+            told_list: None,
             favorites: Arc::default(),
             status: "online".into(),
             custom_status: None,

@@ -496,6 +496,32 @@ pub fn ended(account: &Saved) -> Result<()> {
     save_list(&list)
 }
 
+/// Discord refused `token`, the saved account `id`'s, which isn't linked: the
+/// account stays, signed out, for the sign-in screen to offer, and its files
+/// wait for its next login. The linked login is left alone. False when it has
+/// another login by now, or this is the one linked ([`ended`] is for that).
+pub fn saved_ended(id: &str, token: &str) -> Result<bool> {
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(entry) = live(id)?.filter(|entry| entry.token == token) else {
+        return Ok(false);
+    };
+    if load().is_ok_and(|linked| linked == token) {
+        return Ok(false);
+    }
+    let kept = Kept {
+        files: entry.waiting(""),
+        token: String::new(),
+        name: entry.name,
+        avatar: entry.avatar,
+        ended: true,
+    };
+    write(
+        &format!("{SAVED_TOKEN}{id}"),
+        Some(&serde_json::to_string(&kept)?),
+    )?;
+    Ok(true)
+}
+
 fn save_list(list: &[String]) -> Result<()> {
     if list.is_empty() {
         return write(SAVED, None);
@@ -577,10 +603,68 @@ pub fn saved_login(id: &str) -> Result<String> {
 /// stays where [`remember`] put it. What the cache kept stays, each login's
 /// apart ([`crate::cache::load`]): the account switched to shows as it was
 /// left, its avatar and everyone's at once.
+///
+/// It's written over the linked one, never after deleting it: when the
+/// credential store won't take it, the account linked until now stays.
 pub fn use_saved(id: &str) -> Result<()> {
     let kept = live(id)?.ok_or_else(|| anyhow!("BACKCORD no longer has that account's login"))?;
-    switch_away()?;
     store(&kept.token)
+}
+
+/// The linked account as [`remember`] takes it, for a switch before Discord
+/// said whose login it is: its id from the login itself, its name and
+/// picture as last kept, or else its id for a name. None without a login. An
+/// error when the credential store can't say, or the login doesn't say whose
+/// it is: there may be one, of which this is the only copy.
+pub fn linked_account() -> Result<Option<Saved>> {
+    let listed = || {
+        let list = read(SAVED)?;
+        Ok(list.map_or_else(Vec::new, |list| {
+            serde_json::from_str(&list).unwrap_or_default()
+        }))
+    };
+    whose(load(), listed, kept)
+}
+
+/// [`linked_account`], of the login `linked`, among those `listed` as
+/// `kept` has them.
+fn whose(
+    linked: Result<String>,
+    listed: impl FnOnce() -> Result<Vec<String>>,
+    kept: impl Fn(&str) -> Result<Option<Kept>>,
+) -> Result<Option<Saved>> {
+    let token = match linked {
+        Ok(token) if token.is_empty() => return Ok(None),
+        Ok(token) => token,
+        Err(error) if error.is::<NotLinked>() => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    // Kept already, as a bot's, whose id here isn't the one its login says.
+    for id in listed()? {
+        if let Some(entry) = kept(&id)?
+            && entry.token == token
+        {
+            return Ok(Some(named_as_kept(id, Some(entry))));
+        }
+    }
+    let id = account_id(&token).ok_or_else(|| anyhow!("the login doesn't say whose it is"))?;
+    let entry = kept(&id)?;
+    Ok(Some(named_as_kept(id, entry)))
+}
+
+fn named_as_kept(id: String, entry: Option<Kept>) -> Saved {
+    match entry {
+        Some(entry) => Saved {
+            id,
+            name: entry.name,
+            avatar: entry.avatar,
+        },
+        None => Saved {
+            name: id.clone(),
+            id,
+            avatar: None,
+        },
+    }
 }
 
 /// Links the saved account `id` for a start that names it, as Discord's
@@ -670,11 +754,26 @@ fn unlink() -> Result<()> {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         return Ok(());
     }
-    for account in [ACCOUNT, EARLIER_ACCOUNT] {
-        match named(account)?.delete_credential() {
+    delete_each([ACCOUNT, EARLIER_ACCOUNT], |account| {
+        Entry::new(SERVICE, account)?.delete_credential()
+    })
+}
+
+/// Deletes each of `accounts`, asked again when the store fails for a
+/// moment; one that stays doesn't keep the others.
+fn delete_each<const N: usize>(
+    accounts: [&str; N],
+    mut delete: impl FnMut(&str) -> keyring::Result<()>,
+) -> Result<()> {
+    let mut stayed = false;
+    for account in accounts {
+        match patiently(|| delete(account)) {
             Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(_) => bail!("could not remove the token from the OS credential store"),
+            Err(_) => stayed = true,
         }
+    }
+    if stayed {
+        bail!("could not remove the token from the OS credential store");
     }
     Ok(())
 }
@@ -925,7 +1024,8 @@ pub(crate) fn cache_key() -> Result<crate::cache::Key> {
 
 /// Forgets the linked account, and its saved login, which logging out
 /// ends on Discord. One [`ended`] kept to sign in to again keeps its files
-/// too, set aside for its next login.
+/// too, set aside for its next login. A saved entry that can't be forgotten
+/// doesn't keep the link, which goes before that's said.
 pub fn forget() -> Result<()> {
     // No login (a window pinned to none) matches every account Discord
     // signed out, which keep none: forgetting it forgets only the link.
@@ -940,12 +1040,13 @@ pub fn forget() -> Result<()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take();
     let mut waits = login.is_some() && just_ended == login;
+    let mut forgotten = Ok(());
     for id in ids() {
         let Some(entry) = kept(&id).ok().flatten() else {
             continue;
         };
         if token.as_ref() == Some(&entry.token) {
-            forget_saved(&id)?;
+            forgotten = forgotten.and(forget_saved(&id));
         } else if entry.ended
             && login
                 .as_ref()
@@ -956,9 +1057,11 @@ pub fn forget() -> Result<()> {
     }
     if waits {
         crate::cache::set_aside();
-        return unlink();
+        unlink()?;
+    } else {
+        forget_linked(token.as_deref())?;
     }
-    forget_linked(token.as_deref())
+    forgotten
 }
 
 /// Accept the header value as copied from browser developer tools, with or
@@ -1003,6 +1106,94 @@ mod tests {
         });
         assert!(matches!(answer, Err(keyring::Error::NoEntry)));
         assert_eq!(asked, 1);
+    }
+
+    /// Signing out deletes both places a login may be in: a passing
+    /// failure is asked again, and one that stays doesn't keep the other.
+    #[test]
+    fn a_login_that_would_not_go_never_keeps_the_other() {
+        use super::delete_each;
+        let mut failures = 1;
+        let mut gone = vec![];
+        let deleted = delete_each(["one", "two"], |account| {
+            if failures > 0 {
+                failures -= 1;
+                return Err(keyring::Error::TooLong("test".into(), 1));
+            }
+            gone.push(account.to_owned());
+            Ok(())
+        });
+        assert!(deleted.is_ok());
+        assert_eq!(gone, ["one", "two"]);
+
+        let mut gone = vec![];
+        let deleted = delete_each(["one", "two", "three"], |account| match account {
+            "one" => Err(keyring::Error::TooLong("test".into(), 1)),
+            "two" => Err(keyring::Error::NoEntry),
+            _ => {
+                gone.push(account.to_owned());
+                Ok(())
+            }
+        });
+        assert!(deleted.is_err(), "it's said");
+        assert_eq!(gone, ["three"]);
+    }
+
+    /// Switched before Discord said whose the login is, the account is kept
+    /// under the name it had, or its id.
+    #[test]
+    fn an_account_switched_from_early_keeps_the_name_it_had() {
+        use super::{Kept, named_as_kept};
+        let entry = Kept {
+            token: "t".into(),
+            name: "alice".into(),
+            avatar: Some("a.png".into()),
+            ended: false,
+            files: vec![],
+        };
+        let known = named_as_kept("1".into(), Some(entry));
+        assert_eq!((known.id.as_str(), known.name.as_str()), ("1", "alice"));
+        assert_eq!(known.avatar.as_deref(), Some("a.png"));
+        let new = named_as_kept("2".into(), None);
+        assert_eq!((new.id.as_str(), new.name.as_str()), ("2", "2"));
+        assert_eq!(new.avatar, None);
+    }
+
+    /// A store that wouldn't say passed for no login: the switch wrote over
+    /// the only copy.
+    #[test]
+    fn a_login_that_cant_be_told_is_no_missing_one() {
+        use super::{Kept, NotLinked, whose};
+        use anyhow::anyhow;
+        let token = "MTIzNDU2Nzg5MDEyMzQ1Njc4.abc.def";
+        let none = || Ok(vec![]);
+        let kept_none = |_: &str| Ok(None);
+        let locked = || anyhow!("the store is locked");
+        assert!(
+            whose(Err(NotLinked.into()), none, kept_none)
+                .unwrap()
+                .is_none()
+        );
+        assert!(whose(Ok(String::new()), none, kept_none).unwrap().is_none());
+        let found = whose(Ok(token.into()), none, kept_none).unwrap().unwrap();
+        assert_eq!(found.id, "123456789012345678");
+        // The store fails at any step, or the login says nothing.
+        assert!(whose(Err(locked()), none, kept_none).is_err());
+        assert!(whose(Ok(token.into()), || Err(locked()), kept_none).is_err());
+        assert!(whose(Ok(token.into()), none, |_: &str| Err(locked())).is_err());
+        assert!(whose(Ok("a-bots".into()), none, kept_none).is_err());
+        // One that says nothing, kept already.
+        let bots = |_: &str| {
+            Ok(Some(Kept {
+                token: "a-bots".into(),
+                name: "bot".into(),
+                avatar: None,
+                ended: false,
+                files: vec![],
+            }))
+        };
+        let found = whose(Ok("a-bots".into()), || Ok(vec!["7".into()]), bots);
+        assert_eq!(found.unwrap().unwrap().id, "7");
     }
 
     #[test]

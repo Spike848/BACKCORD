@@ -71,7 +71,8 @@ rand = "0.9"
 memmap2 = "0.9"
 # Encrypted Archives, in Security: a file packed in a ZIP encrypted with
 # AES-256 (WinZip's AE-2), which 7-Zip and WinRAR open.
-zip = { version = "9", default-features = false, features = ["aes-crypto", "deflate"] }
+# Not "deflate", which adds zopfli: only a compression level over 9 uses it.
+zip = { version = "9", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs"] }
 matrix-sdk = { workspace = true, optional = true }
 matrix-sdk-ui = { workspace = true, optional = true }
 matrix-sdk-crypto = { workspace = true, optional = true }

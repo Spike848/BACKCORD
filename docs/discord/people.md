@@ -609,7 +609,9 @@ server's banner, member count (from READY's `member_count`), channel count
 and "Go to server". Mutual friends show their avatar and status dot;
 clicking one opens their profile card beside it, or their full profile from
 a full profile; the person icon in the DM's header
-hides or shows it, and BACKCORD remembers the choice in `layout.json`. BACKCORD fetches the
+hides or shows it, and BACKCORD remembers the choice in `layout.json`, as it
+does the member list's (`members_hidden`), one for every server and group DM.
+BACKCORD fetches the
 profile once each time the open DM changes to someone else. BACKCORD fetches it
 from `GET /users/{id}/profile` with the open server's id, so the server's
 nickname, avatar, banner, bio and pronouns win over the person's own, and the
@@ -1563,7 +1565,8 @@ and that answer were on their way stays, as a change still to save; the rest tak
 has. A save that fails part way, its first request through and a later one
 refused, shows Discord's refusal, asks for the profile in the same way and
 keeps all that's written, so what Discord took is no longer a change and
-what it refused still is. Save Changes waits until that answer comes.
+what it refused still is, and Reset goes back to what it has by then, the
+theme and name style too. Save Changes waits until that answer comes.
 
 The decoration, nameplate, effect and frame tiles open the choice of
 [collectibles](#wearing-collectibles), saved as soon as one is applied. It's
@@ -1828,7 +1831,9 @@ Every application, on the socket or the WebSocket, may also:
   /oauth2/authorize` and the application gets the `code` in the address
   Discord answers with. Closing the dialog, another authorization already
   open, or Discord giving no code answers 5000. One application waits for
-  one authorization at a time.
+  one authorization at a time, and asks at most five times a minute
+  (`rpc_access::count_question`; 5000 past them), so one told no can't bring
+  its dialog back for ever.
 - **AUTHENTICATE** with the access token it traded the code for: BACKCORD
   asks `GET /oauth2/@me` with that token, takes it only when it's this
   application's and this account's (4009 otherwise; a refused token never

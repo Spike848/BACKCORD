@@ -48,6 +48,24 @@ pub struct State {
     local: Option<(String, text_editor::Content)>,
     /// External Editor's editor is open on a draft.
     pub editing: bool,
+    /// The account it was opened for was left meanwhile.
+    left: bool,
+}
+
+impl State {
+    /// The account was left: neither the message being edited here nor what
+    /// Confirm First held is the next one's, nor what the editor still open
+    /// leaves.
+    pub(crate) fn account_left(&mut self) {
+        let Self {
+            local,
+            editing,
+            left,
+        } = self;
+        *local = None;
+        *left = *editing;
+        HELD.set(None);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -418,6 +436,17 @@ fn command_words(command: &str) -> Vec<String> {
     words
 }
 
+/// Writes `draft` to a new file at `path` that only this account reads: the
+/// folder for temporary files is everyone's on Linux. One already there, or
+/// a link put in its place, is left alone.
+fn write_draft(path: &Path, draft: &str) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(path)?, draft.as_bytes())
+}
+
 /// Writes `draft` to a file of its own, runs `command` on it until it
 /// returns, and gives back what the file holds then, without the new line
 /// editors end it with.
@@ -429,7 +458,7 @@ fn edit_outside(command: &str, draft: &str) -> Result<String, String> {
         .map_or(0, |since| since.as_nanos());
     let path =
         std::env::temp_dir().join(format!("backcord-draft-{}-{stamp}.md", std::process::id()));
-    std::fs::write(&path, draft).map_err(|error| error.to_string())?;
+    write_draft(&path, draft).map_err(|error| error.to_string())?;
     let run = |program: &str| {
         let mut run = std::process::Command::new(program);
         run.args(arguments).arg(&path);
@@ -553,7 +582,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Edited(room, given, result) => {
             app.text_extras.editing = false;
+            let left = std::mem::take(&mut app.text_extras.left);
             match result {
+                // Another account's by now, whose chat it may be too: what
+                // was written isn't lost, but doesn't go in its draft.
+                Ok(written) if left => {
+                    app.client.dispatch(Action::Notice(
+                        tr("You changed account while the external editor was open: its text is copied.").to_owned(),
+                    ));
+                    Task::batch([iced::clipboard::write(written), app.sync()])
+                }
                 // Back in the chat it was written for, the one open or not.
                 Ok(written) if app.client.state().selected.as_deref() == Some(room.as_str()) => {
                     let written = after_editing(&given, &app.composer.draft.text(), written);
@@ -733,6 +771,22 @@ mod tests {
             Ok("draft\nmore")
         );
         assert!(edit_outside("/no/such/editor-here", "x").is_err());
+    }
+
+    #[test]
+    fn a_draft_edited_outside_is_nobody_elses_to_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("draft.md");
+        write_draft(&path, "a secret").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a secret");
+        assert!(write_draft(&path, "another").is_err(), "never written over");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a secret");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 
     #[test]

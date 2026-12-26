@@ -106,6 +106,7 @@ impl Application {
             || self.state.sending.as_ref() == Some(&room)
             || self.state.compose.contains_key(&room)
             || self.sendguard_holds(&room)
+            || self.writes_command_in(&room)
         {
             return;
         }
@@ -176,6 +177,7 @@ impl Application {
         {
             effects.extend(self.reply(original));
         }
+        self.leave_command(&room);
         let text = match self.state.drafts.get(&room) {
             Some(written) if !written.trim().is_empty() => format!("{text}\n{written}"),
             _ => text,
@@ -942,6 +944,11 @@ impl Application {
         let dressed = crate::compose_plus::dress(text);
         let text = dressed.as_str();
         let body = self.outgoing_body(&id, text);
+        // `@silent` alone, or a text its rules left nothing of, is no
+        // message without files: Discord refuses an empty one.
+        if body.trim().is_empty() && self.state.staged.get(&id).is_none_or(Vec::is_empty) {
+            return vec![];
+        }
         if body.len() > chat::MAX_MESSAGE_BYTES {
             self.state.notice = Some("Keep messages under 16 KB.".into());
             return vec![];
@@ -1287,6 +1294,7 @@ impl Application {
         let Some((room, text)) = sent.and_then(|sent| Some((sent.edit.room, sent.joined?))) else {
             return vec![];
         };
+        self.leave_command(&room);
         let draft = self.state.drafts.entry(room.clone()).or_default();
         *draft = if draft.trim().is_empty() {
             text

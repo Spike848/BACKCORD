@@ -16,8 +16,9 @@ fn stopped_transport_unblocks_retry_and_failed_logout_keeps_session() {
         app.dispatch(Action::Logout).as_slice(),
         [Effect::Backend(Command::Logout)]
     ));
+    assert!(app.state.sign_out_deletes);
     app.backend_failed(&Command::Logout);
-    assert!(!app.state.busy);
+    assert!(!app.state.busy && !app.state.sign_out_deletes);
     assert_eq!(app.state.account.as_deref(), Some("@alice:test"));
     app.dispatch(Action::Logout);
     app.apply(Event::Error(
@@ -52,6 +53,7 @@ fn signing_out_may_keep_the_accounts_data() {
         panic!("not signed out with its data kept");
     };
     assert_eq!((account.id.as_str(), account.name.as_str()), ("1", "Alice"));
+    assert!(!app.state.sign_out_deletes);
 }
 
 #[test]

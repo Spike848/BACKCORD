@@ -95,23 +95,27 @@ pub(super) fn stay(app: &mut App) {
     }
 }
 
-/// Another version is about to take this one's place. An update: this one
-/// ran here and got as far as installing it, so it's the one to go back to.
-/// An earlier one: it won't notify of this one, just left, nor put its banner
-/// up; its Updates page still offers it. With a newer one out (`newer`), it
-/// tells of that as ever.
+/// Another version is about to take this one's place. An update notes this
+/// one, as the one to go back to, once it's in place ([`ran_before`]): it may
+/// still fail. An earlier one won't notify of this one, just left, nor put its
+/// banner up; its Updates page still offers it. With a newer one out
+/// (`newer`), it tells of that as ever.
 pub(super) fn note_leaving(app: &mut App, leaving: Leaving, newer: bool) {
     let root = app.client.root();
     let prefs = &mut app.layout.prefs;
-    if !leaving.back {
-        crate::layout::store(root, "ran_before", &leaving.tag);
-        prefs.ran_before = Some(leaving.tag);
-    } else if !newer {
+    if leaving.back && !newer {
         crate::layout::store(root, "announced_update", &leaving.tag);
         crate::layout::store(root, "dismissed_update", &leaving.tag);
         prefs.announced_update = Some(leaving.tag.clone());
         prefs.dismissed_update = Some(leaving.tag);
     }
+}
+
+/// Notes that the version `tag` ran here before the one now in place, in
+/// `layout.json` at once: before the window reads it, or after it's gone.
+pub fn ran_before(root: &std::path::Path, tag: &str) {
+    crate::layout::store(root, "ran_before", tag);
+    crate::layout::flush_all();
 }
 
 /// The page's part: the button, or the question it asks.
@@ -269,18 +273,30 @@ mod tests {
     }
 
     #[test]
-    fn an_update_notes_the_version_it_leaves_and_going_back_quiets_it() {
+    fn an_update_notes_the_version_it_leaves_once_in_place() {
+        let folder = tempfile::tempdir().unwrap();
+        ran_before(folder.path(), "v1.9.8");
+        let prefs = crate::layout::Layout::read(folder.path()).prefs;
+        assert_eq!(prefs.ran_before.as_deref(), Some("v1.9.8"));
+    }
+
+    #[test]
+    fn a_ready_update_notes_nothing_and_going_back_quiets_the_one_left() {
         let (mut app, _folder) = crate::tests::preview();
+        app.layout.prefs.ran_before = Some("v1.9.8".into());
         let leaving = |back| Leaving {
             tag: "v1.9.9".into(),
             back,
         };
         note_leaving(&mut app, leaving(false), false);
         let prefs = &app.layout.prefs;
-        assert_eq!(prefs.ran_before.as_deref(), Some("v1.9.9"));
+        assert_eq!(
+            prefs.ran_before.as_deref(),
+            Some("v1.9.8"),
+            "it may still fail"
+        );
         assert_eq!(prefs.dismissed_update, None);
 
-        app.layout.prefs.ran_before = None;
         note_leaving(&mut app, leaving(true), true);
         assert_eq!(
             app.layout.prefs.dismissed_update, None,
@@ -288,7 +304,7 @@ mod tests {
         );
         note_leaving(&mut app, leaving(true), false);
         let prefs = &app.layout.prefs;
-        assert_eq!(prefs.ran_before, None);
+        assert_eq!(prefs.ran_before.as_deref(), Some("v1.9.8"));
         assert_eq!(prefs.dismissed_update.as_deref(), Some("v1.9.9"));
         assert_eq!(prefs.announced_update.as_deref(), Some("v1.9.9"));
         assert_eq!(prefs.skipped_update, None, "Updates still offers it");

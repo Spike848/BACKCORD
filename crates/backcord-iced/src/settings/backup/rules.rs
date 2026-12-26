@@ -305,6 +305,8 @@ const SAFE: &[&str] = &[
     "keybinds",
     "audio_volume",
     "audio_muted",
+    "video_volume",
+    "video_muted",
     "overlay",
     "noise_suppression",
     "noise_strength",

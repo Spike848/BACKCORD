@@ -277,6 +277,61 @@ fn someone_dragged_onto_another_voice_channel_moves_as_move_to_does() {
     assert!(app.sidebar.moving_person.is_none());
 }
 
+/// A voice channel pinned to the list's top, by who may arrange channels,
+/// takes someone dragged onto it and waits for Voice Double Click's second
+/// click, as where it isn't pinned.
+#[test]
+fn a_pinned_voice_channel_takes_drops_and_clicks_as_any_other() {
+    use backcord_core::backcord_discord::notifications::{Notifications, Override, PINNED};
+    const PINNED_LOUNGE: &str = "discord:10:14";
+    let (mut app, _folder) = discord_server(
+        permission::MANAGE_CHANNELS | permission::CONNECT,
+        |_, marks| {
+            let pin = Override {
+                flags: PINNED,
+                ..Default::default()
+            };
+            marks.notifications = Arc::new(Notifications {
+                overrides: [("14".to_owned(), pin)].into(),
+                ..Default::default()
+            });
+        },
+    );
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    let _ = app.sync();
+    assert!(app.client.app.held_by_pin(PINNED_LOUNGE));
+    app.layout.prefs.voice_double_click = Some(true);
+    interact(&mut app, |ui| {
+        ui.click("Lounge").expect("the Lounge");
+    });
+    assert!(app.sidebar.voice_click.is_some(), "clicked once");
+    assert_eq!(app.client.state().voice.room, None, "not joined yet");
+
+    app.sidebar.moving_person = Some(crate::arrange::Moving {
+        place: LOUNGE.into(),
+        user: "4".into(),
+        targets: [PINNED_LOUNGE.to_owned()].into(),
+        hovered: None,
+        at: Point::ORIGIN,
+        name: "Dave".into(),
+        avatar: None,
+    });
+    interact(&mut app, |ui| {
+        let lounge = ui
+            .find("Lounge")
+            .expect("the Lounge")
+            .visible_bounds()
+            .expect("in view");
+        let to = Point::new(lounge.center_x(), lounge.center_y());
+        ui.point_at(to);
+        ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved {
+            position: to,
+        })]);
+    });
+    assert!(app.sidebar.move_aimed(PINNED_LOUNGE), "he may drop there");
+}
+
 /// Several picked, one of them dragged onto another voice channel moves
 /// them all, and the picking ends.
 #[test]

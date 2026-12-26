@@ -75,7 +75,8 @@ pub struct Roster {
     /// The rows last asked for past a big server's first ones, as
     /// `member_list::window` counts them; 0 at the top.
     pub asked: usize,
-    /// The header's toggle hid the list.
+    /// The header's toggle hid the list, everywhere there's one, as
+    /// `Layout::members_hidden` keeps it for the next start.
     pub hidden: bool,
     /// Where there's no room for it beside the chat: the header's toggle
     /// opened it over the chat, until another conversation opens.
@@ -340,6 +341,28 @@ pub fn summary_height(state: &AppState) -> f32 {
     }
 }
 
+/// Closes what shows in the member list's place, each as its own Close
+/// does: the search, then the New Thread form, which asks first when
+/// something is written in it, and the thread or conversation beside.
+fn uncover(app: &mut App) -> Task<Message> {
+    let mut tasks = Vec::new();
+    if crate::search::search_shown(app) {
+        let mut cx = crate::ctx::cx!(app);
+        tasks.push(app.searching.update(crate::search::Event::Clear, &mut cx));
+    }
+    if app.client.state().new_thread().is_some() {
+        tasks.push(crate::thread::update(app, crate::thread::Event::CloseForm));
+    }
+    // A thread gives its place back to the conversation kept beside, which
+    // closes too.
+    for _ in 0..2 {
+        if app.client.state().aside.is_some() {
+            tasks.push(crate::thread::update(app, crate::thread::Event::Close));
+        }
+    }
+    Task::batch(tasks)
+}
+
 /// What's done in the member list and its Activity panel.
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
@@ -400,14 +423,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.show_roster(true);
             app.ask()
         }
+        // Its shortcut where nothing lists members: a list out of sight
+        // would be hidden, and stay so.
+        Event::Toggle if !app.header.members_available => Task::none(),
         Event::Toggle => {
+            // In a search's or a thread's place it shows, rather than be
+            // hidden, and stay so, out of sight.
+            let covered = crate::search::search_shown(app) || crate::thread::aside_shown(app);
+            let uncovered = if covered { uncover(app) } else { Task::none() };
             if crate::conversation::side_alone(app.window.width, &app.layout) {
-                app.roster.over = !app.roster.over;
+                app.roster.over = covered || !app.roster.over;
             } else {
-                app.roster.hidden = !app.roster.hidden;
+                app.roster.hidden = !covered && !app.roster.hidden;
+                app.layout.members_hidden = app.roster.hidden;
+                crate::layout::store(app.client.root(), "members_hidden", app.roster.hidden);
             }
             // Hidden, the list lets its lines and pictures go.
-            Task::batch([app.sync(), app.ask()])
+            Task::batch([uncovered, app.sync(), app.ask()])
         }
         Event::ToggleActivity => {
             if app.client.state().activity_cards_hidden {

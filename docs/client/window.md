@@ -124,7 +124,11 @@ are kept. Before it's written, anything shaped like a secret is replaced
 by `[hidden]` (`crash::scrub`): a Discord token, a long run mixing
 capitals, small letters and digits, and the word after `token`,
 `password`, `secret`, `authorization`, `cookie` or `ticket` (after a
-`Bearer`, `Bot` or `Basic` too). A commit's hash stays.
+`Bearer`, `Bot` or `Basic` too), the name and password in an address
+(`socks5://name:password@host`), and a key in hex, of 32 digits or more. A
+commit's hash stays. The text a failed cut was made in, which Rust puts in
+its panic's words and which can be a message's, gives way to its size
+(`crash::without_sliced`); where it was cut stays.
 
 On Windows a start from Explorer that can't open the window says so in a
 message box (`main::tell_failed_start`), which offers to open the folder
@@ -297,7 +301,7 @@ own, which a stream hands to the event loop as messages; nothing polls.
   `count-visible`) for the desktop entry, which KDE Plasma's task manager,
   Ubuntu's dock and other docks draw. Settings › Notifications' Enable
   Unread Message Badge (`unread_badge`, on unless turned off) takes it
-  away; the tray's dot stays.
+  away, and the tray's dot with it.
 - The window's focus: the core hears each time it's gained or lost, and
   that there's none while BACKCORD is in the tray. The open conversation
   counts as read only with its newest message in view, the window in
@@ -343,6 +347,12 @@ own, which a stream hands to the event loop as messages; nothing polls.
   (`Shell::notified`, the last 20 conversations, and `Notifier::read`).
   A message of this account's that Discord refused notifies "Your message
   failed to send!" with what it said, unless its conversation is in front.
+  A reminder due tells in front of its conversation too, which says nothing
+  of it. No DM While Streaming holds a DM's message back under App Lock as
+  well (`App::held_while_sharing`). On Windows each data folder's BACKCORD
+  groups its notifications apart (`notify::toast_group`), so another
+  account's window in the same channel neither replaces them nor takes them
+  away as it reads.
   A message whose author's picture isn't in memory waits up to 0.6 s for it
   (`Application::notice_picture`), so its notification isn't faceless; what
   comes without text says what it carries ("Sent a picture", "Sent a

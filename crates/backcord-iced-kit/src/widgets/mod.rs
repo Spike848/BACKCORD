@@ -30,9 +30,21 @@ pub fn draw_picture(
     radius: [f32; 4],
     opacity: f32,
 ) {
+    draw_picture_in(renderer, handle, bounds, bounds, radius, opacity);
+}
+
+/// As [`draw_picture`], cut to `room`.
+pub fn draw_picture_in(
+    renderer: &mut Renderer,
+    handle: &Handle,
+    bounds: Rectangle,
+    room: Rectangle,
+    radius: [f32; 4],
+    opacity: f32,
+) {
     use iced::advanced::image::Renderer as _;
     let opacity = opacity * rail_motion::bright();
-    renderer.draw_image(one_to_one(handle.clone(), radius, opacity), bounds, bounds);
+    renderer.draw_image(one_to_one(handle.clone(), radius, opacity), bounds, room);
 }
 
 /// How [`draw_picture`] draws `handle`, `opacity` all there is of it.

@@ -33,7 +33,8 @@
 use std::{
     collections::HashMap,
     fmt::Write as _,
-    io::{Read, Write},
+    fs::File,
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -45,6 +46,11 @@ use backcord_core::runtime::BackgroundRuntime;
 use sha2::{Digest, Sha256};
 
 use super::{Asset, Release, Source, signature};
+
+/// The environment variable that tells a program an update put in place which
+/// version it came from, for "Go back one version": that one can't note it,
+/// as the update may still fail once it's gone (`go_back::came_from`).
+pub const UPDATED_FROM: &str = "BACKCORD_UPDATED_FROM";
 
 /// What an update will replace, and with which of the release's files.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,10 +83,10 @@ impl Target {
     /// Each attempt (`progress`'s) has its own file: with one name for all, a
     /// cancelled attempt's late removal used to take the next attempt's file.
     pub fn part(&self, progress: &Progress) -> PathBuf {
-        let attempt = format!("{}-{}", std::process::id(), progress.attempt);
+        let attempt = progress.id();
         match self {
             Target::AppImage { current, .. } => {
-                current.with_file_name(format!(".backcord-update-{attempt}.part"))
+                current.with_file_name(format!("{UPDATE}{attempt}.part"))
             }
             Target::Installer { asset, .. } | Target::Portable { asset, .. } => {
                 std::env::temp_dir()
@@ -328,6 +334,12 @@ impl Default for Progress {
 const CANCELLED: u8 = 4;
 
 impl Progress {
+    /// What names this attempt's files: this process, as two windows may
+    /// update one copy, and the attempt.
+    fn id(&self) -> String {
+        format!("{}-{}", std::process::id(), self.attempt)
+    }
+
     /// Moves on to `stage`, unless the update was cancelled. Cancel used to
     /// race the step after the download: it stopped the task while the
     /// blocking rename or unpacking went on, so a cancelled update could
@@ -431,14 +443,14 @@ impl Failed {
 }
 
 /// Downloads `url` to `to` a chunk at a time, hashing as it goes; returns the
-/// SHA-256 as lower-case hex.
+/// SHA-256 as lower-case hex, and the file, at its start.
 async fn download(
     client: &reqwest::Client,
     url: &str,
     to: &Path,
     expected_size: u64,
     progress: &Progress,
-) -> Result<String, Failed> {
+) -> Result<(String, File), Failed> {
     let mut response = client
         .get(url)
         .send()
@@ -453,7 +465,7 @@ async fn download(
     if let Some(folder) = to.parent() {
         std::fs::create_dir_all(folder).map_err(Failed::disk)?;
     }
-    let mut file = std::fs::File::create(to).map_err(Failed::disk)?;
+    let mut file = open_part(to).map_err(Failed::disk)?;
     let mut hasher = Sha256::new();
     // No release of BACKCORD comes near this: a download that runs on is
     // stopped rather than filling the disk.
@@ -473,33 +485,30 @@ async fn download(
             .fetch_add(chunk.len() as u64, Ordering::Relaxed);
     }
     file.sync_all().map_err(Failed::disk)?;
-    Ok(hex(&hasher.finalize()))
+    file.seek(SeekFrom::Start(0)).map_err(Failed::disk)?;
+    Ok((hex(&hasher.finalize()), file))
 }
 
-/// Downloads `asset` to `part` and checks it against `sums`, the release's
-/// signed ones.
-async fn fetch(
-    client: &reqwest::Client,
-    sums: &HashMap<String, String>,
-    asset: &Asset,
-    part: &Path,
-    progress: &Progress,
-) -> Result<(), Failed> {
-    let expected = sums.get(&asset.name).ok_or_else(|| {
-        Failed::File(format!(
-            "The download of {} couldn't be verified, so it wasn't installed.",
-            asset.name
-        ))
-    })?;
-    progress.stage(Stage::Downloading).map_err(Failed::Update)?;
-    let actual = download(client, &asset.url, part, asset.size, progress).await?;
-    if &actual != expected {
-        return Err(Failed::File(format!(
-            "{} doesn't match the sum the release published.",
-            asset.name
-        )));
+/// A download whose SHA-256, `sum`, is among the release's signed ones, open
+/// since it was written: what's unpacked is what was checked, whatever
+/// becomes of its name meanwhile.
+struct Checked {
+    file: File,
+    sum: String,
+}
+
+/// Opens `path` anew, to write to and read back. Windows lets no other
+/// program write to it while it's open; it can be renamed and removed.
+fn open_part(path: &Path) -> std::io::Result<File> {
+    let mut options = File::options();
+    options.read(true).write(true).create(true).truncate(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
     }
-    Ok(())
+    options.open(path)
 }
 
 /// Bytes as lower-case hexadecimal.
@@ -511,13 +520,28 @@ fn hex(bytes: &[u8]) -> String {
     hex
 }
 
-/// Runs the downloaded AppImage's `--smoke-test` to see that it starts here,
-/// giving up after a minute.
-#[cfg(unix)]
-fn smoke_test(program: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755))
-        .map_err(|error| error.to_string())?;
+/// How long the new program's start-up check may take.
+const TRY_OUT_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What a start-up check that didn't fail says of the new program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tried {
+    Passed,
+    /// It started, and was stopped before it had finished: a slow disk, or an
+    /// antivirus reading the whole program first. It may be good or not.
+    OutOfTime,
+}
+
+/// Runs the new program's `--smoke-test`, an AppImage's or a portable copy's,
+/// to see that it starts here, giving up after [`TRY_OUT_LIMIT`]. The error is
+/// that it wouldn't start or didn't pass.
+fn smoke_test(program: &Path) -> Result<Tried, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755))
+            .map_err(|error| error.to_string())?;
+    }
     let mut child = std::process::Command::new(program)
         .arg("--smoke-test")
         .stdin(std::process::Stdio::null())
@@ -525,15 +549,23 @@ fn smoke_test(program: &Path) -> Result<(), String> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|error| format!("The new version wouldn't start: {error}."))?;
+    wait_for_check(&mut child, TRY_OUT_LIMIT)
+}
+
+/// Waits for a start-up check to end, and stops it after `limit`.
+fn wait_for_check(
+    child: &mut std::process::Child,
+    limit: std::time::Duration,
+) -> Result<Tried, String> {
     let started = std::time::Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) if status.success() => return Ok(Tried::Passed),
             Ok(Some(_)) => return Err("The new version didn't pass its start-up check.".into()),
-            Ok(None) if started.elapsed() > std::time::Duration::from_secs(60) => {
+            Ok(None) if started.elapsed() > limit => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("The new version's start-up check took too long.".into());
+                return Ok(Tried::OutOfTime);
             }
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
             Err(error) => return Err(error.to_string()),
@@ -551,8 +583,10 @@ pub enum Prepared {
     )]
     Replaced(PathBuf),
     /// The installer is checked and waiting; running it replaces the program.
+    /// `sum` is its SHA-256, checked again just before.
     Installer {
         installer: PathBuf,
+        sum: String,
         program: PathBuf,
     },
     /// The portable program `new` waits beside `program`, to take its place
@@ -576,152 +610,225 @@ pub async fn prepare(
     progress: Arc<Progress>,
 ) -> Result<Prepared, String> {
     let part = target.part(&progress);
-    let result = prepare_in(runtime, client, release, target, &part, &progress).await;
+    let attempt = Attempt {
+        runtime,
+        client,
+        release,
+        part: &part,
+        progress: &progress,
+        try_out: smoke_test,
+    };
+    let result = attempt.prepare(target).await;
     if result.is_err() {
         let _ = std::fs::remove_file(&part);
     }
     result
 }
 
-async fn prepare_in(
-    runtime: &BackgroundRuntime,
-    client: &reqwest::Client,
-    release: &Release,
-    target: &Target,
-    part: &Path,
-    progress: &Arc<Progress>,
-) -> Result<Prepared, String> {
-    progress.stage(Stage::Starting)?;
-    let sums = sums_of(release).ok_or("This release doesn't publish SHA256SUMS.txt.")?;
-    let signed = signature_of(release).ok_or(UNSIGNED)?;
-    let sums = fetch_small(client, &sums.url, 1 << 20).await?;
-    let signed = fetch_small(client, &signed.url, signature::LIMIT).await?;
-    signature::verify(&signature::KEYS, sums.as_bytes(), &signed, release)?;
-    let sums = parse_sums(&sums);
-    bring(runtime, client, release, target, &sums, part, progress).await
+/// One try at getting a release's file ready.
+struct Attempt<'a> {
+    runtime: &'a BackgroundRuntime,
+    client: &'a reqwest::Client,
+    release: &'a Release,
+    /// Where the download goes ([`Target::part`]).
+    part: &'a Path,
+    progress: &'a Progress,
+    /// Starts the new program once to see that it runs here: [`smoke_test`].
+    try_out: fn(&Path) -> Result<Tried, String>,
 }
 
-/// Downloads the release's file to `part`, checks it against `sums`, which
-/// are signed, and gets it ready.
-async fn bring(
-    runtime: &BackgroundRuntime,
-    client: &reqwest::Client,
-    release: &Release,
-    target: &Target,
-    sums: &HashMap<String, String>,
-    part: &Path,
-    progress: &Arc<Progress>,
-) -> Result<Prepared, String> {
-    let mut asset = target.asset();
-    if let Target::Portable {
-        zip: Some(zip),
-        program,
-        ..
-    } = target
-    {
-        let packed = match fetch(client, sums, asset, part, progress).await {
-            Ok(()) => unpack_aside(runtime, part, program, progress, super::packed::unpack).await,
-            Err(failed) => Err(failed),
-        };
-        match packed {
-            Ok(new) => return portable(new, program, release, progress),
-            Err(Failed::Update(why)) => return Err(why),
-            Err(Failed::File(why)) => {
-                tracing::warn!(%why, "the smaller update can't be used; the ZIP is downloaded");
-                // How much of the ZIP is done isn't known until it's asked for.
-                progress.total.store(0, Ordering::Relaxed);
-                asset = zip;
+impl Attempt<'_> {
+    async fn prepare(&self, target: &Target) -> Result<Prepared, String> {
+        self.progress.stage(Stage::Starting)?;
+        let sums = sums_of(self.release).ok_or("This release doesn't publish SHA256SUMS.txt.")?;
+        let signed = signature_of(self.release).ok_or(UNSIGNED)?;
+        let sums = fetch_small(self.client, &sums.url, 1 << 20).await?;
+        let signed = fetch_small(self.client, &signed.url, signature::LIMIT).await?;
+        signature::verify(&signature::KEYS, sums.as_bytes(), &signed, self.release)?;
+        self.bring(target, &parse_sums(&sums)).await
+    }
+
+    /// Downloads `asset` and checks it against `sums`, the release's signed
+    /// ones.
+    async fn fetch(
+        &self,
+        sums: &HashMap<String, String>,
+        asset: &Asset,
+    ) -> Result<Checked, Failed> {
+        let expected = sums.get(&asset.name).ok_or_else(|| {
+            Failed::File(format!(
+                "The download of {} couldn't be verified, so it wasn't installed.",
+                asset.name
+            ))
+        })?;
+        self.progress
+            .stage(Stage::Downloading)
+            .map_err(Failed::Update)?;
+        let (sum, file) = download(
+            self.client,
+            &asset.url,
+            self.part,
+            asset.size,
+            self.progress,
+        )
+        .await?;
+        if &sum != expected {
+            return Err(Failed::File(format!(
+                "{} doesn't match the sum the release published.",
+                asset.name
+            )));
+        }
+        Ok(Checked { file, sum })
+    }
+
+    /// Downloads the release's file, checks it against `sums`, which are
+    /// signed, and gets it ready.
+    async fn bring(
+        &self,
+        target: &Target,
+        sums: &HashMap<String, String>,
+    ) -> Result<Prepared, String> {
+        let mut asset = target.asset();
+        if let Target::Portable {
+            zip: Some(zip),
+            program,
+            ..
+        } = target
+        {
+            let packed = match self.fetch(sums, asset).await {
+                Ok(checked) => {
+                    self.unpack_aside(checked, program, super::packed::unpack)
+                        .await
+                }
+                Err(failed) => Err(failed),
+            };
+            match packed {
+                Ok(new) => return self.portable(new, program),
+                Err(Failed::Update(why)) => return Err(why),
+                Err(Failed::File(why)) => {
+                    tracing::warn!(%why, "the smaller update can't be used; the ZIP is downloaded");
+                    // How much of the ZIP is done isn't known until it's asked for.
+                    self.progress.total.store(0, Ordering::Relaxed);
+                    asset = zip;
+                }
             }
         }
-    }
-    fetch(client, sums, asset, part, progress)
-        .await
-        .map_err(Failed::words)?;
-    match target {
-        Target::AppImage { current, .. } => {
-            // Past this, Cancel does nothing: the rename below is never begun
-            // for an update cancelled, nor an update cancelled once it has.
-            progress.stage(Stage::Testing)?;
-            #[cfg(unix)]
-            {
-                let (new, to) = (part.to_path_buf(), current.clone());
-                runtime
-                    .spawn_blocking(move || {
-                        smoke_test(&new)?;
-                        // The same folder, so the rename is atomic: the old
-                        // program is there or the new one, never half of either.
-                        std::fs::rename(&new, &to).map_err(|error| error.to_string())
+        let checked = self.fetch(sums, asset).await.map_err(Failed::words)?;
+        match target {
+            Target::AppImage { current, .. } => {
+                // Past this, Cancel does nothing: the rename below is never begun
+                // for an update cancelled, nor an update cancelled once it has.
+                self.progress.stage(Stage::Testing)?;
+                // Linux runs no file that's open for writing.
+                drop(checked);
+                #[cfg(unix)]
+                {
+                    let (new, to) = (self.part.to_path_buf(), current.clone());
+                    let try_out = self.try_out;
+                    self.runtime
+                        .spawn_blocking(move || {
+                            // The rename keeps no old program to go back to, so
+                            // one that wasn't seen to run isn't put there.
+                            if try_out(&new)? == Tried::OutOfTime {
+                                return Err(
+                                    "The new version's start-up check took too long.".to_owned()
+                                );
+                            }
+                            // The same folder, so the rename is atomic: the old
+                            // program is there or the new one, never half of either.
+                            std::fs::rename(&new, &to).map_err(|error| error.to_string())
+                        })
+                        .await
+                        .map_err(|_| "The update stopped partway.".to_owned())??;
+                    self.progress.stage(Stage::Installing)?;
+                    Ok(Prepared::Replaced(current.clone()))
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = current;
+                    Err("AppImages are for Linux.".into())
+                }
+            }
+            Target::Portable { program, .. } => {
+                let new = self
+                    .unpack_aside(checked, program, |archive, new| {
+                        unpack_program(archive, new).map_err(Failed::File)
                     })
                     .await
-                    .map_err(|_| "The update stopped partway.".to_owned())??;
-                progress.stage(Stage::Installing)?;
-                Ok(Prepared::Replaced(current.clone()))
+                    .map_err(Failed::words)?;
+                self.portable(new, program)
             }
-            #[cfg(not(unix))]
-            {
-                let _ = (runtime, current);
-                Err("AppImages are for Linux.".into())
+            Target::Installer { asset, program } => {
+                self.progress.stage(Stage::Installing)?;
+                // A name of this attempt's own: another window's update may be
+                // running its installer.
+                let name = asset.name.strip_suffix(".exe").unwrap_or(&asset.name);
+                let installer = self
+                    .part
+                    .with_file_name(format!("{name}.{}.exe", self.progress.id()));
+                std::fs::rename(self.part, &installer).map_err(|error| error.to_string())?;
+                Ok(Prepared::Installer {
+                    installer,
+                    sum: checked.sum,
+                    program: program.clone(),
+                })
             }
         }
-        Target::Portable { program, .. } => {
-            let new = unpack_aside(runtime, part, program, progress, |archive, new| {
-                unpack_program(archive, new).map_err(Failed::File)
+    }
+
+    /// Unpacks the program in `checked` with `unpack` to where it waits beside
+    /// `program`, which it returns, removes the download, and tries the
+    /// new program out.
+    async fn unpack_aside(
+        &self,
+        checked: Checked,
+        program: &Path,
+        unpack: fn(&File, &Path) -> Result<(), Failed>,
+    ) -> Result<PathBuf, Failed> {
+        self.progress
+            .stage(Stage::Testing)
+            .map_err(Failed::Update)?;
+        let new = program.with_file_name(format!("{UPDATE}{}.exe", self.progress.id()));
+        let (download, try_out) = (self.part.to_path_buf(), self.try_out);
+        self.runtime
+            .spawn_blocking(move || -> Result<PathBuf, Failed> {
+                let unpacked = unpack(&checked.file, &new);
+                drop(checked);
+                let _ = std::fs::remove_file(&download);
+                unpacked?;
+                // Another file of the release's holds the same program.
+                let tried = try_out(&new).map_err(|why| {
+                    let _ = std::fs::remove_file(&new);
+                    Failed::Update(why)
+                })?;
+                // A slow computer isn't a bad program, and would refuse every
+                // update: [`put_in_place`] keeps the old one until this starts.
+                if tried == Tried::OutOfTime {
+                    tracing::warn!("the new version's start-up check ran out of time; going on");
+                }
+                Ok(new)
             })
             .await
-            .map_err(Failed::words)?;
-            portable(new, program, release, progress)
-        }
-        Target::Installer { asset, program } => {
-            progress.stage(Stage::Installing)?;
-            let installer = part.with_file_name(&asset.name);
-            std::fs::rename(part, &installer).map_err(|error| error.to_string())?;
-            Ok(Prepared::Installer {
-                installer,
-                program: program.clone(),
-            })
-        }
+            .map_err(|_| Failed::Update("The update stopped partway.".to_owned()))?
+    }
+
+    /// The portable update whose program waits at `new`, ready to be swapped in.
+    fn portable(&self, new: PathBuf, program: &Path) -> Result<Prepared, String> {
+        self.progress.stage(Stage::Installing)?;
+        Ok(Prepared::Portable {
+            new,
+            program: program.to_path_buf(),
+            named: versioned_name(program, self.release.tag.trim_start_matches('v')),
+        })
     }
 }
 
-/// Unpacks the checked download `part` with `unpack` to where the new program
-/// waits beside `program`, which it returns, and removes `part`.
-async fn unpack_aside(
-    runtime: &BackgroundRuntime,
-    part: &Path,
-    program: &Path,
-    progress: &Progress,
-    unpack: fn(&Path, &Path) -> Result<(), Failed>,
-) -> Result<PathBuf, Failed> {
-    progress.stage(Stage::Testing).map_err(Failed::Update)?;
-    let (download, new) = (part.to_path_buf(), program.with_file_name(NEW_PROGRAM));
-    runtime
-        .spawn_blocking(move || {
-            let unpacked = unpack(&download, &new);
-            let _ = std::fs::remove_file(&download);
-            unpacked.map(|()| new)
-        })
-        .await
-        .map_err(|_| Failed::Update("The update stopped partway.".to_owned()))?
-}
-
-/// The portable update whose program waits at `new`, ready to be swapped in.
-fn portable(
-    new: PathBuf,
-    program: &Path,
-    release: &Release,
-    progress: &Progress,
-) -> Result<Prepared, String> {
-    progress.stage(Stage::Installing)?;
-    Ok(Prepared::Portable {
-        new,
-        program: program.to_path_buf(),
-        named: versioned_name(program, release.tag.trim_start_matches('v')),
-    })
-}
-
-/// Where a portable update's program waits beside the running one, and
-/// where the running one goes aside for it.
+/// What starts the names of an update's files beside the program: the new
+/// program's, `.backcord-update-PID-N.exe`, and an AppImage's download.
+const UPDATE: &str = ".backcord-update-";
+/// Where versions before 1.9.9 had the new program wait.
 const NEW_PROGRAM: &str = ".backcord-update.exe";
+/// Where the running program goes aside for it.
 const OLD_PROGRAM: &str = ".backcord-old.exe";
 /// The most a program in the ZIP, or packed alone, may unpack to.
 pub const LARGEST_PROGRAM: u64 = 1 << 30;
@@ -729,11 +836,10 @@ pub const LARGEST_PROGRAM: u64 = 1 << 30;
 /// Unpacks the ZIP's program, `BACKCORD.exe` or else its one program, to
 /// `to`: at the top, or in the one folder the release's ZIP keeps all in,
 /// `BACKCORD-0.5.0-windows-x64/`.
-fn unpack_program(archive: &Path, to: &Path) -> Result<(), String> {
+fn unpack_program(archive: &File, to: &Path) -> Result<(), String> {
     let unreadable =
         |error: zip::result::ZipError| format!("The update's ZIP can't be read: {error}");
-    let file = std::fs::File::open(archive).map_err(|error| error.to_string())?;
-    let mut zip = zip::ZipArchive::new(file).map_err(unreadable)?;
+    let mut zip = zip::ZipArchive::new(archive).map_err(unreadable)?;
     let names: Vec<String> = zip
         .file_names()
         .filter_map(Result::ok)
@@ -832,21 +938,125 @@ fn version_at(text: &str, at: usize) -> Option<usize> {
 
 /// Puts a portable update's program `new` in place of `program`, as
 /// `named`, once BACKCORD has quit: the running file is renamed aside, which
-/// Windows allows, and put back if the new one can't take its place.
-pub fn swap_in(new: &Path, program: &Path, named: &Path) -> Result<(), String> {
+/// Windows allows, and put back if the new one can't take its place. Returns
+/// where the old one is, which the error says too: under its own name, with
+/// `new` removed, or still aside, with `new` kept, if it can't be put back.
+pub fn swap_in(new: &Path, program: &Path, named: &Path) -> Result<PathBuf, NotInPlace> {
+    swap_in_by(rename_soon, new, program, named)
+}
+
+/// Renames a file: [`rename_soon`].
+type Rename = fn(&Path, &Path) -> std::io::Result<()>;
+
+/// [`swap_in`], renaming with `rename`.
+fn swap_in_by(
+    rename: Rename,
+    new: &Path,
+    program: &Path,
+    named: &Path,
+) -> Result<PathBuf, NotInPlace> {
+    let stays = |why: String| {
+        let _ = std::fs::remove_file(new);
+        NotInPlace {
+            why,
+            old: program.to_path_buf(),
+        }
+    };
     let mut old = program.with_file_name(OLD_PROGRAM);
     // An old program that can't be removed (a second BACKCORD still runs
     // from it) is left, and this one moves aside under a name of its own.
     if std::fs::remove_file(&old).is_err() && old.exists() {
         old = program.with_file_name(format!(".backcord-old-{}.exe", std::process::id()));
     }
-    std::fs::rename(program, &old)
-        .map_err(|error| format!("could not move the old program: {error}"))?;
-    if let Err(error) = std::fs::rename(new, named) {
-        let _ = std::fs::rename(&old, program);
-        return Err(format!("could not put the new program in place: {error}"));
+    rename(program, &old)
+        .map_err(|error| stays(format!("could not move the old program: {error}")))?;
+    let Err(error) = rename(new, named) else {
+        return Ok(old);
+    };
+    let why = format!("could not put the new program in place: {error}");
+    Err(match rename(&old, program) {
+        Ok(()) => stays(why),
+        Err(error) => NotInPlace {
+            why: format!("{why}; the old one isn't back under its name: {error}"),
+            old,
+        },
+    })
+}
+
+/// Renames `from`, tried for two seconds where Windows says it's in use: an
+/// antivirus often looks at a program that just ran.
+fn rename_soon(from: &Path, to: &Path) -> std::io::Result<()> {
+    /// Windows' access denied and sharing violation.
+    const IN_USE: [i32; 2] = [5, 32];
+    for _ in 0..20 {
+        match std::fs::rename(from, to) {
+            Err(error)
+                if cfg!(windows) && error.raw_os_error().is_some_and(|c| IN_USE.contains(&c)) =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done,
+        }
     }
-    Ok(())
+    std::fs::rename(from, to)
+}
+
+/// A portable update that didn't go in.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotInPlace {
+    pub why: String,
+    /// The old program, to start again: where it really is, which isn't its
+    /// own name if it couldn't be put back.
+    pub old: PathBuf,
+}
+
+/// Swaps a portable update's program in ([`swap_in`]) and starts it with
+/// `start`. One that can't be started (an antivirus took it, a rule
+/// blocks it) is taken out again and the old one put back, as nothing would
+/// run and the old one would lie hidden.
+pub fn put_in_place(
+    new: &Path,
+    program: &Path,
+    named: &Path,
+    start: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), NotInPlace> {
+    put_in_place_by(rename_soon, new, program, named, start)
+}
+
+/// [`put_in_place`], renaming with `rename`.
+fn put_in_place_by(
+    rename: Rename,
+    new: &Path,
+    program: &Path,
+    named: &Path,
+    start: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), NotInPlace> {
+    let old = swap_in_by(rename, new, program, named)?;
+    let Err(error) = start(named) else {
+        return Ok(());
+    };
+    let why = format!("the new program doesn't start: {error}");
+    // One that can't be removed is moved aside, for a later start to remove.
+    if std::fs::remove_file(named).is_err() && named.exists() {
+        let aside = format!(".backcord-old-{}-new.exe", std::process::id());
+        let _ = rename(named, &program.with_file_name(aside));
+    }
+    // A rename would replace a file still there.
+    let back = if program.exists() {
+        Err("the new one is in its place".to_owned())
+    } else {
+        rename(&old, program).map_err(|error| error.to_string())
+    };
+    Err(match back {
+        Ok(()) => NotInPlace {
+            why,
+            old: program.to_path_buf(),
+        },
+        Err(error) => NotInPlace {
+            why: format!("{why}; the old one isn't back under its name: {error}"),
+            old,
+        },
+    })
 }
 
 /// Gives the running program, on Windows, the name its version calls for
@@ -902,10 +1112,10 @@ fn old_programs(folder: &Path) -> Vec<PathBuf> {
 /// that ran from it has ended: tried for a few seconds, in the background,
 /// as what older updates left ([`remove_leftovers`]) is.
 pub fn remove_old_program() {
-    let Some(folder) = std::env::current_exe()
-        .ok()
-        .and_then(|program| program.parent().map(Path::to_path_buf))
-    else {
+    let Some((program, folder)) = std::env::current_exe().ok().and_then(|program| {
+        let folder = program.parent()?.to_path_buf();
+        Some((program, folder))
+    }) else {
         return;
     };
     let _ = std::thread::Builder::new()
@@ -919,6 +1129,10 @@ pub fn remove_old_program() {
             // The start doesn't wait for the look: a portable program is
             // often in a downloads folder of thousands of files.
             for old in old_programs(&folder) {
+                // One that couldn't get its name back runs from there.
+                if old == program {
+                    continue;
+                }
                 for _ in 0..40 {
                     match std::fs::remove_file(&old) {
                         Ok(()) => break,
@@ -939,7 +1153,7 @@ const LEFT_FOR: std::time::Duration = std::time::Duration::from_secs(3 * 24 * 60
 
 /// Removes what updates cut off halfway (a crash, the power) left for good:
 /// in `downloads` a release's part, its installer and the installer's log,
-/// and in `folder` the program unpacked but never put in place.
+/// and in `folder` the programs unpacked but never put in place.
 fn remove_leftovers(downloads: &Path, folder: &Path, now: std::time::SystemTime) {
     let of_an_update = |path: &PathBuf| {
         path.file_name()
@@ -951,6 +1165,22 @@ fn remove_leftovers(downloads: &Path, folder: &Path, now: std::time::SystemTime)
                         .any(|end| name.ends_with(end))
             })
     };
+    let of_the_program = |path: &PathBuf| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name == NEW_PROGRAM
+                    || (name.starts_with(UPDATE)
+                        && (name.ends_with(".exe") || name.ends_with(".part")))
+            })
+    };
+    let files = |folder: &Path| {
+        std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+    };
     let old = |path: &PathBuf| {
         std::fs::symlink_metadata(path)
             .ok()
@@ -959,13 +1189,9 @@ fn remove_leftovers(downloads: &Path, folder: &Path, now: std::time::SystemTime)
             .and_then(|modified| now.duration_since(modified).ok())
             .is_some_and(|age| age > LEFT_FOR)
     };
-    std::fs::read_dir(downloads)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
+    files(downloads)
         .filter(of_an_update)
-        .chain([folder.join(NEW_PROGRAM)])
+        .chain(files(folder).filter(of_the_program))
         .filter(old)
         .for_each(|path| {
             let _ = std::fs::remove_file(path);
@@ -1014,22 +1240,56 @@ pub fn windows_command(
     ))
 }
 
-/// Runs the installer once BACKCORD has quit, then starts the program again,
-/// when it's given.
+/// Opens the file at `path` for reading if its SHA-256 is still `sum`. While
+/// it's held open, Windows lets nobody write to it.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only Windows runs an installer")
+)]
+fn unchanged(path: &Path, sum: &str) -> Result<File, String> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
+    }
+    let mut file = options.open(path).map_err(|error| error.to_string())?;
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher).map_err(|error| error.to_string())?;
+    if hex(&hasher.finalize()) == sum {
+        Ok(file)
+    } else {
+        Err("The installer changed since it was checked.".into())
+    }
+}
+
+/// Runs the installer once BACKCORD has quit, if its SHA-256 is still `sum`,
+/// then starts the program again, when it's given, told that it came from
+/// `from` ([`UPDATED_FROM`]).
 /// The caller returns right after, so the files can be replaced.
 #[cfg(windows)]
 pub fn run_installer(
     installer: &Path,
+    sum: &str,
     program: Option<&Path>,
     arguments: &[String],
+    from: Option<&str>,
 ) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    /// The installer, held until this process ends, by when it runs.
+    static HELD: std::sync::OnceLock<File> = std::sync::OnceLock::new();
     let log = installer.with_extension("log");
     let line = windows_command(installer, program, arguments, &log)
         .ok_or("The update's path has a character the installer can't be started with.")?;
+    HELD.set(unchanged(installer, sum)?).ok();
     // `/S` makes `cmd` strip the outer quotes only, leaving the inner ones.
-    std::process::Command::new(backcord_core::system_program::system("cmd.exe"))
+    let mut command = std::process::Command::new(backcord_core::system_program::system("cmd.exe"));
+    if let Some(from) = from {
+        command.env(UPDATED_FROM, from);
+    }
+    command
         .args(["/D", "/S", "/C"])
         .raw_arg(format!("\"{line}\""))
         .creation_flags(CREATE_NO_WINDOW)
@@ -1043,7 +1303,13 @@ pub fn run_installer(
 
 /// Only Windows has an installer to run.
 #[cfg(not(windows))]
-pub fn run_installer(_: &Path, _: Option<&Path>, _: &[String]) -> Result<(), String> {
+pub fn run_installer(
+    _: &Path,
+    _: &str,
+    _: Option<&Path>,
+    _: &[String],
+    _: Option<&str>,
+) -> Result<(), String> {
     Err("Installers are for Windows.".into())
 }
 
@@ -1112,7 +1378,10 @@ mod tests {
         let program = folder.path().join("BACKCORD.exe");
         std::fs::write(&program, b"old program").unwrap();
         let new = program.with_file_name(super::NEW_PROGRAM);
-        super::unpack_program(&archive, &new).unwrap();
+        let unpack = |archive: &Path, to: &Path| {
+            super::unpack_program(&std::fs::File::open(archive).unwrap(), to)
+        };
+        unpack(&archive, &new).unwrap();
         assert_eq!(std::fs::read(&new).unwrap(), b"new program");
         super::swap_in(&new, &program, &program).unwrap();
         assert_eq!(std::fs::read(&program).unwrap(), b"new program");
@@ -1127,19 +1396,19 @@ mod tests {
         zip.start_file("BACKCORD.exe", options).unwrap();
         zip.write_all(b"flat program").unwrap();
         zip.finish().unwrap();
-        super::unpack_program(&flat, &new).unwrap();
+        unpack(&flat, &new).unwrap();
         assert_eq!(std::fs::read(&new).unwrap(), b"flat program");
         let deep = folder.path().join("deep.zip");
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&deep).unwrap());
         zip.start_file("a/b/BACKCORD.exe", options).unwrap();
         zip.finish().unwrap();
-        assert!(super::unpack_program(&deep, &new).is_err());
+        assert!(unpack(&deep, &new).is_err());
         // A ZIP without the program is turned down.
         let empty = folder.path().join("empty.zip");
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&empty).unwrap());
         zip.start_file("README.txt", options).unwrap();
         zip.finish().unwrap();
-        assert!(super::unpack_program(&empty, &new).is_err());
+        assert!(unpack(&empty, &new).is_err());
     }
 
     use super::*;
@@ -1377,6 +1646,8 @@ mod tests {
                 long,
             ),
             made(program.path(), NEW_PROGRAM, long),
+            made(program.path(), ".backcord-update-7-0.exe", long),
+            made(program.path(), ".backcord-update-7-0.part", long),
         ];
         let kept = [
             // One that may still wait for a call to end.
@@ -1388,6 +1659,8 @@ mod tests {
             // Neither is an update's.
             made(downloads.path(), "notes.log", long),
             made(program.path(), "BACKCORD.exe", long),
+            // Another window's, ready.
+            made(program.path(), ".backcord-update-8-0.exe", short),
         ];
         remove_leftovers(downloads.path(), program.path(), now);
         assert!(gone.iter().all(|path| !path.exists()));
@@ -1725,7 +1998,8 @@ mod tests {
     fn portable_update(
         files: Vec<(&'static str, Vec<u8>)>,
         sums: &[(&str, String)],
-        progress: &Arc<Progress>,
+        progress: &Progress,
+        try_out: fn(&Path) -> Result<Tried, String>,
     ) -> Result<Vec<u8>, String> {
         let _turn = INSTALLER_FOLDER.lock().unwrap_or_else(|e| e.into_inner());
         let release = release();
@@ -1749,12 +2023,19 @@ mod tests {
         let part = target.part(progress);
         let runtime = BackgroundRuntime::new().unwrap();
         let client = client();
-        let result = runtime.block_on(bring(
-            &runtime, &client, &release, &target, &sums, &part, progress,
-        ));
+        let attempt = Attempt {
+            runtime: &runtime,
+            client: &client,
+            release: &release,
+            part: &part,
+            progress,
+            try_out,
+        };
+        let result = runtime.block_on(attempt.bring(&target, &sums));
         let _ = std::fs::remove_file(&part);
         assert_eq!(std::fs::read(&program).unwrap(), b"old program");
-        let new = program.with_file_name(NEW_PROGRAM);
+        // Named for the attempt: another window's can't be half written there.
+        let new = program.with_file_name(format!(".backcord-update-{}.exe", progress.id()));
         match result {
             Ok(prepared) => {
                 assert_eq!(
@@ -1791,7 +2072,7 @@ mod tests {
         let odd = b"signed, but not zstd".to_vec();
         let both = [(PACKED, sha(&packed)), (ZIP, sha(&zip))];
         let update = |files, sums: &[(&str, String)]| {
-            portable_update(files, sums, &Arc::new(Progress::default()))
+            portable_update(files, sums, &Progress::default(), |_| Ok(Tried::Passed))
         };
         // The packed one alone is enough: the ZIP isn't asked for.
         assert_eq!(
@@ -1826,15 +2107,235 @@ mod tests {
         assert!(error.contains("couldn't be verified"), "{error}");
     }
 
+    /// The program is tried before anything is swapped: one that doesn't run
+    /// here is dropped, and the ZIP, which holds the same, isn't fetched.
+    #[test]
+    fn a_portable_program_that_fails_its_check_is_never_put_in_place() {
+        let packed = crate::update::packed::pack(b"from the packed file", 20, true);
+        let zip = zip_of(b"from the ZIP");
+        let sums = [(PACKED, sha(&packed)), (ZIP, sha(&zip))];
+        let error = portable_update(
+            vec![(PACKED, packed), (ZIP, zip)],
+            &sums,
+            &Progress::default(),
+            |new| {
+                assert_eq!(std::fs::read(new).unwrap(), b"from the packed file");
+                Err("it doesn't run here".into())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error, "it doesn't run here");
+    }
+
+    /// A check that ran out of time says nothing against the program, so the
+    /// update is made ready all the same.
+    #[test]
+    fn a_portable_program_whose_check_runs_out_of_time_is_still_made_ready() {
+        let packed = crate::update::packed::pack(b"from the packed file", 20, true);
+        let sums = [(PACKED, sha(&packed))];
+        portable_update(vec![(PACKED, packed)], &sums, &Progress::default(), |new| {
+            assert_eq!(std::fs::read(new).unwrap(), b"from the packed file");
+            Ok(Tried::OutOfTime)
+        })
+        .unwrap();
+    }
+
+    /// Passing, failing and running out of time are three answers, asked of
+    /// programs of the system's.
+    #[test]
+    fn a_check_out_of_time_is_told_from_one_that_failed() {
+        use std::time::{Duration, Instant};
+        let start = |program: &str, arguments: &[&str]| {
+            std::process::Command::new(backcord_core::system_program::system(program))
+                .args(arguments)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        #[cfg(windows)]
+        let (mut passes, mut fails, mut hangs) = (
+            start("cmd.exe", &["/C", "exit 0"]),
+            start("cmd.exe", &["/C", "exit 3"]),
+            start("ping.exe", &["-n", "60", "127.0.0.1"]),
+        );
+        #[cfg(not(windows))]
+        let (mut passes, mut fails, mut hangs) = (
+            start("sh", &["-c", "exit 0"]),
+            start("sh", &["-c", "exit 3"]),
+            start("sleep", &["60"]),
+        );
+        let long = Duration::from_secs(50);
+        assert_eq!(wait_for_check(&mut passes, long), Ok(Tried::Passed));
+        assert_eq!(
+            wait_for_check(&mut fails, long),
+            Err("The new version didn't pass its start-up check.".to_owned())
+        );
+        let started = Instant::now();
+        assert_eq!(
+            wait_for_check(&mut hangs, Duration::from_millis(200)),
+            Ok(Tried::OutOfTime)
+        );
+        assert!(started.elapsed() < long, "it was stopped, not waited out");
+        assert!(hangs.try_wait().unwrap().is_some(), "it no longer runs");
+    }
+
+    /// A folder with a program and the one that's to take its place.
+    fn waiting() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("BACKCORD-0.4.0.exe");
+        let new = folder.path().join(".backcord-update-1-0.exe");
+        std::fs::write(&program, b"old program").unwrap();
+        std::fs::write(&new, b"new program").unwrap();
+        (folder, program, new)
+    }
+
+    #[test]
+    fn a_new_program_that_does_not_start_gives_its_place_back() {
+        // Under the old one's name, and under one of its own.
+        for own_name in [false, true] {
+            let (_folder, program, new) = waiting();
+            let named = if own_name {
+                program.with_file_name("BACKCORD-0.4.1.exe")
+            } else {
+                program.clone()
+            };
+            let blocked = put_in_place(&new, &program, &named, |started| {
+                assert_eq!(std::fs::read(started).unwrap(), b"new program");
+                Err(std::io::Error::other("blocked"))
+            })
+            .unwrap_err();
+            assert_eq!(blocked.old, program);
+            assert!(blocked.why.contains("blocked"), "{}", blocked.why);
+            assert_eq!(std::fs::read(&program).unwrap(), b"old program");
+            assert!(!new.exists() && (named == program || !named.exists()));
+            assert!(!program.with_file_name(OLD_PROGRAM).exists());
+        }
+        // Taken by an antivirus as it starts: the same.
+        let (_folder, program, new) = waiting();
+        let taken = put_in_place(&new, &program, &program, |started| {
+            std::fs::remove_file(started)?;
+            Err(std::io::ErrorKind::NotFound.into())
+        });
+        assert_eq!(taken.unwrap_err().old, program);
+        assert_eq!(std::fs::read(&program).unwrap(), b"old program");
+        // Gone before the swap: the old one stays, and nothing is started.
+        let (_folder, program, new) = waiting();
+        std::fs::remove_file(&new).unwrap();
+        let gone = put_in_place(&new, &program, &program, |_| panic!("nothing to start"));
+        assert_eq!(gone.unwrap_err().old, program);
+        assert_eq!(std::fs::read(&program).unwrap(), b"old program");
+    }
+
+    /// Neither the new program nor the old one can take the name: the error
+    /// says where the old one lies, and the new one isn't thrown away.
+    #[test]
+    fn an_old_program_that_cannot_be_put_back_is_named_where_it_lies() {
+        // Only moving aside works.
+        let aside_alone: Rename = |from, to| {
+            if to.ends_with(OLD_PROGRAM) {
+                std::fs::rename(from, to)
+            } else {
+                Err(std::io::Error::other("held"))
+            }
+        };
+        for own_name in [false, true] {
+            let (_folder, program, new) = waiting();
+            let named = if own_name {
+                program.with_file_name("BACKCORD-0.4.1.exe")
+            } else {
+                program.clone()
+            };
+            let stuck = put_in_place_by(aside_alone, &new, &program, &named, |_| {
+                panic!("nothing to start")
+            })
+            .unwrap_err();
+            assert_eq!(stuck.old, program.with_file_name(OLD_PROGRAM));
+            assert_eq!(std::fs::read(&stuck.old).unwrap(), b"old program");
+            assert!(stuck.why.contains("isn't back"), "{}", stuck.why);
+            assert_eq!(std::fs::read(&new).unwrap(), b"new program");
+            assert!(!program.exists() && !named.exists());
+        }
+    }
+
+    /// The old program stays or comes back under its name, so the new one
+    /// that couldn't go in is removed.
+    #[test]
+    fn a_new_program_that_cannot_go_in_is_removed_once_the_old_one_is_back() {
+        let nothing_moves: Rename = |_, _| Err(std::io::Error::other("held"));
+        let not_the_new: Rename = |from, to| {
+            if from.ends_with(".backcord-update-1-0.exe") {
+                Err(std::io::Error::other("held"))
+            } else {
+                std::fs::rename(from, to)
+            }
+        };
+        for rename in [nothing_moves, not_the_new] {
+            let (_folder, program, new) = waiting();
+            let kept = swap_in_by(rename, &new, &program, &program).unwrap_err();
+            assert_eq!(kept.old, program);
+            assert!(kept.why.contains("held"), "{}", kept.why);
+            assert_eq!(std::fs::read(&program).unwrap(), b"old program");
+            assert!(!new.exists());
+        }
+    }
+
+    #[test]
+    fn a_new_program_that_starts_stays_in_place() {
+        let (_folder, program, new) = waiting();
+        assert_eq!(put_in_place(&new, &program, &program, |_| Ok(())), Ok(()));
+        assert_eq!(std::fs::read(&program).unwrap(), b"new program");
+        assert_eq!(
+            std::fs::read(program.with_file_name(OLD_PROGRAM)).unwrap(),
+            b"old program"
+        );
+    }
+
+    /// What's unpacked is read from the file that was checked, not from
+    /// whatever has its name by then.
+    #[test]
+    fn a_file_put_in_the_downloads_place_is_not_what_is_unpacked() {
+        let folder = tempfile::tempdir().unwrap();
+        let (part, to) = (folder.path().join("a.part"), folder.path().join("a.exe"));
+        let mut file = open_part(&part).unwrap();
+        file.write_all(&zip_of(b"checked")).unwrap();
+        #[cfg(windows)]
+        assert!(
+            File::options().write(true).open(&part).is_err(),
+            "nobody writes to it meanwhile"
+        );
+        std::fs::rename(&part, folder.path().join("moved")).unwrap();
+        std::fs::write(&part, zip_of(b"another")).unwrap();
+        file.seek(SeekFrom::Start(0)).unwrap();
+        unpack_program(&file, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"checked");
+    }
+
+    #[test]
+    fn an_installer_changed_while_it_waited_does_not_run() {
+        let folder = tempfile::tempdir().unwrap();
+        let installer = folder.path().join("setup.exe");
+        std::fs::write(&installer, b"checked").unwrap();
+        let sum = sha(b"checked");
+        let held = unchanged(&installer, &sum).unwrap();
+        #[cfg(windows)]
+        assert!(File::options().write(true).open(&installer).is_err());
+        drop(held);
+        std::fs::write(&installer, b"changed").unwrap();
+        assert!(unchanged(&installer, &sum).is_err());
+        assert!(unchanged(&folder.path().join("none"), &sum).is_err());
+    }
+
     #[test]
     fn a_cancelled_or_cut_off_packed_download_does_not_go_on_to_the_zip() {
         let packed = crate::update::packed::pack(b"from the packed file", 20, true);
         let zip = zip_of(b"from the ZIP");
         let sums = [(PACKED, sha(&packed)), (ZIP, sha(&zip))];
-        let progress = Arc::new(Progress::default());
+        let progress = Progress::default();
         assert!(progress.cancel());
         let files = vec![(PACKED, packed), (ZIP, zip)];
-        let error = portable_update(files, &sums, &progress).unwrap_err();
+        let error = portable_update(files, &sums, &progress, |_| Ok(Tried::Passed)).unwrap_err();
         assert!(error.contains("cancelled"), "{error}");
 
         // A server that stops after three bytes of a hundred.

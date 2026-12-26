@@ -221,7 +221,17 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
     let pointed = ctx.pointed.message.as_deref() == Some(message.item.as_str())
         || crate::web_video::pointed_at(ctx, &message.item);
     let ctx = crate::when_animated::for_message(ctx, pointed);
-    let jumped = ctx.lanes.timeline.jump_lit.as_deref() == Some(message.item.as_str());
+    // The channel and the thread beside each tint the one jumped to there.
+    let (lit, jump) = if aside {
+        ctx.lanes
+            .aside
+            .map_or((None, 0), |aside| (aside.lit.as_deref(), aside.jumps))
+    } else {
+        let timeline = ctx.lanes.timeline;
+        let count = timeline.jumped.as_ref().map_or(0, |(_, count)| *count);
+        (timeline.jump_lit.as_deref(), count)
+    };
+    let jumped = lit == Some(message.item.as_str());
     let edited = ctx.composer.editing.as_deref() == Some(message.item.as_str());
     // The message a reply being written answers is blurple, not gold.
     let target = !aside
@@ -287,12 +297,6 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
         a: 0.2,
         ..theme.accent
     });
-    let jump = ctx
-        .lanes
-        .timeline
-        .jumped
-        .as_ref()
-        .map_or(0, |(_, count)| *count);
     let content = container(super::flash::under(tinted, flash, jump))
         .width(Length::Fill)
         .padding(Padding::ZERO.top(gap));
