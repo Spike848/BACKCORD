@@ -132,16 +132,32 @@ what costs is kept out of the view:
   frame of it. Which layers open so is `Layer::moves`; the picker and the
   viewer move only with Phoenix animations, and menus unless Animate
   menus and pages is off.
-- The rest that closes is gone from the view at once; with Phoenix
-  animations its last drawing fades out over the window
-  (`widgets/ghost.rs`: `App::popup` wraps each layer in `leaves`, and
-  `ghost::host` round the window's content finds at each frame which ones
-  the view no longer has). It takes no input and keeps no state, and is let
-  go of after 110 to 180 ms. A drawing is a copy of all that's in it, so while
+- The rest that closes is gone from the view, and from the state, at
+  once: only its last drawing goes on, the way it came
+  (`widgets/ghost.rs`). `App::popup` wraps each layer in `ghost::shuts`,
+  which records what's drawn (`Leave::Shut`, over its kind's
+  `Timing::close`); `ghost::host`, round the window's content, finds at
+  each frame which ones the view no longer has and plays them back fading,
+  the cards in them (marked by `grow` and `pop` through
+  `renderer::card`) shrinking to the size they opened from, the dim
+  staying where it is. `ghost::host_over`, round the whole window, draws
+  those over the title bar (`App::popup_over`: the inbox, Recently Closed,
+  the speech panel) and what a `Popover` opened in iced's overlay layer.
+  A drawing takes no input and holds up nothing: opened again, the popup
+  drops it and goes on from as far open as it was (`ghost::still_open`).
+  One in another that closes too goes in that one's drawing. Where the time
+  is zero (Reduce Motion, menus that don't move, a panel without Phoenix
+  animations) nothing is recorded and it closes at once. Once nothing is
+  going no frame is asked for.
+  A drawing is a copy of all that's in it, so while
   frames follow each other it's taken every 100 ms at most, once more
   120 ms after they stop, and in the frame after a press (`ghost::Turn`).
   App Lock shutting, the window closing and an account left let go of them
   all (`ghost::forget`), so none fades out over what comes next.
+- A dialog in something open (a page of Settings or of a server's, the
+  profile's editor) is drawn through `dialog::inner`, which opens it by
+  itself (`motion::opens`, its start kept in the widget tree) and closes it
+  as the popups.
 - What comes in on its own (`widgets/come.rs`) is a wrapper too: a card's
   parts (`Arrivals`, kept with the profile shown), a picture first seen
   (`reveal`, asked for with `Shot::comes`), what's new in the timeline
@@ -153,7 +169,9 @@ what costs is kept out of the view:
   once its close has run (`Slot::leaving`), and the view draws it in
   `motion::leave`, which takes neither the pointer nor the keys, hands
   no focus into it and shows no overlay, so a click lands on what's under
-  it. As it's gone it says `Message::PopupGone` and the slot lets go of
+  it. A dialog in it goes with it: it hears of no frame there, so nothing
+  in it is recorded or drawn going by itself (`ghost::closing`).
+  As it's gone it says `Message::PopupGone` and the slot lets go of
   it. Opened again as it goes, or closed as it opens, it goes on from
   where its card and its dim are (`motion::Open`).
 - What moves on its own (`widgets/live.rs`): meters are `Gauge`s that
@@ -218,7 +236,7 @@ what costs is kept out of the view:
 
 Each part of the window has its module:
 
-- signing in: `signin`, `mfa`;
+- signing in: `signin`, `mfa`, `first_steps` (shown once after it);
 - the sides: `rail`, `sidebar` (with `arrange`), `account`, `members`,
   `browse_channels`, `boosts_page`, `place_menus`;
 - the conversation: `conversation` (what takes the timeline's place),
@@ -277,9 +295,18 @@ Buttons, switches, dropdowns, sliders and rows of choices are among those
 fields: `widgets::press` wraps each with its words and its `Role`, draws the
 ring while the keys are on it, and has Space and Enter press it (the arrows,
 in a slider or a row of choices). The kit's own come wrapped; a plain
-`button` of iced's takes `press::key_button` round it, or Tab passes it by; a
-dialog's row to tick or choose takes `press::key_row`, or as a menu's row
-`Look::choice_item`, which say whether it's ticked too.
+`button` or `mouse_area` of iced's ends with `.by_keys(words, ring)` in place of
+`.into()` (`press::ByKeys`), or Tab passes it by: Enter and Space click it, so
+it says its message once and there's no second copy of it to keep. It takes
+`.by_keys_as` with a `Role` for a tick or a choice, and off where it can't be
+pressed. `press::key_button` and `key_row` are for one whose message isn't its
+click's; `Look::choice_item` is a menu's row. `Role::List { open: true }` and
+`Role::Option` are a popup's or a dialog's alone: held in the window itself they
+give Tab to a dropdown. A widget that draws several
+places itself (a `Piece`'s links, a `ColourPad`'s square and strip) keeps them
+in `press::Parts`. What opens a card where it's pressed is a `Role::Link`: the
+window finds where it shows (`focus::follow`) and its next frame presses the
+left button there (`press::ask_press`), so the card opens beside it.
 The account's popover, a profile, server, role or expression card, the inbox,
 the header's popovers, a forum's Sort & View and the call's are such places
 too: each begins with the container `popover::POPUP` names
@@ -301,10 +328,13 @@ the soundboard) tells a screen reader the lit one with `focus::tell_lit`.
 In the window itself F6 and Shift+F6 (`focus::next_place`) go among its
 parts: the servers, the channels, the messages, the composer, the members
 and the window's buttons (`Place::Buttons`: every wrapped control outside the
-lists, which Tab and the arrows then go round), those that show (`focus::list_shown`: not the servers in Focus
+lists, which Tab and the arrows then go round, but not what's in the messages), those that show (`focus::list_shown`: not the servers in Focus
 View). The channels' rows are the Terminal theme's top rows and Messenger
 Skin's buddies as well. Up and Down step through a list's rows
 (`Role::Row`), Home and End go to its ends, Enter opens one and Escape goes back to the composer.
+Each message is in a container `focus::MESSAGE` names, the one stepped on in
+`focus::KEYED`: from it Tab goes round what's in it alone
+(`focus::step_message`, `App::message_key`).
 
 `LAYERS` (`app/layers.rs`) says who has the keys and Escape first. What
 `app/view.rs` draws over a screen of settings comes before it there, which a

@@ -17,6 +17,7 @@ use iced::{
     widget::{Space, button, container, row, text, tooltip},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, lit_style},
@@ -267,14 +268,20 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let mut head = row![].spacing(APART).align_y(Alignment::Center);
     let (buttons, taken) = placed_buttons(ctx);
     // A one-to-one DM's avatar and name open its person's card.
-    let card = |element: Element<'a, Message>| -> Element<'a, Message> {
+    // The keys go to the name alone.
+    let card = |element: Element<'a, Message>, keys: bool| -> Element<'a, Message> {
         match &header.person {
             Some(person) => iced::widget::mouse_area(element)
                 .on_press(Message::Timeline(crate::timeline::Event::OpenPerson(
                     person.clone(),
                 )))
                 .interaction(iced::mouse::Interaction::Pointer)
-                .into(),
+                .by_keys_as(
+                    header.name.as_str(),
+                    crate::widgets::press::Role::Link,
+                    theme.text,
+                    keys,
+                ),
             None => element,
         }
     };
@@ -287,6 +294,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                         .map(|presence| (presence, rgb(theme.chat), iced::Point::new(14.0, 14.0))),
                 ),
             ),
+            false,
         ));
     }
     if let Some((id, name, forum)) = &header.parent {
@@ -301,7 +309,8 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                         .padding(0)
                         .width(Length::Shrink)
                         .on_press(Message::Side(crate::sidebar::Event::Select(id.clone())))
-                        .style(controls::ink_style(theme.secondary, theme.text)),
+                        .style(controls::ink_style(theme.secondary, theme.text))
+                        .by_keys(name.as_str(), theme.text),
                 )
                 .width(Length::Shrink)
                 .max_width(((column(ctx) - SIDES - taken - 60.0) / 2.0).max(40.0)),
@@ -340,7 +349,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         name.max_width((column(ctx) - SIDES - taken - 110.0).max(60.0))
     };
     // Only the name opens the card, not the room left after it.
-    let name = card(name.into());
+    let name = card(name.into(), true);
     head = head.push(if fills {
         container(name).width(Length::Fill).into()
     } else {
@@ -373,6 +382,16 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             )
             .on_press(Message::Popover(crate::header_popovers::Event::Topic))
             .interaction(iced::mouse::Interaction::Pointer)
+        };
+        // Not a click at its start, which a link may be.
+        let line = move || {
+            crate::widgets::press::key_button(
+                backcord_iced_kit::i18n::tr("Channel topic"),
+                theme.text,
+                6.0,
+                Some(Message::Popover(crate::header_popovers::Event::Topic)),
+                line(),
+            )
         };
         head = head.push(beside_the_name(move || {
             row![dot(theme), ctx.spot(line())]
@@ -806,7 +825,7 @@ fn members_toggle<'a>(
     .style(lit_style(None, theme.wash(0.1), 6.0));
     let face = crate::widgets::press::key_button(
         label,
-        theme.accent,
+        theme.text,
         6.0,
         Some(Message::Members(crate::members::Event::Toggle)),
         face,

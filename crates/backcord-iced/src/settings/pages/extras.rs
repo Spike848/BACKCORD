@@ -8,6 +8,7 @@ use iced::{
     widget::{Space, button, column, container, opaque, row, stack, text},
 };
 
+use super::batches::Batch;
 use super::{Pref, TcSwitch, pref};
 use crate::settings::{Event, Page, PluginFilter, PluginWork};
 use crate::{
@@ -20,6 +21,9 @@ use crate::{
     stream_proof::{DEFAULT_LOCATION, LOCATIONS},
 };
 
+// With a variant for each batch of plug-ins, which holds one of them
+// (`plugin_batches.rs`).
+plugin_batches! { with_batches plugins
 /// The features with settings of their own, whose dialog the gear opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extra {
@@ -122,55 +126,13 @@ pub enum Extra {
     LocalEdits,
     /// A look plug-in (`look_plugins.rs`).
     Look(super::look_plugins::Look),
-    /// One of the "text_extras" plug-ins (`text_extras_page.rs`).
-    TextExtras(super::text_extras_page::TextExtras),
-    /// One of the plug-ins of `view_extras_page.rs`.
-    ViewExtras(super::view_extras_page::ViewExtras),
-    /// One of the "mp4" plug-ins (`call_rules_page.rs`).
-    CallRules(super::call_rules_page::CallRules),
-    /// One of `guard_extras_page.rs`'s.
-    GuardExtras(super::guard_extras_page::GuardExtras),
     /// A tool's settings (`tool_plugins.rs`).
     Tool(super::tool_plugins::Tool),
-    /// One of the small tools' settings (`small_tools_page.rs`).
-    SmallTools(super::small_tools_page::SmallTools),
-    /// One of `image_extras_page.rs`'s.
-    ImageExtras(super::image_extras_page::ImageExtras),
-    /// One of the settings of `compose_extras_page.rs`.
-    ComposeExtras(super::compose_extras_page::ComposeExtras),
-    /// One of `reply_extras_page.rs`'s.
-    ReplyExtras(super::reply_extras_page::ReplyExtras),
-    /// One of the integrations' settings (`outside_services_page.rs`).
-    OutsideServices(super::outside_services_page::OutsideServices),
-    /// One of the inspect_tools plug-ins' settings (`inspect_tools_page.rs`).
-    InspectTools(super::inspect_tools_page::InspectTools),
-    /// Soundboard Log's, Voice Priority Ducking's or Network Diagnostic's
-    /// settings (`call_extras_page.rs`).
-    CallExtras(super::call_extras_page::CallExtras),
-    /// One of `sound_extras_page.rs`'s.
-    SoundExtras(super::sound_extras_page::SoundExtras),
-    /// One of the "channel_extras" plug-ins' settings (`channel_extras_page.rs`).
-    ChannelExtras(super::channel_extras_page::ChannelExtras),
     /// Solo media's or Solo testo's settings (`purge_plugins.rs`).
     AutoPurge(backcord_core::auto_purge::PurgeMode),
-    /// One of the automation_extras plugins' settings (`automation_extras_page.rs`).
-    AutomationExtras(super::automation_extras_page::AutomationExtras),
-    /// One of the look and access plug-ins' settings (`look_extras_page.rs`).
-    LookExtras(super::look_extras_page::LookExtras),
-    /// One of the system tools' settings (`system_tools_page.rs`).
-    SystemTools(super::system_tools_page::SystemTools),
-    /// One of the "web_extras" plugins' settings (`web_extras_page.rs`).
-    WebExtras(super::web_extras_page::WebExtras),
-    /// One of the call tools' settings (`call_tools_page.rs`).
-    CallTools(super::call_tools_page::CallTools),
-    /// One of the "fun_extras" plug-ins' settings (`fun_extras_page.rs`).
-    FunExtras(super::fun_extras_page::FunExtras),
-    /// One of the developer tools' settings (`developer_tools_page.rs`).
-    DeveloperTools(super::developer_tools_page::DeveloperTools),
-    /// One of the ways to run BACKCORD beside its window (`outside_window_page.rs`).
-    OutsideWindow(super::outside_window_page::OutsideWindow),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
     Presence(super::presence_plugins::Plugin),
+}
 }
 
 /// Whitelisted Emojis' card and dialog text.
@@ -1009,45 +971,10 @@ impl PluginGroup {
             Pref::LocalEdit(setting) => setting.group(),
             Pref::Risky(super::risky_plugins::Setting::On(risky, _)) => risky.group(),
             Pref::Look(super::look_plugins::Setting::On(look, _)) => look.group(),
-            Pref::TextExtras(super::text_extras_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::ViewExtras(super::view_extras_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::CallRules(super::call_rules_page::Setting::On(call_rules, _)) => {
-                call_rules.group()
-            }
-            Pref::GuardExtras(super::guard_extras_page::Setting::On(plugin, _)) => plugin.group(),
             Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
-            Pref::SmallTools(super::small_tools_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::ImageExtras(super::image_extras_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::ComposeExtras(super::compose_extras_page::Setting::On(plugin, _)) => {
-                plugin.group()
-            }
-            Pref::ReplyExtras(super::reply_extras_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::OutsideServices(super::outside_services_page::Setting::On(plugin, _)) => {
-                plugin.group()
-            }
-            Pref::InspectTools(super::inspect_tools_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::CallExtras(super::call_extras_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::SoundExtras(super::sound_extras_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::ChannelExtras(super::channel_extras_page::Setting::On(plugin, _)) => {
-                plugin.group()
-            }
             Pref::AutoPurge(super::purge_plugins::Setting::On(..)) => PluginGroup::Reading,
-            Pref::AutomationExtras(super::automation_extras_page::Setting::On(plugin, _)) => {
-                plugin.group()
-            }
-            Pref::LookExtras(super::look_extras_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::SystemTools(super::system_tools_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::WebExtras(super::web_extras_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::CallTools(super::call_tools_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::FunExtras(super::fun_extras_page::Setting::On(plugin, _)) => plugin.group(),
-            Pref::DeveloperTools(super::developer_tools_page::Setting::On(plugin, _)) => {
-                plugin.group()
-            }
-            Pref::OutsideWindow(super::outside_window_page::Setting::On(plugin, _)) => {
-                plugin.group()
-            }
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
-            _ => return None,
+            _ => return super::batches::group(flip),
         })
     }
 }
@@ -1074,6 +1001,11 @@ pub struct PluginSwitch {
     pub name: String,
     pub on: bool,
     pub flip: Pref,
+    /// What it does, the page it's at home on and the key of its section in
+    /// Plugins, for Settings' search.
+    pub about: String,
+    pub home: Option<crate::settings::Section>,
+    pub group: &'static str,
 }
 
 thread_local! {
@@ -1119,6 +1051,10 @@ impl<'a> Page<'a> {
         self,
         section: crate::settings::Section,
     ) -> Vec<Element<'a, Message>> {
+        // The search has every card from Plugins itself.
+        if form::is_listing() {
+            return Vec::new();
+        }
         let theme = self.cx.look.theme;
         HOMED.set(Some(section));
         let cards: Vec<Element<'a, Message>> = self
@@ -2639,29 +2575,11 @@ impl<'a> Page<'a> {
         .chain(self.ui_tweak_cards())
         .chain(self.risky_cards())
         .chain(self.look_cards())
-        .chain(self.text_extras_cards())
-        .chain(self.view_extras_cards())
-        .chain(self.call_rules_cards())
-        .chain(self.guard_extras_cards())
+        .chain(self.batch_cards(..Batch::SmallTools))
         .chain(self.tool_cards())
-        .chain(self.small_tools_cards())
-        .chain(self.image_extras_cards())
-        .chain(self.compose_extras_cards())
-        .chain(self.reply_extras_cards())
-        .chain(self.outside_services_cards())
-        .chain(self.inspect_tools_cards())
-        .chain(self.call_extras_cards())
-        .chain(self.sound_extras_cards())
-        .chain(self.channel_extras_cards())
+        .chain(self.batch_cards(Batch::SmallTools..Batch::AutomationExtras))
         .chain(self.purge_cards())
-        .chain(self.automation_extras_cards())
-        .chain(self.look_extras_cards())
-        .chain(self.system_tools_cards())
-        .chain(self.web_extras_cards())
-        .chain(self.call_tools_cards())
-        .chain(self.fun_extras_cards())
-        .chain(self.developer_tools_cards())
-        .chain(self.outside_window_cards())
+        .chain(self.batch_cards(Batch::AutomationExtras..))
         .chain(self.presence_cards())
         .flatten()
         .collect();
@@ -3095,6 +3013,9 @@ impl<'a> Page<'a> {
                     name: name.to_owned(),
                     on,
                     flip: flip.clone(),
+                    about: description.to_owned(),
+                    home,
+                    group: group.key(),
                 });
             }
         });
@@ -3206,19 +3127,23 @@ impl<'a> Page<'a> {
                     .width(Length::Fill),
             );
         }
+        let card: Element<'a, Message> = container(card)
+            .padding(16)
+            .width(Length::Fill)
+            .style(move |_| crate::style::rounded(ground, 8))
+            .into();
+        // Lit a moment when Settings' search went to it.
+        let card = match self.card_light(name) {
+            Some(light) => iced::widget::stack![card, light].into(),
+            None => card,
+        };
         Some(Card {
             home,
             group,
             on,
             starred: star == Some(true),
             named,
-            element: Some(
-                container(card)
-                    .padding(16)
-                    .width(Length::Fill)
-                    .style(move |_| crate::style::rounded(ground, 8))
-                    .into(),
-            ),
+            element: Some(card),
         })
     }
 
@@ -3278,29 +3203,9 @@ impl<'a> Page<'a> {
             Extra::Tweak(tweak) => self.tweak_extra(tweak),
             Extra::Risky(risky) => self.risky_extra(risky),
             Extra::Look(look) => self.look_extra(look),
-            Extra::TextExtras(plugin) => self.text_extras_extra(plugin),
-            Extra::ViewExtras(plugin) => self.view_extras_extra(plugin),
-            Extra::CallRules(call_rules) => self.call_rules_extra(call_rules),
-            Extra::GuardExtras(plugin) => self.guard_extras_extra(plugin),
+            batch @ plugin_batches!(any_batch Extra) => self.batch_extra(batch),
             Extra::Tool(tool) => self.tool_extra(tool),
-            Extra::SmallTools(plugin) => self.small_tools_extra(plugin),
-            Extra::ImageExtras(plugin) => self.image_extras_extra(plugin),
-            Extra::ComposeExtras(plugin) => self.compose_extras_extra(plugin),
-            Extra::ReplyExtras(plugin) => self.reply_extras_extra(plugin),
-            Extra::OutsideServices(plugin) => self.outside_services_extra(plugin),
-            Extra::InspectTools(plugin) => self.inspect_tools_extra(plugin),
-            Extra::CallExtras(plugin) => self.call_extras_extra(plugin),
-            Extra::SoundExtras(plugin) => self.sound_extras_extra(plugin),
-            Extra::ChannelExtras(plugin) => self.channel_extras_extra(plugin),
             Extra::AutoPurge(mode) => self.purge_extra(mode),
-            Extra::AutomationExtras(plugin) => self.automation_extras_extra(plugin),
-            Extra::LookExtras(plugin) => self.look_extras_extra(plugin),
-            Extra::SystemTools(plugin) => self.system_tools_extra(plugin),
-            Extra::WebExtras(plugin) => self.web_extras_extra(plugin),
-            Extra::CallTools(plugin) => self.call_tools_extra(plugin),
-            Extra::FunExtras(plugin) => self.fun_extras_extra(plugin),
-            Extra::DeveloperTools(plugin) => self.developer_tools_extra(plugin),
-            Extra::OutsideWindow(plugin) => self.outside_window_extra(plugin),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::KeyboardSounds => {
                 use backcord_core::fun_sounds::Switch;
@@ -3735,7 +3640,7 @@ impl<'a> Page<'a> {
                         crate::widgets::press::press(
                             tr(label),
                             crate::widgets::press::Role::Switch(ticked),
-                            theme.accent,
+                            theme.text,
                             Some(pref(press.clone())),
                         )
                         .round(4.0, -1.0)
@@ -3786,7 +3691,7 @@ impl<'a> Page<'a> {
                     crate::widgets::press::press(
                         tr(BADGES[index].label),
                         crate::widgets::press::Role::Switch(ticked),
-                        theme.accent,
+                        theme.text,
                         Some(pref(Pref::SpoofedBadge(index, !ticked))),
                     )
                     .round(4.0, -1.0)
@@ -5072,18 +4977,23 @@ impl<'a> Page<'a> {
                         options.push(run(
                             MassKind::CloseDms,
                             dms,
-                            backcord_iced_kit::i18n::t(format!("Close all {dms} DMs")),
-                            backcord_iced_kit::i18n::t(format!("Click again to close {dms} DMs")),
+                            backcord_iced_kit::i18n::t(format!("Close the open DMs ({dms})")),
+                            backcord_iced_kit::i18n::t(format!(
+                                "Click again to close them ({dms})"
+                            )),
                         ));
                         self.wipe_dms(idle, &mut options);
+                        self.wipe_servers(idle, &mut options);
                         options.push(form::heading(theme, tr("FRIEND REQUESTS")));
                         let requests = dialog.requests.len();
                         options.push(run(
                             MassKind::IgnoreRequests,
                             requests,
-                            backcord_iced_kit::i18n::t(format!("Ignore all {requests} requests")),
                             backcord_iced_kit::i18n::t(format!(
-                                "Click again to ignore {requests} requests"
+                                "Ignore every request ({requests})"
+                            )),
+                            backcord_iced_kit::i18n::t(format!(
+                                "Click again to ignore them ({requests})"
                             )),
                         ));
                         options.push(form::heading(theme, tr("FRIENDS LIST")));
@@ -5181,7 +5091,7 @@ impl<'a> Page<'a> {
                                 );
                                 options.push(crate::widgets::press::key_button(
                                     format!("{}, {when}: {}", hit.author, hit.content),
-                                    theme.accent,
+                                    theme.text,
                                     4.0,
                                     Some(Message::Settings(Event::CopyText(
                                         link.clone(),
@@ -5252,7 +5162,7 @@ impl<'a> Page<'a> {
                                 crate::widgets::press::press(
                                     name.as_str(),
                                     crate::widgets::press::Role::Switch(ticked),
-                                    theme.accent,
+                                    theme.text,
                                     idle.then(|| bulk(MassInput::Pick(id.clone()))),
                                 )
                                 .round(4.0, -1.0)
@@ -5426,7 +5336,7 @@ impl<'a> Page<'a> {
                         };
                         options.push(crate::widgets::press::key_button(
                             format!("{} · {what} · {}", person.name, room.name),
-                            theme.accent,
+                            theme.text,
                             4.0,
                             Some(Message::Settings(Event::OpenRoom(room.id.clone()))),
                             button(
@@ -5562,7 +5472,7 @@ impl<'a> Page<'a> {
         });
         opaque(stack![
             backcord_iced_kit::controls::dimmed(show(None), crate::sheet::DIM),
-            container(opaque(card))
+            container(crate::widgets::motion::grow(opaque(card)))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(Alignment::Center)

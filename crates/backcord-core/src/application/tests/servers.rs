@@ -859,3 +859,270 @@ fn leaving_a_discord_server_asks_first_and_is_not_for_its_owner() {
     );
     assert!(app.state.leave.is_none());
 }
+
+/// Server 10 as counted, if a message was `found` there.
+#[cfg(feature = "discord")]
+fn counted_here(found: bool) -> Vec<CountedServer> {
+    found
+        .then(|| CountedServer {
+            server: "discord:10".into(),
+            before_id: 500,
+        })
+        .into_iter()
+        .collect()
+}
+
+/// The count of what's asked for of server 10, ended with `messages`.
+#[cfg(feature = "discord")]
+fn counted(app: &mut Application, messages: u64) {
+    app.dispatch(Action::WipeServers(ServerWipeInput::Pick(
+        "discord:10".into(),
+    )));
+    let effects = app.dispatch(Action::WipeServers(ServerWipeInput::Count));
+    let [Effect::Backend(Command::Discord(DiscordCommand::CountInServers { ask, plan }))] =
+        effects.as_slice()
+    else {
+        panic!("expected a count");
+    };
+    assert_eq!(plan.user, "1");
+    assert_eq!(plan.servers, ["discord:10"]);
+    app.apply(Event::CountedInServers(ServerCounts {
+        ask: *ask,
+        done: 1,
+        messages,
+        counted: counted_here(messages > 0),
+        ended: true,
+        ..ServerCounts::default()
+    }));
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn deleting_in_servers_starts_only_after_a_count_of_the_same_plan() {
+    let start = || Action::WipeServers(ServerWipeInput::Start);
+    let mut app = discord_server();
+    app.state.discord_online = true;
+    assert!(app.dispatch(start()).is_empty(), "nothing was counted");
+
+    counted(&mut app, 3);
+    // Any change to what's asked for forgets the count.
+    app.dispatch(Action::WipeServers(ServerWipeInput::Words("cat".into())));
+    assert!(app.state.wipe_servers.count.is_none());
+    assert!(app.dispatch(start()).is_empty(), "that isn't what counted");
+
+    // Nor does a count going on do, which the change stops.
+    app.dispatch(Action::WipeServers(ServerWipeInput::Count));
+    assert!(app.dispatch(start()).is_empty(), "it hasn't ended");
+    assert!(matches!(
+        app.dispatch(Action::WipeServers(ServerWipeInput::Files(true)))
+            .as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::StopCountInServers
+        ))]
+    ));
+    // A day that can't be read counts nothing at all.
+    app.dispatch(Action::WipeServers(ServerWipeInput::From(
+        "1/2/2020".into(),
+    )));
+    assert!(
+        app.dispatch(Action::WipeServers(ServerWipeInput::Count))
+            .is_empty()
+    );
+    app.dispatch(Action::WipeServers(ServerWipeInput::From(String::new())));
+
+    // Picked again it's unticked, so once more.
+    app.dispatch(Action::WipeServers(ServerWipeInput::Pick(
+        "discord:10".into(),
+    )));
+    counted(&mut app, 0);
+    assert!(
+        app.dispatch(start()).is_empty(),
+        "there's nothing to delete"
+    );
+    app.dispatch(Action::WipeServers(ServerWipeInput::All(false)));
+    counted(&mut app, 3);
+    let effects = app.dispatch(start());
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::WipeServers(queue)))]
+            if queue.user == "1"
+                && queue.left == counted_here(true)
+                && queue.filter.words == ["cat"]
+                && queue.filter.files
+                && queue.filter.skip_pinned
+    ));
+    assert!(app.dispatch(start()).is_empty(), "one at a time");
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn deleting_in_servers_names_what_it_missed_and_stops_with_the_account() {
+    let input = |input| Action::WipeServers(input);
+    let mut app = discord_server();
+    app.state.discord_online = true;
+    counted(&mut app, 3);
+    app.dispatch(input(ServerWipeInput::Start));
+    let run = app.state.wipe_servers.run.as_ref().unwrap().run;
+    // Another run's report, still ending, isn't its own.
+    app.apply(Event::WipedServers(ServerReport {
+        run: run + 1,
+        ended: true,
+        ..ServerReport::default()
+    }));
+    assert!(app.state.wipe_servers.busy());
+    app.apply(Event::WipedServers(ServerReport {
+        run,
+        total: 1,
+        done: 1,
+        deleted: 2,
+        refused: 1,
+        missed: vec![ServerMiss {
+            server: "discord:10".into(),
+            channels: vec!["12".into(), "99".into()],
+            messages: 1,
+            why: MissedWhy::Messages,
+        }],
+        ended: true,
+        ..ServerReport::default()
+    }));
+    let ended = app.state.wipe_servers.run.clone().unwrap();
+    assert!(!ended.running() && !ended.paused());
+    assert_eq!(ended.missed[0].server, "Test");
+    assert_eq!(ended.missed[0].channels, ["news", "99"]);
+
+    // The backend stopping pauses it, and Cancel forgets what's left.
+    let again = |app: &mut Application| {
+        app.state.discord_online = true;
+        app.dispatch(Action::WipeServers(ServerWipeInput::All(false)));
+        counted(app, 3);
+        app.dispatch(Action::WipeServers(ServerWipeInput::Start));
+    };
+    again(&mut app);
+    app.stopped();
+    assert!(app.state.wipe_servers.run.as_ref().unwrap().paused());
+    assert!(matches!(
+        app.dispatch(input(ServerWipeInput::Stop)).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::StopWipeServers { user, keep: false }
+        ))] if user == "1"
+    ));
+    assert!(app.state.wipe_servers.run.is_none());
+
+    // The account going stops it, and keeps what's left for its return.
+    again(&mut app);
+    assert!(app.stop_every_deletion().iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::StopWipeServers {
+            keep: true,
+            ..
+        }))
+    )));
+    assert_eq!(app.state.wipe_servers, ServersWipe::default());
+    assert_eq!(
+        app.servers_asked, app.state.discord_user,
+        "the account's last snapshots don't start it again"
+    );
+}
+
+/// A server Discord couldn't search is named, and the run goes only through
+/// those it could.
+#[test]
+#[cfg(feature = "discord")]
+fn deleting_in_servers_leaves_out_what_was_not_counted() {
+    let mut app = discord_server();
+    app.state.discord_online = true;
+    let missed = || {
+        vec![ServerMiss {
+            server: "discord:10".into(),
+            channels: vec![],
+            messages: 0,
+            why: MissedWhy::Indexing,
+        }]
+    };
+    let count = |app: &mut Application, counted: Vec<CountedServer>| {
+        app.dispatch(Action::WipeServers(ServerWipeInput::All(true)));
+        app.dispatch(Action::WipeServers(ServerWipeInput::Count));
+        let ask = app.state.wipe_servers.count.as_ref().unwrap().ask;
+        app.apply(Event::CountedInServers(ServerCounts {
+            ask,
+            done: 2,
+            messages: 3 * counted.len() as u64,
+            counted,
+            missed: missed(),
+            ended: true,
+            ..ServerCounts::default()
+        }));
+    };
+    count(&mut app, vec![]);
+    let shown = app.state.wipe_servers.count.clone().unwrap();
+    assert_eq!(shown.missed[0].server, "Test", "it says which");
+    assert!(!app.state.wipe_servers.ready());
+
+    let other = CountedServer {
+        server: "discord:20".into(),
+        before_id: 9,
+    };
+    count(&mut app, vec![other.clone()]);
+    let effects = app.dispatch(Action::WipeServers(ServerWipeInput::Start));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::WipeServers(queue)))]
+            if queue.left == [other] && queue.total == 1
+    ));
+}
+
+/// The big deletions are the main window's: a chat window neither starts
+/// them nor goes on with one. Another window's, stopped anywhere, is said to
+/// have stopped, and one going on elsewhere can still be cancelled here.
+#[test]
+#[cfg(feature = "discord")]
+fn big_deletions_are_one_windows() {
+    let mut app = discord_server();
+    app.state.discord_online = true;
+    counted(&mut app, 3);
+    app.dispatch(Action::WipeServers(ServerWipeInput::Start));
+    let run = app.state.wipe_servers.run.as_ref().unwrap().run;
+    app.apply(Event::WipedServers(ServerReport {
+        run,
+        ended: true,
+        error: Some(WIPE_ELSEWHERE.into()),
+        ..ServerReport::default()
+    }));
+    assert!(app.state.wipe_servers.run.as_ref().unwrap().paused());
+    assert!(matches!(
+        app.dispatch(Action::WipeServers(ServerWipeInput::Stop))
+            .as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::StopWipeServers { keep: false, .. }
+        ))]
+    ));
+
+    app.dispatch(Action::WipeServers(ServerWipeInput::All(false)));
+    counted(&mut app, 3);
+    app.dispatch(Action::WipeServers(ServerWipeInput::Start));
+    let run = app.state.wipe_servers.run.as_ref().unwrap().run;
+    app.apply(Event::WipedServers(ServerReport {
+        run,
+        ended: true,
+        stopped: true,
+        ..ServerReport::default()
+    }));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Delete my messages in servers stopped: 0 messages deleted")
+    );
+
+    app.wipe_asked = None;
+    app.servers_asked = None;
+    scheduled::AS_CHAT_WINDOW.set(true);
+    let resumed = [app.resume_wipe(), app.resume_in_servers()];
+    let asked = (app.wipe_asked.clone(), app.servers_asked.clone());
+    let begun = [
+        app.dispatch(Action::WipeServers(ServerWipeInput::Count)),
+        app.dispatch(Action::WipeDms(WipeInput::Start)),
+    ];
+    scheduled::AS_CHAT_WINDOW.set(false);
+    assert!(resumed.iter().chain(&begun).all(Vec::is_empty));
+    assert_eq!(asked, (None, None), "it didn't even look for one");
+    assert!(app.state.wipe_dms.is_none());
+}

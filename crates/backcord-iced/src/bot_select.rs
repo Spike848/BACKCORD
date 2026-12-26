@@ -126,7 +126,7 @@ pub fn dropdown<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             } else {
                 Role::Option { chosen: picked }
             },
-            theme.accent,
+            theme.text,
             Some(Message::BotSelect(Event::Toggle(index))),
         );
         list = list.push(

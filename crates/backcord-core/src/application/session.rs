@@ -194,6 +194,9 @@ impl Application {
             }
             Command::Discord(DiscordCommand::Mass { .. }) => self.mass_stopped(),
             Command::Discord(DiscordCommand::WipeDms(_)) => self.wipe_stopped(),
+            Command::Discord(
+                DiscordCommand::WipeServers(_) | DiscordCommand::CountInServers { .. },
+            ) => self.servers_stopped(),
             Command::Discord(DiscordCommand::ExportChat(_)) => self.export_stopped(),
             Command::Discord(DiscordCommand::AutoPurge { room, mode, .. }) => {
                 self.auto_purged(
@@ -667,6 +670,7 @@ impl Application {
         // The runs of Delete all DMs go on counting: one of the account that
         // goes may still end, and isn't the next one's.
         self.wipe_run = was.wipe_run;
+        self.servers_run = was.servers_run;
         // Where each account was left, and each server's last channel, which
         // the window told as it opened.
         self.account_places = was.account_places.restarted();

@@ -6,6 +6,7 @@ use iced::{
     widget::{column, container, mouse_area, row, text, tooltip},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self},
@@ -109,7 +110,7 @@ impl<'a> super::View<'a> {
             role
         };
         // Without a colour of their own, their name lights as they speak.
-        let lit = light.filter(|_| own_ink.is_none()).cloned();
+        let lit = light.filter(|_| own_ink.is_none());
         let (quiet_ink, lit_ink) = (
             faded(own_ink.unwrap_or(theme.secondary), opacity),
             faded(theme.text, opacity),
@@ -124,34 +125,18 @@ impl<'a> super::View<'a> {
             let (top, bottom) =
                 crate::call::lights::colours(self.cx, &person.id, person.avatar.as_deref())
                     .unwrap_or((theme.live, theme.live));
-            // The neon glow under the avatar, showing around it: one box
-            // per colour, as one box has one shadow.
-            let glow = |shadow: iced::Shadow| {
-                let light = light.clone();
-                container(iced::widget::Space::new())
-                    .width(22)
-                    .height(22)
-                    .style(move |_| {
-                        if !crate::call::lights::drawn(&light) {
-                            return Default::default();
-                        }
-                        iced::widget::container::Style {
-                            border: iced::Border::default().rounded(11.0),
-                            shadow,
-                            ..Default::default()
-                        }
-                    })
-            };
-            let [upper, lower] = backcord_iced_kit::style::glows(top, bottom, 22.0);
-            let ring = backcord_iced_kit::tile::Ring::new(2.0, 11.0, Some((top, bottom)))
-                .lamp(crate::call::lights::lamp(light));
-            let mut layers: Vec<Element<'a, Message>> = vec![glow(upper).into()];
-            if top != bottom {
-                layers.push(glow(lower).into());
-            }
-            layers.push(avatar);
-            layers.push(container(ring).width(22).height(22).into());
-            iced::widget::stack(layers).into()
+            let lamp = crate::call::lights::lamp(light);
+            // The neon glow under the avatar, showing around it.
+            let glow =
+                backcord_iced_kit::tile::Glow::round((top, bottom), 22.0, 11.0, lamp.clone());
+            let ring =
+                backcord_iced_kit::tile::Ring::new(2.0, 11.0, Some((top, bottom))).lamp(lamp);
+            iced::widget::stack![
+                container(glow).width(22).height(22),
+                avatar,
+                container(ring).width(22).height(22),
+            ]
+            .into()
         } else {
             avatar
         };
@@ -173,18 +158,18 @@ impl<'a> super::View<'a> {
                 backcord_iced_kit::i18n::tr("(Guest)")
             ));
         }
-        let mut name = row![
-            // In the colour of what it's in, below.
-            elide(shown)
-                .size(16)
-                .font(match styled {
-                    Some(_) => style_font(styled, 500),
-                    None => MEDIUM,
-                })
-                .inherit()
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center);
+        // In the colour of what it's in, below, but while they speak.
+        let mut words = elide(shown)
+            .size(16)
+            .font(match styled {
+                Some(_) => style_font(styled, 500),
+                None => MEDIUM,
+            })
+            .inherit();
+        if let Some(light) = lit {
+            words = words.lit(crate::call::lights::lamp(light), lit_ink);
+        }
+        let mut name = row![words].spacing(6).align_y(Alignment::Center);
         if let Some(tag) = self.cx.state.cosmetics.tag(person.tag.as_ref()) {
             let size = 15.0 * 0.72;
             name = name.push(self.cx.tag_chip(
@@ -224,13 +209,13 @@ impl<'a> super::View<'a> {
                 opacity,
             ));
         }
-        let name = container(name).width(Length::Fill).style(move |_| {
-            let speaks = lit.as_ref().is_some_and(crate::call::lights::drawn);
-            iced::widget::container::Style {
-                text_color: Some(if speaks { lit_ink } else { quiet_ink }),
-                ..Default::default()
-            }
-        });
+        let name =
+            container(name)
+                .width(Length::Fill)
+                .style(move |_| iced::widget::container::Style {
+                    text_color: Some(quiet_ink),
+                    ..Default::default()
+                });
         // The name takes the room, its marks at the row's end.
         let mut face = row![avatar, name,]
             // The avatar's frame is 6 px wider than it, which this takes back.
@@ -378,7 +363,8 @@ impl<'a> super::View<'a> {
                             .on_press(Message::Call(crate::call::Event::LocalMute(
                                 person.id.clone(),
                                 false,
-                            ))),
+                            )))
+                            .by_keys(backcord_iced_kit::i18n::tr("Unmute"), theme.text),
                         controls::tip(
                             theme,
                             backcord_iced_kit::i18n::tr("Muted for you: click to unmute"),

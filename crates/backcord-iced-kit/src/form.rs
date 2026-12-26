@@ -49,11 +49,81 @@ const MARK: u32 = 20;
 /// A dropdown's list at its tallest.
 const LIST: f32 = 320.0;
 
+/// A name laid out while [`listing`] runs: a title's, a heading's, a
+/// setting's, or a button's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    pub words: String,
+    pub button: bool,
+}
+
+/// What [`listing`] gathers, and whether it asked for everything.
+struct Listing {
+    all: bool,
+    names: Vec<Named>,
+}
+
+thread_local! {
+    /// The names being gathered while [`listing`] runs; none otherwise.
+    static NAMES: std::cell::RefCell<Option<Listing>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The names of the settings, headings and buttons `lay_out` lays out, in
+/// their order: Settings' search is made of what its pages really have, so
+/// a setting added to one is found with nothing else to write. `all` asks
+/// the pages for their advanced settings too ([`listing_all`]).
+pub fn listing(all: bool, lay_out: impl FnOnce()) -> Vec<Named> {
+    NAMES.set(Some(Listing {
+        all,
+        names: Vec::new(),
+    }));
+    lay_out();
+    NAMES
+        .take()
+        .map(|listing| listing.names)
+        .unwrap_or_default()
+}
+
+/// Whether a page is laid out only for its names, to be dropped unseen: no
+/// picture is scaled, drawn or played for it, nor an icon.
+pub fn is_listing() -> bool {
+    NAMES.with_borrow(Option::is_some)
+}
+
+/// Whether a page laid out for its names gives its advanced ones too.
+pub fn listing_all() -> bool {
+    NAMES.with_borrow(|names| names.as_ref().is_some_and(|listing| listing.all))
+}
+
+fn gather(words: &str, button: bool) {
+    NAMES.with_borrow_mut(|names| {
+        if let Some(listing) = names {
+            listing.names.push(Named {
+                words: words.to_owned(),
+                button,
+            });
+        }
+    });
+}
+
+/// Gathers a setting's or a heading's name for [`listing`]: the kit's own
+/// do it themselves, a control drawn by hand says its own.
+pub fn note_name(words: &str) {
+    gather(words, false);
+}
+
+/// [`note_name`] for a button's.
+pub fn note_button(words: &str) {
+    gather(words, true);
+}
+
 /// A page's title: 24 px bold.
 pub fn title<'a, M: Clone + 'a>(
     theme: &Theme,
     label: impl text::IntoFragment<'a>,
 ) -> Element<'a, M> {
+    let label = label.into_fragment();
+    note_name(&label);
     text(label).size(24).font(BOLD).color(theme.text).into()
 }
 
@@ -91,6 +161,8 @@ pub fn heading<'a, M: Clone + 'a>(
     theme: &Theme,
     label: impl text::IntoFragment<'a>,
 ) -> Element<'a, M> {
+    let label = label.into_fragment();
+    note_name(&label);
     text(label)
         .size(12)
         .font(BOLD)
@@ -259,6 +331,7 @@ impl<'a, M: Clone + 'a> Switch<'a, M> {
     }
 
     pub fn view(self, look: Look<'_>) -> Element<'a, M> {
+        note_name(&self.label);
         let theme = look.theme;
         let enabled = self.message.is_some();
         let key = {
@@ -270,7 +343,7 @@ impl<'a, M: Clone + 'a> Switch<'a, M> {
         let keys = press(
             self.label.to_string(),
             Role::Switch(self.on),
-            theme.accent,
+            theme.text,
             self.message.clone(),
         )
         .round(4.0, 3.0);
@@ -391,7 +464,7 @@ pub fn tri_state<'a, M: Clone + 'a>(
         Tri::Allow => (crate::i18n::tr("Allow"), 3, Some(Tri::Pass), None),
     };
     let choose = |to: Option<Tri>| on.and_then(|on| to.map(on));
-    press(words, Role::Choice { at, of: 3 }, theme.accent, None)
+    press(words, Role::Choice { at, of: 3 }, theme.text, None)
         .choices(choose(before), choose(after))
         .round(6.0, 1.0)
         .wrap(face)
@@ -449,7 +522,7 @@ pub fn tri_line<'a, M: Clone + 'a>(
 /// (`widgets::motion::toggle`).
 pub fn toggle<'a, M: Clone + 'a>(theme: &Theme, on: bool, message: Option<M>) -> Element<'a, M> {
     // Without words of its own, the ones before it say what it is.
-    press("", Role::Switch(on), theme.accent, message.clone())
+    press("", Role::Switch(on), theme.text, message.clone())
         .round(TOGGLE_HEIGHT / 2.0, 1.0)
         .wrap(toggle_of(theme, on, message, 0))
 }
@@ -669,7 +742,7 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
             Role::List {
                 open: self.open && enabled,
             },
-            theme.accent,
+            theme.text,
             enabled.then(|| self.toggle.clone()),
         )
         .closes((self.open && enabled).then(|| self.toggle.clone()))
@@ -767,7 +840,7 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
                 let role = Role::Option {
                     chosen: chosen || ticked == Some(true),
                 };
-                let keys = press(option.clone(), role, theme.accent, Some(pick.clone()))
+                let keys = press(option.clone(), role, theme.text, Some(pick.clone()))
                     .closes(Some(self.toggle.clone()))
                     .round(4.0, 0.0);
                 rows = rows.push(
@@ -793,14 +866,13 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
                     ),
                 );
             }
-            let list: Element<'a, M> = iced::widget::opaque(
+            iced::widget::opaque(
                 container(scroll_view(rows).height(Length::Shrink))
                     .padding(8)
                     .max_height(LIST)
                     .width(Length::Fill)
                     .style(controls::menu_panel(theme)),
-            );
-            crate::widgets::motion::pop(list, 0, None)
+            )
         });
         Popover::new(keys.wrap(base), list, Side::Below)
             .width(Width::Same)
@@ -869,7 +941,7 @@ pub fn options<'a, M: Clone + 'a>(
         let keys = press(
             choice.title.to_string(),
             Role::Option { chosen: on },
-            theme.accent,
+            theme.text,
             message.clone(),
         )
         .round(6.0, 0.0);
@@ -991,6 +1063,7 @@ pub fn colour_card<'a, M: Clone + 'a>(
     code: text_input::TextInput<'a, M>,
 ) -> Element<'a, M> {
     let (raised, edge) = (theme.raised, theme.edge);
+    let pad = pad.ring(theme.accent);
     iced::widget::opaque(
         container(column![pad, code.size(14).padding([12, 12])].spacing(14))
             .padding(10)
@@ -1024,13 +1097,14 @@ pub fn colour_row<'a, M: Clone + 'a>(
     card: Option<Element<'a, M>>,
     close: M,
 ) -> Element<'a, M> {
+    note_name(name);
     let (edge, edge_lit) = (theme.line, theme.text);
     let open = card.is_some();
     let swatch = iced::widget::button(Space::new())
         .width(28)
         .height(28)
         .padding(0)
-        .on_press(pick)
+        .on_press(pick.clone())
         .style(move |_, status| iced::widget::button::Style {
             background: Some(colour.into()),
             border: crate::style::edge(
@@ -1043,6 +1117,12 @@ pub fn colour_row<'a, M: Clone + 'a>(
             ),
             ..Default::default()
         });
+    // Its card is a list of its own to the keys: Escape in it closes it, and
+    // they come back here.
+    let swatch = press(name, Role::List { open }, theme.text, Some(pick))
+        .closes(open.then(|| close.clone()))
+        .round(6.0, 1.0)
+        .wrap(swatch);
     let swatch: Element<'a, M> =
         crate::popover::Popover::new(swatch, card, crate::popover::Side::Below)
             .width(crate::popover::Width::Own(COLOUR_CARD))

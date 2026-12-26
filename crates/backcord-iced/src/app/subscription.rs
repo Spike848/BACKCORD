@@ -421,15 +421,17 @@ impl App {
                     }),
             );
         }
-        // A slowmode's countdown, or Send Queue's, a second at a time while
-        // one runs.
-        if !self.composer.slow_until.is_empty()
-            || crate::composer::queued_in(&self.client.state().messages).is_some()
-        {
-            subscriptions.push(
-                iced::time::every(std::time::Duration::from_secs(1))
-                    .map(|_| Message::Write(crate::composer::Event::SlowTick)),
-            );
+        // Send Queue's countdown, a second at a time while it holds messages,
+        // whose rows count too. A slowmode's counts by itself: once over, it's
+        // told.
+        let seconds = iced::time::every(std::time::Duration::from_secs(1));
+        if crate::composer::queued_in(&self.client.state().messages).is_some() {
+            subscriptions.push(seconds.map(|_| Message::Write(crate::composer::Event::SlowTick)));
+        } else if let Some(until) = crate::composer::slowed_until(&self.composer) {
+            subscriptions.push(seconds.with(until).filter_map(|(until, _)| {
+                (std::time::Instant::now() >= until)
+                    .then_some(Message::Write(crate::composer::Event::SlowTick))
+            }));
         }
         subscriptions.extend(crate::voice_note::subscription(self));
         subscriptions.extend(crate::sendguard::subscription(self));

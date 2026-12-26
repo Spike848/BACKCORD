@@ -328,7 +328,7 @@ impl<'a> View<'a> {
             crate::widgets::press::press(
                 tr(name),
                 crate::widgets::press::Role::Option { chosen },
-                theme.accent,
+                theme.text,
                 choice.map(|choice| message(Event::Choose(SettingsChoice::ProfileBanner(choice)))),
             )
             .round(8.0, -1.0)
@@ -388,7 +388,7 @@ impl<'a> View<'a> {
             let press = ready.then(|| message(event));
             let face = crate::widgets::press::key_button(
                 tip.as_str(),
-                theme.accent,
+                theme.text,
                 4.0,
                 press.clone(),
                 button(container(face).center(side))
@@ -530,7 +530,7 @@ impl<'a> View<'a> {
                 .into();
         let icon = crate::widgets::press::key_button(
             tr("Change Server Icon"),
-            theme.accent,
+            theme.text,
             18.0,
             (!core.saving && core.reading.is_none())
                 .then(|| message(Event::Pick(ServerPicture::Icon))),
@@ -1227,7 +1227,7 @@ impl<'a> View<'a> {
         };
         let face = crate::widgets::press::key_button(
             format!("{name}: {tip}"),
-            theme.accent,
+            theme.text,
             4.0,
             (!unlocked).then(|| message(Event::BoostServer)),
             face.padding(0)
@@ -1255,7 +1255,7 @@ impl<'a> View<'a> {
         .align_y(Alignment::Center);
         crate::widgets::press::key_button(
             tr("Unlock with Boosting"),
-            self.cx.look.theme.accent,
+            self.cx.look.theme.text,
             6.0,
             Some(message(Event::BoostServer)),
             button(
@@ -1393,7 +1393,7 @@ impl<'a> View<'a> {
         let theme = self.cx.look.theme;
         crate::widgets::press::key_button(
             tr("Learn more"),
-            theme.accent,
+            theme.text,
             4.0,
             Some(message(Event::Help(page))),
             button(text(tr("Learn more")).size(14))
@@ -1433,7 +1433,7 @@ impl<'a> View<'a> {
         let remove = filled.then(|| {
             container(crate::widgets::press::key_button(
                 tr("Remove"),
-                theme.accent,
+                theme.text,
                 4.0,
                 ready.then(|| message(Event::Remove(kind))),
                 button(text(tr("Remove")).size(14).font(SEMIBOLD))
@@ -1524,7 +1524,7 @@ impl<'a> View<'a> {
                 .into();
         crate::widgets::press::key_button(
             hint,
-            self.cx.look.theme.accent,
+            self.cx.look.theme.text,
             8.0,
             press.clone(),
             button(Hover::new(face, over))

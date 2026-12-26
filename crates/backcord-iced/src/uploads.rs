@@ -22,6 +22,7 @@ use iced::{
     widget::{Space, button, column, container, row, stack, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     after,
     app::{App, Message},
@@ -892,7 +893,8 @@ fn disc_button<'a>(
         .width(TILE_BUTTON)
         .height(TILE_BUTTON)
         .on_press(message)
-        .style(lit_style(Some(DISC), lit, TILE_BUTTON / 2.0));
+        .style(lit_style(Some(DISC), lit, TILE_BUTTON / 2.0))
+        .by_keys(label.as_str(), ctx.look.theme.text);
     iced::widget::tooltip(
         face,
         controls::tip(ctx.look.theme, label),

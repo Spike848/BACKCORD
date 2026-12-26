@@ -160,7 +160,7 @@ fn swatches<'a>(
         crate::widgets::press::press(
             words,
             crate::widgets::press::Role::Option { chosen: lit },
-            theme.accent,
+            theme.text,
             Some(message.clone()),
         )
         .round(11.0, -1.0)

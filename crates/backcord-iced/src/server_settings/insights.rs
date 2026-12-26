@@ -85,7 +85,7 @@ impl<'a> View<'a> {
                 crate::widgets::press::Role::Option {
                     chosen: tab == page.tab,
                 },
-                theme.accent,
+                theme.text,
                 Some(insights(InsightsInput::Tab(tab))),
                 button(words(tr(tab.name()), 14, ink).font(BOLD))
                     .padding([8, 14])

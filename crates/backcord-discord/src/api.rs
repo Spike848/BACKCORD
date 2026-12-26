@@ -3328,8 +3328,7 @@ impl Api {
     /// Deletes a message. One Discord no longer has is as good as deleted:
     /// another client, or a moderator, got there first.
     pub async fn delete(&self, channel: &str, message: &str) -> Result<()> {
-        let path = format!("/channels/{channel}/messages/{message}");
-        match self.empty(self.request(Method::DELETE, &path)).await {
+        match self.delete_there(channel, message).await {
             Err(error)
                 if error
                     .downcast_ref::<Refused>()
@@ -3339,6 +3338,13 @@ impl Api {
             }
             deleted => deleted,
         }
+    }
+
+    /// Deletes a message, and fails with Discord's 404 when it was gone
+    /// already: for a purge, which counts those it deleted itself.
+    pub async fn delete_there(&self, channel: &str, message: &str) -> Result<()> {
+        let path = format!("/channels/{channel}/messages/{message}");
+        self.empty(self.request(Method::DELETE, &path)).await
     }
 
     /// Deletes 2 to 100 messages of one server channel at once, none of

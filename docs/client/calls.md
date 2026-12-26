@@ -64,7 +64,10 @@ The call's views and what they do are in `call/`.
   is a light each person of the call has (`voice::Light`), not part of the
   state a call publishes: the ring, the glow and the voice rows read it as
   they're drawn (`call::lights::lamp`), so a change only redraws the windows
-  that showed it (`call::lights::follow`), with no view built. The tile keeps
+  that showed it (`call::lights::follow`), with no view built; with the GPU
+  only the rings, glows and names are painted again, unless the window also
+  shows a light in another way (a ring in two colours, a camera's own ring,
+  the voice popup, the overlay), which has it drawn whole. The tile keeps
   the theme's corners. At its foot, as Phoenix's, the name sits in a pill
   of dark glass as wide as it (`tile::chip`: 32 px high, its words 16 px, 12 px in
   from the tile's edges, 8 px on one under 160 px tall), on every tile, camera and

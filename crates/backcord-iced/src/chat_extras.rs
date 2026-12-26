@@ -23,6 +23,7 @@ use iced::{
     widget::{button, column, container, mouse_area, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls,
@@ -425,22 +426,21 @@ pub fn hidden_links<'a>(ctx: Ctx<'a>, message: &'a ChatMessage) -> Option<Elemen
                 button(text(link).size(12))
                     .padding(0)
                     .on_press(Message::Link(link.to_owned(), iced::Point::ORIGIN))
-                    .style(controls::ink_style(theme.link, theme.text)),
+                    .style(controls::ink_style(theme.link, theme.text))
+                    .by_keys(link, theme.text),
             );
         }
     }
+    let words = if shown {
+        tr("Hide link")
+    } else {
+        tr("Link hidden: click to show")
+    };
     lines = lines.push(
-        mouse_area(
-            text(if shown {
-                tr("Hide link")
-            } else {
-                tr("Link hidden: click to show")
-            })
-            .size(12)
-            .color(theme.muted),
-        )
-        .on_press(Message::ChatExtras(Event::Toggle(key)))
-        .interaction(iced::mouse::Interaction::Pointer),
+        mouse_area(text(words).size(12).color(theme.muted))
+            .on_press(Message::ChatExtras(Event::Toggle(key)))
+            .interaction(iced::mouse::Interaction::Pointer)
+            .by_keys(words, theme.text),
     );
     Some(lines.into())
 }
@@ -513,7 +513,10 @@ pub fn repeated_row<'a>(
         mouse_area(line)
             .on_press(Message::ChatExtras(Event::Toggle(key)))
             .interaction(iced::mouse::Interaction::Pointer)
-            .into(),
+            .by_keys(
+                format!("{} {}", tr("Repeated:"), message.body.trim()),
+                theme.text,
+            ),
     )
 }
 

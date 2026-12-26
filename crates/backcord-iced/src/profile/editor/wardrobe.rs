@@ -183,7 +183,7 @@ fn tile<'a>(
     let theme = ctx.look.theme;
     let (ground, hover, accent) = (theme.raised, theme.hover, theme.accent);
     let mut layers = stack![
-        press::press(words, role, accent, Some(press.clone()),)
+        press::press(words, role, theme.text, Some(press.clone()),)
             .round(RADIUS, -1.0)
             .wrap(
                 button(container(face).center(Length::Fill).clip(true))
@@ -779,7 +779,7 @@ pub(super) fn view<'a>(
     .on_press(message(Event::Wardrobe(None)));
     opaque(stack![
         opaque(backdrop),
-        container(opaque(card)).center(Length::Fill)
+        container(crate::widgets::motion::grow(opaque(card))).center(Length::Fill)
     ])
 }
 

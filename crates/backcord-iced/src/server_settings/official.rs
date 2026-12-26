@@ -147,7 +147,7 @@ impl<'a> View<'a> {
             crate::widgets::press::press(
                 words,
                 crate::widgets::press::Role::Option { chosen },
-                theme.accent,
+                theme.text,
                 ready.then(|| press.clone()),
             )
             .round(4.0, -1.0)

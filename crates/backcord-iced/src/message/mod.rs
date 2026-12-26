@@ -11,6 +11,7 @@ use iced::{
     widget::{Space, button, column, container, mouse_area, row, span, stack, text},
 };
 
+use crate::widgets::press::{ByKeys as _, Role};
 use crate::{
     app::{App, Message},
     controls::{self, placed},
@@ -480,7 +481,11 @@ pub fn message_content<'a>(
             .on_press(Message::Timeline(crate::timeline::Event::ToggleMedia(
                 message.item.clone(),
             )))
-            .interaction(iced::mouse::Interaction::Pointer),
+            .interaction(iced::mouse::Interaction::Pointer)
+            .by_keys(
+                backcord_iced_kit::i18n::tr("Media hidden: click to show"),
+                theme.text,
+            ),
         );
     }
     let gallery = if media_hidden {
@@ -574,20 +579,20 @@ pub fn message_content<'a>(
             // Hardening's Block embeds from unknown sites: a line that
             // shows it this once when clicked.
             if let Some(host) = crate::hardening::hidden_embed(message, place, embed) {
+                let words = backcord_iced_kit::i18n::t(format!("Embed from {host} hidden"));
                 content = content.push(
                     iced::widget::button(
-                        text(backcord_iced_kit::i18n::t(format!(
-                            "Embed from {host} hidden"
-                        )))
-                        .size(text_size(ctx))
-                        .color(ctx.look.theme.muted),
+                        text(words.clone())
+                            .size(text_size(ctx))
+                            .color(ctx.look.theme.muted),
                     )
                     .padding(0)
                     .on_press(Message::Hardening(crate::hardening::Global::ShowEmbed(
                         message.id.clone(),
                         place,
                     )))
-                    .style(|_, _| iced::widget::button::Style::default()),
+                    .style(|_, _| iced::widget::button::Style::default())
+                    .by_keys(words, ctx.look.theme.text),
                 );
                 continue;
             }
@@ -793,7 +798,8 @@ fn veiled_row<'a>(
     .padding(0)
     .width(Length::Fill)
     .on_press(Message::Timeline(crate::timeline::Event::Uncover(key)))
-    .style(|_, _| button::Style::default());
+    .style(|_, _| button::Style::default())
+    .by_keys(backcord_iced_kit::i18n::tr(tip), theme.text);
     let veil = iced::widget::tooltip(
         veil,
         controls::tip(theme, backcord_iced_kit::i18n::tr(tip)),
@@ -848,7 +854,8 @@ fn blocked_row<'a>(ctx: crate::ctx::Ctx<'a>, look: &RowLook) -> Element<'a, Mess
                 .on_press(Message::Timeline(crate::timeline::Event::ShowBlocked(
                     look.item.clone()
                 )))
-                .style(controls::ink_style(theme.link, theme.text)),
+                .style(controls::ink_style(theme.link, theme.text))
+                .by_keys(backcord_iced_kit::i18n::tr("Show it"), theme.text),
         ]
         .spacing(4)
         .height(LINE_HEIGHT)
@@ -964,7 +971,7 @@ fn terminal_reply<'a>(
                 Point::ORIGIN,
             ))
             .style(|_, _| button::Style::default())
-            .into(),
+            .by_keys(replying_to(reply), theme.text),
         None => line.into(),
     }
 }
@@ -1153,6 +1160,7 @@ fn reply_line<'a>(
                     1.0,
                 ),
                 tag,
+                theme.accent,
             ));
         }
     }
@@ -1186,9 +1194,18 @@ fn reply_line<'a>(
                 item.clone(),
             )))
             .style(|_, _| button::Style::default())
-            .into(),
+            .by_keys(replying_to(reply), theme.text),
         None => line.into(),
     }
+}
+
+/// What a reply's line, which goes to what it answers, is called to the keys.
+fn replying_to(reply: &chat::Reply) -> String {
+    format!(
+        "{}{}",
+        backcord_iced_kit::i18n::tr("Replying to "),
+        reply.author
+    )
 }
 
 /// What a message said before an edit, for Message Logger. Its spoilers
@@ -1218,7 +1235,7 @@ fn said_before<'a>(
         mouse_area(line)
             .interaction(iced::mouse::Interaction::Pointer)
             .on_press(Message::Timeline(crate::timeline::Event::Uncover(key)))
-            .into()
+            .by_keys(backcord_iced_kit::i18n::tr("Spoiler"), ctx.look.theme.text)
     } else {
         line.into()
     }
@@ -1248,7 +1265,7 @@ fn used_line<'a>(
         mouse_area(user)
             .interaction(iced::mouse::Interaction::Pointer)
             .on_press(Message::Timeline(Event::OpenPerson(id.to_owned())))
-            .into()
+            .by_keys_as(used.user.as_str(), Role::Link, theme.text, true)
     };
     let command = text(used.name.as_str())
         .size(14)
@@ -1265,7 +1282,7 @@ fn used_line<'a>(
                 .padding(0)
                 .on_press(Message::Timeline(Event::UseCommand(slash.to_owned())))
                 .style(controls::ink_style(theme.link, theme.text))
-                .into()
+                .by_keys(used.name.as_str(), theme.text)
         }
         _ => command.color(theme.link).into(),
     };
@@ -1553,7 +1570,7 @@ fn author_line<'a>(
             },
             1.0,
         );
-        line = line.push(crate::tag_card::opens(chip, tag));
+        line = line.push(crate::tag_card::opens(chip, tag, ctx.look.theme.text));
     }
     // OP gives way to the APP tag, as in Discord's client.
     if let Some(platforms) = ctx.platforms(&message.sender, 14, 1.0) {
@@ -1638,18 +1655,16 @@ fn folding<'a>(
     let item = ctx.row_item(index);
     let whole = ctx.lanes.timeline.revealed.contains(&fold_key(&item));
     let theme = ctx.look.theme;
-    let more = button(
-        text(if whole {
-            backcord_iced_kit::i18n::tr("Show less")
-        } else {
-            backcord_iced_kit::i18n::tr("Show more")
-        })
-        .size(text_size(ctx) * 0.875)
-        .font(SEMIBOLD),
-    )
-    .padding(0)
-    .on_press(Message::Timeline(crate::timeline::Event::Unfold(item)))
-    .style(controls::ink_style(theme.link, theme.text));
+    let words = if whole {
+        backcord_iced_kit::i18n::tr("Show less")
+    } else {
+        backcord_iced_kit::i18n::tr("Show more")
+    };
+    let more = button(text(words).size(text_size(ctx) * 0.875).font(SEMIBOLD))
+        .padding(0)
+        .on_press(Message::Timeline(crate::timeline::Event::Unfold(item)))
+        .style(controls::ink_style(theme.link, theme.text))
+        .by_keys(words, theme.text);
     let mut under = row![more].spacing(6).align_y(Alignment::Center);
     if let Some((edited, at)) = edited.filter(|_| !whole) {
         let mark = text(edited).size(10).color(theme.muted);
@@ -1704,7 +1719,8 @@ fn thread_chip<'a>(ctx: crate::ctx::Ctx<'a>, thread: &'a chat::ThreadLink) -> El
         .on_press(Message::Thread(crate::thread::Event::Open(
             thread.room.clone(),
         )))
-        .style(controls::outlined_lit_style(rest, lit, edge, edge, 8.0));
+        .style(controls::outlined_lit_style(rest, lit, edge, edge, 8.0))
+        .by_keys(thread.name.as_str(), theme.text);
     container(container(chip).max_width(EMBED_WIDTH))
         .padding(Padding::ZERO.top(4))
         .into()
@@ -1878,7 +1894,8 @@ fn publish_bump<'a>(
     let hide = button(text(backcord_iced_kit::i18n::tr("Don't show again")).size(14))
         .padding(0)
         .on_press(Message::Timeline(Event::PublishBump(None)))
-        .style(controls::ink_style(theme.link, theme.text));
+        .style(controls::ink_style(theme.link, theme.text))
+        .by_keys(backcord_iced_kit::i18n::tr("Don't show again"), theme.text);
     Some(
         row![
             ctx.look.glyph(Icon::Announcement, 16, theme.muted),
@@ -1915,7 +1932,13 @@ fn ephemeral_line<'a>(ctx: crate::ctx::Ctx<'a>, message: &ChatMessage) -> Elemen
         .style(controls::ink_style(
             if preview { theme.muted } else { theme.link },
             theme.text,
-        ));
+        ))
+        .by_keys_as(
+            backcord_iced_kit::i18n::tr("Dismiss message"),
+            Role::Button,
+            theme.text,
+            !preview,
+        );
     row![
         ctx.look.glyph(Icon::Eye, 16, theme.muted),
         text(backcord_iced_kit::i18n::tr("Only you can see this ·"))
@@ -1971,6 +1994,7 @@ fn forward_source<'a>(
     if words.is_empty() {
         return None;
     }
+    let label = words.clone();
     let words = text(words)
         .size(12)
         .font(MEDIUM)
@@ -1980,7 +2004,7 @@ fn forward_source<'a>(
             .padding(0)
             .on_press(Message::Link(link.clone(), Point::ORIGIN))
             .style(controls::ink_style(theme.muted, theme.text))
-            .into(),
+            .by_keys(label, theme.text),
         None => words.color(theme.muted).into(),
     };
     Some(container(shown).padding(Padding::ZERO.top(4)).into())

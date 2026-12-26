@@ -562,7 +562,7 @@ pub fn profile<'a>(
             links = links.push(match &link.url {
                 Some(url) => key_button(
                     link.name.clone(),
-                    theme.accent,
+                    theme.text,
                     2.0,
                     Some(Message::Link(url.clone(), iced::Point::ORIGIN)),
                     mouse_area(entry)
@@ -582,7 +582,7 @@ pub fn profile<'a>(
         let opens = Message::Profile(crate::profile::Event::Enlarge(None, true));
         lines = lines.push(key_button(
             tr("View Full Profile"),
-            theme.accent,
+            theme.text,
             2.0,
             Some(opens.clone()),
             mouse_area(words(

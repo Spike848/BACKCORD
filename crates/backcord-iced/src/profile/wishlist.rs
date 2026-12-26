@@ -564,7 +564,7 @@ fn tile<'a>(
     let ground = inks.tile;
     let card = container(key_button(
         product.name.as_str(),
-        theme.accent,
+        theme.text,
         RADIUS,
         Some(open),
         face,

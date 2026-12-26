@@ -22,6 +22,7 @@ use iced::{
     widget::{Space, button, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{Kind, action},
@@ -499,7 +500,15 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
                             radius: 9.0.into(),
                         },
                         ..button::Style::default()
-                    }),
+                    })
+                    .by_keys_as(
+                        format!("#{:02X}{:02X}{:02X}", colour[0], colour[1], colour[2]),
+                        crate::widgets::press::Role::Option {
+                            chosen: shown.colour == colour,
+                        },
+                        theme.text,
+                        true,
+                    ),
             );
         }
     }

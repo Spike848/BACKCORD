@@ -272,6 +272,8 @@ pub struct App {
     pub message_log: Option<crate::message_log::Shown>,
     /// Keyboard Combos, Discord's list of the shortcuts, while it's open.
     pub combos: bool,
+    /// The first steps, while they show after the first sign-in.
+    pub first_steps: Option<crate::first_steps::Shown>,
     /// Send Timestamps' dialog, while it's open (`quick_tools.rs`).
     pub stamp: Option<crate::quick_tools::Stamp>,
     /// The server left last, which Ctrl+Alt+Right goes back to from the
@@ -682,6 +684,7 @@ impl App {
             folder_colour: None,
             message_log: None,
             combos: false,
+            first_steps: None,
             stamp: None,
             last_server: None,
             modify_attachment: None,
@@ -803,6 +806,7 @@ impl App {
         if let Some(top) = top {
             self.focus_backstop(top);
         }
+        crate::first_steps::follow(self);
         let popups = self.follow_popups();
         let keys = self.follow_keys(popups);
         crate::web_video::follow(self);
@@ -1085,6 +1089,10 @@ impl App {
                 backcord_iced_kit::widgets::press::ask_menu(at);
                 Task::none()
             }
+            Message::LinkKey(at) => {
+                backcord_iced_kit::widgets::press::ask_press(at);
+                Task::none()
+            }
             Message::Bell => {
                 // Under the bell, 6 px down.
                 let at = crate::header_popovers::header_button(self)
@@ -1119,6 +1127,7 @@ impl App {
                 self.combos = open;
                 Task::none()
             }
+            Message::FirstSteps(event) => crate::first_steps::update(self, event),
             Message::ModifyAttachment(event) => crate::modify_attachment::update(self, event),
             Message::FileView(event) => crate::file_view::update(self, event),
             Message::SecretChat(event) => crate::secret_chat::update(self, event),
@@ -1128,7 +1137,6 @@ impl App {
             Message::LinkCheck(event) => crate::link_check::update(self, event),
             Message::Look(event) => crate::look_plugins::update(self, event),
             Message::TextTool(event) => crate::text_tools::update(self, event),
-            Message::TextExtras(event) => crate::writing_extras::update(self, event),
             Message::StatusCycler(event) => crate::status_cycler::update(self, event),
             Message::RiskyTick => crate::risky_tick::tick(self),
             Message::AutoPurgeTick => crate::auto_purge::tick(self),
@@ -1143,25 +1151,10 @@ impl App {
             Message::Gallery(event) => self.gallery_event(event),
             Message::RiskyJob(job) => crate::settings::run_risky_job(self, job),
             Message::ToolJob(job) => crate::settings::run_tool_job(self, job),
-            Message::SmallTools(event) => crate::small_tools::update(self, event),
-            Message::ImageExtras(event) => crate::image_extras::update(self, event),
-            Message::ComposeExtras(event) => crate::compose_extras::update(self, event),
-            Message::ReplyExtras(event) => crate::reply_extras::update(self, event),
-            Message::OutsideServices(event) => crate::outside_services::update(self, event),
-            Message::InspectTools(event) => crate::inspect_tools::update(self, event),
-            Message::CallExtras(event) => crate::call_extras::update(self, event),
-            Message::SoundExtras(event) => crate::sound_extras::update(self, event),
-            Message::ChannelExtras(event) => crate::channel_extras::update(self, event),
-            Message::AutomationExtras(event) => crate::automation_extras::update(self, event),
-            Message::LookExtras(event) => crate::look_extras::update(self, event),
-            Message::SystemTools(event) => crate::system_tools::update(self, event),
-            Message::WebExtras(event) => crate::web_extras::update(self, event),
-            Message::CallTools(event) => crate::call_tools::update(self, event),
-            Message::FunExtras(event) => crate::fun_extras::update(self, event),
-            Message::DeveloperTools(event) => crate::developer_tools::update(self, event),
-            Message::OutsideWindow(event) => crate::outside_window::update(self, event),
+            message @ plugin_batches!(any_batch messages) => {
+                crate::plugin_batches::update(self, message)
+            }
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
-            Message::CallRules(event) => crate::call_rules::update(self, event),
             Message::RiskyNotice(notice) => {
                 self.client
                     .dispatch(backcord_core::application::Action::Notice(notice));

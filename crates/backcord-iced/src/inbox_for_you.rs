@@ -14,6 +14,7 @@ use iced::{
     widget::{Column, Space, button, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::lit_style,
@@ -91,7 +92,8 @@ fn card<'a>(app: &'a App, item: &'a ForYou) -> Element<'a, Message> {
             .padding(8)
             .width(Length::Fill)
             .on_press(Message::Bar(Event::InboxForYou(item.id.clone())))
-            .style(lit_style(Some(theme.wash(0.03)), theme.wash(0.06), 10.0)),
+            .style(lit_style(Some(theme.wash(0.03)), theme.wash(0.06), 10.0))
+            .by_keys(item.name.as_str(), theme.text),
         inbox_tool(
             app,
             Icon::X,

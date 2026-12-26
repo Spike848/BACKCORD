@@ -23,7 +23,7 @@ use crate::{
     picker::{Tab, Target},
     pictures::Icon,
     style::blend,
-    widgets::{Anchor, Hooks, Place, Stateless, Wrap, motion},
+    widgets::{Anchor, Hooks, Place, Stateless, Wrap, ghost, motion},
 };
 
 /// How far a menu stays in from the window's edges.
@@ -2421,6 +2421,9 @@ impl<'a> View<'a> {
             let lift = PAD + menu.scrolled;
             let rows: Element<'a, Message> =
                 motion::pop(self.submenu_view(menu, sub), sub as u64, Some(menu.at));
+            // It goes by itself as the pointer leaves its row, the menu open.
+            let shut = ghost::Leave::Shut(motion::Kind::Menu);
+            let rows = ghost::leaves_apart(rows, "submenu", sub as u64, shut);
             place = place.beside(opaque(rows), path, lift, SUB_GAP);
         }
         Some(place.into())

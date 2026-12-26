@@ -73,6 +73,33 @@ theme a layout names.
 it, then runs the Discord service tests unless it's given `--fast` without
 `--fake`; see [building](../building.md#checks).
 
+## Two people in a call
+
+`crates/backcord-discord/tests/voice_bench/` puts two of BACKCORD's own voice
+connections in a call with each other: `cargo test -p backcord-discord --test
+voice_bench`, and any run of the workspace's tests. It needs no Discord, no
+fake of it, no sound device and no camera.
+
+- `server.rs` is a voice server on loopback: the voice gateway's version 8 as
+  far as two people need it, and a UDP relay between them, with one transport
+  key for all and DAVE off. It forwards a camera only to those who asked. It
+  can close someone's connections with one of Discord's codes, stop hearing
+  them, or damage a viewer's next frames past what a resend repairs.
+- `line.rs` is each person's internet line, which loses, delays and reorders
+  datagrams by seeded dice, or is cut.
+- `person.rs` is a person: a tone for a voice, a camera or a stream of
+  numbered pictures (`picture.rs`), and what they heard and were shown. A
+  picture that comes damaged, builds on one that never came, or belongs to a
+  camera already replaced fails the test.
+
+Its tests talk both ways, over good lines and bad ones, move the call to
+another server, change the network under it, turn a camera off and on and
+start a stream again a hundred times each, and lose a still screen's picture
+twice. They wait for things to happen, for up to 20 s, and never measure how
+long they took. The pictures are no real video: what a tile shows after a
+camera went off and on is tested in `discord_video.rs` of the core, with
+real H264.
+
 `tests/labels.rs` reads the window's and the kit's sources for each literal
 `tr("...")` label and fails for one with no line in
 `crates/backcord-iced-kit/src/i18n.tsv`, which would show in English in the

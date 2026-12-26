@@ -458,9 +458,11 @@ pub fn take_start_action(app: &mut App) -> Task<Message> {
     }
 }
 
-/// `--repair`: puts `layout.json`'s checked copy back in `root`.
+/// `--repair`: puts `layout.json`'s checked copy back in `root`, with App
+/// Lock as it is now.
 pub fn repair(root: &Path) -> Result<(), String> {
-    startup_integrity::repair(root, LAYOUT)
+    let lock = &backcord_core::app_lock_file::KEYS;
+    startup_integrity::repair(root, LAYOUT, lock, &[backcord_core::layout_file::LAST])
 }
 
 #[cfg(test)]

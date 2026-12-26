@@ -1020,6 +1020,9 @@ fn fitted(square: &image::RgbaImage, side: u32) -> iced::advanced::image::Handle
 /// BACKCORD's logo, `side` pixels square, as the DM home's face: made
 /// once for each size asked, so each is as sharp as its size.
 pub(crate) fn home_logo(side: u32) -> Option<iced::advanced::image::Handle> {
+    if crate::form::is_listing() {
+        return None;
+    }
     type Made = Vec<(u32, Option<iced::advanced::image::Handle>)>;
     static LOGOS: std::sync::Mutex<Made> = std::sync::Mutex::new(Vec::new());
     let mut logos = LOGOS
@@ -1083,6 +1086,9 @@ pub(crate) fn theme_logo(theme: &str, side: u32) -> Option<iced::advanced::image
     let Some((key, bytes, _)) = own_logo(theme) else {
         return home_logo(side);
     };
+    if crate::form::is_listing() {
+        return None;
+    }
     thread_local! {
         static LOGOS: RefCell<HashMap<(&'static str, u32), Option<iced::advanced::image::Handle>>> =
             RefCell::default();
@@ -2650,7 +2656,7 @@ impl<'a> View<'a> {
             selected: marks.selected,
         };
         let keys =
-            press(marks.name, role, theme.accent, Some(opens)).round(icon_radius(RADIUS), RING_GAP);
+            press(marks.name, role, theme.text, Some(opens)).round(icon_radius(RADIUS), RING_GAP);
         let mut tile = mouse_area(face)
             .interaction(iced::mouse::Interaction::Pointer)
             .on_enter(Message::Rail(Event::Point(id.clone(), true)))

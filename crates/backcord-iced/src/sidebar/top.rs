@@ -6,6 +6,7 @@ use iced::{
     widget::{Space, button, column, container, row, stack, text, text_input},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{bar, lit_style},
@@ -217,6 +218,6 @@ impl<'a> super::View<'a> {
         .on_press(Message::Side(Event::Header))
         // No box behind it, pointed at or open (the user's choice).
         .style(lit_style(None, Color::TRANSPARENT, 6.0))
-        .into()
+        .by_keys(head.name.as_str(), theme.text)
     }
 }

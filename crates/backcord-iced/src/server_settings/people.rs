@@ -985,7 +985,7 @@ impl<'a> View<'a> {
         let id = person.id.as_str();
         let face = crate::widgets::press::key_button(
             person.name.as_str(),
-            look.theme.accent,
+            look.theme.text,
             8.0,
             Some(local(Event::Open(person.id.clone()))),
             button(
@@ -1038,7 +1038,7 @@ impl<'a> View<'a> {
                     crate::widgets::press::Role::List {
                         open: self.s.open == Some(drop),
                     },
-                    theme.accent,
+                    theme.text,
                     Some(toggle.clone()),
                 )
                 .round(4.0, -1.0)
@@ -1178,7 +1178,7 @@ impl<'a> View<'a> {
                 crate::widgets::press::press(
                     (number + 1).to_string(),
                     crate::widgets::press::Role::Option { chosen: shown },
-                    theme.accent,
+                    theme.text,
                     press.clone(),
                 )
                 .round(BUTTON / 2.0, -1.0)

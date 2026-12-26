@@ -30,6 +30,7 @@ How it's made:
 | Doc | What it covers |
 | --- | --- |
 | [How the client is built](structure.md) | `App`, messages, areas and screens, where code goes, adding a screen |
+| [Adding a plug-in](plugins.md) | The batches of plug-ins, the list they are in, and what a new one needs |
 | [The kit](kit.md) | The widgets, styles, fonts and icons screens are built from |
 | [The vendored toolkit](toolkit.md) | The patches to iced's renderers and cosmic-text |
 | [Tests](tests.md) | The headless simulator, where a test goes and what to know writing one |

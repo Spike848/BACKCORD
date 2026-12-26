@@ -105,11 +105,21 @@ pub fn restore_if_broken(root: &Path, name: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// `--repair`: puts the checked copy back whatever the file is like.
-pub fn repair(root: &Path, name: &str) -> Result<(), String> {
+/// `--repair`: puts the checked copy back whatever the file is like, but
+/// for the keys `stay` names, which stay as they are now: the copy may be
+/// from before App Lock had its password. When the file doesn't read, they're
+/// as the first of `else_in`'s files that does has them.
+pub fn repair(root: &Path, name: &str, stay: &[&str], else_in: &[&str]) -> Result<(), String> {
     let copy = verified_copy(root, name).ok_or_else(|| {
         format!("no checked copy of {name}: turn on Startup Integrity Check first")
     })?;
+    let now = std::iter::once(&name)
+        .chain(else_in)
+        .find_map(|name| object(&std::fs::read(root.join(name)).ok()?));
+    let copy = match now {
+        Some(now) => keeping(copy, &now, stay)?,
+        None => copy,
+    };
     let path = root.join(name);
     if let Ok(bytes) = std::fs::read(&path)
         && bytes != copy
@@ -117,6 +127,28 @@ pub fn repair(root: &Path, name: &str) -> Result<(), String> {
         let _ = std::fs::write(root.join(format!("{name}.broken")), bytes);
     }
     std::fs::write(&path, copy).map_err(|error| error.to_string())
+}
+
+type Settings = serde_json::Map<String, serde_json::Value>;
+
+fn object(bytes: &[u8]) -> Option<Settings> {
+    serde_json::from_slice(bytes).ok()
+}
+
+/// `copy` with the keys `stay` names as `now` has them, or without those it
+/// hasn't.
+fn keeping(copy: Vec<u8>, now: &Settings, stay: &[&str]) -> Result<Vec<u8>, String> {
+    let mut settings = object(&copy).unwrap_or_default();
+    if stay.iter().all(|key| settings.get(*key) == now.get(*key)) {
+        return Ok(copy);
+    }
+    for key in stay {
+        match now.get(*key) {
+            Some(value) => settings.insert((*key).to_owned(), value.clone()),
+            None => settings.remove(*key),
+        };
+    }
+    serde_json::to_vec(&settings).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -153,7 +185,7 @@ mod tests {
         std::fs::write(root.join("layout.json.copy"), br#"{"theme":"evil"}"#).unwrap();
         std::fs::write(&path, b"").unwrap();
         assert_eq!(restore_if_broken(root, "layout.json"), None);
-        assert!(repair(root, "layout.json").is_err());
+        assert!(repair(root, "layout.json", &[], &[]).is_err());
 
         forget(root, "layout.json");
         assert!(!kept(root, "layout.json"));
@@ -167,7 +199,43 @@ mod tests {
         back_up(root, "layout.json").unwrap();
         std::fs::write(root.join("layout.json"), b"not json").unwrap();
         assert!(back_up(root, "layout.json").is_err());
-        assert!(repair(root, "layout.json").is_ok());
+        assert!(repair(root, "layout.json", &[], &[]).is_ok());
         assert_eq!(std::fs::read(root.join("layout.json")).unwrap(), b"{}");
+    }
+
+    /// `backcord --repair` put back a copy from before App Lock was set, and
+    /// BACKCORD opened without its password.
+    #[test]
+    fn a_copy_put_back_keeps_the_app_lock_of_now() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let (name, last) = ("layout.json", "layout.json.last");
+        let keys = &crate::app_lock_file::KEYS;
+        let path = root.join(name);
+        let read = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+        };
+        let locked = r#"{"app_lock":true,"app_lock_password_hash":"new","theme":"light"}"#;
+        std::fs::write(&path, r#"{"theme":"dark"}"#).unwrap();
+        back_up(root, name).unwrap();
+        std::fs::write(&path, locked).unwrap();
+        repair(root, name, keys, &[last]).unwrap();
+        let kept = serde_json::json!(
+            {"app_lock": true, "app_lock_password_hash": "new", "theme": "dark"}
+        );
+        assert_eq!(read(), kept);
+        // Broken, it's as the last start read it.
+        std::fs::write(&path, "{broken").unwrap();
+        std::fs::write(root.join(last), locked).unwrap();
+        repair(root, name, keys, &[last]).unwrap();
+        assert_eq!(read(), kept);
+        // Taken away since the copy was made, it doesn't come back.
+        back_up(root, name).unwrap();
+        std::fs::write(&path, r#"{"app_lock":true}"#).unwrap();
+        repair(root, name, keys, &[last]).unwrap();
+        assert_eq!(
+            read(),
+            serde_json::json!({"app_lock": true, "theme": "dark"})
+        );
     }
 }

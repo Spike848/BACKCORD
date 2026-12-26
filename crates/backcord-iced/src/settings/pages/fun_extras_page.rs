@@ -11,10 +11,14 @@ use iced::{
     widget::{row, text},
 };
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     ctx::Cx,
@@ -92,6 +96,35 @@ impl FunExtras {
             FunExtras::IdleGames => PluginGroup::Activity,
             FunExtras::Playground => PluginGroup::Tools,
         }
+    }
+}
+
+impl BatchPlugin for FunExtras {
+    const BACKUP: &'static [Backed] = &[
+        ("animated_background", Safe, &[("fx_*", Safe)]),
+        ("messenger_skin", Safe, &[("msn_*", Safe)]),
+        ("retro_discord", Safe, &[("retro_*", Safe)]),
+        ("idle_games", Safe, &[]),
+        (
+            "plugin_playground",
+            Safe,
+            &[("play_name", Safe), ("play_perms", Ask), ("play_code", Ask)],
+        ),
+    ];
+
+    fn home(self) -> Option<Section> {
+        match self {
+            FunExtras::Background | FunExtras::Messenger | FunExtras::Retro => {
+                Some(Section::Appearance)
+            }
+            FunExtras::Playground => Some(Section::Tools),
+            FunExtras::IdleGames => None,
+        }
+    }
+
+    /// The background's GPU work is the main window's alone.
+    fn main_window_only(self) -> bool {
+        self == FunExtras::Background
     }
 }
 
@@ -188,24 +221,6 @@ fn on_unless_off(prefs: &Prefs, key: &str) -> bool {
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn fun_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        FunExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::FunExtras(Setting::On(*plugin, !on)),
-                    Some(Extra::FunExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     #[allow(
         clippy::too_many_lines,

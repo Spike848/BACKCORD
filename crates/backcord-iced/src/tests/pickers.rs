@@ -241,7 +241,8 @@ fn ctrl_g_closes_the_gif_picker_its_search_passing_it_on() {
     );
 }
 
-/// The picker grows out of its button as Phoenix's does, and goes at once.
+/// The picker grows out of its button as Phoenix's does, and its state goes
+/// at once: only its last drawing closes.
 #[test]
 fn the_picker_opens_as_a_popup_and_goes_at_once() {
     let (mut app, _folder) = preview();

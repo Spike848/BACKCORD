@@ -30,13 +30,18 @@ fn running() -> std::sync::MutexGuard<'static, HashMap<String, Arc<AtomicBool>>>
 /// one runs there still. A run asked to stop, as switching accounts or
 /// signing out asks, ends only after the deletion it's on, which Discord's
 /// rate limits can stretch to seconds.
-fn claim(key: &str, stop: &Arc<AtomicBool>) -> bool {
+pub(super) fn claim(key: &str, stop: &Arc<AtomicBool>) -> bool {
     let mut running = running();
     if running.contains_key(key) {
         return false;
     }
     running.insert(key.to_owned(), stop.clone());
     true
+}
+
+/// Gives `key` back: its run has ended.
+pub(super) fn release(key: &str) {
+    running().remove(key);
 }
 
 /// Why a run can't start where the last one hasn't ended yet. It used to

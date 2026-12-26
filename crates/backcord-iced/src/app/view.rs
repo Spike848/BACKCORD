@@ -15,7 +15,7 @@ use crate::{
     fonts,
     picker::{self, Target},
     theme::Theme,
-    widgets::{Anchor, Place, ghost::Leave},
+    widgets::{Anchor, Place, ghost::shuts, motion::Kind},
 };
 
 use super::{
@@ -255,10 +255,10 @@ impl App {
             if self.cards.role_over {
                 role_over = Some(role);
             } else {
-                layers = layers.extend(
-                    role.into_iter()
-                        .map(|layer| self.popup(L(Layer::RoleCard), layer)),
-                );
+                let [behind, card] = role;
+                layers = layers
+                    .push(behind)
+                    .push(self.popup(L(Layer::RoleCard), card));
             }
         }
         if let Some(card) = crate::profile::card_view(self.ctx()) {
@@ -388,30 +388,25 @@ impl App {
         if let Some(editor) = crate::profile::editor::profile_editor_view(self.ctx()) {
             layers = layers.push(self.popup(L(Layer::ProfileEditor), editor));
         }
-        if let Some(role) = role_over {
-            layers = layers.extend(
-                role.into_iter()
-                    .map(|layer| self.popup(L(Layer::RoleCard), layer)),
-            );
+        if let Some([behind, card]) = role_over {
+            layers = layers
+                .push(behind)
+                .push(self.popup(L(Layer::RoleCard), card));
         }
         // A mutual server's, over the profile that lists it.
-        if let Some(server) =
+        if let Some([behind, card]) =
             crate::info_cards::server_layers(&self.cards, &self.profiles, self.ctx())
         {
-            layers = layers.extend(
-                server
-                    .into_iter()
-                    .map(|layer| self.popup(L(Layer::ServerCard), layer)),
-            );
+            layers = layers
+                .push(behind)
+                .push(self.popup(L(Layer::ServerCard), card));
         }
-        if let Some(expression) =
+        if let Some([behind, card]) =
             crate::info_cards::expression_layers(&self.cards, &self.profiles, self.ctx())
         {
-            layers = layers.extend(
-                expression
-                    .into_iter()
-                    .map(|layer| self.popup(L(Layer::ExpressionCard), layer)),
-            );
+            layers = layers
+                .push(behind)
+                .push(self.popup(L(Layer::ExpressionCard), card));
         }
         // A server tag's, over the profile or the messages it's on.
         if let Some(card) = self.win.tag_card.get().or(self.win.tag_card.leaving()) {
@@ -424,10 +419,10 @@ impl App {
         if let Some(popover) = crate::status::popover_view(&self.status, self.ctx()) {
             layers = layers
                 .push(outside(Message::Status(crate::status::Event::Close), false))
-                .push(popover);
+                .push(self.popup(L(Layer::AccountPopover), popover));
         }
         if let Some(gallery) = crate::gallery::view(self) {
-            layers = layers.push(gallery);
+            layers = layers.push(self.popup(L(Layer::Gallery), gallery));
         }
         if let Some(dialog) = crate::status::dialog_view(&self.status, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::StatusEditor), dialog));
@@ -464,7 +459,7 @@ impl App {
                 .push(place);
         }
         if let Some(popout) = crate::search_popout::view(self.ctx()) {
-            layers = layers.push(popout);
+            layers = layers.push(shuts(popout, "search-popout", 0, Kind::Menu));
         }
         if let Some(dialog) = crate::search_filters::view(self.ctx()) {
             layers = layers.push(self.popup(L(Layer::SearchFilters), dialog));
@@ -475,21 +470,22 @@ impl App {
             layers = layers.push(self.popup(L(Layer::HeaderPopover), popover));
         }
         if let Some(modal) = crate::bot_modal::view(&self.modal, self.ctx()) {
-            layers = layers.push(modal);
+            layers = layers.push(self.popup(L(Layer::Modal), modal));
         }
         if let Some(viewer) = crate::image_viewer::view(&self.viewer, self.ctx()) {
             let viewer = crate::widgets::motion::fade(viewer);
             layers = layers.push(self.popup(L(Layer::Viewer), viewer));
         }
         if let Some(icon) = crate::icon_viewer::view(&self.icon, self.ctx()) {
-            layers = layers.push(icon);
+            let icon = crate::widgets::motion::fade(icon);
+            layers = layers.push(self.popup(L(Layer::IconViewer), icon));
         }
         if let Some(panel) = crate::format::view(self.format.as_ref(), self.window, self.ctx()) {
             layers = layers
                 .push(backcord_iced_kit::controls::menu_outside(Message::Format(
                     crate::format::Event::Close,
                 )))
-                .push(panel);
+                .push(shuts(panel, "format", 0, Kind::Menu));
         }
         // Under the menu, for its Add Role.
         if let Some(window) = crate::mod_view::view(self.ctx()) {
@@ -501,7 +497,7 @@ impl App {
             .as_ref()
             .and_then(|menu| crate::menus::view(menu, self.ctx()))
         {
-            let menu = crate::widgets::ghost::leaves(menu, "menu", 0, 0, Leave::Fade);
+            let menu = shuts(menu, "menu", 0, Kind::Menu);
             layers = layers
                 .push(backcord_iced_kit::controls::menu_outside(Message::Menu(
                     crate::menus::Event::Close,
@@ -542,6 +538,9 @@ impl App {
         }
         if let Some(dialog) = crate::shortcuts::view(self.ctx(), self.combos) {
             layers = layers.push(self.popup(L(Layer::Combos), dialog));
+        }
+        if let Some(dialog) = crate::first_steps::view(self.first_steps.as_ref(), self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::FirstSteps), dialog));
         }
         if let Some(dialog) =
             crate::modify_attachment::view(self.modify_attachment.as_ref(), self.ctx())
@@ -602,10 +601,10 @@ impl App {
             layers = layers.push(self.popup(L(Layer::SecretChat), dialog));
         }
         if let Some(modal) = crate::dialogs::delete_view(self.confirm_focus, self.ctx()) {
-            layers = layers.push(modal);
+            layers = layers.push(self.popup(L(Layer::ConfirmDelete), modal));
         }
         if let Some(modal) = crate::dialogs::ask_view(self.ctx()) {
-            layers = layers.push(modal);
+            layers = layers.push(self.popup(L(Layer::AskMessage), modal));
         }
         if let Some(dialog) = crate::reminders::view(self.ctx()) {
             layers = layers.push(self.popup(L(Layer::CustomReminder), dialog));
@@ -645,7 +644,7 @@ impl App {
         }
         // A call ringing, over the screens that cover the window too.
         if let Some(incoming) = crate::call::dm::incoming_view(self) {
-            layers = layers.push(incoming);
+            layers = layers.push(shuts(incoming, "incoming", 0, Kind::Menu));
         }
         if let Some(prompt) = crate::mfa::view(&self.mfa, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Mfa), prompt));
@@ -681,11 +680,11 @@ impl App {
                 down: arrow(crate::pictures::Icon::ChevronDown),
             },
         );
-        // What just closed fades out over it.
+        // What just closed goes over it.
         let content = crate::widgets::ghost::host(content, self.backdrop.capturing);
         // Round the title bar's too, whose place moves the content's.
         crate::web_video::host(
-            self.frame_layers(content),
+            crate::widgets::ghost::host_over(self.frame_layers(content), self.backdrop.capturing),
             self.playback.web.as_ref(),
             // Over the window: the web view, a window of its own over
             // BACKCORD's, would show through it. The picker over the list
@@ -720,10 +719,10 @@ impl App {
             layers = layers.push(notices);
         }
         if open && let Some(inbox) = crate::window_bar::inbox_view(self) {
-            layers = layers.push(inbox);
+            layers = layers.push(self.popup_over(Layer::Inbox, inbox));
         }
         if open && let Some(closed) = crate::tabs::popout_view(self) {
-            layers = layers.push(closed);
+            layers = layers.push(self.popup_over(Layer::TabsClosed, closed));
         }
         // Past the inbox too, whose buttons Tab goes among.
         layers = layers.push(container(Space::new()).id(iced::widget::Id::new(super::focus::END)));
@@ -732,7 +731,7 @@ impl App {
         }
         // Parla con Loquendo's panel, floating over the rest.
         if open && let Some(panel) = crate::tts_panel::view(self) {
-            layers = layers.push(panel);
+            layers = layers.push(self.popup_over(Layer::TtsPanel, panel));
         }
         // DevTools over everything but the edges that resize the window.
         if open && let Some(panel) = crate::devtools::view(self) {

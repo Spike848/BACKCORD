@@ -1343,6 +1343,7 @@ impl<'a> Page<'a> {
         parts: Vec<Element<'a, Message>>,
         more: Option<(u8, Vec<Element<'a, Message>>)>,
     ) -> Element<'a, Message> {
+        form::note_name(title);
         let theme = self.cx.look.theme;
         let words = column![
             text(title).size(16).font(BOLD).color(theme.text),
@@ -1407,7 +1408,7 @@ impl<'a> Page<'a> {
             } else {
                 "More options"
             }),
-            theme.accent,
+            theme.text,
             6.0,
             Some(theme_message(Event::More(bit))),
             button(
@@ -1689,7 +1690,7 @@ impl<'a> Page<'a> {
         let face = crate::widgets::press::press(
             name.to_owned(),
             crate::widgets::press::Role::Option { chosen: current },
-            accent,
+            theme.text,
             Some(theme_message(Event::Choose(id.to_owned()))),
         )
         .round(10.0, -1.0)
@@ -1781,6 +1782,7 @@ impl<'a> Page<'a> {
         label: &'static str,
         about: &'static str,
     ) -> Element<'a, Message> {
+        form::note_name(backcord_iced_kit::i18n::tr(label));
         let theme = self.cx.look.theme;
         let shown = chosen.colour(index).map_or(Color::TRANSPARENT, color);
         let open = self.s.quick.as_ref().filter(|(at, _, _)| *at == index);
@@ -1790,7 +1792,7 @@ impl<'a> Page<'a> {
             crate::widgets::press::Role::List {
                 open: open.is_some(),
             },
-            theme.accent,
+            theme.text,
             Some(theme_message(Event::QuickPick(
                 open.is_none().then_some(index),
             ))),
@@ -2036,7 +2038,7 @@ fn copy_name(name: &str) -> String {
 
 /// A theme's small window, 78 px tall: the rail with three servers, the
 /// sidebar's channels, two messages and the composer, in its colours.
-fn preview<'a>(palette: &palette::Theme, width: f32) -> Element<'a, Message> {
+pub(crate) fn preview<'a>(palette: &palette::Theme, width: f32) -> Element<'a, Message> {
     let c = |colour| color(colour);
     let (rail, sidebar, chat, raised, accent, ink, muted) = (
         c(palette.rail),
@@ -2784,7 +2786,7 @@ fn swatches<'a>(
         crate::widgets::press::press(
             words,
             crate::widgets::press::Role::Option { chosen: lit },
-            theme.accent,
+            theme.text,
             Some(message.clone()),
         )
         .round(11.0, -1.0)

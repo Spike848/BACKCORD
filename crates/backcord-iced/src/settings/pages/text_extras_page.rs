@@ -8,9 +8,13 @@
 use backcord_iced_kit::i18n::tr;
 use iced::Element;
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Here, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{app::Message, ctx::Cx, form, layout::Prefs, text_extras};
 
 /// One of them.
@@ -157,8 +161,36 @@ impl TextExtras {
             TextExtras::SkipConfirmations | TextExtras::ConfirmFirst => PluginGroup::Tools,
         }
     }
+}
 
-    /// Whether its card has a gear: those with something to choose.
+impl BatchPlugin for TextExtras {
+    const BACKUP: &'static [Backed] = &[
+        ("ansi_colours", Safe, &[]),
+        ("custom_quote", Safe, &[("quote_format", Safe)]),
+        ("external_editor", Safe, &[("editor_command", Here)]),
+        ("highlight_words", Safe, &[("highlight_colour", Safe)]),
+        ("local_message_edit", Safe, &[]),
+        (
+            "skip_confirmations",
+            Ask,
+            &[("keep_delete_question", Ask), ("keep_block_question", Ask)],
+        ),
+        (
+            "confirm_first",
+            Safe,
+            &[
+                ("no_reaction_question", Safe),
+                ("no_call_question", Safe),
+                ("confirm_reaction_days", Safe),
+            ],
+        ),
+        ("script_badge", Safe, &[("scripts_read", Safe)]),
+        ("greentext", Safe, &[]),
+        ("bridge_names", Safe, &[("bridge_origins", Safe)]),
+        ("autosave_files", Ask, &[("autosave_folder", Ask)]),
+        ("colour_text", Safe, &[]),
+    ];
+
     fn has_settings(self) -> bool {
         !matches!(
             self,
@@ -167,6 +199,27 @@ impl TextExtras {
                 | TextExtras::Greentext
                 | TextExtras::ColourText
         )
+    }
+
+    fn home(self) -> Option<Section> {
+        match self {
+            TextExtras::SkipConfirmations | TextExtras::ConfirmFirst => Some(Section::Advanced),
+            TextExtras::AnsiColours
+            | TextExtras::ColourText
+            | TextExtras::Greentext
+            | TextExtras::HighlightWords
+            | TextExtras::ScriptBadge
+            | TextExtras::BridgeNames
+            | TextExtras::CustomQuote
+            | TextExtras::LocalEdit
+            | TextExtras::ExternalEditor
+            | TextExtras::AutoSaveFiles => None,
+        }
+    }
+
+    /// A file is saved once.
+    fn main_window_only(self) -> bool {
+        self == TextExtras::AutoSaveFiles
     }
 }
 
@@ -294,24 +347,6 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn text_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        TextExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::TextExtras(Setting::On(*plugin, !on)),
-                    plugin.has_settings().then_some(Extra::TextExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn text_extras_extra(
         self,

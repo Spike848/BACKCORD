@@ -18,7 +18,7 @@ use backcord_discord::{
 };
 use serde_json::{Value, json};
 
-use crate::{outside_window_prefs, runtime::BackgroundRuntime};
+use crate::{app_lock_file, outside_window_prefs, runtime::BackgroundRuntime};
 
 /// The first argument that starts it.
 pub const COMMAND: &str = "cli";
@@ -35,6 +35,8 @@ pub const OFF: i32 = 3;
 pub const NOT_LINKED: i32 = 4;
 /// The channel or server isn't there, or this account can't see it.
 pub const NOT_FOUND: i32 = 5;
+/// App Lock is on.
+pub const LOCKED: i32 = 6;
 
 /// What `backcord cli help` prints.
 pub const HELP: &str = "backcord cli COMMAND [OPTIONS] [--data-dir PATH]
@@ -56,7 +58,8 @@ Scriptable Mode: one command with the saved session, JSON on standard output.
 
   --jsonl prints lists one item a line; --pretty sets JSON out in lines.
 Exit codes: 0 done, 1 Discord refused or was out of reach, 2 not understood,
-3 Scriptable Mode is off, 4 no account linked, 5 not found or not allowed.";
+3 Scriptable Mode is off, 4 no account linked, 5 not found or not allowed,
+6 App Lock is on: only help and status run.";
 
 /// A command line, read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -249,6 +252,14 @@ pub fn code_for(error: &anyhow::Error) -> i32 {
 
 /// Runs a command read from the command line, printing to `printer`.
 pub async fn run_in(root: &Path, asked: &Asked, printer: &mut Printer) -> i32 {
+    // What reads or uses the account, or lets something else, waits for App
+    // Lock to be off.
+    if !matches!(asked.command.as_str(), "help" | "--help" | "-h" | "status")
+        && app_lock_file::in_force(root, &app_lock_file::usual_over(root)).is_some()
+    {
+        printer.err(app_lock_file::REFUSED);
+        return LOCKED;
+    }
     let prefs = outside_window_prefs::read(root);
     match asked.command.as_str() {
         "help" | "--help" | "-h" => {
@@ -615,6 +626,38 @@ mod tests {
         assert_eq!(code, USAGE);
         let (_, err) = kept(printer);
         assert!(err.contains("cli, headless, irc, mirror"));
+    }
+
+    /// With the window locked, `backcord cli enable cli` and then `read`
+    /// used the account.
+    #[test]
+    fn with_app_lock_on_nothing_uses_the_account_or_turns_a_switch_on() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let layout =
+            br#"{"app_lock":true,"app_lock_password_hash":"a","mr4_on":{"script_cli":true}}"#;
+        std::fs::write(folder.path().join("layout.json"), layout).expect("written");
+        // An account's window is under the main one's.
+        let account = folder.path().join("windows").join("7");
+        std::fs::create_dir_all(&account).expect("folders");
+        let runtime = BackgroundRuntime::new().expect("a runtime");
+        for root in [folder.path(), account.as_path()] {
+            for line in ["enable irc", "disable cli", "dms", "read 1", "send 1 hi"] {
+                let mut printer = Printer::Kept(Output::default());
+                let asked = parse(&words(line)).expect("read");
+                let code = runtime.block_on(run_in(root, &asked, &mut printer));
+                assert_eq!(code, LOCKED, "{line}");
+                let (out, err) = kept(printer);
+                assert!(out.is_empty() && err.contains("App Lock is on"), "{line}");
+            }
+        }
+        let after = std::fs::read(folder.path().join("layout.json")).expect("read");
+        assert_eq!(after, layout);
+        let mut printer = Printer::Kept(Output::default());
+        let asked = parse(&words("help")).expect("read");
+        assert_eq!(
+            runtime.block_on(run_in(folder.path(), &asked, &mut printer)),
+            OK
+        );
     }
 
     #[test]

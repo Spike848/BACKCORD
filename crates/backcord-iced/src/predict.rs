@@ -20,6 +20,7 @@ use iced::{
     widget::{button, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     composer::{self, COMPOSER, Event, Writing},
@@ -507,9 +508,9 @@ pub fn bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         button(container(text(word.clone()).size(14).color(theme.text)).center_x(Length::Fill))
             .width(Length::FillPortion(1))
             .padding(Padding::from([5, 10]))
-            .on_press(Message::Write(Event::Predict(word)))
+            .on_press(Message::Write(Event::Predict(word.clone())))
             .style(lit_style(Some(ground), theme.wash(0.12), 6.0))
-            .into()
+            .by_keys(word, theme.text)
     });
     Some(
         row(buttons)

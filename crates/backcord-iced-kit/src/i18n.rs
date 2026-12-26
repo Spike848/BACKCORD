@@ -151,6 +151,24 @@ pub fn known(english: &str) -> bool {
     table().contains_key(english)
 }
 
+/// A label's words in the language that doesn't show: the Italian of an
+/// English one, or every English one the table gives that Italian for. For
+/// a search that finds a setting by its name in either; made once for many
+/// labels, as going back from Italian reads the whole table.
+pub fn others() -> impl Fn(&str) -> Vec<&'static str> {
+    let back = (!self::english()).then(|| {
+        let mut back: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
+        for (english, italian) in TABLE.lines().filter_map(|line| line.split_once('\t')) {
+            back.entry(italian).or_default().push(english);
+        }
+        back
+    });
+    move |shown: &str| match &back {
+        Some(back) => back.get(shown).cloned().unwrap_or_default(),
+        None => table().get(shown).copied().into_iter().collect(),
+    }
+}
+
 /// The Italian for an English label, or the label itself when unknown, in
 /// English, or with the `english` feature, as the window's tests build it.
 pub fn tr(english: &'static str) -> &'static str {

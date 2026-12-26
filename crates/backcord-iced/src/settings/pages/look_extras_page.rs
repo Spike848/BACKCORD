@@ -7,11 +7,12 @@
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{Backed, BatchPlugin, Rule::Safe};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
 use crate::ctx::{Cx, Pref as Shown, Request};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     form::{self, Choice},
@@ -92,6 +93,41 @@ impl LookExtras {
             LookExtras::Controller => PluginGroup::Voice,
             _ => PluginGroup::Tools,
         }
+    }
+}
+
+impl BatchPlugin for LookExtras {
+    const BACKUP: &'static [Backed] = &[
+        (
+            "focus_ring",
+            Safe,
+            &[("focus_colour", Safe), ("focus_width", Safe)],
+        ),
+        ("settings_theme", Safe, &[("settings_dim", Safe)]),
+        ("nitro_themes", Safe, &[("nitro_preset", Safe)]),
+        ("wallpaper_colours", Safe, &[("wall_source", Safe)]),
+        (
+            "window_material",
+            Safe,
+            &[("material", Safe), ("material_solid", Safe)],
+        ),
+        ("controller", Safe, &[]),
+    ];
+
+    fn home(self) -> Option<Section> {
+        match self {
+            LookExtras::FocusRing
+            | LookExtras::SettingsTheme
+            | LookExtras::NitroThemes
+            | LookExtras::WallpaperColours
+            | LookExtras::WindowMaterial => Some(Section::Appearance),
+            LookExtras::Controller => Some(Section::Voice),
+        }
+    }
+
+    /// The controller answers to one window.
+    fn main_window_only(self) -> bool {
+        self == LookExtras::Controller
     }
 }
 
@@ -189,24 +225,6 @@ fn choices<'a>(
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn look_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        LookExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::LookExtras(Setting::On(*plugin, !on)),
-                    Some(Extra::LookExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn look_extras_extra(
         self,

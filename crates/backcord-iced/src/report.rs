@@ -283,7 +283,7 @@ fn element_view<'a>(
                 key_row(
                     choice.label.as_str(),
                     Role::Switch(ticked),
-                    theme.accent,
+                    theme.text,
                     toggle.clone(),
                     button(
                         row![

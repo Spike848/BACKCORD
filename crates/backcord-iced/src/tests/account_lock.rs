@@ -141,6 +141,43 @@ fn an_accounts_window_with_its_own_password_keeps_to_it() {
     assert!(!app.lock.locked);
 }
 
+/// Ending BACKCORD took the wrong passwords away, and each account's window
+/// counted its own.
+#[test]
+fn wrong_passwords_are_counted_through_a_new_start_and_in_every_window() {
+    let (main, folder) = folders();
+    keep(&main, Some(&hash(MAIN)));
+    let mut app = start(&folder, true);
+    for _ in 0..4 {
+        write(&mut app, "wrong one");
+        assert!(!app.lock.waiting);
+    }
+    account_lock::forget_window();
+    let mut app = start(&main, true);
+    assert!(app.lock.locked && !app.lock.waiting);
+    write(&mut app, "wrong one");
+    assert!(app.lock.waiting, "the fifth, though the first here");
+
+    // A new start waits too: with a wait no slow test outlasts.
+    let tries = main.path().join(backcord_core::app_lock_file::TRIES);
+    let long = format!(r#"{{"failures":9,"until":{}}}"#, u64::MAX);
+    std::fs::write(&tries, long).expect("written");
+    account_lock::forget_window();
+    let mut app = start(&folder, true);
+    assert!(app.lock.locked && app.lock.waiting);
+    assert!(shows(&app, crate::app_lock::TOO_MANY));
+    let _ = app.update(Message::AppLock(Lock::Waited));
+    write(&mut app, MAIN);
+    assert!(app.lock.locked && app.lock.waiting, "the wait isn't over");
+
+    // Over, the right one opens it and starts the count again.
+    std::fs::write(&tries, r#"{"failures":5,"until":0}"#).expect("written");
+    let _ = app.update(Message::AppLock(Lock::Waited));
+    write(&mut app, MAIN);
+    assert!(!app.lock.locked);
+    assert!(!tries.exists());
+}
+
 /// Settings there can't take the main window's lock away, and a password of
 /// its own asks for the main one's.
 #[test]

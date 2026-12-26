@@ -364,7 +364,7 @@ pub(super) fn link<'a>(
     };
     crate::widgets::press::key_button(
         label,
-        theme.accent,
+        theme.text,
         4.0,
         press.clone(),
         button(text(label).size(14).font(crate::fonts::MEDIUM))

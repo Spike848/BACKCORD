@@ -369,6 +369,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
         .width(Length::Fill)
         .max_width(WIDTH)
         .style(move |_| crate::style::panel(ground, edge, 8.0));
+    let panel = crate::widgets::motion::grow_from(panel, 1.0, 1.0);
     Some(
         container(mouse_area(panel).on_press(Message::Nothing))
             .width(Length::Fill)

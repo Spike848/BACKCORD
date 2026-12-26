@@ -7,10 +7,14 @@
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Here, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action, slider};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     ctx::Cx,
@@ -88,10 +92,41 @@ impl SoundExtras {
             SoundExtras::Trophies => PluginGroup::Tools,
         }
     }
+}
 
-    /// Whether its gear opens settings.
+impl BatchPlugin for SoundExtras {
+    const BACKUP: &'static [Backed] = &[
+        (
+            "stream_crop",
+            Safe,
+            &[("crop_shape", Safe), ("crop_cameras", Safe)],
+        ),
+        (
+            "camera_image",
+            Safe,
+            &[("exposure", Safe), ("saturation", Safe)],
+        ),
+        ("place_sounds", Safe, &[("sound:*", Safe)]),
+        (
+            "trophies",
+            Safe,
+            &[("trophy:*", Here), ("trophy_friend", Safe)],
+        ),
+        ("thumbar", Safe, &[]),
+    ];
+
     fn has_settings(self) -> bool {
         self != SoundExtras::Thumbar
+    }
+
+    fn home(self) -> Option<Section> {
+        match self {
+            SoundExtras::StreamCrop | SoundExtras::CameraImage | SoundExtras::Thumbar => {
+                Some(Section::Voice)
+            }
+            SoundExtras::PlaceSounds => Some(Section::Notifications),
+            SoundExtras::Trophies => None,
+        }
     }
 }
 
@@ -191,24 +226,6 @@ fn write(key: &str, written: impl Into<String>) -> Message {
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn sound_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        SoundExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::SoundExtras(Setting::On(*plugin, !on)),
-                    plugin.has_settings().then_some(Extra::SoundExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn sound_extras_extra(
         self,

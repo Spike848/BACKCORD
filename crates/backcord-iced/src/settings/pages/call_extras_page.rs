@@ -8,10 +8,11 @@ use backcord_core::priority_ducking;
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{Backed, BatchPlugin, Rule::Safe};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     call_extras::{self, Event},
@@ -75,6 +76,27 @@ impl CallExtras {
     }
 }
 
+impl BatchPlugin for CallExtras {
+    const BACKUP: &'static [Backed] = &[
+        ("soundboard_log", Safe, &[]),
+        (
+            "priority_ducking",
+            Safe,
+            &[("duck_step", Safe), ("duck_levels", Safe)],
+        ),
+        ("network_diagnostic", Safe, &[]),
+    ];
+
+    fn home(self) -> Option<Section> {
+        Some(Section::Voice)
+    }
+
+    /// The mixer answers to one window.
+    fn main_window_only(self) -> bool {
+        self == CallExtras::PriorityDucking
+    }
+}
+
 /// Whether `plugin` is on.
 pub fn is_on(prefs: &Prefs, plugin: CallExtras) -> bool {
     prefs.mq6_on.get(plugin.key()).copied().unwrap_or(false)
@@ -124,24 +146,6 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn call_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        CallExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::CallExtras(Setting::On(*plugin, !on)),
-                    Some(Extra::CallExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn call_extras_extra(
         self,

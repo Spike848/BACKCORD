@@ -186,9 +186,20 @@ impl Application {
         );
         // One the window has as ended may still be ending.
         if let Some(wipe) = &self.state.wipe_dms {
+            wipe_dms::stop_now(&wipe.user, true);
             effects.push(Effect::Backend(Command::Discord(
                 DiscordCommand::StopWipeDms {
                     user: wipe.user.clone(),
+                    keep: true,
+                },
+            )));
+        }
+        effects.extend(self.forget_server_count());
+        if let Some(run) = &self.state.wipe_servers.run {
+            wipe_servers::stop_now(&run.user, true);
+            effects.push(Effect::Backend(Command::Discord(
+                DiscordCommand::StopWipeServers {
+                    user: run.user.clone(),
                     keep: true,
                 },
             )));
@@ -222,8 +233,10 @@ impl Application {
         // Until the account goes its snapshots still come, and would start
         // again the run just stopped.
         self.wipe_asked.clone_from(&self.state.discord_user);
+        self.servers_asked.clone_from(&self.state.discord_user);
         // What it did, and the data package read, are the account's that goes.
         self.state.wipe_dms = None;
+        self.state.wipe_servers = ServersWipe::default();
         self.state.dm_package.clear();
         effects
     }
@@ -243,6 +256,7 @@ impl Application {
         self.purged_sent(0, 0, true, Some(STOPPED.into()));
         self.auto_purge_stopped();
         self.wipe_stopped();
+        self.servers_stopped();
     }
 
     pub(super) fn deleted_all(

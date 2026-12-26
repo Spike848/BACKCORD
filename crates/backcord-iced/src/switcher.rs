@@ -1336,7 +1336,7 @@ impl<'a> View<'a> {
             line = line.push(key_row(
                 person.name.as_str(),
                 Role::Switch(ticked),
-                theme.accent,
+                theme.text,
                 tick.clone(),
                 button(self.cx.look.checkbox::<Message>(ticked, false))
                     .padding(7)
@@ -1439,7 +1439,7 @@ impl<'a> View<'a> {
         form = form.push(key_row(
             multiple,
             Role::Switch(ticked),
-            accent,
+            theme.text,
             Some(edit(PollEdit::Multiselect(!ticked))),
             button(
                 row![tick, text(multiple).size(16).color(theme.text)]

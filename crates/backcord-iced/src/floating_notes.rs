@@ -8,6 +8,7 @@ use iced::{
 };
 
 use crate::app::{App, Message};
+use crate::widgets::press::ByKeys as _;
 
 /// The notepad's size.
 pub const WIDTH: f32 = 320.0;
@@ -104,7 +105,8 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     let close = button(text("✕").size(14).color(theme.muted))
         .padding([2, 8])
         .style(crate::controls::lit_style(None, theme.active, 4.0))
-        .on_press(Message::Notes(Event::Close));
+        .on_press(Message::Notes(Event::Close))
+        .by_keys(backcord_iced_kit::i18n::tr("Close"), theme.text);
     let head = row![
         crate::elide::elide(title)
             .size(14)

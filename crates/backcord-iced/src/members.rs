@@ -15,6 +15,7 @@ use iced::{
     widget::{Space, column, container, mouse_area, row, scrollable::Viewport, text, tooltip},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message, key, point},
     controls::{self, bar, lit_style},
@@ -1181,7 +1182,7 @@ impl<'a> View<'a> {
             list: Listed::Members,
             selected,
         };
-        press(look.name.as_str(), role, theme.accent, Some(keyed))
+        press(look.name.as_str(), role, theme.text, Some(keyed))
             .round(8.0, -1.0)
             .wrap(RightPress::new(area, move |at| {
                 Message::PersonMenu(menu_id.clone(), at + origin)
@@ -1258,7 +1259,13 @@ impl<'a> View<'a> {
         )
         .padding(0)
         .on_press_maybe(opens.then_some(Message::Members(Event::ToggleActivity)))
-        .style(lit_style(None, lit, 4.0));
+        .style(lit_style(None, lit, 4.0))
+        .by_keys_as(
+            backcord_iced_kit::i18n::tr("Activity"),
+            crate::widgets::press::Role::Button,
+            theme.text,
+            opens,
+        );
         let mut panel = column![head].padding(Padding {
             top: PANEL_TOP,
             right: 8.0,
@@ -1333,7 +1340,8 @@ impl<'a> View<'a> {
                 background: Some(if controls::lights(status) { lit } else { rest }.into()),
                 border: crate::style::edge(line, 8.0),
                 ..Default::default()
-            });
+            })
+            .by_keys(format!("{}, {}", card.name, card.game), theme.text);
         // The panel is in no scrollable: the point is the window's already.
         let user = card.id.clone();
         RightPress::new(face, move |at| Message::PersonMenu(user.clone(), at)).into()

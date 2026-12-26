@@ -471,7 +471,7 @@ underlined. Under a dialog that takes the keys none fires.
 - F6 goes to the next of the window's parts and Shift+F6 to the one before:
   the servers, the channels or DMs, the messages, the composer, the members,
   the window's own buttons, passing over those hidden (the servers in Focus
-  View). In a list Up and Down step, Home and End go to its ends, Enter does
+  View). From a message stepped on, Tab goes among what's in it. In a list Up and Down step, Home and End go to its ends, Enter does
   what a click does, and the Menu key or Shift+F10 opens what a right click
   does. Among the buttons (the header's, the account's, the call's, the title
   bar's) Tab, Shift+Tab and the arrows go round. Escape goes back to the

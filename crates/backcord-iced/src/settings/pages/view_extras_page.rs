@@ -6,9 +6,10 @@
 use backcord_iced_kit::i18n::tr;
 use iced::Element;
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{Backed, BatchPlugin, Rule::Safe};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{app::Message, ctx::Cx, form, layout::Prefs};
 
 /// One of these plug-ins.
@@ -146,13 +147,51 @@ impl ViewExtras {
             ViewExtras::AudioScope => PluginGroup::Media,
         }
     }
+}
 
-    /// Whether its card has a gear.
+impl BatchPlugin for ViewExtras {
+    const BACKUP: &'static [Backed] = &[
+        ("small_window", Safe, &[]),
+        ("date_viewer", Safe, &[("date_seconds", Safe)]),
+        ("account_zoom", Safe, &[("zoom:*", Safe)]),
+        ("chat_bubbles", Safe, &[]),
+        ("server_labels", Safe, &[]),
+        ("confetti", Safe, &[("confetti_words", Safe)]),
+        ("color_labels", Safe, &[("label:*", Safe)]),
+        (
+            "muted_badges",
+            Safe,
+            &[
+                ("muted_no_channel_mentions", Safe),
+                ("muted_no_server_mentions", Safe),
+                ("muted_server_unread", Safe),
+                ("muted_server_voice", Safe),
+            ],
+        ),
+        ("gif_roulette", Safe, &[]),
+        ("audio_scope", Safe, &[]),
+    ];
+
     fn has_settings(self) -> bool {
         matches!(
             self,
             ViewExtras::DateViewer | ViewExtras::Confetti | ViewExtras::MutedBadges
         )
+    }
+
+    fn home(self) -> Option<Section> {
+        match self {
+            ViewExtras::SmallWindow
+            | ViewExtras::AccountZoom
+            | ViewExtras::ChatBubbles
+            | ViewExtras::ServerLabels => Some(Section::Appearance),
+            ViewExtras::MutedBadges => Some(Section::Notifications),
+            ViewExtras::DateViewer
+            | ViewExtras::Confetti
+            | ViewExtras::ColorLabels
+            | ViewExtras::GifRoulette
+            | ViewExtras::AudioScope => None,
+        }
     }
 }
 
@@ -214,24 +253,6 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn view_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        ViewExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::ViewExtras(Setting::On(*plugin, !on)),
-                    plugin.has_settings().then_some(Extra::ViewExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn view_extras_extra(
         self,

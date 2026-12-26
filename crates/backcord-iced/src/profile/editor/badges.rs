@@ -193,7 +193,7 @@ fn tile<'a>(
     crate::widgets::press::press(
         badge.name.as_str(),
         crate::widgets::press::Role::Option { chosen: selected },
-        accent,
+        theme.text,
         Some(message(Event::BadgeGrab(id, false))),
     )
     .round(8.0, -1.0)
@@ -430,8 +430,9 @@ pub(super) fn view<'a>(ctx: crate::ctx::Ctx<'a>, draft: &'a Draft) -> Element<'a
     )
     .on_press(message(Event::Badges(false)));
     // Letting go anywhere ends a drag.
-    let window = mouse_area(container(opaque(card)).center(Length::Fill))
-        .on_release(message(Event::BadgeDrop));
+    let card = crate::widgets::motion::grow(opaque(card));
+    let window =
+        mouse_area(container(card).center(Length::Fill)).on_release(message(Event::BadgeDrop));
     opaque(stack![opaque(backdrop), window])
 }
 

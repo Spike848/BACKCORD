@@ -1479,6 +1479,11 @@ impl<'a> crate::ctx::Ctx<'a> {
         height: u32,
         cover: bool,
     ) -> Option<Handle> {
+        // A page laid out only for its names never shows: no copy is made,
+        // or kept, for it.
+        if crate::form::is_listing() {
+            return None;
+        }
         if picture.width == 0 || picture.height == 0 || width == 0 || height == 0 {
             return None;
         }
@@ -1508,8 +1513,11 @@ impl<'a> crate::ctx::Ctx<'a> {
     /// another's place: until its copy comes a rough one shows, so its place
     /// doesn't go bare between the two.
     pub fn fit_now(self, picture: &Arc<Picture>, width: u32, height: u32) -> Option<Handle> {
-        self.fit(picture, width, height, true)
-            .or_else(|| rough(picture, width, height))
+        self.fit(picture, width, height, true).or_else(|| {
+            (!crate::form::is_listing())
+                .then(|| rough(picture, width, height))
+                .flatten()
+        })
     }
 
     /// `picture`'s copy at `width` by `height`, made in the view being built
@@ -1523,6 +1531,9 @@ impl<'a> crate::ctx::Ctx<'a> {
         height: u32,
         cover: bool,
     ) -> Option<Handle> {
+        if crate::form::is_listing() {
+            return None;
+        }
         self.pictures.at_scale(self.scale);
         let mut scaled = self.pictures.scaled.borrow_mut();
         let copies = scaled.entry((width, height, cover)).or_default();
@@ -1588,6 +1599,9 @@ impl<'a> crate::ctx::Ctx<'a> {
     /// picture's copies, made in the view, stay with it anyway.
     pub fn keep_fitted(self, picture: &Arc<Picture>, width: u32, height: u32, cover: bool) {
         let own_size = picture.width == width && picture.height == height;
+        if crate::form::is_listing() {
+            return;
+        }
         if !own_size && u64::from(picture.width) * u64::from(picture.height) > INLINE_FIT_PIXELS {
             let _ = self
                 .pictures
@@ -1601,7 +1615,7 @@ impl<'a> crate::ctx::Ctx<'a> {
     /// in `players` while pictures play, its still showing until the first
     /// frame; none for a still emoji or one whose picture hasn't come.
     pub fn playing_emoji(self, url: &str, side: u32, players: &'a Players) -> Option<Animated<'a>> {
-        if !self.plays {
+        if !self.plays || crate::form::is_listing() {
             return None;
         }
         let picture = self.state.pictures.get(url)?;
@@ -1633,7 +1647,7 @@ impl<'a> crate::ctx::Ctx<'a> {
         at: Rectangle,
         cover: bool,
     ) -> Option<Animated<'a>> {
-        if !self.plays {
+        if !self.plays || crate::form::is_listing() {
             return None;
         }
         picture.animation.as_ref()?;
@@ -1681,6 +1695,9 @@ impl<'a> crate::ctx::Ctx<'a> {
     /// reactions and tooltips: made once, at the screen's pixels as far as
     /// Twemoji's go, kept with the client's marks.
     pub fn emoji_picture(self, key: &'static str, size: u32) -> Option<Handle> {
+        if crate::form::is_listing() {
+            return None;
+        }
         self.pictures.at_scale(self.scale);
         let size = sharp_side(size, self.scale, TWEMOJI_PIXELS);
         if let Some(handle) = self.pictures.emoji.borrow().get(&(key, size)) {
@@ -1717,6 +1734,9 @@ impl<'a> crate::ctx::Ctx<'a> {
     /// asked for and kept with the picture. None until the avatar has come,
     /// and for one with no opaque pixel.
     pub fn avatar_ground(self, url: &str) -> Option<Color> {
+        if crate::form::is_listing() {
+            return None;
+        }
         let picture = match self.state.pictures.get(url) {
             Some(picture) => picture,
             None => self.state.pictures.get(&sharper(url)?)?,
@@ -1732,6 +1752,9 @@ impl<'a> crate::ctx::Ctx<'a> {
     /// picture has come: in the theme's accent, or the avatar's own colours
     /// round its edge, made once and kept with the picture.
     pub fn avatar_halo(self, url: &str, size: f32) -> Option<(Handle, f32)> {
+        if crate::form::is_listing() {
+            return None;
+        }
         let prefs = &self.layout.prefs;
         if !prefs.avatar_neon.unwrap_or(false) {
             return None;

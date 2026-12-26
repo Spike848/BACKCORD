@@ -320,7 +320,7 @@ switches.
 `phoenix_animations` in `layout.json`) moves the window as Discord's
 Phoenix client does. Off,
 every popup opens and closes over 100 ms, growing from 80% of its size as
-the dim under it fades in, the server rail's tiles and rows are where
+the dim under it fades in and closing the same way back, the server rail's tiles and rows are where
 they go at once and a wheel's notch scrolls over 180 ms. On:
 
 - Dialogs, cards, popovers and profiles open over 190 ms from 94% of their
@@ -371,13 +371,18 @@ picture's own (`renderer::faded`):
 - The typing line and the panel beside the chat come in as they open, and
   the image viewer opens out of where the picture was pressed.
 
-What closes goes the same way (`widgets/ghost.rs` in the kit). It's gone from
+What closes goes the way it came (`widgets/ghost.rs` in the kit), popups
+without Phoenix animations too. It's gone from
 the window at once, so a click or a key already reaches what's under it; only
 its last drawing is played back for a moment, a video or frosted glass in it
 left out:
 
-- Cards, popovers, dialogs, the picker and menus fade out over 110 ms.
-  Settings closes as said above; a dropdown's list and a tooltip go at once.
+- A dialog, card or popover shrinks to the size it opened from as it and
+  its dim fade: over 135 ms, or 100 ms without Phoenix animations. Menus,
+  submenus and dropdown lists take 90 ms, unless Animate menus and pages is
+  off. The picker, the inbox and the account's popover
+  move only with Phoenix animations, over 100 to 110 ms.
+  Settings closes as said above; a tooltip goes at once.
 - The typing line sinks 6 px as it fades, over 110 ms, and the panel beside
   the chat slides 24 px to its right over 150 ms.
 - A picture viewed large shrinks back onto its place in the message over
@@ -388,7 +393,8 @@ left out:
 **Animate menus and pages** (on unless turned off; `menu_motion` in
 `layout.json`) opens right-click menus, their submenus
 and dropdown lists from 92% of their size over 120 ms, a menu out of the
-pointer whichever side of it it opens; pops tooltips out of what they're for
+pointer whichever side of it it opens, and closes them the same way back over
+90 ms; pops tooltips out of what they're for
 over the same time, with Phoenix animations on; and raises another
 page of Settings, a server's or a channel's, 10 px into its place over
 130 ms, fading in with Phoenix animations on (`motion::pop`, `motion::enter`). They take

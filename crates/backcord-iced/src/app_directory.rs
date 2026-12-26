@@ -17,6 +17,7 @@ use iced::{
     widget::{Space, button, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self, Kind, bar},
@@ -175,6 +176,7 @@ fn back_and<'a>(ctx: Ctx<'a>, below: Element<'a, Message>) -> Element<'a, Messag
 fn chip<'a>(ctx: Ctx<'a>, label: String, on: bool, message: Message) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let (lit, hover) = (theme.wash(0.1), theme.hover);
+    let named = label.clone();
     button(
         words(label, 14, if on { theme.text } else { theme.secondary }).font(crate::fonts::MEDIUM),
     )
@@ -195,7 +197,7 @@ fn chip<'a>(ctx: Ctx<'a>, label: String, on: bool, message: Message) -> Element<
         };
         style
     })
-    .into()
+    .by_keys(named, theme.text)
 }
 
 /// The search, the categories, a page of apps and the pager.
@@ -324,7 +326,7 @@ fn card<'a>(ctx: Ctx<'a>, app: &'a DirectoryListing) -> Element<'a, Message> {
             };
             style
         })
-        .into()
+        .by_keys(app.name.as_str(), theme.text)
 }
 
 /// An app's page: its icon and name, how to add it, what it says of

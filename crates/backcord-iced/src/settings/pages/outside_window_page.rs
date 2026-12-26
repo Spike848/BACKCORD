@@ -10,10 +10,14 @@ use backcord_core::outside_window_prefs as keys;
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Here},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     ctx::Cx,
@@ -21,6 +25,9 @@ use crate::{
     layout::Prefs,
     outside_window::{self, Event},
 };
+
+/// What App Lock keeps from running, here and beside its own settings.
+pub const WITH_APP_LOCK: &str = "While App Lock is on, Headless Mode and backcord cli don't run (exit code 6), except backcord cli help and status: they'd use your account without the password.";
 
 /// One of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +88,33 @@ impl OutsideWindow {
     }
 }
 
+impl BatchPlugin for OutsideWindow {
+    const BACKUP: &'static [Backed] = &[
+        ("script_cli", Ask, &[]),
+        ("headless", Ask, &[("panel_port", Ask), ("panel_bind", Ask)]),
+        ("folder_mirror", Ask, &[("mirror_folder", Ask)]),
+        (
+            "irc_bridge",
+            Ask,
+            &[
+                ("irc_port", Ask),
+                ("irc_password", Here),
+                ("irc_rules", Ask),
+                ("irc_history", Ask),
+            ],
+        ),
+    ];
+
+    fn home(self) -> Option<Section> {
+        Some(Section::Tools)
+    }
+
+    /// IRC Bridge listens and Folder Mirror sends once.
+    fn main_window_only(self) -> bool {
+        matches!(self, OutsideWindow::IrcBridge | OutsideWindow::FolderMirror)
+    }
+}
+
 /// Whether `plugin` is on.
 pub fn is_on(prefs: &Prefs, plugin: OutsideWindow) -> bool {
     prefs.mr4_on.get(plugin.key()).copied().unwrap_or(false)
@@ -136,24 +170,6 @@ fn field<'a>(
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn outside_window_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        OutsideWindow::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::OutsideWindow(Setting::On(*plugin, !on)),
-                    Some(Extra::OutsideWindow(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn outside_window_extra(
         self,
@@ -182,6 +198,7 @@ impl<'a> Page<'a> {
                     theme,
                     tr("Run them in a terminal, a script or a scheduled job. Each prints JSON (one item a line with --jsonl) and ends with 0 when done, 1 when Discord refused or was out of reach, 2 when the command wasn't understood, 3 while this is off, 4 with no account linked and 5 when the channel isn't there or can't be seen. watch looks for new messages every few seconds through Discord's API, without a second connection. backcord cli enable cli turns this on from a terminal."),
                 ));
+                options.push(form::note(theme, tr(WITH_APP_LOCK)));
             }
             OutsideWindow::Headless => {
                 options.push(form::heading(theme, tr("START")));
@@ -209,6 +226,7 @@ impl<'a> Page<'a> {
                     theme,
                     tr("The panel has no encryption, so on another address it starts only with --insecure-panel. To see it from another computer, leave the address empty and use SSH: ssh -L 8080:127.0.0.1:8080 and the machine's name."),
                 ));
+                options.push(form::note(theme, tr(WITH_APP_LOCK)));
             }
             OutsideWindow::IrcBridge => {
                 options.push(form::heading(theme, tr("SERVER")));

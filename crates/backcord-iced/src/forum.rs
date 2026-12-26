@@ -727,7 +727,7 @@ pub fn post_bar_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
         let padding = if words.is_some() { 12 } else { 7 };
         crate::widgets::press::key_button(
             said,
-            theme.accent,
+            theme.text,
             8.0,
             Some(Message::Forum(message.clone())),
             button(face.align_y(Alignment::Center).height(Length::Fill))
@@ -1152,7 +1152,7 @@ fn filter_row<'a>(
             crate::widgets::press::press(
                 words,
                 crate::widgets::press::Role::Switch(lit),
-                theme.accent,
+                theme.text,
                 Some(Message::Forum(Event::FilterTag(tag.id.clone()))),
             )
             .round(14.0, -1.0)
@@ -1181,7 +1181,7 @@ fn filter_row<'a>(
             crate::widgets::press::press(
                 backcord_iced_kit::i18n::tr("New only"),
                 crate::widgets::press::Role::Switch(lit),
-                theme.accent,
+                theme.text,
                 Some(Message::Forum(Event::NewOnly(!lit))),
             )
             .round(14.0, -1.0)
@@ -1252,7 +1252,7 @@ fn sort_menu<'a>(ctx: crate::ctx::Ctx<'a>, gallery: bool, tags: bool) -> Element
         crate::widgets::press::press(
             words,
             crate::widgets::press::Role::Option { chosen: ticked },
-            theme.accent,
+            theme.text,
             Some(Message::Forum(message.clone())),
         )
         .round(4.0, -1.0)
@@ -1377,7 +1377,7 @@ fn post_tile<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
     let (rest, lit, edge, edge_lit) = (theme.hover, theme.raised, theme.line, theme.active);
     crate::widgets::press::key_button(
         card.name.as_str(),
-        theme.accent,
+        theme.text,
         8.0,
         Some(Message::Forum(Event::Open(card.room.clone()))),
         button(column![picture, words].width(TILE))
@@ -1504,7 +1504,7 @@ fn tag_row<'a>(
     // Its emoji opens the picker, custom ones and all.
     let face = crate::widgets::press::key_button(
         backcord_iced_kit::i18n::tr("Add an emoji"),
-        theme.accent,
+        theme.text,
         4.0,
         (!saving).then_some(Message::Forum(Event::PickTagEmoji(at))),
         button(face)
@@ -1538,7 +1538,7 @@ fn tag_row<'a>(
     let moderated = crate::widgets::press::press(
         backcord_iced_kit::i18n::tr("Moderated"),
         crate::widgets::press::Role::Switch(tag.moderated),
-        theme.accent,
+        theme.text,
         (!saving)
             .then(|| Message::Forum(Event::Tags(ForumTagsInput::Moderated(at, !tag.moderated)))),
     )
@@ -1763,7 +1763,7 @@ fn post_card<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
     let (rest, lit, edge, edge_lit) = (theme.hover, theme.raised, theme.line, theme.active);
     let face = crate::widgets::press::key_button(
         card.name.as_str(),
-        theme.accent,
+        theme.text,
         8.0,
         Some(Message::Forum(Event::Open(card.room.clone()))),
         button(
@@ -1993,7 +1993,7 @@ fn chosen_tag<'a>(ctx: crate::ctx::Ctx<'a>, tag: &ForumTag, posting: bool) -> El
         .push(ctx.look.glyph(Icon::X, 14, theme.muted));
     crate::widgets::press::key_button(
         format!("{} {}", backcord_iced_kit::i18n::tr("Remove"), tag.name),
-        theme.accent,
+        theme.text,
         14.0,
         (!posting).then(|| Message::Forum(Event::ToggleTag(tag.id.clone()))),
         button(
@@ -2041,7 +2041,7 @@ fn tags_menu<'a>(
             crate::widgets::press::press(
                 tag.name.as_str(),
                 crate::widgets::press::Role::Switch(ticked),
-                theme.accent,
+                theme.text,
                 enabled.then(|| Message::Forum(Event::ToggleTag(tag.id.clone()))),
             )
             .round(4.0, -1.0)

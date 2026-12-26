@@ -20,6 +20,7 @@ use iced::{
     widget::{Space, button, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{Kind, action, bar, lit_style},
@@ -189,7 +190,8 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
     let close = button(cx.look.glyph(Icon::X, 18, theme.secondary).boxed(28))
         .padding(0)
         .on_press(Message::ModView(Event::Close))
-        .style(lit_style(None, theme.hover, 6.0));
+        .style(lit_style(None, theme.hover, 6.0))
+        .by_keys(tr("Close"), theme.text);
     let person = cx.state.person(&shown.user);
     let listed = shown.member.found().and_then(Option::as_ref);
     let name = person
@@ -732,6 +734,7 @@ fn activity<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
         } else if words.is_empty() && message.files > 1 {
             words = t(format!("{} files", message.files));
         }
+        let named = format!("{channel}, {words}");
         let line = column![
             row![
                 crate::elide::elide(channel)
@@ -755,7 +758,8 @@ fn activity<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
                     room: message.room.clone(),
                     item: message.item.clone(),
                 }))
-                .style(lit_style(None, theme.wash(0.06), 6.0)),
+                .style(lit_style(None, theme.wash(0.06), 6.0))
+                .by_keys(named, theme.text),
         );
     }
     part.into()

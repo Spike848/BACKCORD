@@ -194,7 +194,7 @@ impl<'a> View<'a> {
             theme.line,
             8.0,
         ));
-        key_button("@everyone", theme.accent, 8.0, open, face)
+        key_button("@everyone", theme.text, 8.0, open, face)
     }
 
     /// A role in the list: its handle under the pointer, mark, name and
@@ -225,7 +225,7 @@ impl<'a> View<'a> {
         let holders = tooltip(
             crate::widgets::press::key_button(
                 format!("{}: {}", tr("View members"), role.members),
-                theme.accent,
+                theme.text,
                 4.0,
                 Some(local(Event::Members(role.id.clone()))),
                 button(
@@ -286,7 +286,7 @@ impl<'a> View<'a> {
         .height(ROW - 1.0)
         .on_press(open.clone())
         .style(controls::lit_style(None, theme.wash(0.05), 4.0));
-        let face = key_button(role.name.as_str(), theme.accent, 4.0, Some(open), face);
+        let face = key_button(role.name.as_str(), theme.text, 4.0, Some(open), face);
         let face: Element<'a, Message> = if movable {
             Hover::new(face, self.handle()).into()
         } else {
@@ -361,7 +361,7 @@ impl<'a> View<'a> {
         .style(controls::ink_style(rest, ink));
         key_button(
             tr("Back"),
-            theme.accent,
+            theme.text,
             4.0,
             Some(input(RoleInput::Open(None))),
             back,
@@ -433,7 +433,7 @@ impl<'a> View<'a> {
                     if lit { theme.active } else { theme.hover },
                     6.0,
                 ));
-            let face = key_button(role.name.as_str(), theme.accent, 6.0, pick, face);
+            let face = key_button(role.name.as_str(), theme.text, 6.0, pick, face);
             if page.is_everyone(&role.id) {
                 return face;
             }

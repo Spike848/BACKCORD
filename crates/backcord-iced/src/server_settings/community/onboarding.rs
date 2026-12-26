@@ -385,7 +385,7 @@ impl<'a> View<'a> {
             let leads = (!met).then(|| local(Event::Part(Some(part))));
             wanted = wanted.push(key_button(
                 words.clone(),
-                theme.accent,
+                theme.text,
                 4.0,
                 leads.clone(),
                 button(
@@ -522,7 +522,7 @@ impl<'a> View<'a> {
             let keys = press::press(
                 place.name.clone(),
                 Role::Switch(ticked),
-                theme.accent,
+                theme.text,
                 ticks.clone(),
             )
             .round(6.0, -1.0);
@@ -780,7 +780,7 @@ impl<'a> View<'a> {
             },
             key_button(
                 title,
-                theme.accent,
+                theme.text,
                 4.0,
                 Some(press.clone()),
                 button(
@@ -868,7 +868,7 @@ impl<'a> View<'a> {
                         .then(|| community(CommunityInput::PromptTitle(tr(example).to_owned())));
                     key_button(
                         tr(example),
-                        theme.accent,
+                        theme.text,
                         16.0,
                         writes.clone(),
                         button(text(tr(example)).size(14).color(theme.text))
@@ -934,7 +934,7 @@ impl<'a> View<'a> {
             .padding([4, 8])
             .on_press_maybe(ticks.clone())
             .style(|_, _| button::Style::default());
-            press::press(tr(label), Role::Switch(on), theme.accent, ticks)
+            press::press(tr(label), Role::Switch(on), theme.text, ticks)
                 .round(4.0, -1.0)
                 .wrap(face)
         };
@@ -999,7 +999,7 @@ impl<'a> View<'a> {
             },
             ..button::Style::default()
         });
-        key_button(tr(label), theme.accent, 12.0, press, card)
+        key_button(tr(label), theme.text, 12.0, press, card)
     }
 
     /// An answer in the grid: its emoji, words, and how many channels and
@@ -1043,7 +1043,7 @@ impl<'a> View<'a> {
             row![
                 key_button(
                     title,
-                    theme.accent,
+                    theme.text,
                     4.0,
                     Some(local(Event::Answer(Some(at)))),
                     button(

@@ -25,6 +25,7 @@ use iced::{
     window,
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{Kind, action},
@@ -927,7 +928,13 @@ pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> 
                     line = line.push(
                         mouse_area(container(tile).width(TILE).height(TILE))
                             .on_press(message(Event::FolderChoose(path.clone())))
-                            .interaction(iced::mouse::Interaction::Pointer),
+                            .interaction(iced::mouse::Interaction::Pointer)
+                            .by_keys(
+                                path.file_name()
+                                    .unwrap_or(path.as_os_str())
+                                    .to_string_lossy(),
+                                theme.text,
+                            ),
                     );
                 }
                 grid = grid.push(line);

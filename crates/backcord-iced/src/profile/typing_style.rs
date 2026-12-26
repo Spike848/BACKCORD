@@ -384,7 +384,7 @@ fn chip<'a>(
     crate::widgets::press::press(
         label.clone(),
         crate::widgets::press::Role::Option { chosen },
-        accent,
+        theme.text,
         pressed.clone(),
     )
     .round(12.0, -1.0)
@@ -452,7 +452,7 @@ pub(super) fn typing_style_view<'a>(
         iced::widget::tooltip(
             crate::widgets::press::key_button(
                 format!("{} {}", backcord_iced_kit::i18n::tr("Add an emoji"), at + 1),
-                theme.accent,
+                theme.text,
                 8.0,
                 Some(message(Event::Slot(at))),
                 button(container(face).center(SLOT))
@@ -580,7 +580,7 @@ pub(super) fn typing_style_view<'a>(
     .on_press(message(Event::Close));
     opaque(stack![
         opaque(backdrop),
-        container(opaque(card)).center(Length::Fill)
+        container(crate::widgets::motion::grow(opaque(card))).center(Length::Fill)
     ])
 }
 

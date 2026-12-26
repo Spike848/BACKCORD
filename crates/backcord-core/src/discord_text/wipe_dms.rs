@@ -9,18 +9,21 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
     time::Duration,
 };
 
 use backcord_discord::{
     service::{Purged, Setback, setback},
-    wipe_queue,
+    wipe_queue::{Files, Job},
 };
 
-use super::*;
-use crate::application::{WipeQueue, WipeReport, WipeTarget};
+use super::{
+    wipe_runs::{Runs, Stop, Turn},
+    *,
+};
+use crate::application::{WIPE_ELSEWHERE, WipeQueue, WipeReport, WipeTarget};
 
 /// How many chats go at once. All together they keep within the requests
 /// Discord allows an account (`Discord::sweep_own_messages`).
@@ -37,25 +40,12 @@ const PATIENCE: u32 = 20;
 const CLOSES: u32 = 5;
 const CLOSE_RETRY: Duration = Duration::from_secs(5);
 
-#[derive(Default)]
-struct Stop {
-    now: AtomicBool,
-    /// Whether the chats left are forgotten.
-    forget: AtomicBool,
-}
+static RUNS: Runs = Runs::new(Files::of(Job::Dms));
 
-impl Stop {
-    fn asked(&self) -> bool {
-        self.now.load(Ordering::Relaxed)
-    }
-}
-
-/// The runs, the first going on and the others waiting for it to end: one
-/// told to stop, as an account goes, ends only after its deletion.
-static RUNS: Mutex<Vec<Arc<Stop>>> = Mutex::new(Vec::new());
-
-fn runs() -> std::sync::MutexGuard<'static, Vec<Arc<Stop>>> {
-    RUNS.lock().unwrap_or_else(PoisonError::into_inner)
+/// Stops the runs, from the core itself, and unless `keep` forgets what
+/// `user`'s has left.
+pub(crate) fn stop(user: &str, keep: bool) {
+    RUNS.stop(user, keep);
 }
 
 /// Starts or stops Delete all DMs, or gives back any other command.
@@ -70,29 +60,11 @@ pub(super) fn command(
             None
         }
         Command::Discord(DiscordCommand::StopWipeDms { user, keep }) => {
-            // Forgotten at once: a run ends only after the wait it's in, and
-            // BACKCORD closed meanwhile would go on with it at its start.
-            let _file = file();
-            for run in runs().iter() {
-                if !keep {
-                    run.forget.store(true, Ordering::Relaxed);
-                }
-                run.now.store(true, Ordering::Relaxed);
-            }
-            if !keep {
-                wipe_queue::clear(&user);
-            }
+            stop(&user, keep);
             None
         }
         command => Some(command),
     }
-}
-
-/// Held while the chats left are saved or forgotten, so a save under way
-/// doesn't bring back those just forgotten.
-fn file() -> std::sync::MutexGuard<'static, ()> {
-    static FILE: Mutex<()> = Mutex::new(());
-    FILE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn report(queue: &WipeQueue) -> WipeReport {
@@ -105,22 +77,19 @@ fn report(queue: &WipeQueue) -> WipeReport {
         kept: queue.kept,
         missed: queue.missed.clone(),
         ended: false,
+        stopped: false,
         error: None,
     }
 }
 
-/// Saves the chats left, or forgets them once none are, unless Stop did.
+/// Saves the chats left, or forgets the run once none are.
 fn save(queue: &WipeQueue, stop: &Stop) {
-    let _file = file();
-    if stop.forget.load(Ordering::Relaxed) {
-        return;
-    }
     let looked = queue.look.as_ref().is_some_and(VecDeque::is_empty);
-    if queue.left.is_empty() && looked {
-        wipe_queue::clear(&queue.user);
-    } else if let Ok(kept) = serde_json::to_vec(queue) {
-        wipe_queue::write(&queue.user, &kept);
-    }
+    RUNS.save(
+        &queue.user,
+        Some(queue).filter(|queue| !(queue.left.is_empty() && looked)),
+        stop,
+    );
 }
 
 fn start(queue: WipeQueue, discord: Result<&Discord, &str>, events: &UnboundedSender<Event>) {
@@ -128,7 +97,7 @@ fn start(queue: WipeQueue, discord: Result<&Discord, &str>, events: &UnboundedSe
         Ok(discord) => discord.clone(),
         Err(why) => {
             // It says it goes on at the next start.
-            save(&queue, &Stop::default());
+            RUNS.postpone(&queue.user, &queue, queue.resumed);
             let _ = events.send(Event::WipedDms(WipeReport {
                 ended: true,
                 error: Some(why.to_owned()),
@@ -137,22 +106,25 @@ fn start(queue: WipeQueue, discord: Result<&Discord, &str>, events: &UnboundedSe
             return;
         }
     };
-    let stop = Arc::new(Stop::default());
-    {
-        // One still going on is one the window lost sight of, as when the
-        // backend started again: this one takes over.
-        let mut runs = runs();
-        for run in runs.iter() {
-            run.now.store(true, Ordering::Relaxed);
-        }
-        runs.push(stop.clone());
-    }
-    save(&queue, &stop);
+    let stop = RUNS.join();
     let events = events.clone();
     tokio::spawn(async move {
-        while !stop.asked() && !runs().first().is_some_and(|run| Arc::ptr_eq(run, &stop)) {
-            tokio::time::sleep(Duration::from_millis(500)).await;
+        let turn = RUNS.turn(&queue.user, &stop).await;
+        let Turn::Here(held) = turn else {
+            RUNS.leave(&stop);
+            let _ = events.send(Event::WipedDms(WipeReport {
+                ended: true,
+                stopped: stop.told(),
+                error: matches!(turn, Turn::Elsewhere).then(|| WIPE_ELSEWHERE.to_owned()),
+                ..report(&queue)
+            }));
+            return;
+        };
+        RUNS.begin(&queue.user, &queue, queue.resumed, &stop);
+        if !stop.asked() {
+            let _ = events.send(Event::WipedDms(report(&queue)));
         }
+        let watch = tokio::spawn(RUNS.watch(queue.user.clone(), stop.clone()));
         // Its chats are one account's: with another's login it would delete
         // that one's messages.
         let own = discord.snapshots().borrow().user_id.as_deref() == Some(queue.user.as_str());
@@ -180,14 +152,14 @@ fn start(queue: WipeQueue, discord: Result<&Discord, &str>, events: &UnboundedSe
             run.fail("Another account is signed in.".into());
         }
         while lanes.join_next().await.is_some() {}
-        runs().retain(|run| !Arc::ptr_eq(run, &stop));
+        watch.abort();
         let state = run.state();
+        // Saved before the next run may go, which reads or writes the same.
         save(&state.queue, &stop);
-        // Told to forget the chats left, there's nothing to go on with.
-        let error = state
-            .failed
-            .clone()
-            .filter(|_| !stop.forget.load(Ordering::Relaxed));
+        RUNS.leave(&stop);
+        drop(held);
+        // Told to stop, there's nothing to go on with, or not now.
+        let error = state.failed.clone().filter(|_| !stop.told());
         let queue = &state.queue;
         tracing::info!(
             deleted = queue.deleted,
@@ -198,6 +170,7 @@ fn start(queue: WipeQueue, discord: Result<&Discord, &str>, events: &UnboundedSe
         );
         let _ = run.events.send(Event::WipedDms(WipeReport {
             ended: true,
+            stopped: stop.told(),
             error,
             ..report(queue)
         }));
@@ -627,5 +600,21 @@ mod tests {
             state.queue.left,
             [chats[3].clone(), chats[4].clone(), chats[2].clone()]
         );
+    }
+
+    /// Stop reaches the run with no backend to carry its command.
+    #[test]
+    fn stop_reaches_a_run_from_the_core_itself() {
+        use crate::application::{Action, Application, WipeDms, WipeInput};
+        let stop = RUNS.join();
+        let mut app = Application::default();
+        app.state.wipe_dms = Some(WipeDms {
+            user: "1".into(),
+            ..WipeDms::default()
+        });
+        // What it sends goes nowhere.
+        drop(app.dispatch(Action::WipeDms(WipeInput::Stop)));
+        assert!(stop.told());
+        RUNS.leave(&stop);
     }
 }

@@ -85,6 +85,14 @@ impl Icons {
     }
 
     fn get(&self, drawn: Drawn) -> Handle {
+        // One clear pixel for every such place: a handle made anew each draw
+        // would be uploaded anew each draw.
+        static CLEAR: std::sync::LazyLock<Handle> =
+            std::sync::LazyLock::new(|| Handle::from_rgba(1, 1, vec![0; 4]));
+        // A page laid out only for its names never shows.
+        if crate::form::is_listing() {
+            return CLEAR.clone();
+        }
         // A picture of one's own in place of the icon, as Themes' Icons
         // chose: its own colours at every size; no halo round it.
         match drawn {
@@ -97,10 +105,6 @@ impl Icons {
             }
             Drawn::Halo(icon, ..) => {
                 if custom(icon).is_some() {
-                    // One clear pixel for every such halo: a handle made
-                    // anew each draw would be uploaded anew each draw.
-                    static CLEAR: std::sync::LazyLock<Handle> =
-                        std::sync::LazyLock::new(|| Handle::from_rgba(1, 1, vec![0; 4]));
                     return CLEAR.clone();
                 }
             }

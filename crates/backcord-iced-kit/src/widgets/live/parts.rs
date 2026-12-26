@@ -9,6 +9,9 @@
 //! [`begins`] and [`frame`] called as its windows are drawn (backcord-iced's
 //! `swaps.rs`, whose rules for a whole redraw hold here too).
 //!
+//! What changes with something read elsewhere (who speaks) is [`told`], and
+//! reads it as it's painted: whether it's one is [`drawn_alone`]'s to say.
+//!
 //! Only the GPU's renderer does so. On the CPU, or where nothing calls
 //! those two, a part asks for whole redraws as any widget does.
 
@@ -116,12 +119,10 @@ impl Window {
             next = Some(next.map_or(*due, |other| other.min(*due)));
         }
         for key in &self.told {
-            let mut drawn = self.drawn.iter_mut().filter(|part| part.key == *key);
-            let mut part = Some(drawn.next()?);
-            while let Some(shown) = part {
+            // One that drew nothing, as out of view, shows nothing to change.
+            for shown in self.drawn.iter_mut().filter(|part| part.key == *key) {
                 let (_, changed) = shown.again(now)?;
                 new.extend(changed);
-                part = drawn.next();
             }
         }
         Some((new, next))
@@ -168,7 +169,38 @@ pub fn frame(id: window::Id, now: Instant, early: Duration) -> Option<(bool, Opt
 /// Whether a part that asks now for its next frame is painted alone: the
 /// window hears of a redraw, and the GPU draws it.
 pub fn alone() -> bool {
-    crate::renderer::gpu() && matches!(pictures::window(), Some((_, Phase::Update)))
+    gpu() && matches!(pictures::window(), Some((_, Phase::Update)))
+}
+
+/// Whether the GPU draws, or a test has parts painted as if it did.
+fn gpu() -> bool {
+    #[cfg(any(test, feature = "test-fixtures"))]
+    if rehearsal::on() {
+        return true;
+    }
+    crate::renderer::gpu()
+}
+
+/// The window being drawn, if the part of `key` asked in it to be painted
+/// alone.
+fn drawing(key: &Key) -> Option<window::Id> {
+    let (id, Phase::Draw) = pictures::window()? else {
+        return None;
+    };
+    WINDOWS
+        .with_borrow(|windows| {
+            windows.get(&id).is_some_and(|window| {
+                window.asked.contains_key(&key.id()) || window.told.contains(&key.id())
+            })
+        })
+        .then_some(id)
+}
+
+/// Whether what's drawn now as `key` is painted again alone from then on:
+/// what it reads need have only that done as it changes. Else it's drawn
+/// with the whole window.
+pub fn drawn_alone(key: &Key) -> bool {
+    drawing(key).is_some()
 }
 
 /// As the window hears of a redraw at `now`, has the part of `key`, in
@@ -239,15 +271,7 @@ pub fn due(now: Instant, request: RedrawRequest) -> Option<Instant> {
 /// the transformation `renderer` is at; `paint` gives how to paint it
 /// later, if it asked for a frame of its own.
 pub fn draw(key: &Key, renderer: &mut Renderer, shapes: Vec<Shape>, paint: impl FnOnce() -> Paint) {
-    let window = pictures::window().and_then(|(id, phase)| {
-        let asked = WINDOWS.with_borrow(|windows| {
-            windows.get(&id).is_some_and(|window| {
-                window.asked.contains_key(&key.id()) || window.told.contains(&key.id())
-            })
-        });
-        (phase == Phase::Draw && asked).then_some(id)
-    });
-    let Some(id) = window else {
+    let Some(id) = drawing(key) else {
         swap::draw(renderer, &shapes);
         return;
     };
@@ -262,6 +286,9 @@ pub fn draw(key: &Key, renderer: &mut Renderer, shapes: Vec<Shape>, paint: impl 
         windows.entry(id).or_default().drawn.push(part);
     });
 }
+
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod rehearsal;
 
 #[cfg(test)]
 mod tests {
@@ -352,6 +379,19 @@ mod tests {
         assert_eq!((new.len(), next), (1, None));
         told.after.set(None);
         assert!(window.frame(start + MS * 10, MS * 3).is_none(), "whole");
+    }
+
+    /// One told while it's in view that then draws nothing has the window's
+    /// other parts and pictures go on as they did.
+    #[test]
+    fn a_part_told_that_drew_nothing_holds_no_other_back() {
+        let start = Instant::now();
+        let mut window = Window::default();
+        let moves = draws(&mut window, 1, start);
+        window.told.insert(2);
+        moves.wide.set(4.0);
+        let (new, _) = window.frame(start, Duration::ZERO).expect("alone");
+        assert_eq!(new.len(), 1);
     }
 
     #[test]

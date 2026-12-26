@@ -624,7 +624,7 @@ impl<'a> View<'a> {
                 .on_press(message(Event::UseMode(at)));
                 let pick = key_button(
                     mode.label.as_str(),
-                    theme.accent,
+                    theme.text,
                     4.0,
                     Some(message(Event::UseMode(at))),
                     pick,
@@ -632,7 +632,7 @@ impl<'a> View<'a> {
                 let forget = iced::widget::tooltip(
                     key_button(
                         backcord_iced_kit::i18n::tr("Remove"),
-                        theme.accent,
+                        theme.text,
                         4.0,
                         Some(message(Event::ForgetMode(at))),
                         button(self.cx.look.glyph(Icon::X, 14, theme.muted))
@@ -754,7 +754,10 @@ impl<'a> View<'a> {
         // Where Tab's places in it begin.
         .id(iced::widget::Id::new(backcord_iced_kit::popover::POPUP))
         .max_height(room.max(120.0));
-        let place = Place::new(opaque(card), Point::new(left, at), 8.0);
+        // Out of the corner by the account it's of.
+        let down = if top { 0.0 } else { 1.0 };
+        let card = crate::widgets::motion::grow_from(opaque(card), 0.0, down);
+        let place = Place::new(card, Point::new(left, at), 8.0);
         Some(if top {
             place.into()
         } else {
@@ -926,7 +929,7 @@ impl<'a> View<'a> {
             pressed.clone(),
             ROW,
         );
-        key_button(label, self.cx.look.theme.accent, 4.0, Some(pressed), row)
+        key_button(label, self.cx.look.theme.text, 4.0, Some(pressed), row)
     }
 
     /// Phoenix's Focus Mode, ticked while on; turned on in Do Not Disturb,
@@ -955,7 +958,7 @@ impl<'a> View<'a> {
         let row = press(
             backcord_iced_kit::i18n::tr("Focus Mode"),
             Role::Switch(on),
-            theme.accent,
+            theme.text,
             Some(message(Event::FocusMode)),
         )
         .round(4.0, -1.0)
@@ -1030,7 +1033,7 @@ impl<'a> View<'a> {
         .style(controls::lit_style(None, active, 4.0));
         key_button(
             backcord_iced_kit::i18n::tr("Switch Accounts"),
-            theme.accent,
+            theme.text,
             4.0,
             Some(message(Event::Accounts)),
             row,
@@ -1074,7 +1077,7 @@ impl<'a> View<'a> {
         iced::widget::tooltip(
             key_button(
                 backcord_iced_kit::i18n::tr("Forget"),
-                theme.accent,
+                theme.text,
                 4.0,
                 Some(forget.clone()),
                 button(self.cx.look.glyph(Icon::X, 14, theme.muted))
@@ -1122,7 +1125,7 @@ impl<'a> View<'a> {
             .width(Length::Fill)
             .on_press(again.clone())
             .style(controls::lit_style(None, theme.active, 4.0));
-        key_button(account.name.as_str(), theme.accent, 4.0, Some(again), row)
+        key_button(account.name.as_str(), theme.text, 4.0, Some(again), row)
     }
 
     /// A saved account: pressed, BACKCORD switches to it; its cross forgets
@@ -1136,7 +1139,7 @@ impl<'a> View<'a> {
             iced::widget::tooltip(
                 key_button(
                     backcord_iced_kit::i18n::tr("Open in Another Window"),
-                    theme.accent,
+                    theme.text,
                     4.0,
                     Some(opens.clone()),
                     button(self.cx.look.glyph(Icon::Plus, 14, theme.muted))
@@ -1184,7 +1187,7 @@ impl<'a> View<'a> {
             .width(Length::Fill)
             .on_press(switch.clone())
             .style(controls::lit_style(None, active, 4.0));
-        key_button(name, theme.accent, 4.0, Some(switch), row)
+        key_button(name, theme.text, 4.0, Some(switch), row)
     }
 
     /// The status as it is, which shows the others to choose.
@@ -1236,7 +1239,7 @@ impl<'a> View<'a> {
         .width(Length::Fill)
         .on_press(message(Event::Expand))
         .style(controls::lit_style(None, active, 4.0));
-        key_button(name, theme.accent, 4.0, Some(message(Event::Expand)), row)
+        key_button(name, theme.text, 4.0, Some(message(Event::Expand)), row)
     }
 
     /// One of Discord's statuses: its dot, its name and what it means, a
@@ -1277,7 +1280,7 @@ impl<'a> View<'a> {
             .style(controls::lit_style(None, active, 4.0));
         let chosen = key_button(
             name,
-            theme.accent,
+            theme.text,
             4.0,
             Some(message(Event::Choose(key))),
             chosen,
@@ -1305,7 +1308,7 @@ impl<'a> View<'a> {
         .style(controls::lit_style(None, active, 4.0));
         let chevron = key_button(
             backcord_iced_kit::i18n::tr("Duration"),
-            theme.accent,
+            theme.text,
             4.0,
             Some(message(Event::Durations(key))),
             chevron,
@@ -1341,7 +1344,7 @@ impl<'a> View<'a> {
         .style(controls::lit_style(None, active, 4.0));
         key_button(
             backcord_iced_kit::i18n::tr(label),
-            theme.accent,
+            theme.text,
             4.0,
             Some(message(Event::ChooseFor(key, minutes))),
             row,
@@ -1434,7 +1437,7 @@ impl<'a> View<'a> {
                 let using = (!editor.saving).then(|| message(Event::UsePreset(at)));
                 let pick = key_button(
                     shown.clone(),
-                    theme.accent,
+                    theme.text,
                     4.0,
                     using.clone(),
                     button(text(shown).size(14).color(theme.text))
@@ -1446,7 +1449,7 @@ impl<'a> View<'a> {
                 let forget = iced::widget::tooltip(
                     key_button(
                         backcord_iced_kit::i18n::tr("Delete preset"),
-                        theme.accent,
+                        theme.text,
                         4.0,
                         Some(message(Event::ForgetPreset(at))),
                         button(self.cx.look.glyph(Icon::X, 14, theme.muted))

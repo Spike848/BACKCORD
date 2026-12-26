@@ -13,6 +13,7 @@ use iced::{
     widget::{button, container, row},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     fonts::MEDIUM,
@@ -76,7 +77,8 @@ pub(super) fn chips<'a>(
                     Some(theme.button_default),
                     theme.button_default_hover,
                     SOUND_CHIP / 2.0,
-                )),
+                ))
+                .by_keys(name, theme.text),
         );
     }
     container(chips.wrap().vertical_spacing(6))

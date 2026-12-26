@@ -23,6 +23,7 @@ use iced::{
     widget::{Space, column, container, operation, row, scrollable, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{Kind, action, field},
@@ -201,6 +202,7 @@ fn tick<'a>(
     words: &'a str,
     press: Option<Message>,
 ) -> Element<'a, Message> {
+    let pressed = press.is_some();
     iced::widget::button(
         row![
             app.ctx().look.checkbox(ticked, false),
@@ -215,7 +217,12 @@ fn tick<'a>(
     .padding(0)
     .on_press_maybe(press)
     .style(|_, _| iced::widget::button::Style::default())
-    .into()
+    .by_keys_as(
+        words,
+        crate::widgets::press::Role::Switch(ticked),
+        app.theme.text,
+        pressed,
+    )
 }
 
 /// Welcome to Stages!, in the audience's place, with Got it!.

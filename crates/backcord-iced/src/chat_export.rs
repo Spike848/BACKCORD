@@ -197,7 +197,7 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
         key_row(
             tr(label),
             Role::Switch(ticked),
-            theme.accent,
+            theme.text,
             Some(press.clone()),
             button(
                 row![

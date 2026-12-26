@@ -33,7 +33,7 @@ use crate::{
     pictures::Icon,
     style::faded,
     widgets::{
-        Hover,
+        Hover, ghost, motion,
         press::{Role, key_button, press},
     },
 };
@@ -1293,7 +1293,7 @@ fn bar_button<'a>(
         .height(24)
         .on_press_maybe(event.clone().map(Message::Bar))
         .style(lit_style(rest, lit, 4.0));
-    let face = key_button(label, theme.accent, 4.0, event.map(Message::Bar), face);
+    let face = key_button(label, theme.text, 4.0, event.map(Message::Bar), face);
     // What the click opens opens under the tip, which goes while it's open.
     if active {
         return face;
@@ -1342,7 +1342,7 @@ fn caption_button(app: &App, icon: Icon, event: Event, close: bool) -> Element<'
             .height(HEIGHT)
             .on_press(message.clone())
             .style(lit_style(None, iced::Color::TRANSPARENT, 0.0));
-        return key_button(label, theme.accent, 4.0, Some(message), face);
+        return key_button(label, theme.text, 4.0, Some(message), face);
     }
     let size = CAPTION_GLYPH as f32;
     let base = app
@@ -1375,7 +1375,7 @@ fn caption_button(app: &App, icon: Icon, event: Event, close: bool) -> Element<'
     .height(HEIGHT)
     .on_press(message.clone())
     .style(lit_style(None, lit, 0.0));
-    key_button(label, theme.accent, 0.0, Some(message), face)
+    key_button(label, theme.text, 0.0, Some(message), face)
 }
 
 /// The edges and corners that resize a window without the desktop's
@@ -1463,7 +1463,7 @@ pub(crate) fn inbox_tool<'a>(
     .on_press(message.clone())
     .style(lit_style(Some(theme.wash(0.06)), theme.wash(0.12), 8.0));
     tooltip(
-        key_button(label, theme.accent, 8.0, Some(message), face),
+        key_button(label, theme.text, 8.0, Some(message), face),
         controls::tip(theme, label),
         tooltip::Position::Bottom,
     )
@@ -1517,7 +1517,7 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         .width(Length::FillPortion(share))
         .on_press(open.clone())
         .style(lit_style(None, theme.wash(0.06), 4.0));
-        press(label, Role::Page { selected }, accent, Some(open))
+        press(label, Role::Page { selected }, theme.text, Some(open))
             .round(4.0, -1.0)
             .wrap(face)
     };
@@ -1744,6 +1744,8 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         // under it and stops 12 px over the window's foot.
         .height((app.window.height - 4.0 - 12.0).min(INBOX_MOST))
         .style(move |_| crate::style::panel(raised, line, 8.0));
+    // Out of its button, at the bar's right.
+    let panel = motion::grow_from(panel, 1.0, 0.0);
     let at = Point::new(
         (app.window.width - width - 8.0).max(0.0),
         // At the window's top under the desktop's own title bar, where
@@ -1755,7 +1757,9 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         controls::placed(mouse_area(panel).on_press(Message::Nothing), at.x, at.y),
     ];
     if inbox.asking_read {
-        layers = layers.push(mark_all_read_question(app));
+        let question = motion::opens(mark_all_read_question(app), motion::Kind::Popup);
+        let question = ghost::shuts_over(question, "inbox-question", 0, motion::Kind::Popup);
+        layers = layers.push(question);
     }
     Some(layers.into())
 }
@@ -1772,7 +1776,7 @@ fn mention_filters(app: &App) -> Element<'_, Message> {
         let keys = press(
             backcord_iced_kit::i18n::tr(which.label()),
             Role::Switch(ticked),
-            theme.accent,
+            theme.text,
             Some(toggle.clone()),
         );
         list = list.push(
@@ -1931,7 +1935,7 @@ fn keyword_hits(app: &App) -> Option<Element<'_, Message>> {
         let jump = Message::Bar(Event::InboxJump(hit.room.clone(), hit.item.clone()));
         list = list.push(key_button(
             hit.title.as_str(),
-            theme.accent,
+            theme.text,
             10.0,
             Some(jump.clone()),
             button(
@@ -2004,7 +2008,7 @@ fn inbox_card<'a>(
         .width(Length::Fill)
         .on_press(open.clone())
         .style(lit_style(None, theme.wash(0.06), 6.0));
-    let top = key_button(entry.name.as_str(), theme.accent, 6.0, Some(open), top);
+    let top = key_button(entry.name.as_str(), theme.text, 6.0, Some(open), top);
     let read: Element<'_, Message> = if inbox.tab == Tab::Unreads {
         inbox_tool(
             app,
@@ -2288,13 +2292,7 @@ fn inbox_message_to<'a>(
         .width(Length::Fill)
         .on_press(open.clone())
         .style(lit_style(None, theme.wash(0.04), 6.0));
-    let shown = key_button(
-        message.author.as_str(),
-        theme.accent,
-        6.0,
-        Some(open),
-        shown,
-    );
+    let shown = key_button(message.author.as_str(), theme.text, 6.0, Some(open), shown);
     // A right click opens its author's menu, as on their name in the chat,
     // so Message takes this account to their DM from here too.
     if message.author_id.is_empty() {

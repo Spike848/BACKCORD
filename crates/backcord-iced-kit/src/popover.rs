@@ -5,15 +5,19 @@
 //! its own width, its left or right edge level with the widget's), and kept
 //! inside the window. While it's open it takes the pointer over it (but a
 //! passive one, to look at only); a press outside both says so, for a popup
-//! that closes then, and goes no further.
+//! that closes then, and goes no further. It comes in as a menu does
+//! ([`motion::pop`]) and its last drawing goes the same way
+//! ([`ghost::Popout`]), taking nothing; a passive one shows and goes at once.
 
 use iced::{
     Element, Length, Point, Rectangle, Size, Theme, Vector,
     advanced::{
         Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer,
-        widget::{Id, Operation, Tree},
+        widget::{Id, Operation, Tree, tree},
     },
 };
+
+use crate::widgets::{ghost, motion};
 
 type Renderer = iced::Renderer;
 
@@ -108,6 +112,14 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Popover<'_, M> {
         self.base.as_widget().size_hint()
     }
 
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<ghost::Popout>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(ghost::Popout::default())
+    }
+
     fn children(&self) -> Vec<Tree> {
         let mut children = vec![Tree::new(&self.base)];
         if let Some(popup) = &self.popup {
@@ -157,6 +169,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Popover<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
+        tree.state.downcast_ref::<ghost::Popout>().find_window();
         self.base.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -215,7 +228,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Popover<'_, M> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, M, Theme, Renderer>> {
-        let (base_tree, rest) = tree.children.split_first_mut()?;
+        let Tree {
+            state, children, ..
+        } = tree;
+        let popout = state.downcast_ref::<ghost::Popout>();
+        let (base_tree, rest) = children.split_first_mut()?;
         let inner =
             self.base
                 .as_widget_mut()
@@ -224,6 +241,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Popover<'_, M> {
             (Some(popup), Some(tree)) => Some(overlay::Element::new(Box::new(Open {
                 popup,
                 tree,
+                popout,
                 base: layout.bounds() + translation,
                 side: self.side,
                 width: self.width,
@@ -245,7 +263,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Popover<'_, M> {
 }
 
 impl<'a, M: Clone + 'a> From<Popover<'a, M>> for Element<'a, M> {
-    fn from(popover: Popover<'a, M>) -> Self {
+    fn from(mut popover: Popover<'a, M>) -> Self {
+        if !popover.passive {
+            popover.popup = popover.popup.map(|popup| motion::pop(popup, 0, None));
+        }
         Element::new(popover)
     }
 }
@@ -254,6 +275,8 @@ impl<'a, M: Clone + 'a> From<Popover<'a, M>> for Element<'a, M> {
 struct Open<'a, 'b, M> {
     popup: &'b mut Element<'a, M>,
     tree: &'b mut Tree,
+    /// What it's drawn going by, once it's closed.
+    popout: &'b ghost::Popout,
     /// The widget's bounds in the window.
     base: Rectangle,
     side: Side,
@@ -309,9 +332,16 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Open<'_, '_, M> {
         cursor: mouse::Cursor,
     ) {
         let bounds = layout.bounds();
-        self.popup
-            .as_widget()
-            .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
+        let mut popup = |renderer: &mut Renderer| {
+            self.popup
+                .as_widget()
+                .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
+        };
+        if self.passive {
+            popup(renderer);
+        } else {
+            self.popout.show(renderer, bounds, &mut popup);
+        }
     }
 
     fn operate(&mut self, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
@@ -333,6 +363,7 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Open<'_, '_, M> {
         if self.passive {
             return;
         }
+        self.popout.hear(event, shell);
         let bounds = layout.bounds();
         if let iced::Event::Mouse(mouse::Event::ButtonPressed(_)) = event
             && let Some(outside) = &self.outside

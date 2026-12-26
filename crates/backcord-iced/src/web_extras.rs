@@ -17,6 +17,7 @@ use iced::{
     widget::{button, column, container, image::Handle, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls,
@@ -194,10 +195,11 @@ pub fn under<'a>(ctx: Ctx<'a>, message: &'a ChatMessage) -> Vec<Element<'a, Mess
             .map(|link| match pages.get(&link) {
                 None => {
                     let host = page_preview::host(&link).unwrap_or_default().to_owned();
+                    let words = t(format!("Preview Page: {host}"));
                     button(
                         row![
                             ctx.look.glyph(Icon::Link, 14, theme.link),
-                            text(t(format!("Preview Page: {host}"))).size(13)
+                            text(words.clone()).size(13)
                         ]
                         .spacing(4)
                         .align_y(Alignment::Center),
@@ -205,7 +207,7 @@ pub fn under<'a>(ctx: Ctx<'a>, message: &'a ChatMessage) -> Vec<Element<'a, Mess
                     .padding(0)
                     .on_press(Message::WebExtras(Event::Preview(link)))
                     .style(controls::ink_style(theme.link, theme.text))
-                    .into()
+                    .by_keys(words, theme.text)
                 }
                 Some(Shown::Reading) => text(tr("Reading the page…"))
                     .size(13)
@@ -235,7 +237,7 @@ fn close<'a>(ctx: Ctx<'a>, link: String) -> Element<'a, Message> {
         .padding(0)
         .on_press(Message::WebExtras(Event::Preview(link)))
         .style(controls::ink_style(theme.link, theme.text))
-        .into()
+        .by_keys(tr("Close"), theme.text)
 }
 
 /// A page's card: its site, title, picture, description and paragraphs.
@@ -263,7 +265,7 @@ fn card<'a>(ctx: Ctx<'a>, link: String, page: &Page) -> Element<'a, Message> {
     let leads = backcord_core::links::labelled(&title, &link);
     lines = lines.push(
         button(
-            text(title)
+            text(title.clone())
                 .size(15)
                 .font(iced::Font {
                     weight: iced::font::Weight::Bold,
@@ -273,7 +275,8 @@ fn card<'a>(ctx: Ctx<'a>, link: String, page: &Page) -> Element<'a, Message> {
         )
         .padding(0)
         .on_press(Message::Link(leads, Point::ORIGIN))
-        .style(controls::ink_style(theme.link, theme.text)),
+        .style(controls::ink_style(theme.link, theme.text))
+        .by_keys(title, theme.text),
     );
     if let Some(picture) = &page.picture {
         lines = lines.push(iced::widget::image(picture.clone()).width(Length::Shrink));

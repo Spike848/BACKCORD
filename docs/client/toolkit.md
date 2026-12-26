@@ -38,7 +38,8 @@ least while anything moves. A widget that draws a moving picture says so with `s
 asks for its next frame through `swaps::asks`; one that holds its child's
 redraws back runs it within `iced_runtime::pictures::without`. A widget whose
 own quads or pictures move (Flaming buttons, the eyes' glow, Backy, a super
-reaction's ring, the typing line) draws them with `widgets::parts` of the kit,
+reaction's ring, the typing line, the Dynamic Island's glow, a ringing call's
+pulse, what plays' bar, a field's caret, the rings of those speaking) draws them with `widgets::parts` of the kit,
 and they're replaced the same way; Animated Background's shader is given its
 new time (`swaps::drew_shader`). A part must paint as many shapes of the same
 kinds each time, what doesn't show transparent, or the window is drawn whole;
@@ -56,7 +57,8 @@ if its last one showed for most of its time: each present costs the same,
 however small the picture. A frame in which nothing changed isn't presented on
 Windows. The renderer draws such
 frames only where they changed, on a copy of the window it keeps meanwhile
-(`vendor/iced_wgpu/src/canvas.rs`).
+(`vendor/iced_wgpu/src/canvas.rs`), which a caret that blinks in a window
+otherwise still neither brings nor keeps.
 
 `vendor/iced_futures` runs the subscriptions. Patched, an event listener's
 filter runs on the window's thread as the event comes, so it must be quick,

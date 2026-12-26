@@ -937,7 +937,7 @@ fn chip<'a>(ctx: Ctx<'a>, label: &'a str, on: bool, message: Message) -> Element
     crate::widgets::press::press(
         label,
         crate::widgets::press::Role::Switch(on),
-        accent,
+        theme.text,
         Some(message.clone()),
     )
     .round(16.0, -1.0)
@@ -1278,7 +1278,7 @@ fn swatches<'a>(
         let swatch = crate::widgets::press::press(
             variant.label.as_str(),
             crate::widgets::press::Role::Switch(chosen),
-            theme.accent,
+            theme.text,
             Some(input(ShopInput::Variant(one.sku.clone()))),
         )
         .round(side / 2.0, -1.0)
@@ -1369,7 +1369,7 @@ fn card<'a>(
     let (ground, hover) = (theme.raised, theme.hover);
     let card = crate::widgets::press::key_button(
         product.name.as_str(),
-        theme.accent,
+        theme.text,
         8.0,
         Some(input(ShopInput::Details(Some(product.sku.clone())))),
         button(face)
@@ -1942,7 +1942,7 @@ fn methods<'a>(
         list = list.push(crate::widgets::press::key_row(
             words.clone(),
             crate::widgets::press::Role::Option { chosen },
-            accent,
+            theme.text,
             (!method.invalid && !sending).then(|| input(ShopInput::Source(method.id.clone()))),
             button(
                 row![
@@ -2074,7 +2074,7 @@ fn friends<'a>(ctx: Ctx<'a>, checkout: &'a Checkout) -> Element<'a, Message> {
         list = list.push(crate::widgets::press::key_row(
             friend.name.as_str(),
             crate::widgets::press::Role::Option { chosen },
-            theme.accent,
+            theme.text,
             (!sending).then(|| input(ShopInput::GiftTo(friend.id.clone()))),
             button(
                 row![

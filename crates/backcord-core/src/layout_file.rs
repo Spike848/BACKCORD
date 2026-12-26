@@ -4,10 +4,62 @@
 use std::{
     io::{self, Write as _},
     path::Path,
+    time::Duration,
 };
+
+use serde_json::Value;
 
 /// The file, in the data folder.
 pub const LAYOUT: &str = "layout.json";
+/// What the window keeps at once, by key, until the file has it.
+pub const NOTED: &str = "layout.json.now";
+/// The copy of the file each start of the window keeps as it reads it.
+pub const LAST: &str = "layout.json.last";
+
+/// The file's bytes, or none when there's no file. Another program, as an
+/// antivirus, may hold it for a moment: it's tried again before that's an
+/// error.
+pub fn bytes_on_disk(root: &Path) -> io::Result<Option<Vec<u8>>> {
+    const TRIES: u32 = 5;
+    const BETWEEN: Duration = Duration::from_millis(20);
+    let path = root.join(LAYOUT);
+    let mut tried = 1;
+    loop {
+        match std::fs::read(&path) {
+            Ok(bytes) => return Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if tried >= TRIES => return Err(error),
+            Err(_) => {
+                tried += 1;
+                std::thread::sleep(BETWEEN);
+            }
+        }
+    }
+}
+
+/// A data folder's settings, only read: an empty layout for a missing
+/// file, and [`io::ErrorKind::InvalidData`] for one that isn't a layout,
+/// which stays where it is.
+pub fn peek(root: &Path) -> io::Result<Value> {
+    let bytes = bytes_on_disk(root)?.unwrap_or_else(|| b"{}".to_vec());
+    let mut layout = object(&bytes)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "layout.json isn't a layout"))?;
+    let noted = std::fs::read(root.join(NOTED))
+        .ok()
+        .and_then(|bytes| object(&bytes));
+    if let Some(Value::Object(noted)) = noted {
+        for (key, value) in noted {
+            layout[key.as_str()] = value;
+        }
+    }
+    Ok(layout)
+}
+
+fn object(bytes: &[u8]) -> Option<Value> {
+    serde_json::from_slice::<Value>(bytes)
+        .ok()
+        .filter(Value::is_object)
+}
 
 /// Writes `bytes` as `root`'s `layout.json`: to a file beside it, then over
 /// it, so a crash or a power cut mid-write leaves the old file whole

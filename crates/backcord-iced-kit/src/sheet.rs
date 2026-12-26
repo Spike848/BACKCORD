@@ -279,7 +279,7 @@ fn controls_close<'a, M: Clone + 'a>(look: Look<'a>, label: &'a str, close: M) -
     let (line, lit) = (theme.faint, theme.hover);
     let tip = crate::i18n::t(format!("Close {label}"));
     let keys =
-        press(tip.clone(), Role::Button, theme.accent, Some(close.clone())).round(CLOSE / 2.0, 1.0);
+        press(tip.clone(), Role::Button, theme.text, Some(close.clone())).round(CLOSE / 2.0, 1.0);
     let face = button(look.glyph(Icon::X, 18, theme.secondary).boxed(CLOSE))
         .padding(0)
         .on_press(close)
@@ -400,7 +400,7 @@ fn page_keys<M: Clone>(
     press(
         label,
         Role::Page { selected },
-        theme.accent,
+        theme.text,
         Some(message.clone()),
     )
     .round(8.0, 0.0)

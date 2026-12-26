@@ -339,7 +339,7 @@ fn link<'a>(
 ) -> Element<'a, Message> {
     crate::widgets::press::key_button(
         words,
-        theme.accent,
+        theme.text,
         4.0,
         Some(message(Settings::Help(page))),
         button(text(words).size(14))
@@ -1337,7 +1337,7 @@ impl<'a> View<'a> {
         tooltip(
             crate::widgets::press::key_button(
                 tr("Upload a sticker"),
-                theme.accent,
+                theme.text,
                 8.0,
                 Some(sticker(StickerInput::Upload)),
                 button(
@@ -1408,7 +1408,7 @@ impl<'a> View<'a> {
         let (sunken, line, lit) = (theme.sunken, theme.line, theme.secondary);
         let pick = crate::widgets::press::key_button(
             format!("{}: {name}", tr("Related Emoji")),
-            theme.accent,
+            theme.text,
             8.0,
             enabled.then(|| message(Settings::PickEmoji)),
             button(

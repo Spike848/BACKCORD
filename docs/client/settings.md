@@ -74,20 +74,38 @@ out of its history (`copy_secret`).
   for Discord's own guess) with Learn more and Confirm Age or Update Age;
   and Account Removal's Disable Account and Delete Account
   (`pages/account_security.rs`).
-- The search (`search.rs`) finds settings too, not only pages: each word
-  typed is looked for in a setting's name and in the other words people
-  call it, in English and Italian, whatever the accents, capitals and
-  order ("autostart" finds Start when you sign in, "hotkey" Add a Keybind).
-  Up to three settings show under their page's row; a click on one opens
-  the page scrolled to it, as Enter does with the first (unless what's typed
-  starts a word of a page's own name: Enter opens that page, as it does one
-  found with no setting), and lights it for
-  about a second (`Settings::lit`): a band that fades, or with Reduced
+- The search (`search.rs`) finds every page, every setting and button on
+  one, and every plug-in, by its name in English or Italian, whatever the
+  language shown, the accents, the capitals and the order; by the words
+  people use for one another (`ALIKE`: "cancella" finds what deletes,
+  "rumore" the noise suppression) and by what a plug-in does. Small words
+  ("the", "del") count for nothing, and when nothing matches as it's
+  written a slip of the fingers is forgiven: a letter in a word of four to
+  seven, two in a longer one, a missing, extra, wrong or swapped one.
+  What there is to find isn't a list to keep: each page is laid out once
+  for its names alone (`form::listing`: titles, headings, switches, sliders,
+  colours and buttons of two words or more say theirs; a control drawn by
+  hand calls `form::note_name`), Voice in its advanced mode too, and the
+  plug-ins are Plugins' own cards. No picture is scaled, drawn or played for
+  a page laid out so (`form::is_listing`). The pages come one a message
+  (`Event::Gather`), 30 ms apart, from 400 ms after Settings open, so no
+  frame waits for them all; words typed before the last find what's there by
+  then, and the rest as it comes. They're kept until Settings close, and
+  begun anew when the language or the pages listed change; `cargo test
+  search_pages_cost -- --ignored --nocapture` prints what each costs. `ENTRIES` only
+  adds other words for a setting ("autostart", "hotkey"), and settings a
+  page has at times.
+  Pages come best first (its whole name, its start, a word's start, within
+  it, other words, what it does), up to three settings under each, and up
+  to six plug-ins under Plugins, each with the page it's on. A click on one
+  opens the page scrolled to it, as Enter does with the best (unless what's
+  typed starts a word of a page's own name: Enter opens that page), and
+  lights it for about a second (`Settings::lit`): a setting under a band
+  that fades, a plug-in's own card (`Settings::marked`), or with Reduced
   motion an outline that stays still. One of Voice's advanced settings
-  (`advanced` in the list) turns them on first. Its last row looks
-  for the same words among the plugins. The list is `ENTRIES`, a line a
-  setting: a setting added to a page wants one there, its label the page's
-  own.
+  turns them on first, Themes unfolds its More options, and Plugins the
+  plug-in's section. The last row looks for the same words among the
+  plugins.
 - Accessibility (`pages/accessibility.rs`; what it does is `access.rs`, and
   the kit's `access.rs` for the widgets): reduced motion and high contrast,
   each Automatic, On or Off. Automatic (`reduce_motion`, `high_contrast`
@@ -365,7 +383,7 @@ out of its history (`copy_secret`).
   background and DM icon, in base64) and `sounds` (the sound presets'
   and Place Sounds' files, in base64). This device's use and state stay out (the window's
   place, the last channels and voice channel, tabs, reactions and stickers
-  counted, searches, NEW tags, audio devices ignored, updates skipped, the
+  counted, searches, NEW tags, the first steps seen, audio devices ignored, updates skipped, the
   GPU switch, the clips' folder), and so does every key named as a
   secret's (token, password, cookie, secret, credential, session, a key's),
   at any depth, and a proxy with a login in it; nothing is read from the
@@ -585,6 +603,20 @@ out of its history (`copy_secret`).
     or a log. A line it can't read, or a pipe it can't listen on, locks it; the
     main window closed or crashed changes nothing, and its own time without
     use goes on locking it.
+    The login is in the system's credential store, one for every data folder,
+    so a BACKCORD started on another folder (`--data-dir`) with no App Lock of
+    its own goes by the usual folder's (`backcord_core::app_lock_file`), read
+    as it starts: the portable folder's, or the user's own. A portable folder
+    whose App Lock was never turned on or off goes by the user's own too.
+    Usual settings that can't be read lock it when they, or a copy of them,
+    name a password, or when Windows won't give the file; where none was
+    ever set nothing shows. The preview has no account and isn't locked by
+    another folder's; left for the sign-in screen, it is
+    (`account_lock::left_preview`). With `BACKCORD_DISCORD_TEST_SERVER` set
+    no other folder is read.
+    While App Lock is on in the folder, or over it, `backcord cli` runs only
+    `help` and `status` and ends the others, `enable` among them, with code 6;
+    `backcord --headless` doesn't start. Neither asks for the password.
     What asks for something from outside waits for the password
     (`app_lock::refuses`, `heard` and `keybind`): shortcuts, dropped files,
     a notification's click and buttons, links and commands of a later start,
@@ -594,10 +626,16 @@ out of its history (`copy_secret`).
     deafening, leaving a call and ending a stream work. Notifications say
     "New message" or "Incoming call" with no picture, name or button, and
     those shown before go. After four wrong passwords each one more waits,
-    15 seconds and then twice as long, up to 15 minutes. Changing the
+    15 seconds and then twice as long, up to 15 minutes. They're counted in
+    `app-lock-tries.json`, with when the next is taken, in the folder whose
+    App Lock it is: starting BACKCORD again takes none away, and the windows
+    under one lock count together. Each counts before it's looked at, and the
+    right one deletes the file. Changing the
     password and turning App Lock off ask for the current one; forgotten,
     `app_lock_password_hash` taken out of `layout.json` with BACKCORD closed
-    takes the lock away. Settings Backup leaves the hash out.
+    takes the lock away. Settings Backup leaves the hash out, and `--repair`
+    puts Startup Integrity Check's copy back with App Lock as it is now, or,
+    when `layout.json` doesn't read, as the last start read it.
   - Private Bookmarks (`private_bookmarks`): Bookmark Privately keeps the
     message in `discord-private-bookmarks.json`, encrypted for the login,
     rather than in Discord's saved messages; they list among Discord's, newest
@@ -785,8 +823,10 @@ request. The cards
 about another page's subject show on that page instead, under a Plugins
 heading of its own (Themes, Chat, Voice & Video, Notifications,
 Content & Social, Security and Advanced), and those that are tools of
-their own on Tools (`pages/plugin_homes.rs`); Plugins' search still finds
-every card.
+their own on Tools; Plugins' search still finds every card. A plug-in of a
+batch names its page beside its name (`BatchPlugin::home`), and the other
+cards' are in `pages/plugin_homes.rs`. How to add one is in
+[Adding a plug-in](plugins.md).
 
 Of the cards below, these start on: where someone is online (Emulate
 Platforms), Follow, Mark user, Quick Reply, Message Click Actions,
@@ -1356,8 +1396,16 @@ the `FunExtras` layer, over Settings.
   plug-ins' own API, time and memory limits. Fake messages, edits,
   deletions, reactions, typing, voice, commands and timers can be sent;
   what it sends, reacts, notifies, stores, reads, runs or fetches is only
-  written in the console. Install writes `plugin.toml` and `main.lua` and
+  written in the console, each line cut at 2,000 characters; what it stores
+  has a plug-in's own limits, 64 tables deep and 16 MB in all
+  (`plugins::fits`). Install writes `plugin.toml` and `main.lua` and
   installs it as Plugins' Install does, off.
+- **Headless Mode**'s web panel (`backcord_core::headless_panel`): the key in
+  `mr4-panel.key` only signs in, at `/?key=KEY`. The browser then has a
+  cookie of that run for a random path of that run, where the panel is, and
+  the forms another word of the run; neither the key nor a cookie for the
+  whole address goes to other programs' pages on the same computer. A new
+  start asks for the key again.
 - **Custom Plugins** (at Plugins' foot, `pages/extras.rs`): Load Plugin,
   Remove, and Install in the playground and in Plugin from URL write and
   delete the plug-in's files off the window's thread. Remove asks first, in

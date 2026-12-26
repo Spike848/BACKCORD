@@ -261,7 +261,7 @@ fn sound_button<'a>(
     let opacity = if enabled { 1.0 } else { 0.5 };
     let base = crate::widgets::press::key_button(
         sound.name.as_str(),
-        theme.accent,
+        theme.text,
         8.0,
         press.clone(),
         button(
@@ -295,7 +295,7 @@ fn sound_button<'a>(
     let small = |icon, label: String, tint, ground: Color, message: Message| {
         let face = crate::widgets::press::key_button(
             label.clone(),
-            theme.accent,
+            theme.text,
             6.0,
             Some(message.clone()),
             button(ctx.look.glyph(icon, 15, tint).boxed(26))
@@ -536,7 +536,7 @@ pub(super) fn quick_sounds<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message>
     let note = why_not(voice);
     let see_all = crate::widgets::press::key_button(
         backcord_iced_kit::i18n::tr("See All"),
-        theme.accent,
+        theme.text,
         8.0,
         Some(Message::Call(Event::Open(Popup::Soundboard))),
         button(
@@ -667,7 +667,7 @@ pub(crate) fn echoes<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
             (may && offered(&sound.id)).then(|| Message::Call(Event::Play(sound.id.clone())));
         let pill = crate::widgets::press::key_button(
             sound.name.as_str(),
-            theme.accent,
+            theme.text,
             16.0,
             press.clone(),
             button(face)
@@ -1115,7 +1115,7 @@ fn rail<'a>(
         let face = crate::widgets::press::press(
             label.clone(),
             crate::widgets::press::Role::Option { chosen: on },
-            theme.accent,
+            theme.text,
             Some(Message::Call(Event::BoardGroup(group.clone()))),
         )
         .round(10.0, -1.0)
@@ -1236,7 +1236,7 @@ fn volume_button<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let lit = theme.button_default_hover;
     let face = crate::widgets::press::key_button(
         backcord_iced_kit::i18n::tr("Soundboard volume"),
-        theme.accent,
+        theme.text,
         8.0,
         Some(Message::Call(Event::BoardVolumeOpen(!open))),
         button(ctx.look.glyph(icon, 18, theme.text).boxed(30))

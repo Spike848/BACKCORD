@@ -13,6 +13,7 @@ use iced::{
     widget::{button, column, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self, Kind},
@@ -207,6 +208,7 @@ fn body<'a>(ctx: Ctx<'a>, purchase: &'a AppPurchase) -> Element<'a, Message> {
             words = format!("{words} · {}", tr("Invalid"));
         }
         let (ground, hover, accent) = (theme.sunken, theme.hover, theme.accent);
+        let named = words.clone();
         let dot = if chosen { Icon::Check } else { Icon::Square };
         list = list.push(
             button(
@@ -244,7 +246,13 @@ fn body<'a>(ctx: Ctx<'a>, purchase: &'a AppPurchase) -> Element<'a, Message> {
                     border: face.border,
                     ..button::Style::default()
                 }
-            }),
+            })
+            .by_keys_as(
+                named,
+                crate::widgets::press::Role::Option { chosen },
+                theme.text,
+                !method.invalid && !sending,
+            ),
         );
     }
     list = list.push(controls::action(

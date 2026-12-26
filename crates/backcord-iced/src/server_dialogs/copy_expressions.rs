@@ -63,7 +63,7 @@ impl<'a> View<'a> {
             list = list.push(key_row(
                 item.name.as_str(),
                 Role::Switch(picked),
-                theme.accent,
+                theme.text,
                 pick.clone(),
                 button(container(content).padding([4, 8]))
                     .padding(0)

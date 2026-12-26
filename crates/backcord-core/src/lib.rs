@@ -20,6 +20,7 @@ use anyhow::Context;
 pub use backcord_discord;
 
 pub mod account_counts;
+pub mod app_lock_file;
 pub mod application;
 #[cfg(feature = "discord")]
 pub mod attenuation;

@@ -16,6 +16,7 @@ use iced::{
     widget::{Space, button, column, container, responsive, row, stack, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, Kind, bar},
@@ -517,7 +518,8 @@ fn side<'a>(ctx: Ctx<'a>, page: &'a BoostsPage) -> Element<'a, Message> {
     let learn = button(text(tr("Learn More")).size(14))
         .padding(0)
         .on_press(Message::Link(HELP.into(), Point::ORIGIN))
-        .style(controls::ink_style(theme.link, theme.link));
+        .style(controls::ink_style(theme.link, theme.link))
+        .by_keys(tr("Learn More"), theme.text);
     let count = |found: Option<u32>| {
         found.map_or_else(|| "–".to_owned(), |count| grouped(u64::from(count)))
     };
@@ -649,7 +651,8 @@ fn help<'a>(ctx: Ctx<'a>) -> Element<'a, Message> {
         .padding(8)
         .width(Length::Fill)
         .on_press(Message::Link(HELP.into(), Point::ORIGIN))
-        .style(controls::lit_style(None, theme.hover, 16.0));
+        .style(controls::lit_style(None, theme.hover, 16.0))
+        .by_keys(tr("Learn More"), theme.text);
     let line = theme.outline;
     let away = ctx
         .look
@@ -689,7 +692,13 @@ fn activity<'a>(ctx: Ctx<'a>, line: &'a BoostEvent) -> Element<'a, Message> {
     let name = button(container(name).max_width(120))
         .padding(0)
         .on_press(message(Event::Person(line.user.clone())))
-        .style(controls::ink_style(theme.text, theme.text));
+        .style(controls::ink_style(theme.text, theme.text))
+        .by_keys_as(
+            line.name.as_str(),
+            crate::widgets::press::Role::Link,
+            theme.text,
+            true,
+        );
     row![
         ctx.look.glyph(Icon::Gem, 16, gem),
         name,

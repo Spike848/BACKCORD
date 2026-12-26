@@ -49,6 +49,7 @@ mod member_harvest;
 mod member_lists;
 mod member_search;
 mod new_servers;
+mod own_in_servers;
 pub mod own_people;
 mod publisher;
 mod quests;
@@ -67,6 +68,7 @@ pub use auto_delete::{
 pub use client_state::ClientState;
 pub use keep_nick::set_keep_nickname;
 pub use new_servers::{NewServerSettings, set_new_server_settings};
+pub use own_in_servers::{AnotherAccount, OwnCount, OwnDone, StillIndexing};
 pub use publisher::set_window_hidden;
 
 use member_lists::MemberLists;
@@ -586,6 +588,66 @@ fn slowed(error: &anyhow::Error) -> bool {
         .downcast_ref::<crate::api::Refused>()
         .is_some_and(|refused| refused.rate_limited() || refused.0.is_server_error())
         || error.to_string().contains("slow down")
+}
+
+/// How long a purge waits after `error` before it asks again: all Discord
+/// asked for, and at least [`PURGE_BACKOFF`].
+fn purge_wait(error: &anyhow::Error) -> Duration {
+    crate::api::slow_down(error)
+        .unwrap_or_default()
+        .max(PURGE_BACKOFF)
+}
+
+/// How long a purge waits for Discord to index messages: all it asked for,
+/// `seconds`, and one more for the fraction cut off them.
+fn indexing_wait(seconds: Option<u64>) -> Duration {
+    seconds
+        .filter(|seconds| *seconds > 0)
+        .map_or(SEARCH_RETRY, |seconds| {
+            Duration::from_secs(seconds.saturating_add(1))
+        })
+}
+
+/// Waits `wait`, however long, or until `stop`.
+async fn purge_pause(wait: Duration, stop: &std::sync::atomic::AtomicBool) {
+    let mut left = wait;
+    while !left.is_zero() && !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        let step = left.min(PURGE_GAP);
+        tokio::time::sleep(step).await;
+        left = left.saturating_sub(step);
+    }
+}
+
+/// What came of asking to delete one message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Purge {
+    Deleted,
+    /// It was gone already.
+    Gone,
+    /// Discord won't delete it, nor, with `channel_too`, any other in its
+    /// channel: an archived thread, or one no longer open to this account.
+    Refused {
+        channel_too: bool,
+    },
+    /// The purge was stopped first.
+    Stopped,
+}
+
+/// What Discord's no to one deletion means; none when it's not about that
+/// message.
+fn purge_refusal(error: &anyhow::Error) -> Option<Purge> {
+    if !refused_here(error) {
+        return None;
+    }
+    if error
+        .downcast_ref::<crate::api::Refused>()
+        .is_some_and(crate::api::Refused::gone)
+    {
+        return Some(Purge::Gone);
+    }
+    // "Missing Access", "Missing Permissions" and "Thread is archived".
+    let channel_too = matches!(crate::api::code(error), Some(50001 | 50013 | 50083));
+    Some(Purge::Refused { channel_too })
 }
 
 /// Whether Discord refused one deletion for that message alone: a system
@@ -3082,15 +3144,12 @@ impl Discord {
                             "Discord is still indexing these messages. Try again in a few minutes."
                         );
                     }
-                    let wait = seconds
-                        .filter(|seconds| *seconds > 0)
-                        .map_or(SEARCH_RETRY, Duration::from_secs);
-                    tokio::time::sleep(wait.min(SEARCH_RETRY_MOST)).await;
+                    purge_pause(indexing_wait(seconds), stop).await;
                     continue;
                 }
                 Err(error) if slowed(&error) && waits < PURGE_PATIENCE => {
                     waits += 1;
-                    tokio::time::sleep(PURGE_BACKOFF).await;
+                    purge_pause(purge_wait(&error), stop).await;
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -3109,9 +3168,10 @@ impl Discord {
                     .purge_message(&hit.channel, &hit.id.to_string(), stop)
                     .await?
                 {
-                    None => return Ok(done),
-                    Some(true) => done.deleted += 1,
-                    Some(false) => done.skipped += 1,
+                    Purge::Stopped => return Ok(done),
+                    Purge::Deleted => done.deleted += 1,
+                    Purge::Gone => {}
+                    Purge::Refused { .. } => done.skipped += 1,
                 }
                 progress(done);
                 tokio::time::sleep(PURGE_GAP).await;
@@ -3178,12 +3238,13 @@ impl Discord {
                 };
                 wipe_turn(&self.api, stop).await;
                 match self.purge_message(channel, id, stop).await {
-                    Ok(None) => return Ok(done),
-                    Ok(Some(true)) => {
+                    Ok(Purge::Stopped) => return Ok(done),
+                    Ok(Purge::Deleted) => {
                         failures = 0;
                         done.deleted += 1;
                     }
-                    Ok(Some(false)) => done.skipped += 1,
+                    Ok(Purge::Gone) => {}
+                    Ok(Purge::Refused { .. }) => done.skipped += 1,
                     // One message Discord always fails on doesn't keep the
                     // older ones; several in a row are Discord's own trouble.
                     Err(error) if setback(&error) == Setback::Server && failures < 2 => {
@@ -3260,9 +3321,10 @@ impl Discord {
     /// Backy Scanner's selective purge: deletes the messages `listed`, by
     /// channel and id, one at a time as [`Discord::delete_own_messages`]
     /// deletes each, with Discord's limits and `gap` more between them.
-    /// What Discord refuses to delete, or no longer has, is skipped.
-    /// `progress` hears the count after each one, with its id and whether
-    /// it went, and `stop` ends it after the deletion going on.
+    /// What Discord refuses to delete is skipped; what it no longer has
+    /// counts as neither. `progress` hears the count after each one, with
+    /// its id and whether it's gone, and `stop` ends it after the deletion
+    /// going on.
     pub async fn delete_listed_messages(
         &self,
         listed: &[(String, String)],
@@ -3275,16 +3337,14 @@ impl Discord {
             if at > 0 {
                 tokio::time::sleep(gap).await;
             }
-            let went = match self.purge_message(channel, id, stop).await? {
-                None => return Ok(done),
-                Some(went) => went,
-            };
-            if went {
-                done.deleted += 1;
-            } else {
-                done.skipped += 1;
+            let purge = self.purge_message(channel, id, stop).await?;
+            match purge {
+                Purge::Stopped => return Ok(done),
+                Purge::Deleted => done.deleted += 1,
+                Purge::Gone => {}
+                Purge::Refused { .. } => done.skipped += 1,
             }
-            progress(done, id, went);
+            progress(done, id, matches!(purge, Purge::Deleted | Purge::Gone));
         }
         Ok(done)
     }
@@ -3386,9 +3446,10 @@ impl Discord {
                     continue;
                 };
                 match self.purge_message(channel, id, stop).await? {
-                    None => return Ok(ran),
-                    Some(true) => ran.done.deleted += 1,
-                    Some(false) => ran.done.skipped += 1,
+                    Purge::Stopped => return Ok(ran),
+                    Purge::Deleted => ran.done.deleted += 1,
+                    Purge::Gone => {}
+                    Purge::Refused { .. } => ran.done.skipped += 1,
                 }
                 progress(ran.done);
                 tokio::time::sleep(PURGE_GAP).await;
@@ -3397,32 +3458,33 @@ impl Discord {
     }
 
     /// Deletes one message as a purge does: a 429 or a failure of
-    /// Discord's own waits [`PURGE_BACKOFF`] and goes again, up to
-    /// [`PURGE_PATIENCE`] times. Whether it went, or was refused here and
-    /// skipped; none when `stop` came first.
+    /// Discord's own waits as [`purge_wait`] says and goes again, up to
+    /// [`PURGE_PATIENCE`] times.
     async fn purge_message(
         &self,
         channel: &str,
         id: &str,
         stop: &std::sync::atomic::AtomicBool,
-    ) -> Result<Option<bool>> {
+    ) -> Result<Purge> {
         use std::sync::atomic::Ordering;
         let mut waits = 0;
         loop {
             if stop.load(Ordering::Relaxed) {
-                return Ok(None);
+                return Ok(Purge::Stopped);
             }
-            match self.api.delete(channel, id).await {
-                Ok(()) => return Ok(Some(true)),
+            match self.api.delete_there(channel, id).await {
+                Ok(()) => return Ok(Purge::Deleted),
                 Err(error) if slowed(&error) && waits < PURGE_PATIENCE => {
                     waits += 1;
-                    tokio::time::sleep(PURGE_BACKOFF).await;
+                    purge_pause(purge_wait(&error), stop).await;
                 }
-                Err(error) if refused_here(&error) => {
+                Err(error) => {
+                    let Some(refusal) = purge_refusal(&error) else {
+                        return Err(error);
+                    };
                     tracing::debug!(error = format!("{error:#}"), "skipped a message");
-                    return Ok(Some(false));
+                    return Ok(refusal);
                 }
-                Err(error) => return Err(error),
             }
         }
     }
@@ -8900,5 +8962,42 @@ mod tests {
         assert!(refused(403) && refused(404));
         assert!(!refused(401) && !refused(429) && !refused(500));
         assert!(!refused_here(&anyhow!("Can't reach Discord.")));
+    }
+
+    /// One already gone isn't one Discord wouldn't delete, and an archived
+    /// thread's refusal stands for the rest of its messages.
+    #[test]
+    fn a_gone_message_is_not_a_refused_one() {
+        let refused = |status: u16, code: u64| {
+            let status = reqwest::StatusCode::from_u16(status).unwrap();
+            let error = anyhow::Error::new(crate::api::DiscordError {
+                code,
+                message: String::new(),
+            });
+            purge_refusal(&error.context(crate::api::Refused(status)))
+        };
+        assert_eq!(refused(404, 10008), Some(Purge::Gone));
+        assert_eq!(
+            refused(400, 50083),
+            Some(Purge::Refused { channel_too: true })
+        );
+        assert_eq!(
+            refused(403, 50021),
+            Some(Purge::Refused { channel_too: false })
+        );
+        assert_eq!(refused(429, 0), None);
+        assert_eq!(refused(500, 0), None);
+    }
+
+    /// A purge waits all Discord asks for, however long.
+    #[test]
+    fn a_purge_waits_all_that_discord_asks() {
+        let hour = Duration::from_secs(3600);
+        let error = anyhow::Error::new(crate::api::SlowDown(hour)).context("Discord refused");
+        assert_eq!(purge_wait(&error), hour);
+        assert_eq!(purge_wait(&anyhow!("slow down")), PURGE_BACKOFF);
+        assert_eq!(indexing_wait(Some(300)), Duration::from_secs(301));
+        assert_eq!(indexing_wait(Some(0)), SEARCH_RETRY);
+        assert_eq!(indexing_wait(None), SEARCH_RETRY);
     }
 }

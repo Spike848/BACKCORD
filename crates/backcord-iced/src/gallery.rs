@@ -7,6 +7,7 @@ use iced::{
     widget::{button, column, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     media::{Fit, Shot},
@@ -72,7 +73,12 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
                 && !attachment.spoiler
                 && !crate::message::attachments::covered(ctx, message, index)
             {
-                shown.push((message.item.clone(), index, attachment.preview.as_ref()));
+                shown.push((
+                    message.item.clone(),
+                    index,
+                    attachment.preview.as_ref(),
+                    attachment.name.as_str(),
+                ));
             }
         }
     }
@@ -85,7 +91,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     let mut grid = column![].spacing(6);
     for chunk in shown.chunks(across) {
         let mut line = row![].spacing(6);
-        for (item, index, preview) in chunk {
+        for (item, index, preview, name) in chunk {
             let tile = ctx.shot(
                 Shot::new(*preview, Size::new(TILE, TILE))
                     .fit(Fit::Cover)
@@ -95,7 +101,8 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
                 button(tile)
                     .padding(0)
                     .style(|_, _| iced::widget::button::Style::default())
-                    .on_press(Message::Gallery(Event::Show(item.clone(), *index))),
+                    .on_press(Message::Gallery(Event::Show(item.clone(), *index)))
+                    .by_keys(*name, theme.text),
             );
         }
         grid = grid.push(line);

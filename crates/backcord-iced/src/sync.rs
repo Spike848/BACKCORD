@@ -405,7 +405,7 @@ impl App {
             crate::layout::forget(self.client.root(), "lost_call");
             self.shell.lost_call = Some(lost);
         }
-        let Some(lost) = self.shell.lost_call.take() else {
+        let Some(mut lost) = self.shell.lost_call.take() else {
             return false;
         };
         match lost_call_now(&lost, self.client.state(), backcord_core::clock::now_ms()) {
@@ -415,6 +415,14 @@ impl App {
             }
             LostNow::Over => false,
             LostNow::Joins => {
+                // It went on in a chat window, which opens again and joins it.
+                if let Some(window) = lost.window.take()
+                    && !crate::chatwin::is_child()
+                {
+                    self.shell.voice_rejoined = true;
+                    crate::chatwin::rejoin(self, &window, Some(&lost), false);
+                    return true;
+                }
                 self.shell.lost_call_back = Some(lost.room.clone());
                 self.join_left_open(Some(lost.user), lost.room);
                 true
@@ -1995,17 +2003,42 @@ fn note_call(user: Option<&str>, voice: &backcord_core::voice::State) {
     });
 }
 
+/// The Discord call this window is in and whose, as last seen.
+pub(crate) fn discord_call() -> Option<crate::layout::LastVoice> {
+    IN_CALL.with_borrow(Clone::clone)
+}
+
+/// The call going on as the graphics card was lost for good: this window's,
+/// or one in a chat window, which ends with this BACKCORD.
+fn take_lost_call() -> Option<crate::layout::LostCall> {
+    let (call, window) = match IN_CALL.take() {
+        Some(call) => (call, None),
+        None => {
+            let (window, call) = crate::chatwin::call_in_window()?;
+            (call, Some(window))
+        }
+    };
+    Some(crate::layout::LostCall {
+        user: call.user,
+        room: call.room,
+        at: backcord_core::clock::now_ms(),
+        window,
+    })
+}
+
 /// Keeps the call going on for the next start, which joins it again: the
 /// graphics card was lost for good, and BACKCORD starts again on the CPU.
 pub(crate) fn keep_lost_call(root: &std::path::Path) {
-    if let Some(call) = IN_CALL.take() {
-        let lost = crate::layout::LostCall {
-            user: call.user,
-            room: call.room,
-            at: backcord_core::clock::now_ms(),
-        };
+    if let Some(lost) = take_lost_call() {
         crate::layout::store(root, "lost_call", lost);
     }
+}
+
+/// A chat window that lost the graphics card has the main window open it
+/// again on the CPU, in its call. Whether that's seen to: the main window,
+/// and one that can't tell it, start again by themselves.
+pub(crate) fn hand_on_lost_call() -> bool {
+    crate::chatwin::is_child() && crate::chatwin::hand_on_lost(take_lost_call())
 }
 
 /// How long after the graphics card was lost its call is joined again: a

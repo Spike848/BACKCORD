@@ -284,18 +284,86 @@ fn a_call_moved_to_another_client_while_away_isnt_taken_back() {
     assert!(!taken_over(&snapshot, "2", "old"), "someone else");
 }
 
-/// A call the computer slept through ends; a nap, or long looks awake, don't
-/// end it.
+/// Someone in voice, on this session or `elsewhere` in another.
+fn in_voice(user: &str, session: &str, elsewhere: bool) -> backcord_discord::service::VoiceMember {
+    backcord_discord::service::VoiceMember {
+        user_id: user.into(),
+        name: "Someone".into(),
+        avatar: String::new(),
+        decoration: None,
+        muted: false,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        streaming: false,
+        video: false,
+        suppressed: false,
+        requested_to_speak: None,
+        elsewhere,
+        session: Some(session.into()),
+        tag: None,
+        style: None,
+        color: None,
+    }
+}
+
+/// A server's call comes back after a sleep once Discord answers, whoever
+/// is in it, but not one another client took over meanwhile.
 #[test]
-fn a_call_slept_through_ends() {
-    let hour = Duration::from_secs(3600);
-    assert!(slept_through(hour, Duration::from_millis(150)));
-    assert!(!slept_through(hour, hour));
-    assert!(!slept_through(
-        Duration::from_secs(20),
-        Duration::from_secs(1)
-    ));
-    assert!(!slept_through(Duration::ZERO, Duration::from_millis(1)));
+fn a_call_slept_through_returns_unless_taken_elsewhere() {
+    let mut snapshot = Snapshot::default();
+    let now = Some(Duration::ZERO);
+    let after =
+        |snapshot: &Snapshot, answered| after_sleep(snapshot, "100", "13", "1", "old", answered);
+    assert_eq!(after(&snapshot, None), AfterSleep::Waits);
+    assert_eq!(after(&snapshot, now), AfterSleep::Returns);
+    snapshot
+        .voice
+        .insert("13".into(), vec![in_voice("1", "old", true)]);
+    assert_eq!(after(&snapshot, now), AfterSleep::Returns, "its own place");
+    snapshot
+        .voice
+        .insert("14".into(), vec![in_voice("1", "phone", true)]);
+    assert_eq!(after(&snapshot, now), AfterSleep::Over);
+}
+
+/// A DM's call with nobody left in it would be a new one: it isn't joined,
+/// once Discord had the time to say who is there.
+#[test]
+fn an_empty_dm_call_is_not_joined_again_after_a_sleep() {
+    let mut snapshot = Snapshot::default();
+    let after = |snapshot: &Snapshot, answered| {
+        after_sleep(snapshot, PRIVATE, "13", "1", "old", Some(answered))
+    };
+    assert_eq!(after(&snapshot, Duration::ZERO), AfterSleep::Waits);
+    assert_eq!(after(&snapshot, WAKE_CALL), AfterSleep::Over);
+    let me = in_voice("1", "old", false);
+    snapshot.voice.insert("13".into(), vec![me.clone()]);
+    assert_eq!(after(&snapshot, WAKE_CALL), AfterSleep::Over, "alone");
+    let other = in_voice("2", "theirs", false);
+    snapshot.voice.insert("13".into(), vec![me, other]);
+    assert_eq!(after(&snapshot, Duration::ZERO), AfterSleep::Returns);
+}
+
+/// What the gateway said before the sleep doesn't count: it answers once it
+/// came back since, or noticed nothing wrong for a while.
+#[test]
+fn after_a_sleep_the_gateway_answers_once_it_is_back() {
+    use backcord_discord::gateway_stats::{Drop, Health};
+    let seconds = Duration::from_secs;
+    let mut health = Health {
+        resumed: Some(seconds(500)),
+        began: Some(seconds(900)),
+        ..Health::default()
+    };
+    assert!(!answers(seconds(1), &health), "before the sleep");
+    assert!(answers(WAKE_PROBE, &health), "its probe was answered");
+    health.dropped = Some((seconds(4), Drop::Broken));
+    assert!(!answers(seconds(9), &health), "dropped since");
+    health.resumed = Some(seconds(2));
+    assert!(answers(seconds(9), &health), "and resumed");
+    health.dropped = Some((seconds(1), Drop::Broken));
+    assert!(!answers(seconds(9), &health), "dropped again");
 }
 
 /// A stream whose end was said while the gateway was away ends by its
@@ -735,4 +803,220 @@ async fn goes_on_after(dropped: &str) {
         () = steps => {}
     }
     call.await.unwrap();
+}
+
+/// The fake Discord's account, once it's online.
+async fn online() -> Discord {
+    assert!(
+        backcord_discord::client::test_server().is_some(),
+        "set BACKCORD_DISCORD_TEST_SERVER to the fake Discord"
+    );
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let discord = Discord::start(backcord_discord::token::load().unwrap()).unwrap();
+    let mut online = discord.snapshots();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        online.wait_for(|snapshot| snapshot.status == Status::Online),
+    )
+    .await
+    .expect("the fake Discord answers")
+    .unwrap();
+    discord
+}
+
+/// Waits for the call to be as `reached` says.
+async fn reaches(
+    states: &mut watch::Receiver<State>,
+    what: &str,
+    reached: impl FnMut(&State) -> bool,
+) {
+    let found = tokio::time::timeout(Duration::from_secs(40), states.wait_for(reached))
+        .await
+        .is_ok();
+    assert!(found, "never {what}: error {:?}", states.borrow().error);
+}
+
+/// A call the computer slept through comes back muted, whatever it was
+/// before, and says so until unmuted; one deafened stays deafened, and
+/// undeafening doesn't open the microphone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_call_slept_through_comes_back_muted() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    let (commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, mut states) = watch::channel(State::default());
+    let mut state = State::default();
+    let call = call(
+        &discord,
+        "1400000000000000100",
+        "1400000000000000103",
+        &mut state,
+        &mut received,
+        &snapshots,
+        None,
+    );
+    let steps = async {
+        let back = |state: &State| {
+            state.phase == Phase::Connected && state.warning.as_deref() == Some(BACK_MUTED)
+        };
+        let connected = |state: &State| state.phase == Phase::Connected;
+        reaches(&mut states, "connected", connected).await;
+        commands.send(Command::Mute(false)).unwrap();
+        reaches(&mut states, "unmuted", |state| !state.muted).await;
+        crate::clock::pretend_slept(Duration::from_secs(300));
+        reaches(&mut states, "muted", |state| state.muted).await;
+        reaches(&mut states, "back", back).await;
+        {
+            let now = states.borrow();
+            assert!(now.muted && !now.deafened);
+            assert!(now.camera_phase == CameraPhase::Off && now.sharing.is_none());
+        }
+        commands.send(Command::Mute(false)).unwrap();
+        let unmuted = |state: &State| !state.muted && state.warning.is_none();
+        reaches(&mut states, "unmuted again", unmuted).await;
+
+        commands.send(Command::Deafen(true)).unwrap();
+        reaches(&mut states, "deafened", |state| state.deafened).await;
+        crate::clock::pretend_slept(Duration::from_secs(300));
+        reaches(&mut states, "back deafened", back).await;
+        assert!(states.borrow().muted && states.borrow().deafened);
+        commands.send(Command::Deafen(false)).unwrap();
+        reaches(&mut states, "undeafened", |state| !state.deafened).await;
+        assert!(states.borrow().muted, "the mute stays");
+        commands.send(Command::Leave).unwrap();
+    };
+    tokio::pin!(call);
+    tokio::select! {
+        ended = &mut call => panic!("the call ended: {ended:?}"),
+        () = steps => {}
+    }
+    call.await.unwrap();
+}
+
+/// Discord giving up on the sleeper, heard as the computer wakes and before
+/// the call saw to the sleep, ended it with an error, which Anti-Disconnect
+/// joined again after: the call comes back by itself, muted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_call_discord_ended_during_a_sleep_comes_back_muted() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    let (commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, mut states) = watch::channel(State::default());
+    let mut state = State::default();
+    let call = call(
+        &discord,
+        "1400000000000000100",
+        "1400000000000000103",
+        &mut state,
+        &mut received,
+        &snapshots,
+        None,
+    );
+    let steps = async {
+        reaches(&mut states, "connected", |state| {
+            state.phase == Phase::Connected
+        })
+        .await;
+        commands.send(Command::Mute(false)).unwrap();
+        reaches(&mut states, "unmuted", |state| !state.muted).await;
+        crate::clock::pretend_slept(Duration::from_secs(300));
+        control("/_control/voice-kick").await;
+        reaches(&mut states, "back", |state| {
+            state.phase == Phase::Connected && state.warning.as_deref() == Some(BACK_MUTED)
+        })
+        .await;
+        assert!(states.borrow().muted);
+        commands.send(Command::Leave).unwrap();
+    };
+    tokio::pin!(call);
+    tokio::select! {
+        ended = &mut call => panic!("the call ended: {ended:?}"),
+        () = steps => {}
+    }
+    call.await.unwrap();
+}
+
+/// Unmuted while it connected, and the computer slept before it had: it
+/// connects muted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_call_that_connects_after_a_sleep_is_muted() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    control("/_control/voice-discovery?off").await;
+    let (commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, mut states) = watch::channel(State::default());
+    let mut state = State::default();
+    commands.send(Command::Mute(false)).unwrap();
+    let call = call(
+        &discord,
+        "1400000000000000100",
+        "1400000000000000103",
+        &mut state,
+        &mut received,
+        &snapshots,
+        None,
+    );
+    let steps = async {
+        reaches(&mut states, "unmuted", |state| !state.muted).await;
+        crate::clock::pretend_slept(Duration::from_secs(300));
+        control("/_control/voice-discovery").await;
+        reaches(&mut states, "connected", |state| {
+            state.phase == Phase::Connected
+        })
+        .await;
+        assert!(states.borrow().muted);
+        commands.send(Command::Leave).unwrap();
+    };
+    tokio::pin!(call);
+    tokio::select! {
+        ended = &mut call => panic!("the call ended: {ended:?}"),
+        () = steps => {}
+    }
+    call.await.unwrap();
+}
+
+/// A DM's call everyone else left before the sleep ends with it, with no
+/// error and nobody rung.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn an_empty_dm_call_slept_through_ends() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    let (_commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, mut states) = watch::channel(State::default());
+    let mut state = State::default();
+    let dm = "1400000000000000120";
+    let call = call(
+        &discord,
+        PRIVATE,
+        dm,
+        &mut state,
+        &mut received,
+        &snapshots,
+        None,
+    );
+    let steps = async {
+        let accompanied = |state: &State| {
+            let mut others = state.participants.iter().filter(|one| !one.local);
+            state.phase == Phase::Connected && others.any(|one| one.connected)
+        };
+        reaches(&mut states, "answered", accompanied).await;
+        control("/_control/hang-up").await;
+        reaches(&mut states, "alone", |state| !accompanied(state)).await;
+        crate::clock::pretend_slept(Duration::from_secs(300));
+        std::future::pending::<()>().await;
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(90), async {
+        tokio::select! {
+            ended = call => ended,
+            () = steps => unreachable!(),
+        }
+    })
+    .await
+    .expect("the call ended");
+    ended.expect("quietly");
+    assert_eq!(states.borrow().phase, Phase::Leaving);
 }

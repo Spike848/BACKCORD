@@ -13,6 +13,7 @@ use iced::{
 };
 
 use crate::profile::Mode;
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{Kind, action, lights, placed},
@@ -92,7 +93,7 @@ pub(super) fn editor_middle<'a>(
         body = body.push(
             column![
                 heading(main, backcord_iced_kit::i18n::tr("Connections"), inks),
-                add_connection(inks.ink2, theme.accent),
+                add_connection(inks.ink2, theme.text),
             ]
             .spacing(6),
         );
@@ -106,7 +107,7 @@ pub(super) fn editor_middle<'a>(
                 hover_edit(
                     (
                         backcord_iced_kit::i18n::tr("Click to add a note").to_owned(),
-                        theme.accent,
+                        theme.text,
                     ),
                     text(backcord_iced_kit::i18n::tr("Click to add a note"))
                         .size(16)
@@ -261,7 +262,7 @@ pub(super) fn editor_top<'a>(
             crate::widgets::press::Role::List {
                 open: editor.pop == Some(Pop::Banner),
             },
-            ctx.look.theme.accent,
+            ctx.look.theme.text,
             banner_editable.then(|| message(Event::Picture(ProfilePicture::Banner))),
         )
         .round(0.0, -1.0)
@@ -322,7 +323,7 @@ pub(super) fn editor_top<'a>(
         ));
         let close = crate::widgets::press::key_button(
             backcord_iced_kit::i18n::tr("Close"),
-            ctx.look.theme.accent,
+            ctx.look.theme.text,
             18.0,
             Some(message(Event::Close)),
             button(ctx.look.glyph(Icon::X, 18, Color::WHITE).boxed(36))
@@ -424,7 +425,7 @@ pub(super) fn editor_avatar<'a>(
         crate::widgets::press::Role::List {
             open: editor.pop == Some(Pop::Avatar),
         },
-        ctx.look.theme.accent,
+        ctx.look.theme.text,
         editable.then(|| message(Event::Picture(ProfilePicture::Avatar))),
     )
     .round(ring / 2.0, -1.0)
@@ -483,7 +484,7 @@ pub(super) fn status_thought<'a>(
             ),
             None => backcord_iced_kit::i18n::tr("Set a custom status").to_owned(),
         },
-        ctx.look.theme.accent,
+        ctx.look.theme.text,
         16.0,
         Some(message(Event::Status)),
         button(container(words).max_height(37.0).clip(true))
@@ -558,7 +559,7 @@ pub(super) fn editor_names<'a>(
                     backcord_iced_kit::i18n::tr("Display Name"),
                     profile.name
                 ),
-                theme.accent,
+                theme.text,
             ),
             row![name, Hover::new(Space::new().width(15), pencil)]
                 .spacing(12)
@@ -618,7 +619,7 @@ pub(super) fn editor_names<'a>(
         line = line.push(hover_edit(
             (
                 format!("{}: {words}", backcord_iced_kit::i18n::tr("Pronouns")),
-                theme.accent,
+                theme.text,
             ),
             text(words)
                 .size(14)
@@ -674,7 +675,7 @@ pub(super) fn own_actions<'a>(
     let theme = ctx.look.theme;
     let square = |icon: Icon, label: &'static str, role: Role, pressed: Message| {
         let (ground, lit) = (theme.raised, theme.hover);
-        let face = press(label, role, theme.accent, Some(pressed.clone()))
+        let face = press(label, role, theme.text, Some(pressed.clone()))
             .round(8.0, -1.0)
             .closes((role == Role::List { open: true }).then(|| message(Event::Pop(None))))
             .wrap(
@@ -804,11 +805,13 @@ fn profile_sets<'a>(
             .padding([6, 10])
             .width(Length::Fill)
             .style(crate::controls::lit_style(None, theme.active, 4.0))
-            .on_press(message(Event::LoadSet(at)));
+            .on_press(message(Event::LoadSet(at)))
+            .by_keys(set.label.as_str(), theme.text);
         let forget = iced::widget::button(ctx.look.glyph(Icon::X, 14, theme.muted))
             .padding(6)
             .style(crate::controls::lit_style(None, theme.active, 4.0))
-            .on_press(message(Event::ForgetSet(at)));
+            .on_press(message(Event::ForgetSet(at)))
+            .by_keys(backcord_iced_kit::i18n::tr("Delete preset"), theme.text);
         let forget = iced::widget::tooltip(
             forget,
             crate::controls::tip(theme, backcord_iced_kit::i18n::tr("Delete preset")),
@@ -942,7 +945,7 @@ pub(super) fn editor_bio<'a>(
             None => text(placeholder).size(14).color(inks.ink3).into(),
         };
         let shown = hover_edit(
-            (backcord_iced_kit::i18n::tr("Bio").to_owned(), theme.accent),
+            (backcord_iced_kit::i18n::tr("Bio").to_owned(), theme.text),
             container(shown).width(width),
             ready && enabled,
             message(Event::Edit(Some(Text::Bio))),

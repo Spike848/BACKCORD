@@ -11,6 +11,7 @@ use iced::{
     widget::{Space, button, column, container, mouse_area, row, stack, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{Message, key},
     controls::bar,
@@ -310,13 +311,16 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
     } else if let Some((color, _, true)) = official {
         content = content.push(edged(crate::style::hex(color), MENTION_EDGE));
     }
-    if picked || ctx.lanes.keyed == Some(message.item.as_str()) {
+    let keyed = ctx.lanes.keyed == Some(message.item.as_str());
+    if picked || keyed {
         content = content.push(edged(theme.accent, KEYED_EDGE));
     }
     // The hover bar floats over the row's top edge, so it never moves
-    // the timeline. It stays while what it opened is open, and waits while
-    // a player's volume is open over it.
-    if (pointed || crate::message::hover_bar::kept(ctx, &message.item))
+    // the timeline. It stays while what it opened is open or Tab goes round
+    // the message, and waits while a player's volume is open over it.
+    let kept = crate::message::hover_bar::kept(ctx, &message.item)
+        || (keyed && backcord_iced_kit::widgets::press::held().is_some());
+    if (pointed || kept)
         && !crate::playback::volume_open_in(ctx, &message.item)
         && let Some(actions) = crate::message::hover_bar::hover_bar(ctx, index)
     {
@@ -343,11 +347,20 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
         let origin = iced::Vector::new(lane.left, lane.top);
         Message::Timeline(Event::RowMenu(item.clone(), at + origin))
     });
-    whole = whole.push(
-        mouse_area(content)
-            .on_enter(Message::Timeline(Event::PointRow(look.item.clone(), true)))
-            .on_exit(Message::Timeline(Event::PointRow(look.item.clone(), false))),
-    );
+    let content = mouse_area(content)
+        .on_enter(Message::Timeline(Event::PointRow(look.item.clone(), true)))
+        .on_exit(Message::Timeline(Event::PointRow(look.item.clone(), false)));
+    // Tab goes round what's in the message stepped on, and past the others;
+    // one being edited has its buttons among the window's.
+    whole = if aside || edited {
+        whole.push(content)
+    } else {
+        whole.push(container(content).id(if keyed {
+            crate::app::focus::KEYED
+        } else {
+            crate::app::focus::MESSAGE
+        }))
+    };
     if look.last {
         whole = whole.push(Space::new().height(TAIL - ROW_GAP));
     }
@@ -564,7 +577,10 @@ pub(super) fn edge_button<'a>(
     };
     let face = row![
         ctx.look.glyph(icon, 16, ink),
-        text(words).size(14).font(MEDIUM).color(theme.secondary)
+        text(words.clone())
+            .size(14)
+            .font(MEDIUM)
+            .color(theme.secondary)
     ]
     .spacing(6)
     .align_y(Alignment::Center);
@@ -583,7 +599,12 @@ pub(super) fn edge_button<'a>(
     .padding(0)
     .on_press_maybe(enabled.then_some(load))
     .style(crate::controls::lit_style(Some(rest), lit, 15.0))
-    .into()
+    .by_keys_as(
+        words,
+        crate::widgets::press::Role::Button,
+        theme.text,
+        enabled,
+    )
 }
 
 /// Discord's welcome: a server's in two lines over its line of text, a
@@ -735,6 +756,7 @@ fn direct_welcome<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     }
     let button_face =
         |words: &'static str, rest: Color, lit: Color, ink: Color, press: Option<Message>| {
+            let on = press.is_some();
             button(
                 container(text(words).size(14).font(SEMIBOLD).color(ink))
                     .padding([0, 16])
@@ -744,6 +766,7 @@ fn direct_welcome<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .padding(0)
             .on_press_maybe(press)
             .style(crate::controls::lit_style(Some(rest), lit, 8.0))
+            .by_keys_as(words, crate::widgets::press::Role::Button, ink, on)
         };
     let rest = theme.raised;
     let mut actions = row![].spacing(8);
@@ -935,6 +958,7 @@ pub(super) fn unread_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
         state.detached,
     ));
     let ink = theme.on_accent;
+    let named = label.clone();
     let jump = button(
         container(
             crate::elide::elide(label)
@@ -950,7 +974,8 @@ pub(super) fn unread_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
     .padding(0)
     .width(Length::Fill)
     .on_press(Message::Timeline(Event::JumpUnread))
-    .style(|_, _| button::Style::default());
+    .style(|_, _| button::Style::default())
+    .by_keys(named, ink);
     let mark = button(
         container(
             row![
@@ -969,7 +994,8 @@ pub(super) fn unread_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
     .padding(Padding::ZERO.right(23).left(12))
     .height(UNREAD_BAR)
     .on_press(Message::Timeline(Event::MarkRead))
-    .style(|_, _| button::Style::default());
+    .style(|_, _| button::Style::default())
+    .by_keys(backcord_iced_kit::i18n::tr("Mark as read"), ink);
     let ground = theme.accent;
     Some(
         container(row![jump, mark].align_y(Alignment::Center))
@@ -1042,6 +1068,7 @@ pub(super) fn present_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> 
         .height(30)
         .on_press(Message::Timeline(event))
         .style(crate::controls::lit_style(Some(rest), lit, 8.0))
+        .by_keys(label, ink)
     };
     let main = (theme.accent, theme.accent_hover, theme.on_accent);
     let mut face = row![].spacing(15).align_y(Alignment::Center);

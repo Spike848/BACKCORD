@@ -72,6 +72,11 @@ pub fn arrivals() -> bool {
     phoenix() && !reduce_motion() && ON.get()
 }
 
+/// Whether anything moves at all here, but for a test that turned it off.
+pub(super) fn on() -> bool {
+    ON.get()
+}
+
 /// How far along `length` what started at `since` is at `now`, from 0 to 1.
 pub(super) fn along(since: Instant, now: Instant, length: Duration) -> f32 {
     (now.saturating_duration_since(since).as_secs_f32() / length.as_secs_f32()).min(1.0)

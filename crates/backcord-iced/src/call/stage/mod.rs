@@ -18,6 +18,7 @@ use super::{
     awake::{Rest, Rise, Stirs},
     voice_ready,
 };
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, ROUND, ROUND_GLYPH, bar},
@@ -1460,6 +1461,13 @@ fn stage_tile(
         tile =
             tile.on_right(move |at| Message::Call(Event::Person(room.clone(), user.clone(), at)));
     }
+    if !matches!(on_press, Message::Nothing) {
+        let named = match slot {
+            Slot::OwnScreen => backcord_iced_kit::i18n::tr("Your screen").to_owned(),
+            Slot::Stream(index) | Slot::Person(index) => on_stage(voice)[index].user.clone(),
+        };
+        tile = tile.named(named, theme.text);
+    }
     tile.on_press(on_press)
         .on_point(
             Message::Call(Event::Point(place, true)),
@@ -1830,7 +1838,7 @@ pub fn blur_button(app: &App, compact: bool) -> Option<Element<'_, Message>> {
         .style(controls::lit_style(Some(ground), lit, ROUND / 2.0));
     let press = key_button(
         words,
-        theme.accent,
+        theme.text,
         ROUND / 2.0,
         Some(Message::Call(Event::BlurStream(!blurred))),
         press,
@@ -2427,7 +2435,8 @@ fn stream_invite<'a>(app: &'a App, user: &str, size: iced::Size) -> (Element<'a,
         .padding([0.0, across])
         .height(high)
         .on_press(Message::Call(Event::WatchOnly(user.to_owned())))
-        .style(watch_style);
+        .style(watch_style)
+        .by_keys(backcord_iced_kit::i18n::tr("Watch Stream"), app.theme.text);
     let eye = button(
         app.look()
             .glyph(Icon::Eye, if small { 18 } else { 20 }, tile::WATCH_INK)
@@ -2437,7 +2446,11 @@ fn stream_invite<'a>(app: &'a App, user: &str, size: iced::Size) -> (Element<'a,
     .width(high)
     .height(high)
     .on_press(Message::Call(Event::Watch(user.to_owned())))
-    .style(watch_style);
+    .style(watch_style)
+    .by_keys(
+        backcord_iced_kit::i18n::tr("Start watching multiple streams"),
+        app.theme.text,
+    );
     let eye = iced::widget::tooltip(
         eye,
         controls::tip(

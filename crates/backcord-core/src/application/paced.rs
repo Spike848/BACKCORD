@@ -202,9 +202,18 @@ impl Application {
     }
 }
 
-/// Whether `notice` is a paced job's summary that all of it went, such as
-/// "3 of 3 members moved.": nothing to warn about.
+/// Whether `notice` is a job's summary that all of it went, such as "3 of 3
+/// members moved." or a deletion that came to its end: nothing to warn about.
 pub fn all_went(notice: &str) -> bool {
+    if notice.starts_with("Delete all DMs done: ")
+        || notice.starts_with("Delete my messages in servers done: ")
+        || notice
+            .strip_prefix("Bulk Actions: ")
+            .and_then(|rest| rest.strip_suffix(" done"))
+            .is_some_and(|done| done.parse::<usize>().is_ok())
+    {
+        return true;
+    }
     let mut words = notice.split(' ');
     let (Some(done), Some("of"), Some(total)) = (words.next(), words.next(), words.next()) else {
         return false;
@@ -229,6 +238,15 @@ mod tests {
             false
         )));
         assert!(!all_went("Unknown Message"));
+        assert!(all_went("Delete all DMs done: 12 messages deleted"));
+        assert!(all_went(
+            "Delete my messages in servers done: 2 messages deleted"
+        ));
+        assert!(!all_went(
+            "Delete my messages in servers stopped: 2 messages deleted"
+        ));
+        assert!(all_went("Bulk Actions: 4 done"));
+        assert!(!all_went("Bulk Actions: 4 done, 1 failed"));
     }
 
     #[test]

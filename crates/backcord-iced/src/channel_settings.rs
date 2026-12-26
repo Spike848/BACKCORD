@@ -1331,7 +1331,7 @@ impl<'a> View<'a> {
         crate::widgets::press::press(
             name.as_str(),
             crate::widgets::press::Role::Option { chosen: selected },
-            theme.accent,
+            theme.text,
             Some(input(ChannelInput::Select(overwrite.id.clone()))),
         )
         .round(4.0, -1.0)
@@ -1613,7 +1613,7 @@ impl<'a> View<'a> {
     ) -> Element<'a, Message> {
         crate::widgets::press::key_button(
             words,
-            self.cx.look.theme.accent,
+            self.cx.look.theme.text,
             4.0,
             Some(press.clone()),
             button(

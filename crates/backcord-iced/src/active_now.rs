@@ -16,6 +16,7 @@ use iced::{
     widget::{Space, button, column, container, row, stack, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{bar, placed},
@@ -594,7 +595,13 @@ fn active_card<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card, now: u64) -> Elemen
         .on_press(Message::Friends(crate::friends::Event::Menu(
             card.face.id.clone(),
         )))
-        .style(crate::controls::lit_style(None, hover, 0.0));
+        .style(crate::controls::lit_style(None, hover, 0.0))
+        .by_keys_as(
+            card.title.as_str(),
+            crate::widgets::press::Role::Link,
+            theme.text,
+            true,
+        );
     let mut body = column![head];
     for entry in &card.rows {
         body = body.push(active_row(ctx, entry));
@@ -666,7 +673,7 @@ fn active_row<'a>(ctx: crate::ctx::Ctx<'a>, entry: &'a CardRow) -> Element<'a, M
         .width(Length::Fill)
         .on_press(Message::Side(crate::sidebar::Event::Open(room.clone())))
         .style(crate::controls::lit_style(None, hover, 0.0))
-        .into()
+        .by_keys(entry.title.as_str(), theme.text)
 }
 
 /// A row's picture: a server's icon, or a game's; else its initial on

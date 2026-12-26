@@ -315,7 +315,7 @@ impl<'a> Page<'a> {
         let tile = crate::widgets::press::press(
             name,
             crate::widgets::press::Role::Option { chosen: current },
-            accent,
+            theme.text,
             Some(message(event.clone())),
         )
         .round(8.0, -1.0)
@@ -375,7 +375,7 @@ impl<'a> Page<'a> {
                     crate::widgets::press::press(
                         format!("#{:06x}", colour.argb() & 0xff_ffff),
                         crate::widgets::press::Role::Option { chosen: picked },
-                        theme.accent,
+                        theme.text,
                         Some(message(Event::Pick(at))),
                     )
                     .round(10.0, -1.0)
@@ -422,7 +422,8 @@ impl<'a> Page<'a> {
             .spacing(8),
             column![
                 title(tr("Colors")),
-                ColourPad::new(draft.pad, |pad| message(Event::Hsv(pad))),
+                ColourPad::new(draft.pad, |pad| message(Event::Hsv(pad)))
+                    .ring(theme.accent),
                 row![
                     row(swatches).spacing(8),
                     Space::new().width(Length::Fill),
@@ -596,7 +597,7 @@ impl<'a> Page<'a> {
             at: chosen + 1,
             of: 2,
         };
-        press(modes[chosen].1, role, theme.accent, None)
+        press(modes[chosen].1, role, theme.text, None)
             .choices(
                 (!dark).then(|| message(Event::Dark(true))),
                 dark.then(|| message(Event::Dark(false))),

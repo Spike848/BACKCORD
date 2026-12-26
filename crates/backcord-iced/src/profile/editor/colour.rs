@@ -107,7 +107,7 @@ pub(super) fn banner_colour<'a>(
         swatches = swatches.push(crate::widgets::press::key_row(
             code.clone(),
             crate::widgets::press::Role::Option { chosen },
-            theme.accent,
+            theme.text,
             Some(message(Event::Write(ProfileText::Colour, code.clone()))),
             button(Space::new())
                 .width(26)
@@ -160,7 +160,7 @@ pub(super) fn theme_handle<'a>(
             Pop::Top => "Primary Color",
             _ => "Secondary Color",
         }),
-        ctx.look.theme.accent,
+        ctx.look.theme.text,
         7.0,
         Some(message(Event::Pop(Some(pop)))),
         button(Space::new())

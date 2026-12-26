@@ -264,7 +264,13 @@ and the app uses them with its one `Message`, so nothing is mapped:
   `flames::ground` its icon's and its ground's colours.
 - `widgets::parts`: a widget's own moving shapes, painted again with nothing
   else of the window updated or drawn (a `Key` in its state, `asks` at a
-  redraw, `draw`); `widgets::part_gauge` is a `gauge` that is one.
+  redraw, `draw`); `widgets::part_gauge` is a `gauge` that is one. One that
+  changes with something read elsewhere (who speaks) is `told` instead: it
+  asks for no frame, reads it each time it's painted, and whoever changes it
+  asks the window for its pictures; `drawn_alone` says whether it is painted
+  so, or with the whole window. The field's caret is one, that ticks.
+  `parts::rehearsal` has the tests see what such a window asks for, with no
+  GPU.
 - `widgets::gauge` and `widgets::live_text`: a box painted from what it
   reads as it's drawn (a meter) and a line of text read so (a clock),
   each drawn again every so often while it's in view, with no message; a
@@ -311,7 +317,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   (`tile::Ring`, in one colour or running from a top one to a foot one,
   which the voice list's speaking avatars use too) and its glow
   (`style::glows`), both shown only while their `tile::Lamp` is lit, which
-  is asked as they're drawn, chips at its corners, `glass_button`s over the video
+  is asked as they're drawn, and told whether they're painted again alone
+  (`widgets::parts`), as all but a ring in two colours are, chips at its corners, `glass_button`s over the video
   and `pill`s.
 - `viewer::Viewer`: something shown large over the whole window on a
   ground (a title bar with its buttons and a `subtitle`, the content
@@ -322,8 +329,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   notches, a click and where a drag left it; `held_pan` keeps it against
   the box's edges.
 - `widgets::press`: the keyboard's hold on a control, ringed while Tab is on
-  it (see [the structure](structure.md)); `press::key_button` for a plain
-  button.
+  it (see [the structure](structure.md)); `.by_keys(words, ring)` in place of
+  `.into()` for a plain button, `press::Parts` for a widget's own places.
 - `controls::round_button`, `call_button` and `dock_button`: the call's
   round controls, the DM call's answer buttons and the dock's buttons;
   `controls::live_pill` LIVE; `controls::Slider` a volume slider,
@@ -385,7 +392,14 @@ and the app uses them with its one `Message`, so nothing is mapped:
   colours of their own don't fade on the GPU, and meshes never do.
 - `widgets::motion::pop` and `enter`: a menu opening and a page coming in
   place of another, unless Animate menus and pages is off.
-- `widgets::ghost`: how things go with Phoenix animations. `leaves` keeps
+- `widgets::motion::opens` and `dialog::inner`: a dialog inside something
+  already open, which opens, and with `inner` closes, by itself;
+  `dialog::panel` is one.
+- `widgets::ghost`: how things go. `shuts` closes a popup the way its
+  `Kind` opened, `shuts_over` one over the title bar, drawn by
+  `host_over`, once round the whole window; `renderer::card` marks what
+  shrinks of it, which `motion::grow` and `pop` do already, and a
+  `Popover` does all of it alone. With Phoenix animations `leaves` keeps
   its child's last drawing (`renderer::record`), and `host`, once round the
   window's content, plays it back fading (`renderer::replay`) for the
   moment after the view no longer has it; `swap` fades the one before in a

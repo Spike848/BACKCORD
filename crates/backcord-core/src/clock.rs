@@ -1,6 +1,6 @@
 //! Message times and days in the local time zone and the chosen date format.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use chrono::{DateTime, Local, TimeZone};
 
@@ -104,6 +104,66 @@ pub fn awake() -> std::time::Duration {
 pub fn awake() -> std::time::Duration {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     START.get_or_init(std::time::Instant::now).elapsed()
+}
+
+/// How long the computer has run, or since this was first asked, with the
+/// time it slept: what it grew by beyond [`awake`] is a sleep.
+pub fn since_boot() -> std::time::Duration {
+    let pretended = PRETENDED.load(Ordering::Relaxed);
+    running() + std::time::Duration::from_millis(pretended)
+}
+
+/// Linux's `Instant` leaves the sleep out; this clock counts it.
+#[cfg(target_os = "linux")]
+fn running() -> std::time::Duration {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: it only writes the time in `time`, which outlives the call.
+    unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut time) };
+    std::time::Duration::new(
+        u64::try_from(time.tv_sec).unwrap_or(0),
+        u32::try_from(time.tv_nsec).unwrap_or(0),
+    )
+}
+
+#[cfg(not(target_os = "linux"))]
+fn running() -> std::time::Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
+/// The time now with and without the computer's sleep, for [`slept_through`].
+pub type Look = (std::time::Duration, std::time::Duration);
+
+pub fn look() -> Look {
+    (since_boot(), awake())
+}
+
+/// How long a sleep makes a call come back muted: Discord no longer waits
+/// for it by then.
+const LONG_SLEEP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether the computer slept that long between two looks.
+pub fn slept_through(before: Look, now: Look) -> bool {
+    let (since, awake) = (
+        now.0.saturating_sub(before.0),
+        now.1.saturating_sub(before.1),
+    );
+    since.saturating_sub(awake) >= LONG_SLEEP
+}
+
+/// The sleep the tests pretended, in milliseconds.
+static PRETENDED: AtomicU64 = AtomicU64::new(0);
+
+/// Has the computer have slept `time` just now, for the tests: with the fake
+/// Discord only, elsewhere it does nothing.
+pub fn pretend_slept(time: std::time::Duration) {
+    if cfg!(test) || backcord_discord::client::test_server().is_some() {
+        let time = u64::try_from(time.as_millis()).unwrap_or(0);
+        PRETENDED.fetch_add(time, Ordering::Relaxed);
+    }
 }
 
 /// Minutes into the local day now, 0 to 1439.
@@ -418,6 +478,26 @@ mod tests {
         // Windows moves it on in steps of up to 16 ms.
         assert!(passed.as_millis() >= 30, "{passed:?}");
         assert!(passed.as_secs() < 30, "{passed:?}");
+    }
+
+    /// A nap, or long looks awake, aren't a sleep to come back muted from.
+    #[test]
+    fn only_a_long_sleep_counts() {
+        let seconds = std::time::Duration::from_secs;
+        let before = (seconds(100), seconds(50));
+        let after = |since: u64, awake: u64| {
+            slept_through(before, (seconds(100 + since), seconds(50 + awake)))
+        };
+        assert!(after(3600, 1) && after(60, 0));
+        assert!(!after(3600, 3600) && !after(20, 1) && !after(0, 1));
+    }
+
+    #[test]
+    fn a_pretended_sleep_counts_only_with_the_time_asleep() {
+        let before = (since_boot(), awake());
+        pretend_slept(std::time::Duration::from_secs(300));
+        assert!((since_boot() - before.0).as_secs() >= 300);
+        assert!((awake() - before.1).as_secs() < 200);
     }
 
     #[test]

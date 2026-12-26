@@ -11,7 +11,7 @@
 //! says where they are; between two times told, the bars and the waveform
 //! run on by the screen's frames ([`Track`]), with no view built.
 
-use std::time::Instant;
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Instant};
 
 use backcord_core::{
     application::Action,
@@ -23,7 +23,9 @@ use iced::{
     gradient,
     widget::{Space, button, container, mouse_area, row, stack, text},
 };
+use iced_wgpu::swap::Shape;
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::lights,
@@ -31,7 +33,7 @@ use crate::{
     pictures::Icon,
     style::{faded, rounded},
     video::Video,
-    widgets::{At, Hooks, Inner, Scrub, Wrap},
+    widgets::{At, Hooks, Inner, Scrub, Wrap, parts},
 };
 
 /// The pill's height, the button across, its waveform's bars.
@@ -124,20 +126,85 @@ enum Face {
 
 /// How far something has played, drawn from where it is at each of the
 /// window's frames, so it runs evenly though it's told seldom and nothing is
-/// built or laid out as it goes.
-struct Track<'a> {
+/// built or laid out as it goes: a part of the window painted alone
+/// ([`parts`]).
+struct Track {
     /// How far in it is, in milliseconds, read as it's drawn.
-    told: Box<dyn Fn() -> u64 + 'a>,
+    told: Rc<dyn Fn() -> u64>,
     /// How long it plays, in milliseconds.
     length: Option<u64>,
     playing: bool,
     speed: f32,
-    face: Face,
+    face: Rc<Face>,
 }
 
-impl<'a> Track<'a> {
+impl Face {
+    /// It in `bounds` with `part` played, as many boxes each time.
+    fn shapes(&self, bounds: iced::Rectangle, part: f32) -> Vec<Shape> {
+        let middle = bounds.y + bounds.height / 2.0;
+        // From `x` in, `width` by `height` about the middle, its ends round;
+        // what moves goes between the pixels too.
+        let fill = |x: f32, width: f32, height: f32, ink: Color, snap: bool| {
+            let quad = renderer::Quad {
+                bounds: iced::Rectangle::new(
+                    iced::Point::new(bounds.x + x, middle - height / 2.0),
+                    Size::new(width, height),
+                ),
+                border: crate::style::round(width.min(height) / 2.0),
+                snap,
+                ..Default::default()
+            };
+            Shape::Quad(quad, ink.into())
+        };
+        match self {
+            Face::Bar { ink, rest } => {
+                let knob = knob_at(bounds.width, part);
+                vec![
+                    fill(0.0, bounds.width, TRACK, *rest, true),
+                    fill(0.0, knob + KNOB / 2.0, TRACK, *ink, false),
+                    fill(knob, KNOB, KNOB, *ink, false),
+                ]
+            }
+            Face::Wave { levels, ink, rest } => levels
+                .iter()
+                .enumerate()
+                .map(|(index, level)| {
+                    let lit = bar_played(index, part);
+                    let mix = |from: f32, to: f32| from + (to - from) * lit;
+                    let ink = Color {
+                        r: mix(rest.r, ink.r),
+                        g: mix(rest.g, ink.g),
+                        b: mix(rest.b, ink.b),
+                        a: mix(rest.a, ink.a),
+                    };
+                    let x = index as f32 * BAR_PITCH;
+                    fill(x, BAR, (level * BAR_TALL).max(BAR), ink, true)
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The part played `at` milliseconds into what plays for `length`, from 0
+/// to 1.
+fn part_of(at: f64, length: Option<u64>) -> f32 {
+    match length {
+        Some(length) if length > 0 => (at / length as f64).clamp(0.0, 1.0) as f32,
+        _ => 0.0,
+    }
+}
+
+/// Where a [`Track`] is, and what has it painted without the rest of the
+/// window as it runs.
+#[derive(Default)]
+struct Going {
+    key: parts::Key,
+    run: Rc<RefCell<Run>>,
+}
+
+impl Track {
     /// It, `width` by `height`.
-    fn sized(self, width: impl Into<Length>, height: f32) -> Element<'a, Message> {
+    fn sized<'a>(self, width: impl Into<Length>, height: f32) -> Element<'a, Message> {
         Wrap::new(Space::new().width(width).height(height), self).into()
     }
 
@@ -147,10 +214,7 @@ impl<'a> Track<'a> {
             Some(_) => state.at,
             None => (self.told)() as f64,
         };
-        match self.length {
-            Some(length) if length > 0 => (at / length as f64).clamp(0.0, 1.0) as f32,
-            _ => 0.0,
-        }
+        part_of(at, self.length)
     }
 }
 
@@ -165,12 +229,12 @@ fn bar_played(index: usize, part: f32) -> f32 {
     (part * BARS as f32 - index as f32).clamp(0.0, 1.0)
 }
 
-impl Hooks<Message> for Track<'_> {
-    type State = Run;
+impl Hooks<Message> for Track {
+    type State = Going;
 
     fn update(
         &mut self,
-        state: &mut Run,
+        state: &mut Going,
         event: &iced::Event,
         at: At,
         shell: &mut Shell<'_, Message>,
@@ -178,13 +242,14 @@ impl Hooks<Message> for Track<'_> {
     ) {
         if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event {
             let told = (self.told)() as f64;
+            let mut run = state.run.borrow_mut();
             // With Reduce motion it goes from time told to time told.
             if backcord_iced_kit::widgets::motion::reduce_motion() {
-                (state.at, state.drawn) = (told, Some(*now));
-            } else if state.step(*now, told, self.playing, f64::from(self.speed))
+                (run.at, run.drawn) = (told, Some(*now));
+            } else if run.step(*now, told, self.playing, f64::from(self.speed))
                 && at.bounds.intersects(&at.viewport)
             {
-                shell.request_redraw_at(crate::video::next_frame(*now));
+                parts::asks(&state.key, shell, *now, crate::video::next_frame(*now));
             }
         }
         child.update(shell);
@@ -192,53 +257,30 @@ impl Hooks<Message> for Track<'_> {
 
     fn draw(
         &self,
-        state: &Run,
+        state: &Going,
         renderer: &mut iced::Renderer,
         at: At,
         _child: &mut dyn FnMut(&mut iced::Renderer),
     ) {
-        use iced::advanced::Renderer as _;
-        let part = self.part(state);
+        let part = self.part(&state.run.borrow());
         let bounds = at.bounds;
-        let middle = bounds.y + bounds.height / 2.0;
-        // From `x` in, `width` by `height` about the middle, its ends round;
-        // what moves goes between the pixels too.
-        let mut fill = |x: f32, width: f32, height: f32, ink: Color, snap: bool| {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: iced::Rectangle::new(
-                        iced::Point::new(bounds.x + x, middle - height / 2.0),
-                        Size::new(width, height),
-                    ),
-                    border: crate::style::round(width.min(height) / 2.0),
-                    snap,
-                    ..Default::default()
-                },
-                ink,
+        parts::draw(&state.key, renderer, self.face.shapes(bounds, part), || {
+            let (run, told, face) = (
+                Rc::clone(&state.run),
+                Rc::clone(&self.told),
+                Rc::clone(&self.face),
             );
-        };
-        match &self.face {
-            Face::Bar { ink, rest } => {
-                let knob = knob_at(bounds.width, part);
-                fill(0.0, bounds.width, TRACK, *rest, true);
-                fill(0.0, knob + KNOB / 2.0, TRACK, *ink, false);
-                fill(knob, KNOB, KNOB, *ink, false);
-            }
-            Face::Wave { levels, ink, rest } => {
-                for (index, level) in levels.iter().enumerate() {
-                    let lit = bar_played(index, part);
-                    let mix = |from: f32, to: f32| from + (to - from) * lit;
-                    let ink = Color {
-                        r: mix(rest.r, ink.r),
-                        g: mix(rest.g, ink.g),
-                        b: mix(rest.b, ink.b),
-                        a: mix(rest.a, ink.a),
-                    };
-                    let x = index as f32 * BAR_PITCH;
-                    fill(x, BAR, (level * BAR_TALL).max(BAR), ink, true);
+            let (length, playing, speed) = (self.length, self.playing, f64::from(self.speed));
+            Rc::new(move |now| {
+                let mut run = run.borrow_mut();
+                let goes = run.step(now, told() as f64, playing, speed);
+                parts::Painted {
+                    shapes: face.shapes(bounds, part_of(run.at, length)),
+                    // It rests with the window drawn whole, as it began.
+                    due: parts::due(now, crate::video::next_frame(now)).filter(|_| goes),
                 }
-            }
-        }
+            })
+        });
     }
 }
 
@@ -831,15 +873,15 @@ pub fn voice_card<'a>(
         Message::Voice(Event::Toggle(item.clone(), 0)),
     );
     let wave = Track {
-        told: Box::new(move || told),
+        told: Rc::new(move || told),
         length: Some(voice.duration_ms),
         playing: playback.is_some_and(|playback| playback.playing && !playback.loading),
         speed: state.voice_tuning.speed,
-        face: Face::Wave {
+        face: Rc::new(Face::Wave {
             levels: bars(&voice.waveform).collect(),
             ink: theme.text,
             rest: theme.muted,
-        },
+        }),
     }
     .sized(BARS as f32 * BAR_PITCH - (BAR_PITCH - BAR), PILL);
     // Audio Scope: the oscilloscope over the bars while it plays.
@@ -900,7 +942,7 @@ pub fn voice_card<'a>(
                 backcord_iced_kit::i18n::tr("Playback speed"),
                 tuning.speed
             ),
-            theme.accent,
+            theme.text,
             11.0,
             Some(Message::Voice(Event::Speed)),
             button(
@@ -998,14 +1040,14 @@ pub fn sound_player<'a>(
     // knob at the time played, as the video's has: the fill reaches its
     // middle, and it stays within the bar's ends.
     let track = Track {
-        told: Box::new(move || told),
+        told: Rc::new(move || told),
         length: duration,
         playing: playback.is_some_and(|playback| playback.playing && !playback.loading),
         speed: state.voice_tuning.speed,
-        face: Face::Bar {
+        face: Rc::new(Face::Bar {
             ink: theme.text,
             rest: theme.line,
-        },
+        }),
     }
     .sized(Length::Fill, 16.0);
     // Audio Scope: the oscilloscope over the bar while it plays.
@@ -1071,7 +1113,7 @@ fn play_button<'a>(
     .center(side);
     crate::widgets::press::key_button(
         backcord_iced_kit::i18n::tr(if playing { "Pause" } else { "Play" }),
-        accent,
+        theme.text,
         side / 2.0,
         enabled.then(|| toggle.clone()),
         button(face)
@@ -1361,7 +1403,7 @@ pub fn clip_cell<'a>(
         .on_enter(Message::Clip(Clip::Point(key.clone(), true)))
         .on_exit(Message::Clip(Clip::Point(key, false)))
         .interaction(iced::mouse::Interaction::Pointer)
-        .into()
+        .by_keys(backcord_iced_kit::i18n::tr("Video"), ctx.look.theme.text)
 }
 
 /// Under why a video can't play, Discord's way out: Download it, or open
@@ -1431,7 +1473,7 @@ fn speed_button<'a>(ctx: crate::ctx::Ctx<'a>, speed: f32) -> Element<'a, Message
             "{}: {speed}x",
             backcord_iced_kit::i18n::tr("Playback speed")
         ),
-        ctx.look.theme.accent,
+        ctx.look.theme.text,
         6.0,
         Some(Message::Clip(Clip::Speed)),
         button(
@@ -1571,19 +1613,20 @@ pub fn clip_controls<'a>(
     // fill reaches its middle, and it stays within the track's ends. It
     // reads the newest frame's time as it's drawn; the words beside it are
     // built again each second.
-    let (shared, source) = (ctx.video, format!("clip:{}/{}", video.item, video.index));
+    let shared = Arc::clone(ctx.video);
+    let source = format!("clip:{}/{}", video.item, video.index);
     let track = Track {
         told: match video.duration_ms {
-            Some(duration) if video.ended => Box::new(move || duration),
-            _ => Box::new(move || shared.time_of(&source).unwrap_or(at)),
+            Some(duration) if video.ended => Rc::new(move || duration),
+            _ => Rc::new(move || shared.time_of(&source).unwrap_or(at)),
         },
         length: video.duration_ms,
         playing: video.playing && !video.ended && !video.loading,
         speed: video.speed,
-        face: Face::Bar {
+        face: Rc::new(Face::Bar {
             ink: Color::WHITE,
             rest: TRACK_REST,
-        },
+        }),
     };
     bar = bar.push(Scrub::new(track.sized(Length::Fill, CLIP_BAR), |at| {
         Message::Clip(Clip::Seek(at))
@@ -1710,6 +1753,45 @@ mod track_tests {
     use super::*;
 
     const FRAME: Duration = Duration::from_micros(6_944);
+
+    /// What plays runs along its bar and its waveform with nothing else of the
+    /// window drawn, until it stalls: the window is drawn whole then, once.
+    #[test]
+    fn a_track_runs_with_no_whole_frame() {
+        use crate::widgets::parts::rehearsal::Rehearsal;
+
+        let ink = Color::WHITE;
+        let bar = Face::Bar {
+            ink,
+            rest: Color::BLACK,
+        };
+        let wave = Face::Wave {
+            levels: vec![0.5; BARS],
+            ink,
+            rest: Color::BLACK,
+        };
+        for (face, boxes) in [(bar, 3), (wave, BARS)] {
+            let mut window = Rehearsal::default();
+            let track = Track {
+                told: Rc::new(|| 0),
+                length: Some(1_000),
+                playing: true,
+                speed: 1.0,
+                face: Rc::new(face),
+            };
+            let played = window.draws(track.sized(200, 16.0), Size::new(300.0, 100.0), None);
+            assert_eq!(played.whole, iced::window::RedrawRequest::Wait);
+            let mut due = played.parts.expect("it runs");
+            let mut frames = 0;
+            while let Some((new, next)) = window.frame(due) {
+                assert_eq!((new.len(), new[0].len()), (1, boxes), "frame {frames}");
+                due = next.expect("it goes on");
+                frames += 1;
+                assert!(frames < 1_000, "told nothing more, it waits");
+            }
+            assert!(frames > 5, "{frames}");
+        }
+    }
 
     /// A sound told of four times a second, a little unevenly, runs along
     /// its bar by even steps at 144 Hz.

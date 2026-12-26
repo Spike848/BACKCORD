@@ -12,6 +12,7 @@ use iced::{
 };
 use serde_json::Value;
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     highlight::Tint,
@@ -241,6 +242,7 @@ pub fn under<'a>(ctx: crate::ctx::Ctx<'a>, message: &'a ChatMessage) -> Vec<Elem
             } else {
                 Space::new().width(12).into()
             });
+            let named = shown.key.clone().unwrap_or_else(|| "JSON".to_owned());
             let word = |words: String, ink: iced::Color| {
                 text(words)
                     .size(13)
@@ -264,13 +266,12 @@ pub fn under<'a>(ctx: crate::ctx::Ctx<'a>, message: &'a ChatMessage) -> Vec<Elem
                 Said::More => word("…".into(), theme.muted),
             });
             lines = lines.push(match shown.path {
-                Some(path) => Element::from(
-                    mouse_area(line)
-                        .on_press(Message::ComposeExtras(
-                            crate::compose_extras::Event::JsonToggle(path),
-                        ))
-                        .interaction(iced::mouse::Interaction::Pointer),
-                ),
+                Some(path) => mouse_area(line)
+                    .on_press(Message::ComposeExtras(
+                        crate::compose_extras::Event::JsonToggle(path),
+                    ))
+                    .interaction(iced::mouse::Interaction::Pointer)
+                    .by_keys(named, theme.text),
                 None => line.into(),
             });
         }

@@ -13,6 +13,7 @@ use iced::{
     widget::{Space, button, column, container, row, text, tooltip},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self, ink_style},
@@ -307,20 +308,21 @@ impl<'a> crate::ctx::Ctx<'a> {
             let spot = button(speaker)
                 .padding(0)
                 .on_press(go)
-                .style(ink_style(theme.muted, theme.text));
+                .style(ink_style(theme.muted, theme.text))
+                .by_keys(place.as_str(), theme.text);
             return tooltip(spot, controls::tip(theme, place), tooltip::Position::Top)
                 .gap(6)
                 .into();
         }
         button(
-            row![speaker, crate::elide::elide(place).size(size)]
+            row![speaker, crate::elide::elide(place.clone()).size(size)]
                 .spacing(4)
                 .align_y(Alignment::Center),
         )
         .padding(0)
         .on_press(go)
         .style(ink_style(theme.muted, theme.text))
-        .into()
+        .by_keys(place, theme.text)
     }
 
     /// A list's small heading: 12 px bold capitals in the muted ink, 36 px

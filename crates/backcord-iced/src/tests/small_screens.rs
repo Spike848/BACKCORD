@@ -782,3 +782,79 @@ fn the_search_box_gives_way_to_the_name_until_its_used() {
     let (used, over) = crate::search::box_width(&app.searching, 60.0, 160.0);
     assert!(used >= 160.0 && over, "in the buttons' room");
 }
+
+/// The first steps, whole in the smallest window: each step's words within
+/// it, its buttons in sight.
+#[test]
+fn the_first_steps_fit_the_smallest_window() {
+    use crate::first_steps::Event as Step;
+    let (mut app, _folder) = preview();
+    for (title, button) in [
+        ("Choose your look", "Next"),
+        ("What others see", "Next"),
+        ("How you speak in calls", "Next"),
+        ("Find any function here", "Done"),
+    ] {
+        // The preview never shows them by itself, and puts them away.
+        let step = app.first_steps.take().unwrap_or_default();
+        app.first_steps = Some(step);
+        fits_in_italian(&mut app, title, Some(title));
+        foot_in_sight(&mut app, title, &[button]);
+        if let Some(shown) = app.first_steps.as_mut() {
+            shown.go_on();
+        }
+    }
+    let _ = app.update(Message::FirstSteps(Step::Skip));
+    assert!(app.first_steps.is_none());
+}
+
+/// A page of buttons in a small window, one of them cut to its room: the
+/// search still finds where it is on the page, and one that shows the whole
+/// label goes first.
+#[test]
+fn a_cut_button_is_found_in_a_small_window() {
+    use iced::widget::{Space, column, container, scrollable};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    const LONG: &str = "Delete every message I wrote in the servers I left";
+    let (app, _folder) = preview();
+    let mut renderer = iced::futures::executor::block_on(
+        <iced::Renderer as iced::advanced::renderer::Headless>::new(
+            iced::Font::with_name("Fira Sans"),
+            iced::Pixels(16.0),
+            None,
+        ),
+    )
+    .expect("a renderer");
+    let mut met = |rooms: &[f32]| {
+        let page = rooms
+            .iter()
+            .fold(column![Space::new().height(700.0)], |page, room| {
+                let button = action(app.look().theme, LONG, Kind::Plain, Some(pressed()));
+                page.push(container(button).max_width(*room))
+            });
+        let view: Element<'_, Message> = scrollable(page).id(Id::new("page")).height(300.0).into();
+        let mut ui = UserInterface::build(view, SMALLEST, Cache::default(), &mut renderer);
+        crate::settings::met("page", LONG, |reveal| ui.operate(&renderer, reveal)).expect("on it")
+    };
+    let (whole, cut) = met(&[160.0]);
+    assert!(!whole, "its button had no room for it");
+    assert!(cut.y >= 700.0 && cut.width <= 160.0, "{cut:?}");
+    let (whole, first) = met(&[700.0]);
+    assert!(whole && first.y >= 700.0, "{first:?}");
+    let (whole, later) = met(&[160.0, 700.0]);
+    assert!(whole && later.y > first.y, "{later:?}");
+}
+
+/// Settings' results, with a plug-in's page after its name, end inside
+/// their column.
+#[test]
+fn a_searchs_results_fit_the_smallest_window() {
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Settings(Event::Open(Section::Account)));
+    super::settings_search::gather(&mut app);
+    for words in ["messag", "notif", "a"] {
+        let _ = app.update(Message::Settings(Event::Search(words.into())));
+        fits_in_italian(&mut app, words, None);
+    }
+}

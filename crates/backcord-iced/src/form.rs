@@ -23,6 +23,7 @@ pub use backcord_iced_kit::form::*;
 use backcord_iced_kit::{fonts::BOLD, theme::Theme, widgets};
 
 use crate::app::Message;
+use crate::widgets::press::ByKeys as _;
 
 type Renderer = iced::Renderer;
 
@@ -177,7 +178,7 @@ fn header<'a, M: Clone + 'a>(
     button(
         row![
             widgets::turn::turning(open, &folds.chevrons, 12.0, key),
-            text(label)
+            text(label.clone())
                 .size(12)
                 .font(BOLD)
                 .color(folds.ink)
@@ -190,7 +191,7 @@ fn header<'a, M: Clone + 'a>(
     .width(Length::Fill)
     .on_press(on)
     .style(backcord_iced_kit::controls::lit_style(None, folds.lit, 4.0))
-    .into()
+    .by_keys(label, folds.ink)
 }
 
 /// The heading a part is, if it's one.

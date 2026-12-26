@@ -19,6 +19,7 @@ use super::{
     look::{Inks, Offer, Tab},
 };
 use crate::settings::profile_plugins::{self, Plugin};
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self, Kind, action, lit_style, placed},
@@ -406,7 +407,7 @@ pub(super) fn profile_body<'a>(
     if mode.full() && !look.own && plugin_on(ctx, Plugin::MutualGroupDms) {
         let groups = ctx.app.mutual_groups(&profile.id);
         if !groups.is_empty() {
-            body = body.push(19, mutual_groups(groups, &inks, ctx.look.theme.accent));
+            body = body.push(19, mutual_groups(groups, &inks));
         }
     }
     // User Notes: the note kept on this PC.
@@ -889,7 +890,7 @@ fn profile_top<'a>(
                 url,
                 title: backcord_iced_kit::i18n::tr("Banner").to_owned(),
             }))
-            .into(),
+            .by_keys(backcord_iced_kit::i18n::tr("Banner"), ctx.look.theme.text),
         None => banner.into(),
     };
     let banner = shown.part(banner, 0, 0, How::Rise(0.0));
@@ -922,13 +923,7 @@ fn profile_top<'a>(
         Some(opens) => face.on_press(opens.clone()),
         None => face,
     };
-    let face = key_button(
-        label,
-        ctx.look.theme.accent,
-        avatar / 2.0 + 6.0,
-        opens,
-        face,
-    );
+    let face = key_button(label, ctx.look.theme.text, avatar / 2.0 + 6.0, opens, face);
     // It pops in, its decoration with it.
     let face = shown.part(face, 1, 1, How::Pop(0.8));
     let mut top = stack![
@@ -1123,10 +1118,11 @@ fn thought_bubble<'a>(
         bubble_box
             .on_press(Message::Profile(Event::ReplyToStatus))
             .interaction(iced::mouse::Interaction::Pointer)
+            .by_keys(status.words.as_str(), ctx.look.theme.text)
     } else {
-        bubble_box
+        bubble_box.into()
     };
-    thought(inks, dots, at, bubble_box.into())
+    thought(inks, dots, at, bubble_box)
 }
 
 /// The friend request and the person's menu, over the banner's top
@@ -1165,7 +1161,7 @@ fn banner_buttons<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown) -> Element<'a,
                 border: crate::style::round(16),
                 ..Default::default()
             });
-        let face = key_button(label, ctx.look.theme.accent, 16.0, message, face);
+        let face = key_button(label, ctx.look.theme.text, 16.0, message, face);
         Element::from(
             tooltip(
                 face,
@@ -1388,7 +1384,7 @@ fn handle_line<'a>(
             },
             1.0,
         );
-        line = line.push(crate::tag_card::opens(chip, tag));
+        line = line.push(crate::tag_card::opens(chip, tag, ctx.look.theme.text));
     }
     // Whatever the lengths, it wraps rather than overflows.
     let _ = mode;
@@ -1433,7 +1429,7 @@ fn profile_actions<'a>(
             .on_press(message.clone())
             .style(lit_style(Some(rest), lit, 8.0));
         iced::widget::tooltip(
-            key_button(label, theme.accent, 8.0, Some(message), face),
+            key_button(label, theme.text, 8.0, Some(message), face),
             crate::controls::tip(ctx.look.theme, label),
             iced::widget::tooltip::Position::Top,
         )
@@ -1461,14 +1457,12 @@ fn profile_actions<'a>(
         }
     } else if let Some((icon, label, message)) = look.offer.button(&id) {
         let accept = look.offer == Offer::Accept;
-        let (accent, on_accent) = (theme.accent, theme.on_accent);
-        let face_ink = if accept { on_accent } else { ink };
+        let accent = theme.accent;
+        let face_ink = if accept { theme.on_accent } else { ink };
         let enabled = message.is_some();
-        // Accept is in the accent: its ring in the ink on it.
-        let ring = if accept { on_accent } else { accent };
         row = row.push(key_button(
             label,
-            ring,
+            face_ink,
             4.0,
             message.clone(),
             button(
@@ -1552,7 +1546,12 @@ pub(crate) fn badge_rows<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown) -> Elem
                     }
                 }
             };
-            let face = crate::badge_directory::opens(picture, user, row_at * per_row + column_at);
+            let face = crate::badge_directory::opens(
+                picture,
+                user,
+                row_at * per_row + column_at,
+                (badge.description.as_str(), ctx.look.theme.text),
+            );
             // A badge that levels up has Discord's card for a tooltip,
             // after the pointer rests on it, as Discord's waits.
             let tip = match &badge.level {
@@ -1666,7 +1665,7 @@ fn mutual_line<'a>(
             .padding(0)
             .on_press(opens.clone())
             .style(|_, _| iced::widget::button::Style::default());
-        key_button(words, ctx.look.theme.accent, 4.0, Some(opens), face)
+        key_button(words, ctx.look.theme.text, 4.0, Some(opens), face)
     };
     if !profile.friends.is_empty() {
         let shown_faces = profile.friends.len().min(3);
@@ -1809,7 +1808,7 @@ pub(super) fn bio_view<'a>(
         shown,
         key_button(
             backcord_iced_kit::i18n::tr("View full bio"),
-            ctx.look.theme.accent,
+            ctx.look.theme.text,
             4.0,
             Some(opens.clone()),
             button(
@@ -1911,11 +1910,7 @@ fn friendship_badge<'a>(ctx: crate::ctx::Ctx<'a>, days: u64, inks: &Inks) -> Ele
 }
 
 /// Mutual Group DMs' list: each shared group's name, a click opening it.
-fn mutual_groups<'a>(
-    groups: Vec<(String, String)>,
-    inks: &Inks,
-    accent: Color,
-) -> Element<'a, Message> {
+fn mutual_groups<'a>(groups: Vec<(String, String)>, inks: &Inks) -> Element<'a, Message> {
     let ink = inks.ink2;
     let hover = inks.hover;
     let heading = backcord_iced_kit::i18n::t(format!("Mutual Group DMs \u{2014} {}", groups.len()));
@@ -1929,7 +1924,7 @@ fn mutual_groups<'a>(
         let opens = Message::Profile(Event::OpenGroup(room));
         list = list.push(key_button(
             name.clone(),
-            accent,
+            inks.ink,
             4.0,
             Some(opens.clone()),
             button(text(name).size(14).color(ink))
@@ -2108,7 +2103,7 @@ fn role_chips<'a>(
             Some(color) => tooltip(
                 key_button(
                     backcord_iced_kit::i18n::tr("Copy colour"),
-                    ctx.look.theme.accent,
+                    ctx.look.theme.text,
                     6.0,
                     Some(Message::Profile(Event::Copy(role_colour(color)))),
                     mouse_area(dot_face)
@@ -2152,7 +2147,7 @@ fn role_chips<'a>(
         let chip = if clickable && !role.id.is_empty() {
             key_button(
                 role.name.as_str(),
-                ctx.look.theme.accent,
+                ctx.look.theme.text,
                 8.0,
                 Some(Message::Profile(Event::Role(role.id.clone()))),
                 button(chip)
@@ -2201,7 +2196,7 @@ fn role_chips<'a>(
             tooltip(
                 key_button(
                     backcord_iced_kit::i18n::tr("View All Roles"),
-                    ctx.look.theme.accent,
+                    ctx.look.theme.text,
                     8.0,
                     Some(Message::Profile(Event::Roles)),
                     button(face)
@@ -2233,7 +2228,7 @@ fn role_chips<'a>(
             tooltip(
                 key_button(
                     backcord_iced_kit::i18n::tr("Add Role"),
-                    ctx.look.theme.accent,
+                    ctx.look.theme.text,
                     8.0,
                     Some(add.clone()),
                     button(face)
@@ -2274,7 +2269,7 @@ fn remove_role<'a>(
     tooltip(
         key_button(
             backcord_iced_kit::i18n::tr("Remove Role"),
-            ctx.look.theme.accent,
+            ctx.look.theme.text,
             6.0,
             Some(remove.clone()),
             button(face)
@@ -2348,7 +2343,7 @@ fn connections<'a>(
         list = list.push(match &connection.url {
             Some(url) => key_button(
                 connection.name.clone(),
-                ctx.look.theme.accent,
+                ctx.look.theme.text,
                 4.0,
                 Some(Message::Link(url.clone(), Point::ORIGIN)),
                 button(entry)
@@ -2390,7 +2385,7 @@ fn note_editor<'a>(ctx: crate::ctx::Ctx<'a>, inks: &Inks, load: NoteLoad) -> Ele
             let again = Message::Profile(Event::LoadNote);
             key_button(
                 words,
-                accent,
+                ink,
                 4.0,
                 Some(again.clone()),
                 button(unknown(words))

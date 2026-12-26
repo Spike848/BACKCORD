@@ -517,7 +517,7 @@ impl<'a> Page<'a> {
                 let (hover, ink) = (theme.hover, theme.text);
                 crate::widgets::press::key_button(
                     server.name.as_str(),
-                    theme.accent,
+                    theme.text,
                     6.0,
                     Some(inventory(InventoryInput::Ask(Some(BoostQuestion::Move {
                         slot: slot.to_owned(),

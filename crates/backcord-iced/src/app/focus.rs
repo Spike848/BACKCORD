@@ -40,6 +40,10 @@ use super::{App, Message};
 pub const START: &str = "focus-start";
 /// The container after the window's content.
 pub const END: &str = "focus-end";
+/// The container round each message of the open conversation, and round the
+/// one stepped on: what's in them Tab goes among only from that one.
+pub const MESSAGE: &str = "focus-message";
+pub const KEYED: &str = "focus-message-keyed";
 
 /// The next field or control of what's topmost takes the keys, or the one
 /// before; round to the first or last, which takes them when none had them.
@@ -92,6 +96,12 @@ pub fn home(pressed: u64) -> Task<Message> {
 /// the window it finds first.
 pub fn menu() -> Task<Message> {
     iced::advanced::widget::operate(Where::default()).map(Message::MenuKey)
+}
+
+/// Space or Enter on the link with the keys: a press of the mouse on it,
+/// whose place in the window it finds first.
+pub fn follow() -> Task<Message> {
+    iced::advanced::widget::operate(Where::default()).map(Message::LinkKey)
 }
 
 /// Tells a screen reader what opened over the window: `name`, or the
@@ -216,6 +226,13 @@ pub fn step_button(forward: bool) -> Task<Message> {
     go(Way::Button(Some(forward)))
 }
 
+/// The next of what can be pressed in the message stepped on, or the one
+/// before, round to the first or last: its links, reactions, files, cards
+/// and its hover bar.
+pub fn step_message(forward: bool) -> Task<Message> {
+    go(Way::Message(forward))
+}
+
 fn go(way: Way) -> Task<Message> {
     let stepped = iced::advanced::widget::operate(Find::new(way)).discard();
     if crate::desktop::desktop().reader_listens() {
@@ -250,6 +267,8 @@ enum Way {
     RowEnd(Listed, bool),
     /// To the window's own buttons, or the next or the one before.
     Button(Option<bool>),
+    /// To the next of what's in the message stepped on, or the one before.
+    Message(bool),
     /// To the control whose last press with a key was this one.
     Home(u64),
 }
@@ -326,6 +345,10 @@ struct Find {
     /// the keys.
     rows: Vec<Field>,
     row: Option<usize>,
+    /// The message met now, whether it's the one stepped on; and the one
+    /// whose container was just met.
+    message: Option<bool>,
+    begun: Option<bool>,
 }
 
 impl Find {
@@ -341,6 +364,8 @@ impl Find {
             held: None,
             rows: Vec::new(),
             row: None,
+            message: None,
+            begun: None,
         }
     }
 
@@ -388,6 +413,7 @@ impl Find {
             Way::RowEnd(_, false) | Way::Home(_) => return self.rows.first().copied(),
             Way::RowEnd(_, true) => return self.rows.last().copied(),
             Way::Button(to) => return self.button_target(to),
+            Way::Message(forward) => return self.button_target(Some(forward)),
             Way::Next | Way::Before | Way::Down | Way::Up | Way::Leave | Way::Back => {}
         }
         let scope = self
@@ -405,9 +431,12 @@ impl Find {
             Way::Before => (false, false),
             Way::Down => (true, true),
             Way::Up => (false, true),
-            Way::Leave | Way::Row(..) | Way::RowEnd(..) | Way::Button(_) | Way::Home(_) => {
-                return None;
-            }
+            Way::Leave
+            | Way::Row(..)
+            | Way::RowEnd(..)
+            | Way::Button(_)
+            | Way::Message(_)
+            | Way::Home(_) => return None,
             // One of the window's own has them: the title bar's, a panel's.
             Way::Back if self.held.is_some() => return None,
             Way::Back => {
@@ -455,7 +484,11 @@ impl Find {
 
 impl Operation for Find {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        // What a message's container holds is met here, right after it.
+        let around = self.message;
+        self.message = self.begun.take().or(around);
         operate(self);
+        self.message = around;
     }
 
     fn container(&mut self, id: Option<&Id>, _: Rectangle) {
@@ -477,6 +510,10 @@ impl Operation for Find {
             self.open = true;
         } else if *id == Id::new(END) {
             self.open = false;
+        } else if *id == Id::new(MESSAGE) {
+            self.begun = Some(false);
+        } else if *id == Id::new(KEYED) {
+            self.begun = Some(true);
         }
     }
 
@@ -517,7 +554,10 @@ impl Operation for Find {
         };
         let row = match self.way {
             Way::Row(wanted, _) | Way::RowEnd(wanted, _) => list == Some(wanted),
-            Way::Button(_) => said.is_some() && list.is_none() && self.scopes.is_empty(),
+            Way::Button(_) => {
+                said.is_some() && list.is_none() && self.scopes.is_empty() && self.message.is_none()
+            }
+            Way::Message(_) => said.is_some() && self.message == Some(true),
             Way::Home(pressed) => said.is_some_and(|(_, last)| last > 0 && last == pressed),
             _ => false,
         };
@@ -630,6 +670,9 @@ impl Operation for Go {
 /// How far down a tall row its menu opens at most.
 const MENU_DOWN: f32 = 20.0;
 
+/// How far in a link is pressed at most.
+const LINK_IN: f32 = 12.0;
+
 /// Finds where in the window's content the control with the keys is, where
 /// it's in view.
 #[derive(Default)]
@@ -639,16 +682,24 @@ struct Where {
     views: Vec<(Rectangle, Rectangle, Vector)>,
     /// Past the window's content: the title bar's, which open no menu.
     past: bool,
-    said: bool,
+    /// The control about to be met.
+    said: Option<Role>,
     at: Option<Point>,
 }
 
 impl Where {
     /// Where `bounds` shows, out of each scrollable it's in; none where one
-    /// hides it.
-    fn seen(&self, bounds: Rectangle) -> Option<Point> {
+    /// hides it. A link's is by its start: what floats over a message's end
+    /// isn't on it there.
+    fn seen(&self, bounds: Rectangle, role: Role) -> Option<Point> {
+        let half = bounds.width / 2.0;
+        let along = if role == Role::Link {
+            half.min(LINK_IN)
+        } else {
+            half
+        };
         let mut at = Point::new(
-            bounds.center_x(),
+            bounds.x + along,
             bounds.y + (bounds.height / 2.0).min(MENU_DOWN),
         );
         let mut inner = bounds;
@@ -699,14 +750,17 @@ impl Operation<Point> for Where {
         bounds: Rectangle,
         state: &mut dyn operation::Focusable,
     ) {
-        let said = std::mem::take(&mut self.said);
-        if said && !self.past && self.at.is_none() && state.is_focused() {
-            self.at = self.seen(bounds);
+        if let Some(role) = self.said.take()
+            && !self.past
+            && self.at.is_none()
+            && state.is_focused()
+        {
+            self.at = self.seen(bounds, role);
         }
     }
 
     fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
-        self.said = state.is::<Said>();
+        self.said = state.downcast_ref::<Said>().map(|said| said.role);
     }
 
     fn finish(&self) -> Outcome<Point> {
@@ -764,6 +818,7 @@ pub(crate) fn spoken(label: &str, role: Role) -> String {
         Role::Page { selected: true } => t(format!("{label}, page, open")),
         Role::Page { selected: false } => t(format!("{label}, page")),
         Role::Slider => t(format!("{label}, slider")),
+        Role::Link => t(format!("{label}, link")),
         Role::Row { selected: true, .. } => t(format!("{label}, open")),
         Role::Row { .. } => label.to_owned(),
     }
@@ -1128,6 +1183,46 @@ mod tests {
         assert_eq!(none.target(), None);
     }
 
+    /// Meets a message with `controls` in it, whose container is `id`.
+    fn message(find: &mut Find, id: &'static str, controls: &[bool]) {
+        find.container(Some(&Id::new(id)), at(0.0));
+        find.traverse(&mut |met| {
+            // What it holds has containers of its own.
+            met.container(None, at(0.0));
+            met.traverse(&mut |met| {
+                for focused in controls {
+                    let mut said = Said {
+                        words: "Go".into(),
+                        role: Role::Link,
+                        pressed: 0,
+                    };
+                    met.custom(None, at(0.0), &mut said);
+                    met.focusable(None, at(0.0), &mut Typed(*focused));
+                }
+            });
+        });
+    }
+
+    #[test]
+    fn tab_goes_round_the_message_stepped_on_alone() {
+        // A button, a message with two links, the one stepped on with two,
+        // another button.
+        let goes = |way: Way, on: usize| {
+            let mut find = Find::new(way);
+            control(&mut find, Role::Button, on == 0, 0);
+            message(&mut find, MESSAGE, &[on == 1, on == 2]);
+            message(&mut find, KEYED, &[on == 3, on == 4]);
+            control(&mut find, Role::Button, on == 5, 0);
+            find.target().map(|field| field.index)
+        };
+        assert_eq!(goes(Way::Message(true), 9), Some(3), "its first");
+        assert_eq!(goes(Way::Message(false), 9), Some(4), "its last");
+        assert_eq!(goes(Way::Message(true), 3), Some(4));
+        assert_eq!(goes(Way::Message(true), 4), Some(3), "round to the first");
+        assert_eq!(goes(Way::Button(Some(true)), 0), Some(5), "past them all");
+        assert_eq!(goes(Way::Button(Some(true)), 5), Some(0));
+    }
+
     #[test]
     fn home_and_end_go_to_a_lists_ends() {
         let rows = [
@@ -1183,12 +1278,18 @@ mod tests {
             ..Where::default()
         };
         let row = Rectangle::new(Point::new(10.0, 350.0), Size::new(100.0, 30.0));
-        assert_eq!(list(200.0).seen(row), Some(Point::new(60.0, 165.0)));
-        assert_eq!(list(0.0).seen(row), None, "scrolled away");
+        let seen = |list: Where| list.seen(row, Role::Button);
+        assert_eq!(seen(list(200.0)), Some(Point::new(60.0, 165.0)));
+        assert_eq!(seen(list(0.0)), None, "scrolled away");
         assert_eq!(
-            Where::default().seen(row),
+            seen(Where::default()),
             Some(Point::new(60.0, 365.0)),
             "in no list"
+        );
+        assert_eq!(
+            Where::default().seen(row, Role::Link),
+            Some(Point::new(22.0, 365.0)),
+            "a link is pressed by its start"
         );
     }
 

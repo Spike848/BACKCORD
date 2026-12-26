@@ -390,7 +390,11 @@ impl<'a> crate::ctx::Ctx<'a> {
             ground,
             comes,
         } = shot;
-        let shown = picture.filter(|picture| picture.width > 0 && picture.height > 0);
+        // A page laid out only for its names never shows: its pictures are
+        // neither copied nor played.
+        let shown = picture.filter(|picture| {
+            picture.width > 0 && picture.height > 0 && !crate::form::is_listing()
+        });
         // Where the picture goes in its box: the whole box, or for Contain
         // the middle at its shape.
         let at = match (shown, fit) {

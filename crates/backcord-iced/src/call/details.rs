@@ -32,6 +32,7 @@ use iced::{
 use backcord_core::call_details as words;
 
 use super::{Event, Popup};
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, Kind},
@@ -593,7 +594,11 @@ pub fn link_touch<'a>(
         .on_enter(Message::Call(Event::Link(LinkEvent::Pointed(true))))
         .on_exit(Message::Call(Event::Link(LinkEvent::Pointed(false))))
         .on_press(Message::Call(Event::Open(Popup::Link)))
-        .interaction(iced::mouse::Interaction::Pointer);
+        .interaction(iced::mouse::Interaction::Pointer)
+        .by_keys(
+            backcord_iced_kit::i18n::tr("Connection"),
+            ctx.look.theme.text,
+        );
     let ping = (ctx.call.popup != Some(Popup::Link))
         .then(|| ctx.call.details.stats.as_ref().and_then(words::last_ping))
         .flatten();

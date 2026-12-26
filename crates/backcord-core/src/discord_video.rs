@@ -988,6 +988,93 @@ mod tests {
         assert!(!stalled(at(2000), at(1000)), "one just come");
     }
 
+    /// A camera's film, `width` by `height`: a keyframe and the picture
+    /// after it.
+    fn film(width: u32, height: u32) -> [Vec<u8>; 2] {
+        let luma = vec![120u8; (width * height) as usize];
+        let chroma = vec![128u8; (width * height / 4) as usize];
+        let picture = I420 {
+            width,
+            height,
+            y: &luma,
+            u: &chroma,
+            v: &chroma,
+            strides: [width, width / 2, width / 2],
+        };
+        let mut encoder = Encoder::new(
+            SEND_CODEC,
+            width,
+            height,
+            30,
+            500,
+            Effort::Camera,
+            false,
+            Colours::Bt601,
+        )
+        .unwrap();
+        [0, 1].map(|number| {
+            let encoded = encoder.encode_picture(&picture, number * CLOCK / 30, number == 0);
+            let frame = encoded.unwrap().expect("each picture comes out at once");
+            assert_eq!(frame.keyframe, number == 0);
+            frame.data.to_vec()
+        })
+    }
+
+    /// Someone's camera off and on again, a hundred times, each at another
+    /// size than the last and with a late frame of the last still coming:
+    /// every tile gets its own camera's picture, and never the one before's.
+    #[test]
+    fn a_camera_off_and_on_a_hundred_times_leaves_no_old_picture() {
+        const USER: u64 = 990_017;
+        let (frames, received) = std::sync::mpsc::sync_channel(8);
+        let watching = Watching::start(Some(VideoFrames {
+            frames: received,
+            keyframes: KeyframeAsks::default(),
+        }));
+        let started = Instant::now();
+        let send = |data: &[u8], keyframe: bool| {
+            let whole = Instant::now();
+            let frame = VideoFrame {
+                user: USER,
+                codec: SEND_CODEC,
+                data: data.to_vec(),
+                keyframe,
+                orientation: Default::default(),
+                timestamp: ((whole - started).as_micros() as u64 * CLOCK / 1_000_000) as u32,
+                whole,
+            };
+            frames.send(frame).expect("the decoding thread");
+        };
+        let sizes = [(128, 128), (128, 64)];
+        let films = sizes.map(|(width, height)| film(width, height));
+        for round in 0..100 {
+            let (new, old) = (round % 2, (round + 1) % 2);
+            watching.film(&[USER]);
+            let feed = watching.feed(USER).expect("a feed while they film");
+            feed.show_at(Some((128, 128)));
+            // The last camera's, late.
+            send(&films[old][1], false);
+            send(&films[new][0], true);
+            send(&films[new][1], false);
+            let (width, height) = sizes[new];
+            let its_own = feed.size_for(width, height);
+            let asked = Instant::now();
+            loop {
+                if let Some(shown) = feed.take(|buffer| buffer.size()) {
+                    assert_eq!(Some(shown), its_own, "round {round}");
+                    break;
+                }
+                assert!(
+                    asked.elapsed() < Duration::from_secs(20),
+                    "no picture in round {round}"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            watching.film(&[]);
+            assert!(watching.feed(USER).is_none());
+        }
+    }
+
     /// A sender whose clock starts over while a late frame of its old one
     /// still waits: the new one's first is decoded after it.
     #[test]

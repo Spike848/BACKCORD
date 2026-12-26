@@ -20,6 +20,7 @@ use iced::{
     widget::{column, operation, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{Kind, action, choices_within},
@@ -555,7 +556,8 @@ pub fn added_chips<'a>(ctx: Ctx<'a>) -> impl Iterator<Item = Element<'a, Message
                 iced::widget::button(ctx.look.glyph(Icon::X, 14, theme.danger_text))
                     .padding(2)
                     .on_press(Message::Composing(Event::EditUnattach(at)))
-                    .style(crate::controls::lit_style(None, theme.wash(0.1), 4.0)),
+                    .style(crate::controls::lit_style(None, theme.wash(0.1), 4.0))
+                    .by_keys(tr("Remove attachment"), theme.text),
                 crate::controls::tip(theme, tr("Remove attachment")),
                 iced::widget::tooltip::Position::Top,
             )

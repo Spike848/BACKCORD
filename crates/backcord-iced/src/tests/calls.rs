@@ -5191,17 +5191,19 @@ fn backy_burns_beside_noise_suppression_and_takes_no_click() {
     };
     let burning = fire(&rgba);
     assert!(burning > 100, "Backy burns, red: {burning}");
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    assert_ne!(
-        area(&super::drawn(&mut card(&app)).2),
-        area(&rgba),
-        "and moves"
-    );
+    // His loop shows the same frame again after half a second, so on a busy
+    // PC one look could find him where he was: a few looks, unevenly spaced.
+    let moves = |app: &App, from: &[u8]| {
+        (0..8).any(|look| {
+            std::thread::sleep(std::time::Duration::from_millis(130 + 17 * look));
+            area(&super::drawn(&mut card(app)).2) != from
+        })
+    };
+    assert!(moves(&app, &area(&rgba)), "and moves");
     // Out of focus it burns on, unless Animate is Only focused.
     app.shell.focused = false;
     let first = area(&super::drawn(&mut card(&app)).2);
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    assert_ne!(area(&super::drawn(&mut card(&app)).2), first);
+    assert!(moves(&app, &first), "out of focus too");
     app.layout.prefs.animate = crate::layout::Animate::Focused;
     let still = area(&super::drawn(&mut card(&app)).2);
     std::thread::sleep(std::time::Duration::from_millis(150));
@@ -5823,4 +5825,121 @@ fn a_video_file_chosen_is_listed_and_picked_to_share() {
     let share = app.call.share.as_ref().expect("the menu");
     assert_eq!(share.sources[share.pick], Source::File(path));
     assert!(shows(&app, "trailer.mp4"));
+}
+
+/// The call in Lounge as the voice thread says it is, heard by the core too.
+fn lounge_heard(app: &mut App, (muted, deafened, unmutes): (bool, bool, bool)) {
+    app.client
+        .apply(backcord_core::chat::Event::Voice(voice::State {
+            phase: voice::Phase::Connected,
+            room: Some("discord:10:14".into()),
+            muted,
+            deafened,
+            unmute_on_undeafen: unmutes,
+            ..voice::State::default()
+        }));
+    let _ = app.sync();
+}
+
+/// However a call ends after a sleep, even before the window heard that the
+/// call muted itself, Anti-Disconnect joins it again muted; deafened, it
+/// stays so. Without a sleep it's joined as it was.
+#[test]
+fn anti_disconnect_joins_a_call_slept_through_again_muted() {
+    for error in [
+        "You were disconnected from the voice channel.",
+        "Discord voice disconnected. Join again to reconnect.",
+        "Lost the connection to Discord. Join again when it's back.",
+    ] {
+        for (says, slept, told) in [
+            ((false, false, false), true, vec![]),
+            ((false, false, false), false, vec!["unmute"]),
+            ((true, true, true), true, vec!["deafen"]),
+            ((true, true, true), false, vec!["deafen unmuted"]),
+        ] {
+            let (mut app, _folder) = lounge_to_join();
+            app.client.dispatch(Action::AntiDisconnect(true));
+            lounge_heard(&mut app, (true, false, false));
+            lounge_heard(&mut app, (false, false, false));
+            lounge_heard(&mut app, says);
+            app.client.sent.clear();
+            if slept {
+                crate::call::pretend_slept();
+            }
+            app.client
+                .apply(backcord_core::chat::Event::Voice(voice::State {
+                    error: Some(error.into()),
+                    ..voice::State::default()
+                }));
+            let _ = app.sync();
+            assert_eq!(told_the_call(&mut app), ["join"], "{error}");
+            lounge_heard(&mut app, (true, false, false));
+            assert_eq!(told_the_call(&mut app), told, "{says:?}, slept: {slept}");
+        }
+    }
+}
+
+/// BACKCORD ending as the computer wakes, as when the graphics card is lost,
+/// keeps the mute: Rejoin Voice and the start on the CPU join muted.
+#[test]
+fn a_restart_after_a_sleep_joins_again_muted() {
+    let (mut app, folder) = lounge_to_join();
+    lounge_says(&mut app, true, false, false);
+    lounge_says(&mut app, false, false, false);
+    crate::call::pretend_slept();
+    let _ = app.quit();
+    crate::sync::keep_lost_call(folder.path());
+    crate::layout::flush(folder.path());
+    let kept = crate::layout::Layout::read(folder.path());
+    assert!(kept.lost_call.is_some() && kept.last_voice.is_some());
+    for lost in [true, false] {
+        let (mut app, _folder) = lounge_to_join();
+        app.layout.hushed.clone_from(&kept.hushed);
+        if lost {
+            app.layout.lost_call.clone_from(&kept.lost_call);
+        } else {
+            app.layout.last_voice.clone_from(&kept.last_voice);
+        }
+        app.client.sent.clear();
+        let _ = app.sync();
+        assert_eq!(told_the_call(&mut app), ["join"], "lost: {lost}");
+        lounge_says(&mut app, true, false, false);
+        assert!(told_the_call(&mut app).is_empty(), "lost: {lost}");
+    }
+}
+
+/// A call still to be joined again as the computer slept is joined muted;
+/// a sleep in no call mutes nothing, nor does one before an unmuting.
+#[test]
+fn a_sleep_mutes_only_the_call_it_interrupted() {
+    let unmuted = || {
+        let (mut app, folder) = lounge_to_join();
+        lounge_says(&mut app, true, false, false);
+        lounge_says(&mut app, false, false, false);
+        (app, folder)
+    };
+    let joins_unmuted = |app: &App| crate::account::joins(app).0;
+    let (mut app, _folder) = unmuted();
+    change(&mut app, |state| {
+        state.voice = voice::State::default();
+        state.rejoining = Some("discord:10:14".into());
+    });
+    assert!(joins_unmuted(&app));
+    crate::call::pretend_slept();
+    let _ = app.sync();
+    assert!(!joins_unmuted(&app), "about to be joined again");
+
+    let (mut app, _folder) = unmuted();
+    change(&mut app, |state| state.voice = voice::State::default());
+    crate::call::pretend_slept();
+    let _ = app.sync();
+    assert!(joins_unmuted(&app), "in no call");
+
+    let (mut app, _folder) = unmuted();
+    crate::call::pretend_slept();
+    let _ = app.sync();
+    assert!(!joins_unmuted(&app));
+    lounge_says(&mut app, true, false, false);
+    lounge_says(&mut app, false, false, false);
+    assert!(joins_unmuted(&app), "unmuted since");
 }

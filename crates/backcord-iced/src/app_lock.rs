@@ -13,6 +13,7 @@
 
 use std::time::Duration;
 
+use backcord_core::app_lock_file;
 use backcord_iced_kit::i18n::tr;
 use iced::{
     Alignment, Element, Length, Subscription, Task,
@@ -63,43 +64,40 @@ pub struct Lock {
     pub waiting: bool,
 }
 
-/// How many wrong passwords are free, and the first wait after one more,
-/// which doubles with each up to the longest.
-const FREE: u32 = 4;
-const FIRST_WAIT: u64 = 15;
-const LONGEST_WAIT: u64 = 15 * 60;
-
-/// How long after `failures` wrong passwords the next is taken.
-fn wait_after(failures: u32) -> Option<Duration> {
-    let doubled = failures.checked_sub(FREE + 1)?;
-    let seconds = FIRST_WAIT
-        .saturating_mul(2_u64.saturating_pow(doubled))
-        .min(LONGEST_WAIT);
-    Some(Duration::from_secs(seconds))
+/// Takes no password for `left`, by the task.
+fn wait(app: &mut App, left: Duration) -> Task<Message> {
+    app.lock.waiting = true;
+    crate::after(left, message(Event::Waited))
 }
 
 /// Whether `typed` is App Lock's password; a wrong one counts, and after
-/// too many the next waits, by the task.
+/// too many the next waits, by the task. They're counted on disk, beside the
+/// lock's settings: starting BACKCORD again takes none away, and the windows
+/// under one lock count together.
 fn right(app: &mut App, typed: &str) -> (bool, Task<Message>) {
     if app.lock.waiting {
         return (false, Task::none());
     }
     crate::account_lock::read_again(app);
+    let folder = crate::account_lock::folder(app);
+    // Another window's wrong passwords, or those before this start.
+    if let Some(left) = app_lock_file::wait_left(&folder) {
+        return (false, wait(app, left));
+    }
+    let failures = app_lock_file::count_try(&folder, app.lock.failures);
     let prefs = &app.layout.prefs;
     let kept = prefs.app_lock_password_hash.as_deref().unwrap_or_default();
     if backcord_core::security::lock_matches(typed, kept) {
         app.lock.failures = 0;
+        app_lock_file::forget_tries(&folder);
         return (true, Task::none());
     }
-    app.lock.failures = app.lock.failures.saturating_add(1);
-    let wait = match wait_after(app.lock.failures) {
-        Some(wait) => {
-            app.lock.waiting = true;
-            crate::after(wait, message(Event::Waited))
-        }
+    app.lock.failures = failures;
+    let waits = match app_lock_file::wait_after(failures) {
+        Some(left) => wait(app, left),
         None => Task::none(),
     };
-    (false, wait)
+    (false, waits)
 }
 
 #[derive(Clone, Debug)]
@@ -183,7 +181,13 @@ pub fn shut(app: &mut App) -> Task<Message> {
     let reads = app.reads();
     app.client
         .dispatch(backcord_core::application::Action::Reading(reads));
-    Task::batch([voice, operation::focus(FIELD)])
+    // The wait after too many wrong passwords goes on through a new start.
+    let left = app_lock_file::wait_left(&crate::account_lock::folder(app));
+    let waits = match left {
+        Some(left) if !app.lock.waiting => wait(app, left),
+        _ => Task::none(),
+    };
+    Task::batch([voice, waits, operation::focus(FIELD)])
 }
 
 /// Windows was locked, or the computer goes to sleep: it locks with them,
@@ -242,6 +246,7 @@ pub fn refuses(message: &Message) -> bool {
         | Message::Menu(_)
         | Message::PersonMenu(..)
         | Message::Combos(_)
+        | Message::FirstSteps(_)
         | Message::Link(..)
         | Message::Bell => true,
         _ => false,
@@ -529,18 +534,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
 mod tests {
     use super::*;
     use crate::desktop::{Heard, ThumbarButton, TrayChoice};
-
-    #[test]
-    fn each_wrong_password_past_the_free_ones_waits_longer() {
-        assert_eq!(wait_after(0), None);
-        assert_eq!(wait_after(FREE), None);
-        assert_eq!(wait_after(FREE + 1), Some(Duration::from_secs(15)));
-        assert_eq!(wait_after(FREE + 2), Some(Duration::from_secs(30)));
-        assert_eq!(
-            wait_after(u32::MAX),
-            Some(Duration::from_secs(LONGEST_WAIT))
-        );
-    }
 
     /// Locked, a notification's buttons, the tray's Settings and a command
     /// only show the window; the call's own go on.

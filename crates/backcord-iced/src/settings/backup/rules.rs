@@ -6,7 +6,8 @@
 //! [`Rule::Here`] ones never leave this computer nor come to it: a program
 //! or library BACKCORD starts, and an address a secret kept here is sent to.
 //! A setting named nowhere is taken as `Here`, and this module's tests fail
-//! until it's named.
+//! until it's named. The plug-ins of the batches (`plugin_batches.rs`) are
+//! named on their pages, by the same rules (`BatchPlugin::BACKUP`).
 
 use Rule::{Ask, Here, Safe};
 
@@ -26,10 +27,25 @@ struct Family {
     plugins: &'static [Plugin],
 }
 
+macro_rules! families {
+    ([$($batch:ident $page:ident [$($work:ident)?] $dialog:ident $on:ident $text:ident,)*]) => {
+        &[$(Family {
+            on: stringify!($on),
+            text: stringify!($text),
+            plugins: <crate::settings::$page::$batch as crate::settings::batches::BatchPlugin>::BACKUP,
+        },)*]
+    };
+}
+
 /// A plugin's key, its switch's rule, and its settings with theirs; a key
 /// ending in `*` is every one that begins so.
-type Plugin = (&'static str, Rule, &'static [(&'static str, Rule)]);
+pub type Plugin = (&'static str, Rule, &'static [(&'static str, Rule)]);
 
+/// The batches of plug-ins (`plugin_batches.rs`), each with what its page
+/// says of its own.
+const BATCHES: &[Family] = plugin_batches!(families);
+
+/// The other maps of plugins.
 const FAMILIES: &[Family] = &[
     Family {
         on: "tools_on",
@@ -169,419 +185,6 @@ const FAMILIES: &[Family] = &[
                     ("spoiler_where", Safe),
                 ],
             ),
-        ],
-    },
-    Family {
-        on: "mp2_on",
-        text: "mp2_text",
-        plugins: &[
-            ("ansi_colours", Safe, &[]),
-            ("custom_quote", Safe, &[("quote_format", Safe)]),
-            ("external_editor", Safe, &[("editor_command", Here)]),
-            ("highlight_words", Safe, &[("highlight_colour", Safe)]),
-            ("local_message_edit", Safe, &[]),
-            (
-                "skip_confirmations",
-                Ask,
-                &[("keep_delete_question", Ask), ("keep_block_question", Ask)],
-            ),
-            (
-                "confirm_first",
-                Safe,
-                &[
-                    ("no_reaction_question", Safe),
-                    ("no_call_question", Safe),
-                    ("confirm_reaction_days", Safe),
-                ],
-            ),
-            ("script_badge", Safe, &[("scripts_read", Safe)]),
-            ("greentext", Safe, &[]),
-            ("bridge_names", Safe, &[("bridge_origins", Safe)]),
-            ("autosave_files", Ask, &[("autosave_folder", Ask)]),
-            ("colour_text", Safe, &[]),
-        ],
-    },
-    Family {
-        on: "mp3_on",
-        text: "mp3_text",
-        plugins: &[
-            ("small_window", Safe, &[]),
-            ("date_viewer", Safe, &[("date_seconds", Safe)]),
-            ("account_zoom", Safe, &[("zoom:*", Safe)]),
-            ("chat_bubbles", Safe, &[]),
-            ("server_labels", Safe, &[]),
-            ("confetti", Safe, &[("confetti_words", Safe)]),
-            ("color_labels", Safe, &[("label:*", Safe)]),
-            (
-                "muted_badges",
-                Safe,
-                &[
-                    ("muted_no_channel_mentions", Safe),
-                    ("muted_no_server_mentions", Safe),
-                    ("muted_server_unread", Safe),
-                    ("muted_server_voice", Safe),
-                ],
-            ),
-            ("gif_roulette", Safe, &[]),
-            ("audio_scope", Safe, &[]),
-        ],
-    },
-    Family {
-        on: "mp4_on",
-        text: "mp4_text",
-        plugins: &[
-            ("call_sleep_timer", Ask, &[("sleep_minutes", Ask)]),
-            ("input_mode_per_channel", Ask, &[("input_mode:*", Ask)]),
-            ("unmirrored_camera", Safe, &[]),
-            (
-                "sort_friends_by_date",
-                Safe,
-                &[("friends_order", Safe), ("friends_dates_hidden", Safe)],
-            ),
-            ("change_hypesquad", Safe, &[]),
-            ("fake_connections", Safe, &[]),
-            (
-                "local_fakes",
-                Safe,
-                &[
-                    ("fake_verified_servers", Safe),
-                    ("fake_request_count", Safe),
-                ],
-            ),
-            ("forum_new_first", Safe, &[]),
-            ("automod_context", Safe, &[]),
-        ],
-    },
-    Family {
-        on: "mp5_on",
-        text: "mp5_text",
-        plugins: &[
-            ("backread", Safe, &[("backread_count", Safe)]),
-            ("invidious", Ask, &[("invidious_instance", Ask)]),
-            ("lookalike", Safe, &[]),
-            ("private_info", Safe, &[]),
-            (
-                "mention_shield",
-                Safe,
-                &[
-                    ("mention_shield_count", Safe),
-                    ("mention_shield_spares_everyone", Safe),
-                ],
-            ),
-            ("gift_redeem", Ask, &[("gift_webhook", Here)]),
-        ],
-    },
-    Family {
-        on: "mp6_on",
-        text: "mp6_text",
-        plugins: &[
-            ("discord_status", Safe, &[("status_over", Safe)]),
-            ("world_clock", Safe, &[("clock_zones", Safe)]),
-            ("voice_export", Ask, &[("voice_path", Ask)]),
-            ("spotify_copy", Safe, &[]),
-            ("colour_picker", Safe, &[]),
-        ],
-    },
-    Family {
-        on: "mq1_on",
-        text: "mq1_text",
-        plugins: &[
-            ("upload_details", Safe, &[]),
-            (
-                "image_lens",
-                Safe,
-                &[("lens_zoom", Safe), ("lens_size", Safe)],
-            ),
-            ("fake_messages", Safe, &[]),
-            ("odd_images", Safe, &[]),
-            (
-                "gif_provider",
-                Safe,
-                &[("gif_from", Safe), ("tenor_key", Here), ("giphy_key", Here)],
-            ),
-            ("image_commands", Safe, &[]),
-            ("image_markup", Safe, &[]),
-        ],
-    },
-    Family {
-        on: "mq2_on",
-        text: "mq2_text",
-        plugins: &[
-            ("auto_code_block", Safe, &[]),
-            ("reading_place", Safe, &[]),
-            ("json_tree", Safe, &[]),
-            ("math_preview", Safe, &[]),
-            ("buzz", Safe, &[("buzz_sound", Safe), ("buzz_shake", Safe)]),
-            ("image_folder", Safe, &[("folder", Ask)]),
-            (
-                "gif_converter",
-                Safe,
-                &[("gif_side", Safe), ("gif_fps", Safe)],
-            ),
-        ],
-    },
-    Family {
-        on: "mq3_on",
-        text: "mq3_text",
-        plugins: &[
-            ("reply_quote", Safe, &[]),
-            ("speech_file", Safe, &[("speech_voice", Safe)]),
-            ("gif_frames", Safe, &[]),
-            (
-                "mermaid",
-                Safe,
-                &[("mermaid_server", Ask), ("mermaid_look", Safe)],
-            ),
-            ("game_mentions", Safe, &[]),
-            ("saved_groups", Safe, &[]),
-        ],
-    },
-    Family {
-        on: "mq4_on",
-        text: "mq4_text",
-        plugins: &[
-            ("anime_search", Safe, &[("anime_source", Safe)]),
-            ("aurora", Ask, &[("aurora_port", Ask)]),
-            ("dm_by_id", Safe, &[]),
-            ("ocr", Safe, &[("ocr_language", Ask)]),
-            ("music_preview", Safe, &[]),
-            ("stream_deck", Ask, &[]),
-            ("mcp", Ask, &[("mcp_port", Ask), ("mcp_token", Here)]),
-        ],
-    },
-    Family {
-        on: "mq5_on",
-        text: "mq5_text",
-        plugins: &[
-            ("regex_tester", Safe, &[]),
-            (
-                "api_explorer",
-                Safe,
-                &[("api_method", Ask), ("api_path", Ask), ("api_body", Ask)],
-            ),
-            ("bot_stats", Safe, &[]),
-            ("image_compare", Safe, &[]),
-            (
-                "lyric_status",
-                Ask,
-                &[("lyrics_mark", Ask), ("lyrics_before", Here)],
-            ),
-            ("media_controls", Safe, &[]),
-            ("archive", Ask, &[("archive_room", Ask)]),
-        ],
-    },
-    Family {
-        on: "mq6_on",
-        text: "mq6_text",
-        plugins: &[
-            ("soundboard_log", Safe, &[]),
-            (
-                "priority_ducking",
-                Safe,
-                &[("duck_step", Safe), ("duck_levels", Safe)],
-            ),
-            ("network_diagnostic", Safe, &[]),
-        ],
-    },
-    Family {
-        on: "mq7_on",
-        text: "mq7_text",
-        plugins: &[
-            (
-                "stream_crop",
-                Safe,
-                &[("crop_shape", Safe), ("crop_cameras", Safe)],
-            ),
-            (
-                "camera_image",
-                Safe,
-                &[("exposure", Safe), ("saturation", Safe)],
-            ),
-            ("place_sounds", Safe, &[("sound:*", Safe)]),
-            (
-                "trophies",
-                Safe,
-                &[("trophy:*", Here), ("trophy_friend", Safe)],
-            ),
-            ("thumbar", Safe, &[]),
-        ],
-    },
-    Family {
-        on: "mq8b_on",
-        text: "mq8b_text",
-        plugins: &[
-            ("channel_stats", Safe, &[]),
-            ("channel_preview", Safe, &[("preview_count", Safe)]),
-            ("summaries", Safe, &[]),
-            ("server_hub", Safe, &[]),
-            ("local_roles", Safe, &[("roles:*", Safe)]),
-            (
-                "profile_music",
-                Safe,
-                &[
-                    ("music_source", Ask),
-                    ("music_volume", Safe),
-                    ("music_start", Safe),
-                    ("music_fade", Safe),
-                    ("music_loop", Safe),
-                ],
-            ),
-        ],
-    },
-    Family {
-        on: "mq9_on",
-        text: "mq9_text",
-        plugins: &[
-            (
-                "custom_menu",
-                Ask,
-                &[("menu_label_*", Ask), ("menu_action_*", Ask)],
-            ),
-            ("share_setup", Safe, &[("share_pictures", Safe)]),
-            (
-                "channel_bridge",
-                Ask,
-                &[("bridge_sources_*", Ask), ("bridge_webhook_*", Here)],
-            ),
-            (
-                "giveaway_joiner",
-                Ask,
-                &[("giveaway_only_tell", Ask), ("giveaway_servers", Ask)],
-            ),
-            ("mod_import", Safe, &[]),
-            (
-                "soften",
-                Safe,
-                &[
-                    ("soften_count", Safe),
-                    ("llm_url", Here),
-                    ("llm_model", Ask),
-                    ("llm_api_key", Here),
-                    ("llm_prompt", Ask),
-                ],
-            ),
-        ],
-    },
-    Family {
-        on: "mq10_on",
-        text: "mq10_text",
-        plugins: &[
-            (
-                "focus_ring",
-                Safe,
-                &[("focus_colour", Safe), ("focus_width", Safe)],
-            ),
-            ("settings_theme", Safe, &[("settings_dim", Safe)]),
-            ("nitro_themes", Safe, &[("nitro_preset", Safe)]),
-            ("wallpaper_colours", Safe, &[("wall_source", Safe)]),
-            (
-                "window_material",
-                Safe,
-                &[("material", Safe), ("material_solid", Safe)],
-            ),
-            ("controller", Safe, &[]),
-        ],
-    },
-    Family {
-        on: "mq11_on",
-        text: "mq11_text",
-        plugins: &[
-            ("cli_actions", Ask, &[]),
-            ("authenticator", Safe, &[("totp_keys", Here)]),
-            (
-                "memory_ceiling",
-                Ask,
-                &[("memory_mb", Ask), ("memory_hard", Ask)],
-            ),
-            ("startup_integrity", Safe, &[]),
-            (
-                "vless_tunnel",
-                Ask,
-                &[
-                    ("vless_link", Here),
-                    ("vless_xray", Here),
-                    ("vless_port", Ask),
-                ],
-            ),
-        ],
-    },
-    Family {
-        on: "mr1_on",
-        text: "mr1_text",
-        plugins: &[
-            (
-                "double_call",
-                Ask,
-                &[("double_account", Ask), ("double_muted", Ask)],
-            ),
-            ("mic_vst", Ask, &[("vst_list", Here)]),
-            ("quiet_call", Safe, &[]),
-            (
-                "voice_relay",
-                Ask,
-                &[("relay_mode", Ask), ("relay_server", Here)],
-            ),
-        ],
-    },
-    Family {
-        on: "mr2_on",
-        text: "mr2_text",
-        plugins: &[
-            ("hide_eyes", Safe, &[("eyes_picture", Ask)]),
-            (
-                "browser_share",
-                Ask,
-                &[
-                    ("share_port", Ask),
-                    ("share_key", Here),
-                    ("share_password", Here),
-                    ("share_fps", Ask),
-                ],
-            ),
-            ("youtube_ad_block", Safe, &[]),
-            ("page_preview", Ask, &[]),
-        ],
-    },
-    Family {
-        on: "mr3_on",
-        text: "mr3_text",
-        plugins: &[
-            ("animated_background", Safe, &[("fx_*", Safe)]),
-            ("messenger_skin", Safe, &[("msn_*", Safe)]),
-            ("retro_discord", Safe, &[("retro_*", Safe)]),
-            ("idle_games", Safe, &[]),
-            (
-                "plugin_playground",
-                Safe,
-                &[("play_name", Safe), ("play_perms", Ask), ("play_code", Ask)],
-            ),
-        ],
-    },
-    Family {
-        on: "mr4_on",
-        text: "mr4_text",
-        plugins: &[
-            ("script_cli", Ask, &[]),
-            ("headless", Ask, &[("panel_port", Ask), ("panel_bind", Ask)]),
-            ("folder_mirror", Ask, &[("mirror_folder", Ask)]),
-            (
-                "irc_bridge",
-                Ask,
-                &[
-                    ("irc_port", Ask),
-                    ("irc_password", Here),
-                    ("irc_rules", Ask),
-                    ("irc_history", Ask),
-                ],
-            ),
-        ],
-    },
-    Family {
-        on: "mr5_on",
-        text: "mr5_text",
-        plugins: &[
-            ("bot_manager", Safe, &[("bots", Here)]),
-            ("dev_portal", Safe, &[]),
         ],
     },
     Family {
@@ -1394,6 +997,7 @@ pub fn family(key: &str) -> bool {
     RISKY.contains(&key)
         || FAMILIES
             .iter()
+            .chain(BATCHES)
             .any(|family| family.on == key || (!family.text.is_empty() && family.text == key))
 }
 
@@ -1409,6 +1013,7 @@ fn fits(pattern: &str, name: &str) -> bool {
 fn plugin(key: &str, inner: &str) -> Option<(&'static str, Rule)> {
     let family = FAMILIES
         .iter()
+        .chain(BATCHES)
         .find(|family| family.on == key || family.text == key)?;
     // A plugin's own key first: some name their one setting as themselves.
     family
@@ -1477,12 +1082,7 @@ fn risky(inner: &str) -> Option<crate::settings::Risky> {
 /// to, in English for `i18n::tr`.
 pub fn plugin_name(key: &str, inner: &str) -> Option<&'static str> {
     use crate::settings::{
-        automation_extras_page, call_extras_page, call_rules_page, call_tools_page,
-        channel_extras_page, chat_extras_page, compose_extras_page, developer_tools_page,
-        fun_extras_page, guard_extras_page, image_extras_page, inspect_tools_page,
-        look_extras_page, look_plugins, outside_services_page, outside_window_page, people_plus,
-        presence_plugins, reply_extras_page, small_tools_page, sound_extras_page,
-        system_tools_page, text_extras_page, tool_plugins, view_extras_page, web_extras_page,
+        chat_extras_page, look_plugins, people_plus, presence_plugins, tool_plugins,
     };
     if RISKY.contains(&key) {
         return risky(inner).map(|risky| risky.name());
@@ -1508,28 +1108,7 @@ pub fn plugin_name(key: &str, inner: &str) -> Option<&'static str> {
         "tools_on" | "tools_text" => name!(tool_plugins::Tool::ALL),
         "presence_on" | "presence_text" => name!(presence_plugins::Plugin::ALL),
         "look_on" | "look_text" => name!(look_plugins::Look::ALL),
-        "mp2_on" | "mp2_text" => name!(text_extras_page::TextExtras::ALL),
-        "mp3_on" | "mp3_text" => name!(view_extras_page::ViewExtras::ALL),
-        "mp4_on" | "mp4_text" => name!(call_rules_page::CallRules::ALL),
-        "mp5_on" | "mp5_text" => name!(guard_extras_page::GuardExtras::ALL),
-        "mp6_on" | "mp6_text" => name!(small_tools_page::SmallTools::ALL),
-        "mq1_on" | "mq1_text" => name!(image_extras_page::ImageExtras::ALL),
-        "mq2_on" | "mq2_text" => name!(compose_extras_page::ComposeExtras::ALL),
-        "mq3_on" | "mq3_text" => name!(reply_extras_page::ReplyExtras::ALL),
-        "mq4_on" | "mq4_text" => name!(outside_services_page::OutsideServices::ALL),
-        "mq5_on" | "mq5_text" => name!(inspect_tools_page::InspectTools::ALL),
-        "mq6_on" | "mq6_text" => name!(call_extras_page::CallExtras::ALL),
-        "mq7_on" | "mq7_text" => name!(sound_extras_page::SoundExtras::ALL),
-        "mq8b_on" | "mq8b_text" => name!(channel_extras_page::ChannelExtras::ALL),
-        "mq9_on" | "mq9_text" => name!(automation_extras_page::AutomationExtras::ALL),
-        "mq10_on" | "mq10_text" => name!(look_extras_page::LookExtras::ALL),
-        "mq11_on" | "mq11_text" => name!(system_tools_page::SystemTools::ALL),
-        "mr1_on" | "mr1_text" => name!(call_tools_page::CallTools::ALL),
-        "mr2_on" | "mr2_text" => name!(web_extras_page::WebExtras::ALL),
-        "mr3_on" | "mr3_text" => name!(fun_extras_page::FunExtras::ALL),
-        "mr4_on" | "mr4_text" => name!(outside_window_page::OutsideWindow::ALL),
-        "mr5_on" | "mr5_text" => name!(developer_tools_page::DeveloperTools::ALL),
-        _ => None,
+        _ => crate::settings::batches::name(key, owner),
     }
 }
 
@@ -1537,7 +1116,8 @@ pub fn plugin_name(key: &str, inner: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    /// The fields `layout.json` keeps of `name`, a struct of `layout.rs`.
+    /// The fields `layout.json` keeps of `name`, a struct of `layout.rs`,
+    /// but for the plug-in batches' maps, which their list adds.
     fn kept(name: &str) -> Vec<String> {
         let source = include_str!("../../layout.rs").replace('\r', "");
         let start = format!("\npub struct {name} {{\n");
@@ -1572,6 +1152,9 @@ mod tests {
         let mut fields = kept("Layout");
         fields.extend(kept("Voice"));
         fields.extend(kept("Prefs"));
+        for batch in crate::settings::batches::listed() {
+            fields.extend([batch.on.to_owned(), batch.text.to_owned()]);
+        }
         assert!(fields.len() > 700, "{}", fields.len());
         let forgotten: Vec<&String> = fields
             .iter()
@@ -1600,21 +1183,18 @@ mod tests {
     #[test]
     fn every_plugin_is_named() {
         use crate::settings::{
-            Risky, automation_extras_page, call_extras_page, call_rules_page, call_tools_page,
-            channel_extras_page, chat_extras_page, compose_extras_page, developer_tools_page,
-            fun_extras_page, guard_extras_page, image_extras_page, inspect_tools_page,
-            look_extras_page, look_plugins, outside_services_page, outside_window_page,
-            people_plus, presence_plugins, reply_extras_page, small_tools_page, sound_extras_page,
-            system_tools_page, text_extras_page, tool_plugins, view_extras_page, web_extras_page,
+            Risky, chat_extras_page, look_plugins, people_plus, presence_plugins, tool_plugins,
+        };
+        let check_key = |map: &str, key: &str| {
+            assert!(named(map, Some(key)).is_some(), "name {key} of {map}");
+            if rule(map, Some(key)) != Here {
+                assert!(plugin_name(map, key).is_some(), "{key}");
+            }
         };
         macro_rules! check {
             ($map:expr, $all:expr) => {
                 for plugin in $all {
-                    let key = plugin.key();
-                    assert!(named($map, Some(key)).is_some(), "name {key} of {}", $map);
-                    if rule($map, Some(key)) != Here {
-                        assert!(plugin_name($map, key).is_some(), "{key}");
-                    }
+                    check_key($map, plugin.key());
                 }
             };
         }
@@ -1624,27 +1204,11 @@ mod tests {
         check!("look_on", look_plugins::Look::ALL);
         check!("people_plus", people_plus::ALL);
         check!("tweaks", backcord_core::tweaks::Tweak::ALL);
-        check!("mp2_on", text_extras_page::TextExtras::ALL);
-        check!("mp3_on", view_extras_page::ViewExtras::ALL);
-        check!("mp4_on", call_rules_page::CallRules::ALL);
-        check!("mp5_on", guard_extras_page::GuardExtras::ALL);
-        check!("mp6_on", small_tools_page::SmallTools::ALL);
-        check!("mq1_on", image_extras_page::ImageExtras::ALL);
-        check!("mq2_on", compose_extras_page::ComposeExtras::ALL);
-        check!("mq3_on", reply_extras_page::ReplyExtras::ALL);
-        check!("mq4_on", outside_services_page::OutsideServices::ALL);
-        check!("mq5_on", inspect_tools_page::InspectTools::ALL);
-        check!("mq6_on", call_extras_page::CallExtras::ALL);
-        check!("mq7_on", sound_extras_page::SoundExtras::ALL);
-        check!("mq8b_on", channel_extras_page::ChannelExtras::ALL);
-        check!("mq9_on", automation_extras_page::AutomationExtras::ALL);
-        check!("mq10_on", look_extras_page::LookExtras::ALL);
-        check!("mq11_on", system_tools_page::SystemTools::ALL);
-        check!("mr1_on", call_tools_page::CallTools::ALL);
-        check!("mr2_on", web_extras_page::WebExtras::ALL);
-        check!("mr3_on", fun_extras_page::FunExtras::ALL);
-        check!("mr4_on", outside_window_page::OutsideWindow::ALL);
-        check!("mr5_on", developer_tools_page::DeveloperTools::ALL);
+        for batch in crate::settings::batches::listed() {
+            for plugin in batch.plugins {
+                check_key(batch.on, plugin.key);
+            }
+        }
         for risky in Risky::ALL {
             assert_ne!(rule("risky_on", Some(risky.key())), Safe);
             for (field, ..) in risky.fields() {
@@ -1685,28 +1249,13 @@ mod tests {
             ("presence_on", include_str!("../pages/presence_plugins.rs")),
             ("mp1_on", include_str!("../pages/chat_extras_page.rs")),
             ("look_on", include_str!("../pages/look_plugins.rs")),
-            ("mp2_on", include_str!("../pages/text_extras_page.rs")),
-            ("mp3_on", include_str!("../pages/view_extras_page.rs")),
-            ("mp4_on", include_str!("../pages/call_rules_page.rs")),
-            ("mp5_on", include_str!("../pages/guard_extras_page.rs")),
-            ("mp6_on", include_str!("../pages/small_tools_page.rs")),
-            ("mq1_on", include_str!("../pages/image_extras_page.rs")),
-            ("mq2_on", include_str!("../pages/compose_extras_page.rs")),
-            ("mq3_on", include_str!("../pages/reply_extras_page.rs")),
-            ("mq4_on", include_str!("../pages/outside_services_page.rs")),
-            ("mq5_on", include_str!("../pages/inspect_tools_page.rs")),
-            ("mq6_on", include_str!("../pages/call_extras_page.rs")),
-            ("mq7_on", include_str!("../pages/sound_extras_page.rs")),
-            ("mq8b_on", include_str!("../pages/channel_extras_page.rs")),
-            ("mq9_on", include_str!("../pages/automation_extras_page.rs")),
-            ("mq10_on", include_str!("../pages/look_extras_page.rs")),
-            ("mq11_on", include_str!("../pages/system_tools_page.rs")),
-            ("mr1_on", include_str!("../pages/call_tools_page.rs")),
-            ("mr2_on", include_str!("../pages/web_extras_page.rs")),
-            ("mr3_on", include_str!("../pages/fun_extras_page.rs")),
-            ("mr4_on", include_str!("../pages/outside_window_page.rs")),
-            ("mr5_on", include_str!("../pages/developer_tools_page.rs")),
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            crate::settings::batches::listed()
+                .into_iter()
+                .map(|batch| (batch.on, batch.source)),
+        ) {
             let source = source.replace('\r', "");
             let source = source.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
             for line in source.lines().map(str::trim) {

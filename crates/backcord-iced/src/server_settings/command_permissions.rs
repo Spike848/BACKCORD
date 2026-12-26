@@ -319,7 +319,7 @@ impl<'a> View<'a> {
         ));
         crate::widgets::press::key_button(
             said,
-            theme.accent,
+            theme.text,
             8.0,
             (lock.is_none() && !commands.busy).then(|| input(CommandInput::Open(entry.to_owned()))),
             button(face)
@@ -614,7 +614,7 @@ impl<'a> View<'a> {
                 crate::widgets::press::press(
                     label,
                     crate::widgets::press::Role::Option { chosen: on },
-                    theme.accent,
+                    theme.text,
                     press.clone(),
                 )
                 .round(4.0, -1.0)
@@ -713,7 +713,7 @@ impl<'a> View<'a> {
                 crate::widgets::press::press(
                     name.as_str(),
                     crate::widgets::press::Role::Switch(ticked),
-                    theme.accent,
+                    theme.text,
                     Some(input(CommandInput::Pick(candidate.id.clone()))),
                 )
                 .round(4.0, -1.0)

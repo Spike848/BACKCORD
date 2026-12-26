@@ -4,7 +4,10 @@
 //! App Lock in its own settings it borrows the main one's: it reads it from
 //! the main one's `layout.json` as it starts, so it starts locked, locks
 //! as the main one locks, and opens with that password written in either.
-//! With a password of its own it keeps to that.
+//! With a password of its own it keeps to that. A BACKCORD on any other
+//! folder (`--data-dir`) opens the same login, so with none of its own it
+//! borrows the usual folder's the same way (`backcord_core::app_lock_file`),
+//! but hears nothing of it after its start.
 //!
 //! The two aren't tied as a chat window is to its main one (`chatwin.rs`):
 //! an account's window outlives the main one, which finds it again at its
@@ -16,7 +19,7 @@
 //! argument, the environment or a log.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
@@ -24,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use backcord_core::app_lock_file::{self, WINDOWS, main_of};
 use iced::{
     Subscription, Task,
     futures::{Stream, stream},
@@ -37,8 +41,6 @@ use crate::{
     layout::Prefs,
 };
 
-/// The folder the accounts' windows have theirs in.
-const WINDOWS: &str = "windows";
 /// The file an account's window leaves in its folder while it listens, with
 /// where: a random word between these two.
 const MARK: &str = "app-lock.";
@@ -79,49 +81,47 @@ thread_local! {
     static OWN: RefCell<Option<LockSet>> = const { RefCell::new(None) };
     /// This window's settings as the accounts' windows it opened know them.
     static SET: RefCell<Option<LockSet>> = const { RefCell::new(None) };
-}
-
-/// The folder of the BACKCORD an account's window on `root` belongs to.
-fn main_of(root: &Path) -> Option<&Path> {
-    let windows = root.parent()?;
-    (windows.file_name()? == WINDOWS)
-        .then(|| windows.parent())
-        .flatten()
-}
-
-/// App Lock as `root`'s `layout.json` has it.
-fn kept_in(root: &Path) -> std::io::Result<LockSet> {
-    let layout = crate::layout::peek(root)?;
-    Ok(LockSet {
-        on: layout["app_lock"].as_bool().unwrap_or(false),
-        after: layout["app_lock_after"]
-            .as_u64()
-            .and_then(|after| usize::try_from(after).ok()),
-        hash: layout["app_lock_password_hash"].as_str().map(str::to_owned),
-    })
+    /// This window started on the preview, which has no account to lock.
+    static PREVIEWED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The App Lock a window on `root` without one of its own is under: the
 /// main one's, or when that has none and is an account's window too, that
-/// of the one it belongs to. One that can't be read may be on: it locks,
-/// with a hash no password matches.
-fn over(root: &Path) -> Option<LockSet> {
-    let mut root = root;
-    while let Some(main) = main_of(root) {
-        match kept_in(main) {
-            Ok(set) if set.armed() => return Some(set),
-            Ok(_) => root = main,
-            Err(error) => {
-                tracing::warn!(%error, "the main window's App Lock can't be read; this one starts locked");
-                return Some(LockSet {
-                    on: true,
-                    after: None,
-                    hash: Some(String::new()),
-                });
-            }
-        }
+/// of the one it belongs to; else that of the `usual` folders. One that
+/// can't be read may be on: it locks, with a hash no password matches.
+fn over(root: &Path, usual: &[PathBuf]) -> Option<LockSet> {
+    let over = app_lock_file::over(root, usual)?;
+    Some(over.set.map_or_else(
+        || LockSet {
+            on: true,
+            after: None,
+            hash: Some(String::new()),
+        },
+        |set| LockSet {
+            on: set.on,
+            after: set.after,
+            hash: set.hash,
+        },
+    ))
+}
+
+/// The usual folders this window goes by. The preview has no account to
+/// lock, and the tests never read the settings of whoever runs them.
+fn usual(app: &App) -> Vec<PathBuf> {
+    if cfg!(test) || app.client.state().preview {
+        return Vec::new();
     }
-    None
+    app_lock_file::usual_over(app.client.root())
+}
+
+/// The folder whose App Lock this window is under, where the wrong
+/// passwords are counted, for every window that goes by it.
+pub fn folder(app: &App) -> PathBuf {
+    let root = app.client.root();
+    let borrowed = (borrows() || chatwin::is_child())
+        .then(|| app_lock_file::in_force(root, &usual(app)))
+        .flatten();
+    borrowed.map_or_else(|| root.to_owned(), |over| over.folder)
 }
 
 /// Whether this window goes by the main one's App Lock.
@@ -148,8 +148,9 @@ fn borrow(app: &mut App, set: LockSet) {
 /// Lock of its own takes the main one's. So does a chat window of its,
 /// which may open again while it's still locked.
 pub fn start(app: &mut App) {
+    PREVIEWED.set(app.client.state().preview);
     if !app_lock::armed(&app.layout.prefs)
-        && let Some(set) = over(app.client.root())
+        && let Some(set) = over(app.client.root(), &usual(app))
     {
         if chatwin::is_child() {
             put(&mut app.layout.prefs, set);
@@ -159,13 +160,28 @@ pub fn start(app: &mut App) {
     }
 }
 
+/// The preview was left for the sign-in screen, which offers the saved
+/// login: the window is under the usual folder's App Lock from here on.
+pub fn left_preview(app: &mut App) -> Task<Message> {
+    if !PREVIEWED.get() || app.client.state().preview {
+        return Task::none();
+    }
+    let open = !app_lock::armed(&app.layout.prefs);
+    start(app);
+    if open {
+        app_lock::shut(app)
+    } else {
+        Task::none()
+    }
+}
+
 /// The main window's App Lock couldn't be read as this one started: it's
 /// read again as a password is tried, or nothing would open this one
 /// without the main window.
 pub fn read_again(app: &mut App) {
     if borrows()
         && app.layout.prefs.app_lock_password_hash.as_deref() == Some("")
-        && let Some(set) = over(app.client.root())
+        && let Some(set) = over(app.client.root(), &usual(app))
     {
         borrow(app, set);
     }
@@ -274,6 +290,7 @@ thread_local! {
 pub fn forget_window() {
     OWN.set(None);
     SET.set(None);
+    PREVIEWED.set(false);
     TOLD.set(Vec::new());
 }
 
@@ -616,17 +633,20 @@ mod tests {
         let account = root.join("windows").join("7");
         let nested = account.join("windows").join("8");
         std::fs::create_dir_all(&nested).expect("folders");
-        assert_eq!(over(&nested), None, "no settings yet");
+        assert_eq!(over(&nested, &[]), None, "no settings yet");
         std::fs::write(
             root.join("layout.json"),
             r#"{"app_lock":true,"app_lock_after":1,"app_lock_password_hash":"a"}"#,
         )
         .expect("written");
-        assert_eq!(over(root), None, "the main window's own");
-        assert_eq!(over(&account), Some(set(true, "a")));
-        assert_eq!(over(&nested), Some(set(true, "a")));
+        assert_eq!(over(root, &[]), None, "the main window's own");
+        assert_eq!(over(&account, &[]), Some(set(true, "a")));
+        assert_eq!(over(&nested, &[]), Some(set(true, "a")));
+        // Another data folder goes by the usual one's.
+        let usual = [root.to_owned()];
+        assert_eq!(over(Path::new("other"), &usual), Some(set(true, "a")));
         std::fs::write(root.join("layout.json"), "{broken").expect("written");
-        let shut = over(&account).expect("locks");
+        let shut = over(&account, &[]).expect("locks");
         assert!(shut.armed());
         let hash = shut.hash.expect("a hash");
         assert!(!backcord_core::security::lock_matches("", &hash));

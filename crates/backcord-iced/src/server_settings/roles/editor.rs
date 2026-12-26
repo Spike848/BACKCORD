@@ -242,7 +242,7 @@ impl<'a> View<'a> {
         // layer, its name.
         crate::widgets::press::key_button(
             label.clone(),
-            accent,
+            theme.text,
             4.0,
             press.clone(),
             button(iced::widget::stack![
@@ -423,7 +423,7 @@ impl<'a> View<'a> {
             crate::widgets::press::press(
                 tr(label),
                 crate::widgets::press::Role::Option { chosen },
-                accent,
+                theme.text,
                 (editable && open && !chosen).then(|| input(RoleInput::Style(which))),
             )
             .round(8.0, -1.0)
@@ -510,7 +510,7 @@ impl<'a> View<'a> {
                     crate::widgets::press::key_row(
                         tr(label),
                         crate::widgets::press::Role::Option { chosen: on },
-                        accent,
+                        theme.text,
                         Some(local(Event::EditSecondary(label == "Secondary Color"))),
                         button(
                             row![
@@ -824,7 +824,7 @@ impl<'a> View<'a> {
             crate::widgets::press::press(
                 words,
                 crate::widgets::press::Role::Option { chosen },
-                theme.accent,
+                theme.text,
                 press.clone(),
             )
             .round(4.0, -1.0)
@@ -902,7 +902,7 @@ impl<'a> View<'a> {
             crate::widgets::press::Role::List {
                 open: screen.roles.pad.as_ref().is_some_and(|(id, _)| id == role),
             },
-            theme.accent,
+            theme.text,
             editable.then(|| local(Event::Pad(Some(colour)))),
         )
         .round(4.0, -1.0)
@@ -1047,7 +1047,7 @@ impl<'a> View<'a> {
             row![
                 crate::widgets::press::key_button(
                     tr("Role icon"),
-                    theme.accent,
+                    theme.text,
                     8.0,
                     pick.clone(),
                     button(container(shown).center(ICON_BOX))

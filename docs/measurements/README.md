@@ -126,6 +126,57 @@ threads (`backcord-discord-call`, `-in`, `-out`, `-udp`) work all through
 one. DevTools' Performance lists what the renderer's own buffers and textures
 take (`iced_wgpu::gpu_memory`, Direct3D 12 only).
 
+Beside another desktop client on Windows, `scripts/compare-clients.ps1`
+samples both clients' whole process trees into a file, and
+`testing/usage_report.py` reads it:
+
+```sh
+powershell -ExecutionPolicy Bypass -File scripts/compare-clients.ps1 -A 'BACKCORD*' -B NAME -State chat -Seconds 120 -Out usage.jsonl
+python3 testing/usage_report.py usage.jsonl
+```
+
+- It reads only the system's counters: private memory, Task Manager's memory,
+  working set, processor and graphics card seconds, graphics card memory,
+  handles, threads, and the window's size and whether it's in front. It never
+  reads a client's memory, files, command line, window title or traffic, and
+  sends a client nothing. Give the other client's version with
+  `-OtherVersion`.
+- Network use isn't measured, and the report says so: Windows tells it by
+  process only to an administrator.
+- A person puts both clients in the state `-State` names (`idle`, `chat`,
+  `scroll`, `call`, `stream`), at the same window size, and scrolls both by
+  hand. Only one window can be in front: bring one there for half the time,
+  then the other. The report keeps the time in front, behind and minimized
+  apart, and says when the two aren't alike.
+- `-State long` takes a sample each 30 seconds for 12 hours. The report gives
+  how much private memory and how many handles each client gained an hour, in
+  each place, after its first hour.
+- A client's tree holds all it started, a browser it opened too: the report
+  names the processes counted, and `-Skip NAME` leaves one out.
+- `-A NAME -Start` waits for that client to be started by hand, and gives the
+  time to its first window and to rest. For both clients that's the same
+  moment, unlike the `startup:` lines, which only BACKCORD writes.
+- What the desktop itself spends to show the windows is its own process's,
+  not either client's.
+
+Whether a build is heavier than the last one:
+
+```sh
+powershell -ExecutionPolicy Bypass -File scripts/check-weight.ps1 -New NEW.exe -Base OLD.exe
+```
+
+It starts each in turn on the preview, five times, and compares the middle of
+the runs. It fails when the new build takes over 8 MB or 3% more private
+memory (whichever is more), over 4 MB more of the graphics card's, or over 4
+threads more. It only warns of 15% more handles or a file 2% larger, and
+prints the processor's and the card's shares without judging them: they vary
+too much. It says it can't tell when the base build alone varies by more than
+a margin. These margins (`MARGINS` in `testing/usage_report.py`) are first
+guesses: give one build as both `-New` and `-Base`, which must pass. The
+preview has no network and no call, so their weight isn't in it.
+`testing/usage_report.py --bench NEW BASE` does the same for two tables of
+`scripts/bench-discord`, by their allocations and renders.
+
 Where the memory is: DevTools (F12), Stores, the table under Performance
 (`crates/backcord-iced/src/memory_table.rs`). Every cache and large holder
 says its bytes and count (`backcord_core::held`), beside what Windows says of
@@ -247,6 +298,15 @@ time is measured, not asked of the screen: 13.8 ms on a 144 Hz screen says
 every second frame is missed, though none counts as late. It's counted only
 while the debug log or DevTools' Performance is read; opening DevTools
 builds the window twice a second itself, so compare with the log.
+
+The `perf:` line's `whole for` (DevTools' Performance: Drawn whole for) counts
+the main window's whole frames by what had them drawn whole, rather than for
+their pictures and moving parts alone (`swaps.rs`): the view built again,
+something moving, a widget's timer (a meter), the pointer or a
+key a widget answered, a frame that came after one no widget answered, a
+picture that couldn't be drawn alone, the frame drawn whole each second while
+something moves, or anything else (who speaks, the system, a menu over the
+window). A frame with several reasons counts once.
 
 With the GPU renderer, the `perf:` line and DevTools' Performance also say
 how many layers' texts were prepared and how many were drawn again as they

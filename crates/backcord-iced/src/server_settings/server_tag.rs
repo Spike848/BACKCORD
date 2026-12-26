@@ -445,7 +445,8 @@ impl<'a> View<'a> {
                     .style(move |_| rounded(shown, 8)),
                 ColourPad::new(local.pads[index], move |hsv| {
                     message(Event::Tag(TagEvent::Pad(index, hsv)))
-                }),
+                })
+                .ring(theme.accent),
                 form::field(theme, id, "#rrggbb", &local.codes[index])
                     .size(14)
                     .on_input(move |code| message(Event::Tag(TagEvent::Code(index, code))))
@@ -652,7 +653,7 @@ impl<'a> View<'a> {
         let tile = crate::widgets::press::key_row(
             name.as_str(),
             crate::widgets::press::Role::Option { chosen },
-            accent,
+            theme.text,
             press.clone(),
             button(
                 container(face)
@@ -699,7 +700,7 @@ impl<'a> View<'a> {
         let hover = theme.hover;
         crate::widgets::press::key_button(
             words,
-            theme.accent,
+            theme.text,
             8.0,
             ready.then(|| message(Event::Tag(TagEvent::Locked(shows)))),
             button(
@@ -730,7 +731,7 @@ impl<'a> View<'a> {
                 text(words).size(14).color(theme.text).width(Length::Fill),
                 crate::widgets::press::key_button(
                     link,
-                    theme.accent,
+                    theme.text,
                     4.0,
                     Some(press.clone()),
                     button(text(link).size(14).font(MEDIUM).color(ink))

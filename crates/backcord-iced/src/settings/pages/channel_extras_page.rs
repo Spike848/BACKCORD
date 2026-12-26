@@ -7,7 +7,11 @@
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::settings::Page;
 use crate::{
@@ -92,8 +96,28 @@ impl ChannelExtras {
             ChannelExtras::LocalRoles | ChannelExtras::ProfileMusic => PluginGroup::Profile,
         }
     }
+}
 
-    /// Whether its gear opens settings.
+impl BatchPlugin for ChannelExtras {
+    const BACKUP: &'static [Backed] = &[
+        ("channel_stats", Safe, &[]),
+        ("channel_preview", Safe, &[("preview_count", Safe)]),
+        ("summaries", Safe, &[]),
+        ("server_hub", Safe, &[]),
+        ("local_roles", Safe, &[("roles:*", Safe)]),
+        (
+            "profile_music",
+            Safe,
+            &[
+                ("music_source", Ask),
+                ("music_volume", Safe),
+                ("music_start", Safe),
+                ("music_fade", Safe),
+                ("music_loop", Safe),
+            ],
+        ),
+    ];
+
     fn has_settings(self) -> bool {
         matches!(
             self,
@@ -169,26 +193,6 @@ fn field<'a>(
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn channel_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        ChannelExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::ChannelExtras(Setting::On(*plugin, !on)),
-                    plugin
-                        .has_settings()
-                        .then_some(Extra::ChannelExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn channel_extras_extra(
         self,

@@ -4,11 +4,15 @@ use iced::{
     Background, Border, Color, Element, Length, Point, Rectangle, Size, Theme,
     advanced::{
         Clipboard, Layout, Shell, Widget, layout, mouse, renderer,
-        widget::{Tree, tree},
+        widget::{Operation, Tree, tree},
     },
+    keyboard::{self, key::Named},
 };
 
-use super::{Renderer, gradient_quad};
+use super::{
+    Renderer, gradient_quad,
+    press::{self, Parts, Role},
+};
 
 /// A colour as hue (0 to 360), saturation and brightness (0 to 1 each).
 pub type Hsv = [f32; 3];
@@ -52,9 +56,11 @@ pub fn rgb_hsv(rgb: u32) -> Hsv {
 /// brightness down a square of the hue, a ring where the colour is; under
 /// it the hues, a handle at the one chosen. Pressing or dragging on either
 /// chooses; the colour is the caller's, kept as [`Hsv`] so a hue isn't lost
-/// at grey or black.
+/// at grey or black. Tab goes to each, where the arrows choose.
 pub struct ColourPad<'a, M> {
     hsv: Hsv,
+    /// The colour of the ring round the part with the keys.
+    ring: Color,
     chosen: Box<dyn Fn(Hsv) -> M + 'a>,
 }
 
@@ -67,8 +73,15 @@ impl<'a, M> ColourPad<'a, M> {
     pub fn new(hsv: Hsv, chosen: impl Fn(Hsv) -> M + 'a) -> Self {
         Self {
             hsv,
+            ring: Color::WHITE,
             chosen: Box::new(chosen),
         }
+    }
+
+    /// Rings the part with the keys in `color`: the theme's accent.
+    pub fn ring(mut self, color: Color) -> Self {
+        self.ring = color;
+        self
     }
 
     fn parts(bounds: Rectangle) -> (Rectangle, Rectangle) {
@@ -102,6 +115,37 @@ enum PadPart {
     Strip,
 }
 
+/// How far an arrow, and Page Up and Page Down, go: of the whole for
+/// saturation and brightness, in degrees for the hue.
+const PAD_STEP: f32 = 0.02;
+const PAD_LEAP: f32 = 0.1;
+const HUE_STEP: f32 = 4.0;
+const HUE_LEAP: f32 = 30.0;
+
+/// The colour a key makes of `hsv` on `part`; none for a key it doesn't
+/// take.
+fn keyed(part: PadPart, [hue, sat, val]: Hsv, named: Named) -> Option<Hsv> {
+    let part_of = |value: f32| value.clamp(0.0, 1.0);
+    let turned = |hue: f32| [hue.clamp(0.0, 360.0), sat, val];
+    Some(match (part, named) {
+        (PadPart::Square, Named::ArrowLeft) => [hue, part_of(sat - PAD_STEP), val],
+        (PadPart::Square, Named::ArrowRight) => [hue, part_of(sat + PAD_STEP), val],
+        (PadPart::Square, Named::ArrowDown) => [hue, sat, part_of(val - PAD_STEP)],
+        (PadPart::Square, Named::ArrowUp) => [hue, sat, part_of(val + PAD_STEP)],
+        (PadPart::Square, Named::Home) => [hue, 0.0, val],
+        (PadPart::Square, Named::End) => [hue, 1.0, val],
+        (PadPart::Square, Named::PageDown) => [hue, sat, part_of(val - PAD_LEAP)],
+        (PadPart::Square, Named::PageUp) => [hue, sat, part_of(val + PAD_LEAP)],
+        (PadPart::Strip, Named::ArrowLeft | Named::ArrowDown) => turned(hue - HUE_STEP),
+        (PadPart::Strip, Named::ArrowRight | Named::ArrowUp) => turned(hue + HUE_STEP),
+        (PadPart::Strip, Named::Home) => turned(0.0),
+        (PadPart::Strip, Named::End) => turned(360.0),
+        (PadPart::Strip, Named::PageDown) => turned(hue - HUE_LEAP),
+        (PadPart::Strip, Named::PageUp) => turned(hue + HUE_LEAP),
+        _ => return None,
+    })
+}
+
 /// The part the button went down on, while it's down.
 #[derive(Default)]
 struct PadState {
@@ -112,6 +156,17 @@ struct PadState {
     /// drawn anew for it.
     at: Option<Hsv>,
     owed: bool,
+    /// The keys' hold on the square (0) and the strip (1).
+    keys: Parts,
+}
+
+impl PadState {
+    fn keyed(&self) -> Option<PadPart> {
+        self.keys.held().map(|part| match part {
+            0 => PadPart::Square,
+            _ => PadPart::Strip,
+        })
+    }
 }
 
 impl<M> Widget<M, Theme, Renderer> for ColourPad<'_, M> {
@@ -143,6 +198,21 @@ impl<M> Widget<M, Theme, Renderer> for ColourPad<'_, M> {
         ))
     }
 
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let (square, strip) = Self::parts(layout.bounds());
+        let state = tree.state.downcast_mut::<PadState>();
+        let words = crate::i18n::tr("Saturation and brightness");
+        state.keys.reach(0, Role::Slider, words, square, operation);
+        let words = crate::i18n::tr("Hue");
+        state.keys.reach(1, Role::Slider, words, strip, operation);
+    }
+
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -157,7 +227,25 @@ impl<M> Widget<M, Theme, Renderer> for ColourPad<'_, M> {
         let bounds = layout.bounds();
         let (square, strip) = Self::parts(bounds);
         let state = tree.state.downcast_mut::<PadState>();
+        if let iced::Event::Mouse(mouse::Event::ButtonPressed(_)) = event {
+            state.keys.mouse(shell);
+        }
         match event {
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(named),
+                modifiers,
+                ..
+            }) if modifiers.is_empty() && !shell.is_event_captured() => {
+                if let Some(part) = state.keyed()
+                    && let Some(hsv) = keyed(part, self.hsv, *named)
+                {
+                    state.keys.count();
+                    if hsv != self.hsv {
+                        shell.publish((self.chosen)(hsv));
+                    }
+                    shell.capture_event();
+                }
+            }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let part = if cursor.is_over(square) {
                     PadPart::Square
@@ -294,6 +382,12 @@ impl<M> Widget<M, Theme, Renderer> for ColourPad<'_, M> {
             },
             Background::Color(Color::WHITE),
         );
+        // Past the handle, which is taller than the strip.
+        match tree.state.downcast_ref::<PadState>().keyed() {
+            Some(PadPart::Square) => press::ring(renderer, square, self.ring, 8.0, 1.0),
+            Some(PadPart::Strip) => press::ring(renderer, strip, self.ring, 5.0, 4.0),
+            None => {}
+        }
     }
 }
 
@@ -316,6 +410,21 @@ mod colour_tests {
         }
         assert_eq!(rgb_hsv(0x00ff00), [120.0, 1.0, 1.0]);
         assert_eq!(hsv_rgb([240.0, 1.0, 0.5]), 0x000080);
+    }
+
+    #[test]
+    fn the_arrows_move_the_part_with_the_keys() {
+        let grey = [120.0, 0.5, 0.99];
+        let square = |named| keyed(PadPart::Square, grey, named);
+        assert_eq!(square(Named::ArrowRight), Some([120.0, 0.52, 0.99]));
+        assert_eq!(square(Named::ArrowUp), Some([120.0, 0.5, 1.0]), "its end");
+        assert_eq!(square(Named::Home), Some([120.0, 0.0, 0.99]));
+        assert_eq!(square(Named::Enter), None, "the dialog's");
+        assert_eq!(square(Named::Tab), None, "the window's");
+        let strip = |named| keyed(PadPart::Strip, grey, named);
+        assert_eq!(strip(Named::ArrowLeft), Some([116.0, 0.5, 0.99]));
+        assert_eq!(strip(Named::PageUp), Some([150.0, 0.5, 0.99]));
+        assert_eq!(strip(Named::End), Some([360.0, 0.5, 0.99]));
     }
 
     /// A drag past the edge of the list the pad is in goes on to the pad's

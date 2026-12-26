@@ -94,6 +94,7 @@ pub mod obs;
 pub mod opus;
 pub mod outside_window_rest;
 pub mod own_activity;
+pub mod own_filter;
 pub mod peek;
 pub mod people_plus;
 pub mod platforms;

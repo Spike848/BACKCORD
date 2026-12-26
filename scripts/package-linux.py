@@ -36,7 +36,7 @@ def main():
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", TARGET,
          *FEATURES],
-        cwd=ROOT, timeout=30,
+        cwd=ROOT, timeout=180,
     ))
     version = next(package["version"] for package in metadata["packages"] if package["name"] == "backcord")
     webrtc = Path(os.environ["LK_CUSTOM_WEBRTC"])

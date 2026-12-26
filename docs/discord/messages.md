@@ -763,7 +763,7 @@ BACKCORD is back, rather than showing an error.
   quote of the message above shows it on one line. A quote's and a
   notification's plain text keeps as typed what only CommonMark would read:
   `<tags>`, `&amp;`, a `---` line and the shrug's arm
-  (`plain_pieces` in `backcord-core/src/chat.rs`). Texts kept apart from the
+  (`plain_pieces` in `backcord-core/src/chat/text.rs`). Texts kept apart from the
   timeline as Discord sent them (the message log, Backy's history, Channel
   Preview, the data package's found messages) show their emoji, mentions and
   times by name too (`Application::written`).
@@ -2120,10 +2120,11 @@ page asks with `max_id` the last page's oldest, so a message the index still
 lists after its deletion doesn't come back. It deletes `DEFAULT` (0) and
 `REPLY` (19) messages with `DELETE /channels/{id}/messages/{id}`, each
 waiting for Discord's limits ([`crate::limits`]) and 250 ms more. A 429, a
-5xx, or Discord answering that it is still indexing (202) waits and asks
-again, up to 12 times in a row; Discord refusing one message (a system
-message, an archived thread, a channel no longer open to the account) skips
-it. The notice says how many went so far and how it ended; while it runs,
+5xx, or Discord answering that it is still indexing (202) waits all that
+Discord asks for, however long, and asks again, up to 12 times in a row;
+Discord refusing one message (a system message, an archived thread, a
+channel no longer open to the account) skips it, and one already gone (404)
+counts as neither deleted nor refused. The notice says how many went so far and how it ended; while it runs,
 the menu offers **Stop deleting** with the count, which stops it after the
 deletion going on. One runs at a time in each place.
 
@@ -2166,6 +2167,61 @@ on when that account connects again. Stop forgets them at once; switching
 accounts or signing out keeps them. Starting anew takes a paused run's chats
 too. `discord_text/wipe_dms.rs` does the work, and the core's
 `application/wipe_dms.rs` the start, the stop and the counts.
+
+## Delete my messages in servers
+
+Bulk Actions offers **Delete my messages in servers**: the messages this
+account wrote in the servers ticked, between two days, with some words, with
+files or links, pinned ones only when asked for. It only ever deletes
+messages whose author is this account, one at a time with
+`DELETE /channels/{id}/messages/{id}`. Bots can't use it, as Discord gives
+them no search.
+
+- **Count first.** `Discord::count_own` asks each server's search for how
+  many there are and deletes nothing. The button to delete shows only once a
+  count ended with something, and takes just what was counted: any change to
+  the form forgets the count. In each server the newest message the count
+  found is the last that may go (`CountedServer::before_id`), so what's sent
+  after the count stays even when this computer's clock runs ahead. A server
+  that couldn't be counted is named and left out.
+- **Days** are read as `2026-12-31` only, on this computer's clock, the last
+  one whole. One that can't be read stops the count; it never means "any
+  day".
+- **The check.** The search is only a hint: each message must pass
+  `OwnFilter::matches` (`own_filter.rs`) before it's deleted. Its author is
+  this account, it's a `DEFAULT` or `REPLY`, its id is between the days,
+  every word is in it, and it isn't pinned; what the answer leaves out counts
+  against deleting. The session is checked to be still that account's before
+  each request.
+- **Limits.** One server at a time, 250 ms after each deletion on top of
+  Discord's own limits, and in turn with Delete all DMs' requests
+  (`wipe_turn`). Every `Retry-After` is waited in full. A channel that
+  refuses (403, or an archived thread, 50083) isn't asked about its other
+  messages, and no thread is reopened.
+- **Files and links** both on are two searches, one after the other, as one
+  search would want both in the same message.
+
+A server Discord refuses, or keeps failing on, or whose index isn't whole,
+is named at the end with the channels that refused; two failing in a row
+pause the run. With no connection it waits 30 s and goes again, up to 20
+times, then pauses. A server where Cancella tutto runs is left to it.
+
+The servers left are kept in `delete-in-servers-<user id>.sealed` beside the
+cache (`wipe_queue.rs`), encrypted with this computer's key as it holds the
+words looked for, and the run goes on when that account connects again.
+Without a key nothing is kept, and a run doesn't outlive BACKCORD. Stop
+forgets it at once; switching accounts or signing out keeps it.
+
+This and Delete all DMs share `discord_text/wipe_runs.rs`. One BACKCORD at a
+time runs an account's job, by a lock beside its file
+(`wipe_queue::Files::hold`); another window says so, and a chat window
+neither starts nor resumes one. Stop in any window deletes the file, and the
+run looks for it every 2 s and before each server; a save never makes it
+again. The core stops a run itself, beside the command, so it stops while
+the backend starts again.
+`service/own_in_servers.rs` asks Discord, `discord_text/wipe_servers.rs`
+runs it, the core's `application/wipe_servers.rs` has the form, the count and
+the run, and `settings/pages/wipe_servers.rs` shows them.
 
 ## Media Only and Text Only
 

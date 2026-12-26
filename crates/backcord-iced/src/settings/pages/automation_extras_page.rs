@@ -8,10 +8,14 @@
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Here, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     automation_extras::{self, Event},
@@ -96,6 +100,57 @@ impl AutomationExtras {
                 PluginGroup::Servers
             }
         }
+    }
+}
+
+impl BatchPlugin for AutomationExtras {
+    const BACKUP: &'static [Backed] = &[
+        (
+            "custom_menu",
+            Ask,
+            &[("menu_label_*", Ask), ("menu_action_*", Ask)],
+        ),
+        ("share_setup", Safe, &[("share_pictures", Safe)]),
+        (
+            "channel_bridge",
+            Ask,
+            &[("bridge_sources_*", Ask), ("bridge_webhook_*", Here)],
+        ),
+        (
+            "giveaway_joiner",
+            Ask,
+            &[("giveaway_only_tell", Ask), ("giveaway_servers", Ask)],
+        ),
+        ("mod_import", Safe, &[]),
+        (
+            "soften",
+            Safe,
+            &[
+                ("soften_count", Safe),
+                ("llm_url", Here),
+                ("llm_model", Ask),
+                ("llm_api_key", Here),
+                ("llm_prompt", Ask),
+            ],
+        ),
+    ];
+
+    fn home(self) -> Option<Section> {
+        match self {
+            AutomationExtras::ShareSetup | AutomationExtras::ModImport => Some(Section::Tools),
+            AutomationExtras::CustomMenu
+            | AutomationExtras::ChannelBridge
+            | AutomationExtras::GiveawayJoiner
+            | AutomationExtras::Soften => None,
+        }
+    }
+
+    /// A message is bridged once and a giveaway joined once.
+    fn main_window_only(self) -> bool {
+        matches!(
+            self,
+            AutomationExtras::ChannelBridge | AutomationExtras::GiveawayJoiner
+        )
     }
 }
 
@@ -211,24 +266,6 @@ fn flag<'a>(page: Page<'a>, label: &'a str, key: &'static str) -> Element<'a, Me
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn automation_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        AutomationExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::AutomationExtras(Setting::On(*plugin, !on)),
-                    Some(Extra::AutomationExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn automation_extras_extra(
         self,

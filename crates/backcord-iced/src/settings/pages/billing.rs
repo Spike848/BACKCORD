@@ -1223,15 +1223,17 @@ mod tests {
             sources(&crates.join(of), &mut files);
         }
         // Core's own; the settings' hook; the page; and tests.
-        const MAY: [&str; 8] = [
+        const MAY: [&str; 10] = [
             "backcord-core/src/application.rs",
-            "backcord-core/src/application/billing.rs",
+            "backcord-core/src/chat.rs",
             "backcord-core/src/chat/billing.rs",
+            "backcord-core/src/application/action.rs",
+            "backcord-core/src/application/billing.rs",
+            "backcord-core/src/application/dispatch.rs",
             "backcord-core/src/discord_text/billing.rs",
             "backcord-iced/src/settings/mod.rs",
             "backcord-iced/src/settings/pages/billing.rs",
             "backcord-iced/src/app/settle.rs",
-            "backcord-core/src/chat.rs",
         ];
         for file in files {
             let name = file.to_string_lossy().replace('\\', "/");

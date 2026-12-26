@@ -3,8 +3,12 @@
 //! shows how the headless BACKCORD is doing (its session, custom plug-ins
 //! and their console, IRC Bridge and Folder Mirror) and sends a message.
 //! Every request needs the panel's key, made once and kept in
-//! `outside_window-panel.key` in the data folder; forms carry it too, so another site
-//! can't post to the panel through the browser.
+//! `mr4-panel.key` in the data folder. The key only signs in: from there
+//! the browser has words of this run alone, one in a cookie and one in the
+//! forms, so another site can't post to the panel through the browser. A
+//! cookie goes to every port of its address, so it's the browser's for a
+//! path nobody else's page is on: another program's page on this computer
+//! doesn't get it.
 
 use std::{
     fmt::Write as _,
@@ -34,6 +38,34 @@ pub struct Panel {
     pub status: Arc<Mutex<Status>>,
     pub key: String,
     pub stop: Arc<Notify>,
+    /// This run's words: the path the panel is on, its cookie and what its
+    /// forms carry.
+    place: String,
+    cookie: String,
+    form: String,
+}
+
+impl Panel {
+    pub fn new(status: Arc<Mutex<Status>>, key: String, stop: Arc<Notify>) -> Self {
+        Self {
+            status,
+            key,
+            stop,
+            place: random(),
+            cookie: random(),
+            form: random(),
+        }
+    }
+}
+
+/// Twenty-four random bytes, in hex.
+fn random() -> String {
+    let mut bytes = [0u8; 24];
+    rand::fill(&mut bytes);
+    bytes.iter().fold(String::new(), |mut word, byte| {
+        let _ = write!(word, "{byte:02x}");
+        word
+    })
 }
 
 /// The panel's key: the one kept, or a new one.
@@ -51,12 +83,7 @@ pub fn key(root: &Path) -> std::io::Result<String> {
             return Ok(kept.to_owned());
         }
     }
-    let mut bytes = [0u8; 24];
-    rand::fill(&mut bytes);
-    let key: String = bytes.iter().fold(String::new(), |mut key, byte| {
-        let _ = write!(key, "{byte:02x}");
-        key
-    });
+    let key = random();
     std::fs::create_dir_all(root)?;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -258,30 +285,38 @@ impl Answer {
 /// What the panel does with a request, but sending, which [`answer`]
 /// does: `Err` holds the channel and text to send.
 pub fn route(panel: &Panel, request: &Request) -> Result<Answer, (String, String)> {
-    // The key in the address signs in: a cookie keeps it, and the address
-    // loses it.
+    // The key in the address signs in: a cookie of this run stands for it,
+    // and the address loses it.
     if let Some(given) = request.query("key") {
         if !same(given, &panel.key) {
             return Ok(Answer::refused());
         }
-        let mut answer = Answer::redirect("/");
+        let mut answer = Answer::redirect(&format!("/{}/", panel.place));
         answer.headers.push(format!(
-            "Set-Cookie: bkpanel={}; HttpOnly; SameSite=Strict; Path=/",
-            panel.key
+            "Set-Cookie: bkpanel={}; HttpOnly; SameSite=Strict; Path=/{}/",
+            panel.cookie, panel.place
         ));
         return Ok(answer);
     }
+    let Some(path) = request
+        .path
+        .strip_prefix('/')
+        .and_then(|path| path.strip_prefix(panel.place.as_str()))
+        .filter(|path| path.starts_with('/'))
+    else {
+        return Ok(Answer::refused());
+    };
     if !request
         .cookie_key
         .as_deref()
-        .is_some_and(|given| same(given, &panel.key))
+        .is_some_and(|given| same(given, &panel.cookie))
     {
         return Ok(Answer::refused());
     }
     if request.method == "POST"
         && !request
             .form("key")
-            .is_some_and(|given| same(given, &panel.key))
+            .is_some_and(|given| same(given, &panel.form))
     {
         return Ok(Answer::refused());
     }
@@ -290,10 +325,10 @@ pub fn route(panel: &Panel, request: &Request) -> Result<Answer, (String, String
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
-    Ok(match (request.method.as_str(), request.path.as_str()) {
+    Ok(match (request.method.as_str(), path) {
         ("GET", "/") => Answer::html(page(
             &status,
-            &panel.key,
+            &panel.form,
             request.query("said").unwrap_or(""),
         )),
         ("GET", "/status.json") => Answer {
@@ -313,7 +348,7 @@ pub fn route(panel: &Panel, request: &Request) -> Result<Answer, (String, String
         }
         ("POST", "/rescan") => {
             crate::plugins::rescan();
-            Answer::redirect("/?said=Plug-ins%20reloaded")
+            Answer::redirect("./?said=Plug-ins%20reloaded")
         }
         ("POST", "/stop") => {
             panel.stop.notify_one();
@@ -328,12 +363,12 @@ pub fn route(panel: &Panel, request: &Request) -> Result<Answer, (String, String
     })
 }
 
-/// The panel's page.
+/// The panel's page, its forms carrying `key`.
 pub fn page(status: &Status, key: &str, said: &str) -> String {
     let mut html = String::from(
         "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>\
          <title>BACKCORD headless</title><script>\
-         setInterval(()=>{if(![...document.querySelectorAll('[name=channel],textarea')].some(e=>e.value))location.replace('/')},20000)\
+         setInterval(()=>{if(![...document.querySelectorAll('[name=channel],textarea')].some(e=>e.value))location.replace('./')},20000)\
          </script><style>\
          body{font:14px system-ui,sans-serif;background:#1e1f22;color:#dbdee1;margin:24px;max-width:900px}\
          h1{font-size:20px}h2{font-size:15px;margin-top:22px;color:#b5bac1}td{padding:2px 12px 2px 0}\
@@ -366,7 +401,7 @@ pub fn page(status: &Status, key: &str, said: &str) -> String {
     let key = escape(key);
     let _ = write!(
         html,
-        "<h2>Send a message</h2><form method=post action=/send><input type=hidden name=key value='{key}'>\
+        "<h2>Send a message</h2><form method=post action=send><input type=hidden name=key value='{key}'>\
          <p><input name=channel placeholder='Channel id' size=24 required></p>\
          <p><textarea name=text placeholder='Message' required></textarea></p><button>Send</button></form>"
     );
@@ -393,7 +428,7 @@ pub fn page(status: &Status, key: &str, said: &str) -> String {
     }
     let _ = write!(
         html,
-        "</table><form method=post action=/rescan><input type=hidden name=key value='{key}'><button>Reload plug-ins</button></form>"
+        "</table><form method=post action=rescan><input type=hidden name=key value='{key}'><button>Reload plug-ins</button></form>"
     );
     html.push_str("<h2>Plug-in console</h2><pre>");
     let console = crate::plugins::console();
@@ -403,7 +438,7 @@ pub fn page(status: &Status, key: &str, said: &str) -> String {
     }
     let _ = write!(
         html,
-        "</pre><h2>Stop</h2><form method=post action=/stop><input type=hidden name=key value='{key}'><button>Stop BACKCORD</button></form></body></html>"
+        "</pre><h2>Stop</h2><form method=post action=stop><input type=hidden name=key value='{key}'><button>Stop BACKCORD</button></form></body></html>"
     );
     html
 }
@@ -503,7 +538,7 @@ async fn answer(mut stream: TcpStream, panel: Arc<Panel>, api: Option<Arc<Api>>)
                     }
                 })
                 .collect();
-            Answer::redirect(&format!("/?said={said}"))
+            Answer::redirect(&format!("./?said={said}"))
         }
     };
     let _ = tokio::time::timeout(PATIENCE, async {
@@ -518,11 +553,11 @@ mod tests {
     use super::*;
 
     fn panel() -> Panel {
-        Panel {
-            status: Arc::new(Mutex::new(Status::default())),
-            key: "k".repeat(48),
-            stop: Arc::new(Notify::new()),
-        }
+        Panel::new(
+            Arc::new(Mutex::new(Status::default())),
+            "k".repeat(48),
+            Arc::new(Notify::new()),
+        )
     }
 
     fn request(text: &str) -> Request {
@@ -568,16 +603,38 @@ mod tests {
                 .iter()
                 .any(|header| header.contains("HttpOnly"))
         );
-        let cookie = format!("Cookie: bkpanel={key}\r\n");
-        let page =
-            route(&panel, &request(&format!("GET / HTTP/1.1\r\n{cookie}\r\n"))).expect("an answer");
+        // Neither the browser nor the page has the key itself.
+        assert!(!signed.headers.iter().any(|header| header.contains(&key)));
+        let (place, form) = (panel.place.clone(), panel.form.clone());
+        let cookie = format!("Cookie: bkpanel={}\r\n", panel.cookie);
+        assert!(
+            signed
+                .headers
+                .iter()
+                .any(|header| header.ends_with(&format!("Path=/{place}/")))
+        );
+        let page = route(
+            &panel,
+            &request(&format!("GET /{place}/ HTTP/1.1\r\n{cookie}\r\n")),
+        )
+        .expect("an answer");
         assert_eq!(page.status, "200 OK");
         assert!(page.body.contains("BACKCORD headless"));
+        assert!(!page.body.contains(&key));
+        // The cookie elsewhere, the key as the cookie, and the place alone.
+        for asked in [
+            format!("GET / HTTP/1.1\r\n{cookie}\r\n"),
+            format!("GET /{place}/ HTTP/1.1\r\nCookie: bkpanel={key}\r\n\r\n"),
+            format!("GET /{place}/status.json HTTP/1.1\r\n\r\n"),
+        ] {
+            let refused = route(&panel, &request(&asked)).expect("an answer");
+            assert_eq!(refused.status, "403 Forbidden", "{asked}");
+        }
         // A form from elsewhere carries the cookie but not the key.
         let forged = route(
             &panel,
             &request(&format!(
-                "POST /send HTTP/1.1\r\n{cookie}\r\nchannel=1&text=x"
+                "POST /{place}/send HTTP/1.1\r\n{cookie}\r\nchannel=1&text=x"
             )),
         )
         .expect("an answer");
@@ -585,7 +642,7 @@ mod tests {
         let send = route(
             &panel,
             &request(&format!(
-                "POST /send HTTP/1.1\r\n{cookie}\r\nkey={key}&channel=1&text=hi"
+                "POST /{place}/send HTTP/1.1\r\n{cookie}\r\nkey={form}&channel=1&text=hi"
             )),
         );
         assert_eq!(send.err(), Some(("1".to_owned(), "hi".to_owned())));
@@ -595,15 +652,16 @@ mod tests {
     #[tokio::test]
     async fn a_message_to_an_encrypted_chat_is_refused_and_says_so() {
         let panel = panel();
-        let key = panel.key.clone();
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bound");
         let address = listener.local_addr().expect("an address");
         let mut browser = TcpStream::connect(address).await.expect("connected");
         let (stream, _) = listener.accept().await.expect("accepted");
         // Not a number, so nothing would go to Discord whatever happens.
-        let form = format!("key={key}&channel=panel-secret&text=hi");
+        let form = format!("key={}&channel=panel-secret&text=hi", panel.form);
         let request = format!(
-            "POST /send HTTP/1.1\r\nCookie: bkpanel={key}\r\nContent-Length: {}\r\n\r\n{form}",
+            "POST /{}/send HTTP/1.1\r\nCookie: bkpanel={}\r\nContent-Length: {}\r\n\r\n{form}",
+            panel.place,
+            panel.cookie,
             form.len()
         );
         browser.write_all(request.as_bytes()).await.expect("sent");

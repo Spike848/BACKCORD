@@ -111,6 +111,8 @@ its standard output:
 - `hushed`, with the account's id and JSON, says how it was last left muted
   and deafened, as the window opens and as that changes
   (`chatwin::tell_hushed`): a call begun in the window starts so;
+- `rejoin`, with a call as JSON (`layout::LostCall`), has a window opened again
+  after a graphics card was lost join the call it was in (below);
 - `close` ends it: the main window is on another Discord account now
   (`chatwin::close_others`), and the chat window is the one's before. What
   it was sending goes first, as when BACKCORD quits. The list of windows open
@@ -134,8 +136,9 @@ its standard output:
   plug-in's command typed here (`Command`), and a timed message about to be
   sent or not sent after all (`Timed`, `Untimed`), and how a call here left
   the account muted and deafened (`Hushed`), which the main window keeps and
-  tells the other windows. A line without the word, past 64 KB, or with
-  anything but a channel's id and a time Timed Messages offers, or an
+  tells the other windows, the Discord call the window is in (`Calling`), and
+  that it lost the graphics card for good (`Lost`). A line without the word,
+  past 64 KB, or with anything but a channel's id and a time Timed Messages offers, or an
   account's id, does nothing.
 
 The custom plug-ins run, and the messages of Auto Delete and Timed Messages
@@ -157,6 +160,16 @@ opens those listed once the account is online; with it off, the list is
 emptied then. **New chat windows stay on top** is Stay on Top for a
 conversation that has no place kept yet.
 
+A chat window that loses the graphics card for good (`window.md`) says so and
+ends, and the main window opens it again on the CPU (`chatwin::open_lost`).
+When it's the main window that starts again on the CPU, its chat windows end
+with it: the one in a call is kept in `layout.json`'s `lost_call`
+(`window`), and the next start opens it again, with **Open chat windows again
+at startup** off too. Either way the window joins its call as the main one
+does (`App::lost_call_sync`): within two minutes, a DM's only while someone
+else is in it, muted and deafened as it was, sharing nothing. The main window
+doesn't join it itself.
+
 Closing the main window does what it always did: to the tray, the chat
 windows stay; quitting ends them.
 
@@ -169,8 +182,8 @@ as after `ended`, and the main window alone signs out and shows the sign-in.
 
 - Each chat window is a gateway session and a client's worth of memory.
 - A call answered or started in a chat window lives in that process and ends
-  with the window. An incoming call shows in the main window and in each
-  chat window. Rejoin Voice is the main window's: a chat window opened during
+  with the window, but for a graphics card lost (above). An incoming call
+  shows in the main window and in each chat window. Rejoin Voice is the main window's: a chat window opened during
   its call doesn't take the call over.
 - Where the desktop doesn't let a program raise its own window (Wayland
   without an activation token, Windows' focus rules), asking again for an

@@ -40,16 +40,16 @@ const ASKS: usize = 512;
 /// The most characters of a message a plug-in sends: Discord's own most.
 const MESSAGE: usize = 4000;
 /// The most characters of a console line, and of a notification's text.
-const LINE: usize = 2000;
+pub(crate) const LINE: usize = 2000;
 /// A plug-in's timers and commands at once.
 const TIMERS: usize = 1000;
 const COMMANDS: usize = 200;
 /// Notifications kept until the window takes them.
 const WAITING_ALERTS: usize = 100;
 /// The most `backcord.store` keeps for a plug-in, in bytes.
-const STORE: usize = 16 << 20;
+pub(crate) const STORE: usize = 16 << 20;
 /// Tables inside tables `backcord.store` takes.
-const STORE_DEPTH: usize = 64;
+pub(crate) const STORE_DEPTH: usize = 64;
 /// Gateway events waiting for the host; past them, while a plug-in holds
 /// it, events are dropped.
 const WAITING_EVENTS: usize = 4096;
@@ -196,7 +196,7 @@ fn ask(input: Input) {
 }
 
 /// The first `most` characters of `text`.
-fn head(text: &str, most: usize) -> &str {
+pub(crate) fn head(text: &str, most: usize) -> &str {
     text.char_indices()
         .nth(most)
         .map_or(text, |(end, _)| &text[..end])
@@ -844,7 +844,7 @@ fn short(text: &str) -> String {
 
 /// Whether `backcord.store` can keep `value`: tables no deeper than `depth`,
 /// and no more than `left` bytes, counting one table each time it's met.
-fn fits(value: &LuaValue, depth: usize, left: &mut usize) -> mlua::Result<()> {
+pub(crate) fn fits(value: &LuaValue, depth: usize, left: &mut usize) -> mlua::Result<()> {
     let size = match value {
         LuaValue::String(text) => text.as_bytes().len() + 16,
         LuaValue::Table(_) => 128,

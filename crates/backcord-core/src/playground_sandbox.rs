@@ -18,6 +18,8 @@ use std::{
 use mlua::{Function, Lua, LuaSerdeExt, RegistryKey, Table, Value as LuaValue, Variadic, VmState};
 use serde_json::{Value, json};
 
+use crate::plugins::{LINE, STORE, STORE_DEPTH, fits, head};
+
 /// The permissions a plug-in may ask for, as `plugin.toml` writes them.
 pub const PERMISSIONS: [&str; 4] = ["read", "send", "gateway", "full_access"];
 /// How long one call may run, as for a real plug-in.
@@ -123,12 +125,11 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn push(lines: &Lines, kind: Kind, text: impl Into<String>) {
+/// Writes a line in the console, as long as a real plug-in's may be.
+fn push(lines: &Lines, kind: Kind, text: impl AsRef<str>) {
+    let text = head(text.as_ref(), LINE).to_owned();
     let mut lines = lock(lines);
-    lines.push(Line {
-        kind,
-        text: text.into(),
-    });
+    lines.push(Line { kind, text });
     let over = lines.len().saturating_sub(LINES);
     lines.drain(..over);
 }
@@ -385,8 +386,12 @@ impl Sandbox {
         storage.set(
             "get",
             lua.create_function(move |lua, key: String| {
-                let value = lock(&held).get(&key).cloned().unwrap_or(Value::Null);
-                lua.to_value(&value)
+                // Nothing kept is nil, as for a real plug-in: Null's own value
+                // would count as true.
+                match lock(&held).get(&key) {
+                    Some(value) => lua.to_value(value),
+                    None => Ok(LuaValue::Nil),
+                }
             })?,
         )?;
         let (held, lines) = (store, self.lines.clone());
@@ -396,15 +401,27 @@ impl Sandbox {
                 let value: Value = if value.is_nil() {
                     Value::Null
                 } else {
+                    // As a real plug-in's: a deep enough table would end
+                    // BACKCORD.
+                    fits(&value, STORE_DEPTH, &mut { STORE })?;
                     lua.from_value(value)?
                 };
-                push(&lines, Kind::Did, format!("Stored {key} = {value}"));
+                let said = format!("Stored {key} = {value}");
                 let mut map = lock(&held);
                 if value.is_null() {
                     map.remove(&key);
                 } else {
-                    map.insert(key, value);
+                    let before = map.insert(key.clone(), value);
+                    let bytes = serde_json::to_vec(&*map).map_err(mlua::Error::external)?;
+                    if bytes.len() > STORE {
+                        match before {
+                            Some(before) => map.insert(key, before),
+                            None => map.remove(&key),
+                        };
+                        return Err(mlua::Error::runtime("backcord.store is full"));
+                    }
                 }
+                push(&lines, Kind::Did, said);
                 Ok(())
             })?,
         )?;
@@ -815,6 +832,27 @@ mod tests {
         );
         // Without Full Access there's no fs at all.
         assert!(Sandbox::start("backcord.fs.read('x')", &[]).is_err());
+    }
+
+    /// Pasted code ended BACKCORD with a deep table, and filled the
+    /// computer's memory with long lines.
+    #[test]
+    fn what_it_keeps_and_says_is_bounded_as_a_real_plugins() {
+        let code = r#"
+            local deep = {}
+            for _ = 1, 100000 do deep = {deep} end
+            assert(not pcall(backcord.store.set, "deep", deep))
+            assert(not pcall(backcord.store.set, "big", string.rep("x", 17 * 1024 * 1024)))
+            assert(backcord.store.get("deep") == nil)
+            backcord.store.set("kept", {a = {1, 2}})
+            assert(backcord.store.get("kept").a[2] == 2)
+            print(string.rep("é", 1000000))
+        "#;
+        let mut sandbox = Sandbox::start(code, &[]).expect("it runs");
+        let lines = texts(&mut sandbox);
+        assert!(lines.iter().any(|line| line.starts_with("Stored kept")));
+        let longest = lines.iter().map(|line| line.chars().count()).max();
+        assert_eq!(longest, Some(LINE));
     }
 
     #[test]

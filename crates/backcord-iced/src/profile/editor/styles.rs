@@ -464,7 +464,7 @@ fn nitro_offer<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Element
     };
     let button = crate::widgets::press::key_button(
         label,
-        theme.accent,
+        theme.text,
         8.0,
         Some(message(Event::Nitro)),
         button(
@@ -531,7 +531,7 @@ pub(super) fn cell<'a>(
     let enabled = pressed.is_some();
     crate::widgets::press::key_button(
         words,
-        ctx.look.theme.accent,
+        ctx.look.theme.text,
         6.0,
         pressed.clone(),
         button(container(content).center(Length::Fill).clip(true))
@@ -565,7 +565,7 @@ pub(super) fn show_styles<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> 
     let edge = ctx.look.theme.edge;
     let face = crate::widgets::press::key_button(
         backcord_iced_kit::i18n::tr("Show Styles"),
-        ctx.look.theme.accent,
+        ctx.look.theme.text,
         10.0,
         Some(message(Event::Side(true))),
         button(ctx.look.glyph(Icon::Brush, 18, Color::WHITE).boxed(36))

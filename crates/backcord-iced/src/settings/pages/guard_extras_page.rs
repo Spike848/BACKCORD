@@ -8,10 +8,14 @@ use backcord_core::backcord_discord::{api, service::automate};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::Element;
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Here, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{app::Message, ctx::Cx, form, layout::Prefs};
 
 /// One of these plug-ins.
@@ -102,10 +106,42 @@ impl GuardExtras {
             GuardExtras::PrivateInfo | GuardExtras::GiftRedeem => PluginGroup::Tools,
         }
     }
+}
 
-    /// Whether its card has a gear.
+impl BatchPlugin for GuardExtras {
+    const BACKUP: &'static [Backed] = &[
+        ("backread", Safe, &[("backread_count", Safe)]),
+        ("invidious", Ask, &[("invidious_instance", Ask)]),
+        ("lookalike", Safe, &[]),
+        ("private_info", Safe, &[]),
+        (
+            "mention_shield",
+            Safe,
+            &[
+                ("mention_shield_count", Safe),
+                ("mention_shield_spares_everyone", Safe),
+            ],
+        ),
+        ("gift_redeem", Ask, &[("gift_webhook", Here)]),
+    ];
+
     fn has_settings(self) -> bool {
         !matches!(self, GuardExtras::Lookalike | GuardExtras::PrivateInfo)
+    }
+
+    fn home(self) -> Option<Section> {
+        match self {
+            GuardExtras::Backread | GuardExtras::Invidious => Some(Section::Messages),
+            GuardExtras::Lookalike | GuardExtras::PrivateInfo | GuardExtras::MentionShield => {
+                Some(Section::Security)
+            }
+            GuardExtras::GiftRedeem => None,
+        }
+    }
+
+    /// A gift is redeemed once.
+    fn main_window_only(self) -> bool {
+        self == GuardExtras::GiftRedeem
     }
 }
 
@@ -197,24 +233,6 @@ pub fn apply(prefs: &Prefs) {
 }
 
 impl<'a> Page<'a> {
-    /// These plug-ins' cards.
-    pub(super) fn guard_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        GuardExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::GuardExtras(Setting::On(*plugin, !on)),
-                    plugin.has_settings().then_some(Extra::GuardExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One of these plug-ins' settings, as its dialog shows them.
     pub(super) fn guard_extras_extra(
         self,

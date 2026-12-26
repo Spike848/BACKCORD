@@ -983,6 +983,7 @@ fn people<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Element<'a, Message> {
         for known in &lab.picker {
             picks = picks.push(kit::pressable(
                 theme,
+                &known.name,
                 row![
                     cx.avatar(known.avatar.as_deref(), &known.name, 28.0, 14.0, 1.0),
                     column![

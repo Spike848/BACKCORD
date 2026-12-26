@@ -55,7 +55,10 @@ only those that changed.
 Media in `crates/backcord-core/src/`: `playback.rs` is the video playing in
 the conversation view, which `video_player.rs` plays in the stream worker.
 `stream_worker.rs` runs Go Live and video playback in a child process,
-`backcord --stream-worker`, so their memory goes when they stop. `video.rs`
+`backcord --stream-worker`, so their memory goes when they stop; in
+`stream_worker/`, `job.rs` has what the two processes tell each other,
+`capture.rs` films, `sink.rs` encodes and sends, `playout.rs` shows a watched
+stream and `worker.rs` starts and ends the process. `video.rs`
 reads video files, `encode.rs` encodes Go Live and the camera, and
 `decode.rs` decodes a watched stream, each through C in `native/*.c`.
 `audio_io.rs` and `audio_io/` are BACKCORD's own sound devices.
@@ -93,9 +96,13 @@ including shared timeline storage through `Arc<Vec<Arc<ChatMessage>>>`, whose
 rows a backend sends again unchanged when they didn't change. Its rooms and
 servers are `Arc`s shared with each network's own lists, which keep a room
 or server while it stays the same. `dispatch`
+(its `match` is in `application/dispatch.rs`, the one for events in
+`application/apply_event.rs`)
 routes each action to a method in the module for its area, under
 [`application/`](../crates/backcord-core/src/application); the `mod` lines at
-the top of `application.rs` list them. For example, `compose` holds the
+the top of `application.rs` list them. `action` has the `Action`s, `state` what
+the window reads from `AppState`, and `dialogs` the types of dialogs and pages.
+For example, `compose` holds the
 composer, `aside` shows a Discord thread beside the open channel, and
 `places` builds the menus of Discord servers, categories and channels.
 
@@ -192,12 +199,15 @@ A visible change usually touches each of these steps:
    hands it to the area's `update` function.
 3. **Application.** The area's `update` turns the event into an `Action` and
    dispatches it through the `Client`, which calls `Application::dispatch` and
-   executes the returned effects. `Action` and `dispatch` are in
-   `crates/backcord-core/src/application.rs`, which routes each action to the
-   module for its area in `crates/backcord-core/src/application/`.
+   executes the returned effects. `dispatch` is in
+   `crates/backcord-core/src/application.rs`; `application/action.rs` beside it
+   has the `Action`s, and `application/dispatch.rs` routes each to the module
+   for its area in `crates/backcord-core/src/application/`.
 4. **Backend.** An `Effect::Backend(Command)` goes through `Backend::send` to
    the chat actor in `crates/backcord-core/src/chat.rs`, which routes it to the
-   network its room id names, or to voice. Matrix lives
+   network its room id names, or to voice. The commands are in that file, the
+   `Event`s in `chat/event.rs`, `ChatMessage` in `chat/message.rs`, and the
+   other types they carry in `chat/`, a file per area. Matrix lives
    in `matrix_chat.rs` and `matrix_voice.rs`; Discord in `discord.rs`,
    `discord_text.rs` with its modules in `discord_text/`, `discord_voice.rs`,
    `discord_audio.rs` and `discord_link.rs`, all under

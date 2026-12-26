@@ -16,6 +16,7 @@ use iced::{
     widget::{Space, button, column, container, mouse_area, operation, row, stack, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, Kind, action, field, lit_style},
@@ -866,7 +867,7 @@ fn header_tab<'a>(
             ..Default::default()
         }
     });
-    let tab = crate::widgets::press::key_button(label, accent, 6.0, message, tab);
+    let tab = crate::widgets::press::key_button(label, text_ink, 6.0, message, tab);
     crate::widgets::motion::ground(tab, ground, 6.0)
 }
 
@@ -1112,7 +1113,8 @@ fn section_head<'a>(
             .padding([4, 6])
             .width(Length::Shrink)
             .on_press(Message::Friends(Event::Fold(key)))
-            .style(controls::ink_style(theme.text, theme.text)),
+            .style(controls::ink_style(theme.text, theme.text))
+            .by_keys(tip.as_str(), theme.text),
         controls::tip(theme, tip),
         iced::widget::tooltip::Position::Top,
     )
@@ -1148,7 +1150,8 @@ fn blocked_note<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     )
     .padding(0)
     .on_press(Message::Friends(Event::Settings))
-    .style(controls::ink_style(theme.link, theme.link));
+    .style(controls::ink_style(theme.link, theme.link))
+    .by_keys(backcord_iced_kit::i18n::tr("Go to Settings"), theme.text);
     let note = container(
         row![
             ctx.look.glyph(Icon::CircleInfoFilled, 20, theme.secondary),
@@ -1621,7 +1624,8 @@ fn friend_row<'a>(
             .width(36)
             .height(36)
             .on_press(message)
-            .style(lit_style(None, theme.active, 18.0));
+            .style(lit_style(None, theme.active, 18.0))
+            .by_keys(label, theme.text);
         iced::widget::tooltip(
             face,
             controls::tip(theme, label),
@@ -1665,7 +1669,7 @@ fn friend_row<'a>(
     // One stop for the row: the Menu key on it opens what More does.
     let row_face = crate::widgets::press::key_button(
         friend.name.as_str(),
-        theme.accent,
+        theme.text,
         8.0,
         Some(message),
         row_face,

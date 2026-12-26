@@ -2135,3 +2135,122 @@ async fn a_henchman_reacts_with_every_reaction_and_takes_them_back() {
             .unwrap();
     assert_eq!(unseen, None);
 }
+
+/// Delete my messages in servers: a count deletes nothing, and a run takes
+/// only what the count's filter does, of this account alone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn deletes_only_its_own_matching_messages_in_a_server() {
+    use backcord_discord::{own_filter::OwnFilter, service::AnotherAccount};
+    use std::sync::{Mutex, atomic::AtomicBool};
+    let Fixture {
+        _fake,
+        discord,
+        snapshot,
+        guild,
+        general,
+        ..
+    } = Fixture::start("deletes_only_its_own_matching_messages_in_a_server").await;
+    let me = snapshot.user_id.clone().unwrap();
+    let send = async |words: &str| {
+        let nonce = backcord_discord::message::nonce();
+        discord
+            .send(&guild, &general, words, sending(&nonce, None), vec![])
+            .await
+            .unwrap();
+        // Ids go by the millisecond.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let read = async || {
+        discord
+            .history(&guild, &general, Span::Latest)
+            .await
+            .unwrap()
+            .messages
+    };
+    for words in ["zebra one", "zebra two", "zebra three"] {
+        send(words).await;
+    }
+    let sent = read().await;
+    let id = |words: &str| -> u64 {
+        let message = sent.iter().find(|message| message.content == words);
+        message.unwrap().id.parse().unwrap()
+    };
+    // The third is as one sent after the count.
+    let filter = OwnFilter {
+        max_id: id("zebra three"),
+        words: vec!["zebra".into()],
+        skip_pinned: true,
+        ..OwnFilter::default()
+    };
+    let stop = AtomicBool::new(false);
+    let count = discord
+        .count_own(&guild, &me, &filter, &stop)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((count.messages, count.incomplete), (2, false));
+    // Where the count ended, by Discord's ids rather than a clock.
+    assert_eq!(count.newest, Some(id("zebra two")));
+    assert_eq!(read().await.len(), sent.len(), "a count deletes nothing");
+
+    // Another account's run doesn't touch this one's messages.
+    let error = discord
+        .delete_own_matching(&guild, "1", &filter, &stop, &|_| {})
+        .await
+        .unwrap_err();
+    assert!(error.is::<AnotherAccount>());
+    assert_eq!(read().await.len(), sent.len());
+
+    let counts = Mutex::new(vec![]);
+    let done = discord
+        .delete_own_matching(&guild, &me, &filter, &stop, &|deleted| {
+            counts.lock().unwrap().push(deleted);
+        })
+        .await
+        .unwrap();
+    assert_eq!((done.deleted, done.refused, done.gone), (2, 0, 0));
+    assert_eq!(*counts.lock().unwrap(), [1, 2]);
+    let left = read().await;
+    let zebras: Vec<_> = left
+        .iter()
+        .filter(|message| message.content.starts_with("zebra"))
+        .map(|message| message.content.as_str())
+        .collect();
+    assert_eq!(zebras, ["zebra three"]);
+    // Everything else that showed still does.
+    assert!(
+        sent.iter()
+            .filter(|message| !message.content.starts_with("zebra"))
+            .all(|message| left.iter().any(|kept| kept.id == message.id))
+    );
+}
+
+/// A message someone else deleted first is gone, but not deleted by a purge.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_purge_does_not_count_what_was_gone_already() {
+    use backcord_discord::service::Purged;
+    use std::sync::{Mutex, atomic::AtomicBool};
+    let Fixture {
+        _fake,
+        discord,
+        general,
+        ..
+    } = Fixture::start("a_purge_does_not_count_what_was_gone_already").await;
+    let gone = "1400000000000000999";
+    let heard = Mutex::new(vec![]);
+    let done = discord
+        .delete_listed_messages(
+            &[(general.clone(), gone.to_owned())],
+            Duration::ZERO,
+            &AtomicBool::new(false),
+            &|_, id, went| heard.lock().unwrap().push((id.to_owned(), went)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(done, Purged::default());
+    assert_eq!(*heard.lock().unwrap(), [(gone.to_owned(), true)]);
+    // Deleting one alone still takes it as done.
+    discord.delete(&general, gone).await.unwrap();
+}

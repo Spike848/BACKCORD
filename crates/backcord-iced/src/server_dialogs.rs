@@ -27,6 +27,7 @@ use iced::{
     widget::{Id, button, column, container, operation, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{Message, NOBODY},
     controls::{self, Kind, action},
@@ -1190,7 +1191,8 @@ impl<'a> View<'a> {
         let edit = button(text(tr("Edit invite link.")).size(14).color(theme.link))
             .padding(0)
             .on_press(message(Event::EditInvite))
-            .style(|_, _| button::Style::default());
+            .style(|_, _| button::Style::default())
+            .by_keys(tr("Edit invite link."), theme.text);
         let mut note = row![].spacing(4).align_y(Alignment::Center);
         if invite.link.is_some() {
             note = note.push(form::note(
@@ -1812,7 +1814,7 @@ impl<'a> View<'a> {
             list = list.push(key_row(
                 title,
                 Role::Option { chosen: on },
-                theme.accent,
+                theme.text,
                 Some(message(Event::ChannelType(kind))),
                 button(
                     row![
@@ -1860,7 +1862,7 @@ impl<'a> View<'a> {
                 key_row(
                     said,
                     Role::Switch(on),
-                    theme.accent,
+                    theme.text,
                     press.clone(),
                     button(
                         row![face, name, look.checkbox(on, false)]
@@ -2079,7 +2081,7 @@ impl<'a> View<'a> {
             body.push(key_row(
                 silent,
                 Role::Switch(leave.silent),
-                theme.accent,
+                theme.text,
                 toggle.clone(),
                 button(
                     row![

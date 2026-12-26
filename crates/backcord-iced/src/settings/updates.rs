@@ -4,6 +4,7 @@
 use iced::{Element, Length, widget::container};
 
 use super::{Event as SettingsEvent, Page, Section};
+use crate::widgets::press::ByKeys as _;
 use crate::{app::Message, desktop::UpdateStatus};
 
 impl<'a> Page<'a> {
@@ -36,7 +37,11 @@ impl<'a> Page<'a> {
         .width(Length::Fill)
         .height(28)
         .on_press(Message::Settings(SettingsEvent::Open(Section::About)))
-        .style(crate::controls::lit_style(Some(rest), lit, 4.0));
+        .style(crate::controls::lit_style(Some(rest), lit, 4.0))
+        .by_keys(
+            backcord_iced_kit::i18n::t(format!("Update available · {}", shown.latest)),
+            theme.text,
+        );
         Some(
             container(iced::widget::center_y(face))
                 .padding([4, 16])

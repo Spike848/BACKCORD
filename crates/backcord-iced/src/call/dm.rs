@@ -3,7 +3,7 @@
 //! call ringing in another conversation, over everything (`incoming_view`);
 //! and the question before leaving one call for another (`switch_view`).
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use backcord_core::chat::{ChatRoom, VoicePerson};
 use iced::{
@@ -12,8 +12,10 @@ use iced::{
     widget::{Space, column, container, opaque, row, text},
     window,
 };
+use iced_wgpu::swap::Shape;
 
 use super::{Event, ringing, who_is_here};
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, Kind, call_button},
@@ -21,7 +23,7 @@ use crate::{
     fonts::BOLD,
     pictures::{Face, Icon},
     style::{card_shadow, fill, rounded},
-    widgets::{At, Hooks, Inner, Renderer, Wrap, motion},
+    widgets::{At, Hooks, Inner, Renderer, Wrap, motion, parts},
 };
 
 /// A DM's call panel above its messages: the least it takes while in the
@@ -476,7 +478,12 @@ fn don_t_show_again(app: &App) -> Element<'_, Message> {
     )
     .interaction(iced::mouse::Interaction::Pointer)
     .on_press(Message::Call(Event::SwitchTick))
-    .into()
+    .by_keys_as(
+        backcord_iced_kit::i18n::tr("Don't show again"),
+        crate::widgets::press::Role::Switch(ticked),
+        theme.text,
+        true,
+    )
 }
 
 /// The call's layers over the window: the stage full screen, the
@@ -536,20 +543,18 @@ impl Pulse {
 /// The ring's opacity while it stands still: its pulse's brightest.
 const STILL: f32 = 0.85;
 
-/// The time of the frame being drawn, while it pulses.
+/// The time of the frame being drawn, while it pulses, and what has the ring
+/// painted without the rest of the window.
 #[derive(Default)]
 pub struct PulseState {
     now: Option<std::time::Instant>,
+    key: parts::Key,
 }
 
-impl PulseState {
-    /// How far into its second's pulse it is: by the window's one clock, so
-    /// a ring made again as the view around it changes goes on.
-    fn pulsed(&self) -> Duration {
-        self.now.map_or(Duration::ZERO, |now| {
-            Duration::from_nanos(crate::video::loop_time(now).subsec_nanos().into())
-        })
-    }
+/// How far into its second's pulse a ring is at `now`: by the window's one
+/// clock, so one made again as the view around it changes goes on.
+fn pulsed(now: std::time::Instant) -> Duration {
+    Duration::from_nanos(crate::video::loop_time(now).subsec_nanos().into())
 }
 
 /// The ring's opacity `elapsed` into its pulse.
@@ -570,12 +575,12 @@ impl Hooks<Message> for Pulse {
         child: &mut Inner<'_, '_, Message>,
     ) {
         if !self.plays {
-            *state = PulseState::default();
+            state.now = None;
         } else if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
             && at.bounds.intersects(&at.viewport)
         {
             state.now = Some(*now);
-            shell.request_redraw_at(crate::video::next_frame(*now));
+            parts::asks(&state.key, shell, *now, crate::video::next_frame(*now));
         }
         child.update(shell);
     }
@@ -587,34 +592,62 @@ impl Hooks<Message> for Pulse {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        use iced::advanced::Renderer as _;
         let opacity = if self.plays {
-            pulse_opacity(state.pulsed())
+            pulse_opacity(state.now.map_or(Duration::ZERO, pulsed))
         } else {
             STILL
         };
-        let bounds = at.bounds;
-        renderer.fill_quad(
-            renderer::Quad {
+        let (color, width, bounds) = (self.color, self.width, at.bounds);
+        let ring = move |opacity: f32| {
+            let quad = renderer::Quad {
                 bounds,
                 border: Border {
                     color: Color {
-                        a: self.color.a * opacity,
-                        ..self.color
+                        a: color.a * opacity,
+                        ..color
                     },
-                    width: self.width,
+                    width,
                     radius: (bounds.width.min(bounds.height) / 2.0).into(),
                 },
                 ..Default::default()
-            },
-            Color::TRANSPARENT,
-        );
+            };
+            vec![Shape::Quad(quad, Color::TRANSPARENT.into())]
+        };
+        parts::draw(&state.key, renderer, ring(opacity), || {
+            Rc::new(move |now| parts::Painted {
+                shapes: ring(pulse_opacity(pulsed(now))),
+                due: parts::due(now, crate::video::next_frame(now)),
+            })
+        });
         child(renderer);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    /// The ring of a call that rings pulses with nothing else of the window
+    /// drawn, and stands still where moving pictures do.
+    #[test]
+    fn a_ringing_calls_ring_pulses_with_no_whole_frame() {
+        use super::{Color, Pulse, Space};
+        use crate::widgets::parts::rehearsal::Rehearsal;
+
+        let mut window = Rehearsal::default();
+        let mut drawn = |plays| {
+            let face = Space::new().width(80).height(80);
+            let ring = Pulse::new(face, Color::WHITE, 3.0, plays);
+            let played = window.draws(ring, iced::Size::new(100.0, 100.0), None);
+            assert_eq!(played.whole, iced::window::RedrawRequest::Wait);
+            played.parts.map(|due| {
+                let after = due + std::time::Duration::from_millis(100);
+                window.frame(after).expect("no whole frame")
+            })
+        };
+        let (_, next) = drawn(true).expect("it pulses");
+        assert!(next.is_some(), "it goes on");
+        assert!(drawn(false).is_none(), "it stands still");
+    }
+
     /// Everyone's face shows where they fit; else the last place counts the
     /// others, and a row too narrow for any only counts them.
     #[test]

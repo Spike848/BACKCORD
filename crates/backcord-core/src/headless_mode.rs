@@ -18,6 +18,7 @@ use serde::Serialize;
 use tokio::sync::{Notify, mpsc::UnboundedReceiver};
 
 use crate::{
+    app_lock_file,
     application::{Action, Application, Effect},
     backend::Backend,
     chat::Event,
@@ -113,6 +114,9 @@ fn panel_refusal(address: SocketAddr, asked: &Asked) -> Option<String> {
 
 /// Runs headless until Ctrl+C or the panel's Stop.
 pub fn run(runtime: Arc<BackgroundRuntime>, root: PathBuf, asked: &Asked) -> anyhow::Result<()> {
+    if app_lock_file::in_force(&root, &app_lock_file::usual_over(&root)).is_some() {
+        bail!(app_lock_file::REFUSED);
+    }
     let layout = outside_window_prefs::layout(&root);
     let prefs = OutsideWindowPrefs::of(&layout);
     if !prefs.is_on(outside_window_prefs::HEADLESS) {
@@ -169,11 +173,7 @@ pub fn run(runtime: Arc<BackgroundRuntime>, root: PathBuf, asked: &Asked) -> any
                 "BACKCORD headless: the panel listens beyond this machine without encryption; anyone on the way can read its key"
             );
         }
-        let panel = crate::headless_panel::Panel {
-            status: status.clone(),
-            key,
-            stop: stop.clone(),
-        };
+        let panel = crate::headless_panel::Panel::new(status.clone(), key, stop.clone());
         services.push(runtime.spawn(crate::headless_panel::serve(address, Arc::new(panel))));
     }
     eprintln!("BACKCORD headless: connecting; Ctrl+C stops it.");
@@ -339,6 +339,19 @@ mod tests {
         let runtime = Arc::new(BackgroundRuntime::new().expect("a runtime"));
         let error = run(runtime, folder.path().to_owned(), &Asked::default()).expect_err("off");
         assert!(error.to_string().contains("Headless Mode is off"));
+    }
+
+    #[test]
+    fn it_wont_start_with_app_lock_on() {
+        let folder = tempfile::tempdir().expect("a folder");
+        std::fs::write(
+            folder.path().join("layout.json"),
+            r#"{"app_lock":true,"app_lock_password_hash":"a","mr4_on":{"headless":true}}"#,
+        )
+        .expect("written");
+        let runtime = Arc::new(BackgroundRuntime::new().expect("a runtime"));
+        let error = run(runtime, folder.path().to_owned(), &Asked::default()).expect_err("locked");
+        assert!(error.to_string().contains("App Lock is on"));
     }
 
     #[test]

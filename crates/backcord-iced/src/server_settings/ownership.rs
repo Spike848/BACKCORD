@@ -231,7 +231,7 @@ impl<'a> View<'a> {
                     (!ask.sending && !ask.resending).then(|| answer(OwnershipInput::Resend));
                 key_button(
                     words,
-                    theme.accent,
+                    theme.text,
                     4.0,
                     again.clone(),
                     button(text(words).size(14))
@@ -325,7 +325,7 @@ impl<'a> View<'a> {
             body.push(key_row(
                 said,
                 Role::Switch(ask.agreed),
-                theme.accent,
+                theme.text,
                 agree.clone(),
                 button(acknowledgement)
                     .padding(0)

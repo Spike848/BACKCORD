@@ -8,6 +8,7 @@ use iced::{
     widget::{button, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{app::Message, controls, fonts::SEMIBOLD, pictures::Icon};
 
 /// The tone indicators Tone Indicators explains, and what each means.
@@ -273,7 +274,7 @@ pub fn under<'a>(ctx: crate::ctx::Ctx<'a>, message: &'a ChatMessage) -> Vec<Elem
                     Point::ORIGIN,
                 ))
                 .style(controls::ink_style(theme.link, theme.text))
-                .into(),
+                .by_keys(backcord_iced_kit::i18n::tr("Open on song.link"), theme.text),
             );
         }
     }
@@ -333,6 +334,7 @@ fn magnet_card<'a>(ctx: crate::ctx::Ctx<'a>, magnet: Magnet) -> Element<'a, Mess
             .padding(0)
             .on_press(Message::Link(link, Point::ORIGIN))
             .style(controls::ink_style(theme.link, theme.text))
+            .by_keys(backcord_iced_kit::i18n::tr(label), theme.text)
     };
     let (ground, edge) = (theme.raised, theme.edge);
     container(

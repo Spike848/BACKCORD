@@ -487,8 +487,9 @@ In a Discord channel or thread whose slowmode this account waits out
 Bypass Slowmode, Manage Messages or Manage Channels, as Discord decides),
 the composer's foot shows a clock and "Slowmode is enabled.", its tooltip
 Discord's "Members can send one message every …". A message sent there
-starts the countdown in its place (`m:ss`, a second at a time from the
-window's subscription), and Enter sends nothing until it ends, as Discord's
+starts the countdown in its place (`m:ss`, which counts by itself each
+second, `widgets::part_text`; the window hears only once it's over, or each
+second while Send Queue holds messages, whose rows count too), and Enter sends nothing until it ends, as Discord's
 composer holds it; app commands aren't held. The countdown is the window's
 (`Composer::slow_until`) and starts only for the channel's own composer. A
 message that didn't go starts none: once Discord refuses it the countdown

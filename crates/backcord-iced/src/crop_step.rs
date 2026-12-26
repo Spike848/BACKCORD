@@ -961,7 +961,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>, crop: &'a Crop) -> Element<'a, Event> 
     let zoom_keys = press(
         format!("{}, {:.1}×", tr("Zoom"), crop.zoom),
         Role::Slider,
-        theme.accent,
+        theme.text,
         None,
     )
     .choices(less.map(Event::Zoom), more.map(Event::Zoom))

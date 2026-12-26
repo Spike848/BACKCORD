@@ -6,10 +6,14 @@
 use backcord_iced_kit::i18n::tr;
 use iced::{Element, widget::text};
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Here, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     bot_tools::{self as bot},
@@ -104,10 +108,49 @@ impl InspectTools {
             InspectTools::LyricStatus | InspectTools::MediaControls => PluginGroup::Activity,
         }
     }
+}
 
-    /// Whether its gear opens settings.
+impl BatchPlugin for InspectTools {
+    const BACKUP: &'static [Backed] = &[
+        ("regex_tester", Safe, &[]),
+        (
+            "api_explorer",
+            Safe,
+            &[("api_method", Ask), ("api_path", Ask), ("api_body", Ask)],
+        ),
+        ("bot_stats", Safe, &[]),
+        ("image_compare", Safe, &[]),
+        (
+            "lyric_status",
+            Ask,
+            &[("lyrics_mark", Ask), ("lyrics_before", Here)],
+        ),
+        ("media_controls", Safe, &[]),
+        ("archive", Ask, &[("archive_room", Ask)]),
+    ];
+
     fn has_settings(self) -> bool {
         !matches!(self, InspectTools::RegexTester | InspectTools::ImageCompare)
+    }
+
+    fn home(self) -> Option<Section> {
+        match self {
+            InspectTools::RegexTester
+            | InspectTools::ApiExplorer
+            | InspectTools::BotStats
+            | InspectTools::Archive => Some(Section::Tools),
+            InspectTools::ImageCompare
+            | InspectTools::LyricStatus
+            | InspectTools::MediaControls => None,
+        }
+    }
+
+    /// The lyrics in the status and the media keys answer to one window.
+    fn main_window_only(self) -> bool {
+        matches!(
+            self,
+            InspectTools::LyricStatus | InspectTools::MediaControls
+        )
     }
 }
 
@@ -190,26 +233,6 @@ pub(crate) fn field<'a>(
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn inspect_tools_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        InspectTools::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::InspectTools(Setting::On(*plugin, !on)),
-                    plugin
-                        .has_settings()
-                        .then_some(Extra::InspectTools(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn inspect_tools_extra(
         self,

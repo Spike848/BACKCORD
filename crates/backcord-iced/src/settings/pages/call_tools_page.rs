@@ -10,10 +10,14 @@ use iced::{
     widget::{row, text},
 };
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Here, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     call_tools::{self, Event, VstFlip},
@@ -78,6 +82,35 @@ impl CallTools {
 
     pub fn group(self) -> PluginGroup {
         PluginGroup::Voice
+    }
+}
+
+impl BatchPlugin for CallTools {
+    const BACKUP: &'static [Backed] = &[
+        (
+            "double_call",
+            Ask,
+            &[("double_account", Ask), ("double_muted", Ask)],
+        ),
+        ("mic_vst", Ask, &[("vst_list", Here)]),
+        ("quiet_call", Safe, &[]),
+        (
+            "voice_relay",
+            Ask,
+            &[("relay_mode", Ask), ("relay_server", Here)],
+        ),
+    ];
+
+    fn home(self) -> Option<Section> {
+        Some(Section::Voice)
+    }
+
+    /// They're the main window's, as its calls are.
+    fn main_window_only(self) -> bool {
+        matches!(
+            self,
+            CallTools::MicVst | CallTools::QuietCall | CallTools::VoiceRelay
+        )
     }
 }
 
@@ -152,24 +185,6 @@ fn field<'a>(
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn call_tools_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        CallTools::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::CallTools(Setting::On(*plugin, !on)),
-                    Some(Extra::CallTools(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     #[allow(
         clippy::too_many_lines,

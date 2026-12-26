@@ -229,7 +229,7 @@ impl<'a> View<'a> {
         key_row(
             group.name.as_str(),
             Role::Switch(picked),
-            theme.accent,
+            theme.text,
             pick.clone(),
             button(
                 container(content)

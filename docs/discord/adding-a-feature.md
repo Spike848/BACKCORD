@@ -25,14 +25,16 @@ whole path.
    and run that test alone, as
    `scripts/test-fake-discord makes_group_dms`.
 4. **The command and its answer, in `crates/backcord-core/src/chat.rs`.**
-   Add a `DiscordCommand` variant, and an `Event` that says whether it
-   worked. `discord_text/commands.rs` passes a command through each module's
+   Add a `DiscordCommand` variant, and an `Event` (in `chat/event.rs`) that
+   says whether it worked. `discord_text/commands.rs` passes a command through each module's
    `command` in turn; handle it in the module of its area
    (`discord_text/account.rs`, `people.rs`, `server_settings.rs`...), which
    spawns the call and sends the event.
 5. **The app, in `crates/backcord-core/src/application`.** An `Action` (in
-   `application.rs`) for what the person does, state in `AppState` for a
-   dialog or list, and the handling of the event, in the module of its area.
+   `application/action.rs`, routed in `application/dispatch.rs`) for what the
+   person does, state in `AppState` (`application.rs`) for a
+   dialog or list, and the handling of the event
+   (`application/apply_event.rs`), in the module of its area.
    A snapshot field reaches `AppState` in `discord_account.rs`. Test it in
    its area's file in `application/tests/`, which drive `Application` with
    snapshots and actions; `application/tests.rs` has what they share.

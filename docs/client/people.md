@@ -412,6 +412,22 @@ would show for a moment at each start, and its
 text, at sizes the workspace doesn't use, would stay in the renderer's
 glyph cache. The card shows if the restore fails.
 
+### The first steps
+
+After the first sign-in on a new BACKCORD, four small steps show once over
+the window (`first_steps.rs`, `Layer::FirstSteps`): the look (six themes,
+the ring and tick of the chosen one in the text's colour), what others see
+(Silent Typing, tracking taken out of links, Image Metadata), how one
+speaks in calls (Voice activity or Push to talk), and where every function
+is found, whose button opens Settings with the search ready. Each changes
+what Settings changes, in the same way. Skip, the X, Escape or a click
+outside puts them away for good at any step. `first_guide` in
+`layout.json` is `due` from a start with no `layout.json` at all
+(`Layout::open`, `is_new`: no copy of a lost one, no change noted, not a
+chat's or another account's window) and `seen` once skipped or done; who
+had BACKCORD before has neither and never sees them, nor does the preview.
+Signed out half way, they come back at the next sign-in.
+
 ### Registering
 
 Register puts Discord's register form on the card (`signin/register.rs`,

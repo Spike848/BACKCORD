@@ -303,7 +303,25 @@ thread_local! {
 
 /// Has iced ask here as only pictures change.
 pub fn install() {
-    pictures::install(Painter { begins, frame });
+    pictures::install(Painter {
+        begins,
+        frame: counted,
+    });
+}
+
+/// [`frame`], with why the window is drawn whole instead told to the
+/// performance readout.
+fn counted(id: window::Id, now: Instant) -> Frame {
+    let again = WINDOWS.with_borrow(|windows| {
+        windows
+            .get(&id)
+            .is_some_and(|window| window.stale(now, !window.asked.is_empty() || parts::moves(id)))
+    });
+    let frame = frame(id, now);
+    if frame == Frame::Whole {
+        crate::perf::fell_back(id, again);
+    }
+    frame
 }
 
 fn begins(id: window::Id, phase: Phase) {

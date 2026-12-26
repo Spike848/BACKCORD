@@ -4,11 +4,16 @@
 //! tile, which they fall back on. And how what they light follows them
 //! ([`follow`]): each reads its person's light as it's drawn ([`lamp`],
 //! [`drawn`]), and a light that turns has only the windows that drew it drawn
-//! again, with no message, so no view is built or laid out.
+//! again, with no message, so no view is built or laid out. Where only parts
+//! of a window read lights (`widgets::parts`), as rings and glows do, they
+//! alone are.
 
-use std::sync::{
-    Mutex, PoisonError,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    cell::Cell,
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use backcord_core::voice::{self, Asks, Light};
@@ -22,8 +27,19 @@ use iced_runtime::pictures::{self, Ask, Phase};
 
 use crate::ctx::Ctx;
 
-/// The windows that drew a light since they were last asked for a redraw.
-static WINDOWS: Mutex<Vec<window::Id>> = Mutex::new(Vec::new());
+/// The windows that drew a light since they were last asked for a redraw, and
+/// how each is asked: for its parts alone while nothing else in it read one.
+static WINDOWS: Mutex<Vec<(window::Id, Ask)>> = Mutex::new(Vec::new());
+
+/// `window` draws a light, and follows it by `ask`.
+fn note(window: window::Id, ask: Ask) {
+    let mut windows = WINDOWS.lock().unwrap_or_else(PoisonError::into_inner);
+    match windows.iter_mut().find(|(other, _)| *other == window) {
+        Some((_, asks)) if ask == Ask::Whole => *asks = ask,
+        Some(_) => {}
+        None => windows.push((window, ask)),
+    }
+}
 
 /// No window can be seen: none is asked for a redraw. One that comes back
 /// is drawn whole anyway.
@@ -34,22 +50,32 @@ pub fn set_unseen(unseen: bool) {
 }
 
 /// Whether `light` is lit, for what is being drawn, which is drawn again
-/// once that changes. The window is noted before the light is read, so no
+/// with its whole window once that changes. The window is noted before the light is read, so no
 /// change passes between the two.
 pub fn drawn(light: &Light) -> bool {
     if let Some((window, Phase::Draw)) = pictures::window() {
-        let mut windows = WINDOWS.lock().unwrap_or_else(PoisonError::into_inner);
-        if !windows.contains(&window) {
-            windows.push(window);
-        }
+        note(window, Ask::Whole);
     }
     light.drawn()
 }
 
-/// A ring's lamp, lit while `light` is.
+/// A ring's lamp, lit while `light` is. What is painted again alone reads it
+/// then too, outside of any drawing: its window is the one that drew it.
 pub fn lamp(light: &Light) -> Lamp {
     let light = light.clone();
-    Lamp::new(move || drawn(&light))
+    let drew = Cell::new(None);
+    Lamp::told(move |alone| {
+        if !alone {
+            return drawn(&light);
+        }
+        if let Some((window, Phase::Draw)) = pictures::window() {
+            drew.set(Some(window));
+        }
+        if let Some(window) = drew.get() {
+            note(window, Ask::Pictures);
+        }
+        light.drawn()
+    })
 }
 
 /// What each change of the lights asks for, as they come.
@@ -73,11 +99,11 @@ pub fn follow<M: Send + 'static>(view: fn() -> M) -> Task<M> {
         Asks::Redraw if !UNSEEN.load(Ordering::Relaxed) => {
             let windows =
                 std::mem::take(&mut *WINDOWS.lock().unwrap_or_else(PoisonError::into_inner));
-            Task::batch(windows.into_iter().map(|window| {
+            Task::batch(windows.into_iter().map(|(window, ask)| {
                 iced_runtime::task::effect(iced_runtime::Action::Window(
                     iced_runtime::window::Action::Run(
                         window,
-                        Box::new(|_| pictures::ask(Ask::Whole)),
+                        Box::new(move |_| pictures::ask(ask)),
                     ),
                 ))
             }))
@@ -131,4 +157,57 @@ pub fn avatar_ground(cx: Ctx<'_>, avatar: Option<&str>) -> Color {
     avatar
         .and_then(|url| cx.avatar_ground(url))
         .unwrap_or(cx.look.theme.raised)
+}
+
+#[cfg(test)]
+mod tests {
+    use backcord_iced_kit::{
+        tile::{Glow, Ring},
+        widgets::parts::rehearsal::Rehearsal,
+    };
+    use iced::{Element, Size, widget::column};
+
+    use super::*;
+
+    /// How `window` is asked for a redraw as the lights it drew change.
+    fn asked(window: window::Id) -> Option<Ask> {
+        let windows = WINDOWS.lock().unwrap_or_else(PoisonError::into_inner);
+        windows
+            .iter()
+            .find(|(other, _)| *other == window)
+            .map(|(_, ask)| *ask)
+    }
+
+    fn forgets(window: window::Id) {
+        let mut windows = WINDOWS.lock().unwrap_or_else(PoisonError::into_inner);
+        windows.retain(|(other, _)| *other != window);
+    }
+
+    /// A window whose rings and glows alone read the lights has them alone
+    /// painted as one turns, time after time; one that draws a light in any
+    /// other way is drawn whole.
+    #[test]
+    fn a_light_only_rings_read_asks_for_them_alone() {
+        let light = Light::from(false);
+        let view = |foot: Color| -> Element<'static, ()> {
+            let ring = Ring::new(2.0, 11.0, Some((Color::WHITE, foot))).lamp(lamp(&light));
+            let glow = Glow::round((Color::WHITE, foot), 22.0, 11.0, lamp(&light));
+            column![ring, glow].into()
+        };
+        let size = Size::new(60.0, 60.0);
+        let mut window = Rehearsal::default();
+        let drawn = window.draws(view(Color::WHITE), size, None);
+        assert_eq!(asked(window.id()), Some(Ask::Pictures));
+        for on in [true, false] {
+            forgets(window.id());
+            voice::turn([(&light, on)]);
+            let (new, _) = window.frame(drawn.now).expect("no whole frame");
+            assert_eq!(new.len(), 2, "the ring and its glow");
+            assert_eq!(asked(window.id()), Some(Ask::Pictures), "of the next");
+        }
+        // One in two colours has the window drawn whole.
+        let _ = window.draws(view(Color::BLACK), size, None);
+        assert_eq!(asked(window.id()), Some(Ask::Whole));
+        forgets(window.id());
+    }
 }

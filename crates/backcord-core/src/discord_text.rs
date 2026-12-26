@@ -99,6 +99,10 @@ mod stickers;
 mod waiting;
 pub use waiting::waits_in;
 mod wipe_dms;
+mod wipe_runs;
+mod wipe_servers;
+pub(crate) use wipe_dms::stop as stop_wipe_dms;
+pub(crate) use wipe_servers::{end_count as stop_server_count, stop as stop_wipe_servers};
 
 pub use channels::Channels;
 pub use commands::{command, finished, live};

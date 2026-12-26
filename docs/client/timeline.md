@@ -471,7 +471,12 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   Up and Down, Home and End step; Enter (or the Menu key, or Shift+F10)
   opens its menu, + reacts, R replies, E edits, Delete deletes, C copies,
   F forwards, Alt+Enter marks it unread, and Escape goes back to the
-  composer. Each one stepped on is told to a screen reader (`read_out`):
+  composer. Tab and Shift+Tab go round what's in the one stepped on (its
+  author, links, pictures, reactions, a poll's answers, the hover bar's
+  buttons), the left and right arrows too once one has the keys; Enter or
+  Space presses it, Escape lets go of it alone, and the up and down arrows
+  step on from there. In a thread beside the channel messages aren't stepped
+  through: what's in them is among the window's buttons F6 goes to. Each one stepped on is told to a screen reader (`read_out`):
   who wrote it and when, its text, files, poll and reactions, and only that
   it's covered while a spoiler, a block or Stream Proof covers it. A press anywhere but on the list takes the keys from the
   messages too (`follow_press`, before each update, against the list's

@@ -48,7 +48,7 @@ fn list_row<'a>(
     face: Element<'a, Message>,
     name: &'a str,
     detail: Option<&'a str>,
-    (inks, accent): (&Inks, Color),
+    inks: &Inks,
     message: Message,
 ) -> Element<'a, Message> {
     let mut words = column![
@@ -75,7 +75,7 @@ fn list_row<'a>(
         .style(crate::controls::lit_style(None, hover, 6.0)),
     )
     .interaction(iced::mouse::Interaction::Pointer);
-    key_button(name, accent, 6.0, Some(message), row)
+    key_button(name, inks.ink, 6.0, Some(message), row)
 }
 
 /// The full profile at its size.
@@ -143,7 +143,7 @@ pub(super) fn full_view<'a>(
     let close = iced::widget::tooltip(
         key_button(
             backcord_iced_kit::i18n::tr("Close"),
-            ctx.look.theme.accent,
+            ctx.look.theme.text,
             16.0,
             Some(Message::Profile(Event::Close)),
             close,
@@ -236,7 +236,7 @@ pub(super) fn tab_page<'a>(
                     face,
                     &friend.name,
                     None,
-                    (inks, ctx.look.theme.accent),
+                    inks,
                     Message::Profile(Event::Friend(friend.id.clone())),
                 ));
             }
@@ -250,7 +250,7 @@ pub(super) fn tab_page<'a>(
                     face,
                     &server.name,
                     server.nick.as_deref(),
-                    (inks, ctx.look.theme.accent),
+                    inks,
                     Message::Profile(Event::Server(server.id.clone())),
                 ));
             }

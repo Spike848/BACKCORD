@@ -17,6 +17,7 @@ use iced::{
     widget::{Space, button, column, container, row},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message, controls::lit_style, ctx::Ctx, elide::elide, pictures::Icon, questify::Event,
     style::rounded,
@@ -100,7 +101,8 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
         .padding([8, 10])
         .width(Length::Fill)
         .on_press(Message::Questify(Event::OpenBar(quest.id.clone())))
-        .style(lit_style(None, theme.wash(0.08), 8.0));
+        .style(lit_style(None, theme.wash(0.08), 8.0))
+        .by_keys(quest.name.as_str(), theme.text);
     let close = ctx
         .look
         .icon_button(

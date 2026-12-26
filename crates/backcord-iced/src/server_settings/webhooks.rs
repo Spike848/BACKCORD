@@ -355,7 +355,7 @@ impl<'a> Hooks<'a> {
         .on_press(input(WebhookInput::Open(hook.id.clone())));
         let mut card = column![key_button(
             hook.name.as_str(),
-            theme.accent,
+            theme.text,
             8.0,
             Some(input(WebhookInput::Open(hook.id.clone()))),
             head,
@@ -526,7 +526,7 @@ impl<'a> Hooks<'a> {
         ];
         let choose = crate::widgets::press::key_button(
             tr("Change Avatar"),
-            accent,
+            theme.text,
             AVATAR / 2.0,
             ready.then(|| message(Settings::Pick(ServerPicture::Webhook))),
             button(face)
@@ -626,7 +626,7 @@ fn trail<'a>(cx: Ctx<'a>, back: Message, title: &'a str) -> Element<'a, Message>
     row![
         key_button(
             tr("Integrations"),
-            theme.accent,
+            theme.text,
             4.0,
             Some(back.clone()),
             button(text(tr("Integrations")).size(20).font(SEMIBOLD))
@@ -828,7 +828,7 @@ impl<'a> View<'a> {
         let row: Element<'a, Message> = match (opens, trailing) {
             (Some(tab), _) => crate::widgets::press::key_button(
                 label,
-                theme.accent,
+                theme.text,
                 8.0,
                 Some(webhook(WebhookInput::Tab(tab))),
                 button(line)
@@ -905,7 +905,7 @@ impl<'a> View<'a> {
         .on_press(webhook(WebhookInput::OpenApp(app.id.clone())));
         container(key_button(
             app.name.as_str(),
-            theme.accent,
+            theme.text,
             8.0,
             Some(webhook(WebhookInput::OpenApp(app.id.clone()))),
             head,

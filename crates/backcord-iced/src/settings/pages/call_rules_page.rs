@@ -6,10 +6,14 @@
 use backcord_iced_kit::i18n::tr;
 use iced::Element;
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action, choices};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{app::Message, ctx::Cx, form, layout::Prefs};
 
 /// One of them.
@@ -119,13 +123,51 @@ impl CallRules {
             }
         }
     }
+}
 
-    /// Whether its card has a gear.
+impl BatchPlugin for CallRules {
+    const BACKUP: &'static [Backed] = &[
+        ("call_sleep_timer", Ask, &[("sleep_minutes", Ask)]),
+        ("input_mode_per_channel", Ask, &[("input_mode:*", Ask)]),
+        ("unmirrored_camera", Safe, &[]),
+        (
+            "sort_friends_by_date",
+            Safe,
+            &[("friends_order", Safe), ("friends_dates_hidden", Safe)],
+        ),
+        ("change_hypesquad", Safe, &[]),
+        ("fake_connections", Safe, &[]),
+        (
+            "local_fakes",
+            Safe,
+            &[
+                ("fake_verified_servers", Safe),
+                ("fake_request_count", Safe),
+            ],
+        ),
+        ("forum_new_first", Safe, &[]),
+        ("automod_context", Safe, &[]),
+    ];
+
     fn has_settings(self) -> bool {
         !matches!(
             self,
             CallRules::UnmirroredCamera | CallRules::ForumNewFirst | CallRules::AutomodContext
         )
+    }
+
+    fn home(self) -> Option<Section> {
+        match self {
+            CallRules::SleepTimer
+            | CallRules::InputModePerChannel
+            | CallRules::UnmirroredCamera => Some(Section::Voice),
+            CallRules::SortFriendsByDate
+            | CallRules::ChangeHypesquad
+            | CallRules::FakeConnections
+            | CallRules::LocalFakes
+            | CallRules::ForumNewFirst
+            | CallRules::AutomodContext => None,
+        }
     }
 }
 
@@ -337,26 +379,6 @@ fn mode_text(index: usize) -> String {
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn call_rules_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        CallRules::ALL
-            .iter()
-            .map(|call_rules| {
-                let on = is_on(prefs, *call_rules);
-                self.plugin(
-                    tr(call_rules.name()),
-                    tr(call_rules.about()),
-                    on,
-                    Pref::CallRules(Setting::On(*call_rules, !on)),
-                    call_rules
-                        .has_settings()
-                        .then_some(Extra::CallRules(*call_rules)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn call_rules_extra(
         self,

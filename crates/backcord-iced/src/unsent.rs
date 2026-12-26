@@ -10,6 +10,7 @@ use iced::{
     widget::{button, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls,
@@ -66,7 +67,7 @@ pub fn bar<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
             .padding(0)
             .on_press(Message::Write(crate::composer::Event::Unsent(event)))
             .style(controls::ink_style(theme.link, theme.text))
-            .into()
+            .by_keys(label, theme.text)
     };
     let more = elsewhere.len().saturating_sub(LISTED);
     let mut lines = column![].spacing(4);

@@ -8,10 +8,14 @@
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     ctx::Cx,
@@ -89,10 +93,27 @@ impl SmallTools {
             SmallTools::ColourPicker => PluginGroup::Media,
         }
     }
+}
 
-    /// Whether its gear opens settings.
+impl BatchPlugin for SmallTools {
+    const BACKUP: &'static [Backed] = &[
+        ("discord_status", Safe, &[("status_over", Safe)]),
+        ("world_clock", Safe, &[("clock_zones", Safe)]),
+        ("voice_export", Ask, &[("voice_path", Ask)]),
+        ("spotify_copy", Safe, &[]),
+        ("colour_picker", Safe, &[]),
+    ];
+
     fn has_settings(self) -> bool {
         !matches!(self, SmallTools::SpotifyCopy | SmallTools::ColourPicker)
+    }
+
+    fn home(self) -> Option<Section> {
+        match self {
+            SmallTools::DiscordStatus | SmallTools::WorldClock => Some(Section::Tools),
+            SmallTools::VoiceExport => Some(Section::Voice),
+            SmallTools::SpotifyCopy | SmallTools::ColourPicker => None,
+        }
     }
 }
 
@@ -162,24 +183,6 @@ fn field<'a>(
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn small_tools_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        SmallTools::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::SmallTools(Setting::On(*plugin, !on)),
-                    plugin.has_settings().then_some(Extra::SmallTools(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn small_tools_extra(
         self,

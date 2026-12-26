@@ -909,7 +909,7 @@ impl<'a> View<'a> {
             let keys = press::press(
                 tr(label),
                 Role::Switch(ticked || done),
-                theme.accent,
+                theme.text,
                 press.clone(),
             )
             .round(8.0, -1.0);

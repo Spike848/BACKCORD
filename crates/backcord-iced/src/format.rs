@@ -13,6 +13,7 @@ use iced::{
     widget::{Space, column, container, operation, row, text, tooltip},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     composer::Writing,
@@ -466,7 +467,8 @@ pub fn button(ctx: crate::ctx::Ctx<'_>, target: Target) -> iced::Element<'static
         .width(32)
         .height(32)
         .on_press(Message::Format(Event::Open(target)))
-        .style(lit_style(None, theme.wash(0.1), 6.0));
+        .style(lit_style(None, theme.wash(0.1), 6.0))
+        .by_keys(backcord_iced_kit::i18n::tr("Text formatting"), theme.text);
     tooltip(
         face,
         controls::tip(theme, backcord_iced_kit::i18n::tr("Text formatting")),
@@ -512,7 +514,8 @@ pub fn view<'a>(
                 .width(CELL.width)
                 .height(CELL.height)
                 .on_press(Message::Format(Event::Apply(style)))
-                .style(lit_style(None, theme.wash(0.1), 6.0)),
+                .style(lit_style(None, theme.wash(0.1), 6.0))
+                .by_keys(style.label(), theme.text),
             );
         }
         grid = grid.push(line);
@@ -527,6 +530,7 @@ pub fn view<'a>(
             .height(size.height)
             .style(move |_| crate::style::outlined(ground, edge, 8.0)),
     );
+    let panel = crate::widgets::motion::pop(panel, 0, Some(open.at));
     // Over the button, or under it when there's no room above.
     let top = if open.at.y - size.height - 16.0 >= 8.0 {
         open.at.y - size.height - 16.0

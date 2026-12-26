@@ -944,7 +944,7 @@ impl<'a> Page<'a> {
         let voice = &self.cx.layout.voice;
         let open = settings.open;
         let linked = self.linked();
-        let advanced = self.cx.layout.prefs.voice_advanced();
+        let advanced = self.cx.layout.prefs.voice_advanced() || form::listing_all();
         let (microphones, microphone) =
             device_rows(&state.microphones, state.microphone.as_deref());
         let (speakers, speaker) = device_rows(&state.speakers, state.speaker.as_deref());
@@ -2173,7 +2173,7 @@ impl<'a> Page<'a> {
         let track = press(
             format!("{name}, {decibels} dB"),
             Role::Slider,
-            theme.accent,
+            theme.text,
             None,
         )
         .choices(

@@ -24,6 +24,8 @@ pub mod colour_themes;
 pub mod keybinds;
 mod pages;
 mod search;
+#[cfg(test)]
+pub use search::{index, met};
 mod theme_parts;
 mod theme_preview;
 mod theme_reads;
@@ -60,46 +62,26 @@ pub(crate) use pages::Translation;
 pub use pages::accessibility;
 pub use pages::apply_av;
 pub use pages::apply_local_decoration;
-pub use pages::automation_extras_page;
+pub use pages::batches;
 #[cfg(test)]
 pub use pages::blocked_matching;
-pub use pages::call_extras_page;
-pub use pages::call_rules_page;
-pub use pages::call_tools_page;
-pub use pages::channel_extras_page;
 pub use pages::chat_extras_page;
-pub use pages::compose_extras_page;
-pub use pages::developer_tools_page;
-pub use pages::fun_extras_page;
-pub use pages::guard_extras_page;
-pub use pages::image_extras_page;
-pub use pages::inspect_tools_page;
 pub use pages::localedit;
-pub use pages::look_extras_page;
 pub use pages::look_plugins;
 pub use pages::message_size;
-pub use pages::outside_services_page;
-pub use pages::outside_window_page;
 pub use pages::people_plus;
 #[cfg(test)]
 pub use pages::plugin_homes;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;
 pub use pages::purge_plugins;
-pub use pages::reply_extras_page;
 pub use pages::risky_plugins::{
     ANCHOR_PERSON, FOLLOW_ME_PEOPLE, Job as RiskyJob, Risky, SHARE_BAN_PEOPLE, idle_shares_notice,
     is_on as risky_on, risky_text, run_job as run_risky_job, set_text as set_risky_text,
 };
 pub use pages::sendguard_settings;
-pub use pages::small_tools_page;
-pub use pages::sound_extras_page;
-pub use pages::system_tools_page;
-pub use pages::text_extras_page;
 pub use pages::timed_messages;
 pub use pages::tool_plugins::{self, Job as ToolJob, run_job as run_tool_job};
-pub use pages::view_extras_page;
-pub use pages::web_extras_page;
 pub(crate) use pages::{People, listed_person, mark_person, notify_menus, notify_rules, quiet_now};
 pub(crate) use pages::{Tweak, auto_theme, auto_theme_due, clean_name, within_minutes};
 pub use pages::{
@@ -111,6 +93,13 @@ pub use pages::{
 };
 pub use pages::{apply_server_plugins, server_plugins};
 pub use pages::{ignored_activities, music_presence};
+macro_rules! batch_pages {
+    ([$($batch:ident $page:ident [$($work:ident)?] $dialog:ident $on:ident $text:ident,)*]) => {
+        // Each batch of plug-ins' page (`plugin_batches.rs`).
+        $(pub use pages::$page;)*
+    };
+}
+plugin_batches!(batch_pages);
 pub mod voice;
 
 use crate::widgets::scroll_view;
@@ -129,6 +118,7 @@ use crate::{
     app::Message,
     controls::{self, bar},
     ctx::{self, Ctx, Cx, Focus, Request, Screen},
+    dialog,
     fonts::BOLD,
     form,
     pictures::Icon,
@@ -227,7 +217,7 @@ pub const SEARCH: &str = "settings-search";
 const PAGE: &str = "settings-page";
 
 /// One of Settings' sections.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Section {
     /// Account Info: the account's card, username, email, phone, age
     /// group, and disabling or deleting it.
@@ -512,19 +502,14 @@ impl Section {
         }
     }
 
-    /// Whether a search for `query`, folded (`name_search::fold`: whatever
-    /// the accents and capitals), finds it: by its title, by a setting
-    /// named apart from it, or by Activities & Authorizations, the name
+    /// What a search finds it by besides its title, in English: settings
+    /// named apart from it, and Activities & Authorizations, the name
     /// Connections and Authorized Apps go by together.
-    fn found(self, query: &str) -> bool {
-        let holds = |name: &str| fold(name).contains(query);
-        query.is_empty()
-            || holds(self.title())
-            || self
-                .terms()
-                .iter()
-                .any(|term| holds(backcord_iced_kit::i18n::tr(term)))
-            || (LINKED_PAGES.contains(&self) && holds(backcord_iced_kit::i18n::tr(LINKED)))
+    fn other_names(self) -> impl Iterator<Item = &'static str> {
+        self.terms()
+            .iter()
+            .copied()
+            .chain(LINKED_PAGES.contains(&self).then_some(LINKED))
     }
 
     /// Whether a word of its title starts with `query`, folded: what's
@@ -649,15 +634,25 @@ pub struct Settings {
     pub mass_note: Option<String>,
     /// The word typed to confirm Delete all DMs.
     pub wipe_word: String,
+    /// The word typed to confirm Delete my messages in servers.
+    pub servers_word: String,
+    /// What its list of servers is searched for.
+    pub servers_find: String,
     /// The word typed to confirm a mass action of Friends Remover,
     /// Relationship Pruner, Group Kicker or Purge Messages.
     pub mass_word: String,
     pub query: String,
-    /// The settings the search finds by their names and other words.
-    found: Vec<&'static search::Entry>,
+    /// What the search can find, made a page at a time and kept while
+    /// they're open, the next page on its way, and what it finds.
+    index: Option<search::Index>,
+    gathering: Option<iced::task::Handle>,
+    found: search::Found,
     /// Where on the page the setting the search went to is, and since when
     /// it's lit.
     lit: Option<(iced::Rectangle, std::time::Instant)>,
+    /// The plug-in the search went to, by its name: its card is lit in
+    /// place of a band across the page.
+    marked: Option<String>,
     /// How Notifications' test went.
     pub notice_test: Option<NoticeTest>,
     pub open: Option<Drop>,
@@ -791,6 +786,9 @@ impl Settings {
     /// The QR code that carries `address`, made the first time it's drawn
     /// and kept while it's the one shown.
     fn qr_code(&self, address: &str) -> Option<(iced::advanced::image::Handle, f32)> {
+        if form::is_listing() {
+            return None;
+        }
         let mut kept = self.qr.borrow_mut();
         if kept.as_ref().is_none_or(|(shown, ..)| shown != address) {
             *kept = crate::signin::qr_code(address)
@@ -909,10 +907,13 @@ pub enum Event {
     Reopen,
     Close,
     Search(String),
-    /// A setting the search found, by its page and label: the page,
-    /// scrolled to it; the first one, on Enter; and the same words looked
-    /// for among the plugins.
-    Find(Section, &'static str),
+    /// The next page is laid out for the search ([`Settings::gathers`]).
+    Gather,
+    /// A setting the search found, by its page and its name there: the
+    /// page, scrolled to it; a plug-in it found, in the same way; the best
+    /// match, on Enter; and the same words looked for among the plugins.
+    Find(Section, String),
+    FindCard(search::Card),
     FindFirst,
     /// The page scrolled to it, and where on it it is; and its light out,
     /// unless another was lit since.
@@ -949,6 +950,11 @@ pub enum Event {
     /// Advanced's Connection, copied as it reads.
     CopyConnection(String),
     WipeDms(backcord_core::application::WipeInput),
+    /// Delete my messages in servers, in Bulk Actions: the word typed to
+    /// confirm it, and what's done in its form.
+    ServersWord(String),
+    ServersFind(String),
+    WipeServers(backcord_core::application::ServerWipeInput),
     /// The word typed to confirm a mass action of the risky plug-ins.
     MassWord(String),
     /// Bulk Actions' friends list: saved to a file, or read from one.
@@ -1181,6 +1187,7 @@ impl Settings {
         self.open = None;
         self.record = None;
         self.lit = None;
+        self.marked = None;
         self.notice_test = None;
         if before != Some(section) {
             let desktop = crate::desktop::desktop();
@@ -1297,14 +1304,45 @@ impl Settings {
 
     /// The setting `label` of the page `section`, which the search found:
     /// the page shown and scrolled to it. One among Voice's advanced
-    /// settings turns them on, or the page wouldn't have it.
-    fn go_to(&mut self, section: Section, label: &'static str, cx: &mut Cx<'_>) -> Task<Message> {
-        if search::is_advanced(section, label) && !cx.layout.prefs.voice_advanced() {
+    /// settings turns them on, and Themes unfolds its More options, or the
+    /// page wouldn't have it.
+    fn go_to(&mut self, section: Section, label: String, cx: &mut Cx<'_>) -> Task<Message> {
+        let advanced = self.look_among(cx.state()).is_advanced(section, &label);
+        if advanced && !cx.layout.prefs.voice_advanced() {
             cx.layout.prefs.voice_advanced = Some(true);
             cx.keep("voice_advanced", true);
         }
         let shown = self.show(section, cx);
-        shown.chain(search::reveal(PAGE, label))
+        if section == Section::Appearance {
+            self.more =
+                appearance::MORE_COLOURS | appearance::MORE_BACKGROUND | appearance::MORE_ISLAND;
+        }
+        shown.chain(search::reveal(PAGE, label, false))
+    }
+
+    /// The plug-in `card`, which the search found: the page it's at home
+    /// on, or Plugins, with its section open, scrolled to it.
+    fn go_to_card(&mut self, card: search::Card, cx: &mut Cx<'_>) -> Task<Message> {
+        let home = card.home.filter(|home| listed(*home, cx.state()));
+        if home.is_none() {
+            self.plugin_filter = PluginFilter::All;
+            // One whose own page isn't listed here shows only when it's
+            // searched for.
+            self.plugin_search = if card.home.is_some() {
+                card.name.clone()
+            } else {
+                String::new()
+            };
+            let folded = &mut cx.layout.prefs.folded_plugin_groups;
+            if let Some(at) = folded.iter().position(|key| key == card.group) {
+                folded.remove(at);
+                let folded = folded.clone();
+                cx.keep("folded_plugin_groups", folded);
+            }
+        }
+        let shown = self.show(home.unwrap_or(Section::Extras), cx);
+        self.marked = Some(card.name.clone());
+        shown.chain(search::reveal(PAGE, card.name, true))
     }
 
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
@@ -1332,38 +1370,31 @@ impl Settings {
             // The root opens them on the section kept, open or not.
             Event::Reopen => {}
             Event::Close => cx.request(Request::Close(Screen::Settings)),
-            Event::Search(query) => {
-                self.found = search::find(&query);
-                self.query = query;
-            }
+            Event::Search(query) => self.search_for(query, cx.state()),
+            // The root lays the page out (`App::gather_search`).
+            Event::Gather => {}
             Event::Find(section, label) => return self.go_to(section, label, cx),
+            Event::FindCard(card) => return self.go_to_card(card, cx),
             Event::FindFirst => {
                 let query = fold(&self.query);
                 if query.is_empty() {
                     return Task::none();
                 }
                 let state = cx.state();
-                let page = |finds: fn(Section, &str) -> bool| {
-                    GROUPS
-                        .iter()
-                        .flat_map(|(_, sections)| sections.iter().copied())
-                        .find(|&section| listed(section, state) && finds(section, &query))
-                };
-                // A page's own name opens it; else the first setting found,
-                // then the first page the column lists for it.
-                let named = page(Section::named);
-                let first = self
-                    .found
+                // A page's own name opens it; else the best match.
+                let named = GROUPS
                     .iter()
-                    .find(|entry| listed(entry.section, state))
-                    .map(|entry| (entry.section, entry.label));
-                let other = page(Section::found);
-                match (named, first, other) {
-                    (Some(section), _, _) | (None, None, Some(section)) => {
-                        return self.show(section, cx);
+                    .flat_map(|(_, sections)| sections.iter().copied())
+                    .find(|&section| listed(section, state) && section.named(&query))
+                    .map(search::Thing::Page);
+                let goal = named.or_else(|| self.found.best(|section| listed(section, state)));
+                match goal {
+                    Some(search::Thing::Page(section)) => return self.show(section, cx),
+                    Some(search::Thing::Row(row)) => {
+                        return self.go_to(row.section, row.label, cx);
                     }
-                    (None, Some((section, label)), _) => return self.go_to(section, label, cx),
-                    (None, None, None) => {}
+                    Some(search::Thing::Card(card)) => return self.go_to_card(card, cx),
+                    None => {}
                 }
             }
             Event::Landed(spot) => {
@@ -1374,6 +1405,7 @@ impl Settings {
             Event::Dim(since) => {
                 if self.lit.is_some_and(|(_, lit)| lit == since) {
                     self.lit = None;
+                    self.marked = None;
                 }
             }
             Event::FindPlugins => {
@@ -2009,6 +2041,22 @@ impl Settings {
                 self.wipe_word.clear();
                 cx.dispatch(Action::WipeDms(input));
             }
+            Event::ServersWord(word) => self.servers_word = word,
+            Event::ServersFind(name) => self.servers_find = name,
+            Event::WipeServers(input) => {
+                use backcord_core::application::{Action, ServerWipeInput};
+                // Only Stop goes while Bulk Actions is off.
+                if input != ServerWipeInput::Stop && !cx.layout.prefs.bulk_actions.unwrap_or(false)
+                {
+                    return Task::none();
+                }
+                if input == ServerWipeInput::Start && !pages::wipe_confirmed(&self.servers_word) {
+                    return Task::none();
+                }
+                // Typed for what was counted, not for what comes next.
+                self.servers_word.clear();
+                cx.dispatch(Action::WipeServers(input));
+            }
             Event::SoundPadStop => backcord_core::backcord_discord::soundpad::stop(),
             Event::SoundPicked(_, None) => {}
             Event::SoundPicked(index, Some(picked)) => self.sound_picked(index, picked, cx),
@@ -2284,11 +2332,26 @@ impl<'a> Page<'a> {
     /// The light over the setting the search went to: a band that fades, or
     /// an outline that stays as it is with Reduced motion.
     fn lit(self) -> Element<'a, Message> {
-        use iced::advanced::{Renderer as _, renderer::Quad};
         const AROUND: f32 = 8.0;
-        let Some((spot, since)) = self.s.lit else {
+        let Some((spot, since)) = self.s.lit.filter(|_| self.s.marked.is_none()) else {
             return Space::new().into();
         };
+        container(self.glow(since).height(spot.height + 2.0 * AROUND))
+            .padding(iced::Padding::ZERO.top((spot.y - form::PAGE_TOP - AROUND).max(0.0)))
+            .into()
+    }
+
+    /// The light over the card of the plug-in `name`, while it's the one
+    /// the search went to.
+    fn card_light(self, name: &str) -> Option<Element<'a, Message>> {
+        let (_, since) = self.s.lit?;
+        (self.s.marked.as_deref() == Some(name))
+            .then(|| self.glow(since).height(Length::Fill).into())
+    }
+
+    /// A light on since `since`, going out over [`LIT`].
+    fn glow(self, since: std::time::Instant) -> crate::widgets::Gauge<'a> {
+        use iced::advanced::{Renderer as _, renderer::Quad};
         let accent = self.cx.look.theme.accent;
         let still = crate::access::still(&self.cx.layout.prefs);
         let every = if still {
@@ -2296,7 +2359,7 @@ impl<'a> Page<'a> {
         } else {
             std::time::Duration::from_millis(33)
         };
-        let band = crate::widgets::gauge(every, move |renderer, bounds| {
+        crate::widgets::gauge(every, move |renderer, bounds| {
             let gone = backcord_iced_kit::widgets::motion::draw_time()
                 .saturating_duration_since(since)
                 .as_secs_f32()
@@ -2321,24 +2384,11 @@ impl<'a> Page<'a> {
                 },
             );
         })
-        .height(spot.height + 2.0 * AROUND);
-        container(band)
-            .padding(iced::Padding::ZERO.top((spot.y - form::PAGE_TOP - AROUND).max(0.0)))
-            .into()
     }
 
-    fn view(self) -> Element<'a, Message> {
-        let settings = self.s;
-        let theme = self.cx.look.theme;
-        let section = settings.section();
-        // The page's sections fold while it's built, open during a search.
-        let folding = crate::form::Folding::begin(
-            self.cx.look,
-            section.key(),
-            &self.cx.layout.prefs.folded_settings,
-            !settings.query.trim().is_empty(),
-        );
-        let page = match section {
+    /// The page of `section`.
+    fn page_of(self, section: Section) -> Element<'a, Message> {
+        match section {
             Section::Account => self.account_page(),
             Section::PasswordSecurity => self.password_security_page(),
             Section::AccountStatus => self.account_status_page(),
@@ -2376,7 +2426,21 @@ impl<'a> Page<'a> {
             Section::AuthorizedApps => self.authorized_apps_page(),
             Section::ServerBoost => self.server_boost_page(),
             Section::GiftInventory => self.gift_inventory_page(),
-        };
+        }
+    }
+
+    fn view(self) -> Element<'a, Message> {
+        let settings = self.s;
+        let theme = self.cx.look.theme;
+        let section = settings.section();
+        // The page's sections fold while it's built, open during a search.
+        let folding = crate::form::Folding::begin(
+            self.cx.look,
+            section.key(),
+            &self.cx.layout.prefs.folded_settings,
+            !settings.query.trim().is_empty(),
+        );
+        let page = self.page_of(section);
         drop(folding);
         let line = bar(theme.line, Length::Fill, 1);
         let header = column![
@@ -2450,7 +2514,7 @@ impl<'a> Page<'a> {
             .extra
             .filter(|_| section == Section::Extras || pages::plugin_homes::PAGES.contains(&section))
         {
-            Some(extra) => self.extra_dialog(extra),
+            Some(extra) => dialog::inner(self.extra_dialog(extra), "settings-extra"),
             None => iced::widget::Space::new().into(),
         };
         let card: Element<'a, Message> = match themed {
@@ -2484,7 +2548,10 @@ impl<'a> Page<'a> {
         } else {
             None
         };
-        let over: Element<'a, Message> = over.unwrap_or_else(|| iced::widget::Space::new().into());
+        let over: Element<'a, Message> = match over {
+            Some(dialog) => dialog::inner(dialog, "settings-dialog"),
+            None => iced::widget::Space::new().into(),
+        };
         let card: Element<'a, Message> = iced::widget::stack![card, over].into();
         self.beside_blend(crate::sheet::backdrop(
             theme,
@@ -2505,6 +2572,7 @@ impl<'a> Page<'a> {
             .cosmetics
             .style(self.cx.state.account_style.as_ref());
         if let Some(style) = style
+            && !form::is_listing()
             && let Some(look) = crate::looks::name_look(Some(style), name, false, theme.dark)
         {
             let version = iced::advanced::graphics::text::font_system()
@@ -2551,7 +2619,7 @@ impl<'a> Page<'a> {
             let (muted, ink) = (theme.muted, theme.text);
             names = names.push(crate::widgets::press::key_button(
                 backcord_iced_kit::i18n::tr("Edit Profile"),
-                theme.accent,
+                theme.text,
                 4.0,
                 Some(Message::Settings(Event::EditProfile)),
                 button(
@@ -2610,93 +2678,11 @@ impl<'a> Page<'a> {
         .padding([0, 16]);
         // As the page's own search reads it: spaces around it count for none.
         let query = fold(&settings.query);
-        let mut entries = column![];
-        let mut found = 0;
-        let folded_groups = &self.cx.layout.prefs.folded_settings;
-        for (index, (group, sections)) in GROUPS.iter().enumerate() {
-            // A group folds under its name with a click; a search shows
-            // every group's sections that match, with no names.
-            let key = nav_key(group);
-            let at = crate::app::key(&key);
-            let folded = query.is_empty() && folded_groups.contains(&key);
-            if query.is_empty() {
-                let name = crate::widgets::press::key_button(
-                    backcord_iced_kit::i18n::tr(group),
-                    theme.accent,
-                    4.0,
-                    Some(Message::Settings(Event::Fold(key.clone()))),
-                    button(
-                        row![
-                            self.cx.look.chevron(!folded, 12, theme.muted),
-                            crate::elide::elide(backcord_iced_kit::i18n::tr(group))
-                                .size(12)
-                                .color(theme.muted),
-                        ]
-                        .spacing(4)
-                        .align_y(Alignment::Center)
-                        .height(Length::Fill),
-                    )
-                    .padding([0, 4])
-                    .width(Length::Fill)
-                    .height(24)
-                    .on_press(Message::Settings(Event::Fold(key)))
-                    .style(controls::lit_style(None, theme.wash(0.06), 4.0)),
-                );
-                entries = entries.push(
-                    container(name)
-                        .padding(iced::Padding {
-                            top: if index == 0 { 0.0 } else { 16.0 },
-                            left: 4.0,
-                            ..iced::Padding::ZERO
-                        })
-                        .height(if index == 0 { 24.0 } else { 40.0 })
-                        .align_y(Alignment::Center),
-                );
-            }
-            let mut rows = column![];
-            if index == 0 {
-                rows = rows.push(self.account_rows(&query));
-            }
-            for &section in *sections {
-                // Account's own are under its row.
-                if ACCOUNT_PAGES.contains(&section) || !listed(section, self.cx.state) {
-                    continue;
-                }
-                if !section.found(&query) && !self.has_found(section) {
-                    continue;
-                }
-                found += 1;
-                rows = rows.push(self.nav_row(section, settings.section() == section));
-                let leaves = self.found_rows(section);
-                if !leaves.is_empty() {
-                    rows = rows.push(crate::sheet::nav_leaves(theme, leaves));
-                }
-            }
-            // They go in and out of sight under the name.
-            entries = entries.push(crate::widgets::unroll::fold(rows, !folded, at));
-        }
-        if found == 0 && !query.is_empty() && self.account_found(&query).is_empty() {
-            entries = entries.push(
-                container(
-                    text(backcord_iced_kit::i18n::tr("No results"))
-                        .size(14)
-                        .color(theme.muted),
-                )
-                .padding([8, 8]),
-            );
-        }
-        if query.is_empty() {
-            entries = entries.push(self.foot_rows());
-        }
-        if !query.is_empty() {
-            entries = entries.push(crate::sheet::nav_leaf(
-                self.cx.look,
-                backcord_iced_kit::i18n::tr("Search the plugins too"),
-                false,
-                NAV_LEAF,
-                Message::Settings(Event::FindPlugins),
-            ));
-        }
+        let entries = if query.is_empty() {
+            self.all_rows()
+        } else {
+            self.result_rows(&query)
+        };
         let list = scroll_view(container(entries).padding(iced::Padding {
             left: 16.0,
             right: 16.0,
@@ -2767,6 +2753,126 @@ impl<'a> Page<'a> {
         .into()
     }
 
+    /// The column's groups and their sections, with no search: a group folds
+    /// under its name with a click.
+    fn all_rows(self) -> iced::widget::Column<'a, Message> {
+        let theme = self.cx.look.theme;
+        let folded_groups = &self.cx.layout.prefs.folded_settings;
+        let mut entries = column![];
+        for (index, (group, sections)) in GROUPS.iter().enumerate() {
+            let key = nav_key(group);
+            let at = crate::app::key(&key);
+            let folded = folded_groups.contains(&key);
+            let name = crate::widgets::press::key_button(
+                backcord_iced_kit::i18n::tr(group),
+                theme.text,
+                4.0,
+                Some(Message::Settings(Event::Fold(key.clone()))),
+                button(
+                    row![
+                        self.cx.look.chevron(!folded, 12, theme.muted),
+                        crate::elide::elide(backcord_iced_kit::i18n::tr(group))
+                            .size(12)
+                            .color(theme.muted),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .height(Length::Fill),
+                )
+                .padding([0, 4])
+                .width(Length::Fill)
+                .height(24)
+                .on_press(Message::Settings(Event::Fold(key)))
+                .style(controls::lit_style(None, theme.wash(0.06), 4.0)),
+            );
+            entries = entries.push(
+                container(name)
+                    .padding(iced::Padding {
+                        top: if index == 0 { 0.0 } else { 16.0 },
+                        left: 4.0,
+                        ..iced::Padding::ZERO
+                    })
+                    .height(if index == 0 { 24.0 } else { 40.0 })
+                    .align_y(Alignment::Center),
+            );
+            let mut rows = column![];
+            if index == 0 {
+                rows = rows.push(self.account_rows(""));
+            }
+            for &section in *sections {
+                // Account's own are under its row.
+                if ACCOUNT_PAGES.contains(&section) || !listed(section, self.cx.state) {
+                    continue;
+                }
+                rows = rows.push(self.nav_row(section, self.s.section() == section));
+            }
+            // They go in and out of sight under the name.
+            entries = entries.push(crate::widgets::unroll::fold(rows, !folded, at));
+        }
+        entries.push(self.foot_rows())
+    }
+
+    /// What the search for `query`, folded, found, best first: each page
+    /// that matches or has a setting that does, those under it, Account's
+    /// pages under its own row, and the plug-ins under Plugins, each with
+    /// the page it's on. At the end, the same words among the plugins.
+    fn result_rows(self, query: &str) -> iced::widget::Column<'a, Message> {
+        let theme = self.cx.look.theme;
+        let found = &self.s.found;
+        // Account's row, which is none of the pages, when one of them is.
+        let account = self
+            .account_found(query)
+            .into_iter()
+            .map(|page| found.score(page).max(1))
+            .max();
+        let mut results: Vec<(u32, Option<Section>)> =
+            account.map(|score| (score, None)).into_iter().collect();
+        results.extend(
+            GROUPS
+                .iter()
+                .flat_map(|(_, sections)| sections.iter().copied())
+                .filter(|section| {
+                    !ACCOUNT_PAGES.contains(section) && listed(*section, self.cx.state)
+                })
+                .map(|section| (found.score(section), Some(section)))
+                .filter(|(score, _)| *score > 0),
+        );
+        // Those as good stay in the column's order.
+        results.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        let mut entries = column![];
+        if results.is_empty() {
+            entries = entries.push(
+                container(
+                    text(backcord_iced_kit::i18n::tr("No results"))
+                        .size(14)
+                        .color(theme.muted),
+                )
+                .padding([8, 8]),
+            );
+        }
+        for (_, section) in results {
+            let Some(section) = section else {
+                entries = entries.push(self.account_rows(query));
+                continue;
+            };
+            entries = entries.push(self.nav_row(section, self.s.section() == section));
+            let mut leaves = self.found_rows(section);
+            if section == Section::Extras {
+                leaves.extend(self.found_cards());
+            }
+            if !leaves.is_empty() {
+                entries = entries.push(crate::sheet::nav_leaves(theme, leaves));
+            }
+        }
+        entries.push(crate::sheet::nav_leaf(
+            self.cx.look,
+            backcord_iced_kit::i18n::tr("Search the plugins too"),
+            false,
+            NAV_LEAF,
+            Message::Settings(Event::FindPlugins),
+        ))
+    }
+
     /// Account's pages a search for `query` shows, all of them without one.
     fn account_found(self, query: &str) -> Vec<Section> {
         let discord = self.linked() || self.cx.state.preview;
@@ -2775,29 +2881,48 @@ impl<'a> Page<'a> {
         ACCOUNT_PAGES
             .into_iter()
             .filter(|page| discord || *page == Section::Account)
-            .filter(|page| query.is_empty() || named || page.found(query) || self.has_found(*page))
+            .filter(|page| query.is_empty() || named || self.s.found.score(*page) > 0)
             .collect()
     }
 
-    /// Whether the search found settings on `section`.
-    fn has_found(self, section: Section) -> bool {
-        self.s.found.iter().any(|entry| entry.section == section)
-    }
-
-    /// The first settings the search found on `section`, each going to it.
+    /// The best settings the search found on `section`, each going to it.
     fn found_rows(self, section: Section) -> Vec<Element<'a, Message>> {
         self.s
             .found
+            .rows
             .iter()
-            .filter(|entry| entry.section == section)
-            .take(search::LISTED)
-            .map(|entry| {
+            .filter(|(_, row)| row.section == section)
+            .map(|(_, row)| {
                 crate::sheet::nav_leaf(
                     self.cx.look,
-                    search::quiet(backcord_iced_kit::i18n::tr(entry.label)),
+                    search::quiet(&row.label),
                     false,
                     NAV_LEAF,
-                    Message::Settings(Event::Find(section, entry.label)),
+                    Message::Settings(Event::Find(section, row.label.clone())),
+                )
+            })
+            .collect()
+    }
+
+    /// The best plug-ins the search found, each going to its card, with
+    /// the page that has it when that isn't Plugins.
+    fn found_cards(self) -> Vec<Element<'a, Message>> {
+        self.s
+            .found
+            .cards
+            .iter()
+            .map(|(_, card)| {
+                let home = card.home.filter(|home| listed(*home, self.cx.state));
+                let words = match home {
+                    Some(home) => format!("{} · {}", card.name, home.title()),
+                    None => card.name.clone(),
+                };
+                crate::sheet::nav_leaf(
+                    self.cx.look,
+                    words,
+                    false,
+                    NAV_LEAF,
+                    Message::Settings(Event::FindCard(card.clone())),
                 )
             })
             .collect()
@@ -2900,7 +3025,7 @@ impl<'a> Page<'a> {
         }
         let face = crate::widgets::press::key_button(
             backcord_iced_kit::i18n::tr("Copy version"),
-            theme.accent,
+            theme.text,
             6.0,
             Some(Message::Settings(Event::CopyVersion)),
             button(

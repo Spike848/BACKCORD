@@ -8,6 +8,7 @@ use iced::{
     widget::{Space, column, container, mouse_area, row, stack, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{Message, key},
     controls::{self, ROW_COUNT, bar, count_pill},
@@ -654,7 +655,7 @@ impl<'a> super::View<'a> {
                 list: Listed::Channels,
                 selected,
             },
-            self.cx.look.theme.accent,
+            self.cx.look.theme.text,
             message,
         )
         .round(ROW_RADIUS, -1.0)
@@ -1007,7 +1008,8 @@ impl<'a> super::View<'a> {
                 .clip(true),
         )
         .on_press(Message::Side(Event::JoinActivity(room.id.clone())))
-        .interaction(iced::mouse::Interaction::Pointer);
+        .interaction(iced::mouse::Interaction::Pointer)
+        .by_keys(tr("Join Activity"), theme.text);
         let mut whole = row![line].spacing(4).align_y(Alignment::Center);
         if self.s.header.invite {
             let invite = Message::Side(Event::InviteToActivity(
@@ -1018,7 +1020,11 @@ impl<'a> super::View<'a> {
                 iced::widget::tooltip(
                     iced::widget::mouse_area(self.cx.look.glyph(Icon::UserPlus, 14, theme.muted))
                         .on_press(invite)
-                        .interaction(iced::mouse::Interaction::Pointer),
+                        .interaction(iced::mouse::Interaction::Pointer)
+                        .by_keys(
+                            backcord_iced_kit::i18n::t(format!("Invite friends to {name}")),
+                            theme.text,
+                        ),
                     crate::controls::tip(
                         theme,
                         backcord_iced_kit::i18n::t(format!("Invite friends to {name}")),

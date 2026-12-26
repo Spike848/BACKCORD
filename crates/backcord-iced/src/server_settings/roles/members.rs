@@ -192,7 +192,7 @@ impl<'a> View<'a> {
         .style(controls::lit_style(None, self.cx.look.theme.hover, 4.0));
         let face = key_button(
             member.name.as_str(),
-            self.cx.look.theme.accent,
+            self.cx.look.theme.text,
             4.0,
             Some(local(Event::Profile(member.id.clone()))),
             face,
@@ -366,7 +366,7 @@ impl<'a> View<'a> {
         .padding([4, 8])
         .on_press(unpick.clone())
         .style(controls::lit_style(Some(ground), theme.active, 4.0));
-        key_button(member.name.as_str(), theme.accent, 4.0, Some(unpick), face)
+        key_button(member.name.as_str(), theme.text, 4.0, Some(unpick), face)
     }
 
     /// Someone in Add members: their box, avatar and names; a click picks
@@ -380,7 +380,6 @@ impl<'a> View<'a> {
         .spacing(form::TIGHT)
         .align_y(Alignment::Center);
         let pick = input(RoleInput::Pick(member.id.clone()));
-        let accent = self.cx.look.theme.accent;
         let face = button(
             container(face)
                 .height(Length::Fill)
@@ -394,7 +393,7 @@ impl<'a> View<'a> {
         press(
             member.name.as_str(),
             Role::Switch(chosen),
-            accent,
+            self.cx.look.theme.text,
             Some(pick),
         )
         .round(4.0, -1.0)

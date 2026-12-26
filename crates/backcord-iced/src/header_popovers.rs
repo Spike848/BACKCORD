@@ -1207,7 +1207,7 @@ impl<'a> View<'a> {
         ));
         let card = crate::widgets::press::key_button(
             entry.name.as_str(),
-            theme.accent,
+            theme.text,
             8.0,
             Some(Message::Popover(Event::OpenThread(entry.room.clone()))),
             card,
@@ -1452,7 +1452,7 @@ impl<'a> View<'a> {
         crate::widgets::press::press(
             person.name.as_str(),
             crate::widgets::press::Role::Switch(person.chosen),
-            theme.accent,
+            theme.text,
             can_choose.then(|| Message::Popover(Event::Choose(person.id.clone()))),
         )
         .round(6.0, -1.0)

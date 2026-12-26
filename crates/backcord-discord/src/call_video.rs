@@ -634,8 +634,8 @@ struct Incoming {
     /// it came, which receiver reports echo so the server can tell the
     /// round trip, as libwebrtc's receivers let it.
     last_report: Option<(u32, std::time::Instant)>,
-    /// A frame put together as its last packet came was lost: the next
-    /// repair asks for a keyframe.
+    /// A frame was lost, and no keyframe has come since: one is asked for
+    /// until it does, however soon after the last request it went.
     lost: bool,
 }
 
@@ -652,11 +652,11 @@ impl Incoming {
         self.reported = (0, 0);
     }
 
-    /// Whether to ask its sender for a keyframe now: a frame was `lost`, or
+    /// Whether to ask its sender for a keyframe now: a frame was lost, or
     /// the decoder asked for one, or the first hasn't come. The decoder says
     /// so once, so what it asks too soon after the last request stays in
     /// `keyframes` until another is due.
-    fn keyframe_due(&self, lost: bool, keyframes: &KeyframeAsks) -> bool {
+    fn keyframe_due(&self, keyframes: &KeyframeAsks) -> bool {
         if !self.wanted {
             keyframes.take(self.user);
             return false;
@@ -666,7 +666,7 @@ impl Incoming {
             return false;
         }
         let asked = keyframes.take(self.user);
-        lost || asked || (self.awaiting_key && since >= FIRST_KEYFRAME_EVERY)
+        self.lost || asked || (self.awaiting_key && since >= FIRST_KEYFRAME_EVERY)
     }
 }
 
@@ -973,7 +973,7 @@ impl Receiving {
         // rather than at the next 20 ms tick, so frames reach the decoder
         // as evenly as they came.
         if marker {
-            incoming.lost |= deliver(incoming, connection, &self.frames, &self.keyframes, now);
+            deliver(incoming, connection, &self.frames, &self.keyframes, now);
         }
         Ok(true)
     }
@@ -1063,12 +1063,9 @@ impl Receiving {
                 }
                 continue;
             };
-            // A frame put together as its last packet came was lost, or one
-            // put together now.
-            let mut lost = std::mem::take(&mut incoming.lost);
-            lost |= deliver(incoming, connection, &self.frames, &self.keyframes, now);
+            deliver(incoming, connection, &self.frames, &self.keyframes, now);
             ask_missing(connection, ssrc, incoming, now).await?;
-            if incoming.keyframe_due(lost, &self.keyframes) {
+            if incoming.keyframe_due(&self.keyframes) {
                 incoming.asked = Instant::now();
                 incoming.counts.keyframes_asked += 1;
                 incoming.inbound.plis += 1;
@@ -1117,20 +1114,19 @@ impl Receiving {
 
 /// Puts `incoming`'s frames together from the packets ready in sequence,
 /// decrypts them and hands them to the decoder, each with when it was
-/// whole. Says whether one was lost, for a keyframe to be asked for; one
-/// handed on answers what the decoder asked in `keyframes`.
+/// whole. Notes when one was lost, for a keyframe to be asked for; one
+/// handed on answers that, and what the decoder asked in `keyframes`.
 fn deliver(
     incoming: &mut Incoming,
     connection: &mut Connection,
     frames: &channel::SyncSender<VideoFrame>,
     keyframes: &KeyframeAsks,
     now: std::time::Instant,
-) -> bool {
+) {
     let Some(assembler) = incoming.assembler.as_mut() else {
-        return false;
+        return;
     };
     let codec = assembler.codec();
-    let mut lost = false;
     let (ready, skipped) = incoming.reorder.ready(now);
     incoming.inbound.lost += skipped;
     incoming.counts.given_up += skipped;
@@ -1141,7 +1137,7 @@ fn deliver(
             incoming.orientation = orientation;
         }
         let pushed = assembler.push(&held.packet());
-        lost |= pushed.lost;
+        incoming.lost |= pushed.lost;
         incoming.inbound.dropped += u64::from(pushed.lost);
         let Some(frame) = pushed.frame else { continue };
         incoming.counts.frames += 1;
@@ -1156,7 +1152,7 @@ fn deliver(
             incoming.counts.undecryptable += 1;
             incoming.inbound.undecryptable += 1;
             assembler.wait_for_keyframe();
-            lost = true;
+            incoming.lost = true;
             continue;
         };
         if frame.keyframe {
@@ -1179,13 +1175,14 @@ fn deliver(
             assembler.wait_for_keyframe();
             incoming.counts.behind += 1;
             incoming.inbound.dropped += 1;
-            lost = true;
+            incoming.lost = true;
             if asked {
                 keyframes.ask(incoming.user);
             }
+        } else if keyframe {
+            incoming.lost = false;
         }
     }
-    lost
 }
 
 /// Asks again for the packets of `incoming`, on `ssrc`, that are missing
@@ -1345,16 +1342,26 @@ mod tests {
         incoming.wanted = true;
         incoming.asked = Instant::now();
         frames.keyframes.ask(7);
-        assert!(!incoming.keyframe_due(false, &receiving.keyframes));
+        assert!(!incoming.keyframe_due(&receiving.keyframes));
         incoming.asked = Instant::now() - KEYFRAME_REQUESTS;
-        assert!(incoming.keyframe_due(false, &receiving.keyframes));
-        assert!(!incoming.keyframe_due(false, &receiving.keyframes), "once");
+        assert!(incoming.keyframe_due(&receiving.keyframes));
+        assert!(!incoming.keyframe_due(&receiving.keyframes), "once");
+        // A frame lost too soon after the last request is asked for later,
+        // and again until a keyframe comes: forgotten, the old picture
+        // stayed until the sender's next frame said so again.
+        incoming.lost = true;
+        incoming.asked = Instant::now();
+        assert!(!incoming.keyframe_due(&receiving.keyframes));
+        incoming.asked = Instant::now() - KEYFRAME_REQUESTS;
+        assert!(incoming.keyframe_due(&receiving.keyframes));
+        assert!(incoming.keyframe_due(&receiving.keyframes), "none came");
         // Out of sight, it's asked for nothing, then or later.
         incoming.wanted = false;
         frames.keyframes.ask(7);
-        assert!(!incoming.keyframe_due(true, &receiving.keyframes));
+        assert!(!incoming.keyframe_due(&receiving.keyframes));
         incoming.wanted = true;
-        assert!(!incoming.keyframe_due(false, &receiving.keyframes));
+        incoming.lost = false;
+        assert!(!incoming.keyframe_due(&receiving.keyframes));
     }
 
     #[test]

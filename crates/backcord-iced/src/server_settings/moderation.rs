@@ -612,7 +612,7 @@ impl<'a> View<'a> {
             8.0,
         ));
         let words = format!("{}, {name}", tr("Verification Level"));
-        key_button(words, theme.accent, 8.0, opens, face)
+        key_button(words, theme.text, 8.0, opens, face)
     }
 
     /// The verification levels over a Community server's DM and Spam
@@ -699,7 +699,7 @@ impl<'a> View<'a> {
         .padding(0)
         .on_press(back.clone())
         .style(|_, _| button::Style::default());
-        press(tr("Back"), Role::Button, look.theme.accent, Some(back))
+        press(tr("Back"), Role::Button, look.theme.text, Some(back))
             .round(4.0, 2.0)
             .wrap(face)
     }
@@ -766,7 +766,7 @@ impl<'a> View<'a> {
         });
         let face = key_button(
             title,
-            theme.accent,
+            theme.text,
             8.0,
             Some(message(Event::Drop(which))),
             face,
@@ -1173,7 +1173,7 @@ impl<'a> View<'a> {
         ));
         let row = key_button(
             user.name.as_str(),
-            theme.accent,
+            theme.text,
             8.0,
             Some(ban(BanInput::Open(user.id.clone()))),
             row,
@@ -1523,7 +1523,7 @@ impl<'a> View<'a> {
         let base = press(
             format!("{search}, {}", chosen.name),
             Role::List { open },
-            theme.accent,
+            theme.text,
             enabled.then(|| toggle.clone()),
         )
         .closes(open.then(|| toggle.clone()))
@@ -1542,7 +1542,7 @@ impl<'a> View<'a> {
                 let keys = press(
                     pick.name,
                     Role::Option { chosen: pick.on },
-                    theme.accent,
+                    theme.text,
                     Some(pick.press.clone()),
                 )
                 .closes(Some(toggle.clone()))
@@ -1640,7 +1640,7 @@ impl<'a> View<'a> {
         let who: Element<'a, Message> = match actor {
             Some((id, user)) => mouse_area(key_button(
                 user.name.as_str(),
-                theme.accent,
+                theme.text,
                 AVATAR / 2.0,
                 Some(message(Event::MemberLocal(people::Event::Open(id.clone())))),
                 button(face(self.cx, &user.avatar, &user.name, AVATAR))
@@ -1702,7 +1702,7 @@ impl<'a> View<'a> {
             .on_press_maybe(expandable.then(|| audit(AuditInput::Toggle(index))))
             .style(crate::controls::lit_style(open.then_some(lit), lit, 4.0));
         let toggle = expandable.then(|| audit(AuditInput::Toggle(index)));
-        let head = key_button(said, theme.accent, 4.0, toggle, head);
+        let head = key_button(said, theme.text, 4.0, toggle, head);
         let mut card = column![head];
         if open {
             let mut lines = column![].spacing(8).padding(Padding {

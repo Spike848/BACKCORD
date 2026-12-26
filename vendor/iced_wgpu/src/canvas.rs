@@ -13,6 +13,10 @@
 //! without it. So does one that changes over a [`WHOLE`]th of the window, or
 //! draws it anew.
 //!
+//! A text field's caret changes less than any of these are for: one that
+//! blinks in a window otherwise still ([`Pace::blinks`]) neither has it made
+//! nor keeps it.
+//!
 //! The environment's `BACKCORD_CANVAS=0` has it off.
 
 use crate::Renderer;
@@ -34,6 +38,14 @@ const WHOLE: u64 = 3;
 
 /// How long it stays after the last frame drawn on it.
 const KEPT: Duration = Duration::from_secs(3);
+
+/// How long after the last frame a caret's blink comes at least: each half a
+/// second, with nothing else moving.
+const APART: Duration = Duration::from_millis(400);
+
+/// How much a caret's blink changes at most, in square units, the edge drawn
+/// round it with it. The words of a clock are three times that.
+const SPECK: f32 = 200.0;
 
 /// How long none is asked for after one couldn't be made: the card may have
 /// no memory left for it.
@@ -105,6 +117,24 @@ impl Pace {
         if wait >= KEPT {
             self.row = 0;
         }
+    }
+
+    /// Whether the next frame, this long after the last, is but a caret's
+    /// blink: it changes that many `pixels` at `scale`, and nothing else
+    /// moves. One drawn anew isn't.
+    fn blinks(&self, wait: Duration, pixels: u64, scale: f32) -> bool {
+        !self.fresh && wait >= APART && pixels as f32 <= SPECK * scale * scale
+    }
+
+    /// The way of a caret's blink: on the `canvas` if there's one, but it
+    /// doesn't count towards one.
+    fn blink(&mut self, seen: Seen, canvas: bool) -> Way {
+        if canvas {
+            return self.next(seen, true, canvas);
+        }
+        self.held = None;
+        self.warm = false;
+        Way::Screen
     }
 
     /// The way of a frame that changes `little` of the last one, or not,
@@ -234,17 +264,22 @@ impl Canvas {
         held.turn += 1;
     }
 
-    /// The way of the frame `seen`, and the canvas and what fills its ground
-    /// unless it's the screen's.
+    /// The way of the frame `seen`, which changes `little` of the last one
+    /// or not, by `pixels`, and the canvas and what fills its ground unless
+    /// it's the screen's.
     fn next(
         &mut self,
         engine: &crate::Engine,
         seen: Seen,
         little: bool,
+        pixels: u64,
     ) -> Option<(Way, wgpu::Texture, Arc<Ground>)> {
         let now = Instant::now();
+        let mut blinks = false;
         if let Some(last) = self.last.replace(now) {
-            self.pace.after(now.saturating_duration_since(last));
+            let wait = now.saturating_duration_since(last);
+            self.pace.after(wait);
+            blinks = little && self.pace.blinks(wait, pixels, seen.scale);
         }
         let mut held = lock(&self.held);
         let fits = |canvas: &wgpu::Texture| {
@@ -254,13 +289,21 @@ impl Canvas {
         if held.canvas.as_ref().is_some_and(|canvas| !fits(canvas)) {
             held.canvas = None;
         }
-        let way = self.pace.next(seen, little, held.canvas.is_some());
+        let canvas = held.canvas.is_some();
+        let way = if blinks {
+            self.pace.blink(seen, canvas)
+        } else {
+            self.pace.next(seen, little, canvas)
+        };
         if way == Way::Screen {
             return None;
         }
         if let (Some(canvas), Some(ground)) = (&held.canvas, &held.ground) {
             let kept = (way, canvas.clone(), ground.clone());
-            held.used = Some(Instant::now());
+            // What only a caret draws on goes as if nothing did.
+            if !blinks {
+                held.used = Some(Instant::now());
+            }
             return Some(kept);
         }
         // It's made beside the window, whose frames go to the screen
@@ -701,7 +744,7 @@ impl Renderer {
         // as large as the window.
         let little = !meshes && damage.little();
         let Some((way, texture, filling)) =
-            canvas.next(&self.engine, seen, little)
+            canvas.next(&self.engine, seen, little, damage.pixels())
         else {
             count(|drawn| drawn.screen += 1);
             return false;

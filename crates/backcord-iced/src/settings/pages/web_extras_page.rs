@@ -12,10 +12,14 @@ use iced::{
     widget::{row, text},
 };
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Here, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     ctx::Cx,
@@ -85,6 +89,36 @@ impl WebExtras {
             WebExtras::YoutubeAdBlock => PluginGroup::Media,
             WebExtras::PagePreview => PluginGroup::Reading,
         }
+    }
+}
+
+impl BatchPlugin for WebExtras {
+    const BACKUP: &'static [Backed] = &[
+        ("hide_eyes", Safe, &[("eyes_picture", Ask)]),
+        (
+            "browser_share",
+            Ask,
+            &[
+                ("share_port", Ask),
+                ("share_key", Here),
+                ("share_password", Here),
+                ("share_fps", Ask),
+            ],
+        ),
+        ("youtube_ad_block", Safe, &[]),
+        ("page_preview", Ask, &[]),
+    ];
+
+    fn home(self) -> Option<Section> {
+        match self {
+            WebExtras::HideEyes | WebExtras::BrowserShare => Some(Section::Voice),
+            WebExtras::YoutubeAdBlock | WebExtras::PagePreview => None,
+        }
+    }
+
+    /// The share's server goes with the main window's shares.
+    fn main_window_only(self) -> bool {
+        self == WebExtras::BrowserShare
     }
 }
 
@@ -217,24 +251,6 @@ fn field<'a>(
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn web_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        WebExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::WebExtras(Setting::On(*plugin, !on)),
-                    Some(Extra::WebExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn web_extras_extra(
         self,

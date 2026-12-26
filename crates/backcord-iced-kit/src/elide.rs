@@ -29,7 +29,9 @@ use iced::{
     window,
 };
 
-use crate::fonts::REGULAR;
+use iced_wgpu::{ghost::Held, swap::Shape};
+
+use crate::{fonts::REGULAR, tile::Lamp, widgets::parts};
 
 type Renderer = iced::Renderer;
 
@@ -69,6 +71,8 @@ pub struct Elide<'a> {
     stops: Vec<Color>,
     /// Those colours run through the letters and back.
     flows: bool,
+    /// What lights it, and its ink while it does.
+    lamp: Option<(Lamp, Color)>,
 }
 
 /// One line of `content`, cut to its room: its line breaks show as spaces.
@@ -90,6 +94,7 @@ pub fn elide<'a>(content: impl Into<Cow<'a, str>>) -> Elide<'a> {
         mark_ink: Color::WHITE,
         stops: Vec::new(),
         flows: false,
+        lamp: None,
     }
 }
 
@@ -175,6 +180,14 @@ impl<'a> Elide<'a> {
         self
     }
 
+    /// In `ink` while `lamp` is lit, its own colour otherwise: a part of the
+    /// window that the lamp has painted alone ([`parts`]). Not for one in a
+    /// gradient's colours.
+    pub fn lit(mut self, lamp: Lamp, ink: Color) -> Self {
+        self.lamp = Some((lamp, ink));
+        self
+    }
+
     /// The glow in `ink` rather than the text's own colour.
     pub fn glow_ink(mut self, ink: Color) -> Self {
         self.glow_ink = Some(ink);
@@ -217,6 +230,8 @@ struct State {
     /// When its gradient began to flow, and how far through a run it is.
     began: Option<Instant>,
     phase: f32,
+    /// Its words, as what lights them has them painted alone.
+    key: parts::Key,
 }
 
 /// A gradient's text, its letters' colours in its spans.
@@ -510,6 +525,7 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             tinted: None,
             began: None,
             phase: 0.0,
+            key: parts::Key::default(),
         })
     }
 
@@ -597,6 +613,9 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             return;
         };
         let state = tree.state.downcast_mut::<State>();
+        if self.lamp.is_some() && self.stops.len() < 2 && layout.bounds().intersects(viewport) {
+            parts::told(&state.key);
+        }
         if !self.flows || self.stops.len() < 2 || !layout.bounds().intersects(viewport) {
             state.began = None;
             state.phase = 0.0;
@@ -674,7 +693,33 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             } else {
                 self.color
             };
-            renderer.fill_paragraph(&state.shown, iced::Point::new(x, y), ink, clip);
+            let at = iced::Point::new(x, y);
+            // Out of view it reads no lamp: what isn't seen asks for no redraw.
+            let lamp = self.lamp.as_ref().filter(|_| bounds.intersects(viewport));
+            if let Some((lamp, lit)) = lamp {
+                let (quiet, lit) = (ink, *lit);
+                let alone = parts::drawn_alone(&state.key);
+                let ink = if lamp.lit_for(alone) { lit } else { quiet };
+                if alone {
+                    let words = Held::new(&state.shown);
+                    let shapes = vec![Shape::Text(words.clone(), at, ink, clip)];
+                    parts::draw(&state.key, renderer, shapes, || {
+                        let lamp = lamp.clone();
+                        std::rc::Rc::new(move |now| {
+                            let ink = if lamp.lit_for(true) { lit } else { quiet };
+                            parts::Painted {
+                                shapes: vec![Shape::Text(words.clone(), at, ink, clip)],
+                                // Who turns the lamp asks for the frame.
+                                due: Some(now),
+                            }
+                        })
+                    });
+                } else {
+                    renderer.fill_paragraph(&state.shown, at, ink, clip);
+                }
+            } else {
+                renderer.fill_paragraph(&state.shown, at, ink, clip);
+            }
         } else if let Some(tinted) = state.tinted.as_ref().filter(|tinted| {
             // As its colours flow each frame has others, and while it fades,
             // or is kept to fade once it's gone, the GPU's renderer takes

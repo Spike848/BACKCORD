@@ -104,6 +104,28 @@ fn words_of(reach: Reach) -> Option<&'static str> {
     }
 }
 
+/// The address the tests have this computer reach the voice server from.
+static PRETENDED: std::sync::Mutex<Option<std::net::IpAddr>> = std::sync::Mutex::new(None);
+
+/// Has the way to the voice server leave from `address` now, as after a
+/// switch of network, or from its own again with none. For the tests: with
+/// the fake Discord only, elsewhere it does nothing. [`nudge`] then has the
+/// call look.
+pub fn pretend_address(address: Option<std::net::IpAddr>) {
+    if cfg!(test) || crate::client::test_server().is_some() {
+        *PRETENDED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = address;
+    }
+}
+
+/// The address the tests set, if one is.
+pub(crate) fn pretended_address() -> Option<std::net::IpAddr> {
+    *PRETENDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Has the system tell of the network's changes, once for the process.
 pub(crate) fn watch() {
     static ONCE: std::sync::Once = std::sync::Once::new();

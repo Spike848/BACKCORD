@@ -12,6 +12,7 @@ use iced::{
 };
 
 use super::{Event, field_look, forget, link};
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{Kind, action, field},
@@ -247,7 +248,13 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     .padding(0)
     .width(Length::Fill)
     .on_press_maybe(open.then_some(Message::SignIn(Event::RegisterConsent)))
-    .style(|_, _| button::Style::default());
+    .style(|_, _| button::Style::default())
+    .by_keys_as(
+        tr("I have read and agree to Discord's Terms of Service and Privacy Policy."),
+        crate::widgets::press::Role::Switch(form.consent),
+        theme.text,
+        open,
+    );
     let mut consent = column![terms].spacing(8).width(Length::Fill);
     if let Some(words) = said("consent") {
         consent = consent.push(words);

@@ -3,7 +3,7 @@
 //! buttons and the card of what it found. While one is open nothing under
 //! it takes a click or a key.
 
-use crate::widgets::scroll_view;
+use crate::widgets::{ghost, motion, scroll_view};
 use iced::{
     Alignment, Element, Length,
     widget::{column, container, opaque, row, stack, text},
@@ -187,8 +187,16 @@ pub fn panel<'a, M: Clone + 'a>(
     if let Some(height) = height {
         card = card.height(height);
     }
-    opaque(stack![
+    let panel = opaque(stack![
         crate::controls::dimmed(on_outside, PANEL_DIM),
         container(crate::widgets::motion::grow(opaque(card))).center(Length::Fill)
-    ])
+    ]);
+    inner(panel, "panel")
+}
+
+/// `dialog`, over a screen or a popup that's open and stays: it opens and
+/// closes by itself there, `place` naming it, one at a time in the window.
+pub fn inner<'a, M: 'a>(dialog: Element<'a, M>, place: &'static str) -> Element<'a, M> {
+    let dialog = motion::opens(dialog, motion::Kind::Popup);
+    ghost::shuts(dialog, place, 0, motion::Kind::Popup)
 }

@@ -11,10 +11,14 @@ use iced::{
     widget::{row, text},
 };
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Here, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     ctx::Cx,
@@ -86,6 +90,42 @@ impl SystemTools {
 
     pub fn group(self) -> PluginGroup {
         PluginGroup::Tools
+    }
+}
+
+impl BatchPlugin for SystemTools {
+    const BACKUP: &'static [Backed] = &[
+        ("cli_actions", Ask, &[]),
+        ("authenticator", Safe, &[("totp_keys", Here)]),
+        (
+            "memory_ceiling",
+            Ask,
+            &[("memory_mb", Ask), ("memory_hard", Ask)],
+        ),
+        ("startup_integrity", Safe, &[]),
+        (
+            "vless_tunnel",
+            Ask,
+            &[
+                ("vless_link", Here),
+                ("vless_xray", Here),
+                ("vless_port", Ask),
+            ],
+        ),
+    ];
+
+    fn home(self) -> Option<Section> {
+        match self {
+            SystemTools::CliActions | SystemTools::MemoryCeiling => Some(Section::Tools),
+            SystemTools::Authenticator | SystemTools::Integrity | SystemTools::VlessTunnel => {
+                Some(Section::Security)
+            }
+        }
+    }
+
+    /// The memory ceiling answers to one window.
+    fn main_window_only(self) -> bool {
+        self == SystemTools::MemoryCeiling
     }
 }
 
@@ -167,24 +207,6 @@ fn field<'a>(
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn system_tools_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        SystemTools::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::SystemTools(Setting::On(*plugin, !on)),
-                    Some(Extra::SystemTools(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     #[allow(
         clippy::too_many_lines,

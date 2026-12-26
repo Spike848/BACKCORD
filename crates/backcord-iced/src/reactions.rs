@@ -16,6 +16,7 @@ use iced::{
     },
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self, bar, lit_style},
@@ -121,7 +122,8 @@ impl<'a> View<'a> {
         let close = button(self.cx.look.glyph(Icon::X, 18, theme.secondary).boxed(28))
             .padding(0)
             .on_press(Message::Reactions(Event::Close))
-            .style(lit_style(None, theme.hover, 6.0));
+            .style(lit_style(None, theme.hover, 6.0))
+            .by_keys(backcord_iced_kit::i18n::tr("Close"), theme.text);
         let close = iced::widget::tooltip(
             close,
             controls::tip(theme, backcord_iced_kit::i18n::tr("Close")),
@@ -351,6 +353,7 @@ impl<'a> View<'a> {
                 .color(theme.text),
         );
         let (active, hover) = (theme.active, theme.hover);
+        let named = format!("{}, {count}", name.unwrap_or(&key));
         column![
             button(
                 container(face)
@@ -375,7 +378,13 @@ impl<'a> View<'a> {
                 },
                 border: crate::style::round(8),
                 ..Default::default()
-            }),
+            })
+            .by_keys_as(
+                named,
+                crate::widgets::press::Role::Option { chosen },
+                theme.text,
+                true,
+            ),
             Space::new().height(8),
         ]
         .into()

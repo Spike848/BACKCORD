@@ -19,6 +19,7 @@ use iced::{
     widget::{button, column, container, rich_text, row, span, text, tooltip},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, Kind},
@@ -281,7 +282,11 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         button(container(ctx.look.glyph(Icon::X, 16, theme.secondary)).center(24))
             .padding(0)
             .on_press(send(Event::Dismiss))
-            .style(controls::lit_style(None, theme.hover, 6.0)),
+            .style(controls::lit_style(None, theme.hover, 6.0))
+            .by_keys(
+                backcord_iced_kit::i18n::tr("Dismiss device suggestion"),
+                theme.text,
+            ),
         controls::tip(
             theme,
             backcord_iced_kit::i18n::tr("Dismiss device suggestion"),

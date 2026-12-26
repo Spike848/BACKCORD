@@ -21,6 +21,7 @@ use iced::{
     widget::{Space, button, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls,
@@ -207,7 +208,7 @@ fn found_card<'a>(
         .width(Length::Fill)
         .on_press(Message::Link(link.url(), Point::ORIGIN))
         .style(controls::outlined_lit_style(rest, lit, edge, edge, 8.0))
-        .into()
+        .by_keys(tr("Go to message"), theme.text)
 }
 
 /// A message gone, or that this account can't see.

@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
     camera::{self, Opening},
+    clock::{Look, look, slept_through},
     discord_audio::{self, Capture, Hearing, Speakers},
     discord_video::{Filming, Watching as Cameras},
     ring::{Ringer, Tone},
@@ -75,11 +76,85 @@ fn taken_over(snapshot: &Snapshot, me: &str, before: &str) -> bool {
     })
 }
 
-/// Whether the computer slept so long between two looks that the call ended
-/// meanwhile, `since` and `awake` being the time between them with and
-/// without its sleep.
-fn slept_through(since: Duration, awake: Duration) -> bool {
-    since.saturating_sub(awake) >= GATEWAY_GRACE
+/// Whether the computer slept through the call since `looked`.
+fn slept_since(looked: Look) -> bool {
+    slept_through(looked, look())
+}
+
+/// How long a call the computer slept through has to come back: less than its
+/// connection waits to be told where to go (`call_connection.rs`).
+const WAKE_GRACE: Duration = Duration::from_secs(80);
+/// How long a gateway that dropped nothing is given to notice that its
+/// connection died asleep: its probe takes five seconds.
+const WAKE_PROBE: Duration = Duration::from_secs(8);
+/// How long Discord may take to tell a new session of a DM's call.
+const WAKE_CALL: Duration = Duration::from_secs(10);
+/// How long after a failed try to come back the next one is.
+const WAKE_RETRY: Duration = Duration::from_secs(5);
+/// How long the call says it's back muted, unless unmuted sooner.
+const WAKE_SAID: Duration = Duration::from_secs(60);
+/// What it says.
+const BACK_MUTED: &str = "The computer went to sleep. You're back in the call, muted.";
+
+/// A call the computer slept through, until it's back.
+struct Waking {
+    at: std::time::Instant,
+    /// Since when Discord is known to answer, and who is in voice with it.
+    answers: Option<std::time::Instant>,
+    /// Not before then, after a try that failed.
+    next: Option<std::time::Instant>,
+}
+
+/// Whether the gateway is known to answer, `since` after waking: it came
+/// back meanwhile, or noticed nothing wrong. What it said last may be from
+/// before the sleep.
+fn answers(since: Duration, health: &backcord_discord::gateway_stats::Health) -> bool {
+    let recent = |ago: &Duration| *ago < since;
+    let back = [health.resumed, health.began]
+        .into_iter()
+        .flatten()
+        .filter(recent)
+        .min();
+    let dropped = health.dropped.map(|(ago, _)| ago).filter(recent);
+    match (back, dropped) {
+        (Some(back), Some(dropped)) => back < dropped,
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
+        (None, None) => since >= WAKE_PROBE,
+    }
+}
+
+/// What becomes of a call the computer slept through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AfterSleep {
+    Waits,
+    Returns,
+    Over,
+}
+
+/// What becomes of it, Discord answering for `answered`, or not yet. It
+/// returns, but where another client took it over, or to a DM's with nobody
+/// left in it: that would start another one.
+fn after_sleep(
+    snapshot: &Snapshot,
+    guild: &str,
+    channel: &str,
+    me: &str,
+    before_session: &str,
+    answered: Option<Duration>,
+) -> AfterSleep {
+    let Some(answered) = answered else {
+        return AfterSleep::Waits;
+    };
+    if taken_over(snapshot, me, before_session) {
+        AfterSleep::Over
+    } else if guild != PRIVATE || !alone(snapshot, channel, me) {
+        AfterSleep::Returns
+    } else if answered < WAKE_CALL {
+        AfterSleep::Waits
+    } else {
+        AfterSleep::Over
+    }
 }
 
 /// What the call says about its end-to-end encryption.
@@ -1064,6 +1139,7 @@ pub(crate) async fn call(
     // From before joining, so that a move while connecting is heard.
     let mut live = discord.live();
     let asked = std::time::Instant::now();
+    let asked_look = look();
     let mut joining: Joining<'_> = Box::pin(async {
         // The key this account shows in end-to-end encryption is ready
         // before the voice server asks for it.
@@ -1167,6 +1243,13 @@ pub(crate) async fn call(
     // The microphone opening, and whether it's for another one chosen.
     let mut microphone_opening: DeviceOpening<Capture> = None;
     let mut switching_microphone = false;
+    // Unmuted before a sleep, which it connected after: muted, as a call
+    // slept through comes back.
+    if slept_since(asked_look) {
+        state.muted = true;
+        state.unmute_on_undeafen = false;
+        snapshots.send_replace(state.clone());
+    }
     // Unmuted or deafened while it connected: Discord joined it muted and
     // hearing.
     if (state.muted, state.deafened) != (true, false) {
@@ -1370,22 +1453,104 @@ pub(crate) async fn call(
         // gateway away it knows nobody in it, until the call is joined again.
         let mut known = discord_states.borrow().clone();
         // When the call last looked, with and without the computer's sleep.
-        let mut looked = (std::time::Instant::now(), crate::clock::awake());
+        let mut looked = look();
+        // The computer slept through the call, which isn't back yet.
+        let mut woke: Option<Waking> = None;
+        // Since when the call says it's back muted.
+        let mut back_said: Option<std::time::Instant> = None;
         loop {
-            // The gateway's grace doesn't count hours asleep: waking put the
-            // person back in the channel, microphone open, on its own. No
-            // error, which Anti-Disconnect would join again after.
-            let now = (std::time::Instant::now(), crate::clock::awake());
-            let before = std::mem::replace(&mut looked, now);
-            if slept_through(
-                now.0.duration_since(before.0),
-                now.1.saturating_sub(before.1),
-            ) {
-                tracing::info!("the computer slept through the call; ending it");
-                break;
+            // A call slept through comes back, but muted: nobody may be at
+            // the microphone any more, nor know it's open again.
+            if slept_since(looked) {
+                tracing::info!("the computer slept through the call; it comes back muted");
+                capture = None;
+                microphone_opening = None;
+                silence_played();
+                state.muted = true;
+                state.unmute_on_undeafen = false;
+                // Nor is the camera or the screen shared again on its own.
+                opening = None;
+                if let Some(stopped) = filming.take() {
+                    stopped.stop(&mut call);
+                    crate::voice::trim_after_call();
+                }
+                state.camera_phase = CameraPhase::Off;
+                if let Some(stopped) = share.take() {
+                    stopped.stop(discord, state);
+                }
+                starting = None;
+                ringing = None;
+                join_sound = None;
+                if std::mem::take(&mut unrung) {
+                    state.warning = None;
+                }
+                following = None;
+                rejoin = false;
+                // The streams watched are asked for again with the call.
+                renewing = true;
+                dropped = true;
+                gateway_lost
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + WAKE_GRACE);
+                woke = Some(Waking {
+                    at: std::time::Instant::now(),
+                    answers: None,
+                    next: None,
+                });
+                // The gateway looks at once whether its connection lives.
+                backcord_discord::network::nudge();
+                snapshots.send_replace(state.clone());
+            }
+            looked = look();
+            if let Some(waking) = woke.as_mut()
+                && following.is_none()
+            {
+                let now = discord_states.borrow().clone();
+                let since = waking.at.elapsed();
+                if gateway_away
+                    || now.status != Status::Online
+                    || now.voice_unknown
+                    || !answers(since, &backcord_discord::gateway_stats::health())
+                {
+                    waking.answers = None;
+                } else if waking.answers.is_none() {
+                    waking.answers = Some(std::time::Instant::now());
+                }
+                let answered = waking.answers.map(|at| at.elapsed());
+                let due = waking
+                    .next
+                    .is_none_or(|next| next <= std::time::Instant::now());
+                match after_sleep(&now, guild, &channel, &me, &server.session_id, answered) {
+                    // Quietly: no error, which Anti-Disconnect would join
+                    // again after.
+                    AfterSleep::Over => {
+                        tracing::info!("the call slept through is over, or on another client");
+                        break;
+                    }
+                    _ if since >= WAKE_GRACE => {
+                        tracing::warn!("the call slept through didn't come back");
+                        if guild == PRIVATE {
+                            break;
+                        }
+                        bail!(VOICE_LOST);
+                    }
+                    AfterSleep::Returns if due => {
+                        tracing::info!("awake again; connecting the call");
+                        rejoin = false;
+                        let (mover, discord) = (call.mover(), discord.clone());
+                        let (to, room) = (guild.to_owned(), channel.clone());
+                        following = Some(if in_call(&now, &channel, &me) && !moving.moved {
+                            Box::pin(return_to(mover, discord, to, room, server.clone()))
+                        } else {
+                            Box::pin(follow_channel(mover, discord, to, room, None))
+                        });
+                    }
+                    AfterSleep::Returns | AfterSleep::Waits => {}
+                }
             }
             // A new session says who is in voice a little after it's online.
             if rejoin
+                && woke.is_none()
                 && following.is_none()
                 && !gateway_away
                 && !discord_states.borrow().voice_unknown
@@ -1462,7 +1627,7 @@ pub(crate) async fn call(
             // Someone who left or stopped sharing while the gateway was
             // away: their stream's end was never said, and its tile would
             // load for ever.
-            if !gateway_away && !rejoin && following.is_none() {
+            if !gateway_away && !rejoin && woke.is_none() && following.is_none() {
                 let now = std::time::Instant::now();
                 let mut index = 0;
                 while index < watches.len() {
@@ -1589,7 +1754,8 @@ pub(crate) async fn call(
             cameras.ask(&mut call);
             // With the gateway away nobody may be known to be in the call: its
             // people stay as they were rather than vanish.
-            if participants != state.participants && !(gateway_away && participants.is_empty()) {
+            let unknown = gateway_away || woke.is_some();
+            if participants != state.participants && !(unknown && participants.is_empty()) {
                 state.participants = participants;
                 snapshots.send_replace(state.clone());
             }
@@ -1699,7 +1865,15 @@ pub(crate) async fn call(
                 state.warning = None;
                 snapshots.send_replace(state.clone());
             }
+            if back_said.is_some_and(|at| !state.muted || at.elapsed() >= WAKE_SAID) {
+                back_said = None;
+                if state.warning.as_deref() == Some(BACK_MUTED) {
+                    state.warning = None;
+                    snapshots.send_replace(state.clone());
+                }
+            }
             let calling = guild == PRIVATE
+                && woke.is_none()
                 && !state.deafened
                 && alone(&known, &channel, &me)
                 && state.participants.iter().any(|person| !person.connected);
@@ -2022,7 +2196,11 @@ pub(crate) async fn call(
                         // The stream watched last, else this account's own.
                         Some(Command::Clip(path)) => ask_clip(state, &mut watches, &mut share, path),
                     }
-                    discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
+                    // Not before a call slept through is back, which says it
+                    // then: Discord would take this for joining it.
+                    if woke.is_none() {
+                        discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
+                    }
                     snapshots.send_replace(state.clone());
                 }
                 opened = device_opened(&mut speakers_opening, "The speakers didn't open in time.") => {
@@ -2074,7 +2252,9 @@ pub(crate) async fn call(
                             } else {
                                 error.to_string()
                             });
-                            discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
+                            if woke.is_none() {
+                                discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
+                            }
                             snapshots.send_replace(state.clone());
                         }
                     }
@@ -2095,7 +2275,9 @@ pub(crate) async fn call(
                             state.error = Some(error.to_string());
                         }
                     }
-                    discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
+                    if woke.is_none() {
+                        discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
+                    }
                     snapshots.send_replace(state.clone());
                 }
                 report = next_report(&mut share) => {
@@ -2441,8 +2623,13 @@ pub(crate) async fn call(
                         break;
                     }
                     // Someone such as a moderator disconnected this account:
-                    // the call ends now, not once the connection drops.
-                    Live::VoiceLeft { guild: left } if left == guild => {
+                    // the call ends now, not once the connection drops. After a
+                    // sleep it's Discord giving up on the sleeper instead.
+                    Live::VoiceLeft { guild: left } if left == guild && woke.is_none() => {
+                        // Said before the loop saw to the sleep.
+                        if slept_since(looked) {
+                            continue;
+                        }
                         tracing::info!("Discord disconnected this account from the voice channel");
                         bail!("You were disconnected from the voice channel.");
                     }
@@ -2498,6 +2685,8 @@ pub(crate) async fn call(
                         snapshots.send_replace(state.clone());
                         moving = Moving::to_channel();
                     }
+                    // Moved while the computer slept: it comes back there.
+                    Live::VoiceMoved { guild: moved, server: next } if moved == guild && woke.is_some() => server = next,
                     // Discord moved the call to another voice server: the
                     // call carries on there.
                     Live::VoiceMoved { guild: moved, server: next } if moved == guild => {
@@ -2554,7 +2743,7 @@ pub(crate) async fn call(
                     // Discord ended the connection to the old channel, with
                     // the server named before, or names it when asked where
                     // this account is now, as its client asks.
-                    if let Some(named) = moving.ended() {
+                    if woke.is_none() && let Some(named) = moving.ended() {
                         following = Some(Box::pin(follow_channel(
                             call.mover(),
                             discord.clone(),
@@ -2566,6 +2755,15 @@ pub(crate) async fn call(
                 }
                 result = followed(&mut following) => {
                     following = None;
+                    // Cut off by a sleep, which is seen to first.
+                    if slept_since(looked) {
+                        continue;
+                    }
+                    if let (Err(why), Some(waking)) = (&result, woke.as_mut()) {
+                        tracing::info!(?why, "the call slept through isn't back yet; trying again");
+                        waking.next = Some(std::time::Instant::now() + WAKE_RETRY);
+                        continue;
+                    }
                     match result {
                         Ok((next, unmute)) => {
                             // Why the old connection ended, said meanwhile:
@@ -2575,6 +2773,10 @@ pub(crate) async fn call(
                             on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&server.endpoint);
                             dropped = false;
                             moving = Moving::default();
+                            if woke.take().is_some() && state.muted && alarm_said.is_none() {
+                                state.warning = Some(BACK_MUTED.to_owned());
+                                back_said = Some(std::time::Instant::now());
+                            }
                             if unmute {
                                 discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
                             }
@@ -2596,7 +2798,10 @@ pub(crate) async fn call(
                         }
                     }
                 }
-                () = &mut lost, if dropped && following.is_none() && !gateway_away && !rejoin => {
+                () = &mut lost, if dropped && woke.is_none() && following.is_none() && !gateway_away && !rejoin => {
+                    if slept_since(looked) {
+                        continue;
+                    }
                     // Discord still counts this account in the call, so its
                     // voice server gave the session up (4006), or the network
                     // was away: the call goes back to its server, or asks for
@@ -2604,7 +2809,7 @@ pub(crate) async fn call(
                     // disconnected, which takes the account out of the call.
                     let lately = asked_again.is_some_and(|at| at.elapsed() < ASK_AGAIN);
                     if !moving.asks(lately) || !in_call(&discord_states.borrow(), &channel, &me) {
-                        bail!("Discord voice disconnected. Join again to reconnect.");
+                        bail!(VOICE_LOST);
                     }
                     tracing::info!("the voice connection is lost; asking for the call again");
                     asked_again = Some(tokio::time::Instant::now());
@@ -2617,7 +2822,15 @@ pub(crate) async fn call(
                         Box::pin(return_to(mover, discord, guild, channel, server.clone()))
                     });
                 }
-                () = &mut gateway_lost, if gateway_away => bail!(GATEWAY_LOST),
+                () = &mut gateway_lost, if gateway_away => {
+                    if slept_since(looked) {
+                        continue;
+                    }
+                    if woke.is_some() && guild == PRIVATE {
+                        break;
+                    }
+                    bail!(GATEWAY_LOST);
+                }
                 changed = discord_states.changed() => {
                     if changed.is_err() {
                         bail!(GATEWAY_LOST);
@@ -2681,6 +2894,7 @@ pub(crate) async fn call(
 /// How long after no speakers opened they're tried again.
 const SPEAKERS_RETRY: Duration = Duration::from_secs(5);
 const GATEWAY_LOST: &str = "Lost the connection to Discord. Join again when it's back.";
+const VOICE_LOST: &str = "Discord voice disconnected. Join again to reconnect.";
 const NO_SPEAKERS: &str =
     "BACKCORD can't open any speakers, so you can't hear the call yet. It keeps trying.";
 const SPEAKERS_NOT_SWITCHED: &str =

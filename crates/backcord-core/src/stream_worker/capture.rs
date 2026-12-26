@@ -1,0 +1,893 @@
+//! Filming what is shared: a screen, window, camera or video file, and the
+//! test pattern.
+
+use super::*;
+
+/// The longest a wait for a frame goes without looking whether to stop: a
+/// blank stream's frames are a second apart.
+const STOP_CHECK: Duration = Duration::from_millis(50);
+
+/// Sleeps until the next frame is due, or returns false once told to stop.
+fn next_frame(started: Instant, frame: u64, fps: u32, stop: &AtomicBool) -> bool {
+    let due = started + Duration::from_secs(frame) / fps;
+    while !stop.load(Ordering::Relaxed) {
+        let wait = due.saturating_duration_since(Instant::now());
+        if wait.is_zero() {
+            return true;
+        }
+        std::thread::sleep(wait.min(STOP_CHECK));
+    }
+    false
+}
+
+/// Whether what's shared, `current`, is captured again for a change of
+/// quality: its frames fit another size (`resized`), a camera films at
+/// another rate (`paced`), or the pointer shows or hides (`cursor`). A
+/// camera and a video file have no pointer, and the portal's dialog
+/// (`portal`) would ask again what to share, so there it waits for the next
+/// stream. A screen and a file take another rate as they are.
+pub(super) fn captured_again(
+    current: &Source,
+    resized: bool,
+    paced: bool,
+    cursor: bool,
+    portal: bool,
+) -> bool {
+    let camera = matches!(current, Source::Camera(_));
+    resized
+        || (paced && camera)
+        || (cursor && !portal && !camera && !matches!(current, Source::File(_)))
+}
+
+/// Whether a shared file's picture due `at` goes out at `fps` a second at
+/// most; `next` is when the next may, moved on when it does. A picture a
+/// little early still goes, as files' times are rounded.
+pub(super) fn paced(next: &mut Option<Instant>, at: Instant, fps: u32) -> bool {
+    let interval = Duration::from_secs(1) / fps.max(1);
+    let due = next.unwrap_or(at);
+    if at + interval / 4 < due {
+        return false;
+    }
+    *next = Some((due + interval).max(at));
+    true
+}
+
+pub(super) fn test_pattern(
+    mut sink: Sink,
+    width: u32,
+    height: u32,
+    stop: &AtomicBool,
+    report: &mut dyn FnMut(Report),
+) -> Result<()> {
+    let (width, height) = (width.min(640), height.min(360));
+    report(Report::Sharing { width, height });
+    let started = Instant::now();
+    let mut frame = 0u64;
+    let mut rgba = vec![0; (width * height * 4) as usize];
+    let mut picture = I420Buffer::new(width, height);
+    while next_frame(started, frame, sink.fps, stop) {
+        let shift = (frame * 4) as u32;
+        for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+            let (x, y) = (index as u32 % width, index as u32 / width);
+            let bar = ((x + shift) * 8 / width) % 8;
+            let level = 255 - (y * 128 / height) as u8;
+            let on = |bit: u32| if bar & bit != 0 { level } else { 32 };
+            pixel.copy_from_slice(&[on(4), on(2), on(1), 255]);
+        }
+        let (y_stride, u_stride, v_stride) = picture.strides();
+        let (y, u, v) = picture.data_mut();
+        // libyuv names formats by their order in a little-endian word: its
+        // ABGR is R, G, B, A in memory.
+        yuv_helper::abgr_to_i420(
+            &rgba,
+            width * 4,
+            y,
+            y_stride,
+            u,
+            u_stride,
+            v,
+            v_stride,
+            width as i32,
+            height as i32,
+        );
+        sink.frame(&mut picture, Instant::now())?;
+        // Colour bars are all it shares.
+        let _switch = sink.check(report)?;
+        frame += 1;
+    }
+    Ok(())
+}
+
+/// A blank stream's width and height: 2 by 2, the smallest picture H264
+/// takes, as its colour comes in 2 by 2 blocks; one line can't be encoded.
+pub(super) const BLANK_SIZE: u32 = 2;
+
+/// Shares [`Source::Blank`]: the same black picture, at the sink's rate.
+pub(super) fn blank(
+    mut sink: Sink,
+    stop: &AtomicBool,
+    report: &mut dyn FnMut(Report),
+) -> Result<()> {
+    report(Report::Sharing {
+        width: BLANK_SIZE,
+        height: BLANK_SIZE,
+    });
+    let started = Instant::now();
+    let mut frame = 0u64;
+    let mut picture = I420Buffer::new(BLANK_SIZE, BLANK_SIZE);
+    let (y, u, v) = picture.data_mut();
+    // Black in the limited range video uses.
+    y.fill(16);
+    u.fill(128);
+    v.fill(128);
+    while next_frame(started, frame, sink.fps, stop) {
+        sink.frame(&mut picture, Instant::now())?;
+        sink.check_blank(report)?;
+        frame += 1;
+    }
+    Ok(())
+}
+
+// libwebrtc asks the screen sharing portal over D-Bus through GIO, but
+// webrtc-sys only compiles against its headers.
+#[cfg(target_os = "linux")]
+#[link(name = "gio-2.0")]
+#[link(name = "gobject-2.0")]
+#[link(name = "glib-2.0")]
+unsafe extern "C" {
+    fn g_main_context_iteration(
+        context: *mut std::ffi::c_void,
+        may_block: std::ffi::c_int,
+    ) -> std::ffi::c_int;
+}
+
+/// Runs what's due on GLib's main context. The portal's D-Bus replies arrive
+/// there, and nothing else runs it in this process: without this the
+/// dialog never opens.
+fn run_glib() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: the default context; only the capture thread iterates it.
+    while unsafe { g_main_context_iteration(std::ptr::null_mut(), 0) } != 0 {}
+}
+
+#[derive(Default)]
+struct Captured {
+    size: Option<(u32, u32)>,
+    /// Capture stopped for good, or a frame couldn't be sent.
+    failed: Option<String>,
+    /// How far into itself a video file is, in milliseconds.
+    place: u64,
+    /// The last picture of a screen or window, while nobody sees the preview
+    /// ([`Sink::draw_hidden`]).
+    hidden: Option<I420Buffer>,
+    /// When a camera last gave a picture, or has to by; none for the rest,
+    /// which give none while nothing moves.
+    pictured: Option<Instant>,
+}
+
+/// How long a camera shared may give no picture, once it filmed.
+const CAMERA_STALLED: Duration = Duration::from_secs(5);
+
+impl Captured {
+    /// A camera unplugged says nothing: its pictures stop, and the stream
+    /// stayed live on the last one.
+    fn look(&mut self) {
+        if self
+            .pictured
+            .is_some_and(|at| at.elapsed() >= CAMERA_STALLED)
+        {
+            self.failed
+                .get_or_insert_with(|| "Your camera stopped giving pictures.".into());
+        }
+    }
+}
+
+pub(super) fn capture_screen(
+    source: Source,
+    sink: Sink,
+    mut max_width: u32,
+    mut max_height: u32,
+    stop: &AtomicBool,
+    report: &mut dyn FnMut(Report),
+) -> Result<()> {
+    let mut fps = sink.fps;
+    let mut sink = sink;
+    sink.sound_of(&source);
+    let sink = Arc::new(Mutex::new(sink));
+    // What's shared, to capture again at another quality.
+    let mut current = source.clone();
+    let mut capture = Capture::start(source, &sink, max_width, max_height, 0)?;
+    // A screen, window or camera to share in its place, until it gives a
+    // picture, and what it is.
+    let mut switching: Option<(Capture, Source)> = None;
+    let mut started = Instant::now();
+    let mut frame = 0u64;
+    let mut reported = None;
+    while next_frame(started, frame, fps, stop) {
+        run_glib();
+        capture.capture_frame();
+        if let Some((next, _)) = &mut switching {
+            next.capture_frame();
+        }
+        frame += 1;
+        // Late by more than a frame: carry on from now rather than catch
+        // up in a burst, which shows as stutter.
+        let due_now = (started.elapsed().as_secs_f64() * f64::from(fps)) as u64;
+        if due_now > frame + 1 {
+            frame = due_now;
+        }
+        let mut seen = capture.seen();
+        seen.look();
+        if seen.hidden.is_some() {
+            // In this order, as the capturer takes them.
+            sink.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .draw_hidden(&mut seen.hidden);
+        }
+        if let Some(failure) = &seen.failed {
+            bail!(if reported.is_none() && portal_picks() {
+                "Screen sharing was cancelled, or this desktop has no screen sharing dialog."
+                    .to_owned()
+            } else {
+                failure.clone()
+            });
+        }
+        if seen.size != reported
+            && let Some((width, height)) = seen.size
+        {
+            reported = seen.size;
+            report(Report::Sharing { width, height });
+        }
+        drop(seen);
+        if let Some((next, _)) = &switching {
+            let mut seen = next.seen();
+            seen.look();
+            if let Some(failure) = &seen.failed {
+                if matches!(current, Source::Camera(_)) && capture._camera.is_none() {
+                    bail!(failure.clone());
+                }
+                tracing::info!(failure, "sharing the same screen or window");
+                drop(seen);
+                switching = None;
+            } else if seen.size.is_some() {
+                drop(seen);
+                let (next, source) = switching.take().expect("switching");
+                capture = next;
+                // Discord shows what's shared now, and hears its sound.
+                let mut sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                sink.sound_of(&source);
+                current = source;
+                if sink.streaming {
+                    sink.preview_due = Some(Instant::now());
+                }
+            }
+        }
+        let (switch, requested, now_fps, recapture) = {
+            let mut sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let switch = sink.check(report)?;
+            let recapture = std::mem::take(&mut sink.recapture);
+            (switch, sink.requested.take(), sink.fps, recapture)
+        };
+        let repaced = now_fps != fps;
+        if repaced {
+            // The new rate's frames are counted from now.
+            fps = now_fps;
+            started = Instant::now();
+            frame = 0;
+        }
+        // Another quality: what's shared, captured again where that takes
+        // it, unless something else takes its place anyway.
+        let resized = requested.is_some_and(|size| size != (max_width, max_height));
+        if let Some(size) = requested {
+            (max_width, max_height) = size;
+        }
+        let asked = switch.is_some();
+        let switch = switch.or_else(|| {
+            // What takes its place already, if something does.
+            captured_again(&current, resized, repaced, recapture, portal_picks()).then(|| {
+                switching
+                    .as_ref()
+                    .map_or_else(|| current.clone(), |(_, next)| next.clone())
+            })
+        });
+        if let Some(source) = switch {
+            // A switch asked for while another waits replaces it.
+            switching = None;
+            // The same camera at another size: many can't be opened twice, so
+            // the one filming closes first.
+            if matches!(source, Source::Camera(_)) && source == current {
+                capture._camera = None;
+                capture.seen().pictured = None;
+            }
+            // A video file only captured at another size goes on from where
+            // it is: it used to start over for everyone watching.
+            let from = if !asked && source == current {
+                capture.seen().place
+            } else {
+                0
+            };
+            match Capture::start(source.clone(), &sink, max_width, max_height, from) {
+                Ok(next) => switching = Some((next, source)),
+                // With the one filming closed there's nothing to go back to.
+                Err(error) if matches!(current, Source::Camera(_)) && capture._camera.is_none() => {
+                    return Err(error);
+                }
+                Err(error) => tracing::warn!(
+                    error = format!("{error:#}"),
+                    "sharing the same screen or window"
+                ),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A video file streamed from disk, read as FFmpeg asks for it.
+struct OnDisk(std::io::BufReader<std::fs::File>);
+
+impl OnDisk {
+    fn open(path: &std::path::Path) -> Result<Self> {
+        let file = std::fs::File::open(path)
+            .with_context(|| format!("could not read {}", path.display()))?;
+        Ok(Self(std::io::BufReader::new(file)))
+    }
+}
+
+impl std::io::Read for OnDisk {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        std::io::Read::read(&mut self.0, buffer)
+    }
+}
+
+impl std::io::Seek for OnDisk {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        std::io::Seek::seek(&mut self.0, to)
+    }
+}
+
+impl crate::video::Source for OnDisk {
+    fn size(&mut self) -> Option<u64> {
+        self.0.get_ref().metadata().ok().map(|file| file.len())
+    }
+}
+
+/// A capturer sending a screen's, window's or camera's frames to the sink.
+struct Capture {
+    /// A screen's or window's, which gives a frame when asked.
+    capturer: Option<livekit::webrtc::desktop_capturer::DesktopCapturer>,
+    /// A camera's, which sends its frames from its own thread.
+    _camera: Option<crate::camera::Camera>,
+    /// A video file's, which plays on its own thread.
+    _file: Option<FilePlayer>,
+    captured: Arc<Mutex<Captured>>,
+}
+
+/// A video file shared: its thread, stopped and joined when dropped.
+struct FilePlayer {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for FilePlayer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Capture {
+    /// Starts capturing `source`, fitting its frames in `max_width` by
+    /// `max_height`; where [`portal_picks`], a screen or window the system's
+    /// dialog picks. A video file plays from `from`, in milliseconds.
+    fn start(
+        source: Source,
+        sink: &Arc<Mutex<Sink>>,
+        max_width: u32,
+        max_height: u32,
+        from: u64,
+    ) -> Result<Self> {
+        let cursor = sink
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .cursor;
+        if let Source::Camera(id) = &source {
+            return Self::camera(id, sink, max_width, max_height);
+        }
+        if let Source::File(path) = &source {
+            return Self::file(path, sink, max_width, max_height, from);
+        }
+        use livekit::webrtc::desktop_capturer::{
+            CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions,
+        };
+        let portal = portal_picks();
+        let kind = match source {
+            // The system's screen sharing dialog picks a screen or window.
+            // libwebrtc has the generic capturer only on Linux and macOS, and
+            // `portal_picks` is false elsewhere.
+            #[cfg(target_os = "linux")]
+            _ if portal => DesktopCaptureSourceType::Generic,
+            Source::Window(_) => DesktopCaptureSourceType::Window,
+            _ => DesktopCaptureSourceType::Screen,
+        };
+        let mut options = DesktopCapturerOptions::new(kind);
+        // Windows' capturers, and the portal's cursor mode (embedded or
+        // left out) on Wayland, all follow it.
+        options.set_include_cursor(cursor);
+        let mut capturer = DesktopCapturer::new(options)
+            .context("Screen sharing isn't available on this system.")?;
+        let captured = Arc::new(Mutex::new(Captured::default()));
+        let (into, seen) = (sink.clone(), captured.clone());
+        let source = if portal {
+            None
+        } else {
+            let mut listed = capturer.get_source_list().into_iter();
+            let found = match source {
+                Source::Display(id) | Source::Window(id) => listed.find(|listed| listed.id() == id),
+                _ => listed.next(),
+            };
+            Some(found.context("That screen or window is gone.")?)
+        };
+        // The scaled ARGB a BT.709 frame passes through, kept frame to frame.
+        let mut scratch = Vec::new();
+        capturer.start_capture(source, move |result| {
+            let mut seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            match result {
+                // A minimized window's frame, a pixel at most a side: no
+                // encoder takes one, and what showed before stays.
+                Ok(frame) if frame.width() < 2 || frame.height() < 2 => {}
+                Ok(frame) => {
+                    let captured = Instant::now();
+                    let mut picture = backcord_discord::timing::time("convert", || {
+                        picture_sent(&frame, max_width, max_height, &mut scratch)
+                    });
+                    let (taken, unseen) = {
+                        let mut sink = into.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let taken = sink.frame(&mut picture, captured);
+                        (taken, sink.writer.unseen())
+                    };
+                    match taken {
+                        Ok(()) => seen.size = Some((picture.width(), picture.height())),
+                        Err(error) => seen.failed = Some(format!("{error:#}")),
+                    }
+                    seen.hidden = unseen.then_some(picture);
+                }
+                // While the dialog is open, or between frames.
+                Err(CaptureError::Temporary) => {}
+                Err(CaptureError::Permanent) => {
+                    seen.failed
+                        .get_or_insert_with(|| "Screen sharing stopped.".into());
+                }
+            }
+        });
+        Ok(Self {
+            capturer: Some(capturer),
+            _camera: None,
+            _file: None,
+            captured,
+        })
+    }
+
+    /// Films with the camera `id` into the sink, at the stream's size and
+    /// frame rate at most. Each picture goes into a buffer kept for the next.
+    fn camera(id: &str, sink: &Arc<Mutex<Sink>>, max_width: u32, max_height: u32) -> Result<Self> {
+        anyhow::ensure!(
+            !crate::camera::gone_virtual(id),
+            "No camera found. Connect one and try again."
+        );
+        let fps = sink
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .fps;
+        // As long again for the first picture, which a camera takes a while
+        // to give.
+        let captured = Arc::new(Mutex::new(Captured {
+            pictured: Some(Instant::now() + CAMERA_STALLED),
+            ..Captured::default()
+        }));
+        let (into, seen) = (sink.clone(), captured.clone());
+        let mut kept: Option<I420Buffer> = None;
+        let camera = crate::camera::Camera::open_at(
+            Some(id),
+            (max_width, max_height, fps),
+            Box::new(move |frame| {
+                let captured = Instant::now();
+                let size = (frame.width, frame.height);
+                if kept
+                    .as_ref()
+                    .is_none_or(|picture| (picture.width(), picture.height()) != size)
+                {
+                    kept = Some(I420Buffer::new(frame.width, frame.height));
+                }
+                let picture = kept.as_mut().expect("made above");
+                copy_planes(frame, picture);
+                // The camera fits the stream already; an odd size, which
+                // codecs can't take, loses a row or a column.
+                let fitted = fit(size.0, size.1, max_width, max_height);
+                let taken = if fitted == size {
+                    into.lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .frame(picture, captured)
+                } else {
+                    let mut scaled = backcord_discord::timing::time("convert", || {
+                        picture.scale(fitted.0 as i32, fitted.1 as i32)
+                    });
+                    into.lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .frame(&mut scaled, captured)
+                };
+                let mut seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                match taken {
+                    Ok(()) => {
+                        seen.size = Some(fitted);
+                        seen.pictured = seen.pictured.max(Some(captured));
+                    }
+                    Err(error) => seen.failed = Some(format!("{error:#}")),
+                }
+            }),
+        )?;
+        Ok(Self {
+            capturer: None,
+            _camera: Some(camera),
+            _file: None,
+            captured,
+        })
+    }
+
+    /// Plays a video file into the stream: each picture when its time
+    /// comes, fitted, and its sound into the stream's own media, which is
+    /// all the stream hears; from `from` milliseconds in, then from the
+    /// start again at its end.
+    fn file(
+        path: &std::path::Path,
+        sink: &Arc<Mutex<Sink>>,
+        max_width: u32,
+        max_height: u32,
+        mut from: u64,
+    ) -> Result<Self> {
+        // Read from disk as FFmpeg asks, not whole into memory: a film of
+        // several gigabytes used to be read in full before it streamed.
+        let data = OnDisk::open(path)?;
+        let (width, height) = {
+            let probe = crate::video::Video::try_open(data, false)
+                .map_err(|why| anyhow::anyhow!("not a video BACKCORD can play ({why:?})"))?;
+            let (width, height) = fit(probe.width, probe.height, max_width, max_height);
+            (width & !1, height & !1)
+        };
+        anyhow::ensure!(width > 0 && height > 0, "the video has no picture");
+        let (media, decodes) = {
+            let sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            (sink.media.clone(), sink.decodes)
+        };
+        let captured = Arc::new(Mutex::new(Captured::default()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (into, seen, stopping) = (sink.clone(), captured.clone(), stop.clone());
+        let path = path.to_owned();
+        let thread = std::thread::Builder::new()
+            .name("backcord-stream-file".into())
+            .spawn(move || {
+                let mut rgba = vec![0u8; width as usize * height as usize * 4];
+                let mut picture = I420Buffer::new(width, height);
+                // When the next picture may go, at the stream's frame rate.
+                let mut next = None;
+                while !stopping.load(Ordering::Relaxed) {
+                    let Ok(mut video) = OnDisk::open(&path).and_then(|data| {
+                        let cards = crate::decode::cards_for_files(decodes);
+                        crate::video::Video::open_on(data, true, cards)
+                            .map_err(|why| anyhow::anyhow!("{why:?}"))
+                    }) else {
+                        seen.lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .failed = Some("the video stopped playing".into());
+                        return;
+                    };
+                    let mut resampler = video.sound.map(|(rate, channels)| {
+                        crate::video_player::Resampler::new(rate, channels)
+                    });
+                    video.shown_at(width, height);
+                    // Only the first time through: it then starts over. A
+                    // file that can't move there plays from its start.
+                    let skipped = std::mem::take(&mut from);
+                    let skipped = if skipped > 0 && video.seek(skipped).is_ok() {
+                        skipped
+                    } else {
+                        0
+                    };
+                    let now = Instant::now();
+                    let started = now
+                        .checked_sub(Duration::from_millis(skipped))
+                        .unwrap_or(now);
+                    let mut played_any = false;
+                    // The last picture's and sound's time, and the times
+                    // before which they were sent already: it moved to a
+                    // keyframe before where it goes on, or the graphics card
+                    // failed, and the processor went back to one.
+                    let (mut last_picture, mut last_sound) = (None, None);
+                    let (mut pictures_from, mut sound_from) = (skipped, skipped);
+                    // The file's sound, resampled, until its time comes: it
+                    // can lead or trail its pictures in the file by more than
+                    // the 250 ms the mix holds, so it's handed over as it
+                    // plays rather than as it's read.
+                    let mut sound: std::collections::VecDeque<(Option<u64>, Vec<f32>)> =
+                        std::collections::VecDeque::new();
+                    let pour = |sound: &mut std::collections::VecDeque<(Option<u64>, Vec<f32>)>| {
+                        let Some(media) = &media else {
+                            sound.clear();
+                            return;
+                        };
+                        while sound.front().is_some_and(|(time, _)| {
+                            time.is_none_or(|ms| {
+                                started + Duration::from_millis(ms) <= Instant::now()
+                            })
+                        }) {
+                            if let Some((_, samples)) = sound.pop_front() {
+                                media.push(stream_media::Lane::SharedFile, samples.into_iter());
+                            }
+                        }
+                    };
+                    while !stopping.load(Ordering::Relaxed) {
+                        match video.decode() {
+                            Ok(crate::video::Next::Picture(time)) => {
+                                if time.is_some_and(|ms| ms < pictures_from) {
+                                    continue;
+                                }
+                                last_picture = time.or(last_picture);
+                                // Waits for the picture's time, handing the
+                                // sound over as it falls due meanwhile.
+                                if let Some(due) =
+                                    time.map(|ms| started + Duration::from_millis(ms))
+                                {
+                                    while let Some(wait) =
+                                        due.checked_duration_since(Instant::now())
+                                        && !wait.is_zero()
+                                        && !stopping.load(Ordering::Relaxed)
+                                    {
+                                        pour(&mut sound);
+                                        std::thread::sleep(wait.min(SOUND_STEP));
+                                    }
+                                }
+                                pour(&mut sound);
+                                if let Some(ms) = time {
+                                    seen.lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                        .place = ms;
+                                }
+                                let fps = into
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                    .fps;
+                                let at = time.map_or_else(Instant::now, |ms| {
+                                    started + Duration::from_millis(ms)
+                                });
+                                if !paced(&mut next, at, fps) {
+                                    continue;
+                                }
+                                if video.picture(&mut rgba, width, height).is_err() {
+                                    continue;
+                                }
+                                rgba_sent(&mut rgba, &mut picture);
+                                let taken = into
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                    .frame(&mut picture, Instant::now());
+                                let mut seen =
+                                    seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                                match taken {
+                                    Ok(()) => seen.size = Some((width, height)),
+                                    Err(error) => seen.failed = Some(format!("{error:#}")),
+                                }
+                                played_any = true;
+                            }
+                            Ok(crate::video::Next::Sound(time)) => {
+                                if time.is_some_and(|ms| ms < sound_from) {
+                                    continue;
+                                }
+                                last_sound = time.or(last_sound);
+                                if let (Some(resampler), Some(_)) = (resampler.as_mut(), &media) {
+                                    let heard = video.sound();
+                                    resampler.follow(heard.rate, heard.channels);
+                                    sound.push_back((time, resampler.run(heard.samples)));
+                                    pour(&mut sound);
+                                    // Sound going on long after the last
+                                    // picture isn't all read at once.
+                                    while time.is_some_and(|ms| {
+                                        started + Duration::from_millis(ms)
+                                            > Instant::now() + SOUND_AHEAD
+                                    }) && !stopping.load(Ordering::Relaxed)
+                                    {
+                                        std::thread::sleep(SOUND_STEP);
+                                        pour(&mut sound);
+                                    }
+                                }
+                            }
+                            Err(_) if video.fall_back() => {
+                                let after = |last: Option<u64>| last.map_or(0, |ms| ms + 1);
+                                // None came yet: still from where it goes on.
+                                pictures_from = after(last_picture).max(pictures_from);
+                                sound_from = after(last_sound).max(sound_from);
+                                let from = if resampler.is_some() {
+                                    pictures_from.min(sound_from)
+                                } else {
+                                    pictures_from
+                                };
+                                if video.seek(from).is_err() {
+                                    break;
+                                }
+                            }
+                            Ok(crate::video::Next::End) | Err(_) => break,
+                        }
+                    }
+                    // The sound still to come plays out before the file
+                    // starts again.
+                    while !sound.is_empty() && !stopping.load(Ordering::Relaxed) {
+                        pour(&mut sound);
+                        std::thread::sleep(SOUND_STEP);
+                    }
+                    // Its last picture shows for its time too. A file of one
+                    // picture, started over at once, had none due the next
+                    // time through, and the stream ended as if it couldn't
+                    // play.
+                    while let Some(wait) =
+                        next.and_then(|next: Instant| next.checked_duration_since(Instant::now()))
+                        && !wait.is_zero()
+                        && !stopping.load(Ordering::Relaxed)
+                    {
+                        std::thread::sleep(wait.min(SOUND_STEP));
+                    }
+                    if !played_any {
+                        // It opened, but no picture came: it can't play.
+                        if !stopping.load(Ordering::Relaxed) {
+                            seen.lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .failed = Some("the video stopped playing".into());
+                        }
+                        return;
+                    }
+                }
+            })
+            .context("could not start playing the video")?;
+        Ok(Self {
+            capturer: None,
+            _camera: None,
+            _file: Some(FilePlayer {
+                stop,
+                thread: Some(thread),
+            }),
+            captured,
+        })
+    }
+
+    /// Asks a screen's or window's capturer for a frame; a camera sends its
+    /// own.
+    fn capture_frame(&mut self) {
+        if let Some(capturer) = &mut self.capturer {
+            capturer.capture_frame();
+        }
+    }
+
+    fn seen(&self) -> std::sync::MutexGuard<'_, Captured> {
+        self.captured
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// Copies a camera's picture into `picture`, of the same size.
+fn copy_planes(frame: &crate::picture::I420<'_>, picture: &mut I420Buffer) {
+    let (width, height) = (frame.width as usize, frame.height as usize);
+    let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
+    let (y_stride, u_stride, v_stride) = picture.strides();
+    let into_strides = [y_stride, u_stride, v_stride];
+    let (y, u, v) = picture.data_mut();
+    for (plane, (from, into)) in [(frame.y, y), (frame.u, u), (frame.v, v)]
+        .into_iter()
+        .enumerate()
+    {
+        let (width, height) = if plane == 0 {
+            (width, height)
+        } else {
+            (chroma_width, chroma_height)
+        };
+        let rows = from
+            .chunks(frame.strides[plane] as usize)
+            .zip(into.chunks_mut(into_strides[plane] as usize));
+        for (from, into) in rows.take(height) {
+            into[..width].copy_from_slice(&from[..width]);
+        }
+    }
+}
+
+/// Puts `rgba`, a picture of `picture`'s size, into it in the colours of a
+/// stream of its height. `rgba` is spent: BT.709's has its red and blue
+/// swapped on the way.
+fn rgba_sent(rgba: &mut [u8], picture: &mut I420Buffer) {
+    let (width, height) = (picture.width(), picture.height());
+    let strides = picture.strides();
+    let (y, u, v) = picture.data_mut();
+    if Colours::of_stream(height) == Colours::Bt709 {
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        crate::picture::argb_to_h420(
+            rgba,
+            width * 4,
+            (width, height),
+            &mut Vec::new(),
+            (y, u, v),
+            strides,
+            width,
+            height,
+        );
+        return;
+    }
+    // libyuv's ABGR is R, G, B, A in memory.
+    yuv_helper::abgr_to_i420(
+        rgba,
+        width * 4,
+        y,
+        strides.0,
+        u,
+        strides.1,
+        v,
+        strides.2,
+        width as i32,
+        height as i32,
+    );
+}
+
+/// A captured frame as it's sent: scaled down to fit `max_width` by
+/// `max_height`, in the colours of a stream of its height. BT.709 is scaled
+/// in ARGB, through `scratch`, and converted at the size sent.
+fn picture_sent(
+    frame: &livekit::webrtc::desktop_capturer::DesktopFrame,
+    max_width: u32,
+    max_height: u32,
+    scratch: &mut Vec<u8>,
+) -> I420Buffer {
+    let source = (frame.width().max(1) as u32, frame.height().max(1) as u32);
+    let (width, height) = fit(source.0, source.1, max_width, max_height);
+    if Colours::of_stream(height) == Colours::Bt601 {
+        let mut picture = picture_of(frame);
+        return if (width, height) == source {
+            picture
+        } else {
+            picture.scale(width as i32, height as i32)
+        };
+    }
+    let mut picture = I420Buffer::new(width, height);
+    let strides = picture.strides();
+    crate::picture::argb_to_h420(
+        frame.data(),
+        frame.stride(),
+        source,
+        scratch,
+        picture.data_mut(),
+        strides,
+        width,
+        height,
+    );
+    picture
+}
+
+/// A captured frame as an I420 picture of its size, in BT.601's colours.
+pub(super) fn picture_of(frame: &livekit::webrtc::desktop_capturer::DesktopFrame) -> I420Buffer {
+    let (width, height) = (frame.width().max(1) as u32, frame.height().max(1) as u32);
+    let mut picture = I420Buffer::new(width, height);
+    let (y_stride, u_stride, v_stride) = picture.strides();
+    let (y, u, v) = picture.data_mut();
+    // libyuv's ARGB is B, G, R, A in memory, as the capturer's frames are.
+    yuv_helper::argb_to_i420(
+        frame.data(),
+        frame.stride(),
+        y,
+        y_stride,
+        u,
+        u_stride,
+        v,
+        v_stride,
+        width as i32,
+        height as i32,
+    );
+    picture
+}

@@ -106,8 +106,10 @@ pub fn action<'a, M: Clone + 'a>(
         (Kind::Danger, true) => theme.on_danger,
         (Kind::Ghost | Kind::Plain, true) => theme.text,
     };
+    let label: std::borrow::Cow<'a, str> = label.into();
+    crate::form::note_button(&label);
     Action {
-        label: label.into(),
+        label,
         message,
         width: Length::Shrink,
         height: 36.0,
@@ -121,6 +123,7 @@ pub fn action<'a, M: Clone + 'a>(
             ring: None,
         },
         accent: theme.accent,
+        ink: theme.text,
         small: false,
         icon: None,
         lead: None,
@@ -135,6 +138,8 @@ pub struct Action<'a, M> {
     height: f32,
     faces: Faces,
     accent: Color,
+    /// Its ring while the keys are on it.
+    ink: Color,
     small: bool,
     /// An icon before its label, drawn in its ink.
     icon: Option<iced::advanced::image::Handle>,
@@ -199,7 +204,7 @@ impl<'a, M: Clone + 'a> From<Action<'a, M>> for Element<'a, M> {
         let keys = press(
             action.label.to_string(),
             Role::Button,
-            action.accent,
+            action.ink,
             action.message.clone(),
         );
         let face = button(
@@ -812,7 +817,7 @@ impl crate::look::Look<'_> {
         let words = item.label.clone().into_owned();
         let keys = (!item.disabled).then(|| press.clone());
         let row = self.menu_item(item, Light::Pointer, press);
-        key_row(words, role, self.theme.accent, keys, row)
+        key_row(words, role, self.theme.text, keys, row)
     }
 
     /// A context menu's row as Discord draws them: 32 px, 34 with an arrow,
@@ -1151,14 +1156,9 @@ impl<'a, M: Clone + 'a> From<IconButton<'a, M>> for Element<'a, M> {
                 }
             }
         };
-        let shown = press(
-            label.to_string(),
-            Role::Button,
-            theme.accent,
-            message.clone(),
-        )
-        .round(radius, 1.0)
-        .wrap(shown);
+        let shown = press(label.to_string(), Role::Button, theme.text, message.clone())
+            .round(radius, 1.0)
+            .wrap(shown);
         if label.is_empty() {
             return shown;
         }
@@ -1274,15 +1274,25 @@ pub fn live_pill<'a, M: Clone + 'a>(theme: &Theme, press: Option<M>) -> Element<
     .height(16)
     .align_y(Alignment::Center);
     match press {
-        Some(press) => button(face)
-            .padding(0)
-            .on_press(press)
-            .style(move |_, status| button::Style {
-                background: Some(if lights(status) { lit } else { rest }.into()),
-                border: Border::default().rounded(8),
-                ..Default::default()
-            })
-            .into(),
+        Some(press) => {
+            let pill = button(face)
+                .padding(0)
+                .on_press(press.clone())
+                .style(move |_, status| button::Style {
+                    background: Some(if lights(status) { lit } else { rest }.into()),
+                    border: Border::default().rounded(8),
+                    ..Default::default()
+                });
+            let watch = crate::i18n::tr("Watch Stream");
+            crate::widgets::press::press(
+                watch,
+                crate::widgets::press::Role::Button,
+                theme.text,
+                Some(press),
+            )
+            .round(8.0, 1.0)
+            .wrap(pill)
+        }
         None => face.style(move |_| rounded(rest, 8)).into(),
     }
 }
@@ -1334,8 +1344,10 @@ pub fn slider<'a, M: Clone + 'a>(
     maximum: u32,
     on_change: impl Fn(u32) -> M + 'a,
 ) -> Slider<'a, M> {
+    let label: std::borrow::Cow<'a, str> = label.into();
+    crate::form::note_name(&label);
     Slider {
-        label: label.into(),
+        label,
         value: value.min(maximum),
         maximum,
         on_change: Box::new(on_change),
@@ -1424,7 +1436,7 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
             None => format!("{label}, {value}{unit}"),
         };
         let by = |by| on_change(stepped(value, by, step, maximum, mark));
-        let keys = press(said, Role::Slider, theme.accent, None)
+        let keys = press(said, Role::Slider, theme.text, None)
             .choices(
                 (value > 0).then(|| by(-1)),
                 (value < maximum).then(|| by(1)),
@@ -1534,13 +1546,8 @@ pub fn round_button<'a, M: Clone + 'a>(
     let lit = crate::theme::mix(fill, theme.overlay, 0.9);
     let enabled = message.is_some();
     let label = label.into_fragment();
-    let keys = press(
-        label.to_string(),
-        Role::Button,
-        theme.accent,
-        message.clone(),
-    )
-    .round(ROUND / 2.0, 2.0);
+    let keys =
+        press(label.to_string(), Role::Button, theme.text, message.clone()).round(ROUND / 2.0, 2.0);
     let face = button(iced::widget::container(face).center(ROUND))
         .padding(0)
         .width(ROUND)
@@ -1575,7 +1582,7 @@ pub fn call_button<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let lit = crate::theme::mix(fill, Color::BLACK, 0.85);
     let opacity = if message.is_some() { 1.0 } else { 0.5 };
-    let keys = press(label, Role::Button, theme.accent, message.clone()).round(24.0, 2.0);
+    let keys = press(label, Role::Button, theme.text, message.clone()).round(24.0, 2.0);
     let pill = button(face.boxed(Length::Fill))
         .padding(0)
         .width(64)
@@ -1651,13 +1658,7 @@ fn wide_button<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let enabled = message.is_some();
     let label = label.into_fragment();
-    let keys = press(
-        label.to_string(),
-        Role::Button,
-        theme.accent,
-        message.clone(),
-    )
-    .round(8.0, 2.0);
+    let keys = press(label.to_string(), Role::Button, theme.text, message.clone()).round(8.0, 2.0);
     let face = button(iced::widget::container(face).center(Length::Fill))
         .padding(0)
         .width(Length::Fill)
@@ -1721,7 +1722,6 @@ fn choice_row<'a, M: Clone + 'a>(
         hover: theme.hover,
         sunken: theme.sunken,
         active: theme.active,
-        accent: theme.accent,
     };
     let options = options.to_vec();
     let picks: Vec<M> = (0..options.len()).map(on_choose).collect();
@@ -1742,7 +1742,6 @@ struct ChoiceInks {
     hover: Color,
     sunken: Color,
     active: Color,
-    accent: Color,
 }
 
 /// [`choice_row`]'s lines in `widest`, each of `options` sending its own
@@ -1894,7 +1893,7 @@ fn choice_lines<'a, M: Clone + 'a>(
         .and_then(|before| picks.get(before))
         .cloned();
     let after = picks.get(current.saturating_add(1)).cloned();
-    press(chosen, role, inks.accent, None)
+    press(chosen, role, inks.text, None)
         .choices(before, after)
         .round(8.0, 1.0)
         .wrap(face)

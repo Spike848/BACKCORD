@@ -848,7 +848,7 @@ impl<'a> View<'a> {
         let step = |icon: Icon, label: &'static str, by: isize| {
             let face = crate::widgets::press::key_button(
                 label,
-                self.cx.look.theme.accent,
+                self.cx.look.theme.text,
                 STEP / 2.0,
                 Some(Message::Image(Event::Step(by))),
                 button(self.cx.look.glyph(icon, 28, Color::WHITE).boxed(STEP))

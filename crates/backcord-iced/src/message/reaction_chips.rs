@@ -8,6 +8,7 @@ use iced::{
     widget::{Row, Space, container, mouse_area, row, text, tooltip},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls,
@@ -70,6 +71,14 @@ pub fn reacts(ctx: crate::ctx::Ctx<'_>, index: usize) -> Reacts {
         ctx.state.selected.as_ref()
     };
     room.map_or(Reacts::None, |room| ctx.state.reacts_in(room))
+}
+
+/// What a chip is called to the keys: the emoji, or a custom one's name, and
+/// how many reacted.
+fn chip_words(key: &str, count: usize) -> String {
+    let name = key.trim_start_matches(':');
+    let name = name.split(':').next().unwrap_or(name);
+    format!("{name} {count}")
 }
 
 /// A message's reaction chips, on as many lines as the message's width
@@ -170,7 +179,13 @@ pub(super) fn reactions<'a>(
                 message.item.clone(),
                 reaction.key.clone(),
                 false,
-            )));
+            )))
+            .by_keys_as(
+                chip_words(&reaction.key, reaction.count),
+                crate::widgets::press::Role::Switch(reaction.mine),
+                theme.text,
+                clicks,
+            );
         let words = reaction_tip(ctx, &message.item, &reaction.key, custom)
             .unwrap_or_else(|| Space::new().width(0).height(0).into());
         chips.push(
@@ -263,7 +278,8 @@ fn super_chip<'a>(
     let chip = super::glow::glow(chip.into(), 8.0, moving);
     let nitro = ctx.app.discord_nitro();
     let mut chip = mouse_area(popped(chip, changed));
-    if clicks && (nitro || reaction.burst_mine) {
+    let pressed = clicks && (nitro || reaction.burst_mine);
+    if pressed {
         chip = chip
             .on_press(Message::Menu(crate::menus::Event::SuperReact(
                 message.item.clone(),
@@ -280,7 +296,15 @@ fn super_chip<'a>(
             entered,
         ))
     };
-    let chip = chip.on_enter(pointed(true)).on_exit(pointed(false));
+    let chip = chip
+        .on_enter(pointed(true))
+        .on_exit(pointed(false))
+        .by_keys_as(
+            chip_words(&reaction.key, reaction.burst),
+            crate::widgets::press::Role::Switch(reaction.burst_mine),
+            theme.text,
+            pressed,
+        );
     let custom = message
         .emoji
         .iter()
@@ -343,7 +367,8 @@ fn add_chip<'a>(
             },
             ..Default::default()
         }
-    });
+    })
+    .by_keys(backcord_iced_kit::i18n::tr("Add reaction"), theme.text);
     tooltip(
         add,
         controls::tip(theme, backcord_iced_kit::i18n::tr("Add reaction")),

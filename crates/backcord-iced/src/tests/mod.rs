@@ -48,6 +48,8 @@ fn start(folder: &tempfile::TempDir, preview: bool) -> App {
     // Nothing on its way in: the tests look at one frame, as it is at rest.
     backcord_iced_kit::widgets::come::set_arrivals(false);
     backcord_iced_kit::widgets::motion::set_menus(false);
+    // The first steps would cover the window; their own tests ask for them.
+    app.layout.first_guide = None;
     // As the window opens, in front.
     app.shell.window = Some(iced::window::Id::unique());
     app.shell.focused = true;
@@ -740,6 +742,7 @@ mod editor;
 mod emojiplus;
 mod event_batches;
 mod favorites;
+mod first_steps;
 mod frame_cost;
 mod fun_extras;
 mod guard_extras;
@@ -749,6 +752,7 @@ mod hench_identity;
 mod idle;
 mod image_extras;
 mod inspect_tools;
+mod keyboard;
 mod labels;
 mod larpcord;
 mod link_dialogs;
@@ -766,6 +770,7 @@ mod people;
 mod permissions;
 mod pickers;
 mod plugin_audit;
+mod plugin_batches;
 mod polls;
 mod predict;
 mod profile_plugins;
@@ -779,6 +784,7 @@ mod server;
 mod server_dialogs;
 mod server_list;
 mod settings;
+mod settings_search;
 mod shell;
 mod shop;
 mod shortcuts;

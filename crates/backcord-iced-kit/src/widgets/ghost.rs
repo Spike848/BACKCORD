@@ -1,17 +1,21 @@
-//! How things go with Phoenix animations on: a popup, a menu, the typing
-//! line, the panel beside the chat and the picture viewed large ([`leaves`]),
-//! one thing under the next in its place ([`swap`]), a card's placeholders
-//! under what they stood for ([`super::come::Arrivals::melts`]); and a
-//! tooltip popping as it opens ([`tip`]), which only the window's own
-//! frames can time.
+//! How things go: a popup, a dialog, a menu, a picker ([`shuts`]) and a
+//! dropdown's list ([`Popout`]), each the way its [`Kind`] came in; with
+//! Phoenix animations on the typing line, the panel beside the chat and the
+//! picture viewed large ([`leaves`]), one thing under the next in its place
+//! ([`swap`]), a card's placeholders under what they stood for
+//! ([`super::come::Arrivals::melts`]); and a tooltip popping as it opens
+//! ([`tip`]), which only the window's own frames can time.
 //!
 //! What closes is gone from the view at once, so the keys and the pointer
 //! are already with what's under it: only its last drawing is kept
 //! ([`renderer::record`]), and [`host`], round the window's content, draws
-//! it going over the few frames it takes, then lets go of it. Nothing is
-//! recorded, and everything goes at once, where nothing comes in
-//! ([`arrivals`]). While frames follow each other, as a list scrolls, a
-//! drawing is taken only now and then ([`Turn`]).
+//! it going over the few frames it takes, then lets go of it; what was over
+//! the title bar too, or in iced's overlay layer, [`host_over`] draws, round
+//! all of the window. Opened again, what's still going is dropped: nothing
+//! waits for it. Nothing is recorded, and everything goes at once, where it
+//! takes no time ([`Leave::length`]), as with Reduce Motion. While frames
+//! follow each other, as a list scrolls, a drawing is taken only now and
+//! then ([`Turn`]).
 
 use std::{
     cell::{Cell, RefCell},
@@ -27,7 +31,7 @@ use iced::{
 
 use super::{
     At, Hooks, Inner, Renderer, Stateless, Wrap,
-    come::{about, along, arrivals},
+    come::{self, about, along, arrivals},
     motion::{Kind, draw_time, next_frame, pivot, redraw},
 };
 use crate::renderer::{self, Recording, faded};
@@ -61,15 +65,30 @@ pub enum Leave {
     Slide(f32),
     /// Back into this place, it opened from.
     Into(Rectangle),
+    /// As a popup of this kind opened, the other way: its card
+    /// ([`renderer::card`]) back to the size it came from, the dim round it
+    /// staying where it is.
+    Shut(Kind),
 }
 
 impl Leave {
+    /// How long it takes; none for what goes at once.
     fn length(self) -> Duration {
+        // Held still by a test that looks at one frame.
+        if !come::on() {
+            return Duration::ZERO;
+        }
         match self {
+            Leave::Shut(kind) => kind.timing().close,
+            _ if !arrivals() => Duration::ZERO,
             Leave::Fade | Leave::Sink(_) => FADE,
             Leave::Slide(_) => SIDE,
             Leave::Into(_) => BACK,
         }
+    }
+
+    fn moves(self) -> bool {
+        !self.length().is_zero()
     }
 }
 
@@ -113,7 +132,8 @@ fn presses(event: &iced::Event) -> bool {
     matches!(event, iced::Event::Mouse(mouse::Event::ButtonPressed(_)))
 }
 
-/// What may go: its last drawing, and whether the view still has it.
+/// What may go: its last drawing, and whether the view has said since the
+/// last [`sweep`] that it's still there.
 struct Slot {
     key: u64,
     how: Leave,
@@ -121,12 +141,19 @@ struct Slot {
     last: Recording,
     turn: Turn,
     there: bool,
+    /// [`host_over`] draws it going, rather than [`host`].
+    over: bool,
+    /// What it's drawn in and is in the drawing of, by its place: that one
+    /// gone too, it takes this one with it.
+    within: Option<(&'static str, u64)>,
     /// Which was drawn before which, for them to go in that order.
     drawn: u64,
 }
 
 /// Something gone from the view and still drawn, since when.
 struct Going {
+    place: &'static str,
+    which: u64,
     slot: Slot,
     since: Instant,
 }
@@ -138,11 +165,21 @@ thread_local! {
         RefCell::new(HashMap::new());
     static GOING: RefCell<Vec<Going>> = const { RefCell::new(Vec::new()) };
     static DRAWN: Cell<u64> = const { Cell::new(0) };
+    /// The one being drawn, for what's in it ([`Slot::within`]).
+    static WITHIN: Cell<Option<(&'static str, u64)>> = const { Cell::new(None) };
     /// The window's frames, counted; whether the next is on its way
     /// whatever asks for it, and until when a tooltip pops.
     static FRAME: Cell<u64> = const { Cell::new(0) };
     static NEXT: Cell<bool> = const { Cell::new(false) };
     static TIPS: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Whether what's being updated is in the window [`host_over`] is round:
+    /// others have their own frames, which its sweep doesn't follow.
+    static HOSTED: Cell<bool> = const { Cell::new(false) };
+    /// Whether what's being drawn is in something closing by itself
+    /// ([`closing`]).
+    static CLOSING: Cell<bool> = const { Cell::new(false) };
+    /// How many [`Popout`]s there have been.
+    static POPOUTS: Cell<u64> = const { Cell::new(0) };
     /// Where the picture last pressed is from where it was pressed.
     static PLACE: Cell<Option<(Rectangle, Instant)>> = const { Cell::new(None) };
 }
@@ -166,9 +203,55 @@ pub fn leaves<'a, M: 'a>(
             key,
             how,
             apart: false,
+            over: false,
         },
     )
     .into()
+}
+
+/// A popup in `child`, which closes the way a `kind` opens
+/// ([`Leave::Shut`]): `place` and `which` name it, one at a time in the
+/// window.
+pub fn shuts<'a, M: 'a>(
+    child: impl Into<Element<'a, M>>,
+    place: &'static str,
+    which: u64,
+    kind: Kind,
+) -> Element<'a, M> {
+    leaves(child, place, which, 0, Leave::Shut(kind))
+}
+
+/// As [`shuts`], for one over the window's content and its title bar, whose
+/// [`host_over`] draws it going.
+pub fn shuts_over<'a, M: 'a>(
+    child: impl Into<Element<'a, M>>,
+    place: &'static str,
+    which: u64,
+    kind: Kind,
+) -> Element<'a, M> {
+    Wrap::new(
+        child,
+        Leaves {
+            place,
+            which,
+            key: 0,
+            how: Leave::Shut(kind),
+            apart: false,
+            over: true,
+        },
+    )
+    .into()
+}
+
+/// How far open what was last there as `which` in `place` still looks at
+/// `now`, from 1 to 0, for one opened again to go on from.
+pub fn still_open(place: &'static str, which: u64, now: Instant) -> f32 {
+    GOING.with_borrow(|going| {
+        going
+            .iter()
+            .find(|gone| gone.place == place && gone.which == which)
+            .map_or(0.0, |gone| 1.0 - gone.gone(now))
+    })
 }
 
 /// As [`leaves`], for what goes its own way out of another that does.
@@ -186,6 +269,7 @@ pub fn leaves_apart<'a, M: 'a>(
             key,
             how,
             apart: true,
+            over: false,
         },
     )
     .into()
@@ -197,6 +281,7 @@ struct Leaves {
     key: u64,
     how: Leave,
     apart: bool,
+    over: bool,
 }
 
 impl Leaves {
@@ -212,8 +297,10 @@ impl Leaves {
                     };
                     (slot.how, turn)
                 }
-                Some(_) => (Leave::Fade, Turn::new(draw_time())),
-                None => (self.how, Turn::new(draw_time())),
+                Some(_) if !matches!(self.how, Leave::Shut(_)) => {
+                    (Leave::Fade, Turn::new(draw_time()))
+                }
+                _ => (self.how, Turn::new(draw_time())),
             };
             place.insert(
                 self.which,
@@ -223,7 +310,10 @@ impl Leaves {
                     bounds,
                     last,
                     turn,
-                    there: true,
+                    // Said at each frame, as the view hears of it.
+                    there: false,
+                    over: self.over,
+                    within: WITHIN.get().filter(|_| !self.apart),
                     drawn,
                 },
             );
@@ -239,13 +329,31 @@ impl Leaves {
     }
 
     /// Says the view still has it in the frame at `now`; when it asks for
-    /// another ([`Turn::frame`]).
+    /// another ([`Turn::frame`]). A popup opened again isn't drawn going
+    /// over itself.
     fn stay(&self, now: Instant) -> Option<Instant> {
+        if matches!(self.how, Leave::Shut(_)) {
+            GOING.with_borrow_mut(|going| {
+                going.retain(|gone| (gone.place, gone.which) != (self.place, self.which));
+            });
+        }
         self.slot(|slot| {
             slot.there = true;
             slot.turn.frame(now)
         })
         .flatten()
+    }
+
+    /// Lets go of its drawing, kept or already going.
+    fn drop_kept(&self) {
+        SLOTS.with_borrow_mut(|slots| {
+            if let Some(place) = slots.get_mut(self.place) {
+                place.remove(&self.which);
+            }
+        });
+        GOING.with_borrow_mut(|going| {
+            going.retain(|gone| (gone.place, gone.which) != (self.place, self.which));
+        });
     }
 
     /// Whether the frame being drawn takes its drawing. One that goes
@@ -255,6 +363,50 @@ impl Leaves {
             || self
                 .slot(|slot| slot.key != self.key || slot.turn.due)
                 .unwrap_or(true)
+    }
+
+    /// Hears of an event, before what's in it does.
+    fn hear<M>(&self, event: &iced::Event, shell: &mut Shell<'_, M>) {
+        if let Some(now) = redraw(event) {
+            if let Some(next) = self.stay(now).filter(|_| self.how.moves()) {
+                shell.request_redraw_at(next);
+            }
+        } else if presses(event) {
+            self.slot(|slot| slot.turn.due = true);
+        }
+    }
+
+    /// Draws `child`, in `bounds`, keeping its drawing when it's due.
+    fn show(
+        &self,
+        renderer: &mut Renderer,
+        bounds: Rectangle,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        // It goes with what it's in, and never by itself: that one passes it
+        // no frame, so the sweep before this took it for gone, and would
+        // again at each.
+        if CLOSING.get() {
+            self.drop_kept();
+            child(renderer);
+            return;
+        }
+        // Without a host nothing would let go of it.
+        if !self.how.moves() || FRAME.get() == 0 {
+            child(renderer);
+            return;
+        }
+        let within = WITHIN.replace(Some((self.place, self.which)));
+        if !self.takes() {
+            child(renderer);
+            WITHIN.set(within);
+            return;
+        }
+        let drawn = DRAWN.get() + 1;
+        DRAWN.set(drawn);
+        let last = renderer::record(self.apart, || child(renderer));
+        WITHIN.set(within);
+        self.keep(last, bounds, drawn);
     }
 }
 
@@ -269,13 +421,7 @@ impl<M> Hooks<M> for Leaves {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if let Some(now) = redraw(event) {
-            if let Some(next) = self.stay(now).filter(|_| arrivals()) {
-                shell.request_redraw_at(next);
-            }
-        } else if presses(event) {
-            self.slot(|slot| slot.turn.due = true);
-        }
+        self.hear(event, shell);
         child.update(shell);
     }
 
@@ -286,16 +432,81 @@ impl<M> Hooks<M> for Leaves {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        // Without a host nothing would let go of it.
-        if !arrivals() || FRAME.get() == 0 || !self.takes() {
-            child(renderer);
-            return;
-        }
-        let drawn = DRAWN.get() + 1;
-        DRAWN.set(drawn);
-        let last = renderer::record(self.apart, || child(renderer));
-        self.keep(last, at.child, drawn);
+        self.show(renderer, at.child, child);
     }
+}
+
+/// The [`Popout`]s' place.
+const POPOUT: &str = "popout";
+
+/// What a [`crate::popover::Popover`] keeps for what opens from it to be
+/// drawn going: iced draws that in its overlay layer, out of the content's
+/// reach and gone with the widget's own frame, so the popover itself says it
+/// opened, and hears and draws through this.
+pub(crate) struct Popout {
+    which: u64,
+    /// It's in the window [`host_over`] is round; in another it goes at
+    /// once.
+    hosted: Cell<bool>,
+}
+
+impl Default for Popout {
+    fn default() -> Self {
+        let which = POPOUTS.get() + 1;
+        POPOUTS.set(which);
+        Self {
+            which,
+            hosted: Cell::new(false),
+        }
+    }
+}
+
+impl Popout {
+    fn leaves(&self) -> Leaves {
+        Leaves {
+            place: POPOUT,
+            which: self.which,
+            key: 0,
+            how: Leave::Shut(Kind::Menu),
+            apart: false,
+            over: true,
+        }
+    }
+
+    /// The widget it opens from hears of an event, in its own window.
+    pub(crate) fn find_window(&self) {
+        self.hosted.set(HOSTED.get());
+    }
+
+    /// What's open hears of an event.
+    pub(crate) fn hear<M>(&self, event: &iced::Event, shell: &mut Shell<'_, M>) {
+        if self.hosted.get() {
+            self.leaves().hear(event, shell);
+        }
+    }
+
+    /// Draws what's open, `child`, in `bounds` of the window.
+    pub(crate) fn show(
+        &self,
+        renderer: &mut Renderer,
+        bounds: Rectangle,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        if self.hosted.get() {
+            self.leaves().show(renderer, bounds, child);
+        } else {
+            child(renderer);
+        }
+    }
+}
+
+/// Draws what `draw` does, something closing by itself
+/// ([`super::motion::leave`]) that passes what's in it no event: nothing in
+/// it is recorded, or drawn going too.
+pub(super) fn closing(draw: impl FnOnce()) {
+    let outer = CLOSING.replace(true);
+    draw();
+    CLOSING.set(outer);
 }
 
 /// Lets go of every drawing kept, and of what's going: as the window closes
@@ -308,27 +519,39 @@ pub fn forget() {
     PLACE.set(None);
 }
 
-/// Before the view hears of a frame: nothing in it has said it's there.
-fn ask() {
-    SLOTS.with_borrow_mut(|slots| {
-        for slot in slots.values_mut().flat_map(HashMap::values_mut) {
-            slot.there = false;
-        }
-    });
-}
-
-/// After it did, at `now`: what said nothing starts going, and what has
-/// gone is let go of. Whether anything is still going.
+/// After the view heard of the frame at `now`: what said nothing since the
+/// last starts going, and what has gone is let go of. Whether anything is
+/// still going. What's over the content hears of a frame before it does, so
+/// what they said counts until here rather than from the content's start.
 fn sweep(now: Instant) -> bool {
-    let moves = arrivals();
     SLOTS.with_borrow_mut(|slots| {
         GOING.with_borrow_mut(|going| {
-            for place in slots.values_mut() {
-                for (_, slot) in place.extract_if(|_, slot| !slot.there || !moves) {
-                    going.push(Going { slot, since: now });
-                }
+            let before = going.len();
+            for (&place, slots) in slots.iter_mut() {
+                let gone = slots.extract_if(|_, slot| {
+                    let there = std::mem::take(&mut slot.there);
+                    !there || !slot.how.moves()
+                });
+                going.extend(gone.map(|(which, slot)| Going {
+                    place,
+                    which,
+                    slot,
+                    since: now,
+                }));
             }
-            going.retain(|gone| moves && along(gone.since, now, gone.slot.how.length()) < 1.0);
+            // One in another that goes as well is in that one's drawing.
+            let now_gone: Vec<_> = going[before..]
+                .iter()
+                .map(|gone| (gone.place, gone.which))
+                .collect();
+            going.retain(|gone| {
+                let taken = gone.since == now
+                    && gone
+                        .slot
+                        .within
+                        .is_some_and(|within| now_gone.contains(&within));
+                !taken && gone.slot.how.moves() && gone.along(now) < 1.0
+            });
             going.sort_by_key(|gone| gone.slot.drawn);
             !going.is_empty()
         })
@@ -349,16 +572,35 @@ fn towards(from: Rectangle, to: Rectangle, t: f32) -> Transformation {
 }
 
 impl Going {
+    /// How far through its time it is at `now`, from 0 to 1.
+    fn along(&self, now: Instant) -> f32 {
+        let length = self.slot.how.length();
+        if length.is_zero() {
+            return 1.0;
+        }
+        along(self.since, now, length)
+    }
+
+    /// How much of it is gone at `now`, eased out.
+    fn gone(&self, now: Instant) -> f32 {
+        let left = 1.0 - self.along(now);
+        1.0 - left * left
+    }
+
     fn draw(&self, renderer: &mut Renderer, now: Instant) {
         let slot = &self.slot;
-        let t = along(self.since, now, slot.how.length());
-        let gone = 1.0 - (1.0 - t) * (1.0 - t);
+        let t = self.along(now);
+        let gone = self.gone(now);
         let mut moved = |transformation, alpha| {
             renderer.with_transformation(transformation, |renderer| {
                 renderer::replay(&slot.last, renderer, alpha);
             });
         };
         match slot.how {
+            Leave::Shut(kind) => {
+                let size = 1.0 - (1.0 - kind.timing().from) * gone;
+                renderer::replay_shut(&slot.last, renderer, 1.0 - gone, size);
+            }
             Leave::Fade => moved(Transformation::IDENTITY, 1.0 - gone),
             Leave::Sink(by) => moved(Transformation::translate(0.0, by * gone), 1.0 - gone),
             // Seen all the way there, it fades as it arrives.
@@ -414,9 +656,6 @@ impl<M> Hooks<M> for Host {
         child: &mut Inner<'_, '_, M>,
     ) {
         let now = redraw(event);
-        if now.is_some() {
-            ask();
-        }
         child.update(shell);
         let laid = shell.is_layout_invalid();
         let Some(now) = now else {
@@ -446,13 +685,65 @@ impl<M> Hooks<M> for Host {
         if self.bare {
             return;
         }
-        let now = draw_time();
-        GOING.with_borrow(|going| {
-            for gone in going {
-                // Over all the content's own layers.
-                renderer.with_layer(at.bounds, |renderer| gone.draw(renderer, now));
-            }
-        });
+        draw_going(renderer, at.bounds, false);
+    }
+}
+
+/// Draws what's going, that [`host_over`] does (`over`) or [`host`], over
+/// all the layers of what's `within` those bounds.
+fn draw_going(renderer: &mut Renderer, within: Rectangle, over: bool) {
+    let now = draw_time();
+    GOING.with_borrow(|going| {
+        for gone in going.iter().filter(|gone| gone.slot.over == over) {
+            // iced cuts what's in its overlay layer to its own bounds.
+            let bounds = if gone.place == POPOUT {
+                gone.slot.bounds
+            } else {
+                within
+            };
+            renderer.with_layer(bounds, |renderer| gone.draw(renderer, now));
+        }
+    });
+}
+
+/// All of the window, its title bar and what's over it too, drawing going
+/// what [`shuts_over`] and dropdowns' lists were; [`host`] is in it, and
+/// sees to the frames. `bare` as [`host`]'s.
+pub fn host_over<'a, M: 'a>(window: impl Into<Element<'a, M>>, bare: bool) -> Element<'a, M> {
+    Wrap::new(window, HostOver { bare }).into()
+}
+
+struct HostOver {
+    bare: bool,
+}
+
+impl<M> Hooks<M> for HostOver {
+    type State = Stateless;
+
+    fn update(
+        &mut self,
+        _state: &mut Stateless,
+        _event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        let outer = HOSTED.replace(true);
+        child.update(shell);
+        HOSTED.set(outer);
+    }
+
+    fn draw(
+        &self,
+        _state: &Stateless,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        child(renderer);
+        if !self.bare {
+            draw_going(renderer, at.bounds, true);
+        }
     }
 }
 
@@ -695,6 +986,7 @@ mod tests {
             key,
             how,
             apart: false,
+            over: false,
         }
     }
 
@@ -714,10 +1006,8 @@ mod tests {
         let start = Instant::now();
         let shown = popup(1, Leave::Sink(6.0));
         shown.keep(drawing(), bounds, 1);
-        ask();
         shown.stay(start);
         assert!(!sweep(start), "still there");
-        ask();
         assert!(sweep(start), "the view has it no more");
         assert_eq!(going(), [(1, Leave::Sink(6.0))]);
         assert!(sweep(start + ms(60)));
@@ -727,13 +1017,11 @@ mod tests {
         shown.keep(drawing(), bounds, 2);
         popup(2, Leave::Sink(6.0)).keep(drawing(), bounds, 3);
         assert!(going().is_empty());
-        ask();
         assert!(sweep(start));
         assert_eq!(going(), [(2, Leave::Fade)]);
         // Reduce motion on: what goes is gone.
         shown.keep(drawing(), bounds, 4);
         set_reduce_motion(true);
-        ask();
         assert!(!sweep(start));
         assert!(going().is_empty() && SLOTS.with_borrow(|slots| slots["popup"].is_empty()));
         set_reduce_motion(false);
@@ -748,14 +1036,197 @@ mod tests {
         let start = Instant::now();
         let shown = popup(1, Leave::Fade);
         shown.keep(drawing(), bounds, 1);
-        ask();
         assert!(sweep(start), "one is going");
         shown.keep(drawing(), bounds, 2);
         forget();
         assert!(going().is_empty());
-        ask();
         assert!(!sweep(start), "the other never starts");
         assert!(shown.takes(), "there again, it's drawn anew");
+    }
+
+    /// A popup goes with Phoenix animations off too, over its own closing
+    /// time, and opened again as it goes it goes on from there, alone.
+    #[test]
+    fn a_popup_shuts_as_it_opened_and_never_goes_over_itself() {
+        let bounds = Rectangle::with_size(iced::Size::new(100.0, 50.0));
+        let start = Instant::now();
+        let shut = Leave::Shut(Kind::Popup);
+        let length = Kind::Popup.timing().close;
+        assert!(!Leave::Fade.moves() && shut.moves());
+        let shown = popup(0, shut);
+        shown.keep(drawing(), bounds, 1);
+        shown.stay(start);
+        assert!(!sweep(start), "still there");
+        assert_eq!(still_open("popup", 1, start), 0.0, "nothing going");
+        assert!(sweep(start), "the view has it no more");
+        assert_eq!(still_open("popup", 1, start), 1.0);
+        let half = still_open("popup", 1, start + length / 2);
+        assert!((half - 0.25).abs() < 1e-3, "eased out: {half}");
+        shown.stay(start + length / 2);
+        assert!(going().is_empty(), "opened again");
+        shown.keep(drawing(), bounds, 2);
+        assert!(sweep(start));
+        assert!(!sweep(start + length), "gone, and asks for no frame");
+        // At once with Reduce Motion, menus that don't move and in a test.
+        shown.keep(drawing(), bounds, 3);
+        set_reduce_motion(true);
+        assert!(!shut.moves() && !sweep(start));
+        set_reduce_motion(false);
+        assert!(!Leave::Shut(Kind::Menu).moves());
+        come::set_arrivals(false);
+        assert!(!shut.moves());
+        come::set_arrivals(true);
+    }
+
+    /// A dialog in a popup goes alone, and with the popup in its drawing.
+    #[test]
+    fn one_in_another_goes_with_it_and_not_twice() {
+        let bounds = Rectangle::with_size(iced::Size::new(100.0, 50.0));
+        let start = Instant::now();
+        let outer = popup(1, Leave::Shut(Kind::Popup));
+        let inner = Leaves {
+            place: "inner",
+            key: 2,
+            ..popup(2, Leave::Shut(Kind::Popup))
+        };
+        let draw = || {
+            outer.keep(drawing(), bounds, 1);
+            WITHIN.set(Some(("popup", 1)));
+            inner.keep(drawing(), bounds, 2);
+            WITHIN.set(None);
+        };
+        draw();
+        outer.stay(start);
+        assert!(sweep(start), "the dialog alone");
+        assert_eq!(going(), [(2, Leave::Shut(Kind::Popup))]);
+        forget();
+        draw();
+        assert!(sweep(start), "both");
+        assert_eq!(going(), [(1, Leave::Shut(Kind::Popup))]);
+        forget();
+    }
+
+    /// A dialog in Settings as they close: drawn in them at every frame, it
+    /// hears of none, and is never drawn going as well, then or after.
+    #[test]
+    fn one_in_something_closing_by_itself_goes_only_with_it() {
+        use crate::widgets::motion::{Open, leave};
+        use iced::advanced::{clipboard, renderer::Headless as _};
+        use iced::widget::Space;
+        use iced_test::runtime::{UserInterface, user_interface::Cache};
+
+        let size = iced::Size::new(100.0, 50.0);
+        let mut renderer = iced_test::futures::futures::executor::block_on(iced::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+            None,
+        ))
+        .expect("a headless renderer");
+        // One frame of `view`: how many are kept and going after it, and
+        // whether it said it's gone.
+        let mut frame = |view: Element<'_, ()>| {
+            let mut ui = UserInterface::build(view, size, Cache::default(), &mut renderer);
+            let mut said = Vec::new();
+            let now = iced::window::Event::RedrawRequested(Instant::now());
+            let _ = ui.update(
+                &[iced::Event::Window(now)],
+                mouse::Cursor::Unavailable,
+                &mut renderer,
+                &mut clipboard::Null,
+                &mut said,
+            );
+            let style = iced::advanced::renderer::Style {
+                text_color: iced::Color::WHITE,
+            };
+            let theme = iced::Theme::Dark;
+            ui.draw(&mut renderer, &theme, &style, mouse::Cursor::Unavailable);
+            let kept = SLOTS.with_borrow(|slots| slots.values().map(HashMap::len).sum::<usize>());
+            (kept, going().len(), !said.is_empty())
+        };
+        let dialog = || shuts(Space::new().width(40).height(20), "inner", 0, Kind::Popup);
+        assert_eq!(frame(host(dialog(), false)), (1, 0, false), "open");
+        let start = Cell::new(None);
+        let mut frames = 0;
+        loop {
+            let settings = leave(dialog(), &start, Open::part(1.0), (), Kind::Screen);
+            let (kept, going, gone) = frame(host(settings, false));
+            if gone {
+                assert_eq!((kept, going), (0, 0), "as they're gone");
+                break;
+            }
+            assert_eq!((kept, going), (0, 0), "at frame {frames}");
+            frames += 1;
+            assert!(frames < 1000, "they never went");
+            std::thread::sleep(ms(8));
+        }
+        assert!(frames > 0, "seen closing");
+        let after = frame(host(Space::new(), false));
+        assert_eq!(after, (0, 0, false), "nothing after them");
+        forget();
+    }
+
+    /// A dropdown's list goes from the window whose frames are followed, and
+    /// at once from any other.
+    #[test]
+    fn a_popout_goes_only_from_the_window_with_the_host() {
+        set_menus(true);
+        FRAME.set(1);
+        let bounds = Rectangle::with_size(iced::Size::new(100.0, 50.0));
+        let start = Instant::now();
+        let (one, other) = (Popout::default(), Popout::default());
+        assert_ne!(one.which, other.which);
+        HOSTED.set(true);
+        one.find_window();
+        HOSTED.set(false);
+        other.find_window();
+        assert!(one.hosted.get() && !other.hosted.get());
+        one.leaves().keep(drawing(), bounds, 1);
+        one.leaves().stay(start);
+        assert!(!sweep(start));
+        assert!(sweep(start));
+        assert_eq!(going(), [(0, Leave::Shut(Kind::Menu))]);
+        GOING.with_borrow(|going| assert!(going[0].slot.over));
+        forget();
+        set_menus(false);
+    }
+
+    /// Its dim stays over all the window as its card shrinks about its
+    /// middle, both fading.
+    #[test]
+    fn a_popup_played_back_shrinks_its_card_and_not_its_dim() {
+        use iced::advanced::renderer::{Headless as _, Quad};
+        let mut renderer = iced_test::futures::futures::executor::block_on(iced::Renderer::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+            None,
+        ))
+        .expect("a headless renderer");
+        let quad = |x: f32, side: f32| Quad {
+            bounds: Rectangle::new(Point::new(x, x), iced::Size::new(side, side)),
+            ..Default::default()
+        };
+        let red = iced::Color::from_rgb(1.0, 0.0, 0.0);
+        let window = Rectangle::with_size(iced::Size::new(100.0, 100.0));
+        renderer.reset(window);
+        let last = renderer::record(false, || {
+            renderer.fill_quad(quad(0.0, 100.0), iced::Color::WHITE);
+            renderer::card(Point::new(50.0, 50.0), || {
+                renderer.fill_quad(quad(20.0, 60.0), red);
+            });
+        });
+        let mut shown = |alpha: f32, size: f32| {
+            renderer.reset(window);
+            renderer::replay_shut(&last, &mut renderer, alpha, size);
+            let pixels = renderer.screenshot(iced::Size::new(100, 100), 1.0, iced::Color::BLACK);
+            // Green and blue are the dim's alone: 0 where the card is.
+            move |x: usize| pixels[(50 * 100 + x) * 4 + 1]
+        };
+        let whole = shown(1.0, 1.0);
+        assert_eq!((whole(2), whole(22), whole(50)), (255, 0, 0));
+        let half = shown(1.0, 0.5);
+        assert_eq!((half(2), half(22), half(50)), (255, 255, 0), "smaller");
+        let faded = shown(0.5, 0.5);
+        assert!(faded(2) > 0 && faded(2) < 255, "the dim fades where it is");
     }
 
     #[test]

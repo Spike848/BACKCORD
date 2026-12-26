@@ -18,6 +18,7 @@ use iced::{
     widget::{button, column, container, mouse_area, opaque, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self, Kind, lights},
@@ -163,7 +164,11 @@ pub fn card(shown: &Shown, state: &AppState) -> Card {
 
 /// A tag's chip, which opens its server's card when Discord said which
 /// server it's from.
-pub fn opens<'a>(chip: Element<'a, Message>, tag: &ServerTag) -> Element<'a, Message> {
+pub fn opens<'a>(
+    chip: Element<'a, Message>,
+    tag: &ServerTag,
+    ring: iced::Color,
+) -> Element<'a, Message> {
     let Some(guild) = tag.guild else {
         return chip;
     };
@@ -174,7 +179,12 @@ pub fn opens<'a>(chip: Element<'a, Message>, tag: &ServerTag) -> Element<'a, Mes
             text: tag.text.to_string(),
             badge: tag.badge.as_deref().map(str::to_owned),
         }))
-        .into()
+        .by_keys_as(
+            tag.text.to_string(),
+            crate::widgets::press::Role::Link,
+            ring,
+            true,
+        )
 }
 
 impl Shown {
@@ -302,7 +312,8 @@ fn view<'a>(shown: &'a Shown, cx: Ctx<'a>) -> Element<'a, Message> {
             Element::from(
                 mouse_area(name)
                     .interaction(mouse::Interaction::Pointer)
-                    .on_press(Message::TagCard(Event::Go)),
+                    .on_press(Message::TagCard(Event::Go))
+                    .by_keys(card.name.as_str(), theme.text),
             )
         } else {
             name.into()
@@ -360,7 +371,7 @@ fn view<'a>(shown: &'a Shown, cx: Ctx<'a>) -> Element<'a, Message> {
         let (rest, lit) = (theme.muted, theme.text);
         body = body.push(crate::widgets::press::key_button(
             card.note,
-            theme.accent,
+            theme.text,
             4.0,
             Some(Message::TagCard(Event::Retry)),
             button(text(card.note).size(14))

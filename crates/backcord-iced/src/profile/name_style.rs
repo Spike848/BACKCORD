@@ -594,7 +594,7 @@ pub(super) fn name_style_view<'a>(
     .on_press(message(Event::Close));
     opaque(stack![
         opaque(backdrop),
-        container(opaque(card)).center(Length::Fill)
+        container(crate::widgets::motion::grow(opaque(card))).center(Length::Fill)
     ])
 }
 
@@ -667,7 +667,7 @@ fn style_tile<'a>(
     crate::widgets::press::press(
         words,
         crate::widgets::press::Role::Option { chosen },
-        accent,
+        theme.text,
         Some(pressed.clone()),
     )
     .round(12.0, -1.0)
@@ -740,13 +740,13 @@ fn colour_choices<'a>(ctx: crate::ctx::Ctx<'a>, window: &'a Window) -> Element<'
     let theme = ctx.look.theme;
     let mut line = row![].spacing(8).height(SWATCH);
     if window.bar() {
-        line = line.push(handle_bar(window, theme.accent));
+        line = line.push(handle_bar(window, theme.text));
     } else {
         let open = window.picker == Some(Picker::Own);
         let (raised, hover) = (theme.raised, theme.hover);
         let own = crate::widgets::press::key_button(
             backcord_iced_kit::i18n::tr("Choose a colour"),
-            theme.accent,
+            theme.text,
             12.0,
             Some(message(Event::Own)),
             button(
@@ -788,7 +788,7 @@ fn colour_choices<'a>(ctx: crate::ctx::Ctx<'a>, window: &'a Window) -> Element<'
             crate::widgets::press::press(
                 key,
                 crate::widgets::press::Role::Option { chosen },
-                theme.accent,
+                theme.text,
                 Some(message(Event::Preset(key))),
             )
             .round(12.0, -1.0)
@@ -1061,7 +1061,7 @@ fn light_choice<'a>(ctx: crate::ctx::Ctx<'a>, light: bool) -> Element<'a, Messag
         let face = crate::widgets::press::press(
             label,
             crate::widgets::press::Role::Option { chosen },
-            ctx.look.theme.accent,
+            ctx.look.theme.text,
             Some(message(Event::Light(mode))),
         )
         .round(9.0, -1.0)

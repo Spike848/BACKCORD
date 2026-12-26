@@ -176,15 +176,20 @@ impl<M: Clone> Hooks<M> for RightPress<'_, M> {
             }
         }
         child.update(shell);
-        // The Menu key's press, on the control with the keys.
+        // The press a key stands for, on the control with the keys: the Menu
+        // key's right one, or a link's.
         if let Some(spot) = self.spot
             && let iced::Event::Window(window::Event::RedrawRequested(_)) = event
-            && let Some(asked) = super::press::menu_asked()
+            && let Some((asked, button)) = super::press::press_asked()
         {
             spot.set(asked);
-            let press = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right));
             super::press::by_key(|| {
-                child.send(&press, mouse::Cursor::Available(asked), shell);
+                if button == mouse::Button::Left {
+                    super::press::click_at(asked, shell, child);
+                } else {
+                    let press = iced::Event::Mouse(mouse::Event::ButtonPressed(button));
+                    child.send(&press, mouse::Cursor::Available(asked), shell);
+                }
             });
         }
         if let Some(on) = &self.on

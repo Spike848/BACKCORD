@@ -500,7 +500,7 @@ impl<'a> View<'a> {
             let choose = (!saving).then_some(Message::Modal(Event::ChooseFiles(index)));
             files = files.push(key_button(
                 backcord_iced_kit::i18n::tr("Choose files"),
-                accent,
+                theme.text,
                 8.0,
                 choose.clone(),
                 button(
@@ -564,7 +564,7 @@ impl<'a> View<'a> {
             } else {
                 Role::Switch(on)
             },
-            accent,
+            theme.text,
             message.clone(),
             button(
                 row![

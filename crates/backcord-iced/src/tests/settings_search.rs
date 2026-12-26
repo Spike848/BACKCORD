@@ -1,0 +1,331 @@
+//! Settings' search finds everything there is by its name, in English and
+//! Italian, whatever the page it's on; by the words people use and with
+//! slips of the fingers; and goes to it.
+
+use std::time::{Duration, Instant};
+
+use backcord_iced_kit::i18n;
+use iced::Rectangle;
+
+use super::{change, interact, present, preview, shows};
+use crate::{
+    app::{App, Message},
+    settings::{Event, Section, Settings},
+};
+
+/// The preview with a Discord account linked, whose pages have the most,
+/// and Settings open in a window tall enough for a whole page.
+fn open() -> (App, tempfile::TempDir) {
+    let (mut app, folder) = preview();
+    change(&mut app, |state| state.discord_linked = true);
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(&mut app);
+    let _ = app.update(Message::Settings(Event::Open(Section::Account)));
+    (app, folder)
+}
+
+/// What the search waits for next; none once it has all.
+fn awaits(app: &App) -> Option<String> {
+    app.win.settings.get().and_then(Settings::awaits)
+}
+
+/// Every page the search looks among laid out, as they are one by one a
+/// moment after Settings open.
+pub(super) fn gather(app: &mut App) {
+    loop {
+        let _ = app.update(Message::Settings(Event::Gather));
+        if awaits(app).is_none() {
+            break;
+        }
+    }
+}
+
+fn search(app: &mut App, words: &str) {
+    let _ = app.update(Message::Settings(Event::Search(words.into())));
+}
+
+fn section(app: &App) -> Option<Section> {
+    app.win.settings.get().map(Settings::section)
+}
+
+/// Every page, every setting its page lays out and every plug-in card is
+/// found by its own name; each plug-in by its name in the other language
+/// too.
+fn all_are_found(app: &App) {
+    let index = crate::settings::index(Default::default(), app.ctx());
+    let others = i18n::others();
+    let mut lost = Vec::new();
+    for (page, title, _) in crate::settings::pages() {
+        // Those the column doesn't list here aren't offered.
+        if index.finds(page) && !index.find(title).pages.iter().any(|(_, one)| *one == page) {
+            lost.push(format!("page {title}"));
+        }
+    }
+    let rows = index.rows();
+    assert!(rows.len() > 200, "only {} settings", rows.len());
+    for row in rows {
+        let found = index.find(&row.label);
+        if !found
+            .rows
+            .iter()
+            .any(|(_, one)| one.section == row.section && one.label == row.label)
+        {
+            lost.push(format!("{:?}: {}", row.section, row.label));
+        }
+    }
+    let cards = index.cards();
+    assert_eq!(
+        cards.len(),
+        crate::settings::plugin_switches(app.ctx()).len()
+    );
+    for card in cards {
+        for name in std::iter::once(card.name.as_str()).chain(others(&card.name)) {
+            if !index
+                .find(name)
+                .cards
+                .iter()
+                .any(|(_, one)| one.name == card.name)
+            {
+                lost.push(format!("plug-in {}, as {name}", card.name));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "not found: {lost:#?}");
+}
+
+#[test]
+fn every_page_setting_and_plugin_is_found_by_its_name() {
+    let (app, _folder) = open();
+    all_are_found(&app);
+}
+
+#[test]
+fn every_page_setting_and_plugin_is_found_by_its_italian_name() {
+    let (app, _folder) = open();
+    let _italian = i18n::italian_here();
+    all_are_found(&app);
+}
+
+/// The words people type, in either language, with accents and slips.
+#[test]
+fn plain_words_find_what_they_mean() {
+    let (app, _folder) = open();
+    let index = crate::settings::index(Default::default(), app.ctx());
+    let card = |words: &str, names: &[&str]| {
+        let found = index.find(words);
+        assert!(
+            found
+                .cards
+                .iter()
+                .any(|(_, card)| names.contains(&card.name.as_str())),
+            "{words}: {:?}",
+            found.cards
+        );
+    };
+    let deletes = [
+        "Bulk Actions",
+        "Auto Delete",
+        "Quick Delete",
+        "Clean Delete",
+        "Purge Messages",
+    ];
+    card("font", &["Font Loader"]);
+    card("carattere", &["Font Loader"]);
+    card("cancella messaggi", &deletes);
+    card("cancella i messaggi", &deletes);
+    card("delete messages", &deletes);
+    let on = |words: &str, section: Section| {
+        let found = index.find(words);
+        assert!(found.score(section) > 0, "{words}: {found:?}");
+    };
+    for words in [
+        "rumore",
+        "noise",
+        "rumroe",
+        "RUMÒRE",
+        "riduzione del rumore",
+    ] {
+        on(words, Section::Voice);
+    }
+    for words in ["overlay", "ovelray", "Overlay di gioco"] {
+        on(words, Section::Overlay);
+    }
+    for words in ["notifiche", "notifche", "notifications", "notificatons"] {
+        on(words, Section::Notifications);
+    }
+    on("scorciatoie", Section::Keybinds);
+    on("tema", Section::Appearance);
+    on("lingua", Section::Language);
+    let nothing = index.find("zzqx");
+    assert!(nothing.pages.is_empty() && nothing.rows.is_empty() && nothing.cards.is_empty());
+}
+
+/// A plug-in shows under Plugins with the page it's on, and a click or
+/// Enter goes to its card: the page it's at home on, or Plugins with its
+/// section unfolded, the card lit.
+#[test]
+fn a_search_goes_to_a_plugins_card() {
+    let (mut app, _folder) = open();
+    app.layout.prefs.folded_plugin_groups = vec!["writing".into()];
+    gather(&mut app);
+    search(&mut app, "send queue");
+    assert!(shows(&app, "Send Queue"));
+    let _ = app.update(Message::Settings(Event::FindFirst));
+    assert_eq!(section(&app), Some(Section::Extras));
+    assert!(app.layout.prefs.folded_plugin_groups.is_empty());
+    let _ = app.update(Message::Settings(Event::Landed(Rectangle {
+        x: 24.0,
+        y: 300.0,
+        width: 200.0,
+        height: 20.0,
+    })));
+    assert!(present(&app, "Send Queue"), "under its light");
+
+    let index = crate::settings::index(Default::default(), app.ctx());
+    let mut homes = Vec::new();
+    for card in index.cards() {
+        let Some(home) = card
+            .home
+            .filter(|home| index.finds(*home) && !homes.contains(home))
+        else {
+            continue;
+        };
+        homes.push(home);
+        let name = card.name.clone();
+        let _ = app.update(Message::Settings(Event::FindCard(card)));
+        assert_eq!(section(&app), Some(home), "{name}");
+        assert!(present(&app, &name), "{name} on {home:?}");
+    }
+    assert!(homes.len() > 4, "only on {homes:?}");
+}
+
+/// The best match first: a page of that very name above those that only
+/// have a setting like it.
+#[test]
+fn results_come_best_first() {
+    let (mut app, _folder) = open();
+    gather(&mut app);
+    search(&mut app, "notifications");
+    let mut at = Vec::new();
+    interact(&mut app, |ui| {
+        for words in ["Notifications", "Plugins", "Search the plugins too"] {
+            let row = ui.find(words).expect("its row");
+            at.push(row.visible_bounds().expect("in view").y);
+        }
+    });
+    assert!(at.is_sorted(), "{at:?}");
+}
+
+/// What a page shows only when asked for is opened as the search goes to
+/// it: Voice's advanced settings, Themes' More options.
+#[test]
+fn the_search_unfolds_what_it_goes_to() {
+    let (mut app, _folder) = open();
+    gather(&mut app);
+    for (words, page) in [
+        ("stereo widener", Section::Voice),
+        ("corner roundness", Section::Appearance),
+    ] {
+        search(&mut app, words);
+        let _ = app.update(Message::Settings(Event::FindFirst));
+        assert_eq!(section(&app), Some(page), "{words}");
+    }
+    assert!(app.layout.prefs.voice_advanced());
+    assert_ne!(app.win.settings.get().expect("open").more, 0);
+}
+
+/// The pages come one a message, words typed before the last finding what's
+/// there by then; they stay when the search is cleared, and are laid out
+/// again in another language and when Settings open again.
+#[test]
+fn the_pages_come_one_at_a_time_and_stay() {
+    let (mut app, _folder) = open();
+    let gather_one = |app: &mut App| {
+        let _ = app.update(Message::Settings(Event::Gather));
+        awaits(app)
+    };
+    assert_eq!(awaits(&app), None, "nothing as they open");
+    let first = gather_one(&mut app).expect("a page to come");
+    let second = gather_one(&mut app).expect("another");
+    assert_ne!(first, second);
+    search(&mut app, "send queue");
+    assert!(!shows(&app, "Send Queue"), "its page is still to come");
+    gather(&mut app);
+    assert!(shows(&app, "Send Queue"), "the same words find it now");
+    search(&mut app, "");
+    assert_eq!(awaits(&app), None);
+    search(&mut app, "send queue");
+    assert_eq!(awaits(&app), None, "kept, so nothing is laid out again");
+    assert!(shows(&app, "Send Queue"));
+    {
+        let _italian = i18n::italian_here();
+        assert!(gather_one(&mut app).is_some(), "begun anew in Italian");
+        gather(&mut app);
+    }
+    assert!(gather_one(&mut app).is_some(), "and in English");
+    let _ = app.close_settings();
+    let _ = app.update(Message::Settings(Event::Gather));
+    let _ = app.update(Message::Settings(Event::Open(Section::Account)));
+    assert!(gather_one(&mut app).is_some(), "gone with Settings");
+}
+
+/// Laying the pages out for their names draws no icon, copies no picture
+/// and plays none.
+#[test]
+fn the_pages_laid_out_for_the_search_make_no_picture() {
+    use backcord_core::chat::{Picture, Pixels};
+    let (mut app, _folder) = open();
+    let held = |app: &App| {
+        (
+            app.ctx().look.icons.held(),
+            app.win.pictures.scaled.borrow().len(),
+            app.win.pictures.previews.borrow().is_empty(),
+            crate::perf::fits_in_view(),
+        )
+    };
+    let before = held(&app);
+    gather(&mut app);
+    assert_eq!(held(&app), before);
+    let picture = std::sync::Arc::new(Picture {
+        width: 128,
+        height: 128,
+        rgba: Pixels::new(128, 128, vec![200; 128 * 128 * 4]),
+        ..Default::default()
+    });
+    let copy = || {
+        let ctx = app.ctx();
+        ctx.fit(&picture, 32, 32, true)
+            .or_else(|| ctx.fit_here(&picture, 32, 32, true))
+            .or_else(|| ctx.fit_now(&picture, 32, 32))
+    };
+    crate::form::listing(false, || assert!(copy().is_none()));
+    assert!(copy().is_some(), "as ever in a page that shows");
+}
+
+/// What each page costs the window's thread as it's laid out for the
+/// search, and what a word typed does with all of them there.
+#[test]
+#[ignore = "measures what the search's pages cost; run it by name with --ignored --nocapture"]
+fn search_pages_cost() {
+    let (mut app, _folder) = open();
+    let mut times: Vec<(Duration, String)> = Vec::new();
+    let mut next = "the pages' names".to_owned();
+    loop {
+        let started = Instant::now();
+        let _ = app.update(Message::Settings(Event::Gather));
+        times.push((started.elapsed(), next));
+        match awaits(&app) {
+            Some(part) => next = part,
+            None => break,
+        }
+    }
+    let whole: Duration = times.iter().map(|(took, _)| *took).sum();
+    times.sort_by_key(|(took, _)| std::cmp::Reverse(*took));
+    for (took, part) in &times {
+        println!("{took:>12.2?}  {part}");
+    }
+    println!("{whole:>12.2?}  all {} of them", times.len());
+    let started = Instant::now();
+    search(&mut app, "messages");
+    println!("{:>12.2?}  a word typed", started.elapsed());
+}

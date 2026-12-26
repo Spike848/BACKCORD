@@ -324,7 +324,7 @@ pub fn view<'a>(compare: &'a Compare, ctx: Ctx<'a>) -> Option<Element<'a, Messag
             compare.split.min(WHOLE) / 10
         ),
         Role::Slider,
-        accent,
+        theme.text,
         None,
     )
     .choices(less.map(split), more.map(split))

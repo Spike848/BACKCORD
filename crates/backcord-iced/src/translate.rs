@@ -18,6 +18,7 @@ use iced::{
 
 pub use service::Translated;
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls,
@@ -431,7 +432,7 @@ fn word_button<'a>(ctx: Ctx<'a>, label: &'a str, size: f32, event: Event) -> Ele
         .padding(0)
         .on_press(Message::Translate(event))
         .style(controls::ink_style(theme.link, theme.text))
-        .into()
+        .by_keys(label, theme.text)
 }
 
 /// What shows under a message's text, `body`, for its translation, if one

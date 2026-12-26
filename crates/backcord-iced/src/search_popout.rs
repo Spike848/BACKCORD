@@ -855,6 +855,9 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
         .width(width)
         .max_height((window.height - top - 8.0).max(ROW))
         .style(move |_| crate::style::panel(ground, edge, 8.0));
+    // Out of the search box over it.
+    let from = iced::Point::new(x + width, top);
+    let panel = crate::widgets::motion::pop(panel, 0, Some(from));
     // A press on the panel keeps the keys in the box.
     let panel = mouse_area(panel).on_press(Message::Nothing);
     Some(placed(panel, x, top))
@@ -1168,7 +1171,7 @@ pub(crate) fn calendar<'a>(
                 crate::widgets::press::press(
                     day.format("%Y-%m-%d").to_string(),
                     crate::widgets::press::Role::Button,
-                    accent,
+                    theme.text,
                     open.then(|| on_day(day)),
                 )
                 .round(4.0, -1.0)

@@ -1,9 +1,22 @@
-//! Settings' search: every setting worth finding by its own name and by
-//! the words people call it, in English and Italian, and what a result's
-//! click does: its page, scrolled to it.
+//! Settings' search: every page, every setting on it and every plug-in, by
+//! its name in English or Italian and by the words people call it, with
+//! accents, small words and slips of the fingers forgiven, best first; and
+//! what a result's click does: its page, scrolled to it.
+//!
+//! What there is to find is taken from the pages themselves, laid out once
+//! for their names ([`crate::form::listing`]), so a setting or a plug-in
+//! added to one is found with nothing else to write: one page at a time,
+//! each in a message of its own, a moment after Settings open
+//! ([`Settings::gathers`]), and kept while they're open. [`ENTRIES`] adds
+//! other words for a setting, and those a page shows only at times.
 
-use backcord_core::name_search::fold;
-use backcord_iced_kit::i18n::tr;
+use std::{collections::HashSet, time::Duration};
+
+use backcord_core::{
+    application::AppState,
+    name_search::{self, fold},
+};
+use backcord_iced_kit::i18n::{self, Language, tr};
 use iced::{
     Rectangle, Task, Vector,
     advanced::widget::{
@@ -12,15 +25,18 @@ use iced::{
     },
 };
 
-use super::Section;
-use crate::app::Message;
+use super::{Page, Platform, Section, Settings, pages::PluginSwitch};
+use crate::{
+    app::Message,
+    ctx::Ctx,
+    form::{self, Named},
+};
 
 /// A setting: its page, its label or heading as the page has it (in
 /// English), and other words for it.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Entry {
-    pub section: Section,
-    pub label: &'static str,
+struct Entry {
+    section: Section,
+    label: &'static str,
     words: &'static str,
     /// The page has it only with its advanced settings shown.
     advanced: bool,
@@ -45,37 +61,696 @@ const fn entry(section: Section, label: &'static str, words: &'static str) -> En
     }
 }
 
-/// The most of a page's settings listed under its row.
+/// The most of a page's settings listed under its row, and of the plug-ins
+/// listed under Plugins.
 pub const LISTED: usize = 3;
+pub const CARDS: usize = 6;
 
-/// The settings `query` finds, in the pages' order: each word of it is in
-/// the setting's name or its other words, whatever the accents and capitals.
-pub fn find(query: &str) -> Vec<&'static Entry> {
-    let query = fold(query);
-    let wanted: Vec<&str> = query.split_whitespace().collect();
-    if wanted.is_empty() {
-        return Vec::new();
-    }
-    ENTRIES
-        .iter()
-        .filter(|entry| {
-            let known = fold(&format!(
-                "{} {} {}",
-                tr(entry.label),
-                entry.label,
-                entry.words
-            ));
-            wanted.iter().all(|word| known.contains(word))
+/// How well something matches, best first. A page found by another name of
+/// it comes a little under one found by its title.
+const EXACT: u32 = 100;
+const WORDS: u32 = 30;
+/// The start of one of the other words for it, anywhere in them, and
+/// another word for what was typed.
+const CALLED: u32 = 45;
+const TOLD: u32 = 25;
+const LIKE: u32 = 20;
+/// Only what a plug-in does says it.
+const ABOUT: u32 = 12;
+const ABOUT_LIKE: u32 = 8;
+/// How much under its title another name of a page is.
+const RENAMED: u32 = 15;
+
+/// Words that say nothing of what's looked for, unless nothing else was
+/// typed: "cambiare il tema" looks for "cambiare tema".
+const SMALL: &[&str] = &[
+    "a", "an", "the", "of", "to", "in", "on", "my", "how", "do", "i", "for", "il", "lo", "la",
+    "le", "gli", "un", "una", "di", "del", "della", "dei", "delle", "dal", "da", "al", "ai",
+    "alla", "per", "con", "mio", "mia", "miei", "come", "e", "and", "change", "cambia", "cambiare",
+];
+
+/// Words people use for one another, by how they start, folded: any of a
+/// row finds what has another of it.
+const ALIKE: &[&[&str]] = &[
+    &[
+        "delet", "remov", "eras", "purge", "clear", "wipe", "cancell", "elimin", "rimuov", "svuot",
+        "pulisc", "pulizi",
+    ],
+    &["font", "caratter", "typeface"],
+    &["noise", "rumor", "krisp", "suppress", "fruscio"],
+    &["mic", "microphon", "microfon"],
+    &["speaker", "headphon", "altoparlant", "cuffi", "casse"],
+    &["overlay", "sovrappos", "sovrimpress"],
+    &["keybind", "hotkey", "shortcut", "scorciatoi", "tasti"],
+    &["notific", "avvis", "toast", "alert"],
+    &["theme", "tema", "temi", "skin"],
+    &["color", "colour", "tint"],
+    &["mute", "muting", "silenzi", "zitt"],
+    &["picture", "image", "photo", "foto", "immagin"],
+    &["avatar", "pfp", "profile picture", "foto profilo"],
+    &["languag", "lingu"],
+    &["translat", "traduz", "tradu"],
+    &["track", "tracciament", "telemetr", "analytic"],
+    &["startup", "autostart", "avvio"],
+    &["updat", "aggiorn", "upgrade"],
+    &["messag", "msg"],
+    &["friend", "amic"],
+    &["server", "guild"],
+    &["voice", "voce", "vocal"],
+    &["call", "chiamat", "telefon"],
+    &[
+        "stream",
+        "screen shar",
+        "share screen",
+        "condivision",
+        "go live",
+    ],
+    &["camera", "webcam", "telecamer"],
+    &["performanc", "prestazion", "lag", "fps", "veloc", "speed"],
+    &["background", "backdrop", "wallpaper", "sfond"],
+    &["sound", "suon", "ringtone"],
+    &["emoji", "emote", "faccin"],
+    &["hide", "hidden", "nascond"],
+    &["backup", "export", "esport", "ripristin", "restor"],
+    &["size", "dimension", "grandezz", "zoom", "bigger", "ingrand"],
+    &["animat", "animaz", "motion", "moviment"],
+    &["proxy", "vpn", "vless", "tunnel"],
+    &["password", "passcode", "parola d ordine"],
+    &["typing", "scrittur", "sta scrivendo"],
+];
+
+/// What the search can find: a page, one of its settings, or a plug-in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Thing {
+    Page(Section),
+    Row(Row),
+    Card(Card),
+}
+
+/// A setting found: its page and its name, as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub section: Section,
+    pub label: String,
+    /// The page has it only with its advanced settings shown.
+    pub advanced: bool,
+}
+
+/// A plug-in found: its name as its card shows it, the page it's at home
+/// on, and the key of its section in Plugins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Card {
+    pub name: String,
+    pub home: Option<Section>,
+    pub group: &'static str,
+}
+
+/// Something to find and the words it's found by, all folded.
+struct Known {
+    thing: Thing,
+    /// Its name, in both languages.
+    names: Vec<String>,
+    /// Other names a page goes by.
+    also: Vec<String>,
+    /// Other words for it, and what it does.
+    words: String,
+    about: String,
+}
+
+/// A word typed, and the starts of others for it.
+struct Wanted {
+    word: String,
+    like: Vec<&'static str>,
+}
+
+/// What's typed, folded, and as its words without the [`SMALL`] ones.
+struct Query {
+    whole: String,
+    short: String,
+    words: Vec<Wanted>,
+}
+
+impl Query {
+    /// `typed` as it's looked for; `loose`, a word mistyped still brings the
+    /// others for it. None with nothing to look for.
+    fn new(typed: &str, loose: bool) -> Option<Self> {
+        let whole = fold(typed);
+        let all: Vec<&str> = whole.split_whitespace().collect();
+        let mut words: Vec<&str> = all
+            .iter()
+            .copied()
+            .filter(|word| !SMALL.contains(word))
+            .collect();
+        if words.is_empty() {
+            words = all;
+        }
+        if words.is_empty() {
+            return None;
+        }
+        Some(Self {
+            short: words.join(" "),
+            words: words
+                .into_iter()
+                .map(|word| Wanted {
+                    word: word.to_owned(),
+                    like: alike(word, loose),
+                })
+                .collect(),
+            whole,
         })
+    }
+}
+
+/// The starts of the other words for `word` ([`ALIKE`]); of one `loose`ly
+/// typed too.
+fn alike(word: &str, loose: bool) -> Vec<&'static str> {
+    let is = |start: &str| {
+        (word.starts_with(start) && word.len() <= start.len() + 4)
+            || (word.len() >= 4 && start.starts_with(word))
+            || (loose && start.len() >= 5 && apart(start, word).is_some())
+    };
+    ALIKE
+        .iter()
+        .filter(|row| row.iter().any(|start| is(start)))
+        .flat_map(|row| row.iter().copied())
         .collect()
 }
 
-/// Whether `label` is among the advanced settings of the page `section`,
-/// which has it only while they show.
-pub fn is_advanced(section: Section, label: &str) -> bool {
-    ENTRIES
-        .iter()
-        .any(|entry| entry.advanced && entry.section == section && entry.label == label)
+/// Whether a word of `text` starts with `start`.
+fn starts(text: &str, start: &str) -> bool {
+    text.match_indices(start)
+        .any(|(at, _)| at == 0 || text.as_bytes()[at - 1] == b' ')
+}
+
+/// How many letters `typed` is from `word` or from its start: one missing,
+/// too many, wrong, or swapped with the next. None past what a slip of the
+/// fingers is, one letter in a word of four and two in one of eight.
+fn apart(typed: &str, word: &str) -> Option<u32> {
+    let typed: Vec<char> = typed.chars().collect();
+    let most = match typed.len() {
+        0..=3 => return None,
+        4..=7 => 1,
+        _ => 2,
+    };
+    let word: Vec<char> = word.chars().take(typed.len() + most + 1).collect();
+    if word.len() + most < typed.len() {
+        return None;
+    }
+    // The usual table of distances, its last three rows.
+    let mut before: Vec<usize> = Vec::new();
+    let mut last: Vec<usize> = (0..=word.len()).collect();
+    for (row, letter) in typed.iter().enumerate() {
+        let mut now = vec![row + 1];
+        for (column, other) in word.iter().enumerate() {
+            let mut least = (last[column + 1] + 1)
+                .min(now[column] + 1)
+                .min(last[column] + usize::from(letter != other));
+            if row > 0 && column > 0 && *letter == word[column - 1] && typed[row - 1] == *other {
+                least = least.min(before[column - 1] + 1);
+            }
+            now.push(least);
+        }
+        before = std::mem::replace(&mut last, now);
+    }
+    // A short word whole; a longer one may be only its start so far.
+    let least = if typed.len() < 5 {
+        last.last().copied()
+    } else {
+        last.iter().min().copied()
+    }?;
+    (least <= most).then_some(least as u32)
+}
+
+/// How well `name` matches as the searches rank it, out of [`EXACT`]: letters
+/// scattered through it don't count.
+fn ranked(name: &str, query: &Query) -> u32 {
+    let of = |typed: &str| match name_search::score(name, typed) {
+        name_search::LETTERS => 0,
+        score => score * EXACT / name_search::EXACT,
+    };
+    of(&query.whole).max(of(&query.short))
+}
+
+impl Known {
+    /// How well it matches `query` as it's written, 0 when it doesn't.
+    fn score(&self, query: &Query) -> u32 {
+        let names = self.names.iter().map(|name| ranked(name, query)).max();
+        let also = self
+            .also
+            .iter()
+            .map(|name| ranked(name, query).saturating_sub(RENAMED))
+            .max();
+        let best = names.max(also).unwrap_or(0);
+        if best >= WORDS {
+            return best;
+        }
+        let named = |word: &str| {
+            self.names
+                .iter()
+                .chain(&self.also)
+                .any(|name| name.contains(word))
+        };
+        let told = |word: &str| named(word) || self.words.contains(word);
+        let like = |wanted: &Wanted| {
+            wanted.like.iter().any(|start| {
+                self.names
+                    .iter()
+                    .chain(&self.also)
+                    .any(|name| starts(name, start))
+                    || starts(&self.words, start)
+            })
+        };
+        let every = |holds: &dyn Fn(&Wanted) -> bool| query.words.iter().all(holds);
+        let told_here = if starts(&self.words, &query.short) {
+            CALLED
+        } else if every(&|wanted| told(&wanted.word)) {
+            TOLD
+        } else if every(&|wanted| told(&wanted.word) || like(wanted)) {
+            LIKE
+        } else if every(&|wanted| told(&wanted.word) || self.about.contains(&wanted.word)) {
+            ABOUT
+        } else if every(&|wanted| {
+            told(&wanted.word)
+                || like(wanted)
+                || self.about.contains(&wanted.word)
+                || wanted.like.iter().any(|start| starts(&self.about, start))
+        }) {
+            ABOUT_LIKE
+        } else {
+            0
+        };
+        best.max(told_here)
+    }
+
+    /// How well it matches `query` with its slips forgiven, for when nothing
+    /// matches it as it's written.
+    fn near(&self, query: &Query) -> u32 {
+        let mut slips = 0;
+        for wanted in &query.words {
+            let word = wanted.word.as_str();
+            let least = |text: &str| text.split(' ').filter_map(|token| apart(word, token)).min();
+            let mut names = self.names.iter().chain(&self.also);
+            let cost = if names.clone().any(|name| name.contains(word)) {
+                0
+            } else if let Some(cost) = names.clone().filter_map(|name| least(name)).min() {
+                cost
+            } else if self.words.contains(word)
+                || names.any(|name| wanted.like.iter().any(|start| starts(name, start)))
+            {
+                2
+            } else if let Some(cost) = least(&self.words) {
+                cost + 1
+            } else if self.about.contains(word)
+                || wanted.like.iter().any(|start| starts(&self.about, start))
+            {
+                3
+            } else {
+                return 0;
+            };
+            slips += cost;
+        }
+        // Of those as near, the page itself.
+        let page = u32::from(matches!(self.thing, Thing::Page(_)));
+        20_u32.saturating_sub(4 * slips).max(1) + page
+    }
+}
+
+/// What a search found, each best first with how well it matches: pages,
+/// settings, no more than [`LISTED`] of a page, and plug-ins, no more than
+/// [`CARDS`].
+#[derive(Debug, Default)]
+pub struct Found {
+    pub pages: Vec<(u32, Section)>,
+    pub rows: Vec<(u32, Row)>,
+    pub cards: Vec<(u32, Card)>,
+}
+
+impl Found {
+    /// How well `section` matches, by itself or by what's found on it, its
+    /// plug-ins for Plugins; 0 when nothing does.
+    pub fn score(&self, section: Section) -> u32 {
+        let page = self.pages.iter().find(|(_, page)| *page == section);
+        let row = self.rows.iter().find(|(_, row)| row.section == section);
+        let card = self.cards.first().filter(|_| section == Section::Extras);
+        page.map_or(0, |(score, _)| *score)
+            .max(row.map_or(0, |(score, _)| *score))
+            .max(card.map_or(0, |(score, _)| *score))
+    }
+
+    /// Where Enter goes: the best of what's on a page `listed` here: a setting before a page
+    /// as good, and that before a plug-in.
+    pub fn best(&self, listed: impl Fn(Section) -> bool) -> Option<Thing> {
+        let row = self.rows.iter().find(|(_, row)| listed(row.section));
+        let page = self.pages.iter().find(|(_, page)| listed(*page));
+        let row_score = row.map_or(0, |(score, _)| *score);
+        let page_score = page.map_or(0, |(score, _)| *score);
+        if let Some((score, card)) = self.cards.first()
+            && *score > row_score.max(page_score)
+        {
+            return Some(Thing::Card(card.clone()));
+        }
+        match (row, page) {
+            (Some((_, row)), _) if row_score >= page_score => Some(Thing::Row(row.clone())),
+            (_, Some((_, page))) => Some(Thing::Page(*page)),
+            _ => None,
+        }
+    }
+}
+
+/// How long after Settings open their first page is laid out for the
+/// search, once they're in and at rest, and how long between two pages:
+/// frames in between go on as they would.
+const OPENING: Duration = Duration::from_millis(400);
+const EVERY: Duration = Duration::from_millis(30);
+
+/// What the search has yet to look among, laid out in one go: a page, what
+/// it has only in its advanced mode, or Plugins' cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Page(Section),
+    Advanced(Section),
+    Cards,
+}
+
+/// A [`Part`] as it was laid out.
+pub struct Brought {
+    part: Part,
+    names: Vec<Named>,
+    cards: Vec<PluginSwitch>,
+}
+
+/// A label's words in the other language ([`i18n::others`]).
+type Others = Box<dyn Fn(&str) -> Vec<&'static str> + Send + Sync>;
+
+/// What an [`Index`] needs only until it's whole.
+struct Making {
+    others: Others,
+    /// The settings in it: one is there once, whatever lays it out twice.
+    met: HashSet<(Section, String)>,
+}
+
+/// Everything Settings' search finds, in the language that shows: made
+/// part by part, and kept while Settings are open.
+pub struct Index {
+    known: Vec<Known>,
+    language: Language,
+    /// The pages it looks among, those listed as it was begun.
+    pages: Vec<Section>,
+    /// What's still to come, the next one last.
+    left: Vec<Part>,
+    making: Option<Making>,
+}
+
+/// `shown` and its words in the other language, folded.
+fn named(shown: &str, others: &Others) -> Vec<String> {
+    let mut names = vec![fold(shown)];
+    for other in others(shown) {
+        let other = fold(other);
+        if !names.contains(&other) {
+            names.push(other);
+        }
+    }
+    names
+}
+
+/// Buttons whose words, in English, say nothing away from where they are.
+const PLAIN_BUTTONS: &[&str] = &[
+    "Show more",
+    "Learn more",
+    "Try again",
+    "Try Again",
+    "Open on Discord",
+    "Choose a Picture",
+    "No, take me back!",
+    "Yes, I'm sure",
+    "Use This",
+    "Turn Off",
+    "Forget It",
+];
+
+impl Index {
+    /// What finds the `pages` and the settings of [`ENTRIES`], whose other
+    /// words find them too; what the pages have is [taken](Self::take) after.
+    fn new(pages: Vec<Section>) -> Self {
+        let others: Others = Box::new(i18n::others());
+        let mut known: Vec<Known> = pages
+            .iter()
+            .map(|&page| Known {
+                thing: Thing::Page(page),
+                names: named(page.title(), &others),
+                also: page
+                    .other_names()
+                    .flat_map(|name| [fold(tr(name)), fold(name)])
+                    .collect(),
+                words: String::new(),
+                about: String::new(),
+            })
+            .collect();
+        let mut met: HashSet<(Section, String)> = pages
+            .iter()
+            .flat_map(|&page| [(page, fold(page.title())), (page, fold(tr("Plugins")))])
+            .collect();
+        for entry in ENTRIES
+            .iter()
+            .filter(|entry| pages.contains(&entry.section))
+        {
+            let label = tr(entry.label);
+            met.insert((entry.section, fold(label)));
+            let mut names = named(label, &others);
+            let english = fold(entry.label);
+            if !names.contains(&english) {
+                names.push(english);
+            }
+            known.push(Known {
+                thing: Thing::Row(Row {
+                    section: entry.section,
+                    label: label.to_owned(),
+                    advanced: entry.advanced,
+                }),
+                names,
+                also: Vec::new(),
+                words: fold(entry.words),
+                about: String::new(),
+            });
+        }
+        let mut left = vec![Part::Cards];
+        for &page in pages.iter().rev() {
+            // Voice has more in its advanced mode, laid out after it so only
+            // what it alone has counts as advanced.
+            if page == Section::Voice {
+                left.push(Part::Advanced(page));
+            }
+            left.push(Part::Page(page));
+        }
+        Self {
+            known,
+            language: i18n::language(),
+            pages,
+            left,
+            making: Some(Making { others, met }),
+        }
+    }
+
+    /// Takes in the next part; one it doesn't wait for, laid out before it
+    /// was begun anew, is let go.
+    fn take(&mut self, brought: Brought) {
+        if self.left.last() != Some(&brought.part) {
+            return;
+        }
+        self.left.pop();
+        let Some(mut making) = self.making.take() else {
+            return;
+        };
+        match brought.part {
+            Part::Page(section) => self.take_names(section, brought.names, false, &mut making),
+            Part::Advanced(section) => self.take_names(section, brought.names, true, &mut making),
+            Part::Cards => self.take_cards(brought.cards, &making.others),
+        }
+        if !self.left.is_empty() {
+            self.making = Some(making);
+        }
+    }
+
+    fn take_names(
+        &mut self,
+        section: Section,
+        laid: Vec<Named>,
+        advanced: bool,
+        making: &mut Making,
+    ) {
+        for name in laid {
+            let folded = fold(&name.words);
+            if folded.is_empty() || (name.button && !tells(&name.words, &making.others)) {
+                continue;
+            }
+            if !making.met.insert((section, folded)) {
+                continue;
+            }
+            self.known.push(Known {
+                names: named(&name.words, &making.others),
+                thing: Thing::Row(Row {
+                    section,
+                    label: name.words,
+                    advanced,
+                }),
+                also: Vec::new(),
+                words: String::new(),
+                about: String::new(),
+            });
+        }
+    }
+
+    fn take_cards(&mut self, cards: Vec<PluginSwitch>, others: &Others) {
+        self.known.extend(cards.into_iter().map(|card| {
+            let mut about = fold(&card.about);
+            for other in others(&card.about) {
+                about.push(' ');
+                about.push_str(&fold(other));
+            }
+            Known {
+                names: named(&card.name, others),
+                also: Vec::new(),
+                words: coded(&format!("{:?}", card.flip)),
+                about,
+                thing: Thing::Card(Card {
+                    name: card.name,
+                    home: card.home,
+                    group: card.group,
+                }),
+            }
+        }));
+    }
+
+    /// Whether it's of these `pages`, in the language that shows now.
+    fn is_of(&self, pages: &[Section]) -> bool {
+        self.language == i18n::language() && self.pages == pages
+    }
+
+    /// Whether `label` is among the advanced settings of the page `section`,
+    /// which has it only while they show.
+    pub fn is_advanced(&self, section: Section, label: &str) -> bool {
+        self.known.iter().any(|known| {
+            matches!(&known.thing, Thing::Row(row)
+                if row.advanced && row.section == section && row.label == label)
+        })
+    }
+
+    /// What `query` finds, best first: by its names, by other words for it,
+    /// by what a plug-in does; and only when none of that does, with its
+    /// slips forgiven.
+    pub fn find(&self, query: &str) -> Found {
+        let Some(wanted) = Query::new(query, false) else {
+            return Found::default();
+        };
+        let mut hits = self.hits(|known| known.score(&wanted));
+        if hits.is_empty()
+            && let Some(loose) = Query::new(query, true)
+        {
+            hits = self.hits(|known| known.near(&loose));
+        }
+        // Those as good stay in the pages' order.
+        hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        let mut found = Found::default();
+        for (score, known) in hits {
+            match &known.thing {
+                Thing::Page(page) => found.pages.push((score, *page)),
+                Thing::Row(row) => {
+                    let same = |(_, other): &&(u32, Row)| other.section == row.section;
+                    if found.rows.iter().filter(same).count() < LISTED {
+                        found.rows.push((score, row.clone()));
+                    }
+                }
+                Thing::Card(card) => {
+                    if found.cards.len() < CARDS {
+                        found.cards.push((score, card.clone()));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    fn hits(&self, score: impl Fn(&Known) -> u32) -> Vec<(u32, &Known)> {
+        self.known
+            .iter()
+            .map(|known| (score(known), known))
+            .filter(|(score, _)| *score > 0)
+            .collect()
+    }
+
+    /// Whether it looks among pages with `section`, for the tests.
+    #[cfg(test)]
+    pub fn finds(&self, section: Section) -> bool {
+        self.known
+            .iter()
+            .any(|known| known.thing == Thing::Page(section))
+    }
+
+    /// Every setting it finds, for the tests that look for each.
+    #[cfg(test)]
+    pub fn rows(&self) -> Vec<Row> {
+        self.known
+            .iter()
+            .filter_map(|known| match &known.thing {
+                Thing::Row(row) => Some(row.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Every plug-in it finds, for the same tests.
+    #[cfg(test)]
+    pub fn cards(&self) -> Vec<Card> {
+        self.known
+            .iter()
+            .filter_map(|known| match &known.thing {
+                Thing::Card(card) => Some(card.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// Whether a button's words say by themselves what it does: two or more in
+/// English, and not among the [`PLAIN_BUTTONS`].
+fn tells(words: &str, others: &impl Fn(&str) -> Vec<&'static str>) -> bool {
+    let tells = |english: &str| english.contains(' ') && !PLAIN_BUTTONS.contains(&english);
+    match i18n::language() {
+        Language::English => tells(words),
+        Language::Italian => {
+            let english = others(words);
+            if english.is_empty() {
+                tells(words)
+            } else {
+                english.into_iter().any(tells)
+            }
+        }
+    }
+}
+
+/// The words of a preference's name in the code, `FakeNitro(true)` as "fake
+/// nitro fakenitro": the English name a plug-in may have been read of by.
+fn coded(flip: &str) -> String {
+    let mut words = String::new();
+    for part in flip.split(|letter: char| !letter.is_alphanumeric()) {
+        if matches!(part, "" | "true" | "false" | "Setting") {
+            continue;
+        }
+        let mut apart = String::with_capacity(part.len() + 4);
+        for letter in part.chars() {
+            if letter.is_uppercase() {
+                apart.push(' ');
+            }
+            apart.push(letter);
+        }
+        for each in [apart.trim(), part] {
+            if !words.is_empty() {
+                words.push(' ');
+            }
+            words.push_str(&fold(each));
+        }
+    }
+    words
 }
 
 /// A label as a result reads it: a heading in capitals as a sentence, its
@@ -106,29 +781,198 @@ pub fn quiet(label: &str) -> String {
     quiet
 }
 
+/// The pages the column lists now, in its order.
+fn listed_pages(state: &AppState) -> Vec<Section> {
+    super::pages()
+        .map(|(section, ..)| section)
+        .filter(|section| super::listed(*section, state))
+        .collect()
+}
+
+/// `part` laid out for its names alone, and dropped: with no picture made
+/// or played for it (`form::is_listing`). `platform` is what the open
+/// Settings know of the desktop.
+fn lay_out(part: Part, platform: Platform, cx: Ctx<'_>) -> Brought {
+    let cx = Ctx { plays: false, ..cx };
+    let mut cards = Vec::new();
+    let names = |section: Section, all: bool| {
+        // Themes and Performance are one page that asks which it is.
+        let scratch = Settings {
+            section: Some(section),
+            plugin_search: "\0".to_owned(),
+            platform,
+            ..Settings::default()
+        };
+        form::listing(all, || {
+            let _ = Page { s: &scratch, cx }.page_of(section);
+        })
+    };
+    let names = match part {
+        Part::Page(section) => names(section, false),
+        Part::Advanced(section) => names(section, true),
+        Part::Cards => {
+            // Their names come with their switches.
+            form::listing(false, || cards = super::plugin_switches(cx));
+            Vec::new()
+        }
+    };
+    Brought { part, names, cards }
+}
+
+/// All of what the search looks among, at once, for the tests.
+#[cfg(test)]
+pub fn index(platform: Platform, cx: Ctx<'_>) -> Index {
+    let mut index = Index::new(listed_pages(cx.state));
+    while let Some(&part) = index.left.last() {
+        index.take(lay_out(part, platform, cx));
+    }
+    index
+}
+
+impl Settings {
+    /// Whether the search looks among all there is.
+    fn is_whole(&self, state: &AppState) -> bool {
+        self.index
+            .as_ref()
+            .is_some_and(|index| index.left.is_empty() && index.is_of(&listed_pages(state)))
+    }
+
+    /// What the search looks among so far; begun anew when the language or
+    /// the pages listed changed since.
+    pub(super) fn look_among(&mut self, state: &AppState) -> &mut Index {
+        let pages = listed_pages(state);
+        if self
+            .index
+            .as_ref()
+            .is_some_and(|index| !index.is_of(&pages))
+        {
+            self.index = None;
+        }
+        self.index.get_or_insert_with(|| Index::new(pages))
+    }
+
+    /// Finds what `query` asks for, among what there is so far.
+    pub(super) fn search_for(&mut self, query: String, state: &AppState) {
+        self.found = if query.trim().is_empty() {
+            Found::default()
+        } else {
+            self.look_among(state).find(&query)
+        };
+        self.query = query;
+        // The next page's message is lost while the window is locked: words
+        // typed ask for it again.
+        self.gathering = None;
+    }
+
+    /// The next page the search needs, laid out; none when it has all, or
+    /// begins anew.
+    pub fn next_gathered(&self, cx: Ctx<'_>) -> Option<Brought> {
+        let index = self.index.as_ref()?;
+        let part = *index.left.last()?;
+        index
+            .is_of(&listed_pages(cx.state))
+            .then(|| lay_out(part, self.platform, cx))
+    }
+
+    /// Takes in what [`Self::next_gathered`] brought; words already typed
+    /// find what's in it too.
+    pub fn gather(&mut self, brought: Option<Brought>, state: &AppState) {
+        self.gathering = None;
+        let index = self.look_among(state);
+        if let Some(brought) = brought {
+            index.take(brought);
+        }
+        if !self.query.trim().is_empty() {
+            let query = std::mem::take(&mut self.query);
+            self.search_for(query, state);
+        }
+    }
+
+    /// Has the next page laid out a moment later ([`super::Event::Gather`]),
+    /// unless the search has them all or one is on its way. It stops as
+    /// Settings go.
+    pub fn gathers(&mut self, state: &AppState) -> Task<Message> {
+        if self.gathering.is_some() || self.is_whole(state) {
+            return Task::none();
+        }
+        let wait = if self.index.is_none() { OPENING } else { EVERY };
+        let (task, handle) = Task::perform(
+            // Inside the block, so it starts on the runtime.
+            async move { tokio::time::sleep(wait).await },
+            |()| Message::Settings(super::Event::Gather),
+        )
+        .abortable();
+        self.gathering = Some(handle.abort_on_drop());
+        task
+    }
+
+    /// The part the search waits for, for the tests; none once it has all.
+    #[cfg(test)]
+    pub fn awaits(&self) -> Option<String> {
+        let part = self.index.as_ref()?.left.last()?;
+        Some(format!("{part:?}"))
+    }
+}
+
 /// The page `page` scrolled so the words `label` are near its top, and told
-/// where on it they are ([`super::Event::Landed`]).
-pub fn reveal(page: &'static str, label: &'static str) -> Task<Message> {
+/// where on it they are ([`super::Event::Landed`]): the first ones there,
+/// or the `last`, as a plug-in's card is under the page's own settings.
+pub fn reveal(page: &'static str, label: String, last: bool) -> Task<Message> {
     iced::advanced::widget::operate(Reveal {
         page: Id::new(page),
-        label: tr(label),
+        label,
+        last,
         view: None,
         at: None,
+        whole: false,
         spot: Rectangle::default(),
     })
     .map(|spot| Message::Settings(super::Event::Landed(spot)))
 }
 
+/// Where on the page `page` of what `operate` goes through `label` is, and
+/// whether it's there as it is rather than cut short, for the tests.
+#[cfg(test)]
+pub fn met(
+    page: &'static str,
+    label: &str,
+    operate: impl FnOnce(&mut dyn Operation),
+) -> Option<(bool, Rectangle)> {
+    let mut reveal = Reveal {
+        page: Id::new(page),
+        label: label.to_owned(),
+        last: false,
+        view: None,
+        at: None,
+        whole: false,
+        spot: Rectangle::default(),
+    };
+    operate(&mut operation::black_box(&mut reveal));
+    reveal.at.map(|_| (reveal.whole, reveal.spot))
+}
+
 /// How far under the page's top what was found shows.
 const ABOVE: f32 = 24.0;
+
+/// Whether `shown` is `label` cut to its room, as `elide` says it: its start
+/// and "…".
+fn is_cut(shown: &str, label: &str) -> bool {
+    shown.strip_suffix('…').is_some_and(|start| {
+        let start = start.trim_end();
+        !start.is_empty() && start.len() < label.len() && label.starts_with(start)
+    })
+}
 
 /// Looks for the words on the page.
 struct Reveal {
     page: Id,
-    label: &'static str,
+    label: String,
+    last: bool,
     /// The page's scrollable and all it holds, once met.
     view: Option<(Rectangle, Rectangle)>,
     at: Option<f32>,
+    /// What was met is the label as it is, not cut short.
+    whole: bool,
     /// Where the words are on the page, from the top of all it holds.
     spot: Rectangle,
 }
@@ -152,11 +996,19 @@ impl Operation<Rectangle> for Reveal {
     }
 
     fn text(&mut self, _: Option<&Id>, bounds: Rectangle, text: &str) {
-        if self.at.is_none()
-            && text == self.label
+        let whole = text == self.label;
+        if !whole && !is_cut(text, &self.label) {
+            return;
+        }
+        // The label as it is goes before one cut short, which may be
+        // another's that starts the same.
+        let better = self.at.is_none() || (whole && !self.whole);
+        let later = self.last && whole == self.whole;
+        if (better || later)
             && let Some((view, content)) = self.view
             && content.contains(bounds.center())
         {
+            self.whole = whole;
             self.at = Some((bounds.y - view.y - ABOVE).max(0.0));
             self.spot = Rectangle {
                 x: bounds.x - content.x,
@@ -954,26 +1806,43 @@ const ENTRIES: &[Entry] = &[
 mod tests {
     use super::*;
 
-    fn found(query: &str) -> Vec<(Section, &'static str)> {
-        find(query)
+    /// What [`ENTRIES`] alone finds.
+    fn index() -> Index {
+        let pages: Vec<Section> = super::super::pages().map(|(page, ..)| page).collect();
+        Index::new(pages)
+    }
+
+    fn found(query: &str) -> Vec<(Section, String)> {
+        index()
+            .find(query)
+            .rows
             .into_iter()
-            .map(|entry| (entry.section, entry.label))
+            .map(|(_, row)| (row.section, row.label))
             .collect()
+    }
+
+    fn has(query: &str, section: Section, label: &str) -> bool {
+        found(query).contains(&(section, label.to_owned()))
     }
 
     #[test]
     fn a_setting_is_found_by_the_words_people_call_it() {
-        assert!(found("autostart").contains(&(Section::Advanced, "Start when you sign in")));
-        assert!(found("hotkey").contains(&(Section::Keybinds, "Add a Keybind")));
-        assert!(found("krisp").contains(&(Section::Voice, "NOISE SUPPRESSION IN DISCORD CALLS")));
+        assert!(has(
+            "autostart",
+            Section::Advanced,
+            "Start when you sign in"
+        ));
+        assert!(has("hotkey", Section::Keybinds, "Add a Keybind"));
+        assert!(has(
+            "krisp",
+            Section::Voice,
+            "NOISE SUPPRESSION IN DISCORD CALLS"
+        ));
         assert!(
-            found("size text").contains(&(Section::Messages, "TEXT SIZE")),
+            has("size text", Section::Messages, "TEXT SIZE"),
             "any order"
         );
-        assert!(
-            found("ATTIVITA").contains(&(Section::Voice, "INPUT MODE")),
-            "no accents"
-        );
+        assert!(has("ATTIVITA", Section::Voice, "INPUT MODE"), "no accents");
         assert!(found("").is_empty() && found("zzqx").is_empty());
     }
 
@@ -994,7 +1863,8 @@ mod tests {
         };
         let mut reveal = Reveal {
             page: Id::new("page"),
-            label: "CLOCK",
+            label: "CLOCK".to_owned(),
+            last: false,
             view: Some((
                 at(100.0),
                 Rectangle {
@@ -1003,6 +1873,7 @@ mod tests {
                 },
             )),
             at: None,
+            whole: false,
             spot: Rectangle::default(),
         };
         reveal.text(None, at(40.0), "CLOCK");
@@ -1010,12 +1881,124 @@ mod tests {
         reveal.text(None, at(600.0), "CLOCK");
         assert_eq!(reveal.at, Some(476.0));
         assert_eq!(reveal.spot.y, 500.0);
+        reveal.text(None, at(700.0), "CLOCK");
+        assert_eq!(reveal.spot.y, 500.0, "the first");
+        reveal.last = true;
+        reveal.text(None, at(700.0), "CLOCK");
+        assert_eq!(reveal.spot.y, 600.0, "the last");
+        reveal.text(None, at(800.0), "CLO…");
+        assert_eq!(reveal.spot.y, 600.0, "one cut short never over it");
+    }
+
+    #[test]
+    fn a_label_cut_to_its_room_is_known_by_its_start() {
+        let label = "Delete my messages in servers";
+        assert!(is_cut("Delete my mess…", label));
+        assert!(is_cut("Delete my …", label), "cut after a space");
+        assert!(!is_cut("Delete your mess…", label));
+        assert!(!is_cut("Delete my mess", label), "not cut");
+        assert!(!is_cut("…", label) && !is_cut(" …", label), "no words");
+        assert!(!is_cut("Delete my messages in servers…", label));
+    }
+
+    /// The pages come in one at a time, each once, Voice's advanced settings
+    /// after it; one that isn't waited for is let go.
+    #[test]
+    fn it_is_made_part_by_part() {
+        let named = |words: &str| Named {
+            words: words.to_owned(),
+            button: false,
+        };
+        let brought = |part: Part, names: &[&str]| Brought {
+            part,
+            names: names.iter().map(|words| named(words)).collect(),
+            cards: Vec::new(),
+        };
+        let mut index = Index::new(vec![Section::Voice, Section::About]);
+        assert_eq!(index.left.len(), 4);
+        index.take(brought(Part::Page(Section::About), &["Too early"]));
+        assert_eq!(index.left.len(), 4);
+        assert!(index.find("too early").rows.is_empty());
+        index.take(brought(Part::Page(Section::Voice), &["Quokka", "Quokka"]));
+        assert_eq!(index.find("quokka").rows.len(), 1, "found at once");
+        index.take(brought(
+            Part::Advanced(Section::Voice),
+            &["Quokka", "Wombat"],
+        ));
+        assert!(!index.is_advanced(Section::Voice, "Quokka"));
+        assert!(index.is_advanced(Section::Voice, "Wombat"));
+        index.take(brought(Part::Page(Section::About), &[]));
+        index.take(brought(Part::Cards, &[]));
+        assert!(index.left.is_empty() && index.making.is_none());
+        assert!(index.is_of(&[Section::Voice, Section::About]));
+        assert!(!index.is_of(&[Section::Voice]));
     }
 
     #[test]
     fn a_setting_shown_only_in_advanced_mode_says_so() {
-        assert!(is_advanced(Section::Voice, "Voice gate"));
-        assert!(is_advanced(Section::Voice, "Studio mode"));
-        assert!(!is_advanced(Section::Voice, "INPUT MODE"));
+        let advanced = |label: &str| {
+            index()
+                .rows()
+                .into_iter()
+                .find(|row| row.section == Section::Voice && row.label == label)
+                .map(|row| row.advanced)
+        };
+        assert_eq!(advanced("Voice gate"), Some(true));
+        assert_eq!(advanced("Studio mode"), Some(true));
+        assert_eq!(advanced("INPUT MODE"), Some(false));
+    }
+
+    #[test]
+    fn slips_of_the_fingers_are_counted() {
+        assert_eq!(apart("overlay", "overlay"), Some(0));
+        assert_eq!(apart("ovelray", "overlay"), Some(1), "two swapped");
+        assert_eq!(apart("overly", "overlay"), Some(1), "one missing");
+        assert_eq!(apart("notifche", "notifiche"), Some(1));
+        assert_eq!(apart("notifiv", "notifications"), Some(1), "its start");
+        assert_eq!(apart("fnt", "font"), None, "too short to tell");
+        assert_eq!(apart("zzqx", "zoom"), None);
+        assert_eq!(apart("overlay", "over"), None);
+    }
+
+    #[test]
+    fn small_words_and_slips_are_forgiven() {
+        assert!(has("the size of the text", Section::Messages, "TEXT SIZE"));
+        assert!(has("ttext siez", Section::Messages, "TEXT SIZE"));
+        assert!(has(
+            "rumore",
+            Section::Voice,
+            "NOISE SUPPRESSION IN DISCORD CALLS"
+        ));
+        assert!(has("scorciatoia", Section::Keybinds, "Add a Keybind"));
+    }
+
+    /// The name itself comes before those that only start with it, hold it,
+    /// or go by it.
+    #[test]
+    fn the_best_match_comes_first() {
+        let found = index().find("voice gate");
+        assert_eq!(
+            found.rows.first().map(|(_, row)| row.label.as_str()),
+            Some("Voice gate")
+        );
+        assert!(
+            found
+                .rows
+                .is_sorted_by_key(|(score, _)| std::cmp::Reverse(*score))
+        );
+        assert!(matches!(
+            found.best(|_| true),
+            Some(Thing::Row(row)) if row.label == "Voice gate"
+        ));
+        assert_eq!(
+            index().find("keybinds").best(|_| true),
+            Some(Thing::Page(Section::Keybinds))
+        );
+    }
+
+    #[test]
+    fn a_preferences_name_in_the_code_reads_as_words() {
+        assert_eq!(coded("FakeNitro(true)"), "fake nitro fakenitro");
+        assert_eq!(coded("Setting(MarkAll(false))"), "mark all markall");
     }
 }

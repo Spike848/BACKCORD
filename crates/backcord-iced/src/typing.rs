@@ -15,10 +15,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use backcord_core::chat::TypingAnimation;
 use iced::{
     Alignment, Color, Element, Length, Padding, Rectangle, Size, Theme,
     advanced::{
-        Layout, Widget, layout, mouse, renderer,
+        Layout, Widget,
+        image::{self as raster, Handle},
+        layout, mouse, renderer,
         widget::{Tree, tree},
     },
     widget::{container, row},
@@ -102,7 +105,7 @@ impl Dots {
     }
 }
 
-/// The state of [`Dots`].
+/// The state of [`Dots`] and of [`Emojis`].
 #[derive(Default)]
 struct Dotted {
     drawn: Drawn,
@@ -191,13 +194,13 @@ impl<'a> From<Dots> for Element<'a, Message> {
 /// animated one playing too.
 pub(crate) struct Emojis<'a> {
     pictures: Vec<EmojiFace<'a>>,
-    animation: backcord_core::chat::TypingAnimation,
+    animation: TypingAnimation,
     plays: bool,
 }
 
 /// One of them: its picture, once it has come, or its frames.
 pub(crate) enum EmojiFace<'a> {
-    Still(Option<iced::advanced::image::Handle>),
+    Still(Option<Handle>),
     Moving(crate::animated::Animated<'a>),
 }
 
@@ -245,7 +248,7 @@ impl<'a> Emojis<'a> {
     pub(crate) fn new(
         ctx: crate::ctx::Ctx<'a>,
         emojis: &[backcord_core::chat::TypingEmoji],
-        animation: backcord_core::chat::TypingAnimation,
+        animation: TypingAnimation,
     ) -> Self {
         let size = (EMOJI * 2.0) as u32;
         Emojis {
@@ -270,11 +273,11 @@ impl Widget<Message, Theme, Renderer> for Emojis<'_> {
     }
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Drawn>()
+        tree::Tag::of::<Dotted>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Drawn::default())
+        tree::State::new(Dotted::default())
     }
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
@@ -295,12 +298,24 @@ impl Widget<Message, Theme, Renderer> for Emojis<'_> {
         let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
             return;
         };
-        tree.state.downcast_mut::<Drawn>().0 = Some(*now);
+        let state = tree.state.downcast_mut::<Dotted>();
+        state.drawn.0 = Some(*now);
         if !self.plays || !layout.bounds().intersects(viewport) {
             return;
         }
-        if self.animation != backcord_core::chat::TypingAnimation::None {
-            shell.request_redraw_at(crate::video::next_frame(*now));
+        // They're painted alone while each is one picture: an animated one's
+        // next frame has the window drawn whole, and their wave with it.
+        let still = self
+            .pictures
+            .iter()
+            .all(|picture| matches!(picture, EmojiFace::Still(_)));
+        if self.animation != TypingAnimation::None {
+            let next = crate::video::next_frame(*now);
+            if still {
+                parts::asks(&state.key, shell, *now, next);
+            } else {
+                shell.request_redraw_at(next);
+            }
         }
         for picture in &self.pictures {
             if let EmojiFace::Moving(moving) = picture
@@ -322,53 +337,76 @@ impl Widget<Message, Theme, Renderer> for Emojis<'_> {
         _cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        use backcord_core::chat::TypingAnimation;
-        use iced::advanced::image::{self as raster, Renderer as _};
+        let state = tree.state.downcast_ref::<Dotted>();
         let turned = if self.plays {
-            tree.state.downcast_ref::<Drawn>().degrees(EMOJIS_WAVE)
+            state.drawn.degrees(EMOJIS_WAVE)
         } else {
             0.0
         };
-        let bounds = layout.bounds();
-        for (at, picture) in self.pictures.iter().enumerate() {
-            let handle = match picture {
+        let faces: Vec<Option<Handle>> = self
+            .pictures
+            .iter()
+            .map(|picture| match picture {
                 EmojiFace::Still(picture) => picture.clone(),
                 EmojiFace::Moving(moving) => moving.frame(),
-            };
-            let Some(handle) = handle else {
-                continue;
-            };
-            // Each a little after the one before, as Discord's stagger.
-            let phase = (turned - at as f32 * 60.0).to_radians().sin();
-            let (lift, grow, turn) = match self.animation {
-                TypingAnimation::None => (0.0, 1.0, 0.0),
-                TypingAnimation::Wave => (2.5 * phase, 1.0, 0.0),
-                TypingAnimation::Pulse => (0.0, 1.0 + 0.12 * phase.max(0.0), 0.0),
-                TypingAnimation::Ring => (0.0, 1.0, 0.25 * phase),
-            };
-            let side = EMOJI * grow;
-            let centre = iced::Point::new(
-                bounds.x + at as f32 * (EMOJI + EMOJI_GAP) + EMOJI / 2.0,
-                bounds.y + LINE / 2.0 - lift,
-            );
-            let drawn = Rectangle::new(
-                iced::Point::new(centre.x - side / 2.0, centre.y - side / 2.0),
-                Size::new(side, side),
-            );
-            renderer.draw_image(
-                raster::Image {
-                    handle,
-                    filter_method: raster::FilterMethod::Linear,
-                    rotation: iced::Radians(turn),
-                    border_radius: iced::border::Radius::default(),
-                    opacity: 1.0,
-                    snap: false,
-                },
-                drawn,
-                *viewport,
-            );
-        }
+            })
+            .collect();
+        let (animation, bounds, clip) = (self.animation, layout.bounds(), *viewport);
+        let shapes = emojis_at(&faces, animation, bounds, clip, turned);
+        parts::draw(&state.key, renderer, shapes, || {
+            Rc::new(move |now| {
+                let turned = degrees(crate::video::loop_time(now), EMOJIS_WAVE);
+                Painted {
+                    shapes: emojis_at(&faces, animation, bounds, clip, turned),
+                    due: parts::due(now, crate::video::next_frame(now)),
+                }
+            })
+        });
     }
+}
+
+/// The emojis whose pictures are there, in `bounds` and shown within `clip`,
+/// `turned` degrees round the wave they move by as `animation` says.
+fn emojis_at(
+    faces: &[Option<Handle>],
+    animation: TypingAnimation,
+    bounds: Rectangle,
+    clip: Rectangle,
+    turned: f32,
+) -> Vec<Shape> {
+    let mut shapes = Vec::with_capacity(faces.len());
+    for (at, face) in faces.iter().enumerate() {
+        let Some(handle) = face.clone() else {
+            continue;
+        };
+        // Each a little after the one before, as Discord's stagger.
+        let phase = (turned - at as f32 * 60.0).to_radians().sin();
+        let (lift, grow, turn) = match animation {
+            TypingAnimation::None => (0.0, 1.0, 0.0),
+            TypingAnimation::Wave => (2.5 * phase, 1.0, 0.0),
+            TypingAnimation::Pulse => (0.0, 1.0 + 0.12 * phase.max(0.0), 0.0),
+            TypingAnimation::Ring => (0.0, 1.0, 0.25 * phase),
+        };
+        let side = EMOJI * grow;
+        let centre = iced::Point::new(
+            bounds.x + at as f32 * (EMOJI + EMOJI_GAP) + EMOJI / 2.0,
+            bounds.y + LINE / 2.0 - lift,
+        );
+        let drawn = Rectangle::new(
+            iced::Point::new(centre.x - side / 2.0, centre.y - side / 2.0),
+            Size::new(side, side),
+        );
+        let image = raster::Image {
+            handle,
+            filter_method: raster::FilterMethod::Linear,
+            rotation: iced::Radians(turn),
+            border_radius: iced::border::Radius::default(),
+            opacity: 1.0,
+            snap: false,
+        };
+        shapes.push(Shape::Image(image, drawn, clip));
+    }
+    shapes
 }
 
 impl<'a> From<Emojis<'a>> for Element<'a, Message> {
@@ -593,6 +631,41 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A custom indicator's emojis wave with nothing else of the window
+    /// drawn, one whose picture hasn't come left out.
+    #[test]
+    fn still_emojis_wave_with_no_whole_frame() {
+        use crate::widgets::parts::rehearsal::Rehearsal;
+
+        let mut window = Rehearsal::default();
+        let mut drawn = |animation| {
+            let face =
+                |come: bool| EmojiFace::Still(come.then(|| Handle::from_rgba(2, 2, vec![255; 16])));
+            let emojis = Emojis {
+                pictures: [true, false, true].map(face).into(),
+                animation,
+                plays: true,
+            };
+            let played = window.draws(emojis, Size::new(100.0, 40.0), None);
+            assert_eq!(played.whole, window::RedrawRequest::Wait);
+            played.parts.map(|due| {
+                let after = due + Duration::from_millis(100);
+                window.frame(after).expect("no whole frame")
+            })
+        };
+        let moves = [
+            TypingAnimation::Wave,
+            TypingAnimation::Pulse,
+            TypingAnimation::Ring,
+        ];
+        for animation in moves {
+            let (new, next) = drawn(animation).expect("they move");
+            assert!(new.iter().all(|shapes| shapes.len() == 2));
+            assert!(next.is_some(), "they go on");
+        }
+        assert!(drawn(TypingAnimation::None).is_none());
+    }
 
     #[test]
     fn a_wave_goes_round_evenly_however_long_it_has_run() {

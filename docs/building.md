@@ -225,7 +225,8 @@ or Intel's driver.
 uses the tools already installed otherwise. `scripts/check --fast`
 builds with the `fast` profile, as local work does. It runs, in order:
 formatting; `scripts/check-doc-links`, which fails on a Markdown link to a
-missing file or heading; `cargo audit`, which looks `Cargo.lock`'s crates up
+missing file or heading; the tests of `testing/usage_report.py`, which reads
+what BACKCORD and another client used; `cargo audit`, which looks `Cargo.lock`'s crates up
 in the RustSec advisories, only where [cargo-audit](https://crates.io/crates/cargo-audit)
 is installed (it fetches the advisories; `.cargo/audit.toml` lists those let
 through, each with why); Clippy with warnings denied and the tests for the

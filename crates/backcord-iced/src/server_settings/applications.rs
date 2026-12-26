@@ -121,7 +121,7 @@ impl<'a> View<'a> {
         crate::widgets::press::press(
             label.as_str(),
             crate::widgets::press::Role::Option { chosen: shown },
-            theme.accent,
+            theme.text,
             (!page.busy).then(|| review(ApplicationInput::Tab(status))),
         )
         .round(8.0, -1.0)
@@ -159,7 +159,7 @@ impl<'a> View<'a> {
             } else {
                 "Reviewed"
             }),
-            theme.accent,
+            theme.text,
             4.0,
             Some(review(ApplicationInput::Sort)),
             button(
@@ -312,7 +312,7 @@ impl<'a> View<'a> {
         .align_y(Alignment::Center);
         let face = crate::widgets::press::key_button(
             request.user.as_str(),
-            theme.accent,
+            theme.text,
             8.0,
             Some(review(ApplicationInput::Open(request.id.clone()))),
             button(
@@ -429,7 +429,7 @@ impl<'a> View<'a> {
                 };
                 crate::widgets::press::key_button(
                     backcord_iced_kit::i18n::tr(label),
-                    theme.accent,
+                    theme.text,
                     8.0,
                     (!page.busy).then(|| review(input.clone())),
                     button(

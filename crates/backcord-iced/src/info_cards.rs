@@ -481,8 +481,7 @@ impl<'a> View<'a> {
             .width(Length::Fill)
             .on_press(open.clone())
             .style(crate::controls::lit_style(None, hover, 6.0));
-        let row =
-            crate::widgets::press::key_button(server.name, theme.accent, 6.0, Some(open), row);
+        let row = crate::widgets::press::key_button(server.name, theme.text, 6.0, Some(open), row);
         let heading = if sticker {
             expression::STICKER_FROM
         } else {
@@ -613,7 +612,7 @@ impl<'a> View<'a> {
                     .style(crate::controls::lit_style(None, hover, 6.0));
                 list = list.push(crate::widgets::press::key_button(
                     member.name.as_str(),
-                    theme.accent,
+                    theme.text,
                     6.0,
                     Some(open),
                     face,

@@ -6,7 +6,7 @@ lays formatted text out itself (`crates/backcord-iced/src/markdown.rs`).
 It reads Markdown by Discord's rules there, as `backcord-core` does for
 blocks, code, links and spoilers (`blocks.rs`, `links.rs`, `spoiler.rs`);
 `pulldown-cmark` reads it for reply snippets and notification text
-(`chat.rs`). `image` decodes pictures within bounds, and `rfd` opens native
+(`chat/text.rs`). `image` decodes pictures within bounds, and `rfd` opens native
 file dialogs.
 
 ## Try it
@@ -155,7 +155,8 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   lists it.
 - Use the keyboard for messages: Up in an empty composer edits your last
   message; Shift+Tab moves into the messages, where arrows step (the message
-  the keys are on has a marigold edge down its left), Enter opens the
+  the keys are on has a marigold edge down its left), Tab goes among its links,
+  pictures, reactions and buttons, which Enter or Space presses, Enter opens the
   menu, + reacts, R replies, E edits, Delete deletes, C copies, F forwards,
   Alt+Enter marks a Discord message unread and Escape returns to the composer.
 - Type where no field takes it, as after a menu closes, and the key goes to the

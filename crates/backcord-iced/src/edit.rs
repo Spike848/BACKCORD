@@ -13,6 +13,7 @@ use iced::{
     widget::{Id, button, column, container, operation, row, scrollable::AbsoluteOffset, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message, NOBODY},
     composer::{BUTTON_INSET, EDIT, Event, PAD, Writing},
@@ -210,6 +211,7 @@ pub fn inline_edit<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .padding(0)
             .on_press(Message::Write(event))
             .style(ink_style(theme.link, theme.text))
+            .by_keys(words, theme.text)
     };
     let hint = row![
         words(backcord_iced_kit::i18n::tr("escape to")),
@@ -265,7 +267,8 @@ fn edit_files<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 button(ctx.look.glyph(icon, 14, tint))
                     .padding(2)
                     .on_press(Message::Write(Event::EditFile(at)))
-                    .style(crate::controls::lit_style(None, theme.wash(0.1), 4.0)),
+                    .style(crate::controls::lit_style(None, theme.wash(0.1), 4.0))
+                    .by_keys(tip, theme.text),
                 crate::controls::tip(theme, tip),
                 iced::widget::tooltip::Position::Top,
             )

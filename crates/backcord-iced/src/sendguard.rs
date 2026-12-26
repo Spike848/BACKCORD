@@ -24,6 +24,7 @@ use iced::{
     widget::{Space, button, column, container, operation, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message, NOBODY},
     controls::{self, Kind, action},
@@ -586,7 +587,7 @@ pub fn bar<'a>(ctx: Ctx<'a>, room: &str) -> Option<Element<'a, Message>> {
             .padding(0)
             .on_press(Message::Sendguard(event))
             .style(controls::ink_style(theme.link, theme.text))
-            .into()
+            .by_keys(label, theme.text)
     };
     let mut lines = column![].spacing(4);
     let mut any = false;

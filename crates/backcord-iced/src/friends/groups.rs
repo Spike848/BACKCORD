@@ -68,7 +68,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         list = list.push(key_row(
             friend.name.as_str(),
             Role::Switch(ticked),
-            theme.accent,
+            theme.text,
             Some(pick.clone()),
             button(
                 row![

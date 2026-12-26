@@ -15,6 +15,7 @@ use iced::{
     widget::{button, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{app::Message, controls, outside_services::Event, pictures::Icon};
 
 /// Where a link's preview is found.
@@ -259,7 +260,7 @@ pub fn lines<'a>(ctx: crate::ctx::Ctx<'a>, message: &'a ChatMessage) -> Vec<Elem
                 link.to_owned(),
             )))
             .style(controls::ink_style(theme.link, theme.text))
-            .into()
+            .by_keys(label, theme.text)
         })
         .collect()
 }

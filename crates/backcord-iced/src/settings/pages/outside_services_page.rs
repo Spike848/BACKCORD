@@ -7,10 +7,14 @@
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Here, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     ctx::Cx,
@@ -104,10 +108,39 @@ impl OutsideServices {
             OutsideServices::StreamDeck => PluginGroup::Voice,
         }
     }
+}
 
-    /// Whether its gear opens settings.
+impl BatchPlugin for OutsideServices {
+    const BACKUP: &'static [Backed] = &[
+        ("anime_search", Safe, &[("anime_source", Safe)]),
+        ("aurora", Ask, &[("aurora_port", Ask)]),
+        ("dm_by_id", Safe, &[]),
+        ("ocr", Safe, &[("ocr_language", Ask)]),
+        ("music_preview", Safe, &[]),
+        ("stream_deck", Ask, &[]),
+        ("mcp", Ask, &[("mcp_port", Ask), ("mcp_token", Here)]),
+    ];
+
     fn has_settings(self) -> bool {
         !matches!(self, OutsideServices::MusicPreview)
+    }
+
+    fn home(self) -> Option<Section> {
+        match self {
+            OutsideServices::AnimeSearch | OutsideServices::Aurora | OutsideServices::Mcp => {
+                Some(Section::Tools)
+            }
+            OutsideServices::StreamDeck => Some(Section::Voice),
+            OutsideServices::DmById | OutsideServices::Ocr | OutsideServices::MusicPreview => None,
+        }
+    }
+
+    /// The lights, the Stream Deck and the MCP server answer to one window.
+    fn main_window_only(self) -> bool {
+        matches!(
+            self,
+            OutsideServices::Aurora | OutsideServices::StreamDeck | OutsideServices::Mcp
+        )
     }
 }
 
@@ -183,26 +216,6 @@ fn field<'a>(
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn outside_services_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        OutsideServices::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::OutsideServices(Setting::On(*plugin, !on)),
-                    plugin
-                        .has_settings()
-                        .then_some(Extra::OutsideServices(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn outside_services_extra(
         self,

@@ -15,6 +15,7 @@ use iced::{
     widget::{Space, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{Kind, action},
@@ -219,7 +220,7 @@ pub fn invisible_line<'a>(
         .padding(0)
         .on_press(message(Event::Reveal(message_item.to_owned())))
         .style(crate::controls::ink_style(theme.link, theme.text))
-        .into(),
+        .by_keys(tr("Hidden message: Decrypt"), theme.text),
     )
 }
 

@@ -1425,8 +1425,10 @@ impl Application {
         if let Some(user) = self.state.discord_user.take() {
             self.account_places.forget(&user);
         }
-        // Linked again, its Delete all DMs goes on.
+        // Linked again, its Delete all DMs goes on, and so does Delete my
+        // messages in servers.
         self.wipe_asked = None;
+        self.servers_asked = None;
         self.state.discord_friends = Arc::default();
         self.state.discord_blocked.clear();
         self.state.discord_ignored = Arc::default();

@@ -12,6 +12,7 @@ use iced::{
     widget::{Space, button, column, container, mouse_area, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls,
@@ -230,7 +231,11 @@ pub fn requests_screen<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                     muted
                 },
                 ..Default::default()
-            }),
+            })
+            .by_keys(
+                backcord_iced_kit::i18n::t(format!("Spam: {}", rows.spam.len())),
+                theme.text,
+            ),
         );
         if open {
             for request in rows.spam {
@@ -303,7 +308,7 @@ pub(super) fn request_item<'a>(
             ));
         let face = crate::widgets::press::key_button(
             format!("{label}, {}", request.name),
-            theme.accent,
+            theme.text,
             18.0,
             Some(message),
             face,
@@ -488,5 +493,5 @@ pub(super) fn request_message<'a>(
             border: crate::style::round(8),
             ..Default::default()
         })
-        .into()
+        .by_keys(request.name, theme.text)
 }

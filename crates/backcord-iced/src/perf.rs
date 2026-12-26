@@ -1,8 +1,9 @@
 //! How long the window's work takes, written to the log every
 //! [`EVERY`] it works: redraws a second, and building the view, laying it
 //! out, stepping its animations and drawing it, on average and at worst,
-//! with the moving pictures' frames that weren't decoded in time. For
-//! finding what makes a frame late; it changes nothing on screen.
+//! with the moving pictures' frames that weren't decoded in time, and what
+//! had the window drawn whole ([`Cause`]). For finding what makes a frame
+//! late or heavy; it changes nothing on screen.
 
 use std::{
     borrow::Cow,
@@ -11,7 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use iced::{Element, advanced::Shell, window::RedrawRequest};
+use iced::{
+    Element,
+    advanced::Shell,
+    window::{self, RedrawRequest},
+};
 
 use crate::widgets::{At, Hooks, Inner, Renderer, Stateless, Wrap};
 
@@ -58,6 +63,137 @@ impl Phase {
     }
 }
 
+/// Why the main window was drawn whole, rather than for its pictures and
+/// parts alone ([`crate::swaps`]). Of several at once, the first here that
+/// holds counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cause {
+    /// Its pictures alone asked, and all of it is drawn now and then while
+    /// something moves.
+    Again,
+    /// Its pictures alone asked, and one couldn't be drawn by itself.
+    Pictures,
+    /// A message: the view was built again.
+    View,
+    /// A widget that moves asked, for the next frame or one soon after.
+    Moving,
+    /// A widget asked for this time, a while ago: a meter.
+    Timer,
+    /// A widget asked as it heard of an event: the pointer over a button.
+    Input,
+    /// No widget asked, but an event came, after which nothing is drawn
+    /// alone: the pointer moved, and then a picture's frame was due.
+    AfterInput,
+    /// Anything else: who speaks changed, the system asked, a menu over
+    /// the window heard an event.
+    Other,
+}
+
+/// How many times each [`Cause`] drew the window, in the order of
+/// [`CAUSES`].
+type Whole = [u32; CAUSES.len()];
+
+/// Every cause, with what it's called in the log.
+const CAUSES: [(Cause, &str); 8] = [
+    (Cause::Again, "the frame each second"),
+    (Cause::Pictures, "a picture"),
+    (Cause::View, "the view built"),
+    (Cause::Moving, "something moving"),
+    (Cause::Timer, "a widget's timer"),
+    (Cause::Input, "the pointer or a key"),
+    (Cause::AfterInput, "what came after one"),
+    (Cause::Other, "anything else"),
+];
+
+/// The causes that counted, the most frequent first, each called what
+/// `called` makes of its name.
+fn said_whole(whole: &Whole, called: fn(&'static str) -> &'static str) -> String {
+    let mut counted: Vec<(u32, &'static str)> = whole
+        .iter()
+        .zip(CAUSES)
+        .filter(|(count, _)| **count > 0)
+        .map(|(count, (_, name))| (*count, name))
+        .collect();
+    if counted.is_empty() {
+        return "-".into();
+    }
+    counted.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
+    let said: Vec<String> = counted
+        .into_iter()
+        .map(|(count, name)| format!("{} {count}", called(name)))
+        .collect();
+    said.join(", ")
+}
+
+/// What happened to the main window since it was last drawn whole, to tell
+/// why it is again.
+struct Since {
+    /// That frame.
+    drawn: Option<Instant>,
+    /// When its widgets asked for the next, and whether for something that
+    /// moves.
+    next: Option<(Instant, bool)>,
+    /// The view was built.
+    built: bool,
+    /// An event came, and whether a widget asked for a frame at it.
+    heard: Option<bool>,
+    /// The window whose pictures alone were to be drawn, and weren't:
+    /// because all of it is now and then, or not.
+    fell: Option<(window::Id, bool)>,
+}
+
+impl Since {
+    const fn new() -> Self {
+        Self {
+            drawn: None,
+            next: None,
+            built: false,
+            heard: None,
+            fell: None,
+        }
+    }
+
+    /// Why `window` is drawn whole at `now`; none when it was told of the
+    /// same frame, as iced does again after a message or another layout.
+    fn cause(&mut self, now: Instant, window: Option<window::Id>) -> Option<Cause> {
+        let built = std::mem::take(&mut self.built);
+        if self.drawn.replace(now) == Some(now) {
+            return None;
+        }
+        let (next, heard, fell) = (self.next.take(), self.heard.take(), self.fell.take());
+        let fell = fell.filter(|(id, _)| Some(*id) == window);
+        Some(match (fell, next, heard) {
+            (Some((_, true)), ..) => Cause::Again,
+            (Some((_, false)), ..) => Cause::Pictures,
+            _ if built => Cause::View,
+            (_, Some((due, true)), _) if due <= now => Cause::Moving,
+            (_, Some((due, false)), _) if due <= now => Cause::Timer,
+            (_, _, Some(true)) => Cause::Input,
+            (_, _, Some(false)) => Cause::AfterInput,
+            (_, _, None) => Cause::Other,
+        })
+    }
+
+    /// The widgets `asked` for a frame, at the one of `now`.
+    fn asks(&mut self, now: Instant, asked: RedrawRequest) {
+        self.next = match asked {
+            RedrawRequest::NextFrame => Some((now, true)),
+            RedrawRequest::At(at) => Some((at, at <= now + SOON)),
+            RedrawRequest::Wait => None,
+        };
+    }
+
+    /// An event came at `now`, and the widgets `asked` for a frame at it.
+    fn hears(&mut self, now: Instant, asked: RedrawRequest) {
+        let at_once = asked == RedrawRequest::NextFrame;
+        self.heard = Some(at_once || self.heard == Some(true));
+        // iced waits for the time asked for last.
+        if let RedrawRequest::At(_) = asked {
+            self.asks(now, asked);
+        }
+    }
+}
+
 struct Stats {
     since: Instant,
     view: Phase,
@@ -68,6 +204,8 @@ struct Stats {
     fit: Phase,
     /// Frames of new pictures alone ([`crate::swaps`]).
     swaps: Phase,
+    /// Frames of all of the window, by why.
+    whole: Whole,
 }
 
 /// Something done on the way to a frame: what, how long it took and when it
@@ -81,6 +219,8 @@ thread_local! {
     static PACE: RefCell<Pace> = const { RefCell::new(Pace::new()) };
     /// Something in the window moved as it was last redrawn.
     static MOVING: Cell<bool> = const { Cell::new(false) };
+    /// What happened since the main window was last drawn whole.
+    static SINCE: RefCell<Since> = const { RefCell::new(Since::new()) };
     /// What was done since the frame on screen was begun, for the log line
     /// of the next if it's late.
     static DONE: RefCell<Vec<Done>> = const { RefCell::new(Vec::new()) };
@@ -289,6 +429,7 @@ impl Stats {
             draw: Phase::default(),
             fit: Phase::default(),
             swaps: Phase::default(),
+            whole: Whole::default(),
         }
     }
 }
@@ -321,6 +462,10 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
                     "Frames of pictures alone, a second:",
                     format!("{:.0}", f64::from(stats.swaps.count) / seconds),
                 ),
+                (
+                    "Drawn whole for:",
+                    said_whole(&stats.whole, backcord_iced_kit::i18n::tr),
+                ),
                 ("Frames late:", late.to_string()),
                 ("Late while moving:", paced.clone()),
             ];
@@ -332,7 +477,7 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
             }
         });
         tracing::debug!(
-            "perf: {:.0} redraws/s | view {} | layout {} | update {} | draw {} | fits in view {} | pictures alone {} | frames late {} | late while moving {paced} | text layers {prepared} prepared, {kept} kept",
+            "perf: {:.0} redraws/s | view {} | layout {} | update {} | draw {} | fits in view {} | pictures alone {} | whole for {} | frames late {} | late while moving {paced} | text layers {prepared} prepared, {kept} kept",
             f64::from(stats.draw.count) / seconds,
             stats.view.said(),
             stats.layout.said(),
@@ -340,6 +485,7 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
             stats.draw.said(),
             stats.fit.said(),
             stats.swaps.said(),
+            said_whole(&stats.whole, |name| name),
             late,
         );
         *stats = Stats::fresh();
@@ -368,6 +514,12 @@ pub fn swapped(took: Duration) {
     note(|stats| &mut stats.swaps, took);
 }
 
+/// The pictures of `window` alone were to be drawn, and all of it is:
+/// `again` if only because it is now and then while something moves.
+pub fn fell_back(window: window::Id, again: bool) {
+    SINCE.with_borrow_mut(|since| since.fell = Some((window, again)));
+}
+
 /// How many pictures this thread copied while building views since the
 /// last summary.
 #[cfg(test)]
@@ -378,6 +530,7 @@ pub fn fits_in_view() -> u32 {
 /// Building the view took `took`.
 pub fn viewed(took: Duration) {
     done("the view", took);
+    SINCE.with_borrow_mut(|since| since.built = true);
     note(|stats| &mut stats.view, took);
 }
 
@@ -413,9 +566,14 @@ impl<M> Hooks<M> for Timed {
         child: &mut Inner<'_, '_, M>,
     ) {
         if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event {
+            let window = iced_runtime::pictures::window().map(|(id, _)| id);
+            if let Some(cause) = SINCE.with_borrow_mut(|since| since.cause(*now, window)) {
+                STATS.with_borrow_mut(|stats| stats.whole[cause as usize] += 1);
+            }
             let start = Instant::now();
             let even = CLOCK.with_borrow_mut(|clock| clock.step(*now, NEXT.get()));
             child.redraw(even, shell);
+            SINCE.with_borrow_mut(|since| since.asks(*now, shell.redraw_request()));
             // With what its pictures asked for by themselves.
             let asked = match iced_runtime::pictures::due() {
                 Some(due) if iced_runtime::pictures::window().is_some() => {
@@ -434,6 +592,8 @@ impl<M> Hooks<M> for Timed {
             note(|stats| &mut stats.update, start.elapsed());
         } else {
             child.update(shell);
+            let asked = shell.redraw_request();
+            SINCE.with_borrow_mut(|since| since.hears(Instant::now(), asked));
         }
     }
 
@@ -477,6 +637,76 @@ mod tests {
         let missed = moving_at(&at);
         assert_eq!((missed.late, missed.frames), (1, 19));
         assert_eq!((missed.worst, missed.frame), (MS * 20, MS * 10));
+    }
+
+    /// A window drawn whole at `start`, whose widgets `asked` for the next.
+    fn drawn(start: Instant, asked: RedrawRequest) -> Since {
+        let mut since = Since::new();
+        since.cause(start, None);
+        since.asks(start, asked);
+        since
+    }
+
+    #[test]
+    fn a_whole_frame_is_told_by_what_asked_for_it() {
+        let start = Instant::now();
+        let next = start + MS * 500;
+        let blinks = RedrawRequest::At(next);
+        assert_eq!(
+            drawn(start, RedrawRequest::NextFrame).cause(next, None),
+            Some(Cause::Moving)
+        );
+        assert_eq!(drawn(start, blinks).cause(next, None), Some(Cause::Timer));
+        assert_eq!(
+            drawn(start, blinks).cause(start + MS * 90, None),
+            Some(Cause::Other),
+            "before the caret's time"
+        );
+
+        let mut since = drawn(start, RedrawRequest::Wait);
+        since.hears(start + MS, RedrawRequest::NextFrame);
+        since.hears(start + MS * 2, RedrawRequest::Wait);
+        assert_eq!(since.cause(next, None), Some(Cause::Input));
+        since.hears(next + MS, RedrawRequest::Wait);
+        assert_eq!(since.cause(next + MS * 2, None), Some(Cause::AfterInput));
+        assert_eq!(since.cause(next + MS * 3, None), Some(Cause::Other));
+
+        let mut since = drawn(start, RedrawRequest::NextFrame);
+        since.built = true;
+        assert_eq!(since.cause(next, None), Some(Cause::View));
+        // Told of the same frame again once a message built the view.
+        since.built = true;
+        assert_eq!(since.cause(next, None), None);
+        assert_eq!(since.cause(next + MS, None), Some(Cause::Other));
+    }
+
+    #[test]
+    fn pictures_that_could_not_be_drawn_alone_count_for_their_own_window() {
+        let start = Instant::now();
+        let (main, other) = (window::Id::unique(), window::Id::unique());
+        for (again, cause) in [(true, Cause::Again), (false, Cause::Pictures)] {
+            let mut since = drawn(start, RedrawRequest::Wait);
+            since.fell = Some((main, again));
+            assert_eq!(since.cause(start + MS, Some(main)), Some(cause));
+        }
+        let mut since = drawn(start, RedrawRequest::Wait);
+        since.fell = Some((other, true));
+        assert_eq!(since.cause(start + MS, Some(main)), Some(Cause::Other));
+    }
+
+    #[test]
+    fn the_causes_are_said_the_most_frequent_first() {
+        let mut whole = Whole::default();
+        assert_eq!(said_whole(&whole, |name| name), "-");
+        for (at, (cause, _)) in CAUSES.into_iter().enumerate() {
+            assert_eq!(cause as usize, at, "its place in the list");
+        }
+        whole[Cause::Timer as usize] = 4;
+        whole[Cause::Moving as usize] = 120;
+        assert_eq!(
+            said_whole(&whole, |name| name),
+            "something moving 120, a widget's timer 4"
+        );
     }
 
     #[test]

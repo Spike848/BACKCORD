@@ -1578,6 +1578,11 @@ async fn receiving(
     // The voice connection's round trip, once a heartbeat measured it.
     let mut round_trip: Option<std::time::Duration> = None;
     let mut asked = Instant::now() - KEYFRAME_REQUESTS;
+    // A frame was lost, and no keyframe went to the decoder since: one is
+    // asked for until it does. Forgotten after each look, a loss too soon
+    // after the last request was asked about by nobody, and a screen that
+    // changed no more kept its old picture.
+    let mut lost = false;
     let interval = connection.interval;
     let mut heartbeat = tokio::time::interval_at(Instant::now() + interval, interval);
     let mut keyframes = tokio::time::interval(KEYFRAME_REQUESTS);
@@ -1610,7 +1615,6 @@ async fn receiving(
             }
             send_json(&mut connection.ws, 15, json!({"any": 100})).await?;
         }
-        let mut lost = false;
         tokio::select! {
             _ = &mut *stopped => {
                 let _ = connection.ws.close(None).await;
@@ -1658,6 +1662,12 @@ async fn receiving(
                     if streamer.video != before {
                         incoming.retain(|&ssrc, _| Some(ssrc) == streamer.video);
                         last_report = None;
+                        // Its first keyframe is on its way; lost whole,
+                        // nothing would say so, and it's asked for then.
+                        if incoming.is_empty() {
+                            lost = true;
+                            asked = Instant::now();
+                        }
                     }
                 }
             }
@@ -1836,10 +1846,11 @@ async fn receiving(
                     continue;
                 };
                 received.decoded += 1;
+                let keyframe = frame.keyframe;
                 let frame = ReceivedFrame {
                     codec,
                     data,
-                    keyframe: frame.keyframe,
+                    keyframe,
                     timestamp: frame.timestamp,
                 };
                 if let Err(channel::TrySendError::Full(_)) = frames.try_send(frame) {
@@ -1849,6 +1860,8 @@ async fn receiving(
                     inbound.dropped += 1;
                     video.assembler.wait_for_keyframe();
                     lost = true;
+                } else if keyframe {
+                    lost = false;
                 }
             }
             let missing = video.reorder.to_ask(now);

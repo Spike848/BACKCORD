@@ -12,6 +12,7 @@ use iced::{
     widget::{Space, button, column, container, mouse_area, row, text, text_input},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self, lit_style},
@@ -558,7 +559,7 @@ pub fn tabs<'a>(
     let line = theme.line;
     let tabs = row(names.into_iter().enumerate().map(|(index, name)| {
         let lit = index == chosen;
-        let words = text(name)
+        let words = text(name.clone())
             .size(14)
             .font(BOLD)
             .color(if lit { theme.text } else { theme.secondary })
@@ -569,7 +570,12 @@ pub fn tabs<'a>(
             .padding(0)
             .on_press(on_choose(index))
             .style(lit_style(None, wash, 4.0))
-            .into()
+            .by_keys_as(
+                name,
+                crate::widgets::press::Role::Option { chosen: lit },
+                theme.text,
+                true,
+            )
     }))
     .spacing(4)
     .wrap();
@@ -598,7 +604,7 @@ pub fn run<'a>(theme: &Theme, label: &'a str, message: Option<Message>) -> Eleme
         }
     });
     match message {
-        Some(message) => face.on_press(message).into(),
+        Some(message) => face.on_press(message).by_keys(label, theme.text),
         None => face.into(),
     }
 }
@@ -647,6 +653,7 @@ pub fn empty<'a>(
 /// server to choose.
 pub fn pressable<'a>(
     theme: &Theme,
+    named: &str,
     body: impl Into<Element<'a, Message>>,
     message: Message,
 ) -> Element<'a, Message> {
@@ -655,16 +662,18 @@ pub fn pressable<'a>(
         .width(Length::Fill)
         .on_press(message)
         .style(lit_style(None, theme.wash(0.06), 8.0))
-        .into()
+        .by_keys(named, theme.text)
 }
 
 /// `body` that answers a click with the hand, keeping its own look.
 pub fn clickable<'a>(
+    theme: &Theme,
+    named: &str,
     body: impl Into<Element<'a, Message>>,
     message: Message,
 ) -> Element<'a, Message> {
     mouse_area(body)
         .on_press(message)
         .interaction(iced::mouse::Interaction::Pointer)
-        .into()
+        .by_keys(named, theme.text)
 }

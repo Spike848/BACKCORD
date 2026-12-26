@@ -27,6 +27,10 @@
 // every task goes back to the runtime.
 #![cfg_attr(not(test), warn(clippy::let_underscore_must_use))]
 
+// First, for its macros: they are seen only by the modules after it.
+#[macro_use]
+mod plugin_batches;
+
 mod access;
 mod account;
 mod active_now;
@@ -137,6 +141,7 @@ mod eye_glow;
 mod file_dialog;
 mod file_hosts;
 mod file_view;
+mod first_steps;
 mod folder_colour;
 mod form;
 mod format;
@@ -511,10 +516,15 @@ pub fn run(
         ),
         Err(error) => plan.gpu && matches!(error, iced::Error::GraphicsCreationFailed(_)),
     };
-    if on_the_cpu {
+    if on_the_cpu && !chatwin::is_child() {
         sync::keep_lost_call(&root);
     }
     save_last();
+    // A chat window is opened again on the CPU by the main one.
+    if on_the_cpu && sync::hand_on_lost_call() {
+        tracing::error!("this chat window lost the GPU; the main window opens it on the CPU");
+        return Ok(Exit::Closed);
+    }
     match ran {
         Ok(()) => {}
         // Only the GPU may start when it's chosen (`renderer::choose`): the

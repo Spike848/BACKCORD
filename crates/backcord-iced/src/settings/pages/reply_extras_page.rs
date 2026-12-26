@@ -7,7 +7,11 @@
 use backcord_iced_kit::i18n::tr;
 use iced::Element;
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::settings::Page;
 use crate::{
@@ -93,13 +97,32 @@ impl ReplyExtras {
             ReplyExtras::Mermaid | ReplyExtras::GameMentions => PluginGroup::Reading,
         }
     }
+}
 
-    /// Whether its gear opens settings.
+impl BatchPlugin for ReplyExtras {
+    const BACKUP: &'static [Backed] = &[
+        ("reply_quote", Safe, &[]),
+        ("speech_file", Safe, &[("speech_voice", Safe)]),
+        ("gif_frames", Safe, &[]),
+        (
+            "mermaid",
+            Safe,
+            &[("mermaid_server", Ask), ("mermaid_look", Safe)],
+        ),
+        ("game_mentions", Safe, &[]),
+        ("saved_groups", Safe, &[]),
+    ];
+
     fn has_settings(self) -> bool {
         matches!(
             self,
             ReplyExtras::SpeechFile | ReplyExtras::Mermaid | ReplyExtras::SavedGroups
         )
+    }
+
+    /// Each window would write the whole file over the main one's.
+    fn main_window_only(self) -> bool {
+        self == ReplyExtras::SavedGroups
     }
 }
 
@@ -152,24 +175,6 @@ fn field<'a>(
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn reply_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        ReplyExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::ReplyExtras(Setting::On(*plugin, !on)),
-                    plugin.has_settings().then_some(Extra::ReplyExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn reply_extras_extra(
         self,

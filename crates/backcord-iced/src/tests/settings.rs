@@ -130,6 +130,50 @@ fn settings_open_and_close_as_a_popup() {
     assert!(app.popups_moving().is_empty());
 }
 
+/// A plug-in's dialog goes by itself as it's closed, but with Settings,
+/// and only with them, as they close under it.
+#[test]
+fn a_dialog_in_settings_closing_goes_with_them_and_leaves_nothing() {
+    use crate::settings::Extra;
+    use crate::widgets::{come, ghost, motion};
+    let (mut app, _folder) = preview();
+    let bulk = |open: bool| Message::Settings(Event::Extra(open.then_some(Extra::BulkActions)));
+    open(&mut app, Section::Extras);
+    let _ = app.update(bulk(true));
+    // It moves here, as in the window.
+    come::set_arrivals(true);
+    motion::set_reduce_motion(false);
+    // How much of the dialog is drawn going after a frame.
+    let after_frame = |app: &App, came_in: bool| {
+        let before = std::time::Instant::now();
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let mut frame = || {
+            let now = iced::window::Event::RedrawRequested(std::time::Instant::now());
+            ui.simulate([iced::Event::Window(now)]);
+            let _ = super::drawn(&mut ui);
+        };
+        frame();
+        if came_in {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            frame();
+        }
+        ghost::still_open("settings-extra", 0, before)
+    };
+    assert_eq!(after_frame(&app, true), 0.0, "open");
+    let _ = app.update(bulk(false));
+    assert!(after_frame(&app, false) > 0.0, "closed alone, it goes");
+    let _ = app.update(bulk(true));
+    assert_eq!(after_frame(&app, true), 0.0, "open again");
+    let _ = app.update(Message::Settings(Event::Close));
+    assert!(app.win.settings.leaving().is_some(), "drawn going");
+    for _ in 0..3 {
+        assert_eq!(after_frame(&app, false), 0.0, "in Settings alone");
+    }
+    let _ = app.update(Message::PopupGone(Popup::Layer(Layer::Settings)));
+    assert_eq!(after_frame(&app, false), 0.0, "nothing after them");
+}
+
 /// Settings opened again as they close are the new ones, opening: the
 /// ones going go at once.
 #[test]
@@ -5159,7 +5203,10 @@ fn a_search_finds_settings_by_other_words_and_goes_to_them() {
     assert_eq!(section(&app), Some(Section::Extras));
     // One of Voice's advanced settings turns them on, or its page
     // wouldn't have it; where it is lights up a moment.
-    let _ = app.update(Message::Settings(Event::Find(Section::Voice, "Voice gate")));
+    let _ = app.update(Message::Settings(Event::Find(
+        Section::Voice,
+        "Voice gate".to_owned(),
+    )));
     assert_eq!(section(&app), Some(Section::Voice));
     assert!(app.layout.prefs.voice_advanced());
     assert!(present(&app, "Voice gate"));
@@ -5170,4 +5217,74 @@ fn a_search_finds_settings_by_other_words_and_goes_to_them() {
         height: 20.0,
     })));
     assert!(present(&app, "Voice gate"), "under its light");
+}
+
+/// Bulk Actions deletes in servers only what it counted, and says what a
+/// run didn't reach.
+#[test]
+fn deleting_in_servers_counts_first_and_names_what_it_missed() {
+    use crate::settings::Extra;
+    use backcord_core::application::{MissedWhy, ServerMiss, ServersRun};
+    let (mut app, _folder) = preview();
+    app.layout.prefs.bulk_actions = Some(true);
+    open(&mut app, Section::Extras);
+    let _ = app.update(Message::Settings(Event::Extra(Some(Extra::BulkActions))));
+    assert!(present(&app, "Count my messages"));
+    assert!(!present(&app, "Delete these messages"), "nothing counted");
+
+    let run = ServersRun {
+        total: 2,
+        done: 2,
+        deleted: 5,
+        missed: vec![ServerMiss {
+            server: "Club".into(),
+            channels: vec!["general".into()],
+            messages: 3,
+            why: MissedWhy::Messages,
+        }],
+        ended: true,
+        ..ServersRun::default()
+    };
+    app.client.app.state.wipe_servers.run = Some(run.clone());
+    assert!(present(
+        &app,
+        "Last run: 2 of 2 servers done, 5 messages deleted"
+    ));
+    assert!(present(
+        &app,
+        "Club: 3 messages Discord wouldn't delete, in #general"
+    ));
+    // Paused, it goes on or is cancelled before another is asked for.
+    app.client.app.state.wipe_servers.run = Some(ServersRun {
+        error: Some("No connection.".into()),
+        ..run
+    });
+    assert!(present(&app, "Go on now"));
+    assert!(!present(&app, "Count my messages"));
+}
+
+/// With many servers the list stays short, and a field finds one by name;
+/// Select All goes meanwhile, as it would tick those out of sight.
+#[test]
+fn deleting_in_servers_finds_a_server_among_many() {
+    use crate::settings::Extra;
+    use backcord_core::chat::ChatServer;
+    let (mut app, _folder) = preview();
+    app.layout.prefs.bulk_actions = Some(true);
+    app.client.app.state.servers = (0..200)
+        .map(|at| {
+            std::sync::Arc::new(ChatServer {
+                id: format!("discord:{at}"),
+                name: format!("Guild number {at}"),
+                discord: true,
+                ..ChatServer::default()
+            })
+        })
+        .collect();
+    open(&mut app, Section::Extras);
+    let _ = app.update(Message::Settings(Event::Extra(Some(Extra::BulkActions))));
+    assert!(present(&app, "Servers ticked: 0"));
+    let _ = app.update(Message::Settings(Event::ServersFind("NUMBER 137".into())));
+    assert!(present(&app, "Guild number 137"));
+    assert!(!present(&app, "Guild number 13"));
 }

@@ -21,7 +21,7 @@
 //! writes `layout.json` and restarts BACKCORD, which reads them all as it
 //! starts.
 
-mod rules;
+pub(super) mod rules;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -52,6 +52,8 @@ pub const MOST: usize = 200 << 20;
 pub const LEFT_OUT: &[&str] = &[
     "first_version",
     "seen_new",
+    // The first steps, shown to a new person once (`first_steps.rs`).
+    "first_guide",
     "open_folders",
     "collapsed",
     "last_voice",

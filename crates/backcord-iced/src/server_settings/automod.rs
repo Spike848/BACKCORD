@@ -354,7 +354,7 @@ impl<'a> View<'a> {
                 theme.line,
                 8.0,
             ));
-            key_button(words, theme.accent, 8.0, open, face)
+            key_button(words, theme.text, 8.0, open, face)
         });
     }
 
@@ -425,7 +425,7 @@ impl<'a> View<'a> {
         .width(Length::Fill)
         .on_press_maybe(edits.clone())
         .style(|_, _| button::Style::default());
-        let face = key_button(rule.name.as_str(), theme.accent, 4.0, edits, face);
+        let face = key_button(rule.name.as_str(), theme.text, 4.0, edits, face);
         let menu = automod(AutomodInput::Menu(rule.id.clone()));
         let open = page.menu.as_ref() == Some(&rule.id);
         let more = look
@@ -775,7 +775,7 @@ impl<'a> View<'a> {
         .on_press(message(Event::AutomodFold(area)))
         .style(|_, _| button::Style::default());
         let fold = Some(message(Event::AutomodFold(area)));
-        let head = key_button(title, theme.accent, 4.0, fold, head);
+        let head = key_button(title, theme.text, 4.0, fold, head);
         column![head]
             .push(open.then(body))
             .spacing(form::TIGHT)
@@ -1111,7 +1111,7 @@ impl<'a> View<'a> {
             theme.wash(0.14),
             12.0,
         ));
-        key_button(name, theme.accent, 12.0, remove, pill)
+        key_button(name, theme.text, 12.0, remove, pill)
     }
 
     /// One of the form's lists, with how many more it may have.
@@ -1181,7 +1181,7 @@ impl<'a> View<'a> {
         .width(Length::Fill)
         .on_press_maybe(press.clone())
         .style(controls::lit_style(None, theme.wash(0.04), 8.0));
-        let head = press::press(label, Role::Switch(on), theme.accent, press)
+        let head = press::press(label, Role::Switch(on), theme.text, press)
             .round(8.0, -1.0)
             .wrap(head);
         let more = (!more.is_empty()).then(|| {

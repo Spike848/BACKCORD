@@ -388,6 +388,9 @@ fn rerouted(udp: &UdpSocket) -> bool {
     let (Ok(server), Ok(bound)) = (udp.peer_addr(), udp.local_addr()) else {
         return false;
     };
+    if let Some(now) = crate::network::pretended_address() {
+        return now != bound.ip();
+    }
     let any: std::net::SocketAddr = if server.is_ipv4() {
         (std::net::Ipv4Addr::UNSPECIFIED, 0).into()
     } else {

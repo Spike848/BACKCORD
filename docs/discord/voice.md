@@ -423,11 +423,28 @@ Discord still shows it live. When it's back in a new session, which Discord
 doesn't count in the call, BACKCORD waits for the session's voice states, asks
 for the channel again and moves the call to the voice server it names; but if
 another client of the account has it in voice since (`taken_over`), the call
-ends here instead, as when that's told live. On Windows a sleep of a minute or
-more ends the call as the computer wakes (`slept_through`): the minute's
-timer doesn't count hours asleep, and waking used to join again with the
-microphone open. The new session knows none of the call's
-streams either, so once the call is joined BACKCORD goes live again, with the
+ends here instead, as when that's told live.
+
+After a sleep of a minute or more (`clock::slept_through`, noticed on
+Windows and Linux) the call comes back by itself, always muted: the microphone opens only
+once the person unmutes. Deafened stays as it was, the camera and the shared
+screen stay off, and the streams watched are asked for again. What the gateway
+said before the sleep isn't believed: the call waits until it resumed, began a
+session or answered its probe (`answers`), then connects as after a drop
+(`after_sleep`), trying again every 5 s for 80 s (`WAKE_GRACE`, within the
+90 s its connection waits to be told where to go). Until then nothing about
+the call is sent on the gateway, which Discord would take for joining it. The
+dock says it's back muted for a minute, or until unmuted. A DM's call with
+nobody left in it ends quietly instead of starting another, and one another
+client took over stays there. The window notices the sleep as well
+(`call::mute_after_sleep`) and keeps the account muted for a call going on, or
+about to be joined again: one that ends anyway is muted too when
+Anti-Disconnect, Rejoin Voice, a restart on the CPU or a chat window joins it
+again. With the fake Discord,
+`clock::pretend_slept` stands in for a sleep, and
+`network::pretend_address` for a change of network.
+
+A new gateway session knows none of the call's streams, so once the call is joined BACKCORD goes live again, with the
 screen captured all along, and asks again for each stream it watches
 (`Share::again`, `Watch::again`), whose tile and pop-out stay meanwhile. A
 stream cut off while the gateway is away waits for it too, and is the only
@@ -685,7 +702,7 @@ sight (`discord_video::steady`), within the receive limit when one is
 set. Asked for 1280×720 under 1080p and the tile's pixels over it, a
 camera was asked again each time its tile grew past 1080p and shrank back,
 and the sender changed its size each time. Any other camera, 0. Frames come together as Go Live's
-do (reordering, NACK, a PLI after a loss) and are decrypted with the
+do (reordering, NACK, a PLI after a loss, again until a keyframe comes) and are decrypted with the
 sender's DAVE key. Whole frames go to one thread, `backcord-discord-video`,
 which keeps an FFmpeg H264 or libvpx VP8 decoder on one thread for each
 camera in sight, and writes each picture straight into the tile's feed at the

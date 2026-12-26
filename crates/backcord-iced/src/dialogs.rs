@@ -9,6 +9,7 @@ use iced::{
     widget::{Space, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{Kind, action},
@@ -462,7 +463,7 @@ pub fn leaving_view<'a>(
         crate::widgets::press::key_row(
             trusts.clone(),
             crate::widgets::press::Role::Switch(trust),
-            theme.accent,
+            theme.text,
             Some(Message::Dialog(Event::TrustSite)),
             iced::widget::button(
                 row![
@@ -597,9 +598,13 @@ pub fn emoji_slot<'a>(
             Some(theme.sunken),
             theme.hover,
             6.0,
-        ));
+        ))
+        .by_keys(
+            key.unwrap_or_else(|| backcord_iced_kit::i18n::tr("Emoji")),
+            theme.text,
+        );
     if key.is_none() {
-        return pick.into();
+        return pick;
     }
     let (faint, danger, raised) = (theme.faint, theme.danger, theme.raised);
     let remove = iced::widget::button(
@@ -624,7 +629,8 @@ pub fn emoji_slot<'a>(
             radius: 9.0.into(),
         },
         ..Default::default()
-    });
+    })
+    .by_keys(backcord_iced_kit::i18n::tr("Remove"), theme.text);
     let remove = iced::widget::tooltip(
         remove,
         crate::controls::tip(theme, backcord_iced_kit::i18n::tr("Remove")),

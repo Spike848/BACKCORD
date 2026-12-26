@@ -17,6 +17,7 @@ use iced::{
     widget::{Space, button, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self, Kind, action},
@@ -190,7 +191,7 @@ pub(super) fn event_card<'a>(
                 theme.line,
                 8.0,
             ))
-            .into()
+            .by_keys(tr("Event"), theme.text)
     } else {
         container(body)
             .padding(16)

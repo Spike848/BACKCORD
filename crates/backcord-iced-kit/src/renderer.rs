@@ -95,11 +95,33 @@ pub fn plain() -> bool {
     FADE.get() >= 1.0 && RECORDING.get() == 0
 }
 
+/// Draws what `draw` does, a popup's card: recorded ([`record`]), it goes
+/// smaller about `about` as it closes ([`replay_shut`]), and what's round it
+/// only fades.
+pub fn card(about: iced::Point, draw: impl FnOnce()) {
+    if RECORDING.get() == 0 {
+        draw();
+    } else if gpu() {
+        iced_wgpu::ghost::card(about, draw);
+    } else {
+        iced_tiny_skia::ghost::card(about, draw);
+    }
+}
+
 /// Draws `recording` again, at `alpha` of what it had.
 pub fn replay(recording: &Recording, renderer: &mut iced::Renderer, alpha: f32) {
+    replay_shut(recording, renderer, alpha, 1.0);
+}
+
+/// As [`replay`], the cards in it ([`card`]) at `size` of theirs.
+pub fn replay_shut(recording: &Recording, renderer: &mut iced::Renderer, alpha: f32, size: f32) {
     match recording {
-        Recording::Gpu(recording) => iced_wgpu::ghost::replay(recording, renderer, alpha),
-        Recording::Cpu(recording) => iced_tiny_skia::ghost::replay(recording, renderer, alpha),
+        Recording::Gpu(recording) => {
+            iced_wgpu::ghost::replay(recording, renderer, alpha, size);
+        }
+        Recording::Cpu(recording) => {
+            iced_tiny_skia::ghost::replay(recording, renderer, alpha, size);
+        }
     }
 }
 

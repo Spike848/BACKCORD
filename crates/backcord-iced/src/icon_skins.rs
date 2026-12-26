@@ -8,13 +8,11 @@
 //! go over it, and Reset all takes only them away, back to the preset.
 
 use std::{
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     io::Cursor,
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Mutex,
     time::Duration,
 };
 
@@ -56,10 +54,13 @@ pub enum Event {
     Tick,
 }
 
-/// What the search reads and how the last choice went, while BACKCORD runs.
-static SEARCH: Mutex<String> = Mutex::new(String::new());
-static NOTE: Mutex<Option<String>> = Mutex::new(None);
-static SHOW_ALL: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// What the page's search, its note and Show more hold: the window's
+    /// thread's alone, so tests side by side don't search each other's.
+    static SEARCH: RefCell<String> = const { RefCell::new(String::new()) };
+    static NOTE: RefCell<Option<String>> = const { RefCell::new(None) };
+    static SHOW_ALL: Cell<bool> = const { Cell::new(false) };
+}
 /// The picture last copied in, by its file's name, read once already: its
 /// `Chosen` puts it in place without reading the file again.
 static PICKED: Mutex<Option<(String, Custom)>> = Mutex::new(None);
@@ -315,11 +316,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             apply_pack(&app.layout.prefs);
             crate::layout::store(app.client.root(), "icon_pack", &app.layout.prefs.icon_pack);
         }
-        Event::ShowAll(all) => SHOW_ALL.store(all, Ordering::Relaxed),
+        Event::ShowAll(all) => SHOW_ALL.set(all),
         Event::Search(query) => {
-            *SEARCH
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = query;
+            SEARCH.set(query);
         }
         Event::Choose(icon) => {
             return Task::perform(
@@ -351,14 +350,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Chosen(_, None) => {}
         Event::Chosen(_, Some(Err(why))) => {
-            *NOTE
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(why);
+            NOTE.set(Some(why));
         }
         Event::Chosen(name, Some(Ok(file))) => {
-            *NOTE
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            NOTE.set(None);
             let picked = PICKED
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -416,10 +411,7 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
 pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
     let tr = backcord_iced_kit::i18n::tr;
     let theme = ctx.look.theme;
-    let query = SEARCH
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
+    let query = SEARCH.with_borrow(Clone::clone);
     let wanted = query.trim().to_lowercase();
     let kept = &ctx.layout.prefs.custom_icons;
     let mut parts: Vec<Element<'a, Message>> = vec![
@@ -464,11 +456,7 @@ pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
                 .into(),
         );
     }
-    if let Some(note) = NOTE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-    {
+    if let Some(note) = NOTE.with_borrow(Clone::clone) {
         parts.push(
             text(backcord_iced_kit::i18n::t(&note))
                 .size(13)
@@ -483,7 +471,7 @@ pub fn settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
         .collect();
     found.sort_by_key(|icon| !kept.contains_key(&name(*icon)));
     // A search finds among them all; else the first, or all with Show more.
-    let all = !wanted.is_empty() || SHOW_ALL.load(Ordering::Relaxed);
+    let all = !wanted.is_empty() || SHOW_ALL.get();
     let more = found.len().saturating_sub(LISTED);
     let shown = if all { found.len() } else { LISTED };
     for icon in found.into_iter().take(shown) {

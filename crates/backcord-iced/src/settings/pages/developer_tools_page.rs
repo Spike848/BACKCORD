@@ -15,10 +15,14 @@ use iced::{
 };
 use serde_json::Value;
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Here, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{
     app::Message,
     ctx::Cx,
@@ -66,6 +70,22 @@ impl DeveloperTools {
 
     pub fn group(self) -> PluginGroup {
         PluginGroup::Tools
+    }
+}
+
+impl BatchPlugin for DeveloperTools {
+    const BACKUP: &'static [Backed] = &[
+        ("bot_manager", Safe, &[("bots", Here)]),
+        ("dev_portal", Safe, &[]),
+    ];
+
+    fn home(self) -> Option<Section> {
+        Some(Section::Tools)
+    }
+
+    /// The bots run in the main window's BACKCORD only.
+    fn main_window_only(self) -> bool {
+        self == DeveloperTools::BotManager
     }
 }
 
@@ -233,24 +253,6 @@ fn words<'v>(value: &'v Value, key: &str) -> &'v str {
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn developer_tools_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        DeveloperTools::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::DeveloperTools(Setting::On(*plugin, !on)),
-                    Some(Extra::DeveloperTools(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn developer_tools_extra(
         self,

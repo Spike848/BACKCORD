@@ -70,7 +70,9 @@ Voice off too, as nobody asked for that restart. The call, a voice channel's or
 a DM's, waits in `layout.json` (`lost_call`) for up to two minutes
 (`App::lost_call_sync`): a DM's is joined only while someone else is still in
 it, as an empty one would ring them, and not while it rings here. The camera
-and what was shared stay off, Instant Screenshare or not.
+and what was shared stay off, Instant Screenshare or not. A call in a chat
+window comes back in that window, whichever of the two lost the card
+(`chatwin.md`).
 
 Minimized for ten seconds, the window's renderer gives back its pictures'
 textures, the buffers they and everything else drawn went through, the
@@ -358,8 +360,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   notification's words. Nothing is made or sent while no such program listens. The window's controls can't be
   browsed by one: iced 0.14 has no accessibility tree. That would take
   AccessKit: roles and names in iced's widget operations (`iced_core`), its
-  adapter made with each window before it shows (`iced_winit`, neither
-  vendored). The keyboard's own hold on the controls (`widgets::press`) is
+  adapter made with each window before it shows (`iced_winit`; that one is
+  vendored already, `iced_core` isn't). The keyboard's own hold on the controls (`widgets::press`) is
   there already.
 - Focus Mode, Phoenix's (`focus_mode`, off unless turned on): no desktop
   notifications, in-app cards, message sounds or taskbar flashes, as Do Not

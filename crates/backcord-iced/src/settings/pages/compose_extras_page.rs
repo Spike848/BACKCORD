@@ -7,10 +7,14 @@
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Ask, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{app::Message, compose_extras::Event, ctx::Cx, form, layout::Prefs};
 
 /// One of them.
@@ -98,8 +102,23 @@ impl ComposeExtras {
             ComposeExtras::ImageFolder | ComposeExtras::GifConverter => PluginGroup::Media,
         }
     }
+}
 
-    /// Whether its gear opens settings.
+impl BatchPlugin for ComposeExtras {
+    const BACKUP: &'static [Backed] = &[
+        ("auto_code_block", Safe, &[]),
+        ("reading_place", Safe, &[]),
+        ("json_tree", Safe, &[]),
+        ("math_preview", Safe, &[]),
+        ("buzz", Safe, &[("buzz_sound", Safe), ("buzz_shake", Safe)]),
+        ("image_folder", Safe, &[("folder", Ask)]),
+        (
+            "gif_converter",
+            Safe,
+            &[("gif_side", Safe), ("gif_fps", Safe)],
+        ),
+    ];
+
     fn has_settings(self) -> bool {
         matches!(
             self,
@@ -108,6 +127,18 @@ impl ComposeExtras {
                 | ComposeExtras::ImageFolder
                 | ComposeExtras::GifConverter
         )
+    }
+
+    fn home(self) -> Option<Section> {
+        match self {
+            ComposeExtras::ReadingPlace => Some(Section::Messages),
+            ComposeExtras::AutoCodeBlock
+            | ComposeExtras::JsonTree
+            | ComposeExtras::MathPreview
+            | ComposeExtras::Buzz
+            | ComposeExtras::ImageFolder
+            | ComposeExtras::GifConverter => None,
+        }
     }
 }
 
@@ -177,26 +208,6 @@ fn field<'a>(
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn compose_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        ComposeExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::ComposeExtras(Setting::On(*plugin, !on)),
-                    plugin
-                        .has_settings()
-                        .then_some(Extra::ComposeExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn compose_extras_extra(
         self,

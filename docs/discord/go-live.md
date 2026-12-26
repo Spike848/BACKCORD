@@ -390,8 +390,13 @@ a packet is dropped, and so is everything after it until the next keyframe. So
 are frames while none has come yet, after one the decoder was too far
 behind to take, and after one DAVE couldn't decrypt: those used to go on to
 the decoder against the missing one, the picture smearing until the
-streamer's next keyframe. The connection asks for a keyframe with a picture loss
-indication, at most every 500 ms. It sends a receiver report every second
+streamer's next keyframe. The first H264 or H265 keyframe counts only with its parameter sets: its
+first packets missing leave no gap to see, and it went to the decoder without
+them. The connection asks for a keyframe with a picture loss
+indication, at most every 500 ms, until one reaches the decoder: a loss
+within 500 ms of the last request used to be forgotten, and a screen that
+changed no more kept its old picture. A streamer back on another SSRC is
+asked for one too if none came within 500 ms. It sends a receiver report every second
 (packets lost, the highest received, and the streamer's last sender report
 echoed). The worker shows frames at the pace they were filmed, 80 ms after
 they came (`stream_worker::Playout`); when all of two seconds' frames

@@ -15,6 +15,7 @@ use iced::{
     widget::{Space, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self, Kind, action},
@@ -167,7 +168,7 @@ fn card_cover<'a>(
         COVERS + place,
     )))
     .interaction(iced::mouse::Interaction::Pointer)
-    .into()
+    .by_keys(backcord_iced_kit::i18n::tr("SPOILER"), theme.text)
 }
 
 /// A card's pieces in the selection start after the message's own.

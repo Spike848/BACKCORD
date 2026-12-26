@@ -96,6 +96,32 @@ fn frames_far_apart_bring_no_canvas() {
     assert_eq!(ways.last(), Some(&Way::Whole), "each second it's worth it");
 }
 
+/// A caret that blinks in a window otherwise still asks for no canvas,
+/// however long it does; one that's there for what moves is drawn on, and
+/// what else changes as seldom, a clock's words, is worth one.
+#[test]
+fn a_caret_alone_asks_for_no_canvas() {
+    let blink = Duration::from_millis(500);
+    for (scale, caret) in [(1.0, 162), (1.5, 292), (2.0, 459)] {
+        let mut pace = Pace::default();
+        let seen = Seen { scale, ..SEEN };
+        for _ in 0..FIRST * 20 {
+            assert!(pace.blinks(blink, caret, scale));
+            assert_eq!(pace.blink(seen, false), Way::Screen);
+        }
+        // The first frames of what moves aren't hurried by it.
+        assert_eq!(pace.next(seen, true, false), Way::Screen);
+    }
+    let mut pace = Pace::default();
+    assert!(!pace.blinks(blink, 595, 1.0), "a clock's words");
+    let frame = Duration::from_millis(33);
+    assert!(!pace.blinks(frame, 162, 1.0), "something else moves");
+    assert_eq!(pace.next(SEEN, true, true), Way::Whole);
+    assert_eq!(pace.blink(SEEN, true), Way::Changed);
+    pace.anew();
+    assert!(!pace.blinks(blink, 0, 1.0), "drawn anew");
+}
+
 fn window(width: u32, height: u32) -> Damage {
     Damage::new(&Viewport::with_physical_size(Size::new(width, height), 1.0))
 }
@@ -1035,7 +1061,7 @@ fn a_canvas_that_cant_be_made_is_done_without() {
         ..SEEN
     };
     for _ in 0..FIRST {
-        assert!(canvas.next(&engine, huge, true).is_none());
+        assert!(canvas.next(&engine, huge, true, 1 << 20).is_none());
     }
     settle(&kept);
     let held = kept.canvas.as_ref().expect("a canvas").held.clone();

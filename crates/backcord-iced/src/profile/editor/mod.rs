@@ -1147,7 +1147,7 @@ fn close_button<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         ));
     let face = crate::widgets::press::key_button(
         backcord_iced_kit::i18n::tr("Close"),
-        theme.accent,
+        theme.text,
         8.0,
         Some(message(Event::Close)),
         face,
@@ -1479,32 +1479,34 @@ pub fn profile_editor_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, M
         crate::controls::dimmed(message(Event::Close), crate::controls::DIM),
         container(crate::widgets::motion::grow(opaque(card))).center(Length::Fill)
     ];
+    // Its own windows open and close over it.
+    let inner = |window| crate::dialog::inner(window, "profile-window");
     if let Some(window) = &editor.style {
-        layers = layers.push(crate::profile::name_style::name_style_view(
+        layers = layers.push(inner(crate::profile::name_style::name_style_view(
             ctx,
             window,
             &editor.shown,
-        ));
+        )));
     }
     if let Some(window) = &editor.typing {
-        layers = layers.push(crate::profile::typing_style::typing_style_view(
+        layers = layers.push(inner(crate::profile::typing_style::typing_style_view(
             ctx,
             window,
             &editor.shown,
-        ));
+        )));
     }
     if let Some(draft) = &editor.badges {
-        layers = layers.push(badges::view(ctx, draft));
+        layers = layers.push(inner(badges::view(ctx, draft)));
     }
     if let Some(picker) = &editor.board {
-        layers = layers.push(board::view(ctx, editor, picker, core, &inks));
+        layers = layers.push(inner(board::view(ctx, editor, picker, core, &inks)));
     }
     if let Some(crop) = &editor.crop {
-        layers =
-            layers.push(crate::crop_step::view(ctx, crop).map(|event| message(Event::Crop(event))));
+        let step = crate::crop_step::view(ctx, crop).map(|event| message(Event::Crop(event)));
+        layers = layers.push(inner(step));
     }
     if let Some(kind) = editor.wardrobe {
-        layers = layers.push(wardrobe::view(ctx, editor, kind, worn(ctx, kind)));
+        layers = layers.push(inner(wardrobe::view(ctx, editor, kind, worn(ctx, kind))));
     }
     Some(opaque(layers))
 }

@@ -16,6 +16,7 @@ use iced::{
     widget::{Space, button, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, Kind},
@@ -230,7 +231,8 @@ pub fn view<'a>(ctx: Ctx<'a>, open: &'a Launcher, call_here: bool) -> Element<'a
                     .padding([6, 10])
                     .width(Length::Fill)
                     .on_press(launcher(Event::Command(command.clone())))
-                    .style(controls::lit_style(None, hover, 6.0)),
+                    .style(controls::lit_style(None, hover, 6.0))
+                    .by_keys(format!("/{}", command.name), theme.text),
             );
         }
     }

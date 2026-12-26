@@ -101,7 +101,7 @@ pub fn activity_card_view<'a>(
         // A song's title opens its page, as in Discord.
         Some(link) => key_button(
             activity.name.as_str(),
-            ctx.look.theme.accent,
+            ctx.look.theme.text,
             4.0,
             Some(Message::Link(link.clone(), Point::ORIGIN)),
             button(
@@ -325,7 +325,7 @@ fn card_button<'a>(
         border: iced::Border::default().rounded(6),
         ..Default::default()
     });
-    key_button(label, theme.accent, 6.0, press, face)
+    key_button(label, theme.text, 6.0, press, face)
 }
 
 /// The large picture, with the small one on a ring of the card's ground

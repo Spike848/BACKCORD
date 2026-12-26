@@ -574,7 +574,7 @@ fn detail_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     });
     let line = key_button(
         said,
-        theme.accent,
+        theme.text,
         2.0,
         Some(Message::Call(Event::OpenCall)),
         line,
@@ -752,7 +752,7 @@ fn panel_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         });
         let device = key_button(
             label,
-            theme.accent,
+            theme.text,
             4.0,
             Some(Message::Call(Event::Open(popup))),
             device,
@@ -804,7 +804,7 @@ fn dock_icon<'a>(
             border: crate::style::round(crate::account::RADIUS),
             ..Default::default()
         });
-    let face = key_button(label, theme.accent, crate::account::RADIUS, message, face);
+    let face = key_button(label, theme.text, crate::account::RADIUS, message, face);
     iced::widget::tooltip(
         face,
         controls::tip(theme, label),

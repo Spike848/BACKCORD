@@ -12,6 +12,7 @@ use iced::{
     widget::{button, column, container, row, text, tooltip},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, Kind, lit_style},
@@ -220,7 +221,13 @@ fn browse_row<'a>(ctx: crate::ctx::Ctx<'a>, channel: &'a BrowsedChannel) -> Elem
         (!channel.by_category)
             .then(|| Message::BrowseChannels(Event::Follow(channel.id.clone(), !channel.followed))),
     )
-    .style(lit_style(None, theme.raised, 8.0));
+    .style(lit_style(None, theme.raised, 8.0))
+    .by_keys_as(
+        channel.name.as_str(),
+        crate::widgets::press::Role::Switch(channel.followed),
+        theme.text,
+        !channel.by_category,
+    );
     if channel.by_category {
         tooltip(
             face,
@@ -229,6 +236,6 @@ fn browse_row<'a>(ctx: crate::ctx::Ctx<'a>, channel: &'a BrowsedChannel) -> Elem
         )
         .into()
     } else {
-        face.into()
+        face
     }
 }

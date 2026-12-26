@@ -15,6 +15,7 @@ use iced::{
     widget::{Space, button, column, container, row, text},
 };
 
+use crate::widgets::press::{ByKeys as _, Role};
 use crate::{
     app::{App, Message},
     controls::{Kind, action, lights},
@@ -389,6 +390,12 @@ fn card<'a>(
                 Event::Pick(item.clone(), answer.id)
             })
         });
+        let role = if results {
+            Role::Button
+        } else {
+            Role::Switch(on)
+        };
+        let pressed = press.is_some();
         card = card.push(
             button(container(face).height(Length::Shrink))
                 .padding(0)
@@ -403,7 +410,9 @@ fn card<'a>(
                         radius: 8.0.into(),
                     },
                     ..button::Style::default()
-                }),
+                })
+                // The accent is the picked one's own edge.
+                .by_keys_as(answer.text.as_str(), role, theme.text, pressed),
         );
     }
     if unverified {
@@ -478,10 +487,12 @@ fn poll_footer<'a>(
             .unwrap_or_default()
     };
     // The votes so far, which show who voted once the results do.
-    let votes = button(text(backcord_iced_kit::i18n::t(votes_text(total))).size(14))
+    let count = backcord_iced_kit::i18n::t(votes_text(total));
+    let votes = button(text(count.clone()).size(14))
         .padding(0)
         .on_press_maybe(results.then(|| Message::Poll(Event::Voters(item.to_owned(), None))))
-        .style(crate::controls::ink_style(theme.secondary, theme.text));
+        .style(crate::controls::ink_style(theme.secondary, theme.text))
+        .by_keys_as(count, Role::Button, theme.text, results);
     let mut footer = row![votes]
         .spacing(8)
         .align_y(Alignment::Center)

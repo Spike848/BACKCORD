@@ -141,7 +141,7 @@ impl<'a> View<'a> {
         let send = |event| Message::Forward(event);
         let close = key_button(
             backcord_iced_kit::i18n::tr("Close"),
-            theme.accent,
+            theme.text,
             6.0,
             Some(send(Event::Close)),
             button(container(self.cx.look.glyph(Icon::X, 18, theme.secondary)).center(28))
@@ -392,7 +392,7 @@ impl<'a> View<'a> {
         key_row(
             words,
             Role::Switch(ticked),
-            accent,
+            theme.text,
             choose.clone(),
             button(line)
                 .padding([0, 8])

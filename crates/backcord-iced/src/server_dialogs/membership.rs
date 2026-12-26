@@ -536,7 +536,7 @@ impl<'a> View<'a> {
         key_row(
             words.to_string(),
             Role::Switch(ticked),
-            theme.accent,
+            theme.text,
             Some(on.clone()),
             button(
                 row![
@@ -629,7 +629,7 @@ impl<'a> View<'a> {
                     ..button::Style::default()
                 }
             });
-        key_row(option.title.as_str(), role, theme.accent, press, face)
+        key_row(option.title.as_str(), role, theme.text, press, face)
     }
 }
 

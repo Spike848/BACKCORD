@@ -24,7 +24,7 @@ use crate::{
     app::{App, Message},
     controls::{Kind, action},
     ctx::Ctx,
-    dialog::{CONFIRM_WIDTH, dialog},
+    dialog::{self, CONFIRM_WIDTH, dialog},
     fonts::{MEDIUM, SEMIBOLD},
     pictures::Icon,
     search::Event,
@@ -737,11 +737,14 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
     Some(
         stack![
             card,
-            dialog(
-                theme,
-                note.into(),
-                CONFIRM_WIDTH,
-                message(FiltersEvent::Back)
+            dialog::inner(
+                dialog(
+                    theme,
+                    note.into(),
+                    CONFIRM_WIDTH,
+                    message(FiltersEvent::Back)
+                ),
+                "filters-note"
             ),
         ]
         .into(),
@@ -799,7 +802,7 @@ fn chooser<'a>(
             labels.join(", ")
         },
         crate::widgets::press::Role::List { open },
-        theme.accent,
+        theme.text,
         Some(message(FiltersEvent::Toggle(field))),
     )
     .round(8.0, -1.0)
@@ -869,7 +872,7 @@ fn chooser<'a>(
             crate::widgets::press::press(
                 option.label.as_str(),
                 crate::widgets::press::Role::Option { chosen: false },
-                theme.accent,
+                theme.text,
                 Some(message(FiltersEvent::Add(index))),
             )
             .round(4.0, -1.0)
@@ -922,7 +925,7 @@ fn chip<'a>(ctx: Ctx<'a>, chosen: &Chosen, remove: Message) -> Element<'a, Messa
         iced::widget::tooltip(
             crate::widgets::press::key_button(
                 format!("{} {}", backcord_iced_kit::i18n::tr("Remove"), chosen.label),
-                theme.accent,
+                theme.text,
                 4.0,
                 Some(remove.clone()),
                 button(ctx.look.glyph(Icon::X, 12, theme.secondary))
@@ -1003,7 +1006,7 @@ fn dates<'a>(ctx: Ctx<'a>, filters: &'a Filters) -> Element<'a, Message> {
         let day_box = crate::widgets::press::press(
             day.format("%Y-%m-%d").to_string(),
             crate::widgets::press::Role::List { open },
-            theme.accent,
+            theme.text,
             Some(message(FiltersEvent::Toggle(Field::Day(index)))),
         )
         .round(8.0, -1.0)

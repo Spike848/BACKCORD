@@ -1419,6 +1419,9 @@ impl App {
     /// Ends BACKCORD: the icon goes first, rather than when the desktop next
     /// looks at it.
     pub fn quit(&mut self) -> Task<Message> {
+        // A graphics card lost as the computer wakes may end it before the
+        // next change is seen to.
+        crate::call::mute_after_sleep(self);
         self.shell.tray = None;
         // A ringing call's notification would stay up with nothing to answer.
         if let Some(notifier) = &self.shell.notifier {

@@ -310,6 +310,10 @@ impl<'a> Page<'a> {
             } else if !borrowed {
                 group.push(form::note(theme, tr("Your other accounts' windows lock and open with this one, unless they have an App Lock of their own.")));
                 group.push(form::note(theme, tr("Kept only as a salted hash. If you forget it, remove app_lock_password_hash from layout.json to take the lock away.")));
+                group.push(form::note(
+                    theme,
+                    tr(super::outside_window_page::WITH_APP_LOCK),
+                ));
             }
             if !borrowed {
                 group.push(form::heading(theme, tr("LOCK AFTER")));

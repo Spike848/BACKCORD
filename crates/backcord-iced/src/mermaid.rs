@@ -19,6 +19,7 @@ use iced::{
     widget::{image::Handle, mouse_area, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     ctx::Ctx,
@@ -329,7 +330,7 @@ pub fn under<'a>(ctx: Ctx<'a>, message: &ChatMessage) -> Vec<Element<'a, Message
                         )
                         .interaction(iced::mouse::Interaction::Pointer)
                         .on_press(Message::Link(address.clone(), iced::Point::ORIGIN))
-                        .into()
+                        .by_keys(tr("Image"), theme.text)
                     }
                 })
             })

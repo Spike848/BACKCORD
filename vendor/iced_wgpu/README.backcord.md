@@ -66,7 +66,8 @@ Changes, marked `BACKCORD port` in the source:
   the canvas, and every frame while there's no canvas. The texture takes four
   bytes a pixel and goes three seconds after the last frame on it, or as the
   window is minimized or closes; frames further apart than that never ask
-  for one. A thread (`backcord-gpu-canvas`) makes it
+  for one, nor does a caret that blinks with nothing else moving
+  (`Pace::blinks`), which doesn't keep it either. A thread (`backcord-gpu-canvas`) makes it
   and its shader and lets go of it; one that can't be made spoils no frame
   (`errors::tried`), and is asked for again after a minute. A screen that
   can't be copied to has none. Its ground is filled by a shader

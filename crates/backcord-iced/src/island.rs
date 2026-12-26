@@ -9,7 +9,7 @@
 //! A glow runs round its edge, brightest along its foot. See "Dynamic
 //! Island" in docs/chat-ui.md.
 
-use std::time::Instant;
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use backcord_core::{application::Action, chat::SpotifyControl, voice::Phase};
 use iced::{
@@ -19,12 +19,16 @@ use iced::{
     widget::{Space, button, column, container, mouse_area, row, text},
     window,
 };
+use iced_wgpu::swap::Shape;
 
+use backcord_iced_kit::i18n::tr;
+
+use crate::widgets::press::{ByKeys as _, Role, click};
 use crate::{
     app::{App, Message},
     fonts::{BOLD, MEDIUM},
     pictures::Icon,
-    widgets::{At, Hooks, Inner, Pic, Renderer, Wrap},
+    widgets::{At, Hooks, Inner, Pic, Renderer, Wrap, parts},
 };
 
 /// The pill's height, and its cover's side.
@@ -297,14 +301,15 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
 }
 
 /// A round button of its own, `side` across: its ground, or a wash while
-/// pointed at.
+/// pointed at. To the keys it's `words`, ringed in `ring`.
 fn round<'a>(
     face: impl Into<Element<'a, Message>>,
     side: f32,
     ground: Option<Color>,
+    (words, ring): (&str, Color),
     message: Message,
 ) -> Element<'a, Message> {
-    button(container(face).center(side))
+    let face = button(container(face).center(side))
         .padding(0)
         .on_press(message)
         .style(move |_, status| {
@@ -323,8 +328,8 @@ fn round<'a>(
                 border: Border::default().rounded(side / 2.0),
                 ..Default::default()
             }
-        })
-        .into()
+        });
+    click(words, Role::Button, ring, side / 2.0, true, face)
 }
 
 fn spotify(control: SpotifyControl) -> Message {
@@ -399,13 +404,14 @@ fn player<'a>(ctx: crate::ctx::Ctx<'a>, look: Look) -> Option<Element<'a, Messag
             ctx.look.glyph(icon, 16, tint),
             28.0,
             None,
+            (tr("Like"), look.glow),
             spotify(SpotifyControl::Like(!liked)),
         ));
     }
-    let (icon, control) = if now.playing {
-        (Icon::Pause, SpotifyControl::Pause)
+    let (icon, words, control) = if now.playing {
+        (Icon::Pause, tr("Pause"), SpotifyControl::Pause)
     } else {
-        (Icon::Play, SpotifyControl::Play)
+        (Icon::Play, tr("Play"), SpotifyControl::Play)
     };
     face = face.push(
         row![
@@ -413,18 +419,21 @@ fn player<'a>(ctx: crate::ctx::Ctx<'a>, look: Look) -> Option<Element<'a, Messag
                 ctx.look.glyph(Icon::SkipBack, 16, ink),
                 28.0,
                 None,
+                (tr("Previous"), look.glow),
                 spotify(SpotifyControl::Previous),
             ),
             round(
                 ctx.look.glyph(icon, 16, Color::BLACK),
                 32.0,
                 Some(ink),
+                (words, look.glow),
                 spotify(control),
             ),
             round(
                 ctx.look.glyph(Icon::SkipForward, 16, ink),
                 28.0,
                 None,
+                (tr("Next"), look.glow),
                 spotify(SpotifyControl::Next),
             ),
         ]
@@ -443,15 +452,15 @@ fn controls<'a>(ctx: crate::ctx::Ctx<'a>, look: Look) -> Option<Element<'a, Mess
     let call = |event| Message::Call(event);
     // While the call connects, how it will start.
     let join = ctx.layout.joins(ctx.state.discord_user.as_deref());
-    let (mic, mic_ink) = if ctx.account.shown_muted(join) {
-        (Icon::MicOff, theme.danger)
+    let (mic, mic_ink, mute) = if ctx.account.shown_muted(join) {
+        (Icon::MicOff, theme.danger, tr("Unmute"))
     } else {
-        (Icon::Mic, ink)
+        (Icon::Mic, ink, tr("Mute"))
     };
-    let (ears, ears_ink) = if ctx.account.shown_deafened(join) {
-        (Icon::HeadphoneOff, theme.danger)
+    let (ears, ears_ink, deafen) = if ctx.account.shown_deafened(join) {
+        (Icon::HeadphoneOff, theme.danger, tr("Undeafen"))
     } else {
-        (Icon::Headphones, ink)
+        (Icon::Headphones, ink, tr("Deafen"))
     };
     Some(
         row![
@@ -467,18 +476,21 @@ fn controls<'a>(ctx: crate::ctx::Ctx<'a>, look: Look) -> Option<Element<'a, Mess
                 ctx.look.glyph(mic, 18, mic_ink),
                 32.0,
                 wash,
+                (mute, look.glow),
                 call(crate::call::Event::Mute),
             ),
             round(
                 ctx.look.glyph(ears, 18, ears_ink),
                 32.0,
                 wash,
+                (deafen, look.glow),
                 call(crate::call::Event::Deafen),
             ),
             round(
                 ctx.look.glyph(Icon::PhoneOff, 18, Color::WHITE),
                 32.0,
                 Some(theme.danger),
+                (tr("Disconnect"), look.glow),
                 call(crate::call::Event::Leave),
             ),
         ]
@@ -555,7 +567,15 @@ fn dots<'a>(tabs: &[Tab], shown: Tab, look: Look) -> Element<'a, Message> {
                     background: Some(ink.into()),
                     border: Border::default().rounded(3.0),
                     ..Default::default()
-                }),
+                })
+                .by_keys(
+                    match tab {
+                        Tab::Player => tr("Player"),
+                        Tab::Controls => tr("Controls"),
+                        Tab::Status => tr("Status"),
+                    },
+                    look.glow,
+                ),
         );
     }
     dots.into()
@@ -587,6 +607,8 @@ impl CometState {
     /// the view around it changes starts by the window's one clock, where
     /// the last was.
     fn frame(&mut self, now: Instant, lap: f64) {
+        // A frame of their own may have been drawn a little early.
+        let now = self.last.map_or(now, |last| now.max(last));
         let phase = match (self.phase, self.last) {
             (Some(phase), Some(last)) => {
                 phase + now.saturating_duration_since(last).as_secs_f64() / lap
@@ -598,10 +620,22 @@ impl CometState {
         self.last = Some(now);
     }
 
+    /// How far round they're drawn.
+    fn along(&self) -> f32 {
+        self.phase.unwrap_or(0.0) as f32
+    }
+
     /// They hold still where they are.
     fn rest(&mut self) {
         self.last = None;
     }
+}
+
+/// The tails, and what has them painted without the rest of the window.
+#[derive(Default)]
+struct Tails {
+    key: parts::Key,
+    at: Rc<RefCell<CometState>>,
 }
 
 /// How long a lap takes at `speed`, in seconds.
@@ -609,12 +643,61 @@ fn lap(speed: f32) -> f64 {
     12.0 - 10.5 * f64::from(speed)
 }
 
+/// The two tails round `bounds`, `phase` of a lap on: as many dots each time.
+fn tails(look: Look, bounds: Rectangle, phase: f32) -> Vec<Shape> {
+    // At speed 0 both tails meet at the foot's middle.
+    let phase = if look.speed > 0.0 { phase } else { 0.0 };
+    let edge = Edge::new(bounds, look.radius);
+    let foot = if look.speed > 0.0 {
+        0.0
+    } else {
+        edge.foot_middle()
+    };
+    let mut dots = Vec::with_capacity(2 * TAIL);
+    for head in [phase, phase + 0.5] {
+        for dot in 0..TAIL {
+            let behind = dot as f32 / TAIL as f32;
+            let along = (foot + head - behind * 0.3).rem_euclid(1.0);
+            let point = edge.at(along * edge.length);
+            // The foot is the brightest: up to half again.
+            let low = ((point.y - bounds.y) / bounds.height).clamp(0.0, 1.0);
+            let fade = (1.0 - behind) * (1.0 - behind);
+            let alpha = (look.intensity * fade * (0.7 + 0.5 * low)).min(1.0);
+            let side = (look.border * 2.0 + 2.5) * (1.0 - 0.5 * behind);
+            let quad = renderer::Quad {
+                bounds: Rectangle {
+                    x: point.x - side / 2.0,
+                    y: point.y - side / 2.0,
+                    width: side,
+                    height: side,
+                },
+                border: Border::default().rounded(side / 2.0),
+                shadow: Shadow {
+                    color: Color {
+                        a: alpha * 0.8,
+                        ..look.glow
+                    },
+                    offset: Vector::ZERO,
+                    blur_radius: 4.0 + 10.0 * look.intensity,
+                },
+                ..Default::default()
+            };
+            let ink = Color {
+                a: alpha,
+                ..look.glow
+            };
+            dots.push(Shape::Quad(quad, ink.into()));
+        }
+    }
+    dots
+}
+
 impl Hooks<Message> for Comet {
-    type State = CometState;
+    type State = Tails;
 
     fn update(
         &mut self,
-        state: &mut CometState,
+        state: &mut Tails,
         event: &iced::Event,
         _: At,
         shell: &mut Shell<'_, Message>,
@@ -622,10 +705,10 @@ impl Hooks<Message> for Comet {
     ) {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
             if self.moving && self.look.intensity > 0.0 && self.look.speed > 0.0 {
-                state.frame(*now, lap(self.look.speed));
-                shell.request_redraw_at(crate::video::next_frame(*now));
+                state.at.borrow_mut().frame(*now, lap(self.look.speed));
+                parts::asks(&state.key, shell, *now, crate::video::next_frame(*now));
             } else {
-                state.rest();
+                state.at.borrow_mut().rest();
             }
         }
         child.update(shell);
@@ -633,66 +716,28 @@ impl Hooks<Message> for Comet {
 
     fn draw(
         &self,
-        state: &CometState,
+        state: &Tails,
         renderer: &mut Renderer,
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        use iced::advanced::Renderer as _;
         child(renderer);
-        let look = self.look;
+        let (look, bounds) = (self.look, at.bounds);
         if look.intensity <= 0.0 {
             return;
         }
-        let bounds = at.bounds;
-        // At speed 0 both tails meet at the foot's middle.
-        let phase = if look.speed > 0.0 {
-            state.phase.unwrap_or(0.0) as f32
-        } else {
-            0.0
-        };
-        let edge = Edge::new(bounds, look.radius);
-        let foot = if look.speed > 0.0 {
-            0.0
-        } else {
-            edge.foot_middle()
-        };
-        for head in [phase, phase + 0.5] {
-            for dot in 0..TAIL {
-                let behind = dot as f32 / TAIL as f32;
-                let along = (foot + head - behind * 0.3).rem_euclid(1.0);
-                let point = edge.at(along * edge.length);
-                // The foot is the brightest: up to half again.
-                let low = ((point.y - bounds.y) / bounds.height).clamp(0.0, 1.0);
-                let fade = (1.0 - behind) * (1.0 - behind);
-                let alpha = (look.intensity * fade * (0.7 + 0.5 * low)).min(1.0);
-                let side = (look.border * 2.0 + 2.5) * (1.0 - 0.5 * behind);
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: Rectangle {
-                            x: point.x - side / 2.0,
-                            y: point.y - side / 2.0,
-                            width: side,
-                            height: side,
-                        },
-                        border: Border::default().rounded(side / 2.0),
-                        shadow: Shadow {
-                            color: Color {
-                                a: alpha * 0.8,
-                                ..look.glow
-                            },
-                            offset: Vector::ZERO,
-                            blur_radius: 4.0 + 10.0 * look.intensity,
-                        },
-                        ..Default::default()
-                    },
-                    Color {
-                        a: alpha,
-                        ..look.glow
-                    },
-                );
-            }
-        }
+        let shapes = tails(look, bounds, state.at.borrow().along());
+        parts::draw(&state.key, renderer, shapes, || {
+            let at = Rc::clone(&state.at);
+            Rc::new(move |now| {
+                let mut at = at.borrow_mut();
+                at.frame(now, lap(look.speed));
+                parts::Painted {
+                    shapes: tails(look, bounds, at.along()),
+                    due: parts::due(now, crate::video::next_frame(now)),
+                }
+            })
+        });
     }
 }
 
@@ -807,6 +852,30 @@ mod tests {
         let fast = state.phase;
         state.frame(later + step, super::lap(0.0));
         assert_eq!(state.phase, fast);
+    }
+
+    /// The tails run with nothing else of the window drawn; at rest they ask
+    /// for no frame.
+    #[test]
+    fn the_glow_runs_with_no_whole_frame() {
+        use crate::widgets::parts::rehearsal::Rehearsal;
+
+        let mut window = Rehearsal::default();
+        let mut drawn = |moving| {
+            let look = Look::of(&crate::layout::Prefs::default(), Color::WHITE);
+            let pill = Space::new().width(200).height(HEIGHT);
+            let pill: Wrap<'_, Comet, Message> = Wrap::new(pill, Comet { look, moving });
+            let played = window.draws(pill, iced::Size::new(300.0, 100.0), None);
+            assert_eq!(played.whole, window::RedrawRequest::Wait);
+            played.parts.map(|due| {
+                let after = due + Duration::from_millis(100);
+                window.frame(after).expect("no whole frame")
+            })
+        };
+        let (new, next) = drawn(true).expect("they move");
+        assert_eq!((new.len(), new[0].len()), (1, 2 * TAIL));
+        assert!(next.is_some(), "they go on");
+        assert!(drawn(false).is_none(), "held still");
     }
 
     #[test]

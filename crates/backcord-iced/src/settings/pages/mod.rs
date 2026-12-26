@@ -16,6 +16,7 @@ use crate::{
 mod about;
 pub mod accessibility;
 mod account;
+pub mod batches;
 pub mod plugin_homes;
 pub(super) use account::BLOCKED_STEP;
 pub mod account_security;
@@ -63,6 +64,7 @@ pub use wipe_dms::confirmed as wipe_confirmed;
 pub mod call_rules_page;
 pub mod localedit;
 pub mod people_plus;
+mod wipe_servers;
 pub use clip_editor::{ClipEditor, EditorEvent};
 mod clips;
 mod data_privacy;
@@ -138,6 +140,9 @@ const ANIMATES: [Animate; 4] = [
     Animate::Pointed,
 ];
 
+// With a variant for each batch of plug-ins, which holds a change to its
+// settings (`plugin_batches.rs`).
+plugin_batches! { with_batches settings
 /// A preference changed, by a switch, a choice or a slider (with whether
 /// the slider was let go, when it's kept).
 #[derive(Clone, Debug)]
@@ -179,53 +184,10 @@ pub enum Pref {
     Risky(risky_plugins::Setting),
     /// The look plug-ins (`look_plugins.rs`).
     Look(look_plugins::Setting),
-    /// The "text_extras" plug-ins (`text_extras_page.rs`).
-    TextExtras(text_extras_page::Setting),
-    /// The plug-ins of `view_extras_page.rs`.
-    ViewExtras(view_extras_page::Setting),
-    CallRules(call_rules_page::Setting),
-    /// The plug-ins of `guard_extras_page.rs`.
-    GuardExtras(guard_extras_page::Setting),
     /// A tool's switch or setting (`tool_plugins.rs`).
     Tools(tool_plugins::Setting),
-    /// One of the small tools' switch or setting (`small_tools_page.rs`).
-    SmallTools(small_tools_page::Setting),
-    /// One of `image_extras_page.rs`'s switch or setting.
-    ImageExtras(image_extras_page::Setting),
-    /// The switches and settings of `compose_extras_page.rs`.
-    ComposeExtras(compose_extras_page::Setting),
-    /// The plug-ins of `reply_extras_page.rs`.
-    ReplyExtras(reply_extras_page::Setting),
-    /// One of the integrations' switch or setting (`outside_services_page.rs`).
-    OutsideServices(outside_services_page::Setting),
-    /// One of the inspect_tools plug-ins' switch or setting (`inspect_tools_page.rs`).
-    InspectTools(inspect_tools_page::Setting),
-    /// Soundboard Log's, Voice Priority Ducking's or Network Diagnostic's
-    /// switch or setting (`call_extras_page.rs`).
-    CallExtras(call_extras_page::Setting),
-    /// The plug-ins of `sound_extras_page.rs`.
-    SoundExtras(sound_extras_page::Setting),
-    /// One of the "channel_extras" plug-ins' switch or setting (`channel_extras_page.rs`).
-    ChannelExtras(channel_extras_page::Setting),
     /// Solo media's or Solo testo's switch or setting (`purge_plugins.rs`).
     AutoPurge(purge_plugins::Setting),
-    /// One of the automation_extras plugins' switch or setting (`automation_extras_page.rs`).
-    AutomationExtras(automation_extras_page::Setting),
-    /// The look and access plug-ins' switch or setting (`look_extras_page.rs`).
-    LookExtras(look_extras_page::Setting),
-    /// One of the system tools' switch or setting (`system_tools_page.rs`).
-    SystemTools(system_tools_page::Setting),
-    /// One of the "web_extras" plugins' switch or setting (`web_extras_page.rs`).
-    WebExtras(web_extras_page::Setting),
-    /// One of the call tools' switch or setting (`call_tools_page.rs`).
-    CallTools(call_tools_page::Setting),
-    /// One of the "fun_extras" plug-ins' switch or setting (`fun_extras_page.rs`).
-    FunExtras(fun_extras_page::Setting),
-    /// One of the developer tools' switch or setting (`developer_tools_page.rs`).
-    DeveloperTools(developer_tools_page::Setting),
-    /// One of the ways to run BACKCORD beside its window: its switch or
-    /// setting (`outside_window_page.rs`).
-    OutsideWindow(outside_window_page::Setting),
     /// A status or rich presence plug-in's switch or setting
     /// (`presence_plugins.rs`).
     Presence(presence_plugins::Setting),
@@ -677,6 +639,7 @@ pub enum Pref {
     SysplusKeepAwake(bool),
     SysplusAwakeDisplay(bool),
 }
+}
 
 /// My account's and the Discord page's buttons.
 #[derive(Clone, Debug)]
@@ -868,29 +831,9 @@ impl Settings {
             Pref::Access(setting) => accessibility::set(setting, cx),
             Pref::Risky(setting) => risky_plugins::set(setting, cx),
             Pref::Look(setting) => look_plugins::set(setting, cx),
-            Pref::TextExtras(setting) => text_extras_page::set(setting, cx),
-            Pref::ViewExtras(setting) => view_extras_page::set(setting, cx),
-            Pref::CallRules(setting) => call_rules_page::set(setting, cx),
-            Pref::GuardExtras(setting) => guard_extras_page::set(setting, cx),
+            batch @ plugin_batches!(any_batch Pref) => batches::set(batch, cx),
             Pref::Tools(setting) => tool_plugins::set(setting, cx),
-            Pref::SmallTools(setting) => small_tools_page::set(setting, cx),
-            Pref::ImageExtras(setting) => image_extras_page::set(setting, cx),
-            Pref::ComposeExtras(setting) => compose_extras_page::set(setting, cx),
-            Pref::ReplyExtras(setting) => reply_extras_page::set(setting, cx),
-            Pref::OutsideServices(setting) => outside_services_page::set(setting, cx),
-            Pref::InspectTools(setting) => inspect_tools_page::set(setting, cx),
-            Pref::CallExtras(setting) => call_extras_page::set(setting, cx),
-            Pref::SoundExtras(setting) => sound_extras_page::set(setting, cx),
-            Pref::ChannelExtras(setting) => channel_extras_page::set(setting, cx),
             Pref::AutoPurge(setting) => purge_plugins::set(setting, cx),
-            Pref::AutomationExtras(setting) => automation_extras_page::set(setting, cx),
-            Pref::LookExtras(setting) => look_extras_page::set(setting, cx),
-            Pref::SystemTools(setting) => system_tools_page::set(setting, cx),
-            Pref::WebExtras(setting) => web_extras_page::set(setting, cx),
-            Pref::CallTools(setting) => call_tools_page::set(setting, cx),
-            Pref::FunExtras(setting) => fun_extras_page::set(setting, cx),
-            Pref::DeveloperTools(setting) => developer_tools_page::set(setting, cx),
-            Pref::OutsideWindow(setting) => outside_window_page::set(setting, cx),
             Pref::Presence(setting) => presence_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);

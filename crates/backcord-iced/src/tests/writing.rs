@@ -1182,6 +1182,32 @@ fn slowmode_shows_and_counts_down_after_a_message() {
     );
 }
 
+/// The countdown reads itself again each second with nothing built, and only
+/// its words are drawn; the app hears of a slowmode once it's over.
+#[test]
+fn a_slowmodes_countdown_counts_with_no_whole_frame() {
+    use crate::widgets::parts::rehearsal::Rehearsal;
+    use std::time::{Duration, Instant};
+    let (mut app, _folder) = in_general_slowed(0, 10);
+    let mut window = Rehearsal::default();
+    let mark = crate::composer::slowmode(app.ctx(), 10, Some(Duration::from_millis(9_900)));
+    let played = window.draws(mark, iced::Size::new(400.0, 40.0), None);
+    assert_eq!(played.whole, iced::window::RedrawRequest::Wait);
+    let due = played.parts.expect("it counts");
+    assert!(due <= played.now + Duration::from_secs(1));
+    let (new, next) = window.frame(due).expect("no whole frame");
+    assert!(new.is_empty(), "the same second");
+    assert!(next.is_some(), "it goes on");
+
+    assert_eq!(crate::composer::slowed_until(&app.composer), None);
+    let first = Instant::now() + Duration::from_secs(5);
+    app.composer.slow_until = vec![
+        ("discord:10:11".into(), first + Duration::from_secs(9)),
+        ("discord:10:12".into(), first),
+    ];
+    assert_eq!(crate::composer::slowed_until(&app.composer), Some(first));
+}
+
 /// A message Discord refused, or one cancelled while Send Queue held it,
 /// started no slowmode there: the countdown went on all the same, up to six
 /// hours, and held the next message back.

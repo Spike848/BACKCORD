@@ -26,6 +26,9 @@ pub(crate) enum Command {
     EndLayer,
     StartTransformation(Transformation),
     EndTransformation,
+    /// A popup's card, which goes smaller about this point ([`card`]).
+    StartCard(Point),
+    EndCard,
     Quad(Quad, Background),
     Paragraph(Held, Point, Color, Rectangle),
     Text(Text, Point, Color, Rectangle),
@@ -109,14 +112,30 @@ pub fn record(apart: bool, draw: impl FnOnce()) -> Recording {
     })
 }
 
-/// Draws `recording` again onto `renderer`, at `alpha` of what it had.
-pub fn replay<R>(recording: &Recording, renderer: &mut R, alpha: f32)
-where
+/// Draws what `draw` does; recorded, it's a card that goes smaller about
+/// `about` as it's played back, and what's round it (the dim) doesn't.
+pub fn card(about: Point, draw: impl FnOnce()) {
+    note(|| Command::StartCard(about));
+    draw();
+    note(|| Command::EndCard);
+}
+
+/// Draws `recording` again onto `renderer`, at `alpha` of what it had, the
+/// cards in it at `size` of theirs. A card inside another goes with it.
+pub fn replay<R>(
+    recording: &Recording,
+    renderer: &mut R,
+    alpha: f32,
+    size: f32,
+) where
     R: core::Renderer
         + core::text::Renderer<Font = Font, Paragraph = Paragraph>
         + core::image::Renderer<Handle = core::image::Handle>,
 {
     let outer = fade();
+    // How many cards it's in, one in another, if they're smaller at all.
+    let mut cards = 0_u32;
+    let shrinks = size < 1.0;
     for (command, own) in &recording.0 {
         set_fade(outer * own * alpha);
         match command {
@@ -126,6 +145,22 @@ where
                 renderer.start_transformation(*transformation);
             }
             Command::EndTransformation => renderer.end_transformation(),
+            Command::StartCard(about) => {
+                if shrinks && cards == 0 {
+                    renderer.start_transformation(
+                        Transformation::translate(about.x, about.y)
+                            * Transformation::scale(size)
+                            * Transformation::translate(-about.x, -about.y),
+                    );
+                }
+                cards += 1;
+            }
+            Command::EndCard => {
+                cards -= 1;
+                if shrinks && cards == 0 {
+                    renderer.end_transformation();
+                }
+            }
             Command::Quad(quad, background) => {
                 renderer.fill_quad(*quad, *background);
             }

@@ -16,6 +16,7 @@ use iced::{
     widget::{Space, column, container, operation, row, stack, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{Kind, action, bar, field},
@@ -1643,7 +1644,12 @@ fn link<'a>(theme: &Theme, words: &'a str, message: Option<Message>) -> Element<
             },
             ..Default::default()
         })
-        .into()
+        .by_keys_as(
+            words,
+            crate::widgets::press::Role::Button,
+            theme.text,
+            enabled,
+        )
 }
 
 /// The saved accounts on the sign-in screen: each one's picture and name,
@@ -1688,7 +1694,13 @@ fn saved_accounts<'a>(cx: Ctx<'a>, open: bool) -> Element<'a, Message> {
                     Some(theme.raised),
                     theme.active,
                     8.0,
-                )),
+                ))
+                .by_keys_as(
+                    saved.name.as_str(),
+                    crate::widgets::press::Role::Button,
+                    theme.text,
+                    open,
+                ),
         );
     }
     // Those Discord signed out: kept, as Discord's sign-in keeps them, to
@@ -1737,7 +1749,13 @@ fn saved_accounts<'a>(cx: Ctx<'a>, open: bool) -> Element<'a, Message> {
                         Some(theme.raised),
                         theme.active,
                         8.0,
-                    )),
+                    ))
+                    .by_keys_as(
+                        account.name.as_str(),
+                        crate::widgets::press::Role::Button,
+                        theme.text,
+                        open,
+                    ),
                 forget,
             ]
             .spacing(4)

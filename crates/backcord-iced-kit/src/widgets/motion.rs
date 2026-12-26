@@ -15,9 +15,11 @@
 //! Discord's Phoenix client. Menus, dropdowns, tooltips ([`super::ghost::tip`])
 //! and Settings' pages come with a short move unless Animate menus and
 //! pages is off ([`set_menus`]); hovers show at once with BACKCORD's own,
-//! and a channel switch always. What a popup leaves as it closes is
-//! [`super::ghost`]'s; the soundboard's panel ([`Kind::Panel`]) and a
-//! dialog's steps ([`slide`]) move only with Phoenix's.
+//! and a channel switch always. What a popup leaves as it closes, going the
+//! way it came in its [`Timing::close`], is [`super::ghost`]'s; the
+//! soundboard's panel, the account's popover and the inbox
+//! ([`Kind::Panel`]) and a dialog's steps ([`slide`]) move only with
+//! Phoenix's.
 //!
 //! All of them, and the wrappers beside this one, read one clock
 //! ([`frame_time`], [`draw_time`], [`moment`]), never `Instant::now()`: it
@@ -270,7 +272,8 @@ pub enum Kind {
     /// A tile's ground changing colour as the pointer comes onto it
     /// (`open`) and leaves (`close`).
     Hover,
-    /// A panel opening above the control it's from, the soundboard's.
+    /// A panel opening from the control it's for: the soundboard's, the
+    /// account's popover, the inbox.
     Panel,
     /// A dialog going on to its next step, or back ([`slide`]).
     Step,
@@ -373,9 +376,10 @@ impl Kind {
                 dim_open: ms(190),
                 dim_close: ms(135),
             },
-            // BACKCORD's viewer and pickers show at once.
-            (Kind::Picture, true) if super::come::arrivals() => even(ms(220), Duration::ZERO, 0.4),
-            (Kind::Picker, true) if super::come::arrivals() => even(ms(150), Duration::ZERO, 0.88),
+            // BACKCORD's viewer and pickers show at once. The viewer's picture
+            // goes back on its own way ([`super::ghost::Leave::Into`]).
+            (Kind::Picture, true) if super::come::arrivals() => even(ms(220), ms(110), 0.4),
+            (Kind::Picker, true) if super::come::arrivals() => even(ms(150), ms(110), 0.88),
             (Kind::Picture | Kind::Picker, _) => even(Duration::ZERO, Duration::ZERO, 1.0),
             // Phoenix's settings: the backdrop dims by 100 ms and the
             // content is in by 140; back in 90 and 110.
@@ -413,7 +417,7 @@ impl Kind {
             (Kind::Switch, true) => even(ms(150), ms(150), 1.0),
             // Nearly its size from its first frame, and taking a click from
             // then on, where it will be.
-            (Kind::Menu, _) if MENUS.get() => even(ms(120), Duration::ZERO, 0.92),
+            (Kind::Menu, _) if MENUS.get() => even(ms(120), ms(90), 0.92),
             (Kind::Page, _) if MENUS.get() => even(ms(130), Duration::ZERO, 1.0),
             (Kind::Menu | Kind::Page, _) => even(Duration::ZERO, Duration::ZERO, 1.0),
         }
@@ -466,6 +470,15 @@ impl Open {
         card: 0.0,
         dim: 0.0,
     };
+
+    /// As far open as `part` of it, card and dim: one still seen going
+    /// ([`super::ghost::still_open`]).
+    pub fn part(part: f32) -> Self {
+        Self {
+            card: part,
+            dim: part,
+        }
+    }
 
     /// How far open a layer of `kind` is at `now` that started so at
     /// `start` (none before it's first drawn), `closing` or opening.
@@ -634,7 +647,11 @@ impl<M: Clone> Hooks<M> for Motion<'_, M> {
             return;
         }
         let outer = DRAWN.replace(drawn);
-        child(renderer);
+        if self.closed.is_some() {
+            super::ghost::closing(|| child(renderer));
+        } else {
+            child(renderer);
+        }
         DRAWN.set(outer);
     }
 
@@ -652,6 +669,74 @@ impl<M: Clone> Hooks<M> for Motion<'_, M> {
         if self.closed.is_none() {
             child(operation);
         }
+    }
+}
+
+/// `layer`, a dialog drawn in something open already (a page of Settings),
+/// opening as a `kind` does from the first frame it hears of. Nobody keeps
+/// what's open there, so its start is in the widget tree.
+pub fn opens<'a, M: 'a>(layer: impl Into<Element<'a, M>>, kind: Kind) -> Element<'a, M> {
+    Wrap::new(layer, Opens { kind }).into()
+}
+
+struct Opens {
+    kind: Kind,
+}
+
+/// Since when it opens, and whether it's all there.
+#[derive(Default)]
+struct OpensState {
+    since: Option<Instant>,
+    there: bool,
+}
+
+impl<M> Hooks<M> for Opens {
+    type State = OpensState;
+
+    fn update(
+        &mut self,
+        state: &mut OpensState,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        if let Some(now) = redraw(event)
+            && !state.there
+        {
+            let since = *state.since.get_or_insert(now);
+            // A test that looks at one frame sees it all there.
+            state.there = !super::come::on()
+                || now.saturating_duration_since(since) >= self.kind.timing().open;
+            if !state.there {
+                next_frame(shell, event);
+            }
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        state: &OpensState,
+        renderer: &mut Renderer,
+        _at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        // There, it's as far open as what it's in.
+        let Some(since) = state.since.filter(|_| !state.there) else {
+            child(renderer);
+            return;
+        };
+        let timing = self.kind.timing();
+        let springs = self.kind.springs();
+        let Open { card, dim } = Open::SHUT.moved(since, draw_time(), timing, springs, false);
+        if card <= 0.0 {
+            return;
+        }
+        let from = timing.from;
+        let outer = DRAWN.replace(Drawn { card, dim, from });
+        child(renderer);
+        DRAWN.set(outer);
     }
 }
 
@@ -689,25 +774,27 @@ impl<M> Hooks<M> for Grow {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let drawn = DRAWN.get();
-        if drawn.card >= 1.0 {
-            child(renderer);
-            return;
-        }
-        let scale = drawn.from + (1.0 - drawn.from) * drawn.card;
         let x = at.child.x + at.child.width * self.about.0;
         let y = at.child.y + at.child.height * self.about.1;
-        let transformation = Transformation::translate(x, y)
-            * Transformation::scale(scale)
-            * Transformation::translate(-x, -y);
-        let mut grown = || {
-            renderer.with_transformation(transformation, |renderer| child(renderer));
-        };
-        if super::come::arrivals() {
-            crate::renderer::faded((drawn.card * 1.5).min(1.0), grown);
-        } else {
-            grown();
-        }
+        crate::renderer::card(Point::new(x, y), || {
+            let drawn = DRAWN.get();
+            if drawn.card >= 1.0 {
+                child(renderer);
+                return;
+            }
+            let scale = drawn.from + (1.0 - drawn.from) * drawn.card;
+            let transformation = Transformation::translate(x, y)
+                * Transformation::scale(scale)
+                * Transformation::translate(-x, -y);
+            let mut grown = || {
+                renderer.with_transformation(transformation, |renderer| child(renderer));
+            };
+            if super::come::arrivals() {
+                crate::renderer::faded((drawn.card * 1.5).min(1.0), grown);
+            } else {
+                grown();
+            }
+        });
     }
 }
 
@@ -1040,6 +1127,43 @@ struct ComingState {
 }
 
 impl Coming {
+    /// Draws `child` as far on its way as it is.
+    fn come(
+        &self,
+        state: &ComingState,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let Some(since) = state.since else {
+            child(renderer);
+            return;
+        };
+        let timing = self.timing();
+        let shown = shown(since, draw_time(), timing.open);
+        let transformation = match self.how {
+            Come::Grow(from) => {
+                let scale = timing.from + (1.0 - timing.from) * shown;
+                let Point { x, y } = pivot(at.child, from);
+                Transformation::translate(x, y)
+                    * Transformation::scale(scale)
+                    * Transformation::translate(-x, -y)
+            }
+            Come::Rise => Transformation::translate(0.0, RISE * (1.0 - shown)),
+        };
+        let mut moved = || {
+            renderer.with_transformation(transformation, |renderer| child(renderer));
+        };
+        if matches!(self.how, Come::Grow(_)) && super::come::arrivals() {
+            // Never bare: it's read from the start.
+            crate::renderer::faded(0.4 + 0.6 * shown, moved);
+        } else if super::come::arrivals() {
+            crate::renderer::faded(0.3 + 0.7 * shown, moved);
+        } else {
+            moved();
+        }
+    }
+
     fn timing(&self) -> Timing {
         match self.how {
             Come::Grow(_) => Kind::Menu.timing(),
@@ -1092,32 +1216,13 @@ impl<M> Hooks<M> for Coming {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let Some(since) = state.since else {
-            child(renderer);
-            return;
-        };
-        let timing = self.timing();
-        let shown = shown(since, draw_time(), timing.open);
-        let transformation = match self.how {
+        match self.how {
             Come::Grow(from) => {
-                let scale = timing.from + (1.0 - timing.from) * shown;
-                let Point { x, y } = pivot(at.child, from);
-                Transformation::translate(x, y)
-                    * Transformation::scale(scale)
-                    * Transformation::translate(-x, -y)
+                crate::renderer::card(pivot(at.child, from), || {
+                    self.come(state, renderer, at, child);
+                });
             }
-            Come::Rise => Transformation::translate(0.0, RISE * (1.0 - shown)),
-        };
-        let mut moved = || {
-            renderer.with_transformation(transformation, |renderer| child(renderer));
-        };
-        if matches!(self.how, Come::Grow(_)) && super::come::arrivals() {
-            // Never bare: it's read from the start.
-            crate::renderer::faded(0.4 + 0.6 * shown, moved);
-        } else if super::come::arrivals() {
-            crate::renderer::faded(0.3 + 0.7 * shown, moved);
-        } else {
-            moved();
+            Come::Rise => self.come(state, renderer, at, child),
         }
     }
 }
@@ -2323,6 +2428,16 @@ mod tests {
             card.away(gone) == 300.0 && !card.moves(gone),
             "out, at rest"
         );
+    }
+
+    #[test]
+    fn one_seen_going_opens_from_as_far_as_it_is() {
+        let start = Instant::now();
+        let half = Open::part(0.5);
+        let at = |ms| half.at(Some(start), start + ms, Kind::Popup, false);
+        assert_eq!(at(Duration::ZERO), half);
+        assert_eq!(at(Kind::Popup.timing().open), Open::part(1.0));
+        assert_eq!(Open::part(0.0), Open::SHUT);
     }
 
     #[test]

@@ -6,6 +6,7 @@ use iced::{
     widget::{button, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self, ROW_COUNT, count_pill},
@@ -354,6 +355,6 @@ impl<'a> super::View<'a> {
         .padding(0)
         .on_press(Message::Side(Event::Wave(user.to_owned())))
         .style(controls::lit_style(Some(rest), lit, 4.0))
-        .into()
+        .by_keys(backcord_iced_kit::i18n::tr("Wave"), theme.on_accent)
     }
 }

@@ -15,6 +15,7 @@ use iced::{
     widget::{button, column, container, operation, row, scrollable::AbsoluteOffset, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     composer::Event,
@@ -379,7 +380,8 @@ pub fn command_pills<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                         index,
                         String::new(),
                     )))
-                    .style(lit_style(None, theme.hover, 4.0)),
+                    .style(lit_style(None, theme.hover, 4.0))
+                    .by_keys(backcord_iced_kit::i18n::tr("Remove attachment"), theme.text),
             );
         }
         if let Some(error) = &error {
@@ -417,7 +419,8 @@ pub fn command_pills<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 background: Some(crate::style::faded(ground, alpha).into()),
                 border: crate::style::edge(crate::style::faded(edge, alpha), 4.0),
                 ..Default::default()
-            }),
+            })
+            .by_keys(option.name.as_str(), theme.text),
         );
     }
     container(pills.wrap().vertical_spacing(6))

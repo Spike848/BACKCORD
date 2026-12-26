@@ -6,8 +6,10 @@
 
 use iced::{
     Alignment, Border, Color, Element, Length, Point, Size,
+    advanced::widget::tree,
     widget::{button, container, mouse_area, pin, row, stack, text, tooltip},
 };
+use iced_wgpu::swap::Shape;
 
 use crate::look::Look;
 use crate::{
@@ -15,7 +17,7 @@ use crate::{
     fonts::BOLD,
     icons::Icon,
     style::rounded,
-    widgets::{Above, Hover, press::key_button},
+    widgets::{Above, Hover, parts, press::key_button},
 };
 
 /// The dark glass of a tile's chip and buttons over video (`#000000a6`).
@@ -88,17 +90,68 @@ pub fn chip_top(tall: f32) -> f32 {
 /// redraw follows it, with nothing built or laid out. Always lit unless it's
 /// given something to read.
 #[derive(Clone, Default)]
-pub struct Lamp(Option<std::rc::Rc<dyn Fn() -> bool>>);
+pub struct Lamp(Option<std::rc::Rc<dyn Fn(bool) -> bool>>);
 
 impl Lamp {
     /// Lit as `read` says at each draw.
     pub fn new(read: impl Fn() -> bool + 'static) -> Self {
+        Self::told(move |_| read())
+    }
+
+    /// Lit as `read` says at each draw, told whether what reads it is a part
+    /// of the window painted again alone ([`parts`]): only that need be asked
+    /// for as it changes.
+    pub fn told(read: impl Fn(bool) -> bool + 'static) -> Self {
         Self(Some(std::rc::Rc::new(read)))
     }
 
+    /// For what's drawn with the whole window.
     pub fn lit(&self) -> bool {
-        self.0.as_ref().is_none_or(|read| read())
+        self.lit_for(false)
     }
+
+    /// For what's painted again `alone`, or isn't.
+    pub(crate) fn lit_for(&self, alone: bool) -> bool {
+        self.0.as_ref().is_none_or(|read| read(alone))
+    }
+
+    /// Whether it changes at all.
+    pub(crate) fn changes(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+/// How something a lamp lights is painted from now on as a part:
+/// `shapes`, lit or not.
+fn follows(lamp: &Lamp, shapes: impl Fn(bool) -> Vec<Shape> + 'static) -> parts::Paint {
+    let lamp = lamp.clone();
+    std::rc::Rc::new(move |now| parts::Painted {
+        shapes: shapes(lamp.lit_for(true)),
+        // It asks for no frame: who turns the lamp does.
+        due: Some(now),
+    })
+}
+
+/// Has the part of `key` follow `lamp` as the window hears of a redraw, for
+/// one in view.
+fn follow(key: &parts::Key, lamp: &Lamp, event: &iced::Event) {
+    if lamp.changes()
+        && matches!(
+            event,
+            iced::Event::Window(iced::window::Event::RedrawRequested(_))
+        )
+    {
+        parts::told(key);
+    }
+}
+
+/// What keeps the place of a box that doesn't show, at `bounds`' corner.
+fn unlit(bounds: iced::Rectangle) -> Shape {
+    let quad = iced::advanced::renderer::Quad {
+        bounds: iced::Rectangle::new(bounds.position(), Size::new(1.0, 1.0)),
+        ..Default::default()
+    };
+    Shape::Quad(quad, Color::TRANSPARENT.into())
 }
 
 /// A tile being built.
@@ -124,6 +177,9 @@ pub struct Tile<'a, M> {
     hover_kept: bool,
     on_point: Option<(M, M)>,
     on_press: Option<M>,
+    /// What it's called to the keys, and the ring round it while they're on
+    /// it.
+    named: Option<(String, Color)>,
     on_double: Option<M>,
     on_right: Option<Box<dyn Fn(Point) -> M + 'a>>,
 }
@@ -149,6 +205,7 @@ impl<'a, M: Clone + 'a> Tile<'a, M> {
             hover_kept: false,
             on_point: None,
             on_press: None,
+            named: None,
             on_double: None,
             on_right: None,
         }
@@ -239,6 +296,13 @@ impl<'a, M: Clone + 'a> Tile<'a, M> {
         self
     }
 
+    /// Tab goes to it, where it can be pressed, as `words` and ringed in
+    /// `ring`.
+    pub fn named(mut self, words: String, ring: Color) -> Self {
+        self.named = Some((words, ring));
+        self
+    }
+
     pub fn on_double(mut self, message: M) -> Self {
         self.on_double = Some(message);
         self
@@ -325,9 +389,11 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
             lamp: tile.lamp,
             radius,
             within: tile.glow_within,
+            close: false,
         };
         let face = stack![glow, face].width(width).height(height);
         let mut area = mouse_area(face);
+        let named = tile.named.filter(|_| tile.on_press.is_some());
         if let Some(press) = tile.on_press {
             area = area.on_press(press);
         }
@@ -340,6 +406,17 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
         let area: Element<'a, M> = match tile.on_right {
             Some(right) => crate::widgets::RightPress::new(area, right).into(),
             None => area.into(),
+        };
+        let area = match named {
+            Some((words, ring)) => crate::widgets::press::click(
+                words,
+                crate::widgets::press::Role::Button,
+                ring,
+                radius,
+                true,
+                area,
+            ),
+            None => area,
         };
         if tile.hovered.is_empty() {
             return area;
@@ -355,7 +432,9 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
 /// gradient ring is drawn as its straight sides filled with the gradient
 /// and its rounded top and foot in thin bands, each cut to its height and
 /// in the colour there. Quiet (no colours) it draws nothing but keeps its
-/// place. It takes no event.
+/// place. It takes no event. One colour's ring is a part of the window that
+/// its lamp has painted alone ([`parts`]); one of two is drawn with the whole
+/// window, as its bands each take a layer, which a quiet one does without.
 pub struct Ring {
     width: f32,
     radius: f32,
@@ -378,14 +457,62 @@ impl Ring {
         self.lamp = lamp;
         self
     }
+
+    /// Its one colour, if it has one.
+    fn plain(&self) -> Option<Color> {
+        self.colours
+            .and_then(|(top, bottom)| (top == bottom).then_some(top))
+    }
+}
+
+/// A ring of one `color` over the edge of `bounds`.
+fn ring_quad(
+    bounds: iced::Rectangle,
+    width: f32,
+    radius: f32,
+    color: Color,
+) -> iced::advanced::renderer::Quad {
+    iced::advanced::renderer::Quad {
+        bounds,
+        border: Border {
+            color,
+            width,
+            radius: radius.into(),
+        },
+        ..Default::default()
+    }
 }
 
 /// The height of the bands a gradient ring's rounded ends are drawn in.
 const BAND: f32 = 3.0;
 
 impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Ring {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<parts::Key>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(parts::Key::default())
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        event: &iced::Event,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: iced::advanced::mouse::Cursor,
+        _renderer: &iced::Renderer,
+        _clipboard: &mut dyn iced::advanced::Clipboard,
+        _shell: &mut iced::advanced::Shell<'_, M>,
+        viewport: &iced::Rectangle,
+    ) {
+        if self.plain().is_some() && layout.bounds().intersects(viewport) {
+            follow(tree.state.downcast_ref(), &self.lamp, event);
+        }
     }
 
     fn layout(
@@ -399,7 +526,7 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Ring {
 
     fn draw(
         &self,
-        _tree: &iced::advanced::widget::Tree,
+        tree: &iced::advanced::widget::Tree,
         renderer: &mut iced::Renderer,
         _theme: &iced::Theme,
         _style: &iced::advanced::renderer::Style,
@@ -407,33 +534,37 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Ring {
         _cursor: iced::advanced::mouse::Cursor,
         viewport: &iced::Rectangle,
     ) {
-        use iced::advanced::{Renderer as _, renderer::Quad};
+        use iced::advanced::Renderer as _;
         let bounds = layout.bounds();
         // Out of view it reads no lamp: what isn't seen asks for no redraw.
         if !bounds.intersects(viewport) {
+            return;
+        }
+        let (width, radius) = (self.width, self.radius);
+        if let Some(color) = self.plain() {
+            let key = tree.state.downcast_ref::<parts::Key>();
+            let alone = parts::drawn_alone(key);
+            let lit = self.lamp.lit_for(alone);
+            if !lit && !alone {
+                return;
+            }
+            let shapes = move |lit: bool| {
+                vec![if lit {
+                    let quad = ring_quad(bounds, width, radius, color);
+                    Shape::Quad(quad, Color::TRANSPARENT.into())
+                } else {
+                    unlit(bounds)
+                }]
+            };
+            parts::draw(key, renderer, shapes(lit), || follows(&self.lamp, shapes));
             return;
         }
         let Some((top, bottom)) = self.colours.filter(|_| self.lamp.lit()) else {
             return;
         };
         let ring = |renderer: &mut iced::Renderer, color: Color| {
-            renderer.fill_quad(
-                Quad {
-                    bounds,
-                    border: Border {
-                        color,
-                        width: self.width,
-                        radius: self.radius.into(),
-                    },
-                    ..Default::default()
-                },
-                Color::TRANSPARENT,
-            );
+            renderer.fill_quad(ring_quad(bounds, width, radius, color), Color::TRANSPARENT);
         };
-        if top == bottom {
-            ring(renderer, top);
-            return;
-        }
         // The colour `y` px down.
         let at = |y: f32| {
             let t = ((y - bounds.y) / bounds.height).clamp(0.0, 1.0);
@@ -503,39 +634,96 @@ impl<'a, M: 'a> From<Ring> for Element<'a, M> {
 /// top's lifted and the foot's lowered ([`crate::style::glows`]), drawn
 /// round plain boxes of the tile's size, all of it or only within the
 /// tile (round its corners), [`Glows`] drawing the rest. It takes no
-/// event.
-struct Glow {
+/// event, and is a part of the window that its lamp has painted alone
+/// ([`parts`]).
+pub struct Glow {
     shadows: [iced::Shadow; 2],
     lamp: Lamp,
     radius: f32,
     within: bool,
+    /// It goes with what it's round, once that's out of view.
+    close: bool,
 }
 
-/// Draws `shadows` round a plain box of `bounds` with its corners
-/// `radius` round.
+impl Glow {
+    /// The glow under someone's face, `size` wide and tall, with its corners
+    /// `radius` round, filling it, of a ring from `top` to `bottom`, while `lamp` is
+    /// lit.
+    pub fn round((top, bottom): (Color, Color), size: f32, radius: f32, lamp: Lamp) -> Self {
+        Self {
+            shadows: crate::style::glows(top, bottom, size),
+            lamp,
+            radius,
+            within: false,
+            close: true,
+        }
+    }
+
+    /// Whether any of it shows, round what's at `bounds`.
+    fn shows(&self, bounds: iced::Rectangle, viewport: &iced::Rectangle) -> bool {
+        let reach = crate::style::glow_reach(&self.shadows);
+        let past = if self.within || self.close {
+            0.0
+        } else {
+            reach
+        };
+        reach > 0.0 && bounds.expand(past).intersects(viewport)
+    }
+}
+
+/// `shadows` round a plain box of `bounds` with its corners `radius` round,
+/// or what keeps their places while they aren't `lit`.
 fn shadows(
-    renderer: &mut iced::Renderer,
     bounds: iced::Rectangle,
     radius: f32,
     shadows: &[iced::Shadow],
-) {
-    use iced::advanced::{Renderer as _, renderer::Quad};
-    for &shadow in shadows.iter().filter(|shadow| shadow.color.a > 0.0) {
-        renderer.fill_quad(
-            Quad {
+    lit: bool,
+) -> Vec<Shape> {
+    shadows
+        .iter()
+        .filter(|shadow| shadow.color.a > 0.0)
+        .map(|&shadow| {
+            if !lit {
+                return unlit(bounds);
+            }
+            let quad = iced::advanced::renderer::Quad {
                 bounds,
                 border: Border::default().rounded(radius),
                 shadow,
                 ..Default::default()
-            },
-            Color::TRANSPARENT,
-        );
-    }
+            };
+            Shape::Quad(quad, Color::TRANSPARENT.into())
+        })
+        .collect()
 }
 
 impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glow {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<parts::Key>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(parts::Key::default())
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        event: &iced::Event,
+        layout: iced::advanced::Layout<'_>,
+        _cursor: iced::advanced::mouse::Cursor,
+        _renderer: &iced::Renderer,
+        _clipboard: &mut dyn iced::advanced::Clipboard,
+        _shell: &mut iced::advanced::Shell<'_, M>,
+        viewport: &iced::Rectangle,
+    ) {
+        if self.shows(layout.bounds(), viewport) {
+            follow(tree.state.downcast_ref(), &self.lamp, event);
+        }
     }
 
     fn layout(
@@ -549,7 +737,7 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glow {
 
     fn draw(
         &self,
-        _tree: &iced::advanced::widget::Tree,
+        tree: &iced::advanced::widget::Tree,
         renderer: &mut iced::Renderer,
         _theme: &iced::Theme,
         _style: &iced::advanced::renderer::Style,
@@ -558,15 +746,25 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glow {
         viewport: &iced::Rectangle,
     ) {
         use iced::advanced::Renderer as _;
-        if crate::style::glow_reach(&self.shadows) <= 0.0 || !self.lamp.lit() {
+        let bounds = layout.bounds();
+        // Out of view it reads no lamp, as the ring.
+        if !self.shows(bounds, viewport) {
             return;
         }
-        let bounds = layout.bounds();
+        let key = tree.state.downcast_ref::<parts::Key>();
+        let alone = parts::drawn_alone(key);
+        let lit = self.lamp.lit_for(alone);
+        if !lit && !alone {
+            return;
+        }
+        let (radius, around) = (self.radius, self.shadows);
+        let shapes = move |lit: bool| shadows(bounds, radius, &around, lit);
+        let paint = || follows(&self.lamp, shapes);
         if !self.within {
-            shadows(renderer, bounds, self.radius, &self.shadows);
+            parts::draw(key, renderer, shapes(lit), paint);
         } else if let Some(within) = bounds.intersection(viewport) {
             renderer.with_layer(within, |renderer| {
-                shadows(renderer, bounds, self.radius, &self.shadows);
+                parts::draw(key, renderer, shapes(lit), paint);
             });
         }
     }
@@ -584,7 +782,7 @@ impl<'a, M: 'a> From<Glow> for Element<'a, M> {
 /// over the tiles beside it rather than being cut where they begin. Each
 /// moves with its tile as it glides to a new place
 /// ([`crate::widgets::tile_motion::glide`]). It fills what it's in and
-/// takes no event.
+/// takes no event. Their lamps have them painted alone, as [`Glow`]'s.
 #[derive(Default)]
 pub struct Glows {
     lit: Vec<Lit>,
@@ -624,8 +822,32 @@ impl Glows {
 }
 
 impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glows {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<parts::Key>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(parts::Key::default())
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        event: &iced::Event,
+        _layout: iced::advanced::Layout<'_>,
+        _cursor: iced::advanced::mouse::Cursor,
+        _renderer: &iced::Renderer,
+        _clipboard: &mut dyn iced::advanced::Clipboard,
+        _shell: &mut iced::advanced::Shell<'_, M>,
+        _viewport: &iced::Rectangle,
+    ) {
+        if let Some(lit) = self.lit.iter().find(|lit| lit.lamp.changes()) {
+            follow(tree.state.downcast_ref(), &lit.lamp, event);
+        }
     }
 
     fn layout(
@@ -639,7 +861,7 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glows {
 
     fn draw(
         &self,
-        _tree: &iced::advanced::widget::Tree,
+        tree: &iced::advanced::widget::Tree,
         renderer: &mut iced::Renderer,
         _theme: &iced::Theme,
         _style: &iced::advanced::renderer::Style,
@@ -650,12 +872,18 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glows {
         use iced::advanced::Renderer as _;
         let origin = layout.bounds().position();
         let now = crate::widgets::motion::draw_time();
+        let key = tree.state.downcast_ref::<parts::Key>();
+        let alone = parts::drawn_alone(key);
         for lit in &self.lit {
             let (top, bottom) = lit.ring;
             let size = lit.bounds.width.min(lit.bounds.height);
             let glows = crate::style::glows(top, bottom, size);
             let reach = crate::style::glow_reach(&glows);
-            if reach <= 0.0 || !lit.lamp.lit() {
+            if reach <= 0.0 {
+                continue;
+            }
+            let shining = lit.lamp.lit_for(alone);
+            if !shining && !alone {
                 continue;
             }
             let way = crate::widgets::tile_motion::glided(lit.from, lit.since, now);
@@ -680,10 +908,14 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glows {
                 iced::Rectangle::new(iced::Point::new(x - reach, y), Size::new(reach, height)),
                 iced::Rectangle::new(iced::Point::new(x + width, y), Size::new(reach, height)),
             ];
+            let radius = lit.radius * way.scale;
+            let shapes = move |shining: bool| shadows(bounds, radius, &glows, shining);
             for band in bands {
                 if let Some(band) = band.intersection(viewport) {
                     renderer.with_layer(band, |renderer| {
-                        shadows(renderer, bounds, lit.radius * way.scale, &glows);
+                        parts::draw(key, renderer, shapes(shining), || {
+                            follows(&lit.lamp, shapes)
+                        });
                     });
                 }
             }
@@ -931,6 +1163,53 @@ mod tests {
         on.set(true);
         assert!(lamp.lit());
         assert!(Lamp::default().lit());
+    }
+
+    /// Someone starts and stops speaking: their ring, its glow and their
+    /// name are painted again, and nothing else of the window is.
+    #[test]
+    fn who_speaks_redraws_only_the_rings() {
+        use crate::widgets::parts::rehearsal::Rehearsal;
+        use iced::window::RedrawRequest;
+        use std::{cell::Cell, rc::Rc};
+
+        crate::testing::install_fonts();
+        let green = Color::from_rgb8(0x23, 0xa5, 0x5a);
+        // Whether they speak, and whether all that asked was painted alone.
+        let (on, alone) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(true)));
+        let view = |bottom: Color| {
+            let (read, only) = (Rc::clone(&on), Rc::clone(&alone));
+            let lamp = Lamp::told(move |alone| {
+                only.set(only.get() && alone);
+                read.get()
+            });
+            let ring = Ring::new(2.0, 11.0, Some((green, bottom))).lamp(lamp.clone());
+            let glow = Glow::round((green, bottom), 22.0, 11.0, lamp.clone());
+            let name = crate::elide::elide("Sam").lit(lamp, Color::WHITE);
+            let face: Element<'static, ()> = iced::widget::column![
+                container(glow).width(22).height(22),
+                container(ring).width(22).height(22),
+                name.color(Color::BLACK),
+            ]
+            .into();
+            face
+        };
+        let size = Size::new(200.0, 100.0);
+        let mut window = Rehearsal::default();
+        let quiet = window.draws(view(green), size, None);
+        assert_eq!((quiet.whole, quiet.parts), (RedrawRequest::Wait, None));
+        for speaks in [true, false, true] {
+            on.set(speaks);
+            let (new, next) = window.frame(quiet.now).expect("no whole frame");
+            assert_eq!((new.len(), next), (3, None), "ring, glow and name");
+            let (new, _) = window.frame(quiet.now).expect("no whole frame");
+            assert!(new.is_empty(), "once");
+        }
+        assert!(alone.get(), "none has the window drawn whole");
+
+        // A ring in two colours is drawn with the window, and says so.
+        let _ = window.draws(view(Color::WHITE), size, None);
+        assert!(!alone.get());
     }
 
     /// A themed tile keeps its shape as its person starts and stops

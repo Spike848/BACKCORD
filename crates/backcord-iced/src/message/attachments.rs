@@ -7,6 +7,7 @@ use iced::{
     widget::{Space, column, container, mouse_area, row, stack, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::placed,
@@ -134,7 +135,8 @@ fn cells<'a>(
                     container(play_badge(ctx)).center(Length::Fill)
                 ])
                 .on_press(press)
-                .interaction(iced::mouse::Interaction::Pointer);
+                .interaction(iced::mouse::Interaction::Pointer)
+                .by_keys(attachment.name.as_str(), ctx.look.theme.text);
                 media_press(message, at, false, poster)
             }
         } else {
@@ -530,7 +532,7 @@ pub fn pressed<'a>(
                 at,
             )))
             .interaction(iced::mouse::Interaction::Pointer)
-            .into()
+            .by_keys(backcord_iced_kit::i18n::tr("Show"), ctx.look.theme.text)
     } else if message.attachments[at].image {
         let opened = mouse_area(shot)
             .on_press(Message::Image(crate::image_viewer::Event::Open(
@@ -541,7 +543,8 @@ pub fn pressed<'a>(
                 message.item.clone(),
                 at,
             )))
-            .interaction(iced::mouse::Interaction::Pointer);
+            .interaction(iced::mouse::Interaction::Pointer)
+            .by_keys(message.attachments[at].name.as_str(), ctx.look.theme.text);
         media_press(message, at, false, opened)
     } else {
         shot
@@ -633,7 +636,13 @@ pub(super) fn stickers<'a>(
         ));
         let pressable = iced::widget::mouse_area(shown)
             .on_press(open)
-            .interaction(iced::mouse::Interaction::Pointer);
+            .interaction(iced::mouse::Interaction::Pointer)
+            .by_keys_as(
+                backcord_core::security::shown_name(&attachment.name),
+                crate::widgets::press::Role::Link,
+                ctx.look.theme.text,
+                true,
+            );
         stickers = stickers.push(crate::widgets::Spot::new(pressable, ctx.link_spot).by_press());
     }
     // Wrapped where the lane (a thread beside) is narrower than the three.
@@ -679,7 +688,7 @@ pub fn covered_file<'a>(
         at,
     )))
     .interaction(iced::mouse::Interaction::Pointer)
-    .into()
+    .by_keys(backcord_iced_kit::i18n::tr("SPOILER"), theme.text)
 }
 
 /// A covered file's height, about its card's.

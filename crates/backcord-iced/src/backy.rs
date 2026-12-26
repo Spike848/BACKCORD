@@ -41,6 +41,7 @@ use iced::{
     widget::{Space, button, column, container, mouse_area, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, Kind, action, choices_within},
@@ -778,7 +779,13 @@ fn history<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Element<'a, Message> {
                 )
                 .padding([4, 6])
                 .on_press(message(Event::PickShown(!all_picked)))
-                .style(controls::lit_style(None, theme.hover, 6.0)),
+                .style(controls::lit_style(None, theme.hover, 6.0))
+                .by_keys_as(
+                    tr("Select all in view"),
+                    crate::widgets::press::Role::Switch(all_picked),
+                    theme.text,
+                    true,
+                ),
                 kit::chip(
                     theme,
                     t(format!("{} selected", scanner.selected.len())),
@@ -964,6 +971,7 @@ fn record_row<'a>(
     } else {
         record.preview.as_str().into()
     };
+    let named = preview.to_string();
     let face = row![
         cx.look.checkbox(picked, false),
         column![
@@ -980,7 +988,13 @@ fn record_row<'a>(
             .padding([4, 6])
             .width(Length::Fill)
             .on_press(message(Event::Pick(record.id.clone())))
-            .style(controls::lit_style(None, theme.hover, 6.0)),
+            .style(controls::lit_style(None, theme.hover, 6.0))
+            .by_keys_as(
+                named,
+                crate::widgets::press::Role::Switch(picked),
+                theme.text,
+                true,
+            ),
         action(
             theme,
             tr("Jump"),

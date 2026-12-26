@@ -277,7 +277,7 @@ impl<'a> View<'a> {
         let name = tooltip(
             crate::widgets::press::key_button(
                 format!("{}: {}", tr("Preview sound"), known.name),
-                theme.accent,
+                theme.text,
                 4.0,
                 Some(message(Settings::PlaySound(known.id.clone(), known.volume))),
                 button(name)
@@ -291,7 +291,7 @@ impl<'a> View<'a> {
         let by: Option<Element<'a, Message>> = known.user.as_ref().map(|user| {
             crate::widgets::press::key_button(
                 user.name.as_str(),
-                theme.accent,
+                theme.text,
                 4.0,
                 Some(message(Settings::Profile(user.id.clone()))),
                 button(

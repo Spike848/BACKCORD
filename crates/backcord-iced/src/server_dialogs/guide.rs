@@ -10,6 +10,7 @@ use iced::{
 };
 
 use super::{Event, NARROW, View, message};
+use crate::widgets::press::ByKeys as _;
 use crate::{app::Message, form, pictures::Icon};
 
 /// How tall the guide gets before it scrolls.
@@ -150,7 +151,8 @@ impl<'a> View<'a> {
                         ..iced::Border::default()
                     },
                     ..button::Style::default()
-                }),
+                })
+                .by_keys(title, theme.text),
             )
         };
         if !guide.actions.is_empty() {

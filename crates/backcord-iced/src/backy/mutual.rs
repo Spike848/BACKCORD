@@ -643,6 +643,7 @@ fn scope<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
         });
         let pick = kit::pressable(
             theme,
+            &server.name,
             row![
                 cx.look.checkbox(picked, false),
                 cx.avatar(server.icon.as_deref(), &server.name, 28.0, 8.0, 1.0),
@@ -881,6 +882,8 @@ fn match_card<'a>(found: &'a Match, cx: Ctx<'a>) -> Element<'a, Message> {
         None => tr("Mutual friends unknown until their profile is opened").to_owned(),
     };
     let identity = kit::clickable(
+        theme,
+        &found.name,
         row![
             cx.avatar(found.avatar.as_deref(), &found.name, 40.0, 20.0, 1.0),
             column![

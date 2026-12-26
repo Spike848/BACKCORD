@@ -10,6 +10,14 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
+/// Why a run waits: another BACKCORD on this account is at it. Stop still
+/// ends that one.
+pub const WIPE_ELSEWHERE: &str = "Another BACKCORD window is doing this.";
+
+/// What a chat window says when asked to delete: it closes too soon for it,
+/// and the main window has the run.
+pub(super) const MAIN_WINDOW: &str = "Do this in BACKCORD's main window.";
+
 /// A chat to go through.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WipeTarget {
@@ -25,6 +33,9 @@ pub struct WipeQueue {
     /// Which run it is, among this session's.
     #[serde(skip)]
     pub run: u64,
+    /// It was read from disk, where it is unless it's been stopped since.
+    #[serde(skip)]
+    pub resumed: bool,
     /// Whose messages it deletes.
     pub user: String,
     pub total: usize,
@@ -57,6 +68,8 @@ pub struct WipeReport {
     pub kept: u32,
     pub missed: Vec<WipeTarget>,
     pub ended: bool,
+    /// It was told to stop, here or in another window.
+    pub stopped: bool,
     /// Why it stopped early, if it did; the chats left are kept.
     pub error: Option<String>,
 }
@@ -76,6 +89,8 @@ pub struct WipeDms {
     pub kept: u32,
     /// The names of the chats Discord refused, or their ids.
     pub missed: Vec<String>,
+    /// Left by an earlier session, which its first word tells.
+    pub resumed: bool,
     /// Asked to stop, which it does after the deletions going on.
     pub stopping: bool,
     pub ended: bool,
@@ -94,7 +109,10 @@ pub enum WipeInput {
 /// The run `user`'s last session left, if it left chats.
 fn saved(user: &str) -> Option<WipeQueue> {
     #[cfg(feature = "discord")]
-    let kept = backcord_discord::wipe_queue::read(user);
+    let kept = {
+        use backcord_discord::wipe_queue::{Files, Job};
+        Files::of(Job::Dms).read(user)
+    };
     #[cfg(not(feature = "discord"))]
     let kept: Option<Vec<u8>> = None;
     serde_json::from_slice::<WipeQueue>(&kept?)
@@ -104,6 +122,16 @@ fn saved(user: &str) -> Option<WipeQueue> {
             queue.user == user && (looking || !queue.left.is_empty())
         })
 }
+
+/// Stops `user`'s run at once, beside the command that does: the backend may
+/// be gone, or starting again, while the run goes on.
+#[cfg(feature = "discord")]
+pub(super) fn stop_now(user: &str, keep: bool) {
+    crate::discord_text::stop_wipe_dms(user, keep);
+}
+
+#[cfg(not(feature = "discord"))]
+pub(super) fn stop_now(_: &str, _: bool) {}
 
 impl WipeDms {
     pub fn running(&self) -> bool {
@@ -188,6 +216,10 @@ impl Application {
                 if running || self.state.preview || !self.state.discord_online {
                     return vec![];
                 }
+                if scheduled::chat_window() {
+                    self.state.notice = Some(MAIN_WINDOW.into());
+                    return vec![];
+                }
                 let Some(user) = self.state.discord_user.clone() else {
                     return vec![];
                 };
@@ -224,6 +256,7 @@ impl Application {
                 } else {
                     wipe.stopping = true;
                 }
+                stop_now(&user, false);
                 vec![Effect::Backend(Command::Discord(
                     DiscordCommand::StopWipeDms { user, keep: false },
                 ))]
@@ -245,6 +278,7 @@ impl Application {
             done: queue.total.saturating_sub(queue.left.len()),
             deleted: queue.deleted,
             kept: queue.kept,
+            resumed: queue.resumed,
             ..WipeDms::default()
         });
         vec![Effect::Backend(Command::Discord(DiscordCommand::WipeDms(
@@ -259,6 +293,7 @@ impl Application {
             || !self.state.discord_online
             || self.state.discord_user.is_none()
             || self.wipe_asked == self.state.discord_user
+            || scheduled::chat_window()
         {
             return vec![];
         }
@@ -267,10 +302,14 @@ impl Application {
         if self.state.wipe_dms.as_ref().is_some_and(WipeDms::running) {
             return vec![];
         }
-        let Some(queue) = saved(&user) else {
+        let Some(mut queue) = saved(&user) else {
+            // Another window's, which ended or was stopped.
+            self.state
+                .wipe_dms
+                .take_if(|wipe| wipe.error.as_deref() == Some(WIPE_ELSEWHERE));
             return vec![];
         };
-        self.state.notice = Some("Delete all DMs goes on from where it stopped.".into());
+        queue.resumed = true;
         self.start_wipe(queue)
     }
 
@@ -305,10 +344,17 @@ impl Application {
         wipe.kept = report.kept;
         wipe.missed = missed;
         if !report.ended {
+            if std::mem::take(&mut wipe.resumed) {
+                self.state.notice = Some("Delete all DMs goes on from where it stopped.".into());
+            }
             return;
         }
         wipe.ended = true;
+        wipe.stopping |= report.stopped;
         wipe.error = report.error;
+        if wipe.error.as_deref() == Some(WIPE_ELSEWHERE) {
+            return;
+        }
         let deleted = wipe.deleted;
         self.state.notice = Some(if wipe.error.is_some() {
             format!("Delete all DMs paused: {deleted} messages deleted")

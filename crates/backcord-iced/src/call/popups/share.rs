@@ -502,7 +502,7 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
         let keys = press(
             label,
             Role::Page { selected: chosen },
-            accent,
+            theme.text,
             Some(share_message(ShareEvent::Tab(tab))),
         );
         let face = button(
@@ -651,7 +651,7 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
         let keys = press(
             tr("Sound"),
             Role::Switch(sound),
-            theme.accent,
+            theme.text,
             Some(Message::Call(Event::StreamSound(!sound))),
         );
         foot = foot.push(
@@ -715,7 +715,7 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
         let gear = press(
             tr("Stream settings"),
             Role::Button,
-            theme.accent,
+            theme.text,
             Some(share_message(ShareEvent::Gear(!gear_open))),
         )
         .round(8.0, -1.0)
@@ -922,7 +922,7 @@ fn source_card<'a>(
     let keys = crate::widgets::press::press(
         title,
         Role::Option { chosen },
-        theme.accent,
+        theme.text,
         Some(press.clone()),
     );
     let face = button(column![frame, name].spacing(8))

@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     app::{App, Message},
-    layout::{Hushed, Layout, Prefs},
+    layout::{Hushed, LastVoice, Layout, LostCall, Prefs},
     pictures::Icon,
 };
 
@@ -121,7 +121,11 @@ pub enum Event {
     /// A chat window: how the account was left muted and deafened, in the
     /// main window or another chat window, which its next call starts as.
     Hushed(String, Hushed),
-    /// The main window: a chat window said how the account was left there.
+    /// A chat window opened again: the call it was in as the graphics card
+    /// was lost, which it joins again.
+    Rejoin(LostCall),
+    /// The main window: a chat window said how the account was left there,
+    /// or lost the graphics card.
     SaidLeft,
 }
 
@@ -163,11 +167,42 @@ enum Ask {
         user: String,
         left: Hushed,
     },
+    /// The Discord call the window of `room` is in now, or no longer is:
+    /// kept should this BACKCORD lose the graphics card.
+    Calling {
+        room: String,
+        call: Option<LastVoice>,
+    },
+    /// The window of `room` lost the graphics card for good and ends: it's to
+    /// open again on the CPU, and join `call` again.
+    Lost {
+        room: String,
+        call: Option<LostCall>,
+    },
 }
 
-/// What the chat windows said of how an account was left ([`Ask::Hushed`]),
-/// until the window's thread takes it in.
-type Left = Mutex<Vec<(String, Hushed)>>;
+/// What the chat windows said, until the window's thread takes it in.
+#[derive(Default)]
+struct Said {
+    /// How an account was left ([`Ask::Hushed`]).
+    hushed: Vec<(String, Hushed)>,
+    /// The call each window is in ([`Ask::Calling`]), by conversation.
+    calls: HashMap<String, LastVoice>,
+    /// The windows that lost the graphics card ([`Ask::Lost`]).
+    lost: Vec<(String, Option<LostCall>)>,
+}
+
+type Left = Mutex<Said>;
+
+fn said(left: &Left) -> std::sync::MutexGuard<'_, Said> {
+    left.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether `room` of `user` is a Discord account's call.
+fn is_call(user: &str, room: &str) -> bool {
+    is_snowflake(user) && room.starts_with("discord:")
+}
 
 /// Told as [`Left`] takes one in: the main window may be at rest, and what a
 /// chat window muted waited for its next change, lost if killed first.
@@ -191,6 +226,12 @@ impl Ask {
             Self::Untimed { channel } => is_snowflake(channel),
             Self::Command { text, .. } => text.trim_start().starts_with('/'),
             Self::Hushed { user, .. } => is_snowflake(user) || user.starts_with('@'),
+            Self::Calling { call, .. } => call
+                .as_ref()
+                .is_none_or(|call| is_call(&call.user, &call.room)),
+            Self::Lost { call, .. } => call
+                .as_ref()
+                .is_none_or(|call| is_call(&call.user, &call.room)),
         }
     }
 
@@ -208,11 +249,20 @@ impl Ask {
                 backcord_core::plugins::run_command(text, room);
             }
             Self::Hushed { user, left: now } => {
-                let mut left = left
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                left.retain(|(of, _)| of != user);
-                left.push((user.clone(), *now));
+                let mut left = said(left);
+                left.hushed.retain(|(of, _)| of != user);
+                left.hushed.push((user.clone(), *now));
+                SAID_LEFT.notify_one();
+            }
+            Self::Calling { room, call } => {
+                let mut left = said(left);
+                match call {
+                    Some(call) => left.calls.insert(room.clone(), call.clone()),
+                    None => left.calls.remove(room),
+                };
+            }
+            Self::Lost { room, call } => {
+                said(left).lost.push((room.clone(), call.clone()));
                 SAID_LEFT.notify_one();
             }
         }
@@ -537,16 +587,59 @@ pub fn hand_hushed(user: String, left: Hushed) {
 /// its call, if one goes on, is muted or deafened so: a chat window said it
 /// was muted while the call here went on hearing.
 pub fn take_hushed(app: &mut App) {
-    let left = LEFT.with(|left| {
-        std::mem::take(
-            &mut *left
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
-    });
+    let left = LEFT.with(|left| std::mem::take(&mut said(left).hushed));
     for (user, left) in left {
         crate::call::follow_left(app, &user, left);
         crate::call::keep_left(app, user, left);
+    }
+}
+
+/// The Discord call a chat window still open is in, after the conversation
+/// that window is of.
+pub(crate) fn call_in_window() -> Option<(String, LastVoice)> {
+    let room = WINDOWS.with_borrow_mut(|windows| {
+        windows.iter_mut().find_map(|(room, open)| {
+            (open.calling.load(Ordering::Relaxed) && open.alive()).then(|| room.clone())
+        })
+    })?;
+    let call = LEFT.with(|left| said(left).calls.get(&room).cloned())?;
+    Some((room, call))
+}
+
+/// A chat window that lost the graphics card for good has the main one open
+/// it again on the CPU, and join `call` again: started again by itself, the
+/// main window wouldn't know it. Whether the main window was told.
+pub(crate) fn hand_on_lost(call: Option<LostCall>) -> bool {
+    child_room().is_some_and(|room| ask_main(&Ask::Lost { room, call }))
+}
+
+/// Opens `room`'s window, on the CPU if `on_cpu`, and has it join `call`
+/// again.
+pub(crate) fn rejoin(app: &App, room: &str, call: Option<&LostCall>, on_cpu: bool) {
+    let preview = app.client.state().preview;
+    let (locked, prefs) = (app.lock.locked, &app.layout.prefs);
+    if let Err(error) = open_window(app.client.root(), room, preview, locked, prefs, on_cpu) {
+        tracing::warn!(%error, "could not open a chat window again on the CPU");
+        return;
+    }
+    if let Some(call) = call {
+        WINDOWS.with_borrow_mut(|windows| {
+            if let Some(open) = windows.get_mut(room) {
+                open.tell(&json_line("rejoin", call));
+            }
+        });
+    }
+}
+
+/// Opens again, on the CPU, the chat windows that lost the graphics card.
+fn open_lost(app: &App) {
+    for (room, call) in LEFT.with(|left| std::mem::take(&mut said(left).lost)) {
+        tracing::info!("a chat window lost the graphics card; opening it on the CPU");
+        // The one that ends would only be asked to come forward.
+        if let Some(open) = WINDOWS.with_borrow_mut(|windows| windows.remove(&room)) {
+            let_go(open);
+        }
+        rejoin(app, &room, call.as_ref(), true);
     }
 }
 
@@ -641,22 +734,28 @@ fn close_all(root: &Path, why: &str) {
     if !windows.is_empty() {
         HEARD.set(false);
     }
-    for (child, pipe) in windows.into_values().filter_map(|open| open.process) {
-        // Its pipe closed, it ends whether or not it read that. Waited for,
-        // or it stays listed as a process.
-        drop(pipe);
-        let waited = std::thread::Builder::new()
-            .name("backcord-chatwin".into())
-            .stack_size(64 * 1024)
-            .spawn(move || {
-                let mut child = child;
-                child.wait().ok();
-            });
-        if let Err(error) = waited {
-            tracing::warn!(%error, "a chat window's end isn't waited for");
-        }
-    }
+    windows.into_values().for_each(let_go);
+    LEFT.with(|left| said(left).lost.clear());
     update_kept(root, |kept| kept.open.clear());
+}
+
+/// Lets go of a chat window, which ends: its pipe closed, it does whether or
+/// not it read what it was told last.
+fn let_go(open: Open) {
+    let Some((mut child, pipe)) = open.process else {
+        return;
+    };
+    drop(pipe);
+    // Waited for, or it stays listed as a process.
+    let waited = std::thread::Builder::new()
+        .name("backcord-chatwin".into())
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            child.wait().ok();
+        });
+    if let Err(error) = waited {
+        tracing::warn!(%error, "a chat window's end isn't waited for");
+    }
 }
 
 /// What a line from the main window asks of a chat window. One of a
@@ -677,6 +776,7 @@ fn told_line(line: &str) -> Option<Event> {
             let told: Option<(String, Hushed)> = serde_json::from_str(json).ok();
             return told.map(|(user, left)| Event::Hushed(user, left));
         }
+        "rejoin" => return serde_json::from_str(json).ok().map(Event::Rejoin),
         _ => {}
     }
     let mut words = line.trim().splitn(3, ' ');
@@ -712,6 +812,8 @@ struct Own {
     /// call, as the main window was last told.
     front: bool,
     call: bool,
+    /// Its Discord call, as the main window was last told.
+    voice: Option<LastVoice>,
     /// The place last kept.
     place: Option<Place>,
     /// The custom plug-ins' commands, as the main window last told them.
@@ -861,74 +963,15 @@ fn chat_layout(layout: &mut Layout) {
     // and the profiles kept on disk.
     prefs.send_trail = Some(false);
     prefs.mutual_scanner = Some(false);
-    prefs
-        .mq3_on
-        .remove(crate::settings::reply_extras_page::ReplyExtras::SavedGroups.key());
     {
         use crate::settings::people_plus::Switch;
         for switch in [Switch::Streaks, Switch::RememberYou] {
             prefs.people_plus.remove(switch.key());
         }
     }
-    // A gift is redeemed once and a file saved once: by the main window.
-    prefs
-        .mp5_on
-        .remove(crate::settings::guard_extras_page::GuardExtras::GiftRedeem.key());
-    prefs
-        .mp2_on
-        .remove(crate::settings::text_extras_page::TextExtras::AutoSaveFiles.key());
-    // A message is bridged once and a giveaway joined once, and the
-    // lights, the Stream Deck, the MCP server, the media keys, the lyrics
-    // in the status, the mixer, the controller and the memory ceiling
-    // answer to one window.
-    {
-        use crate::settings::{
-            automation_extras_page::AutomationExtras, call_extras_page::CallExtras,
-            call_tools_page::CallTools, inspect_tools_page::InspectTools,
-            look_extras_page::LookExtras, outside_services_page::OutsideServices,
-            outside_window_page::OutsideWindow, system_tools_page::SystemTools,
-        };
-        prefs.mq9_on.remove(AutomationExtras::ChannelBridge.key());
-        prefs.mq9_on.remove(AutomationExtras::GiveawayJoiner.key());
-        for plugin in [
-            OutsideServices::Aurora,
-            OutsideServices::StreamDeck,
-            OutsideServices::Mcp,
-        ] {
-            prefs.mq4_on.remove(plugin.key());
-        }
-        for plugin in [InspectTools::LyricStatus, InspectTools::MediaControls] {
-            prefs.mq5_on.remove(plugin.key());
-        }
-        prefs.mq6_on.remove(CallExtras::PriorityDucking.key());
-        prefs.mq10_on.remove(LookExtras::Controller.key());
-        prefs.mq11_on.remove(SystemTools::MemoryCeiling.key());
-        // Share to a Browser's server goes with the main window's shares.
-        prefs
-            .mr2_on
-            .remove(crate::settings::web_extras_page::WebExtras::BrowserShare.key());
-        // The calls' tools are the main window's, as its calls are.
-        for plugin in [
-            CallTools::MicVst,
-            CallTools::QuietCall,
-            CallTools::VoiceRelay,
-        ] {
-            prefs.mr1_on.remove(plugin.key());
-        }
-        // Animated Background's GPU work is the main window's alone.
-        prefs
-            .mr3_on
-            .remove(crate::settings::fun_extras_page::FunExtras::Background.key());
-        // Bot Manager's bots run in the main window's BACKCORD only.
-        prefs
-            .mr5_on
-            .remove(crate::settings::developer_tools_page::DeveloperTools::BotManager.key());
-        // IRC Bridge listens and Folder Mirror sends once: from the main
-        // window.
-        for plugin in [OutsideWindow::IrcBridge, OutsideWindow::FolderMirror] {
-            prefs.mr4_on.remove(plugin.key());
-        }
-    }
+    // The plug-ins that say so on their page: what's done once, writes a
+    // whole file or answers to one window (`BatchPlugin::main_window_only`).
+    crate::settings::batches::leave_to_main_window(prefs);
     // Status Alerts and Keep Awake in Calls are the main window's too:
     // told once, asked of the desktop once.
     prefs.status_alerts = Some(false);
@@ -1030,7 +1073,14 @@ pub fn open(app: &mut App, room: &str) -> Task<Message> {
     }
     let preview = state.preview;
     let root = app.client.root().to_owned();
-    if let Err(error) = open_window(&root, room, preview, app.lock.locked, &app.layout.prefs) {
+    if let Err(error) = open_window(
+        &root,
+        room,
+        preview,
+        app.lock.locked,
+        &app.layout.prefs,
+        false,
+    ) {
         tracing::warn!(%error, "could not open a chat window");
         app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(format!(
             "Could not open the chat in a new window: {error}"
@@ -1040,13 +1090,15 @@ pub fn open(app: &mut App, room: &str) -> Task<Message> {
 }
 
 /// `locked` is whether App Lock, set as in `prefs`, shuts the main window
-/// now.
+/// now; `on_cpu`, whether the window draws on the CPU though this one draws
+/// on the graphics card.
 fn open_window(
     root: &Path,
     room: &str,
     preview: bool,
     locked: bool,
     prefs: &Prefs,
+    on_cpu: bool,
 ) -> std::io::Result<()> {
     WINDOWS.with_borrow_mut(|windows| {
         windows.retain(|_, open| open.alive());
@@ -1054,7 +1106,7 @@ fn open_window(
             open.front();
             return Ok(());
         }
-        let mut open = spawn(root, room, preview)?;
+        let mut open = spawn(root, room, preview, on_cpu)?;
         // It reads them from `layout.json`, written a moment after a change.
         let guards = Guards::now();
         open.tell(&guards.line());
@@ -1090,7 +1142,7 @@ fn open_window(
 /// and to hear whether it's in front. Its end of them closes with this
 /// BACKCORD, which is how it knows to end.
 #[cfg(not(test))]
-fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
+fn spawn(root: &Path, room: &str, preview: bool, on_cpu: bool) -> std::io::Result<Open> {
     use std::process::{Command, Stdio};
     // The version that's running, though an upgrade replaced its file: the
     // two talk over the pipes and share the folder.
@@ -1105,10 +1157,11 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
     if backcord_core::sysplus_safe::active() {
         command.arg("--safe-mode");
     }
-    // The renderer this one draws with, which started.
+    // The renderer this one draws with, which started, unless the window
+    // lost the graphics card.
     command.args([
         "--renderer",
-        if crate::renderer::gpu() {
+        if crate::renderer::gpu() && !on_cpu {
             "gpu"
         } else {
             "software"
@@ -1166,7 +1219,10 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
 
 /// In the tests nothing starts: what was asked for is kept to read.
 #[cfg(test)]
-fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
+fn spawn(root: &Path, room: &str, preview: bool, on_cpu: bool) -> std::io::Result<Open> {
+    if on_cpu {
+        SPAWNED_ON_CPU.with_borrow_mut(|spawned| spawned.push(room.to_owned()));
+    }
     SPAWNED.with_borrow_mut(|spawned| spawned.push((root.to_owned(), room.to_owned(), preview)));
     Ok(Open {
         process: None,
@@ -1181,6 +1237,8 @@ thread_local! {
     pub static TOLD: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// The chat windows this test's thread asked for.
     pub static SPAWNED: RefCell<Vec<(PathBuf, String, bool)>> = const { RefCell::new(Vec::new()) };
+    /// Those of them to draw on the CPU.
+    pub static SPAWNED_ON_CPU: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// The lines this test's thread wrote the main window as a chat window.
     pub static SAID: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
@@ -1370,6 +1428,7 @@ pub fn sync(app: &App) -> Task<Message> {
         return Task::none();
     }
     close_others(app);
+    open_lost(app);
     tell_guards();
     tell_commands();
     if !ready || !on(&app.layout.prefs) || RESTORED_ONCE.replace(true) {
@@ -1386,7 +1445,14 @@ pub fn sync(app: &App) -> Task<Message> {
     }
     let preview = state.preview;
     for room in kept.iter().take(RESTORED) {
-        if let Err(error) = open_window(&root, room, preview, app.lock.locked, &app.layout.prefs) {
+        if let Err(error) = open_window(
+            &root,
+            room,
+            preview,
+            app.lock.locked,
+            &app.layout.prefs,
+            false,
+        ) {
             tracing::warn!(%error, "could not open a chat window again");
         }
     }
@@ -1489,6 +1555,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.layout.hushed.insert(user, left);
             app.sync()
         }
+        Event::Rejoin(lost) if is_child() => {
+            app.shell.lost_call = Some(lost);
+            app.sync()
+        }
         Event::SaidLeft if !is_child() => app.sync(),
         Event::SaidLeft
         | Event::Front
@@ -1502,6 +1572,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         | Event::Guards(_)
         | Event::StreamProof(_)
         | Event::Commands(_)
+        | Event::Rejoin(_)
         | Event::Hushed(..) => Task::none(),
         Event::OnTop(on_top) => {
             if !is_child() {
@@ -1704,6 +1775,14 @@ pub fn tell_main(app: &App) {
     }
     if call_changed {
         say(&call_line(&std::env::var(PARENT).unwrap_or_default(), call));
+    }
+    // Which one, should the main window lose the graphics card during it.
+    let voice = crate::sync::discord_call();
+    if OWN.with_borrow(|own| own.voice != voice)
+        && let Some(room) = child_room()
+    {
+        OWN.with_borrow_mut(|own| own.voice.clone_from(&voice));
+        ask_main(&Ask::Calling { room, call: voice });
     }
 }
 
@@ -1965,6 +2044,23 @@ mod tests {
         let mut heard = Vec::new();
         each_line(told.as_bytes(), |line| heard.push(line.to_owned()));
         assert_eq!(heard, ["focus 1\n"]);
+        // Nor one of a window that lost the graphics card, for a call that
+        // isn't Discord's.
+        let lost = |user: &str, room: &str| Ask::Lost {
+            room: "discord:1:5".into(),
+            call: Some(LostCall {
+                user: user.into(),
+                room: room.into(),
+                ..LostCall::default()
+            }),
+        };
+        let line = ask_line("word", &lost("7", "discord:1:6"));
+        assert_eq!(asked_line("word", &line), Some(lost("7", "discord:1:6")));
+        assert_eq!(asked_line("other", &line), None);
+        for (user, room) in [("@me:here", "discord:1:6"), ("7", "matrix:1")] {
+            let line = ask_line("word", &lost(user, room));
+            assert_eq!(asked_line("word", &line), None);
+        }
         let untimed = ask_line(
             "word",
             &Ask::Untimed {

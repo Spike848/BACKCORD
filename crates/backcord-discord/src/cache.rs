@@ -34,6 +34,12 @@
 //! - `discord-auto-delete.json`: the messages Auto Delete has yet to
 //!   delete, by channel and message id, with when each goes; see
 //!   `service/auto_delete.rs`.
+//! - `delete-all-dms-<user id>.json` and `delete-in-servers-<user id>.sealed`:
+//!   what Delete all DMs and Delete my messages in servers have left to do,
+//!   until they end; the second encrypted, as it holds the words looked for.
+//!   Beside each, `.lock` is held while it changes and `.run-lock` by the
+//!   BACKCORD whose run it is.
+//!   See [`crate::wipe_queue`].
 //! - `discord-message-log.json`, `discord-message-log-latest.json` and
 //!   `discord-message-log/`: Message Logger's log of deleted and edited
 //!   messages, its newest entries, and the files of deleted ones, when
@@ -688,7 +694,10 @@ fn hold_drafts() -> Option<std::fs::File> {
 
 /// Takes the lock `file` for this process, waiting at most `wait` for
 /// another BACKCORD that has it, until the file it returns is dropped.
-fn hold_file(file: &Path, wait: Duration) -> Result<std::fs::File, std::fs::TryLockError> {
+pub(crate) fn hold_file(
+    file: &Path,
+    wait: Duration,
+) -> Result<std::fs::File, std::fs::TryLockError> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -1273,7 +1282,8 @@ pub fn keep_scheduled_messages(queue: Option<&impl Serialize>) {
     }
 }
 
-/// Who has the scheduled messages of an account ([`hold_scheduled`]).
+/// Who has the scheduled messages of an account ([`hold_scheduled`]), or a
+/// big deletion of its own ([`crate::wipe_queue`]).
 #[derive(Debug)]
 pub enum ScheduledHold {
     /// This process, until the file is dropped; none where the system
@@ -1287,23 +1297,28 @@ pub enum ScheduledHold {
 /// several BACKCORDs on one folder, one keeps and sends them.
 pub fn hold_scheduled(user: &str) -> ScheduledHold {
     // The account's own, as two windows may be on two accounts.
-    let Some(file) = file()
+    match file()
         .map(|file| file.with_file_name(format!("discord-scheduled-{}.lock", &hash(user)[..16])))
-    else {
-        return ScheduledHold::Here(None);
-    };
+    {
+        Some(file) => hold_now(&file),
+        None => ScheduledHold::Here(None),
+    }
+}
+
+/// Takes the lock `file` for this process if no other BACKCORD has it.
+pub(crate) fn hold_now(file: &Path) -> ScheduledHold {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(false);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let Ok(lock) = open_in_folder(&options, &file) else {
+    let Ok(lock) = open_in_folder(&options, file) else {
         return ScheduledHold::Here(None);
     };
     match lock.try_lock() {
         Ok(()) => ScheduledHold::Here(Some(lock)),
         Err(std::fs::TryLockError::WouldBlock) => ScheduledHold::Elsewhere,
         Err(std::fs::TryLockError::Error(error)) => {
-            tracing::warn!(%error, "could not tell who has the scheduled messages");
+            tracing::warn!(%error, "could not tell whether another BACKCORD has a file");
             ScheduledHold::Here(None)
         }
     }
@@ -2254,6 +2269,39 @@ fn current_login() -> Option<String> {
 
 fn current_key() -> Option<Key> {
     *lock(&KEY)
+}
+
+/// Writes `bytes` to `file` sealed with this computer's key, as what
+/// `owner` names is. Without a key nothing is written, least of all plain.
+pub(crate) fn write_owned(file: &Path, owner: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    let Some(key) = current_key() else {
+        anyhow::bail!("there's no key to encrypt it with");
+    };
+    seal_owned(file, &key, owner, bytes)
+}
+
+pub(crate) fn seal_owned(file: &Path, key: &Key, owner: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    write_lasting(file, true, |writer| {
+        let mut sealing = sealed::seal(writer, key, &hash(owner))?;
+        sealing.write_all(bytes)?;
+        sealing.finish()?;
+        Ok(())
+    })
+}
+
+/// What [`write_owned`] kept in `file` for `owner`; none for anyone else.
+pub(crate) fn read_owned(file: &Path, owner: &str) -> Option<Vec<u8>> {
+    open_owned(file, &current_key()?, owner)
+}
+
+pub(crate) fn open_owned(file: &Path, key: &Key, owner: &str) -> Option<Vec<u8>> {
+    let (whose, mut opening) = sealed::open(file, key).ok()?;
+    if whose != hash(owner) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    opening.read_to_end(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 /// The session the last [`load`] began.

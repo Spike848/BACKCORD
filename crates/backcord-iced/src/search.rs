@@ -23,6 +23,7 @@ use iced::{
     widget::{column, container, operation, row, text, text_input},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, Kind, bar},
@@ -1089,7 +1090,13 @@ fn tabs<'a>(cx: Ctx<'a>, query: &search::Query) -> Element<'a, Message> {
         )
         .padding([6, 10])
         .on_press_maybe(goes.then_some(Message::Search(Event::Tab(index))))
-        .style(controls::lit_style(None, theme.hover, 8.0));
+        .style(controls::lit_style(None, theme.hover, 8.0))
+        .by_keys_as(
+            backcord_iced_kit::i18n::tr(name),
+            crate::widgets::press::Role::Button,
+            theme.text,
+            goes,
+        );
         // The chosen one's ground fades from one to the next.
         let ground = iced::Color {
             a: if lit { theme.active.a } else { 0.0 },
@@ -1359,11 +1366,12 @@ fn notice<'a>(cx: Ctx<'a>, words: &'a str) -> Element<'a, Message> {
 /// Words in the link colour that do something when clicked.
 fn link<'a>(cx: Ctx<'a>, words: impl Into<String>, message: Message) -> Element<'a, Message> {
     let ink = cx.look.theme.link;
-    iced::widget::button(text(words.into()).size(14).color(ink))
+    let words = words.into();
+    iced::widget::button(text(words.clone()).size(14).color(ink))
         .padding(0)
         .style(iced::widget::button::text)
         .on_press(message)
-        .into()
+        .by_keys(words, cx.look.theme.text)
 }
 
 /// A run of results' channel: its icon and name, the words searched for
@@ -1417,7 +1425,7 @@ fn channel_heading<'a>(cx: Ctx<'a>, heading: &'a Heading, room: &str) -> Element
         .padding(Padding::ZERO.top(6).left(4))
         .style(iced::widget::button::text)
         .on_press(Message::Search(Event::Open(room.to_owned())))
-        .into()
+        .by_keys(heading.name.as_str(), theme.text)
 }
 
 /// Discord's pages under the results: Back, numbers, Next.

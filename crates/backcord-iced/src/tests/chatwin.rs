@@ -867,3 +867,156 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
     assert_eq!(kept.open, ["riley"]);
     chatwin::set_child(None);
 }
+
+/// The main window with #general in a chat window, which is in Lounge's
+/// call: what that window said waits for `chatwin::hear_asked`.
+fn general_window_in_lounge() -> (App, tempfile::TempDir) {
+    use backcord_core::backcord_discord::ready::permission;
+    chatwin::forget_start();
+    SPAWNED.with_borrow_mut(Vec::clear);
+    chatwin::SPAWNED_ON_CPU.with_borrow_mut(Vec::clear);
+    let (mut app, folder) =
+        super::server::discord_server(permission::CONNECT | permission::SPEAK, |_, _| {});
+    app.layout.prefs.chatwin = Some(true);
+    let _ = app.update(Message::ChatWin(Event::Open(GENERAL.into())));
+    chatwin::set_child(Some(GENERAL));
+    super::change(&mut app, |state| {
+        state.voice.phase = backcord_core::voice::Phase::Connected;
+        state.voice.room = Some(LOUNGE.into());
+    });
+    (app, folder)
+}
+
+const GENERAL: &str = "discord:10:11";
+const LOUNGE: &str = "discord:10:14";
+
+/// The main window again, in no call itself.
+fn main_again(app: &mut App) {
+    chatwin::set_child(None);
+    super::change(app, |state| {
+        state.voice = backcord_core::voice::State::default();
+    });
+}
+
+/// The calls the windows were told to join again.
+fn told_to_rejoin() -> Vec<Event> {
+    chatwin::TOLD
+        .take()
+        .iter()
+        .filter(|line| line.starts_with("rejoin "))
+        .map(|line| chatwin::heard(line).expect("it can be read"))
+        .collect()
+}
+
+fn joins(app: &mut App) -> usize {
+    use backcord_core::{chat::Command, voice};
+    std::mem::take(&mut app.client.sent)
+        .iter()
+        .filter(|sent| matches!(sent, Command::Voice(voice::Command::Join(_))))
+        .count()
+}
+
+/// Started again by itself, a chat window without a graphics card was no
+/// longer the main window's, and ended with its call.
+#[test]
+fn a_chat_window_that_lost_the_card_opens_again_on_the_cpu_in_its_call() {
+    let (mut app, _folder) = general_window_in_lounge();
+    assert!(crate::sync::hand_on_lost_call(), "the main window is told");
+    main_again(&mut app);
+    assert!(
+        !crate::sync::hand_on_lost_call(),
+        "its own is no chat window"
+    );
+    let _ = app.sync();
+    SPAWNED.with_borrow_mut(Vec::clear);
+    app.client.sent.clear();
+    let _ = told_to_rejoin();
+
+    chatwin::hear_asked();
+    let _ = app.sync();
+    assert_eq!(asked(), [GENERAL]);
+    chatwin::SPAWNED_ON_CPU.with_borrow(|on_cpu| assert_eq!(*on_cpu, [GENERAL]));
+    let mut told = told_to_rejoin();
+    assert_eq!(told.len(), 1);
+    assert_eq!(joins(&mut app), 0, "not in the main window");
+    let _ = app.sync();
+    assert_eq!(asked().len(), 1, "once");
+
+    // The window's side.
+    chatwin::set_child(Some(GENERAL));
+    let _ = app.update(Message::ChatWin(told.remove(0)));
+    assert_eq!(joins(&mut app), 1);
+    chatwin::set_child(None);
+}
+
+/// The main window losing the graphics card ends its chat windows: the one in
+/// a call opens again, though the others aren't asked to, and joins it.
+#[test]
+fn a_chat_windows_call_comes_back_after_the_main_window_restarts_on_the_cpu() {
+    let (mut app, folder) = general_window_in_lounge();
+    main_again(&mut app);
+    chatwin::hear_asked();
+    chatwin::set_calling(GENERAL, true);
+    crate::sync::keep_lost_call(folder.path());
+    crate::layout::flush(folder.path());
+    let lost = crate::layout::Layout::read(folder.path()).lost_call;
+    let kept = lost.clone().expect("the call is kept");
+    assert_eq!((&*kept.user, &*kept.room), ("1", LOUNGE));
+    assert_eq!(kept.window.as_deref(), Some(GENERAL));
+
+    chatwin::forget_start();
+    SPAWNED.with_borrow_mut(Vec::clear);
+    let _ = told_to_rejoin();
+    let (mut app, _folder) = {
+        use backcord_core::backcord_discord::ready::permission;
+        super::server::discord_server(permission::CONNECT | permission::SPEAK, |_, _| {})
+    };
+    app.layout.lost_call = lost;
+    app.client.sent.clear();
+    let _ = app.sync();
+    assert_eq!(asked(), [GENERAL]);
+    let _ = app.sync();
+    assert_eq!(asked().len(), 1, "once");
+    assert_eq!(told_to_rejoin().len(), 1);
+    assert_eq!(joins(&mut app), 0, "the main window leaves it the call");
+}
+
+/// A call in a chat window the computer slept through goes on muted whichever
+/// window sees the sleep first, for a restart of either too.
+#[test]
+fn a_chat_windows_call_slept_through_comes_back_muted() {
+    let unmuted = crate::layout::Hushed {
+        muted: false,
+        deafened: false,
+    };
+    // The chat window sees it, and tells the main one.
+    let (mut app, _folder) = general_window_in_lounge();
+    app.layout.hushed.insert("1".into(), unmuted);
+    crate::call::pretend_slept();
+    let _ = app.sync();
+    assert!(!crate::account::joins(&app).0);
+    main_again(&mut app);
+    app.layout.hushed.insert("1".into(), unmuted);
+    chatwin::hear_asked();
+    let _ = app.sync();
+    assert!(!crate::account::joins(&app).0, "told");
+
+    // The main one does, with the window's call going on.
+    let (mut app, folder) = general_window_in_lounge();
+    main_again(&mut app);
+    chatwin::hear_asked();
+    app.layout.hushed.insert("1".into(), unmuted);
+    let _ = app.update(Message::Nothing);
+    chatwin::set_calling(GENERAL, true);
+    chatwin::TOLD.with_borrow_mut(Vec::clear);
+    crate::call::pretend_slept();
+    let _ = app.sync();
+    let _ = app.update(Message::Nothing);
+    let _ = app.update(Message::Nothing);
+    let told = chatwin::TOLD.take();
+    let muted = r#"hushed ["1",{"muted":true,"deafened":false}]"#;
+    assert!(told.iter().any(|line| line == muted), "{told:?}");
+    crate::layout::flush(folder.path());
+    let kept = crate::layout::Layout::read(folder.path());
+    assert!(!kept.joins(Some("1")).0, "for the next start");
+}

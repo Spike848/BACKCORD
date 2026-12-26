@@ -7532,10 +7532,10 @@ Turn Bulk Actions on to use these.	Attiva Azioni di massa per usarle.
 Working on {}: one a second, so Discord takes them all.	In corso su {}: una al secondo, così Discord le accetta tutte.
 Last time: {} done, {} failed.	L'ultima volta: {} fatte, {} non riuscite.
 DIRECT MESSAGES	MESSAGGI DIRETTI
-Close all {} DMs	Chiudi tutti i {} DM
-Click again to close {} DMs	Clicca di nuovo per chiudere {} DM
-Ignore all {} requests	Ignora tutte le {} richieste
-Click again to ignore {} requests	Clicca di nuovo per ignorare {} richieste
+Close the open DMs ({})	Chiudi i DM aperti ({})
+Click again to close them ({})	Clicca di nuovo per chiuderli ({})
+Ignore every request ({})	Ignora ogni richiesta ({})
+Click again to ignore them ({})	Clicca di nuovo per ignorarle ({})
 Tick the servers to leave. Those you own aren't listed.	Spunta i server da lasciare. Quelli di cui sei proprietario non sono elencati.
 Leave {} servers	Esci da {} server
 Click again to leave {} servers	Clicca di nuovo per lasciare {} server
@@ -7613,6 +7613,43 @@ Delete all DMs goes on from where it stopped.	Cancella tutti i DM riprende da do
 Delete all DMs paused: {} messages deleted	Cancella tutti i DM in pausa: {} messaggi cancellati
 Delete all DMs stopped: {} messages deleted	Cancella tutti i DM fermato: {} messaggi cancellati
 Delete all DMs done: {} messages deleted	Cancella tutti i DM finito: {} messaggi cancellati
+DELETE MY MESSAGES IN SERVERS	CANCELLA I MIEI MESSAGGI NEI SERVER
+Deletes what you wrote in the servers you tick, and nobody else's messages. Count them first. There's no undo.	Cancella quello che hai scritto nei server che spunti, e i messaggi di nessun altro. Prima contali. Non si può annullare.
+Discord's search finds them and can miss some. It can take hours, and goes on at the next start if you close BACKCORD. Discord forbids automating an account and may act against yours.	Li trova la ricerca di Discord, che può saltarne qualcuno. Può richiedere ore, e se chiudi BACKCORD riprende al prossimo avvio. Discord vieta di automatizzare un account e potrebbe prendere provvedimenti sul tuo.
+From day: 2026-12-31	Dal giorno: 2026-12-31
+To day: 2026-12-31	Al giorno: 2026-12-31
+Write days as 2026-12-31.	Scrivi i giorni così: 2026-12-31.
+There's no time between those days.	Tra quei giorni non c'è tempo.
+With all these words	Con tutte queste parole
+Only messages with files	Solo messaggi con file
+Only messages with links	Solo messaggi con link
+With both on, a file or a link is enough.	Con entrambi attivi basta un file o un link.
+Pinned messages too	Anche i messaggi fissati
+Count my messages	Conta i miei messaggi
+Counting: {} of {} servers	Conteggio: {} server su {}
+Couldn't count them: {}	Impossibile contarli: {}
+About {} messages to delete	Circa {} messaggi da cancellare
+There may be more: Discord's search isn't ready everywhere.	Potrebbero essere di più: la ricerca di Discord non è pronta ovunque.
+Delete these messages	Cancella questi messaggi
+Another BACKCORD window is doing this.	Lo sta facendo un'altra finestra di BACKCORD.
+Do this in BACKCORD's main window.	Fallo nella finestra principale di BACKCORD.
+{}: Discord's search isn't ready	{}: la ricerca di Discord non è pronta
+Those servers are left out.	Quei server restano esclusi.
+Servers ticked: {}	Server spuntati: {}
+Find a server by name	Cerca un server per nome
+{} of {} servers done, {} messages deleted	{} server su {} fatti, {} messaggi cancellati
+Last run: {} of {} servers done, {} messages deleted	Ultima volta: {} server su {} fatti, {} messaggi cancellati
+{}: Discord said no	{}: Discord ha detto di no
+{}: Discord kept failing	{}: Discord ha continuato a dare errore
+{}: Discord's search may miss some	{}: la ricerca di Discord può saltarne qualcuno
+{}: another deletion is going on there	{}: lì è in corso un'altra cancellazione
+{}: {} messages Discord wouldn't delete, in {}	{}: {} messaggi che Discord non ha voluto cancellare, in {}
+Bots can't search messages.	I bot non possono cercare messaggi.
+Nothing was kept to go on with. Count the messages again.	Non è rimasto nulla da cui riprendere. Conta di nuovo i messaggi.
+Delete my messages in servers goes on from where it stopped.	Cancella i miei messaggi nei server riprende da dove si era fermato.
+Delete my messages in servers paused: {} messages deleted	Cancella i miei messaggi nei server in pausa: {} messaggi cancellati
+Delete my messages in servers stopped: {} messages deleted	Cancella i miei messaggi nei server fermato: {} messaggi cancellati
+Delete my messages in servers done: {} messages deleted	Cancella i miei messaggi nei server finito: {} messaggi cancellati
 Couldn't read the package: {}	Impossibile leggere il pacchetto: {}
 New Channel Alerts	Avvisi nuovi canali
 Notifies you when a channel appears in one of your servers, text or voice; a click opens it.	Ti avvisa quando compare un canale in uno dei tuoi server, testuale o vocale; un clic lo apre.
@@ -11853,6 +11890,14 @@ Building the view:	Creazione della vista:
 Pictures fitted:	Immagini adattate:
 Frames of pictures alone, a second:	Fotogrammi di sole immagini, al secondo:
 Frames late:	Fotogrammi in ritardo:
+Drawn whole for:	Ridisegnata per intero per:
+the frame each second	il fotogramma di ogni secondo
+the view built	la vista ricreata
+something moving	qualcosa che si muove
+a widget's timer	il timer di un elemento
+the pointer or a key	il puntatore o un tasto
+what came after one	ciò che è venuto dopo uno di questi
+anything else	altro
 Puts 👏 between the words	Mette 👏 tra le parole
 Adds 'ington' to a word at random	Aggiunge 'ington' a una parola a caso
 Turns it into uwu speak	Lo trasforma in linguaggio uwu
@@ -12296,6 +12341,7 @@ Discord messages are at most {} characters.	I messaggi di Discord hanno al massi
 CURRENT PASSWORD	PASSWORD ATTUALE
 Current password	Password attuale
 Write your current password to change it or to turn App Lock off.	Scrivi la password attuale per cambiarla o per disattivare il blocco dell'app.
+While App Lock is on, Headless Mode and backcord cli don't run (exit code 6), except backcord cli help and status: they'd use your account without the password.	Con il blocco dell'app attivo, la modalità senza finestra e backcord cli non funzionano (codice d'uscita 6), tranne backcord cli help e status: userebbero il tuo account senza la password.
 Too many wrong passwords. Wait a while before the next.	Troppe password sbagliate. Aspetta un po' prima della prossima.
 Unless it's Never, BACKCORD also locks when Windows is locked or goes to sleep.	Se non è Mai, BACKCORD si blocca anche quando Windows viene bloccato o va in sospensione.
 The secret is the setup key a site shows beside its QR code. The keys are kept in BACKCORD's settings file on this PC, encrypted with a key from the system's credential store, where there is one: the file alone can't make your codes.	La chiave segreta è la chiave di configurazione che un sito mostra accanto al codice QR. Le chiavi restano nel file delle impostazioni di BACKCORD su questo PC, cifrate con una chiave dell'archivio credenziali del sistema, dove c'è: il file da solo non può generare i tuoi codici.
@@ -12812,3 +12858,23 @@ Not sent yet: a file is still being encrypted. Send it again once it's ready.	No
 Xray is starting…	Xray si sta avviando…
 Making a copy…	Copia in corso…
 VLESS Tunnel is starting. BACKCORD connects once it's ready.	Tunnel VLESS si sta avviando. BACKCORD si connette quando è pronto.
+The computer went to sleep. You're back in the call, muted.	Il computer è andato in sospensione. Sei di nuovo nella chiamata, con il microfono silenziato.
+Choose your look	Scegli il tuo aspetto
+You can change it whenever you like: Settings, Themes has more.	Puoi cambiarlo quando vuoi: in Impostazioni, Temi ce ne sono altri.
+Three switches worth knowing from the start. Settings has many more.	Tre interruttori da conoscere subito. Le Impostazioni ne hanno molti altri.
+How you speak in calls	Come parli nelle chiamate
+You can try your microphone before a call in Settings, Voice & Video.	Puoi provare il microfono prima di una chiamata in Impostazioni, Voce e video.
+Find any function here	Trova qui ogni funzione
+Settings has a search that knows every function by its name, in English and Italian, even mistyped.	Le Impostazioni hanno una ricerca che conosce ogni funzione per nome, in italiano e in inglese, anche scritta male.
+Takes out the parts that say who shared a link. It still goes to the same page.	Toglie le parti che dicono chi ha condiviso un link. Porta comunque alla stessa pagina.
+Takes the place, the date and the camera out of the pictures you send.	Toglie il luogo, la data e la fotocamera dalle immagini che invii.
+Ctrl + Shift + K finds commands, plugins and pages from anywhere.	Ctrl + Maiusc + K trova comandi, plugin e pagine da ovunque.
+noise	rumore
+delete messages	cancella messaggi
+overlay	sovrapposizione
+{}, link	{}, collegamento
+Channel topic	Argomento del canale
+Saturation and brightness	Saturazione e luminosità
+Hue	Tonalità
+Like	Mi piace
+Player	Lettore

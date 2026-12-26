@@ -27,6 +27,8 @@ use backcord_core::{
 use serde::Deserialize;
 
 pub use backcord_core::layout_file::LAYOUT;
+pub(crate) use backcord_core::layout_file::bytes_on_disk;
+use backcord_core::layout_file::{LAST, NOTED};
 
 /// A voice channel to join again, and whose.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -43,6 +45,10 @@ pub struct LostCall {
     pub user: String,
     pub room: String,
     pub at: u64,
+    /// The conversation of the chat window (`chatwin.rs`) it went on in,
+    /// which opens again to join it; none for the main window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
 }
 
 /// How an account's microphone and hearing were left: muted by its own mute,
@@ -116,6 +122,9 @@ pub struct Layout {
     /// the NEW settings they have looked at; see `backcord_core::new_tags`.
     pub first_version: Option<String>,
     pub seen_new: Vec<String>,
+    /// Whether the first steps are to be shown after the first sign-in, or
+    /// were (`first_steps.rs`); none for who had BACKCORD before them.
+    pub first_guide: Option<String>,
     pub theme: Option<String>,
     pub custom_themes: Vec<Custom>,
     /// The rail's open folders, by folder id.
@@ -370,6 +379,9 @@ fn blur_level<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<Option<u8>,
     }))
 }
 
+// With two maps for each batch of plug-ins, its switches and its settings as
+// written, by key (`plugin_batches.rs`).
+plugin_batches! { with_batches maps
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -1492,103 +1504,19 @@ pub struct Prefs {
     /// settings as written, by key.
     pub look_on: BTreeMap<String, bool>,
     pub look_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/view_extras_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mp3_on: BTreeMap<String, bool>,
-    pub mp3_text: BTreeMap<String, String>,
-    /// The "mp4" plug-ins (`settings/pages/call_rules_page.rs`): on, and their
-    /// settings as written, by key.
-    pub mp4_on: BTreeMap<String, bool>,
-    pub mp4_text: BTreeMap<String, String>,
     /// Keep Awake in Calls: on, and whether the display stays on too (it
     /// does unless turned off).
     pub sysplus_keep_awake: Option<bool>,
     pub sysplus_awake_display: Option<bool>,
-    /// The "text_extras" plug-ins' switches and settings as written, by key
-    /// (`settings/pages/text_extras_page.rs`).
-    pub mp2_on: BTreeMap<String, bool>,
-    pub mp2_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/guard_extras_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mp5_on: BTreeMap<String, bool>,
-    pub mp5_text: BTreeMap<String, String>,
-    /// The small tools of `settings/pages/small_tools_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mp6_on: BTreeMap<String, bool>,
-    pub mp6_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/image_extras_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mq1_on: BTreeMap<String, bool>,
-    pub mq1_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/compose_extras_page.rs`: on, and their
-    /// settings as written, by key; and Remember Reading Position's places,
-    /// a conversation and the message read there, the oldest first.
-    pub mq2_on: BTreeMap<String, bool>,
-    pub mq2_text: BTreeMap<String, String>,
+    /// Remember Reading Position's places, a conversation and the message
+    /// read there, the oldest first (`compose_extras.rs`).
     pub mq2_places: Vec<(String, String)>,
-    /// The plug-ins of `settings/pages/reply_extras_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mq3_on: BTreeMap<String, bool>,
-    pub mq3_text: BTreeMap<String, String>,
-    /// The integrations of `settings/pages/outside_services_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mq4_on: BTreeMap<String, bool>,
-    pub mq4_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/inspect_tools_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mq5_on: BTreeMap<String, bool>,
-    pub mq5_text: BTreeMap<String, String>,
-    /// The plugins of `settings/pages/call_extras_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mq6_on: BTreeMap<String, bool>,
-    pub mq6_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/sound_extras_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mq7_on: BTreeMap<String, bool>,
-    pub mq7_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/channel_extras_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mq8b_on: BTreeMap<String, bool>,
-    pub mq8b_text: BTreeMap<String, String>,
     /// Solo media and Solo testo (`settings/pages/purge_plugins.rs`):
     /// on, and others' messages too, by key; each one's own time as
     /// written; and the chats they run in, as the core has them.
     pub auto_purge_on: BTreeMap<String, bool>,
     pub auto_purge_text: BTreeMap<String, String>,
     pub auto_purges: Vec<backcord_core::auto_purge::AutoPurgeChat>,
-    /// The plugins of `settings/pages/automation_extras_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mq9_on: BTreeMap<String, bool>,
-    pub mq9_text: BTreeMap<String, String>,
-    /// The look and access plug-ins of `settings/pages/look_extras_page.rs`:
-    /// on, and their settings as written, by key.
-    pub mq10_on: BTreeMap<String, bool>,
-    pub mq10_text: BTreeMap<String, String>,
-    /// The system tools of `settings/pages/system_tools_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mq11_on: BTreeMap<String, bool>,
-    pub mq11_text: BTreeMap<String, String>,
-    /// The plugins of `settings/pages/web_extras_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mr2_on: BTreeMap<String, bool>,
-    pub mr2_text: BTreeMap<String, String>,
-    /// The call tools of `settings/pages/call_tools_page.rs`: on, and their
-    /// settings as written, by key.
-    pub mr1_on: BTreeMap<String, bool>,
-    pub mr1_text: BTreeMap<String, String>,
-    /// The fun and look plug-ins of `settings/pages/fun_extras_page.rs`: on,
-    /// and their settings as written, by key.
-    pub mr3_on: BTreeMap<String, bool>,
-    pub mr3_text: BTreeMap<String, String>,
-    /// The developer tools of `settings/pages/developer_tools_page.rs`: on, and
-    /// their settings as written, by key.
-    pub mr5_on: BTreeMap<String, bool>,
-    pub mr5_text: BTreeMap<String, String>,
-    /// The ways to run BACKCORD beside its window, of
-    /// `settings/pages/outside_window_page.rs`: on, and their settings as
-    /// written, by key; the command line and headless mode read them too.
-    pub mr4_on: BTreeMap<String, bool>,
-    pub mr4_text: BTreeMap<String, String>,
     /// Security's Hardening (`hardening.rs`). Block embeds from unknown
     /// sites (off unless set) and its allowlist, one site a line
     /// (`hardening::EMBED_DOMAINS` unless written).
@@ -1625,6 +1553,7 @@ pub struct Prefs {
     pub block_unsafe_links: Option<bool>,
     pub links_browser: Option<String>,
     pub links_browser_path: Option<String>,
+}
 }
 
 /// When GIFs, animated emoji and stickers play, as Messages' choice.
@@ -2483,6 +2412,11 @@ impl Layout {
             }
             layout.first_version = Some(first);
         }
+        if fresh && layout.first_guide.is_none() && is_new(root) {
+            let due = crate::first_steps::DUE;
+            store(root, crate::first_steps::KEY, due);
+            layout.first_guide = Some(due.to_owned());
+        }
         // A chat window (Pop Out Chat) leaves the files to the main window.
         if !fresh && !crate::chatwin::is_child() {
             seal_kept(root);
@@ -2490,6 +2424,17 @@ impl Layout {
         }
         layout
     }
+}
+
+/// Whether `root`, which has no `layout.json`, is a new BACKCORD's: not one
+/// whose settings were lost or weren't written yet, nor a chat's or another
+/// account's window, whose person knows BACKCORD already.
+fn is_new(root: &Path) -> bool {
+    !root.join(SET_ASIDE).exists()
+        && !root.join(LAST).exists()
+        && noted_on_disk(root).is_none()
+        && !crate::chatwin::is_child()
+        && backcord_core::app_lock_file::main_of(root).is_none()
 }
 
 thread_local! {
@@ -2613,12 +2558,6 @@ const WRITE_BY: Duration = Duration::from_secs(5);
 /// Where a `layout.json` that wasn't one is kept, rather than lost under
 /// the one key written next.
 const SET_ASIDE: &str = "layout.json.unread";
-
-/// What [`store_now`] keeps, by key, until `layout.json` has it.
-const NOTED: &str = "layout.json.now";
-
-/// The copy of `layout.json` each start keeps as it reads it ([`keep_last`]).
-const LAST: &str = "layout.json.last";
 
 /// Each data folder's layout with changes not yet written: the whole file
 /// as it will be, or the changes alone while the file is there and can't be
@@ -2757,8 +2696,20 @@ fn noted_on_disk(root: &Path) -> Option<serde_json::Value> {
     layout_of(&std::fs::read(root.join(NOTED)).ok()?)
 }
 
+/// The data folders whose `layout.json` was written with all that was noted:
+/// a note still there is older, from a thread behind on a busy disk, and put
+/// back it undid a mute.
+static OUTDATED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+fn outdated() -> MutexGuard<'static, BTreeSet<PathBuf>> {
+    OUTDATED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Puts what was noted, and `layout.json` may not have, in `layout`.
 fn put_noted(root: &Path, layout: &mut serde_json::Value) {
+    if outdated().contains(root) {
+        return;
+    }
     if let Some(serde_json::Value::Object(noted)) = noted_on_disk(root) {
         for (key, value) in noted {
             set_key(layout, &key, Some(value));
@@ -2783,6 +2734,10 @@ fn keep(root: &Path, key: &str, value: impl serde::Serialize, now: bool) {
         .entry(root.to_owned())
         .or_insert_with(|| Waiting::new(root))
         .set(key, Some(value));
+    // After the file was read just above, without an older note.
+    if now {
+        outdated().remove(root);
+    }
     drop(pending);
     writer().send(now).ok();
 }
@@ -2859,37 +2814,6 @@ fn sysplus_held(key: &str) -> bool {
         }
         *noting || keys.contains(key)
     })
-}
-
-/// The file's bytes, or none when there's no file. Another program, as an
-/// antivirus, may hold it for a moment: it's tried again before that's an
-/// error.
-pub(crate) fn bytes_on_disk(root: &Path) -> std::io::Result<Option<Vec<u8>>> {
-    const TRIES: u32 = 5;
-    const BETWEEN: Duration = Duration::from_millis(20);
-    let path = root.join(LAYOUT);
-    let mut tried = 1;
-    loop {
-        match std::fs::read(&path) {
-            Ok(bytes) => return Ok(Some(bytes)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) if tried >= TRIES => return Err(error),
-            Err(_) => {
-                tried += 1;
-                std::thread::sleep(BETWEEN);
-            }
-        }
-    }
-}
-
-/// Another data folder's settings, only read: an empty layout for a missing
-/// file, and an error for one that isn't a layout, which stays where it is.
-pub(crate) fn peek(root: &Path) -> std::io::Result<serde_json::Value> {
-    let bytes = bytes_on_disk(root)?.unwrap_or_else(|| b"{}".to_vec());
-    let mut layout =
-        layout_of(&bytes).ok_or_else(|| std::io::Error::other("layout.json isn't a layout"))?;
-    put_noted(root, &mut layout);
-    Ok(layout)
 }
 
 /// The file as it is: an empty layout for a missing one, one that isn't a
@@ -2989,6 +2913,7 @@ fn write_waiting(only: Option<&Path>) {
             .is_some_and(|waiting| waiting.changed == changed)
         {
             pending.remove(&root);
+            outdated().insert(root.clone());
             noter().send(Note::Written(root)).ok();
         }
     }
@@ -3061,6 +2986,35 @@ mod writing {
         assert!(until(&|| !next.path().join(NOTED).exists()));
         assert_eq!(Layout::read(next.path()).joins(Some("20")), (false, false));
         assert!(until(&|| there(LAYOUT, true) && !root.join(NOTED).exists()));
+    }
+
+    /// The thread that notes was behind: an older mute came back over the
+    /// one written since, and the next change kept it.
+    #[test]
+    fn an_older_note_never_comes_back_over_what_was_written() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let hushed = |muted| {
+            let left = Hushed {
+                muted,
+                deafened: false,
+            };
+            BTreeMap::from([("20".to_owned(), left)])
+        };
+        store_now(root, "hushed", hushed(false));
+        assert!(flush(root));
+        for _ in 0..500 {
+            if !root.join(NOTED).exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let late = serde_json::json!({ "hushed": hushed(true) });
+        std::fs::write(root.join(NOTED), late.to_string()).expect("the late note");
+        let left = |layout: Layout| layout.hushed.get("20").map(|left| left.muted);
+        assert_eq!(left(Layout::read(root)), Some(false));
+        store(root, "members_hidden", true);
+        assert_eq!(left(Layout::read(root)), Some(false), "nor kept");
     }
 
     /// The data folder moved (made portable, say): the pictures kept by

@@ -234,6 +234,9 @@ pub struct Call {
     /// Whose call it is ([`crate::account::whose`]), and how they were
     /// muted and deafened as last seen in it.
     pub hushed: Option<(String, crate::layout::Hushed)>,
+    /// When the window last looked for a sleep of the computer, and whether a
+    /// call went on or was about to come back then ([`mute_after_sleep`]).
+    pub looked: Option<(backcord_core::clock::Look, bool)>,
     /// A mic test deafened the call, until it's seen to hear again.
     pub tested: bool,
     /// The microphone's level while the input menu shows it, read as
@@ -1199,6 +1202,7 @@ pub fn call_sync(app: &mut App) {
         play(app, sound);
     }
     crate::chatwin::take_hushed(app);
+    mute_after_sleep(app);
     activity_sounds(app);
     talk_sounds(app);
     ask_previews(app);
@@ -1346,6 +1350,67 @@ fn activity_sounds(app: &mut App) {
             },
         );
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How long this test's thread had the computer sleep.
+    static SLEPT: Cell<std::time::Duration> = const { Cell::new(std::time::Duration::ZERO) };
+}
+
+/// Has the computer sleep five minutes, for this test's thread.
+#[cfg(test)]
+pub(crate) fn pretend_slept() {
+    SLEPT.set(SLEPT.get() + std::time::Duration::from_secs(300));
+}
+
+fn look() -> backcord_core::clock::Look {
+    let look = backcord_core::clock::look();
+    #[cfg(test)]
+    let look = (look.0 + SLEPT.get(), look.1);
+    look
+}
+
+/// A call the computer slept through is muted from here on, however it comes
+/// back: by itself, joined again by Anti-Disconnect or Rejoin Voice, after a
+/// restart, or in a chat window. The call says it's muted too, but may end
+/// before the window hears so, and the next would open the microphone.
+/// Deafened stays as it was, and unmuting undoes it as ever.
+pub(crate) fn mute_after_sleep(app: &mut App) {
+    let now = look();
+    let state = app.client.state();
+    let going = state.voice.active()
+        || state.rejoining.is_some()
+        || app.shell.lost_call.is_some()
+        || app.layout.lost_call.is_some()
+        || (!app.shell.voice_rejoined
+            && app.layout.prefs.rejoin_voice.unwrap_or(true)
+            && app.layout.last_voice.is_some());
+    let Some((before, was_going)) = app.call.looked.replace((now, going)) else {
+        return;
+    };
+    if !backcord_core::clock::slept_through(before, now)
+        || !(going || was_going || crate::chatwin::calling())
+    {
+        return;
+    }
+    let Some(user) = crate::account::whose(state).map(str::to_owned) else {
+        // Looked at again once the account is known.
+        app.call.looked = Some((before, true));
+        return;
+    };
+    // What the call says from before the sleep is no unmuting since.
+    let said = crate::layout::Hushed::of(&state.voice);
+    if let Some((_, seen)) = &mut app.call.hushed {
+        *seen = said;
+    }
+    let (_, deafened) = crate::account::joins(app);
+    tracing::info!("the computer slept during a call; it goes on muted");
+    let muted = crate::layout::Hushed {
+        muted: true,
+        deafened,
+    };
+    keep_left(app, user, muted);
 }
 
 /// Keeps how the account in the call is muted and deafened as that changes,

@@ -143,7 +143,7 @@ fn recent_avatars<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Elem
                 } else {
                     avatar.description.as_str()
                 },
-                theme.accent,
+                theme.text,
                 FACE / 2.0,
                 Some(message(Event::RecentAvatar(avatar.id.clone()))),
                 button(ctx.avatar(Some(&avatar.picture), "", FACE, FACE / 2.0, 1.0))
@@ -167,7 +167,7 @@ fn recent_avatars<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Elem
             let remove = iced::widget::tooltip(
                 crate::widgets::press::key_button(
                     tr("Remove from recent avatars"),
-                    theme.accent,
+                    theme.text,
                     10.0,
                     core.deleting_avatar
                         .is_none()
@@ -303,7 +303,7 @@ pub(super) fn tag_picker<'a>(
         crate::widgets::press::Role::List {
             open: editor.pop == Some(Pop::Tag),
         },
-        ctx.look.theme.accent,
+        ctx.look.theme.text,
         Some(message(Event::Pop(Some(Pop::Tag)))),
     )
     .round(7.0, -1.0)
@@ -434,7 +434,7 @@ pub(super) fn profile_switch<'a>(
         crate::widgets::press::Role::List {
             open: editor.pop == Some(Pop::Profiles),
         },
-        theme.accent,
+        theme.text,
         Some(message(Event::Pop(Some(Pop::Profiles)))),
     )
     .round(8.0, -1.0)
@@ -483,7 +483,7 @@ pub(super) fn side_switch<'a>(
         crate::widgets::press::Role::List {
             open: editor.pop == Some(Pop::Profiles),
         },
-        theme.accent,
+        theme.text,
         Some(message(Event::Pop(Some(Pop::Profiles)))),
     )
     .round(6.0, -1.0)

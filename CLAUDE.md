@@ -24,12 +24,12 @@ Every cargo command runs inside the dev shell: `nix develop path:./nix --command
 `docs/architecture.md` is the full map. These are the parts you need to see across files:
 
 - **One loop through the app:**
-  1. The window (`crates/backcord-iced`) sends an `Action` to `Application::dispatch`, defined in `crates/backcord-core/src/application.rs`. That file routes each action to the module for its area under `application/`.
+  1. The window (`crates/backcord-iced`) sends an `Action` to `Application::dispatch`, defined in `crates/backcord-core/src/application.rs`. `application/dispatch.rs` routes each action to the module for its area under `application/`.
   2. `dispatch` returns `Effect`s. `Effect::Backend(Command::...)` goes to a network backend: `discord_text/commands.rs` for Discord, `matrix_chat.rs` for Matrix.
   3. The backend answers with `Event`s, which `Application::apply` takes in.
   4. The window reads `AppState` and takes in only what changed (`sync.rs`).
 
-  `Command` and `Event` live in `crates/backcord-core/src/chat.rs`. So does `ChatMessage`, the row the timeline draws.
+  `Command` lives in `crates/backcord-core/src/chat.rs`, `Event` in `chat/event.rs`. `chat/message.rs` has `ChatMessage`, the row the timeline draws.
 - **Discord, end to end:**
   - `crates/backcord-discord` parses Discord's JSON. Message parsing is in `message.rs`, the HTTP API in `api.rs`, the gateway state in `service.rs` and `service/`.
   - An open channel lives in `backcord-core/src/discord_text/open_channel.rs`, which turns Discord messages into `ChatMessage`s (`render`).

@@ -51,10 +51,13 @@ use iced::{
     window,
 };
 
+use iced_wgpu::swap::Shape;
+
 use crate::{
     bidi, field_emoji,
     field_markdown::Mark,
     fonts::{REGULAR, SEMIBOLD},
+    widgets::parts,
 };
 
 type Renderer = iced::Renderer;
@@ -839,6 +842,8 @@ struct State {
     modifiers: keyboard::Modifiers,
     /// A smooth caret's glide (`Caret::smooth`).
     glide: Option<Glide>,
+    /// The caret, whose blink is painted alone.
+    caret: parts::Key,
     /// The placeholder laid out, and what it was laid out from.
     hint: RefCell<Option<(HintLooks, iced::advanced::graphics::text::Paragraph)>>,
 }
@@ -891,6 +896,17 @@ pub fn holds_keys(taken: u64) -> bool {
 
 const BLINK: u128 = 500;
 
+/// Whether a caret that blinks since `updated_at` shows at `now`, and how
+/// long until it doesn't, or does again.
+fn blinks(updated_at: Instant, now: Instant) -> (bool, Duration) {
+    let since = now.saturating_duration_since(updated_at).as_millis();
+    let left = BLINK - since % BLINK;
+    (
+        (since / BLINK).is_multiple_of(2),
+        Duration::from_millis(left as u64),
+    )
+}
+
 /// What a paste puts in a field: in a one-line field, its line breaks as
 /// spaces.
 fn pasted_into(pasted: String, single: bool) -> String {
@@ -915,10 +931,6 @@ impl Focus {
     /// Whether no field has taken the keys since.
     fn holds(&self) -> bool {
         holds_keys(self.taken)
-    }
-
-    fn caret_shown(&self) -> bool {
-        self.window_focused && ((self.now - self.updated_at).as_millis() / BLINK).is_multiple_of(2)
     }
 }
 
@@ -1290,11 +1302,15 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     && focus.window_focused
                 {
                     focus.now = *now;
-                    if self.caret_look.blink {
-                        let left = BLINK - (focus.now - focus.updated_at).as_millis() % BLINK;
-                        shell.request_redraw_at(focus.now + Duration::from_millis(left as u64));
-                    }
                     let inner = self.draft.0.borrow();
+                    // With text selected no caret shows, and none blinks.
+                    if self.caret_look.blink
+                        && matches!(bidi::selection(&inner.editor), Selection::Caret(_))
+                    {
+                        let (_, left) = blinks(focus.updated_at, *now);
+                        let next = window::RedrawRequest::At(*now + left);
+                        parts::ticks(&state.caret, shell, *now, next);
+                    }
                     // A smooth caret starts gliding when it moved, and the
                     // window draws again until it's there, on the animations'
                     // even clock.
@@ -1977,7 +1993,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
             }
         }
         if let Some(focus) = &state.focus
-            && (focus.caret_shown() || (!self.caret_look.blink && focus.window_focused))
+            && focus.window_focused
             && let Selection::Caret(point) = bidi::selection(&inner.editor)
         {
             let point = match state.glide {
@@ -1990,17 +2006,35 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                 point + translation,
                 Size::new(self.caret_look.width, self.line),
             );
-            if let Some(caret) = text_bounds
+            let seen = text_bounds
                 .expand(self.caret_look.width)
-                .intersection(&caret)
-            {
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: caret,
-                        ..Default::default()
-                    },
-                    self.caret_look.color.unwrap_or(self.colors.text),
-                );
+                .intersection(&caret);
+            // Scrolled out of the field it keeps its place, or its blinks
+            // would have the whole window drawn.
+            let ink = match seen {
+                Some(_) => self.caret_look.color.unwrap_or(self.colors.text),
+                None => Color::TRANSPARENT,
+            };
+            let quad = renderer::Quad {
+                bounds: seen.unwrap_or(Rectangle::new(text_bounds.position(), Size::new(1.0, 1.0))),
+                ..Default::default()
+            };
+            let shape = move |shown: bool| {
+                let ink = if shown { ink } else { Color::TRANSPARENT };
+                vec![Shape::Quad(quad, ink.into())]
+            };
+            let since = focus.updated_at;
+            let shown = !self.caret_look.blink || blinks(since, focus.now).0;
+            if (shown && seen.is_some()) || parts::drawn_alone(&state.caret) {
+                parts::draw(&state.caret, renderer, shape(shown), || {
+                    std::rc::Rc::new(move |now| {
+                        let (shown, left) = blinks(since, now);
+                        parts::Painted {
+                            shapes: shape(shown),
+                            due: Some(now + left),
+                        }
+                    })
+                });
             }
         }
     }
@@ -2542,6 +2576,52 @@ mod pointer_tests {
         } else {
             keyboard::Modifiers::empty()
         }))
+    }
+
+    /// The caret that rests in a field has the window draw nothing but it,
+    /// each time it blinks; a field without the keys has it draw nothing.
+    #[test]
+    fn a_blinking_caret_asks_for_no_whole_frame() {
+        use crate::widgets::parts::rehearsal::Rehearsal;
+        use iced::window::RedrawRequest;
+
+        install_fonts();
+        let colors = Colors {
+            ground: Color::BLACK,
+            text: Color::WHITE,
+            placeholder: Color::WHITE,
+            selection: Color::WHITE,
+        };
+        let draft = Draft::default();
+        draft.reset("hello world");
+        let view = || {
+            let on = |_| Message::Nothing;
+            let field = Field::new(&draft, Id::new("field"), String::new(), on, colors);
+            container(field).width(400).height(50)
+        };
+        let size = Size::new(400.0, 100.0);
+        let mut window = Rehearsal::default();
+        let still = window.draws(view(), size, None);
+        assert_eq!((still.whole, still.parts), (RedrawRequest::Wait, None));
+
+        let rests = window.draws(view(), size, Some(START));
+        assert_eq!(rests.whole, RedrawRequest::Wait);
+        let mut due = rests.parts.expect("it blinks");
+        assert!(due <= rests.now + std::time::Duration::from_millis(500));
+        let mut inks = Vec::new();
+        for _ in 0..4 {
+            let (new, next) = window.frame(due).expect("no whole frame");
+            let [caret] = new.as_slice() else {
+                panic!("the caret alone: {new:?}");
+            };
+            let [super::Shape::Quad(_, iced::Background::Color(ink))] = &caret[..] else {
+                panic!("one box: {caret:?}");
+            };
+            inks.push(*ink);
+            due = next.expect("it goes on");
+        }
+        let gone = Color::TRANSPARENT;
+        assert_eq!(inks, [gone, Color::WHITE, gone, Color::WHITE]);
     }
 
     /// The text's first line, from its start to well past its end.

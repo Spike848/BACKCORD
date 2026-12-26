@@ -98,8 +98,9 @@ impl App {
         let mut cx = cx!(self);
         let settings = self.win.settings.open(|| Settings::open(&mut cx));
         let task = settings.show(section, &mut cx);
+        let gathers = settings.gathers(cx.state());
         self.win.settings_section = section;
-        Task::batch([task, self.settle()])
+        Task::batch([task, gathers, self.settle()])
     }
 
     pub fn close_settings(&mut self) -> Task<Message> {
@@ -135,6 +136,9 @@ impl App {
         }
         if let Event::Reopen = event {
             return self.open_settings(self.win.settings_section);
+        }
+        if let Event::Gather = event {
+            return self.gather_search();
         }
         if let Event::Pref(pref) = &event {
             // The preference's name, not what it was set to.
@@ -195,9 +199,27 @@ impl App {
             return Task::none();
         };
         let task = settings.update(event, &mut cx);
+        // The rest of what the search looks among, if any of it is to come.
+        let gathers = settings.gathers(cx.state());
         self.win.settings_section = settings.section();
         crate::chatwin::tell_guards();
-        Task::batch([task, self.settle()])
+        Task::batch([task, gathers, self.settle()])
+    }
+
+    /// Lays out the next page Settings' search looks among, one a message,
+    /// and has the one after it come a moment later: only here is there a
+    /// [`Ctx`] to lay it out with.
+    fn gather_search(&mut self) -> Task<Message> {
+        let Some(settings) = self.win.settings.get() else {
+            return Task::none();
+        };
+        let brought = settings.next_gathered(self.ctx());
+        let state = self.client.state();
+        let Some(settings) = self.win.settings.get_mut() else {
+            return Task::none();
+        };
+        settings.gather(brought, state);
+        settings.gathers(state)
     }
 
     pub fn settings_escape(&mut self) -> Task<Message> {
@@ -289,6 +311,7 @@ impl App {
         crate::chatwin::tell_lock_set(self);
         // And the other accounts' windows.
         crate::account_lock::tell_set(self);
+        tasks.push(crate::account_lock::left_preview(self));
         // Hidden from a stream here, they hide too.
         crate::chatwin::tell_proof(self);
         // How the account was left muted, for a call begun in one of them.

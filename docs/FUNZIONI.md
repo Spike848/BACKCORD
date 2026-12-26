@@ -33,6 +33,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Sposta tutti insieme** | “Sposta in” manda in un colpo tutte le persone selezionate in un altro canale vocale. |
 | **Messaggi** | Ctrl + clic sui messaggi: inoltrali insieme, copia testi o link, elimina i tuoi o tutti quelli che puoi gestire. |
 | **Cancella tutto** | Dal menu di un server o di una DM cancella uno alla volta tutti i messaggi che hai mandato lì, con conteggio e pulsante per fermarti. |
+| **Cancella i miei messaggi nei server** | In Azioni di massa: spunti i server, filtri per giorni, parole, file o link, li conti e poi cancelli solo i messaggi scritti da te. Avanzamento, Ferma, e se chiudi BACKCORD riprende da dove era. |
 | **Trascina in vocale** | Trascina una persona da un canale vocale all'altro. |
 | **Azioni di massa affidabili** | Eliminare, spostare o modificare insieme messaggi o membri selezionati va avanti un passo alla volta: aspetta i limiti di Discord, riprova errori del server e connessioni cadute, con avanzamento, Ferma e il conteggio finale; con un bot elimina a centinaia. |
 | **Selezione che scorre** | Trascinando il riquadro di selezione verso il bordo in alto o in basso della chat, o della lista server e di quella laterale, la lista scorre da sola, più veloce quanto più vai oltre il bordo, e il riquadro resta ancorato a dove sei partito: selezioni anche i messaggi che non erano in vista. |
@@ -420,6 +421,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Forme e zoom** | Angoli, arrotondamenti e zoom come preferisci. |
 | **Tray e notifiche** | Resta nell'area di notifica, con Modalità concentrazione e notifiche desktop. |
 | **Impostazioni comprimibili** | I gruppi del menu e le sezioni di ogni pagina delle Impostazioni si chiudono e si riaprono con un clic sul titolo; lo stato resta salvato. |
+| **Ricerca nelle impostazioni** | Trova ogni riga e ogni plug-in per nome, in italiano e in inglese, anche scritto male, e ti porta sul punto giusto. |
+| **Guida al primo avvio** | Quattro passi per scegliere l'aspetto, cosa vedono gli altri e come parli in chiamata. |
+| **Tutto da tastiera** | F6 passa tra le parti della finestra, le frecce e Tab scelgono, Invio preme: un contorno mostra dove sei. |
 | **Icone cartelle personalizzate** | Un'immagine tua per una cartella di server chiusa, al posto delle icone dei suoi server: sceglila dal menu della cartella, Colore cartella. Resta solo su questo PC. |
 | **Icona cartella semplice** | Le cartelle server chiuse mostrano una semplice cartella nel loro colore, non le mini icone dei server. |
 | **Caricatore di font** | Disegna tutta la finestra con un font di Google Fonts che indichi, scaricato una volta e tenuto nella cartella di BACKCORD. |

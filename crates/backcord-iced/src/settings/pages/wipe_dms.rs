@@ -2,9 +2,12 @@
 //! to type and its button, then how it goes and Stop. See "Delete all DMs"
 //! in docs/discord/messages.md.
 
-use backcord_core::application::{WipeDms, WipeInput};
+use backcord_core::application::{WIPE_ELSEWHERE, WipeDms, WipeInput};
 use backcord_iced_kit::i18n::{t, tr};
-use iced::{Alignment, Element, widget::row};
+use iced::{
+    Element,
+    widget::{column, row},
+};
 
 use crate::{
     app::Message,
@@ -64,9 +67,13 @@ impl<'a> Page<'a> {
             if let Some(error) = &wipe.error {
                 options.push(form::note(
                     theme,
-                    t(format!(
-                        "Paused: {error} It goes on when BACKCORD starts again."
-                    )),
+                    if error == WIPE_ELSEWHERE {
+                        tr(WIPE_ELSEWHERE).to_owned()
+                    } else {
+                        t(format!(
+                            "Paused: {error} It goes on when BACKCORD starts again."
+                        ))
+                    },
                 ));
                 let ask = |input| Some(Message::Settings(Event::WipeDms(input)));
                 options.push(
@@ -112,8 +119,9 @@ impl<'a> Page<'a> {
         let chats = state.wipe_targets().len();
         let ready = idle && state.discord_online;
         let word = tr("DELETE");
+        // One over the other: beside the button the word had no room.
         options.push(
-            row![
+            column![
                 iced::widget::text_input(&t(format!("Type {word} to confirm")), &self.s.wipe_word)
                     .on_input(|typed| Message::Settings(Event::WipeWord(typed)))
                     .padding(8)
@@ -129,7 +137,6 @@ impl<'a> Page<'a> {
                 ),
             ]
             .spacing(8)
-            .align_y(Alignment::Center)
             .into(),
         );
     }

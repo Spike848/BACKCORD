@@ -13,6 +13,7 @@ use iced::{
     widget::{Column, Id, Space, button, column, container, opaque, row, stack, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self, Kind, action, placed},
@@ -220,7 +221,7 @@ fn removable<'a>(
     let face = cover(ctx, &editor.shown, game, size, inks);
     let remove = crate::widgets::press::key_button(
         format!("{} {}", backcord_iced_kit::i18n::tr("Remove"), game.name),
-        ctx.look.theme.accent,
+        ctx.look.theme.text,
         11.0,
         enabled.then(|| message(super::Event::Board(Event::Remove(list, game.id.clone())))),
         button(ctx.look.glyph(Icon::X, 12, Color::WHITE).boxed(22))
@@ -251,7 +252,7 @@ fn removable<'a>(
 fn add_tile<'a>(ctx: Ctx<'a>, list: BoardList, size: Size, inks: &Inks) -> Element<'a, Message> {
     let tile = crate::widgets::press::key_button(
         adding(list),
-        ctx.look.theme.accent,
+        ctx.look.theme.text,
         8.0,
         Some(message(super::Event::Board(Event::Open(Some(list))))),
         button(
@@ -296,7 +297,7 @@ fn tag_choices<'a>(
             crate::widgets::press::press(
                 backcord_iced_kit::i18n::tr(name),
                 crate::widgets::press::Role::Switch(on),
-                ctx.look.theme.accent,
+                ctx.look.theme.text,
                 enabled.then(|| message(super::Event::Board(Event::Tag(key)))),
             )
             .round(12.0, -1.0)
@@ -429,7 +430,7 @@ fn list_card<'a>(
                             list,
                             game.id.clone(),
                         ))))
-                        .into()
+                        .by_keys(crate::profile::full::game_name(&game.name), theme.text)
                 } else {
                     face
                 };
@@ -531,7 +532,7 @@ fn game_row<'a>(
     crate::widgets::press::key_row(
         game.name.as_str(),
         crate::widgets::press::Role::Switch(chosen),
-        theme.accent,
+        theme.text,
         enabled.then(|| message(super::Event::Board(Event::Toggle(game.clone())))),
         button(content)
             .padding([6, 8])

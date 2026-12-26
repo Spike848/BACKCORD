@@ -15,11 +15,11 @@ use iced::{
 use crate::{
     app::{App, Message},
     field, mfa, picker,
-    widgets::{
-        ghost::{self, Leave},
-        motion,
-    },
+    widgets::{ghost, motion},
 };
+
+/// The popups' place in what's drawn going, each by its bit ([`ghost`]).
+const POPUPS: &str = "popup";
 
 /// Something open over the window. [`LAYERS`] holds them in the order they
 /// take keys and Escape, topmost first.
@@ -64,6 +64,8 @@ pub enum Layer {
     MessageLog,
     /// Keyboard Combos.
     Combos,
+    /// The first steps after the first sign-in (`first_steps.rs`).
+    FirstSteps,
     /// Modify Attachment, for a file waiting to go.
     ModifyAttachment,
     /// Link Check's report on a message's links.
@@ -159,7 +161,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 81] = [
+const LAYERS: [Layer; 82] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
@@ -191,6 +193,7 @@ const LAYERS: [Layer; 81] = [
     Layer::FolderColour,
     Layer::MessageLog,
     Layer::Combos,
+    Layer::FirstSteps,
     Layer::ModifyAttachment,
     Layer::LinkCheck,
     Layer::MetadataScan,
@@ -265,6 +268,10 @@ impl Popup {
             // What opens from the call's controls: only the soundboard's
             // panel grows (`call_popup_view`), the menus show at once.
             Some(Layer::CallPopup) => motion::Kind::Panel,
+            // Under or over the button each is from.
+            Some(Layer::AccountPopover | Layer::Inbox | Layer::TabsClosed | Layer::TtsPanel) => {
+                motion::Kind::Panel
+            }
             Some(Layer::Picker) => motion::Kind::Picker,
             Some(Layer::Viewer) => motion::Kind::Picture,
             // The full profile's bit is past the layers'.
@@ -329,6 +336,25 @@ fn mask(bit: u32) -> Mask {
     Mask::checked_shl(1, bit).expect("every popup's bit fits in the mask")
 }
 
+/// The popups whose opening and closing leave the keys as they were: the
+/// picker's search takes them as it opens, the viewers have no control under
+/// them to give them back to, and the rest see to the keys themselves.
+const KEYLESS: [Layer; 13] = [
+    Layer::Picker,
+    Layer::Viewer,
+    Layer::IconViewer,
+    Layer::TtsPanel,
+    Layer::CustomReminder,
+    Layer::ScheduleMessage,
+    Layer::Inbox,
+    Layer::TabsClosed,
+    Layer::ConfirmDelete,
+    Layer::AskMessage,
+    Layer::Modal,
+    Layer::AccountPopover,
+    Layer::Gallery,
+];
+
 /// A popup opening or closing: its bit, when it was first drawn so (empty
 /// until then) and how far open it was then, which its `Motion` reads.
 struct Moving {
@@ -345,6 +371,17 @@ impl Layer {
         matches!(
             self,
             Layer::Mfa
+                | Layer::TtsPanel
+                | Layer::CustomReminder
+                | Layer::ScheduleMessage
+                | Layer::Inbox
+                | Layer::TabsClosed
+                | Layer::ConfirmDelete
+                | Layer::AskMessage
+                | Layer::Modal
+                | Layer::IconViewer
+                | Layer::AccountPopover
+                | Layer::Gallery
                 | Layer::Switcher
                 | Layer::NewDm
                 | Layer::Poll
@@ -355,6 +392,7 @@ impl Layer {
                 | Layer::FolderColour
                 | Layer::MessageLog
                 | Layer::Combos
+                | Layer::FirstSteps
                 | Layer::ModifyAttachment
                 | Layer::LinkCheck
                 | Layer::MetadataScan
@@ -474,6 +512,7 @@ impl Layer {
                 | Layer::TooLong
                 | Layer::Sendguard
                 | Layer::Combos
+                | Layer::FirstSteps
                 | Layer::Badges
                 | Layer::Shop
                 | Layer::AppLauncher
@@ -582,6 +621,7 @@ impl App {
             Layer::FolderColour => self.folder_colour.is_some(),
             Layer::MessageLog => self.message_log.is_some(),
             Layer::Combos => self.combos,
+            Layer::FirstSteps => self.first_steps.is_some(),
             Layer::ModifyAttachment => {
                 self.modify_attachment.is_some()
                     || self.image_extras.markup.is_some()
@@ -657,9 +697,14 @@ impl App {
     pub(super) fn follow_popups(&mut self) -> (bool, bool) {
         let mut open: Mask = 0;
         for (at, layer) in LAYERS.iter().enumerate() {
-            // The viewer isn't over a menu open on it, but it's still there.
-            let viewed = *layer == Layer::Viewer && self.client.state().viewer.is_some();
-            if layer.moves() && (viewed || self.is_open(*layer)) {
+            // These aren't over the menu open on them, but they're still there.
+            let under = match layer {
+                Layer::Viewer => self.client.state().viewer.is_some(),
+                Layer::IconViewer => self.icon.is_some(),
+                Layer::Modal => self.client.state().interaction_modal.is_some(),
+                _ => false,
+            };
+            if layer.moves() && (under || self.is_open(*layer)) {
                 open |= mask(at as u32);
             }
         }
@@ -676,10 +721,9 @@ impl App {
         if open == opening.open && leaving == opening.leaving {
             return (false, false);
         }
-        // The picker's search takes the keys as it opens, and the viewer has
-        // no control under it to give them back to.
-        let keyed =
-            !(mask(Popup::Layer(Layer::Picker).bit()) | mask(Popup::Layer(Layer::Viewer).bit()));
+        let keyed = !KEYLESS.iter().fold(0, |keyless, layer| {
+            keyless | mask(Popup::Layer(*layer).bit())
+        });
         let changed = (
             open & !opening.open & keyed != 0,
             opening.open & !open & keyed != 0,
@@ -710,7 +754,8 @@ impl App {
                     let start = going.start.get();
                     going.from.at(start, now, Popup::kind(bit), going.closing)
                 }
-                None => motion::Open::SHUT,
+                // Or still seen going, though it kept nothing.
+                None => motion::Open::part(ghost::still_open(POPUPS, u64::from(bit), now)),
             };
             opening.moving.push(Moving {
                 bit,
@@ -902,9 +947,42 @@ impl App {
         popup: Popup,
         layer: iced::Element<'a, Message>,
     ) -> iced::Element<'a, Message> {
+        let (bit, kind) = (popup.bit(), Popup::kind(popup.bit()));
+        let layer = self.popup_moving(popup, layer);
+        // These two are kept, and close by themselves; the rest are gone at
+        // once, and their last drawing goes as they came.
+        if matches!(popup, Popup::Layer(Layer::Settings | Layer::TagCard)) {
+            return layer;
+        }
+        ghost::shuts(layer, POPUPS, u64::from(bit), kind)
+    }
+
+    /// As [`App::popup`], for one over the title bar too: it isn't in the
+    /// window's content.
+    pub(super) fn popup_over<'a>(
+        &'a self,
+        layer: Layer,
+        shown: iced::Element<'a, Message>,
+    ) -> iced::Element<'a, Message> {
+        let popup = Popup::Layer(layer);
+        let (bit, kind) = (popup.bit(), Popup::kind(popup.bit()));
+        ghost::shuts_over(
+            self.popup_moving(popup, shown),
+            POPUPS,
+            u64::from(bit),
+            kind,
+        )
+    }
+
+    /// `layer`, on its way open or closed if `popup` is.
+    fn popup_moving<'a>(
+        &'a self,
+        popup: Popup,
+        layer: iced::Element<'a, Message>,
+    ) -> iced::Element<'a, Message> {
         let bit = popup.bit();
         let kind = Popup::kind(bit);
-        let layer = match self.opening.moving.iter().find(|each| each.bit == bit) {
+        match self.opening.moving.iter().find(|each| each.bit == bit) {
             Some(moving) if moving.closing => motion::leave(
                 layer,
                 &moving.start,
@@ -914,13 +992,7 @@ impl App {
             ),
             Some(moving) => motion::motion(layer, &moving.start, moving.from, kind),
             None => layer,
-        };
-        // These two are kept, and close by themselves; the rest are gone at
-        // once, and their last drawing fades out.
-        if matches!(popup, Popup::Layer(Layer::Settings | Layer::TagCard)) {
-            return layer;
         }
-        ghost::leaves(layer, "popup", u64::from(bit), 0, Leave::Fade)
     }
 
     /// What's open, in the order they take keys and Escape.
@@ -1028,6 +1100,14 @@ impl App {
         if menu && press::held().is_some() && !self.is_open(Layer::Menu) {
             return super::focus::menu();
         }
+        // A link in a text is pressed where it is, as by the mouse.
+        if matches!(named, Some(key::Named::Enter | key::Named::Space))
+            && modifiers.is_empty()
+            && press::held() == Some(press::Role::Link)
+            && !self.is_open(Layer::Menu)
+        {
+            return super::focus::follow();
+        }
         // The arrows go through an open dropdown's rows and a screen's pages.
         if matches!(named, Some(key::Named::ArrowDown | key::Named::ArrowUp))
             && modifiers.is_empty()
@@ -1084,7 +1164,11 @@ impl App {
             return super::focus::next_place(self, !modifiers.shift());
         }
         // What one opened over the window has the keys first.
-        let held = press::held().filter(|_| !self.layers().any(Layer::floats));
+        let floats = self.layers().any(Layer::floats);
+        if !floats && let Some(task) = self.message_key(&key, named, modifiers) {
+            return task;
+        }
+        let held = press::held().filter(|_| !floats);
         if let Some(role) = held
             && let Some(task) = self.window_key(role, named, modifiers)
         {
@@ -1117,6 +1201,55 @@ impl App {
             return self.escape();
         }
         crate::composer::type_anywhere(self, &key, modifiers, text)
+    }
+
+    /// A key while stepping through the messages, for what's in the one
+    /// stepped on: Tab, and from one of its controls the left and right
+    /// arrows, go round them; Escape lets go of the control and the keys that
+    /// step go on from there, both with the message still the one stepped
+    /// on. None for any other key.
+    fn message_key(
+        &mut self,
+        key: &keyboard::Key,
+        named: Option<key::Named>,
+        modifiers: keyboard::Modifiers,
+    ) -> Option<Task<Message>> {
+        self.keyed.as_ref()?;
+        let named = named?;
+        let held = press::held();
+        // An open dropdown's rows are its own ([`App::window_key`]).
+        if matches!(
+            held,
+            Some(press::Role::List { open: true } | press::Role::Option { .. })
+        ) {
+            return None;
+        }
+        if named == key::Named::Tab {
+            let alone = modifiers.is_empty() || modifiers == keyboard::Modifiers::SHIFT;
+            return alone.then(|| super::focus::step_message(!modifiers.shift()));
+        }
+        if held.is_none() || !modifiers.is_empty() {
+            return None;
+        }
+        match named {
+            key::Named::ArrowLeft | key::Named::ArrowRight => {
+                Some(super::focus::step_message(named == key::Named::ArrowRight))
+            }
+            key::Named::Escape => {
+                backcord_iced_kit::field::take_keys();
+                Some(Task::none())
+            }
+            key::Named::ArrowUp
+            | key::Named::ArrowDown
+            | key::Named::PageUp
+            | key::Named::PageDown
+            | key::Named::Home
+            | key::Named::End => {
+                backcord_iced_kit::field::take_keys();
+                crate::timeline::keys::browse_key(self, key, modifiers)
+            }
+            _ => None,
+        }
     }
 
     /// A key with one of the window's own controls held, and nothing over it:
@@ -1397,6 +1530,7 @@ impl App {
                 self.combos = false;
                 Task::none()
             }
+            Layer::FirstSteps => crate::first_steps::update(self, crate::first_steps::Event::Skip),
             Layer::Mfa => {
                 let mut cx = crate::ctx::cx!(self);
                 self.mfa.update(mfa::Event::Cancel, &mut cx)

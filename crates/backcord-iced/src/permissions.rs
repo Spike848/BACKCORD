@@ -14,6 +14,7 @@ use iced::{
     widget::{button, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{bar, lit_style},
@@ -88,7 +89,8 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
     let close = button(cx.look.glyph(Icon::X, 18, theme.secondary).boxed(28))
         .padding(0)
         .on_press(Message::Permissions(Event::Close))
-        .style(lit_style(None, theme.hover, 6.0));
+        .style(lit_style(None, theme.hover, 6.0))
+        .by_keys(tr("Close"), theme.text);
     let whose = row![
         text(shown.name.as_str())
             .size(14)

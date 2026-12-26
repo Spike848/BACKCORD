@@ -18,6 +18,7 @@ use iced::{
     widget::{button, column, container, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{Kind, action},
@@ -282,7 +283,8 @@ pub fn buddy_list(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 .width(Length::Fill)
                 .padding([8, 4])
                 .on_press(Message::FunExtras(Event::Fold(section.key(), !shut)))
-                .style(crate::controls::lit_style(None, theme.wash(0.06), 4.0)),
+                .style(crate::controls::lit_style(None, theme.wash(0.06), 4.0))
+                .by_keys(title.clone(), theme.text),
         );
         if shut {
             continue;
@@ -337,7 +339,7 @@ pub fn buddy_list(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 list: Listed::Channels,
                 selected,
             };
-            let open = press(buddy.name.clone(), role, theme.accent, Some(opens))
+            let open = press(buddy.name.clone(), role, theme.text, Some(opens))
                 .round(4.0, -1.0)
                 .wrap(open);
             let mut line = row![open].spacing(4).align_y(Alignment::Center);

@@ -15,6 +15,7 @@ use iced::{
     widget::{Space, button, column, container, image, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls,
@@ -165,7 +166,7 @@ pub(super) fn quest_card<'a>(ctx: crate::ctx::Ctx<'a>, id: &'a str) -> Element<'
                 theme.line,
                 8.0,
             ))
-            .into()
+            .by_keys(tr("Quest"), theme.text)
     } else {
         container(body)
             .padding(16)

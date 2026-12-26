@@ -16,6 +16,7 @@ use iced::{
     widget::{Id, Space, button, column, container, operation, row, text, tooltip},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message, NOBODY},
     controls::{self, lit_style},
@@ -145,6 +146,7 @@ fn chat_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let theme = ctx.look.theme;
     let ground = theme.sidebar;
     let buttons = names.into_iter().map(|name| {
+        let words = format!("/{name}");
         button(text(format!("/{name}")).size(13).color(theme.text))
             .padding(Padding {
                 top: 4.0,
@@ -154,7 +156,7 @@ fn chat_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             })
             .on_press(Message::Write(Event::ChatButton(name)))
             .style(lit_style(Some(ground), theme.wash(0.12), 6.0))
-            .into()
+            .by_keys(words, theme.text)
     });
     Some(
         iced::widget::row(buttons)
@@ -1687,7 +1689,7 @@ pub fn composer_button(
         .height(32)
         .on_press_maybe(message.clone())
         .style(lit_style(None, ctx.look.theme.wash(0.1), 6.0));
-    let face = crate::widgets::press::key_button(label, ctx.look.theme.accent, 6.0, message, face);
+    let face = crate::widgets::press::key_button(label, ctx.look.theme.text, 6.0, message, face);
     tooltip(
         face,
         controls::tip(ctx.look.theme, label),
@@ -1903,10 +1905,16 @@ fn queue_mark<'a>(
     .into()
 }
 
+/// When the first slowmode that holds this account back ends, if any does.
+pub fn slowed_until(composer: &Composer) -> Option<std::time::Instant> {
+    composer.slow_until.iter().map(|(_, until)| *until).min()
+}
+
 /// Discord's slowmode mark: a clock and "Slowmode is enabled.", or the
-/// countdown until this account may send again; the tooltip says how often
-/// members may send.
-fn slowmode<'a>(
+/// countdown until this account may send again, which counts by itself with
+/// nothing built (`widgets::part_text`); the tooltip says how often members
+/// may send.
+pub(crate) fn slowmode<'a>(
     ctx: crate::ctx::Ctx<'a>,
     every: u32,
     left: Option<std::time::Duration>,
@@ -1915,16 +1923,33 @@ fn slowmode<'a>(
     // With Send Queue, Enter during the countdown queues the message: the
     // mark says so before it's sent.
     let queue = left.is_some() && backcord_core::extras::send_queue();
-    let words = match left {
+    let ink = theme.muted;
+    let words: Element<'a, Message> = match left {
         Some(left) => {
-            let time = mm_ss(left);
-            if queue {
-                backcord_iced_kit::i18n::t(format!("Enter queues it · {time}"))
-            } else {
-                time
-            }
+            let until = std::time::Instant::now() + left;
+            let words = move || {
+                // It's over at the message that takes it away: not 0:00 until
+                // then.
+                let left = until
+                    .saturating_duration_since(std::time::Instant::now())
+                    .max(std::time::Duration::from_millis(1));
+                let time = mm_ss(left);
+                if queue {
+                    backcord_iced_kit::i18n::t(format!("Enter queues it · {time}"))
+                } else {
+                    time
+                }
+            };
+            crate::widgets::part_text(std::time::Duration::from_secs(1), words)
+                .size(14)
+                .color(ink)
+                .into()
         }
-        None => backcord_iced_kit::i18n::tr("Slowmode is enabled.").to_owned(),
+        None => text(backcord_iced_kit::i18n::tr("Slowmode is enabled."))
+            .size(14)
+            .color(ink)
+            .wrapping(text::Wrapping::None)
+            .into(),
     };
     let tip = if queue {
         format!(
@@ -1937,17 +1962,10 @@ fn slowmode<'a>(
     } else {
         slowmode_description(every)
     };
-    let ink = theme.muted;
     tooltip(
-        row![
-            ctx.look.glyph(Icon::Clock, 14, ink),
-            text(words)
-                .size(14)
-                .color(ink)
-                .wrapping(text::Wrapping::None),
-        ]
-        .spacing(4)
-        .align_y(Alignment::Center),
+        row![ctx.look.glyph(Icon::Clock, 14, ink), words]
+            .spacing(4)
+            .align_y(Alignment::Center),
         controls::tip(theme, tip),
         tooltip::Position::Top,
     )
@@ -2318,7 +2336,8 @@ fn thread_suggestion<'a>(
             )
             .padding([4, 8])
             .on_press(Message::Write(Event::ThreadFromReply(item.to_owned())))
-            .style(lit_style(None, theme.hover, 6.0)),
+            .style(lit_style(None, theme.hover, 6.0))
+            .by_keys(backcord_iced_kit::i18n::tr("Create Thread"), theme.text),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -2372,7 +2391,13 @@ pub fn reply_bar_for<'a>(
     .padding([0, 8])
     .height(28)
     .on_press(toggle)
-    .style(lit_style(None, theme.hover, 6.0));
+    .style(lit_style(None, theme.hover, 6.0))
+    .by_keys_as(
+        backcord_iced_kit::i18n::tr("Mention the person you reply to"),
+        crate::widgets::press::Role::Switch(reply.ping),
+        theme.text,
+        true,
+    );
     let toggle = tooltip(
         container(toggle).height(28).align_y(Alignment::Center),
         controls::tip(

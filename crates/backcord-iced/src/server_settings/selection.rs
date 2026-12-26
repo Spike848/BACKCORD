@@ -77,7 +77,7 @@ pub fn tick<'a>(view: View<'a>, words: &str, ticked: bool, press: Message) -> El
     crate::widgets::press::key_row(
         words,
         crate::widgets::press::Role::Switch(ticked),
-        view.cx.look.theme.accent,
+        view.cx.look.theme.text,
         Some(press.clone()),
         button(view.cx.look.checkbox(ticked, false))
             .padding(3)
@@ -101,7 +101,7 @@ pub(super) fn critical<'a>(
     };
     crate::widgets::press::key_button(
         label,
-        theme.accent,
+        theme.text,
         6.0,
         press.clone(),
         button(
@@ -179,7 +179,7 @@ fn pick_row<'a>(
     if let Some(mark) = mark {
         face = face.push(mark);
     }
-    crate::widgets::press::press(label.as_ref(), role, theme.accent, press.clone())
+    crate::widgets::press::press(label.as_ref(), role, theme.text, press.clone())
         .round(4.0, -1.0)
         .wrap(
             button(
@@ -490,7 +490,7 @@ impl<'a> View<'a> {
         let mut face: Element<'a, Message> = crate::widgets::press::press(
             backcord_iced_kit::i18n::tr(heading.label),
             crate::widgets::press::Role::List { open },
-            theme.accent,
+            theme.text,
             Some(toggle.clone()),
         )
         .round(4.0, -1.0)
@@ -547,7 +547,7 @@ impl<'a> View<'a> {
         let (muted, text_ink) = (theme.secondary, theme.text);
         let clear = crate::widgets::press::key_button(
             backcord_iced_kit::i18n::tr("Clear selection"),
-            theme.accent,
+            theme.text,
             4.0,
             Some(member(MemberInput::ClearSelection)),
             button(

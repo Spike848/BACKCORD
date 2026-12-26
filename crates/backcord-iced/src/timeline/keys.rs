@@ -3,9 +3,9 @@
 //! as the pointer would; the arrows, Page Up and Down, Home and End step;
 //! Enter (or the Menu key, or Shift+F10) opens its menu, + reacts, R
 //! replies, E edits one's own, Delete deletes, C copies its text, F
-//! forwards, Alt+Enter marks a Discord message unread, and Escape goes back
-//! to the composer. While it steps the window's focus is on nobody, so the
-//! keys come here.
+//! forwards, Alt+Enter marks a Discord message unread, Tab goes among what's
+//! in it (`App::message_key`), and Escape goes back to the composer. While it
+//! steps the window's focus is on nobody, so the keys come here.
 
 use backcord_core::{application::Action, chat::Delivery};
 use iced::{

@@ -641,6 +641,24 @@ pub struct Assembled {
 /// The largest frame put together, far above a 4K keyframe.
 const MAX_FRAME: usize = 8 << 20;
 
+/// The bit of an H264 parameter set (SPS, PPS) of NAL unit type `kind`, and
+/// none for any other unit.
+fn h264_set(kind: u8) -> u8 {
+    match kind {
+        7 => 1,
+        8 => 1 << 1,
+        _ => 0,
+    }
+}
+
+/// As [`h264_set`], for H265's (VPS, SPS, PPS).
+fn h265_set(kind: u8) -> u8 {
+    match kind {
+        32..=34 => 1 << (kind - 32),
+        _ => 0,
+    }
+}
+
 /// Puts one SSRC's packets back together into frames. A frame missing a
 /// packet is dropped, and frames are dropped until the next keyframe.
 pub struct Assembler {
@@ -650,7 +668,13 @@ pub struct Assembler {
     expected: Option<u16>,
     damaged: bool,
     keyframe: bool,
+    /// The parameter sets in the frame so far, H264's and H265's, by
+    /// [`h264_set`] and [`h265_set`].
+    sets: u8,
     waiting: bool,
+    /// A keyframe was handed on: later ones may go without their
+    /// parameter sets.
+    started: bool,
     /// AV1: the frame's latest OBU element, written once the next begins
     /// or the frame ends, and whether it carries on in the next packet.
     obu: Vec<u8>,
@@ -675,7 +699,9 @@ impl Assembler {
             expected: None,
             damaged: false,
             keyframe: false,
+            sets: 0,
             waiting: true,
+            started: false,
             obu: vec![],
             obu_open: false,
         }
@@ -714,6 +740,7 @@ impl Assembler {
             self.timestamp = Some(packet.timestamp);
             self.damaged = gap;
             self.keyframe = false;
+            self.sets = 0;
         } else {
             self.damaged |= gap;
         }
@@ -748,13 +775,19 @@ impl Assembler {
                 lost: true,
             };
         }
-        if self.waiting && !self.keyframe {
+        // The first packets of the first frame leave no gap when they're
+        // missing, lost or sent before the server passed the video on: a
+        // keyframe short of its parameter sets went to a decoder that had
+        // never seen them.
+        let decodable = self.keyframe && (self.started || self.has_sets());
+        if self.waiting && !decodable {
             return Pushed {
                 frame: None,
                 lost: true,
             };
         }
         self.waiting = false;
+        self.started = true;
         Pushed {
             frame: Some(Assembled {
                 data,
@@ -762,6 +795,16 @@ impl Assembler {
                 timestamp: packet.timestamp,
             }),
             lost,
+        }
+    }
+
+    /// Whether the frame brings every parameter set a decoder starts from.
+    /// VP8 and AV1 say themselves where a keyframe starts.
+    fn has_sets(&self) -> bool {
+        match self.codec {
+            Codec::H264 => self.sets == 0b11,
+            Codec::H265 => self.sets == 0b111,
+            Codec::Vp8 | Codec::Av1 => true,
         }
     }
 
@@ -889,15 +932,22 @@ impl Assembler {
             }
         };
         let random_access = |kind: u8| (16..=21).contains(&kind);
-        let unit = |frame: &mut Vec<u8>, keyframe: &mut bool, nal: &[u8]| {
+        let unit = |frame: &mut Vec<u8>, (keyframe, sets): (&mut bool, &mut u8), nal: &[u8]| {
             *keyframe |= nal
                 .first()
                 .is_some_and(|header| random_access((header >> 1) & 0x3f));
+            *sets |= nal
+                .first()
+                .map_or(0, |header| h265_set((header >> 1) & 0x3f));
             frame.extend_from_slice(&[0, 0, 0, 1]);
             frame.extend_from_slice(nal);
         };
         match (first >> 1) & 0x3f {
-            0..=47 => unit(&mut self.frame, &mut self.keyframe, payload),
+            0..=47 => unit(
+                &mut self.frame,
+                (&mut self.keyframe, &mut self.sets),
+                payload,
+            ),
             48 => {
                 let mut rest = &payload[2..];
                 while rest.len() >= 2 {
@@ -906,7 +956,7 @@ impl Assembler {
                         self.damaged = true;
                         return;
                     };
-                    unit(&mut self.frame, &mut self.keyframe, nal);
+                    unit(&mut self.frame, (&mut self.keyframe, &mut self.sets), nal);
                     rest = &rest[2 + size..];
                 }
             }
@@ -934,13 +984,18 @@ impl Assembler {
             self.damaged = true;
             return;
         };
-        let unit = |frame: &mut Vec<u8>, keyframe: &mut bool, nal: &[u8]| {
+        let unit = |frame: &mut Vec<u8>, (keyframe, sets): (&mut bool, &mut u8), nal: &[u8]| {
             *keyframe |= nal.first().is_some_and(|header| header & 0x1f == 5);
+            *sets |= nal.first().map_or(0, |header| h264_set(header & 0x1f));
             frame.extend_from_slice(&[0, 0, 0, 1]);
             frame.extend_from_slice(nal);
         };
         match indicator & 0x1f {
-            1..=23 => unit(&mut self.frame, &mut self.keyframe, payload),
+            1..=23 => unit(
+                &mut self.frame,
+                (&mut self.keyframe, &mut self.sets),
+                payload,
+            ),
             // STAP-A: sizes and units after the indicator.
             24 => {
                 let mut rest = &payload[1..];
@@ -950,7 +1005,7 @@ impl Assembler {
                         self.damaged = true;
                         return;
                     };
-                    unit(&mut self.frame, &mut self.keyframe, nal);
+                    unit(&mut self.frame, (&mut self.keyframe, &mut self.sets), nal);
                     rest = &rest[2 + size..];
                 }
             }
@@ -2614,6 +2669,54 @@ mod tests {
             [&[0x41, 9, 0][..], &[0x41, 8], &[0x68, 7]]
         );
         assert!(nal_units(&[1, 2, 3]).is_empty());
+    }
+
+    /// Video that starts partway into a keyframe, its first packets lost,
+    /// late or never passed on: no gap shows, and yet no decoder can start
+    /// from it.
+    #[test]
+    fn a_first_keyframe_short_of_its_parameter_sets_is_lost() {
+        let h264 = [
+            &[0, 0, 0, 1, 0x67, 1][..],
+            &[0, 0, 0, 1, 0x68, 2],
+            &[0, 0, 0, 1, 0x65],
+            &[7; 3000],
+        ]
+        .concat();
+        let h265 = [
+            &[0, 0, 0, 1, 32 << 1, 1, 1][..],
+            &[0, 0, 0, 1, 33 << 1, 1, 2],
+            &[0, 0, 0, 1, 34 << 1, 1, 3],
+            &[0, 0, 0, 1, 19 << 1, 1],
+            &[7; 3000],
+        ]
+        .concat();
+        for (codec, sets, keyframe) in [(Codec::H264, 2, h264), (Codec::H265, 3, h265)] {
+            let push = |assembler: &mut Assembler, sent: &[Vec<u8>]| {
+                let mut last = Pushed::default();
+                for packet in sent {
+                    last = assembler.push(&parse(packet).unwrap());
+                }
+                last
+            };
+            for missing in 1..=sets {
+                let mut packetizer = Packetizer::new(5, codec);
+                let mut assembler = Assembler::new(codec);
+                let sent = packetizer.packets(&keyframe, 0, true);
+                let pushed = push(&mut assembler, &sent[missing..]);
+                assert_eq!((pushed.frame, pushed.lost), (None, true), "{codec:?}");
+                // The next, whole, starts the picture.
+                let sent = packetizer.packets(&keyframe, 3000, true);
+                let frame = push(&mut assembler, &sent).frame.unwrap();
+                assert_eq!((frame.keyframe, &frame.data), (true, &keyframe));
+                // One that brings none goes on with those sets.
+                let alone = nal_units(&keyframe)[sets];
+                let alone = [&[0, 0, 0, 1][..], alone].concat();
+                let sent = packetizer.packets(&alone, 6000, true);
+                assembler.wait_for_keyframe();
+                assert!(push(&mut assembler, &sent).frame.is_some());
+            }
+        }
     }
 
     #[test]

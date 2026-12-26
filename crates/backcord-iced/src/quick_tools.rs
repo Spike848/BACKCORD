@@ -18,6 +18,7 @@ use iced::{
     widget::{button, column, operation, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     composer::Writing,
@@ -276,7 +277,12 @@ pub fn stamp_view<'a>(stamp: Option<&'a Stamp>, ctx: Ctx<'a>) -> Option<Element<
                     theme.wash(0.08),
                     6.0,
                 ))
-                .into(),
+                .by_keys_as(
+                    tr(name),
+                    crate::widgets::press::Role::Option { chosen },
+                    theme.text,
+                    true,
+                ),
         );
     }
     match seconds {

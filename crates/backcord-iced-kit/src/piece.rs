@@ -24,7 +24,10 @@ use iced::{
     },
 };
 
-use crate::fonts::REGULAR;
+use crate::{
+    fonts::REGULAR,
+    widgets::press::{self, Parts, Role},
+};
 
 type Renderer = iced::Renderer;
 
@@ -345,6 +348,80 @@ impl<'a, M> Piece<'a, M> {
         }
     }
 
+    /// The spans of the link that starts at `from`: those after it that lead
+    /// to the same place, as a link with bold words in it is several, or all
+    /// the text of a piece that leads somewhere whole.
+    fn link_from(&self, from: usize) -> std::ops::Range<usize> {
+        let link = self.spans.get(from).and_then(|span| span.link);
+        if link.is_none() && self.leads.is_some() {
+            return from..self.spans.len();
+        }
+        let after = self.spans.iter().skip(from);
+        let run = after.take_while(|span| link.is_some() && span.link == link);
+        from..from + run.count()
+    }
+
+    /// Whether the keys go to a link: not to an emoji's, whose card is its
+    /// picture larger.
+    fn keys_go(&self, link: &str) -> bool {
+        self.unlined.is_none_or(|prefix| !link.starts_with(prefix))
+    }
+
+    /// Each link as an operation meets it. Most texts have none, and are
+    /// only looked over.
+    fn reach_links(&self, state: &mut State, bounds: Rectangle, operation: &mut dyn Operation) {
+        let mut from = 0;
+        while from < self.spans.len() {
+            let run = match self.spans[from].link {
+                Some(link) if self.keys_go(link) => self.link_from(from),
+                None if self.leads.is_some() && from == 0 => self.link_from(from),
+                _ => {
+                    from += 1;
+                    continue;
+                }
+            };
+            let next = run.end.max(from + 1);
+            if let Some(place) = state.starts(bounds, run.clone()) {
+                let joined: String;
+                let words: &str = match &self.spans[run] {
+                    // Said as any other, a spoiler would be out.
+                    [span, ..] if covered(span) => crate::i18n::tr("Spoiler"),
+                    [span] => &span.text,
+                    spans => {
+                        joined = spans.iter().map(|span| &*span.text).collect();
+                        &joined
+                    }
+                };
+                state.keys.reach(from, Role::Link, words, place, operation);
+            }
+            from = next;
+        }
+    }
+
+    /// The ring round the link that starts at `from`, one round each of its
+    /// lines, in its own ink.
+    fn ring_link(&self, state: &State, from: usize, renderer: &mut Renderer, bounds: Rectangle) {
+        let Some(span) = self.spans.get(from) else {
+            return;
+        };
+        // A spoiler's cover is the colour of its text too.
+        let ink = span.color.filter(|_| !covered(span)).unwrap_or(self.color);
+        let placed = state.placed(bounds).position() - Point::ORIGIN;
+        let mut lines: Vec<Rectangle> = Vec::new();
+        let regions = self.link_from(from).flat_map(|index| state.regions(index));
+        for region in regions.filter(|region| state.shows(bounds, *region)) {
+            match lines.last_mut() {
+                Some(line) if line.y == region.y => *line = line.union(&region),
+                _ => lines.push(region),
+            }
+        }
+        for line in lines {
+            if let Some(line) = (line + placed).intersection(&state.seen(bounds)) {
+                press::ring(renderer, line, ink, 3.0, 0.5);
+            }
+        }
+    }
+
     fn mark(&self, paragraph: &Paragraph, at: Point, bounds: Rectangle) -> Mark {
         let buffer = paragraph.buffer();
         let x = (at.x - bounds.x).clamp(0.0, bounds.width);
@@ -369,6 +446,15 @@ impl<'a, M> Piece<'a, M> {
     }
 }
 
+/// Whether `span` is drawn all in one colour, its words unseen: a spoiler
+/// not shown yet.
+fn covered(span: &Span<'_, &str, Font>) -> bool {
+    span.color.is_some_and(|ink| {
+        span.highlight
+            .is_some_and(|highlight| highlight.background == iced::Background::Color(ink))
+    })
+}
+
 struct State {
     stamp: u64,
     /// The font system's version when shaped: a fallback font loaded since
@@ -386,6 +472,8 @@ struct State {
     reported: Option<Mark>,
     /// The span under the pointer whose link has a title, and the title.
     titled: Option<(usize, String)>,
+    /// The keys' hold on its links, each by its first span's place.
+    keys: Parts,
 }
 
 /// Where an elided line is cut.
@@ -478,6 +566,16 @@ impl State {
         let seen = self.seen(bounds);
         let x = self.placed(bounds).x + region.x;
         x < seen.x + seen.width && (self.cut.is_none() || x + region.width > seen.x)
+    }
+
+    /// Where the link of `spans` starts in view, in a piece at `bounds`: the
+    /// first of its lines that shows. None where the cut hides it.
+    fn starts(&self, bounds: Rectangle, spans: std::ops::Range<usize>) -> Option<Rectangle> {
+        let placed = self.placed(bounds).position() - Point::ORIGIN;
+        spans
+            .flat_map(|index| self.regions(index))
+            .find(|region| self.shows(bounds, *region))
+            .and_then(|region| (region + placed).intersection(&self.seen(bounds)))
     }
 
     /// Where the span at `index` is, from the piece's top left: a region
@@ -608,6 +706,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             regions: Vec::new(),
             reported: None,
             titled: None,
+            keys: Parts::default(),
         })
     }
 
@@ -667,17 +766,18 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
     }
 
     /// Its text, for operations that look for text, as iced's own text
-    /// widgets report theirs. A focus operation follows most messages and
-    /// walks every piece in view, so one run's text goes as it is and
-    /// several are joined in one buffer kept for it, not a new string each
-    /// time.
+    /// widgets report theirs, and its links, for the keys to go among. A
+    /// focus operation follows most messages and walks every piece in view,
+    /// so one run's text goes as it is and several are joined in one buffer
+    /// kept for it, not a new string each time.
     fn operate(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         layout: Layout<'_>,
         _renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
+        self.reach_links(tree.state.downcast_mut(), layout.bounds(), operation);
         thread_local! {
             static JOINED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
         }
@@ -710,7 +810,17 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         let state = tree.state.downcast_mut::<State>();
         let bounds = layout.bounds();
         let placed = state.placed(bounds);
+        if let Event::Mouse(mouse::Event::ButtonPressed(_)) = event {
+            state.keys.mouse(shell);
+        }
         match event {
+            // The window presses the link with the keys where it is, so its
+            // card opens there; held down, the key does it once.
+            Event::Keyboard(_) => {
+                if let Some((_, true)) = state.keys.pressing(event) {
+                    shell.capture_event();
+                }
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(at) = cursor.position_over(bounds)
                     && viewport.contains(at)
@@ -1004,6 +1114,9 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                 }
                 moving.draw(renderer, square_in(placed, region).position());
             }
+        }
+        if let Some(held) = state.keys.held() {
+            self.ring_link(state, held, renderer, bounds);
         }
     }
 

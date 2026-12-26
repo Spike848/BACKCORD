@@ -14,6 +14,7 @@ use iced::{
     widget::{button, column, container, mouse_area, row, tooltip},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     call::lights::lamp,
@@ -618,7 +619,7 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
         Some(open) => mouse_area(face)
             .on_press(open)
             .interaction(iced::mouse::Interaction::Pointer)
-            .into(),
+            .by_keys(account.name.as_str(), theme.text),
         None => face,
     };
     let card = row![
@@ -714,7 +715,7 @@ fn device_pair<'a>(
                 border: crate::style::round(corners(radius)),
                 ..Default::default()
             });
-        let pressed = key_button(label, theme.accent, RADIUS, message, pressed);
+        let pressed = key_button(label, theme.text, RADIUS, message, pressed);
         tooltip(pressed, controls::tip(theme, label), tooltip::Position::Top).gap(6)
     };
     let glyph = ctx
@@ -778,30 +779,15 @@ fn ring_and_dot<'a>(
     // The speaking ring's glow under the face; the ring itself is the
     // face's, over the picture's edge and under its decoration.
     let mut layers = stack![];
-    if let Some(((top, bottom), light)) = speaking_ring(ctx, account) {
-        let [upper, lower] = backcord_iced_kit::style::glows(top, bottom, AVATAR);
-        let shadows = if top == bottom {
-            vec![upper]
-        } else {
-            vec![upper, lower]
-        };
-        for shadow in shadows {
-            let light = light.clone();
-            layers = layers.push(container(Space::new()).width(AVATAR).height(AVATAR).style(
-                move |_| {
-                    // Read as it's drawn: nothing is built as it changes.
-                    if !crate::call::lights::drawn(&light) {
-                        return Default::default();
-                    }
-                    iced::widget::container::Style {
-                        border: iced::Border::default()
-                            .rounded(backcord_iced_kit::renderer::ALWAYS_ROUND),
-                        shadow,
-                        ..Default::default()
-                    }
-                },
-            ));
-        }
+    if let Some((colours, light)) = speaking_ring(ctx, account) {
+        // Read as it's drawn: nothing is built as it changes.
+        let glow = backcord_iced_kit::tile::Glow::round(
+            colours,
+            AVATAR,
+            backcord_iced_kit::renderer::ALWAYS_ROUND,
+            lamp(light),
+        );
+        layers = layers.push(container(glow).width(AVATAR).height(AVATAR));
     }
     layers = layers.push(face);
     if account.presence.is_none() {
@@ -862,7 +848,7 @@ fn tinted_button<'a>(
             border: crate::style::round(RADIUS),
             ..Default::default()
         });
-    let pressed = key_button(label, theme.accent, RADIUS, message, pressed);
+    let pressed = key_button(label, theme.text, RADIUS, message, pressed);
     let burning = flames::flames(
         pressed,
         Flame::new(Tone::Rest, moving)

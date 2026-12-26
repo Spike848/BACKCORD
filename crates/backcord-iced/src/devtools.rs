@@ -18,6 +18,7 @@ use iced::{
     widget::{column, container, mouse_area, row, scrollable, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, Kind as Button},
@@ -224,6 +225,7 @@ fn entry<'a>(
         mouse_area(container(line).padding([3, 4]).width(Length::Fill))
             .interaction(iced::mouse::Interaction::Pointer)
             .on_press(Message::DevTools(Event::Expand(id)))
+            .by_keys(backcord_iced_kit::i18n::tr("Details"), theme.text)
     ];
     if open {
         let sunken = theme.sunken;
@@ -637,7 +639,7 @@ fn heading<'a>(app: &App, title: &'static str) -> Element<'a, Message> {
     mouse_area(head)
         .interaction(iced::mouse::Interaction::Pointer)
         .on_press(Message::DevTools(Event::Fold(title)))
-        .into()
+        .by_keys(backcord_iced_kit::i18n::tr(title), theme.text)
 }
 
 /// The memory table's title.

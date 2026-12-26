@@ -18,6 +18,7 @@ use iced::{
     widget::{Space, button, column, container, mouse_area, row, text},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::Message,
     controls::{self, Kind, bar},
@@ -95,14 +96,20 @@ fn opened(state: &AppState, user: &str, at: usize) -> Option<BadgesOpen> {
 }
 
 /// A profile's badge, which opens the directory at it when clicked.
-pub fn opens<'a>(face: Element<'a, Message>, user: &str, at: usize) -> Element<'a, Message> {
+/// `named` with `ring` for the keys.
+pub fn opens<'a>(
+    face: Element<'a, Message>,
+    user: &str,
+    at: usize,
+    (named, ring): (&str, iced::Color),
+) -> Element<'a, Message> {
     mouse_area(face)
         .interaction(iced::mouse::Interaction::Pointer)
         .on_press(Message::Badges(Event::Open {
             user: user.to_owned(),
             at,
         }))
-        .into()
+        .by_keys(named, ring)
 }
 
 /// The pictures it shows: their avatar, and each badge's and tier's.
@@ -323,7 +330,13 @@ fn tiles<'a>(
                         style.background = face.background;
                         style.border = face.border;
                         style
-                    }),
+                    })
+                    .by_keys_as(
+                        badge.name.as_str(),
+                        crate::widgets::press::Role::Option { chosen },
+                        theme.text,
+                        true,
+                    ),
             );
         }
         grid = grid.push(line);

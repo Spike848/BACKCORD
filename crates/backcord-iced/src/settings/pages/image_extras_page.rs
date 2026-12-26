@@ -7,10 +7,14 @@
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
-use super::extras::{Card, Extra, PluginGroup};
+use super::batches::{
+    Backed, BatchPlugin,
+    Rule::{Here, Safe},
+};
+use super::extras::PluginGroup;
 use super::{Pref, pref};
 use crate::controls::{Kind, action};
-use crate::settings::Page;
+use crate::settings::{Page, Section};
 use crate::{app::Message, ctx::Cx, form, layout::Prefs};
 
 /// One of them.
@@ -99,13 +103,44 @@ impl ImageExtras {
             }
         }
     }
+}
 
-    /// Whether its gear opens settings.
+impl BatchPlugin for ImageExtras {
+    const BACKUP: &'static [Backed] = &[
+        ("upload_details", Safe, &[]),
+        (
+            "image_lens",
+            Safe,
+            &[("lens_zoom", Safe), ("lens_size", Safe)],
+        ),
+        ("fake_messages", Safe, &[]),
+        ("odd_images", Safe, &[]),
+        (
+            "gif_provider",
+            Safe,
+            &[("gif_from", Safe), ("tenor_key", Here), ("giphy_key", Here)],
+        ),
+        ("image_commands", Safe, &[]),
+        ("image_markup", Safe, &[]),
+    ];
+
     fn has_settings(self) -> bool {
         !matches!(
             self,
             ImageExtras::UploadDetails | ImageExtras::OddImages | ImageExtras::ImageMarkup
         )
+    }
+
+    fn home(self) -> Option<Section> {
+        match self {
+            ImageExtras::GifProvider => Some(Section::Messages),
+            ImageExtras::UploadDetails
+            | ImageExtras::ImageLens
+            | ImageExtras::FakeMessages
+            | ImageExtras::OddImages
+            | ImageExtras::ImageCommands
+            | ImageExtras::ImageMarkup => None,
+        }
     }
 }
 
@@ -171,24 +206,6 @@ fn field<'a>(
 }
 
 impl<'a> Page<'a> {
-    /// Their cards.
-    pub(super) fn image_extras_cards(self) -> Vec<Option<Card<'a>>> {
-        let prefs = &self.cx.layout.prefs;
-        ImageExtras::ALL
-            .iter()
-            .map(|plugin| {
-                let on = is_on(prefs, *plugin);
-                self.plugin(
-                    tr(plugin.name()),
-                    tr(plugin.about()),
-                    on,
-                    Pref::ImageExtras(Setting::On(*plugin, !on)),
-                    plugin.has_settings().then_some(Extra::ImageExtras(*plugin)),
-                )
-            })
-            .collect()
-    }
-
     /// One's settings, as its dialog shows them.
     pub(super) fn image_extras_extra(
         self,

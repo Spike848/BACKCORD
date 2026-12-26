@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{self, lit_style},
@@ -583,7 +584,7 @@ pub fn popout_view(app: &App) -> Option<Element<'_, Message>> {
             button(
                 row![
                     app.look().glyph(icon, 16, theme.secondary).boxed(16.0),
-                    elide(name).size(14).color(theme.text).shrink()
+                    elide(name.clone()).size(14).color(theme.text).shrink()
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -591,13 +592,15 @@ pub fn popout_view(app: &App) -> Option<Element<'_, Message>> {
             .padding([6, 8])
             .width(Length::Fill)
             .on_press(tab_message(Event::Reopen(index)))
-            .style(lit_style(None, theme.wash(0.08), 4.0)),
+            .style(lit_style(None, theme.wash(0.08), 4.0))
+            .by_keys(name, theme.text),
         );
     }
     let (raised, line) = (theme.raised, theme.line);
     let panel = container(list)
         .width(POPOUT_WIDTH)
         .style(move |_| crate::style::panel(raised, line, 8.0));
+    let panel = crate::widgets::motion::grow_from(panel, 0.5, 0.0);
     let x = ((app.window.width - POPOUT_WIDTH) / 2.0).max(0.0);
     Some(
         iced::widget::stack![

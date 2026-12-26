@@ -14,6 +14,7 @@ use iced::{
     widget::{Space, button, column, container, operation, row},
 };
 
+use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
     controls::{Kind, action, lights},
@@ -216,7 +217,12 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
                 },
                 ..Default::default()
             })
-            .into()
+            .by_keys_as(
+                format!("#{colour:06X}"),
+                crate::widgets::press::Role::Option { chosen: picked },
+                theme.text,
+                true,
+            )
     };
     let swatches = column(PRESETS.chunks(10).map(|line| {
         row(line.iter().map(|&colour| swatch(colour)))
