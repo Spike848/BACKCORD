@@ -1041,7 +1041,7 @@ fn list_lines<'a>(ctx: crate::ctx::Ctx<'a>) -> (Vec<sections::Placed<'a>>, f32) 
             backcord_iced_kit::i18n::tr("Online")
         },
         searching: !ctx.friends.filter.trim().is_empty(),
-        by_date: crate::settings::mp4_plugins::friends_by_date(&ctx.layout.prefs),
+        by_date: crate::settings::call_rules_page::friends_by_date(&ctx.layout.prefs),
     };
     let made = sections::sections(&shown, list, &around);
     // A search shows whom it finds in folded sections too.
@@ -1643,7 +1643,7 @@ fn friend_row<'a>(
     ]
     .spacing(10);
     // Sort Friends by Date: since when, before the buttons.
-    let since = crate::settings::mp4_plugins::friend_date(&ctx.layout.prefs, friend.since);
+    let since = crate::settings::call_rules_page::friend_date(&ctx.layout.prefs, friend.since);
     let content = row![
         ctx.person(Person::new(face, name).sub(sub)),
         text(since)

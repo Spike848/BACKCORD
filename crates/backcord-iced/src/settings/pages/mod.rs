@@ -44,7 +44,7 @@ mod composing;
 mod connection;
 mod local_access;
 pub use compose_plus::apply as apply_compose_plus;
-pub mod mp1_settings;
+pub mod chat_extras_page;
 pub mod sendguard_settings;
 #[cfg(test)]
 pub use composing::Setting as ComposingSetting;
@@ -60,8 +60,8 @@ pub use server_plugins::apply as apply_server_plugins;
 mod clip_editor;
 mod wipe_dms;
 pub use wipe_dms::confirmed as wipe_confirmed;
+pub mod call_rules_page;
 pub mod localedit;
-pub mod mp4_plugins;
 pub mod people_plus;
 pub use clip_editor::{ClipEditor, EditorEvent};
 mod clips;
@@ -78,30 +78,30 @@ mod overlay;
 pub use overlay::OverlayEvent;
 mod linked;
 pub use linked::app_pictures;
+pub mod automation_extras_page;
+pub mod call_extras_page;
+pub mod call_tools_page;
+pub mod channel_extras_page;
+pub mod compose_extras_page;
+pub mod developer_tools_page;
 pub(super) mod family_center;
+pub mod fun_extras_page;
+pub mod image_extras_page;
+pub mod inspect_tools_page;
+pub mod look_extras_page;
 pub mod look_plugins;
 mod messages;
-pub mod mp2_plugins;
-pub mod mp3_plugins;
-pub mod mp6_plugins;
-pub mod mq10_plugins;
-pub mod mq11_plugins;
-pub mod mq1_plugins;
-pub mod mq2_plugins;
-pub mod mq3_plugins;
-pub mod mq4_plugins;
-pub mod mq5_plugins;
-pub mod mq6_plugins;
-pub mod mq7_plugins;
-pub mod mq8b_plugins;
-pub mod mq9_plugins;
-pub mod mr1_plugins;
-pub mod mr2_plugins;
-pub mod mr3_plugins;
-pub mod mr4_plugins;
-pub mod mr5_plugins;
 mod notifications;
 mod notify_plugins;
+pub mod outside_services_page;
+pub mod outside_window_page;
+pub mod reply_extras_page;
+pub mod small_tools_page;
+pub mod sound_extras_page;
+pub mod system_tools_page;
+pub mod text_extras_page;
+pub mod view_extras_page;
+pub mod web_extras_page;
 pub use family_center::{FamilyEvent, FamilyView};
 pub mod presence_plugins;
 pub mod purge_plugins;
@@ -124,7 +124,7 @@ mod questify;
 pub use questify::QuestifyChange;
 mod security;
 pub use security::network;
-pub mod mp5_plugins;
+pub mod guard_extras_page;
 mod sysplus_system;
 mod tweaks;
 pub use tweaks::{Tweak, auto_theme, auto_theme_due, clean_name};
@@ -179,53 +179,53 @@ pub enum Pref {
     Risky(risky_plugins::Setting),
     /// The look plug-ins (`look_plugins.rs`).
     Look(look_plugins::Setting),
-    /// The "mp2" plug-ins (`mp2_plugins.rs`).
-    Mp2(mp2_plugins::Setting),
-    /// The plug-ins of `mp3_plugins.rs`.
-    Mp3(mp3_plugins::Setting),
-    Mp4(mp4_plugins::Setting),
-    /// The plug-ins of `mp5_plugins.rs`.
-    Mp5(mp5_plugins::Setting),
+    /// The "text_extras" plug-ins (`text_extras_page.rs`).
+    TextExtras(text_extras_page::Setting),
+    /// The plug-ins of `view_extras_page.rs`.
+    ViewExtras(view_extras_page::Setting),
+    CallRules(call_rules_page::Setting),
+    /// The plug-ins of `guard_extras_page.rs`.
+    GuardExtras(guard_extras_page::Setting),
     /// A tool's switch or setting (`tool_plugins.rs`).
     Tools(tool_plugins::Setting),
-    /// One of the small tools' switch or setting (`mp6_plugins.rs`).
-    Mp6(mp6_plugins::Setting),
-    /// One of `mq1_plugins.rs`'s switch or setting.
-    Mq1(mq1_plugins::Setting),
-    /// The switches and settings of `mq2_plugins.rs`.
-    Mq2(mq2_plugins::Setting),
-    /// The plug-ins of `mq3_plugins.rs`.
-    Mq3(mq3_plugins::Setting),
-    /// One of the integrations' switch or setting (`mq4_plugins.rs`).
-    Mq4(mq4_plugins::Setting),
-    /// One of the mq5 plug-ins' switch or setting (`mq5_plugins.rs`).
-    Mq5(mq5_plugins::Setting),
+    /// One of the small tools' switch or setting (`small_tools_page.rs`).
+    SmallTools(small_tools_page::Setting),
+    /// One of `image_extras_page.rs`'s switch or setting.
+    ImageExtras(image_extras_page::Setting),
+    /// The switches and settings of `compose_extras_page.rs`.
+    ComposeExtras(compose_extras_page::Setting),
+    /// The plug-ins of `reply_extras_page.rs`.
+    ReplyExtras(reply_extras_page::Setting),
+    /// One of the integrations' switch or setting (`outside_services_page.rs`).
+    OutsideServices(outside_services_page::Setting),
+    /// One of the inspect_tools plug-ins' switch or setting (`inspect_tools_page.rs`).
+    InspectTools(inspect_tools_page::Setting),
     /// Soundboard Log's, Voice Priority Ducking's or Network Diagnostic's
-    /// switch or setting (`mq6_plugins.rs`).
-    Mq6(mq6_plugins::Setting),
-    /// The plug-ins of `mq7_plugins.rs`.
-    Mq7(mq7_plugins::Setting),
-    /// One of the "mq8b" plug-ins' switch or setting (`mq8b_plugins.rs`).
-    Mq8b(mq8b_plugins::Setting),
+    /// switch or setting (`call_extras_page.rs`).
+    CallExtras(call_extras_page::Setting),
+    /// The plug-ins of `sound_extras_page.rs`.
+    SoundExtras(sound_extras_page::Setting),
+    /// One of the "channel_extras" plug-ins' switch or setting (`channel_extras_page.rs`).
+    ChannelExtras(channel_extras_page::Setting),
     /// Solo media's or Solo testo's switch or setting (`purge_plugins.rs`).
     AutoPurge(purge_plugins::Setting),
-    /// One of the mq9 plugins' switch or setting (`mq9_plugins.rs`).
-    Mq9(mq9_plugins::Setting),
-    /// The look and access plug-ins' switch or setting (`mq10_plugins.rs`).
-    Mq10(mq10_plugins::Setting),
-    /// One of the system tools' switch or setting (`mq11_plugins.rs`).
-    Mq11(mq11_plugins::Setting),
-    /// One of the "mr2" plugins' switch or setting (`mr2_plugins.rs`).
-    Mr2(mr2_plugins::Setting),
-    /// One of the call tools' switch or setting (`mr1_plugins.rs`).
-    Mr1(mr1_plugins::Setting),
-    /// One of the "mr3" plug-ins' switch or setting (`mr3_plugins.rs`).
-    Mr3(mr3_plugins::Setting),
-    /// One of the developer tools' switch or setting (`mr5_plugins.rs`).
-    Mr5(mr5_plugins::Setting),
+    /// One of the automation_extras plugins' switch or setting (`automation_extras_page.rs`).
+    AutomationExtras(automation_extras_page::Setting),
+    /// The look and access plug-ins' switch or setting (`look_extras_page.rs`).
+    LookExtras(look_extras_page::Setting),
+    /// One of the system tools' switch or setting (`system_tools_page.rs`).
+    SystemTools(system_tools_page::Setting),
+    /// One of the "web_extras" plugins' switch or setting (`web_extras_page.rs`).
+    WebExtras(web_extras_page::Setting),
+    /// One of the call tools' switch or setting (`call_tools_page.rs`).
+    CallTools(call_tools_page::Setting),
+    /// One of the "fun_extras" plug-ins' switch or setting (`fun_extras_page.rs`).
+    FunExtras(fun_extras_page::Setting),
+    /// One of the developer tools' switch or setting (`developer_tools_page.rs`).
+    DeveloperTools(developer_tools_page::Setting),
     /// One of the ways to run BACKCORD beside its window: its switch or
-    /// setting (`mr4_plugins.rs`).
-    Mr4(mr4_plugins::Setting),
+    /// setting (`outside_window_page.rs`).
+    OutsideWindow(outside_window_page::Setting),
     /// A status or rich presence plug-in's switch or setting
     /// (`presence_plugins.rs`).
     Presence(presence_plugins::Setting),
@@ -383,8 +383,8 @@ pub enum Pref {
     /// Secret Guard, Undo Send and Confirm Mass Mentions
     /// (`sendguard_settings.rs`).
     Sendguard(sendguard_settings::Setting),
-    /// The small plug-ins of `mp1_settings.rs`.
-    Mp1(mp1_settings::Setting),
+    /// The small plug-ins of `chat_extras_page.rs`.
+    ChatExtras(chat_extras_page::Setting),
     /// Quick Delete, Send Timestamps and Game Activity Toggle
     /// (`quick_tools.rs`).
     QuickTools(quick_tools::Setting),
@@ -868,29 +868,29 @@ impl Settings {
             Pref::Access(setting) => accessibility::set(setting, cx),
             Pref::Risky(setting) => risky_plugins::set(setting, cx),
             Pref::Look(setting) => look_plugins::set(setting, cx),
-            Pref::Mp2(setting) => mp2_plugins::set(setting, cx),
-            Pref::Mp3(setting) => mp3_plugins::set(setting, cx),
-            Pref::Mp4(setting) => mp4_plugins::set(setting, cx),
-            Pref::Mp5(setting) => mp5_plugins::set(setting, cx),
+            Pref::TextExtras(setting) => text_extras_page::set(setting, cx),
+            Pref::ViewExtras(setting) => view_extras_page::set(setting, cx),
+            Pref::CallRules(setting) => call_rules_page::set(setting, cx),
+            Pref::GuardExtras(setting) => guard_extras_page::set(setting, cx),
             Pref::Tools(setting) => tool_plugins::set(setting, cx),
-            Pref::Mp6(setting) => mp6_plugins::set(setting, cx),
-            Pref::Mq1(setting) => mq1_plugins::set(setting, cx),
-            Pref::Mq2(setting) => mq2_plugins::set(setting, cx),
-            Pref::Mq3(setting) => mq3_plugins::set(setting, cx),
-            Pref::Mq4(setting) => mq4_plugins::set(setting, cx),
-            Pref::Mq5(setting) => mq5_plugins::set(setting, cx),
-            Pref::Mq6(setting) => mq6_plugins::set(setting, cx),
-            Pref::Mq7(setting) => mq7_plugins::set(setting, cx),
-            Pref::Mq8b(setting) => mq8b_plugins::set(setting, cx),
+            Pref::SmallTools(setting) => small_tools_page::set(setting, cx),
+            Pref::ImageExtras(setting) => image_extras_page::set(setting, cx),
+            Pref::ComposeExtras(setting) => compose_extras_page::set(setting, cx),
+            Pref::ReplyExtras(setting) => reply_extras_page::set(setting, cx),
+            Pref::OutsideServices(setting) => outside_services_page::set(setting, cx),
+            Pref::InspectTools(setting) => inspect_tools_page::set(setting, cx),
+            Pref::CallExtras(setting) => call_extras_page::set(setting, cx),
+            Pref::SoundExtras(setting) => sound_extras_page::set(setting, cx),
+            Pref::ChannelExtras(setting) => channel_extras_page::set(setting, cx),
             Pref::AutoPurge(setting) => purge_plugins::set(setting, cx),
-            Pref::Mq9(setting) => mq9_plugins::set(setting, cx),
-            Pref::Mq10(setting) => mq10_plugins::set(setting, cx),
-            Pref::Mq11(setting) => mq11_plugins::set(setting, cx),
-            Pref::Mr2(setting) => mr2_plugins::set(setting, cx),
-            Pref::Mr1(setting) => mr1_plugins::set(setting, cx),
-            Pref::Mr3(setting) => mr3_plugins::set(setting, cx),
-            Pref::Mr5(setting) => mr5_plugins::set(setting, cx),
-            Pref::Mr4(setting) => mr4_plugins::set(setting, cx),
+            Pref::AutomationExtras(setting) => automation_extras_page::set(setting, cx),
+            Pref::LookExtras(setting) => look_extras_page::set(setting, cx),
+            Pref::SystemTools(setting) => system_tools_page::set(setting, cx),
+            Pref::WebExtras(setting) => web_extras_page::set(setting, cx),
+            Pref::CallTools(setting) => call_tools_page::set(setting, cx),
+            Pref::FunExtras(setting) => fun_extras_page::set(setting, cx),
+            Pref::DeveloperTools(setting) => developer_tools_page::set(setting, cx),
+            Pref::OutsideWindow(setting) => outside_window_page::set(setting, cx),
             Pref::Presence(setting) => presence_plugins::set(setting, cx),
             Pref::GameMode(on) => {
                 prefs.game_mode = Some(on);
@@ -1175,8 +1175,12 @@ impl Settings {
             Pref::GlassOpacity(value, done) => {
                 // Under the least only as it's typed: the "3" of "30" stays
                 // for the "0" to follow, and `glass_opacity` holds it.
-                let least = if done { 0 } else { crate::mq10::GLASS_LEAST };
-                let percent = (value.min(100) as u8).clamp(least, crate::mq10::GLASS_MOST);
+                let least = if done {
+                    0
+                } else {
+                    crate::look_extras::GLASS_LEAST
+                };
+                let percent = (value.min(100) as u8).clamp(least, crate::look_extras::GLASS_MOST);
                 prefs.glass_opacity = Some(percent);
                 if done {
                     cx.keep("glass_opacity", percent);
@@ -1191,7 +1195,7 @@ impl Settings {
                 let level = value.min(100) as u8;
                 // The desktop is asked for another backdrop only as the blur
                 // comes or goes, not at each step of the drag.
-                let turned = (crate::mq10::glass_blur(prefs) > 0) != (level > 0);
+                let turned = (crate::look_extras::glass_blur(prefs) > 0) != (level > 0);
                 prefs.glass_blur = Some(level);
                 if done {
                     cx.keep("glass_blur", level);
@@ -1604,7 +1608,7 @@ impl Settings {
             Pref::Composing(setting) => composing::change(&mut self.composing, setting, cx),
             Pref::ComposePlus(setting) => compose_plus::change(setting, cx),
             Pref::Sendguard(setting) => sendguard_settings::change(setting, cx),
-            Pref::Mp1(setting) => mp1_settings::change(setting, cx),
+            Pref::ChatExtras(setting) => chat_extras_page::change(setting, cx),
             Pref::QuickTools(setting) => quick_tools::change(setting, cx),
             Pref::ChatWin(setting) => chatwin_page::change(setting, cx),
             Pref::ProfilePlugins(setting) => profile_plugins::change(setting, cx),
@@ -2720,7 +2724,7 @@ fn keep_presets(cx: &Cx<'_>) {
         return;
     };
     // Place Sounds' copies are in the same folder, under the same names.
-    let places = crate::mq7::place_sounds(&cx.layout.prefs);
+    let places = crate::sound_extras::place_sounds(&cx.layout.prefs);
     for file in files.flatten() {
         let name = file.file_name();
         let name = name.to_string_lossy();

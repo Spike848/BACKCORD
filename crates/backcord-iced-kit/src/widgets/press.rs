@@ -478,7 +478,7 @@ impl<M: Clone> Hooks<M> for Press<M> {
         if !self.usable() || !state.is_focused() {
             return;
         }
-        let border = crate::mq10_focus::focused(Border {
+        let border = crate::high_contrast_focus::focused(Border {
             color: self.ring,
             width: 2.0,
             radius: (self.radius + self.gap).max(0.0).into(),

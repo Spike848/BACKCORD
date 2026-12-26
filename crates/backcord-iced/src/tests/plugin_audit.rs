@@ -391,7 +391,7 @@ fn ticks_where(
 fn an_account_window_wakes_only_for_a_channel_handed_over() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("join.json");
-    let looks = |joining| crate::mr1::join_checks(joining, file.clone());
+    let looks = |joining| crate::call_tools::join_checks(joining, file.clone());
     let window = Duration::from_millis(2500);
     assert_eq!(ticks_of(looks(false), window), 0, "none handed over");
     assert_eq!(ticks_of(looks(true), window), 1, "joining one");
@@ -413,7 +413,10 @@ fn turn_on(app: &mut App, name: &str) {
 /// looking twice a second and each second.
 #[test]
 fn hop_on_and_giveaway_joiner_wake_only_for_what_comes() {
-    use crate::settings::{mq9_plugins::Mq9, mq9_plugins::Setting as Mq9Setting};
+    use crate::settings::{
+        automation_extras_page::AutomationExtras,
+        automation_extras_page::Setting as AutomationExtrasSetting,
+    };
     let (mut app, _folder) = preview();
     turn_on(&mut app, "Hop On");
     let hop = crate::risky_tick::subscription(&app).expect("Hop On listens");
@@ -422,11 +425,10 @@ fn hop_on_and_giveaway_joiner_wake_only_for_what_comes() {
         0,
         "no page, no tick"
     );
-    let _ = app.settings_apply(Event::Pref(Pref::Mq9(Mq9Setting::On(
-        Mq9::GiveawayJoiner,
-        true,
-    ))));
-    let giveaways = crate::mq9::subscriptions(&app);
+    let _ = app.settings_apply(Event::Pref(Pref::AutomationExtras(
+        AutomationExtrasSetting::On(AutomationExtras::GiveawayJoiner, true),
+    )));
+    let giveaways = crate::automation_extras::subscriptions(&app);
     assert_eq!(giveaways.len(), 1, "Giveaway Joiner listens");
     let giveaways = iced::Subscription::batch(giveaways);
     assert_eq!(
@@ -459,11 +461,11 @@ fn a_voice_automation_wakes_the_window_once_at_its_moment() {
 /// readout redraw themselves with no tick.
 #[test]
 fn the_second_tick_stops_in_the_tray_and_clocks_redraw_themselves() {
-    use crate::settings::mp3_plugins::{Mp3, Setting as Mp3Setting};
+    use crate::settings::view_extras_page::{Setting as ViewExtrasSetting, ViewExtras};
     let (mut app, _folder) = preview();
     let before = into_recipes(app.subscription()).len();
-    let _ = app.settings_apply(Event::Pref(Pref::Mp3(Mp3Setting::On(
-        Mp3::DateViewer,
+    let _ = app.settings_apply(Event::Pref(Pref::ViewExtras(ViewExtrasSetting::On(
+        ViewExtras::DateViewer,
         true,
     ))));
     assert_eq!(
@@ -494,20 +496,24 @@ fn the_second_tick_stops_in_the_tray_and_clocks_redraw_themselves() {
 /// World Clock's line moves on while the window shows, not in the tray.
 #[test]
 fn world_clock_ticks_only_while_the_window_shows() {
-    use crate::settings::mp6_plugins::{self, Mp6, Setting as Mp6Setting};
+    use crate::settings::small_tools_page::{self, Setting as SmallToolsSetting, SmallTools};
     let (mut app, _folder) = preview();
-    let _ = app.settings_apply(Event::Pref(Pref::Mp6(Mp6Setting::Text(
-        mp6_plugins::CLOCK_ZONES,
+    let _ = app.settings_apply(Event::Pref(Pref::SmallTools(SmallToolsSetting::Text(
+        small_tools_page::CLOCK_ZONES,
         "Tokyo +9".into(),
     ))));
-    let _ = app.settings_apply(Event::Pref(Pref::Mp6(Mp6Setting::On(
-        Mp6::WorldClock,
+    let _ = app.settings_apply(Event::Pref(Pref::SmallTools(SmallToolsSetting::On(
+        SmallTools::WorldClock,
         true,
     ))));
-    assert_eq!(crate::mp6::subscriptions(&app).len(), 1, "its clock, shown");
+    assert_eq!(
+        crate::small_tools::subscriptions(&app).len(),
+        1,
+        "its clock, shown"
+    );
     app.shell.window = None;
     assert!(
-        crate::mp6::subscriptions(&app).is_empty(),
+        crate::small_tools::subscriptions(&app).is_empty(),
         "nothing in the tray"
     );
 }

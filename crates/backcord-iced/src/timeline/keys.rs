@@ -85,7 +85,7 @@ pub(crate) fn read_out(app: &App, index: usize) -> Option<String> {
         && !shown(&cover("cw"))
     {
         Some(tr("Hidden by Content Warning. Click to show it."))
-    } else if crate::mp5_shield::covers(prefs, message) && !shown(&cover("shield")) {
+    } else if crate::mention_shield::covers(prefs, message) && !shown(&cover("shield")) {
         Some(tr("Hidden by Mass Mention Shield. Click to show it."))
     } else {
         None

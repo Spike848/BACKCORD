@@ -1464,9 +1464,9 @@ impl Application {
         self.state.sound_catalog = None;
         // Developer Portal's applications and teams, and a change whose
         // answer won't come now.
-        self.state.mr5_dev.clear();
+        self.state.developer_tools_dev.clear();
         // Summaries and hubs of servers the next account may not be in.
-        self.state.mq8b_reads.clear();
+        self.state.channel_extras_reads.clear();
         // My Account's pages, and what the account was asked to do. They
         // used to stay: after unlinking, or a login Discord refused, My
         // Account showed the old account's email and devices, and an

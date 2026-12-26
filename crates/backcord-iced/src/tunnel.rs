@@ -18,7 +18,7 @@ use std::{
 use backcord_core::{
     backcord_discord::net::{self, Held},
     discord,
-    mq11_vless::{self, Opening},
+    vless_tunnel::{self, Opening},
 };
 use backcord_iced_kit::i18n::{t, tr};
 use iced::Task;
@@ -26,7 +26,7 @@ use iced::Task;
 use crate::{
     app::{App, Message},
     layout::Prefs,
-    settings::mq11_plugins::{self, Mq11},
+    settings::system_tools_page::{self, SystemTools},
 };
 
 /// What the banner says after why, while nothing connects.
@@ -112,7 +112,7 @@ pub fn begin(root: &Path, prefs: &mut Prefs, preview: bool) -> Way {
     *STARTED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = (proxy.clone(), dns.clone());
-    let (tunnel, copied) = crate::mq11::start(root, prefs);
+    let (tunnel, copied) = crate::system_tools::start(root, prefs);
     let mut way = Way {
         opening: None,
         copied,
@@ -228,7 +228,7 @@ pub fn give_up() {
     if net::opening() {
         net::block();
         net::release();
-        mq11_vless::stop();
+        vless_tunnel::stop();
     }
 }
 
@@ -238,7 +238,7 @@ fn failed(error: &str) -> String {
 
 /// Whether a proxy or VLESS Tunnel is on.
 fn wanted(prefs: &Prefs) -> bool {
-    prefs.proxy_on.unwrap_or(false) || mq11_plugins::is_on(prefs, Mq11::VlessTunnel)
+    prefs.proxy_on.unwrap_or(false) || system_tools_page::is_on(prefs, SystemTools::VlessTunnel)
 }
 
 /// The proxy to connect through, or none for a straight connection; why not,
@@ -279,9 +279,9 @@ pub fn shows(prefs: &Prefs) -> bool {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     if let Event::Opened(opened) = &event {
-        crate::mq11::tunnel_opened(&mut app.layout.prefs, opened);
+        crate::system_tools::tunnel_opened(&mut app.layout.prefs, opened);
         // They waited for it, as what they run may go through it.
-        crate::mr5::start(
+        crate::developer_tools::start(
             app.client.root(),
             &app.layout.prefs,
             app.client.state().preview,

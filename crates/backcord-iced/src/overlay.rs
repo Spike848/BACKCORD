@@ -383,7 +383,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     // It shows over a game while the main window is minimized.
     let motion = &app.layout.prefs;
     let ctx = crate::ctx::Ctx {
-        plays: crate::mp5_animate::everywhere(
+        plays: crate::when_animated::everywhere(
             motion.animate,
             motion.reduce_motion == Some(true),
             false,

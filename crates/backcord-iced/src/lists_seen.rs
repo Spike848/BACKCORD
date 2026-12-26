@@ -16,7 +16,7 @@ use backcord_core::{
     chat::{ChatRoom, ChatServer},
 };
 
-use crate::{mp3::MutedBadges, rail::Local, sidebar::Extras};
+use crate::{rail::Local, sidebar::Extras, view_extras::MutedBadges};
 
 /// Which list of rooms something was made from: the core's count of its
 /// changes, and where the list is and how long.
@@ -218,7 +218,7 @@ impl SideSeen {
                 for folder in &state.dm_folders {
                     (&folder.id, &folder.name, &folder.rooms, folder.collapsed).hash(&mut hasher);
                 }
-                crate::settings::mp4_plugins::fake_requests().hash(&mut hasher);
+                crate::settings::call_rules_page::fake_requests().hash(&mut hasher);
                 // Where the DMs' people are in voice, in no order.
                 let mut spots = 0_u64;
                 for spot in crate::people::voice_spots(state) {

@@ -544,7 +544,7 @@ pub(crate) fn frame_in<'a>(
             .ringed(ringed)
             .pan(pan)
             // Stream Crop: a watched stream cut to the shape chosen.
-            .crop(crate::mq7::crop(
+            .crop(crate::sound_extras::crop(
                 &app.layout.prefs,
                 key.starts_with("stream:"),
                 camera && key != crate::call::camera_preview::KEY,
@@ -640,7 +640,7 @@ pub fn theatre_view(app: &App) -> Option<Element<'_, Message>> {
     }
     // Solid over the window it covers, also where a theme's grounds let its
     // background through; Black Glass hides that window and stays glass.
-    let ground = if crate::mq10::glass_shown(app, &theme.id) {
+    let ground = if crate::look_extras::glass_shown(app, &theme.id) {
         theme.stage
     } else {
         Color {

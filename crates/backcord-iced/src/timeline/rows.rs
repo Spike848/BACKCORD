@@ -286,16 +286,16 @@ pub fn body_of(
     let body = if let Some(notice) = &message.notice {
         markdown::notice(message, notice, text, muted)
     } else if !message.formatted {
-        let mp2 = crate::mp2_text::config();
-        let local = crate::mp2_text::local_text(&mp2, message);
+        let text_extras = crate::text_extras::config();
+        let local = crate::text_extras::local_text(&text_extras, message);
         let mut body = markdown::plain(local.unwrap_or(&message.body));
-        crate::mp2_text::dress(&mut body, &mp2, local.is_some());
-        crate::mq3_games::dress(&mut body, mention);
+        crate::text_extras::dress(&mut body, &text_extras, local.is_some());
+        crate::game_mentions::dress(&mut body, mention);
         body
     } else {
         // Edit Messages Locally: its own text, whose mentions are as typed.
-        let mp2 = crate::mp2_text::config();
-        let local = crate::mp2_text::local_text(&mp2, message);
+        let text_extras = crate::text_extras::config();
+        let local = crate::text_extras::local_text(&text_extras, message);
         let mut body = markdown::parse_among(
             local.unwrap_or(&message.body),
             if local.is_some() {
@@ -323,14 +323,14 @@ pub fn body_of(
         if backcord_core::extras::highlights_urls() {
             markdown::highlight_urls(&mut body);
         }
-        crate::mp2_text::dress(&mut body, &mp2, local.is_some());
-        crate::mq3_games::dress(&mut body, mention);
+        crate::text_extras::dress(&mut body, &text_extras, local.is_some());
+        crate::game_mentions::dress(&mut body, mention);
         body
     };
     // Zalgo Filter and Hide Embed Links, in Plugins.
     let mut body = body;
     if message.notice.is_none() {
-        crate::mp1::lay(&mut body, message);
+        crate::chat_extras::lay(&mut body, message);
     }
     // An embed's and a card's Markdown shows its mentions as links, its
     // spoilers covered and its custom emoji (animated ones too) as

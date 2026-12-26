@@ -37,7 +37,7 @@ memory only while sharing; the process exits when sharing stops. Playing a
 video file runs there too (`Job::Play`, `video_player`), which also keeps
 FFmpeg's reading of files people sent out of the window's process. The worker
 has no window, so as it starts it opts out of Windows' power throttling
-(`mr1_quiet::window_shown`, in `main.rs`): Windows 11 may otherwise decode its
+(`quiet_call::window_shown`, in `main.rs`): Windows 11 may otherwise decode its
 frames on efficient cores at a low clock. A
 video file shared as the stream is read from disk as it plays
 (`stream_worker::OnDisk`), not into memory whole first: a 3 GB recording

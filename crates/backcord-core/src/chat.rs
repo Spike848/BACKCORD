@@ -3092,8 +3092,8 @@ pub fn preview_limit(name: &str) -> Option<u64> {
         Some(PDF_PREVIEW_LIMIT)
     } else if crate::office::is_office_file(name) && crate::extras::office_preview() {
         Some(crate::office::OFFICE_PREVIEW_LIMIT)
-    } else if crate::mq1::is_odd_image(name) {
-        Some(crate::mq1::ODD_IMAGE_LIMIT)
+    } else if crate::image_extras::is_odd_image(name) {
+        Some(crate::image_extras::ODD_IMAGE_LIMIT)
     } else {
         None
     }
@@ -5747,18 +5747,18 @@ pub enum DiscordCommand {
     /// Game Mentions: search Discord's games, or fetch some by id;
     /// [`Event::Games`] follows.
     Games(GameAsk),
-    /// A request of Developer Portal (`mr5`): `method` on `path`, which
-    /// `backcord_discord::mr5_paths` allows, with `body` for a POST or
-    /// PATCH; [`Event::Mr5Dev`] brings the answer back under `key`.
-    Mr5Dev {
+    /// A request of Developer Portal (`developer_tools`): `method` on `path`, which
+    /// `backcord_discord::developer_portal_paths` allows, with `body` for a POST or
+    /// PATCH; [`Event::DeveloperToolsDev`] brings the answer back under `key`.
+    DeveloperToolsDev {
         key: String,
         method: String,
         path: String,
         body: Option<serde_json::Value>,
     },
-    /// A read for the "mq8b" plug-ins (Summaries, Server Hub): `path`'s
-    /// JSON, which [`Event::Mq8bRead`] brings back under `key`.
-    Mq8bRead {
+    /// A read for the "channel_extras" plug-ins (Summaries, Server Hub): `path`'s
+    /// JSON, which [`Event::ChannelExtrasRead`] brings back under `key`.
+    ChannelExtrasRead {
         key: String,
         path: String,
     },
@@ -8700,13 +8700,13 @@ pub enum Event {
     },
     /// Inviting to listen along didn't go.
     ListenInviteFailed(String),
-    /// What Discord answered [`DiscordCommand::Mr5Dev`], under its key.
-    Mr5Dev {
+    /// What Discord answered [`DiscordCommand::DeveloperToolsDev`], under its key.
+    DeveloperToolsDev {
         key: String,
         body: Result<serde_json::Value, String>,
     },
-    /// What [`DiscordCommand::Mq8bRead`] read, under its key.
-    Mq8bRead {
+    /// What [`DiscordCommand::ChannelExtrasRead`] read, under its key.
+    ChannelExtrasRead {
         key: String,
         body: Result<serde_json::Value, String>,
     },

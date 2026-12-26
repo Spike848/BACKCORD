@@ -124,8 +124,8 @@ pub struct Extras {
     pub no_pending: bool,
     /// Ghosted.
     pub ghosted: bool,
-    /// Muted Badges' choices (`mp3.rs`).
-    pub muted: crate::mp3::MutedBadges,
+    /// Muted Badges' choices (`view_extras.rs`).
+    pub muted: crate::view_extras::MutedBadges,
 }
 
 impl Extras {
@@ -141,7 +141,7 @@ impl Extras {
             cleaner_groups: Tweak::CleanerChannelGroups.on(prefs),
             no_pending: Tweak::NoPendingCount.on(prefs),
             ghosted: prefs.ghosted.unwrap_or(false),
-            muted: crate::mp3::MutedBadges::of(prefs),
+            muted: crate::view_extras::MutedBadges::of(prefs),
         }
     }
 
@@ -482,7 +482,7 @@ pub fn side_header(app: &Application) -> SideHeader {
                     name: server.name.clone(),
                     community: server.community,
                     verified: server.verified
-                        || crate::settings::mp4_plugins::fake_verified(&server.id),
+                        || crate::settings::call_rules_page::fake_verified(&server.id),
                     tier: server.premium_tier,
                     banner: server.banner.clone(),
                     invite: choices.contains(&MenuChoice::Invite),
@@ -685,7 +685,7 @@ pub fn sidebar(
                 } else {
                     // Local Fakes: the count it says.
                     count_badge(
-                        crate::settings::mp4_plugins::fake_requests()
+                        crate::settings::call_rules_page::fake_requests()
                             .unwrap_or(crate::friends::waiting(state) as u64),
                     )
                 },

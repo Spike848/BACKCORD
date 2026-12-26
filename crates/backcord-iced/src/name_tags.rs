@@ -53,7 +53,7 @@ pub struct Shown {
     /// Show Badges in Chat and Dead Members.
     pub badges: bool,
     pub departed: bool,
-    /// Impersonation Alert (`mp5_lookalike.rs`).
+    /// Impersonation Alert (`impersonation.rs`).
     pub lookalikes: bool,
 }
 
@@ -78,9 +78,9 @@ impl Shown {
             covers: crate::settings::people_plus::Switch::ListeningCover.on(prefs),
             badges: prefs.show_badges_in_chat.unwrap_or(false),
             departed: prefs.dead_members.unwrap_or(false),
-            lookalikes: crate::settings::mp5_plugins::is_on(
+            lookalikes: crate::settings::guard_extras_page::is_on(
                 prefs,
-                crate::settings::mp5_plugins::Mp5::Lookalike,
+                crate::settings::guard_extras_page::GuardExtras::Lookalike,
             ),
         }
     }
@@ -240,7 +240,7 @@ pub fn author_tags(
             .then(|| crate::people_plus::listening_cover(&app.state, user))
             .flatten(),
         lookalike: (shown.lookalikes && !message.bot)
-            .then(|| crate::mp5_lookalike::of(&app.state, user, &message.author))
+            .then(|| crate::impersonation::of(&app.state, user, &message.author))
             .flatten(),
     };
     (tags != AuthorTags::default()).then(|| Arc::new(tags))
@@ -478,7 +478,7 @@ mod tests {
         prefs.relationship_indicators = Some(false);
         prefs.new_user_indicator = Some(false);
         prefs.mp5_on.insert(
-            crate::settings::mp5_plugins::Mp5::Lookalike
+            crate::settings::guard_extras_page::GuardExtras::Lookalike
                 .key()
                 .to_owned(),
             false,

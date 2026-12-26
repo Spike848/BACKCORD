@@ -211,7 +211,7 @@ impl backcord_iced::Desktop for Shell {
     }
 
     fn thumbar(&self, shown: Option<backcord_iced::Thumbar>) {
-        crate::mq7_thumbar::show(shown);
+        crate::taskbar_call_buttons::show(shown);
     }
 
     #[cfg(windows)]
@@ -296,7 +296,7 @@ impl backcord_iced::Desktop for Shell {
             crate::icon::set_on(handle.hwnd.get());
             crate::taskbar_badge::attach(handle.hwnd.get() as _);
             let heard = tell.clone();
-            crate::mq7_thumbar::attach(
+            crate::taskbar_call_buttons::attach(
                 handle.hwnd.get() as _,
                 Arc::new(move |button| heard(Heard::Thumbar(button))),
             );
@@ -327,7 +327,7 @@ impl backcord_iced::Desktop for Shell {
     ) {
         #[cfg(windows)]
         if let Some(window) = win32(window) {
-            crate::mq10_material::set(window, material, dark, own_title_bar);
+            crate::window_material::set(window, material, dark, own_title_bar);
         }
         #[cfg(not(windows))]
         let _ = (window, material, dark, own_title_bar);

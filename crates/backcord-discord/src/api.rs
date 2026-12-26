@@ -1753,10 +1753,10 @@ impl Api {
         }
     }
 
-    /// A request of Developer Portal (`mr5`): `method` on `path`, with
+    /// A request of Developer Portal (`developer_tools`): `method` on `path`, with
     /// `body` for a POST or PATCH; its JSON, or `null` for none.
-    /// `Discord::mr5_dev` checks the method and path.
-    pub(crate) async fn mr5_dev(
+    /// `Discord::developer_tools_dev` checks the method and path.
+    pub(crate) async fn developer_tools_dev(
         &self,
         method: &str,
         path: &str,
@@ -1773,9 +1773,9 @@ impl Api {
         self.json_or_null(request).await
     }
 
-    /// A read for the "mq8b" plug-ins (Summaries, Server Hub): `path`'s
-    /// JSON, as asked with GET. `Discord::mq8b_read` checks the path.
-    pub(crate) async fn mq8b_read(&self, path: &str) -> Result<Value> {
+    /// A read for the "channel_extras" plug-ins (Summaries, Server Hub): `path`'s
+    /// JSON, as asked with GET. `Discord::channel_extras_read` checks the path.
+    pub(crate) async fn channel_extras_read(&self, path: &str) -> Result<Value> {
         self.json(self.request(Method::GET, path)).await
     }
 
@@ -7907,10 +7907,10 @@ mod tests {
             ("204 No Content", "", ""),
         ])
         .await;
-        let text = "a".repeat(crate::mr4_rest::MESSAGE_LIMIT + 1);
+        let text = "a".repeat(crate::outside_window_rest::MESSAGE_LIMIT + 1);
         let files = vec![("b.txt".to_owned(), b"hi".to_vec())];
         let error = api
-            .mr4_send("5", &text, files, None, false)
+            .outside_window_send("5", &text, files, None, false)
             .await
             .unwrap_err();
         assert_eq!(error.to_string(), "only the first 1 of 2 parts were sent");

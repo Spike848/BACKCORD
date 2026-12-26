@@ -752,7 +752,7 @@ an opaque window. The rings and glow of those speaking (`live`, `loud`)
 are a soft neon white `#e6e6e6`, glowing at 85.
 
 On Windows 11, drawn with the GPU, its window is glass over the desktop,
-through Window Material's path (`crates/backcord-iced/src/mq10.rs`):
+through Window Material's path (`crates/backcord-iced/src/look_extras.rs`):
 with the theme chosen as BACKCORD starts, the window is made see-through
 with no system backdrop and, as under DarkMatter, the desktop shows
 through it strongly dimmed. The whole window is one tinted glass: a single
@@ -776,10 +776,10 @@ open the window under it is hidden (its state kept) and the screen drawn
 in the glass theme. Menus, popups, tooltips and dialogs over the window
 stay solid. Cards in the chat and panels (link and video embeds, files,
 invites, activities, polls, forwarded messages, code blocks) take the
-cards' tint, laid once (`mq10::glass_card`); pictures and video stay
+cards' tint, laid once (`look_extras::glass_card`); pictures and video stay
 solid. A profile in the window (the panel beside a DM) is on the cards'
 glass, its owner's profile colours left out; its banner's colour, where
-it has no picture, at most 35% solid (`mq10::glass_banner`); its banner
+it has no picture, at most 35% solid (`look_extras::glass_banner`); its banner
 picture, avatar, decoration and frame stay. A profile card that opens over the window keeps them.
 
 Themes, while Black Glass or a copy of it is the theme, has **Glass
@@ -791,11 +791,11 @@ frame's stretch taken back, and the desktop shows sharp through it.
 Above 0 it asks for Acrylic (`DWMSBT_TRANSIENTWINDOW`, the frame
 stretched over the window), which blurs what's behind at one fixed
 strength: Windows lets no app set the radius. The slider sets how much of
-that blur shows through the veil (`mq10::glass_veil`): at 1 the veil as
+that blur shows through the veil (`look_extras::glass_veil`): at 1 the veil as
 the glass opacity says, the blur only just seen; up to 100 the veil
 lightened to 25% (never darker than it was), the blurred desktop plain,
 frosted and milky. Each is set in place as the slider or the theme
-changes, both ways, the window staying see-through (`mq10::material_task`).
+changes, both ways, the window staying see-through (`look_extras::material_task`).
 At 73%, text keeps WCAG AA on every ground over a white, grey or black
 desktop, sharp or under Acrylic at 100 (`glass_text_reads_over_any_desktop`
 prints every ratio; about 7:1 on the chat over white, sharp). Over a

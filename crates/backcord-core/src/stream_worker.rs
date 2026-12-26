@@ -581,7 +581,7 @@ fn traffic() -> Option<Report> {
         sent_kbps: rates.sent_kbps,
         received_kbps: rates.received_kbps,
         tasks: backcord_discord::timing::read(),
-        straight: backcord_discord::mr1_relay::went_straight(),
+        straight: backcord_discord::voice_relay::went_straight(),
     })
 }
 
@@ -714,8 +714,8 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             // The camera's settings, Hide My Eyes and Share to a Browser, as
             // the window has them.
             crate::camera::from_env();
-            crate::mr2_eyes::from_env();
-            let _web = crate::mr2_webshare::serve_for_share();
+            crate::hide_eyes::from_env();
+            let _web = crate::browser_share::serve_for_share();
             let media = media.and_then(|path| {
                 stream_media::Mix::open(&path)
                     .inspect_err(|error| {
@@ -1087,11 +1087,11 @@ impl Sink {
         };
         let (width, height) = (picture.width(), picture.height());
         // Share to a Browser: a smaller copy for whoever watches its link.
-        if let Some((small_width, small_height)) = crate::mr2_webshare::wanted(width, height) {
+        if let Some((small_width, small_height)) = crate::browser_share::wanted(width, height) {
             let small = picture.scale(small_width as i32, small_height as i32);
             let mut rgba = vec![0; (small_width * small_height * 4) as usize];
             to_rgba(&small, &mut rgba, Colours::of_stream(height));
-            crate::mr2_webshare::offer(small_width, small_height, rgba);
+            crate::browser_share::offer(small_width, small_height, rgba);
         }
         let thumbnail_due = self.preview_due.is_some_and(|due| due <= Instant::now());
         // Nor while nobody sees it, as behind the game being shared.
@@ -3554,13 +3554,13 @@ impl Worker {
                 // as the window has them.
                 if matches!(job, Job::Share { .. }) {
                     command.envs(crate::camera::for_worker());
-                    if let Some(config) = crate::mr2_webshare::for_worker() {
-                        command.env(crate::mr2_webshare::ENV, config);
+                    if let Some(config) = crate::browser_share::for_worker() {
+                        command.env(crate::browser_share::ENV, config);
                     }
-                    if crate::mr2_eyes::on() {
-                        command.env(crate::mr2_eyes::ENV, "1");
-                        if let Some(path) = crate::mr2_eyes::picture_path() {
-                            command.env(crate::mr2_eyes::PICTURE_ENV, path);
+                    if crate::hide_eyes::on() {
+                        command.env(crate::hide_eyes::ENV, "1");
+                        if let Some(path) = crate::hide_eyes::picture_path() {
+                            command.env(crate::hide_eyes::PICTURE_ENV, path);
                         }
                     }
                 }

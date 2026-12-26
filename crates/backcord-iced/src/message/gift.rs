@@ -76,7 +76,7 @@ pub(super) fn gift_card<'a>(
         .spacing(12)
         .width(Length::Fill),
     ];
-    let ground = crate::mq10::glass_card(theme, theme.sidebar);
+    let ground = crate::look_extras::glass_card(theme, theme.sidebar);
     let card = container(body)
         .padding(16)
         .width(Length::Fill)

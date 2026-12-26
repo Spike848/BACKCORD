@@ -60,46 +60,46 @@ pub(crate) use pages::Translation;
 pub use pages::accessibility;
 pub use pages::apply_av;
 pub use pages::apply_local_decoration;
+pub use pages::automation_extras_page;
 #[cfg(test)]
 pub use pages::blocked_matching;
+pub use pages::call_extras_page;
+pub use pages::call_rules_page;
+pub use pages::call_tools_page;
+pub use pages::channel_extras_page;
+pub use pages::chat_extras_page;
+pub use pages::compose_extras_page;
+pub use pages::developer_tools_page;
+pub use pages::fun_extras_page;
+pub use pages::guard_extras_page;
+pub use pages::image_extras_page;
+pub use pages::inspect_tools_page;
 pub use pages::localedit;
+pub use pages::look_extras_page;
 pub use pages::look_plugins;
 pub use pages::message_size;
-pub use pages::mp1_settings;
-pub use pages::mp2_plugins;
-pub use pages::mp3_plugins;
-pub use pages::mp4_plugins;
-pub use pages::mp5_plugins;
-pub use pages::mp6_plugins;
-pub use pages::mq1_plugins;
-pub use pages::mq2_plugins;
-pub use pages::mq3_plugins;
-pub use pages::mq4_plugins;
-pub use pages::mq5_plugins;
-pub use pages::mq6_plugins;
-pub use pages::mq7_plugins;
-pub use pages::mq8b_plugins;
-pub use pages::mq9_plugins;
-pub use pages::mq10_plugins;
-pub use pages::mq11_plugins;
-pub use pages::mr1_plugins;
-pub use pages::mr2_plugins;
-pub use pages::mr3_plugins;
-pub use pages::mr4_plugins;
-pub use pages::mr5_plugins;
+pub use pages::outside_services_page;
+pub use pages::outside_window_page;
 pub use pages::people_plus;
 #[cfg(test)]
 pub use pages::plugin_homes;
 pub use pages::presence_plugins;
 pub use pages::profile_plugins;
 pub use pages::purge_plugins;
+pub use pages::reply_extras_page;
 pub use pages::risky_plugins::{
     ANCHOR_PERSON, FOLLOW_ME_PEOPLE, Job as RiskyJob, Risky, SHARE_BAN_PEOPLE, idle_shares_notice,
     is_on as risky_on, risky_text, run_job as run_risky_job, set_text as set_risky_text,
 };
 pub use pages::sendguard_settings;
+pub use pages::small_tools_page;
+pub use pages::sound_extras_page;
+pub use pages::system_tools_page;
+pub use pages::text_extras_page;
 pub use pages::timed_messages;
 pub use pages::tool_plugins::{self, Job as ToolJob, run_job as run_tool_job};
+pub use pages::view_extras_page;
+pub use pages::web_extras_page;
 pub(crate) use pages::{People, listed_person, mark_person, notify_menus, notify_rules, quiet_now};
 pub(crate) use pages::{Tweak, auto_theme, auto_theme_due, clean_name, within_minutes};
 pub use pages::{
@@ -2423,8 +2423,8 @@ impl<'a> Page<'a> {
         .id(iced::widget::Id::new(PAGE))
         .height(Length::Fill);
         // Settings Theme's gradient behind the card, its grounds over it.
-        let themed = crate::mq10::settings_ground(self.cx);
-        let panel = crate::mq10::over_ground(theme.panel, themed.is_some());
+        let themed = crate::look_extras::settings_ground(self.cx);
+        let panel = crate::look_extras::over_ground(theme.panel, themed.is_some());
         let radius = crate::sheet::RADIUS;
         let content = container(column![header, body])
             .width(Length::Fill)
@@ -2432,7 +2432,7 @@ impl<'a> Page<'a> {
             .style(move |_| {
                 crate::style::rounded(panel, crate::style::corners([0.0, radius, radius, 0.0]))
             });
-        let chat = crate::mq10::over_ground(theme.chat, themed.is_some());
+        let chat = crate::look_extras::over_ground(theme.chat, themed.is_some());
         let card = row![
             container(self.nav())
                 .width(NAV)
@@ -3008,8 +3008,8 @@ impl Settings {
 }
 
 impl Settings {
-    /// The plugin whose settings' dialog is open (`mq11.rs`'s clock).
-    pub fn mq11_extra(&self) -> Option<pages::Extra> {
+    /// The plugin whose settings' dialog is open (`system_tools.rs`'s clock).
+    pub fn system_tools_extra(&self) -> Option<pages::Extra> {
         self.extra
     }
 }

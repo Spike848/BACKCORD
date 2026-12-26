@@ -591,7 +591,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             // Channel Preview reads the channel's kept messages.
             let preview = if entered {
-                crate::mq8b::pointed(app, &id)
+                crate::channel_extras::pointed(app, &id)
             } else {
                 Task::none()
             };
@@ -816,8 +816,8 @@ impl<'a> View<'a> {
     }
 
     pub fn sidebar_view(self) -> Element<'a, Message> {
-        // Messenger Skin's buddy list, in place of the DMs (`mr3_msn.rs`).
-        if let Some(buddies) = crate::mr3_msn::buddy_list(self.cx) {
+        // Messenger Skin's buddy list, in place of the DMs (`messenger_skin.rs`).
+        if let Some(buddies) = crate::messenger_skin::buddy_list(self.cx) {
             return buddies;
         }
         let theme = self.cx.look.theme;

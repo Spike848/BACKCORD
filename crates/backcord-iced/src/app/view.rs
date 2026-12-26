@@ -90,7 +90,7 @@ impl App {
         };
         // Black Glass's glass: the rail's ground under the rail alone, so
         // the lists' isn't laid over it too and seen more solid than it.
-        let glass = crate::mq10::glass_shown(self, &self.theme.id);
+        let glass = crate::look_extras::glass_shown(self, &self.theme.id);
         let (column_ground, rail_ground) = if glass {
             (iced::Color::TRANSPARENT, rail)
         } else {
@@ -213,16 +213,16 @@ impl App {
         let backdrop = crate::backdrop::view(self)
             .or_else(|| crate::theme_kits::backdrop(self))
             // Animated Background gives way to them, and its dialog says so.
-            .inspect(|_| crate::mr3_fx::given_way())
-            .or_else(|| crate::mr3_fx::backdrop(self))
-            .or_else(|| crate::mq10::backdrop(self))
+            .inspect(|_| crate::shader_background::given_way())
+            .or_else(|| crate::shader_background::backdrop(self))
+            .or_else(|| crate::look_extras::backdrop(self))
             .unwrap_or_else(|| iced::widget::Space::new().into());
         // Snowfall and Cursor Buddy over the window, taking no clicks.
         let under = stack![backdrop, base]
             .extend(crate::free_layout::voice_card(self))
             .extend(crate::free_layout::bar(self))
             .extend(crate::fun::overlays(self))
-            .extend(crate::mp3_confetti::overlay(self))
+            .extend(crate::confetti::overlay(self))
             // A point drawing nothing, which has the GPU let go of what it
             // kept for a video whose Upscale or AI Smoothness went off.
             .extend(crate::upscale::gpu::letting_go().then(|| crate::upscale::gpu::Releaser.into()))
@@ -551,7 +551,9 @@ impl App {
         if let Some(dialog) = crate::file_view::view(self.file_view.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::ModifyAttachment), dialog));
         }
-        if let Some(dialog) = crate::mq1_markup::view(self.mq1.markup.as_ref(), self.ctx()) {
+        if let Some(dialog) =
+            crate::image_markup::view(self.image_extras.markup.as_ref(), self.ctx())
+        {
             layers = layers.push(self.popup(L(Layer::ModifyAttachment), dialog));
         }
         if let Some(dialog) = crate::link_check::view(self.link_check.as_ref(), self.ctx()) {
@@ -566,17 +568,17 @@ impl App {
         if let Some(dialog) = crate::text_tools::view(self.text_tool.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::TextTool), dialog));
         }
-        if let Some(dialog) = crate::mp2_actions::view(&self.mp2, self.ctx()) {
-            layers = layers.push(self.popup(L(Layer::Mp2), dialog));
+        if let Some(dialog) = crate::writing_extras::view(&self.text_extras, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::TextExtras), dialog));
         }
-        if let Some(dialog) = crate::mq2::view(&self.mq2, self.ctx()) {
-            layers = layers.push(self.popup(L(Layer::Mq2), dialog));
+        if let Some(dialog) = crate::compose_extras::view(&self.compose_extras, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::ComposeExtras), dialog));
         }
-        if let Some(dialog) = crate::mq3::view(&self.mq3, self.ctx()) {
-            layers = layers.push(self.popup(L(Layer::Mq3), dialog));
+        if let Some(dialog) = crate::reply_extras::view(&self.reply_extras, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::ReplyExtras), dialog));
         }
-        if let Some(dialog) = crate::mq5_compare::view(&self.mq5.compare, self.ctx()) {
-            layers = layers.push(self.popup(L(Layer::Mq5Compare), dialog));
+        if let Some(dialog) = crate::image_compare::view(&self.inspect_tools.compare, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::ImageCompare), dialog));
         }
         if let Some(dialog) = crate::larpcord::view(&self.larpcord, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::LarpCord), dialog));
@@ -590,11 +592,11 @@ impl App {
         if let Some(dialog) = crate::backy::popout_view(self) {
             layers = layers.push(self.popup(L(Layer::BackyActivity), dialog));
         }
-        if let Some(dialog) = crate::mq8b::view(&self.mq8b, self.ctx()) {
-            layers = layers.push(self.popup(L(Layer::Mq8b), dialog));
+        if let Some(dialog) = crate::channel_extras::view(&self.channel_extras, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::ChannelExtras), dialog));
         }
-        if let Some(dialog) = crate::mr3::view(self) {
-            layers = layers.push(self.popup(L(Layer::Mr3), dialog));
+        if let Some(dialog) = crate::fun_extras::view(self) {
+            layers = layers.push(self.popup(L(Layer::FunExtras), dialog));
         }
         if let Some(dialog) = crate::secret_chat::view(self.secret_chat.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::SecretChat), dialog));
@@ -788,7 +790,7 @@ impl App {
         }
         // Window Material's backdrop shows where nothing is drawn; Black
         // Glass's through its chat's glass ground.
-        if let Some(ground) = crate::mq10::clear_ground(self) {
+        if let Some(ground) = crate::look_extras::clear_ground(self) {
             return iced::theme::Style {
                 background_color: ground,
                 text_color: self.theme.text,
@@ -838,9 +840,9 @@ impl App {
         crate::terminal::set_active(crate::terminal::on(&self.theme));
         crate::theme_kits::set_icon_pack(crate::theme_kits::icon_pack(&self.theme.id));
         crate::icon_skins::apply_pack(&self.layout.prefs);
-        // Retro Discord's face, while its theme is shown (`mr3_retro.rs`).
+        // Retro Discord's face, while its theme is shown (`retro_discord.rs`).
         choose_face(
-            crate::mr3_retro::face(&self.layout.prefs, &self.theme.id)
+            crate::retro_discord::face(&self.layout.prefs, &self.theme.id)
                 .unwrap_or_else(|| fonts::UiFace::of_theme(&self.theme.id)),
         );
     }
@@ -907,15 +909,15 @@ impl App {
     /// paint with; the one before, unless it's the same.
     fn wear(&mut self, theme: Theme) -> Option<Theme> {
         crate::backdrop::follow_theme(self);
-        let theme = crate::mq10::restyle(self, theme);
+        let theme = crate::look_extras::restyle(self, theme);
         let theme = crate::colour_theme::restyle(self, theme);
         backcord_iced_kit::style::set_shade(theme.dim);
         crate::access::follow(&theme);
         self.theme_solid = theme.clone();
         self.theme_over = crate::backdrop::menus(self, theme.clone());
         let theme = crate::backdrop::see_through(self, theme);
-        let theme = crate::mq10::see_through(self, theme);
-        let theme = crate::mr3_fx::see_through(self, theme);
+        let theme = crate::look_extras::see_through(self, theme);
+        let theme = crate::shader_background::see_through(self, theme);
         let theme = crate::theme_kits::see_through(self, theme);
         let theme = crate::colour_theme::see_through(self, theme);
         if theme == self.theme {

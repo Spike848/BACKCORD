@@ -192,9 +192,11 @@ fn a_muted_servers_and_unlisted_channels_are_stepped_to_only_for_a_mention() {
     assert!(reached(&mut app, true, false, 1), "a mention counts anyway");
     assert!(reached(&mut app, false, true, 1));
     // Muted Badges shows a muted server's dot on the rail.
-    use crate::settings::mp3_plugins::Mp3;
+    use crate::settings::view_extras_page::ViewExtras;
     let prefs = &mut app.layout.prefs;
-    prefs.mp3_on.insert(Mp3::MutedBadges.key().into(), true);
+    prefs
+        .mp3_on
+        .insert(ViewExtras::MutedBadges.key().into(), true);
     prefs
         .mp3_text
         .insert("muted_server_unread".into(), "1".into());

@@ -236,7 +236,7 @@ pub(crate) fn received(result: std::io::Result<usize>) -> std::io::Result<Option
 }
 
 /// A socket failure that passes: buffers full or an ICMP error from earlier.
-/// Voice Relay's pump (`mr1_relay.rs`) passes the same ones.
+/// Voice Relay's pump (`voice_relay.rs`) passes the same ones.
 pub(crate) fn passing(error: &std::io::Error) -> bool {
     use std::io::ErrorKind;
     full(error)
@@ -632,7 +632,7 @@ pub(crate) struct Connection {
     pub udp: Arc<UdpSocket>,
     pub inbox: Inbox,
     /// Voice Relay's pump, while the call goes through it.
-    pub relay: Option<crate::mr1_relay::Relay>,
+    pub relay: Option<crate::voice_relay::Relay>,
     /// Quality of Service's mark on what the socket sends.
     _marked: Option<crate::qos::Marked>,
     pub transport: Transport,
@@ -672,7 +672,7 @@ impl Connection {
     pub fn relay_ended(&self) -> bool {
         self.relay
             .as_ref()
-            .is_some_and(crate::mr1_relay::Relay::ended)
+            .is_some_and(crate::voice_relay::Relay::ended)
     }
 
     /// Identifies, offers `codecs`, and agrees encryption. DAVE starts
@@ -765,8 +765,8 @@ impl Connection {
                 .as_u64()
                 .map_or(ssrc.wrapping_add(2), |ssrc| ssrc as u32);
 
-            // Straight, or through Voice Relay's SOCKS5 relay (`mr1_relay.rs`).
-            let (udp, relay, (address, port)) = crate::mr1_relay::connect(ip, port, ssrc).await?;
+            // Straight, or through Voice Relay's SOCKS5 relay (`voice_relay.rs`).
+            let (udp, relay, (address, port)) = crate::voice_relay::connect(ip, port, ssrc).await?;
             send_json(
                 &mut ws,
                 1,

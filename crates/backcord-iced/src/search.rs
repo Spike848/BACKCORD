@@ -1254,7 +1254,7 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
             result.room.clone(),
             result.found.message.item.clone(),
         ));
-        let reply = crate::mp1::search_reply(cx, &result.room, &result.found.message.item);
+        let reply = crate::chat_extras::search_reply(cx, &result.room, &result.found.message.item);
         entry = entry.push(crate::found::found_reply_view(
             cx,
             Some(&result.room),

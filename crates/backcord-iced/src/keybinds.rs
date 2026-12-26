@@ -66,7 +66,7 @@ impl Keybinds {
 /// activity, and none unassigned, switched off or without keys.
 pub fn watched(layout: &Layout) -> Vec<Watched> {
     // Input Mode per Channel's rule for the call comes first.
-    let talking = crate::mp4_voice::push_to_talk(layout.voice.input_mode == InputMode::PushToTalk);
+    let talking = crate::call_rules::push_to_talk(layout.voice.input_mode == InputMode::PushToTalk);
     let talk = layout
         .voice
         .push_to_talk_key
@@ -222,7 +222,7 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
                 InputMode::VoiceActivity => InputMode::PushToTalk,
             };
             // The call's own rule stays first.
-            backcord_core::push_to_talk::set_on(crate::mp4_voice::push_to_talk(
+            backcord_core::push_to_talk::set_on(crate::call_rules::push_to_talk(
                 voice.input_mode == InputMode::PushToTalk,
             ));
             crate::layout::store(app.client.root(), "input_mode", voice.input_mode);
@@ -271,8 +271,8 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
         // In a call or not: out of one it speaks here only.
         Action::ToggleTtsPanel => crate::tts_panel::update(app, crate::tts_panel::Event::Keybind),
         Action::ShowWindow => to_front(app),
-        Action::NextAccount => crate::mp5_keys::switch_account(app, true),
-        Action::PreviousAccount => crate::mp5_keys::switch_account(app, false),
+        Action::NextAccount => crate::account_keys::switch_account(app, true),
+        Action::PreviousAccount => crate::account_keys::switch_account(app, false),
         Action::ToggleCamera
         | Action::SaveClip
         | Action::SaveScreenshot
@@ -291,7 +291,7 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
 }
 
 /// A keybind's action run from elsewhere, as its key going down runs it
-/// (Command-Line Actions, `mq11.rs`).
+/// (Command-Line Actions, `system_tools.rs`).
 pub(crate) fn run_action(app: &mut App, action: Action) -> Task<Message> {
     toggled(app, action)
 }

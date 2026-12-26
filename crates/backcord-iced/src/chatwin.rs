@@ -32,7 +32,7 @@ use backcord_core::{
     application::{Action, DiscordLink},
     backcord_discord::{
         kept_file,
-        mr4_rest::is_snowflake,
+        outside_window_rest::is_snowflake,
         service::{REFUSED_LOGIN, arm_timed_for, disarm_timed_for},
     },
     extras::TimedAsk,
@@ -821,7 +821,7 @@ pub fn layout(mut layout: Layout) -> Layout {
 /// Gift Auto Redeem and Auto-Save Files, Channel Bridge and Giveaway
 /// Joiner, and the "mq" plug-ins that drive the desktop or a device
 /// (Discord Status and Voice State Export leave a chat window alone
-/// themselves, in `mp6.rs`, and so do most "mq" ones in their modules).
+/// themselves, in `small_tools.rs`, and so do most "mq" ones in their modules).
 /// What changes how a message is written or sent stays as it is: Secret
 /// Guard, Undo Send and Confirm Mass Mentions among it.
 fn chat_layout(layout: &mut Layout) {
@@ -863,7 +863,7 @@ fn chat_layout(layout: &mut Layout) {
     prefs.mutual_scanner = Some(false);
     prefs
         .mq3_on
-        .remove(crate::settings::mq3_plugins::Mq3::SavedGroups.key());
+        .remove(crate::settings::reply_extras_page::ReplyExtras::SavedGroups.key());
     {
         use crate::settings::people_plus::Switch;
         for switch in [Switch::Streaks, Switch::RememberYou] {
@@ -873,49 +873,59 @@ fn chat_layout(layout: &mut Layout) {
     // A gift is redeemed once and a file saved once: by the main window.
     prefs
         .mp5_on
-        .remove(crate::settings::mp5_plugins::Mp5::GiftRedeem.key());
+        .remove(crate::settings::guard_extras_page::GuardExtras::GiftRedeem.key());
     prefs
         .mp2_on
-        .remove(crate::settings::mp2_plugins::Mp2::AutoSaveFiles.key());
+        .remove(crate::settings::text_extras_page::TextExtras::AutoSaveFiles.key());
     // A message is bridged once and a giveaway joined once, and the
     // lights, the Stream Deck, the MCP server, the media keys, the lyrics
     // in the status, the mixer, the controller and the memory ceiling
     // answer to one window.
     {
         use crate::settings::{
-            mq4_plugins::Mq4, mq5_plugins::Mq5, mq6_plugins::Mq6, mq9_plugins::Mq9,
-            mq10_plugins::Mq10, mq11_plugins::Mq11, mr1_plugins::Mr1, mr4_plugins::Mr4,
+            automation_extras_page::AutomationExtras, call_extras_page::CallExtras,
+            call_tools_page::CallTools, inspect_tools_page::InspectTools,
+            look_extras_page::LookExtras, outside_services_page::OutsideServices,
+            outside_window_page::OutsideWindow, system_tools_page::SystemTools,
         };
-        prefs.mq9_on.remove(Mq9::ChannelBridge.key());
-        prefs.mq9_on.remove(Mq9::GiveawayJoiner.key());
-        for plugin in [Mq4::Aurora, Mq4::StreamDeck, Mq4::Mcp] {
+        prefs.mq9_on.remove(AutomationExtras::ChannelBridge.key());
+        prefs.mq9_on.remove(AutomationExtras::GiveawayJoiner.key());
+        for plugin in [
+            OutsideServices::Aurora,
+            OutsideServices::StreamDeck,
+            OutsideServices::Mcp,
+        ] {
             prefs.mq4_on.remove(plugin.key());
         }
-        for plugin in [Mq5::LyricStatus, Mq5::MediaControls] {
+        for plugin in [InspectTools::LyricStatus, InspectTools::MediaControls] {
             prefs.mq5_on.remove(plugin.key());
         }
-        prefs.mq6_on.remove(Mq6::PriorityDucking.key());
-        prefs.mq10_on.remove(Mq10::Controller.key());
-        prefs.mq11_on.remove(Mq11::MemoryCeiling.key());
+        prefs.mq6_on.remove(CallExtras::PriorityDucking.key());
+        prefs.mq10_on.remove(LookExtras::Controller.key());
+        prefs.mq11_on.remove(SystemTools::MemoryCeiling.key());
         // Share to a Browser's server goes with the main window's shares.
         prefs
             .mr2_on
-            .remove(crate::settings::mr2_plugins::Mr2::BrowserShare.key());
+            .remove(crate::settings::web_extras_page::WebExtras::BrowserShare.key());
         // The calls' tools are the main window's, as its calls are.
-        for plugin in [Mr1::MicVst, Mr1::QuietCall, Mr1::VoiceRelay] {
+        for plugin in [
+            CallTools::MicVst,
+            CallTools::QuietCall,
+            CallTools::VoiceRelay,
+        ] {
             prefs.mr1_on.remove(plugin.key());
         }
         // Animated Background's GPU work is the main window's alone.
         prefs
             .mr3_on
-            .remove(crate::settings::mr3_plugins::Mr3::Background.key());
+            .remove(crate::settings::fun_extras_page::FunExtras::Background.key());
         // Bot Manager's bots run in the main window's BACKCORD only.
         prefs
             .mr5_on
-            .remove(crate::settings::mr5_plugins::Mr5::BotManager.key());
+            .remove(crate::settings::developer_tools_page::DeveloperTools::BotManager.key());
         // IRC Bridge listens and Folder Mirror sends once: from the main
         // window.
-        for plugin in [Mr4::IrcBridge, Mr4::FolderMirror] {
+        for plugin in [OutsideWindow::IrcBridge, OutsideWindow::FolderMirror] {
             prefs.mr4_on.remove(plugin.key());
         }
     }
@@ -2096,7 +2106,7 @@ mod tests {
         layout.prefs.confirm_mentions = Some(true);
         layout.prefs.send_trail = Some(true);
         layout.prefs.mutual_scanner = Some(true);
-        let saved_groups = crate::settings::mq3_plugins::Mq3::SavedGroups.key();
+        let saved_groups = crate::settings::reply_extras_page::ReplyExtras::SavedGroups.key();
         layout.prefs.mq3_on.insert(saved_groups.into(), true);
         chat_layout(&mut layout);
         assert_eq!(layout.last_voice, None, "the main window's call stays its");

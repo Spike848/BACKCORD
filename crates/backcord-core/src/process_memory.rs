@@ -43,7 +43,7 @@ pub fn rows(named: u64) -> Vec<Row> {
     }
     #[cfg(not(windows))]
     let _ = named;
-    if let Some(reading) = crate::mq11_memory::read() {
+    if let Some(reading) = crate::memory_ceiling::read() {
         rows.push(Row::sum(AREA, "Working set", reading.now).part());
     }
     rows

@@ -34,6 +34,7 @@ use crate::{
 
 mod auto_delete;
 pub mod automate;
+pub mod automations;
 mod badge_farm;
 #[cfg(test)]
 mod bench;
@@ -47,7 +48,6 @@ mod marks;
 mod member_harvest;
 mod member_lists;
 mod member_search;
-pub mod mq9_auto;
 mod new_servers;
 pub mod own_people;
 mod publisher;
@@ -8453,14 +8453,14 @@ impl Discord {
 
     /// Game Mentions: the games Discord's game search finds for `query`, as
     /// it answers: `[{id, name, icon}]`.
-    pub async fn mq3_game_search(&self, query: &str) -> Result<Value> {
+    pub async fn reply_extras_game_search(&self, query: &str) -> Result<Value> {
         self.api.games_autocomplete(query).await
     }
 
     /// Game Mentions: the games with these ids, at most
     /// [`crate::widgets::GAMES_AT_ONCE`], as Discord answers: each with its
     /// summary, companies and websites; those it doesn't know left out.
-    pub async fn mq3_games(&self, ids: &[&str]) -> Result<Value> {
+    pub async fn game_mentions(&self, ids: &[&str]) -> Result<Value> {
         self.api.games(ids).await
     }
 
@@ -8470,29 +8470,34 @@ impl Discord {
         self.api.set_hypesquad(house).await
     }
 
-    /// Developer Portal's requests (`mr5`): the account's applications,
+    /// Developer Portal's requests (`developer_tools`): the account's applications,
     /// their bots and its teams, on the developer portal's own routes
-    /// (`mr5_paths`); any other is refused. When Discord holds one back for
+    /// (`developer_portal_paths`); any other is refused. When Discord holds one back for
     /// two-factor authentication, it asks as Discord's client does.
-    pub async fn mr5_dev(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+    pub async fn developer_tools_dev(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value> {
         anyhow::ensure!(
-            crate::mr5_paths::allowed(method, path),
+            crate::developer_portal_paths::allowed(method, path),
             "not a request Developer Portal makes"
         );
-        self.stepping_up(|| self.api.mr5_dev(method, path, body))
+        self.stepping_up(|| self.api.developer_tools_dev(method, path, body))
             .await
     }
 
-    /// The "mq8b" plug-ins' reads: a channel's conversation summaries,
+    /// The "channel_extras" plug-ins' reads: a channel's conversation summaries,
     /// a server's profile, its Server Hub and its widgets' data, and games'
     /// names. Any other path is refused, so the window can't ask Discord
     /// for anything else this way.
-    pub async fn mq8b_read(&self, path: &str) -> Result<Value> {
+    pub async fn channel_extras_read(&self, path: &str) -> Result<Value> {
         anyhow::ensure!(
-            crate::mq8b_paths::allowed(path),
+            crate::channel_extras_paths::allowed(path),
             "not a path these plug-ins read"
         );
-        self.api.mq8b_read(path).await
+        self.api.channel_extras_read(path).await
     }
 
     /// Sets which reactions to this account's messages notify it, for every

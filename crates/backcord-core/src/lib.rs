@@ -29,6 +29,7 @@ pub use audio_io::{
     Endpoint, Endpoints, Health, glitches, health, set_windows_effects, silence_audio,
     watch_devices, windows_effects,
 };
+pub mod audio_scope;
 pub mod backend;
 pub mod badge_spoofer;
 pub mod blocks;
@@ -117,7 +118,6 @@ pub mod metadata_scan;
 pub mod meter;
 pub mod mic_gain;
 pub mod moving_crop;
-pub mod mp3_scope;
 #[cfg(feature = "discord")]
 pub mod mutual_scanner;
 pub mod name_search;
@@ -147,60 +147,49 @@ pub mod wellbeing;
 pub use backcord_discord::platforms;
 #[cfg(feature = "discord")]
 pub mod activity_host;
+pub mod authenticator;
 pub mod badge_farm;
 pub mod boomerang;
+pub mod bot_manager;
 #[cfg(feature = "discord")]
 pub mod botlogin;
+pub mod browser_share;
+pub mod camera_image;
 #[cfg(feature = "discord")]
 pub mod dearrow;
 #[cfg(feature = "discord")]
+pub mod folder_mirror;
+#[cfg(feature = "discord")]
 pub mod friend_link;
+pub mod gif_converter;
+#[cfg(feature = "discord")]
+pub mod headless_mode;
+#[cfg(feature = "discord")]
+pub mod headless_panel;
 pub mod henchmen;
+pub mod hide_eyes;
 mod icc;
 pub mod identity;
+pub mod image_extras;
+pub mod invidious;
+#[cfg(feature = "discord")]
+pub mod irc_bridge;
+pub mod last_notified;
 pub mod local_media;
 pub mod localedit_status;
+pub mod lyrics_status;
 #[cfg(feature = "discord")]
 pub mod media_sessions;
-pub mod mp5_invidious;
-pub mod mq1;
-pub mod mq11_integrity;
-pub mod mq11_memory;
-pub mod mq11_totp;
-pub mod mq11_vless;
-pub mod mq2_gif;
+pub mod memory_ceiling;
 #[cfg(feature = "discord")]
-pub mod mq4_preview;
-pub mod mq5_lyrics;
-pub mod mq5_mpris;
-pub mod mq5_regex;
-pub mod mq6_duck;
-pub mod mq6_nat;
-pub mod mq7_camera;
-pub mod mq7_notify;
-pub mod mq8b_music;
-pub mod mr1_quiet;
+pub mod microphone_vst;
+pub mod mpris;
 #[cfg(feature = "discord")]
-pub mod mr1_vst;
-pub mod mr2_eyes;
-pub mod mr2_page;
-pub mod mr2_webshare;
-pub mod mr2_youtube;
-#[cfg(feature = "discord")]
-pub mod mr3_playground;
-#[cfg(feature = "discord")]
-pub mod mr4_cli;
-#[cfg(feature = "discord")]
-pub mod mr4_headless;
-#[cfg(feature = "discord")]
-pub mod mr4_irc;
-#[cfg(feature = "discord")]
-pub mod mr4_mirror;
-#[cfg(feature = "discord")]
-pub mod mr4_panel;
-pub mod mr4_prefs;
-pub mod mr5_bots;
+pub mod music_preview;
 pub mod narrator;
+pub mod nat_check;
+pub mod outside_window_prefs;
+pub mod page_preview;
 pub mod people_plus;
 pub mod perf;
 pub mod pitch;
@@ -209,15 +198,21 @@ pub mod playback;
 #[cfg(feature = "discord")]
 mod played;
 #[cfg(feature = "discord")]
+pub mod playground_sandbox;
+#[cfg(feature = "discord")]
 pub mod plugin_url;
 #[cfg(feature = "discord")]
 pub mod plugins;
+pub mod priority_ducking;
 pub mod process_memory;
+pub mod profile_music;
 pub mod push_to_talk;
 pub mod quests;
 pub mod quick_tools;
+pub mod quiet_call;
 #[cfg(feature = "discord")]
 pub mod recorder;
+pub mod regex_tester;
 pub mod relationship_alerts;
 #[cfg(feature = "discord")]
 pub mod ring;
@@ -226,6 +221,8 @@ pub mod risky_tools;
 pub mod room;
 pub mod runtime;
 pub mod saved_files;
+#[cfg(feature = "discord")]
+pub mod scriptable_mode;
 pub mod search_words;
 #[cfg(feature = "matrix")]
 pub mod session;
@@ -236,6 +233,7 @@ pub mod spelling;
 pub mod spill;
 pub mod split;
 pub mod spoiler;
+pub mod startup_integrity;
 pub mod still;
 #[cfg(feature = "discord")]
 pub mod stream_audio;
@@ -263,6 +261,7 @@ pub mod video;
 mod video_in;
 #[cfg(feature = "discord")]
 pub mod video_player;
+pub mod vless_tunnel;
 pub mod voice;
 pub mod voice_compressor;
 pub mod voice_deesser;
@@ -278,6 +277,7 @@ pub mod volume;
 mod wanted;
 pub mod watch_alerts;
 pub mod web_video;
+pub mod youtube_ad_block;
 pub mod zoom;
 
 /// Install the TLS provider before starting Matrix or calling services.

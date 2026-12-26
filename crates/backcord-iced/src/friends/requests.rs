@@ -159,7 +159,7 @@ pub(super) fn by_date(rows: &mut RequestRows<'_>, newest: bool) {
 pub fn requests_screen<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let state = ctx.state;
     let mut rows = request_rows(state, ctx.layout.prefs.twelve_hour_clock);
-    if let Some(newest) = crate::settings::mp4_plugins::friends_by_date(&ctx.layout.prefs) {
+    if let Some(newest) = crate::settings::call_rules_page::friends_by_date(&ctx.layout.prefs) {
         by_date(&mut rows, newest);
     }
     if rows.incoming.is_empty() && rows.sent.is_empty() && rows.spam.is_empty() {
@@ -268,7 +268,7 @@ pub(super) fn request_item<'a>(
         _ => about,
     };
     // Sort Friends by Date: when the request was sent, after it.
-    let sent = crate::settings::mp4_plugins::friend_date(&ctx.layout.prefs, request.since);
+    let sent = crate::settings::call_rules_page::friend_date(&ctx.layout.prefs, request.since);
     let under: std::borrow::Cow<'a, str> = if sent.is_empty() {
         under.into()
     } else {

@@ -219,7 +219,7 @@ pub(super) fn invite_card<'a>(
     if let Some(button) = button {
         line = line.push(button);
     }
-    let ground = crate::mq10::glass_card(theme, theme.sidebar);
+    let ground = crate::look_extras::glass_card(theme, theme.sidebar);
     container(
         container(row![
             // Holds the card at least INVITE_CARD tall, as estimated.

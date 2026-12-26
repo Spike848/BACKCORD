@@ -1477,11 +1477,12 @@ fn risky(inner: &str) -> Option<crate::settings::Risky> {
 /// to, in English for `i18n::tr`.
 pub fn plugin_name(key: &str, inner: &str) -> Option<&'static str> {
     use crate::settings::{
-        look_plugins, mp1_settings, mp2_plugins, mp3_plugins, mp4_plugins, mp5_plugins,
-        mp6_plugins, mq1_plugins, mq2_plugins, mq3_plugins, mq4_plugins, mq5_plugins, mq6_plugins,
-        mq7_plugins, mq8b_plugins, mq9_plugins, mq10_plugins, mq11_plugins, mr1_plugins,
-        mr2_plugins, mr3_plugins, mr4_plugins, mr5_plugins, people_plus, presence_plugins,
-        tool_plugins,
+        automation_extras_page, call_extras_page, call_rules_page, call_tools_page,
+        channel_extras_page, chat_extras_page, compose_extras_page, developer_tools_page,
+        fun_extras_page, guard_extras_page, image_extras_page, inspect_tools_page,
+        look_extras_page, look_plugins, outside_services_page, outside_window_page, people_plus,
+        presence_plugins, reply_extras_page, small_tools_page, sound_extras_page,
+        system_tools_page, text_extras_page, tool_plugins, view_extras_page, web_extras_page,
     };
     if RISKY.contains(&key) {
         return risky(inner).map(|risky| risky.name());
@@ -1495,7 +1496,7 @@ pub fn plugin_name(key: &str, inner: &str) -> Option<&'static str> {
         };
     }
     match key {
-        "mp1_on" | "mp1_text" => mp1_settings::Switch::ALL
+        "mp1_on" | "mp1_text" => chat_extras_page::Switch::ALL
             .into_iter()
             .find(|switch| switch.key() == owner)
             .map(|switch| switch.card().0),
@@ -1507,27 +1508,27 @@ pub fn plugin_name(key: &str, inner: &str) -> Option<&'static str> {
         "tools_on" | "tools_text" => name!(tool_plugins::Tool::ALL),
         "presence_on" | "presence_text" => name!(presence_plugins::Plugin::ALL),
         "look_on" | "look_text" => name!(look_plugins::Look::ALL),
-        "mp2_on" | "mp2_text" => name!(mp2_plugins::Mp2::ALL),
-        "mp3_on" | "mp3_text" => name!(mp3_plugins::Mp3::ALL),
-        "mp4_on" | "mp4_text" => name!(mp4_plugins::Mp4::ALL),
-        "mp5_on" | "mp5_text" => name!(mp5_plugins::Mp5::ALL),
-        "mp6_on" | "mp6_text" => name!(mp6_plugins::Mp6::ALL),
-        "mq1_on" | "mq1_text" => name!(mq1_plugins::Mq1::ALL),
-        "mq2_on" | "mq2_text" => name!(mq2_plugins::Mq2::ALL),
-        "mq3_on" | "mq3_text" => name!(mq3_plugins::Mq3::ALL),
-        "mq4_on" | "mq4_text" => name!(mq4_plugins::Mq4::ALL),
-        "mq5_on" | "mq5_text" => name!(mq5_plugins::Mq5::ALL),
-        "mq6_on" | "mq6_text" => name!(mq6_plugins::Mq6::ALL),
-        "mq7_on" | "mq7_text" => name!(mq7_plugins::Mq7::ALL),
-        "mq8b_on" | "mq8b_text" => name!(mq8b_plugins::Mq8b::ALL),
-        "mq9_on" | "mq9_text" => name!(mq9_plugins::Mq9::ALL),
-        "mq10_on" | "mq10_text" => name!(mq10_plugins::Mq10::ALL),
-        "mq11_on" | "mq11_text" => name!(mq11_plugins::Mq11::ALL),
-        "mr1_on" | "mr1_text" => name!(mr1_plugins::Mr1::ALL),
-        "mr2_on" | "mr2_text" => name!(mr2_plugins::Mr2::ALL),
-        "mr3_on" | "mr3_text" => name!(mr3_plugins::Mr3::ALL),
-        "mr4_on" | "mr4_text" => name!(mr4_plugins::Mr4::ALL),
-        "mr5_on" | "mr5_text" => name!(mr5_plugins::Mr5::ALL),
+        "mp2_on" | "mp2_text" => name!(text_extras_page::TextExtras::ALL),
+        "mp3_on" | "mp3_text" => name!(view_extras_page::ViewExtras::ALL),
+        "mp4_on" | "mp4_text" => name!(call_rules_page::CallRules::ALL),
+        "mp5_on" | "mp5_text" => name!(guard_extras_page::GuardExtras::ALL),
+        "mp6_on" | "mp6_text" => name!(small_tools_page::SmallTools::ALL),
+        "mq1_on" | "mq1_text" => name!(image_extras_page::ImageExtras::ALL),
+        "mq2_on" | "mq2_text" => name!(compose_extras_page::ComposeExtras::ALL),
+        "mq3_on" | "mq3_text" => name!(reply_extras_page::ReplyExtras::ALL),
+        "mq4_on" | "mq4_text" => name!(outside_services_page::OutsideServices::ALL),
+        "mq5_on" | "mq5_text" => name!(inspect_tools_page::InspectTools::ALL),
+        "mq6_on" | "mq6_text" => name!(call_extras_page::CallExtras::ALL),
+        "mq7_on" | "mq7_text" => name!(sound_extras_page::SoundExtras::ALL),
+        "mq8b_on" | "mq8b_text" => name!(channel_extras_page::ChannelExtras::ALL),
+        "mq9_on" | "mq9_text" => name!(automation_extras_page::AutomationExtras::ALL),
+        "mq10_on" | "mq10_text" => name!(look_extras_page::LookExtras::ALL),
+        "mq11_on" | "mq11_text" => name!(system_tools_page::SystemTools::ALL),
+        "mr1_on" | "mr1_text" => name!(call_tools_page::CallTools::ALL),
+        "mr2_on" | "mr2_text" => name!(web_extras_page::WebExtras::ALL),
+        "mr3_on" | "mr3_text" => name!(fun_extras_page::FunExtras::ALL),
+        "mr4_on" | "mr4_text" => name!(outside_window_page::OutsideWindow::ALL),
+        "mr5_on" | "mr5_text" => name!(developer_tools_page::DeveloperTools::ALL),
         _ => None,
     }
 }
@@ -1599,11 +1600,12 @@ mod tests {
     #[test]
     fn every_plugin_is_named() {
         use crate::settings::{
-            Risky, look_plugins, mp1_settings, mp2_plugins, mp3_plugins, mp4_plugins, mp5_plugins,
-            mp6_plugins, mq1_plugins, mq2_plugins, mq3_plugins, mq4_plugins, mq5_plugins,
-            mq6_plugins, mq7_plugins, mq8b_plugins, mq9_plugins, mq10_plugins, mq11_plugins,
-            mr1_plugins, mr2_plugins, mr3_plugins, mr4_plugins, mr5_plugins, people_plus,
-            presence_plugins, tool_plugins,
+            Risky, automation_extras_page, call_extras_page, call_rules_page, call_tools_page,
+            channel_extras_page, chat_extras_page, compose_extras_page, developer_tools_page,
+            fun_extras_page, guard_extras_page, image_extras_page, inspect_tools_page,
+            look_extras_page, look_plugins, outside_services_page, outside_window_page,
+            people_plus, presence_plugins, reply_extras_page, small_tools_page, sound_extras_page,
+            system_tools_page, text_extras_page, tool_plugins, view_extras_page, web_extras_page,
         };
         macro_rules! check {
             ($map:expr, $all:expr) => {
@@ -1618,31 +1620,31 @@ mod tests {
         }
         check!("tools_on", tool_plugins::Tool::ALL);
         check!("presence_on", presence_plugins::Plugin::ALL);
-        check!("mp1_on", mp1_settings::Switch::ALL);
+        check!("mp1_on", chat_extras_page::Switch::ALL);
         check!("look_on", look_plugins::Look::ALL);
         check!("people_plus", people_plus::ALL);
         check!("tweaks", backcord_core::tweaks::Tweak::ALL);
-        check!("mp2_on", mp2_plugins::Mp2::ALL);
-        check!("mp3_on", mp3_plugins::Mp3::ALL);
-        check!("mp4_on", mp4_plugins::Mp4::ALL);
-        check!("mp5_on", mp5_plugins::Mp5::ALL);
-        check!("mp6_on", mp6_plugins::Mp6::ALL);
-        check!("mq1_on", mq1_plugins::Mq1::ALL);
-        check!("mq2_on", mq2_plugins::Mq2::ALL);
-        check!("mq3_on", mq3_plugins::Mq3::ALL);
-        check!("mq4_on", mq4_plugins::Mq4::ALL);
-        check!("mq5_on", mq5_plugins::Mq5::ALL);
-        check!("mq6_on", mq6_plugins::Mq6::ALL);
-        check!("mq7_on", mq7_plugins::Mq7::ALL);
-        check!("mq8b_on", mq8b_plugins::Mq8b::ALL);
-        check!("mq9_on", mq9_plugins::Mq9::ALL);
-        check!("mq10_on", mq10_plugins::Mq10::ALL);
-        check!("mq11_on", mq11_plugins::Mq11::ALL);
-        check!("mr1_on", mr1_plugins::Mr1::ALL);
-        check!("mr2_on", mr2_plugins::Mr2::ALL);
-        check!("mr3_on", mr3_plugins::Mr3::ALL);
-        check!("mr4_on", mr4_plugins::Mr4::ALL);
-        check!("mr5_on", mr5_plugins::Mr5::ALL);
+        check!("mp2_on", text_extras_page::TextExtras::ALL);
+        check!("mp3_on", view_extras_page::ViewExtras::ALL);
+        check!("mp4_on", call_rules_page::CallRules::ALL);
+        check!("mp5_on", guard_extras_page::GuardExtras::ALL);
+        check!("mp6_on", small_tools_page::SmallTools::ALL);
+        check!("mq1_on", image_extras_page::ImageExtras::ALL);
+        check!("mq2_on", compose_extras_page::ComposeExtras::ALL);
+        check!("mq3_on", reply_extras_page::ReplyExtras::ALL);
+        check!("mq4_on", outside_services_page::OutsideServices::ALL);
+        check!("mq5_on", inspect_tools_page::InspectTools::ALL);
+        check!("mq6_on", call_extras_page::CallExtras::ALL);
+        check!("mq7_on", sound_extras_page::SoundExtras::ALL);
+        check!("mq8b_on", channel_extras_page::ChannelExtras::ALL);
+        check!("mq9_on", automation_extras_page::AutomationExtras::ALL);
+        check!("mq10_on", look_extras_page::LookExtras::ALL);
+        check!("mq11_on", system_tools_page::SystemTools::ALL);
+        check!("mr1_on", call_tools_page::CallTools::ALL);
+        check!("mr2_on", web_extras_page::WebExtras::ALL);
+        check!("mr3_on", fun_extras_page::FunExtras::ALL);
+        check!("mr4_on", outside_window_page::OutsideWindow::ALL);
+        check!("mr5_on", developer_tools_page::DeveloperTools::ALL);
         for risky in Risky::ALL {
             assert_ne!(rule("risky_on", Some(risky.key())), Safe);
             for (field, ..) in risky.fields() {
@@ -1681,29 +1683,29 @@ mod tests {
         for (map, source) in [
             ("tools_on", include_str!("../pages/tool_plugins.rs")),
             ("presence_on", include_str!("../pages/presence_plugins.rs")),
-            ("mp1_on", include_str!("../pages/mp1_settings.rs")),
+            ("mp1_on", include_str!("../pages/chat_extras_page.rs")),
             ("look_on", include_str!("../pages/look_plugins.rs")),
-            ("mp2_on", include_str!("../pages/mp2_plugins.rs")),
-            ("mp3_on", include_str!("../pages/mp3_plugins.rs")),
-            ("mp4_on", include_str!("../pages/mp4_plugins.rs")),
-            ("mp5_on", include_str!("../pages/mp5_plugins.rs")),
-            ("mp6_on", include_str!("../pages/mp6_plugins.rs")),
-            ("mq1_on", include_str!("../pages/mq1_plugins.rs")),
-            ("mq2_on", include_str!("../pages/mq2_plugins.rs")),
-            ("mq3_on", include_str!("../pages/mq3_plugins.rs")),
-            ("mq4_on", include_str!("../pages/mq4_plugins.rs")),
-            ("mq5_on", include_str!("../pages/mq5_plugins.rs")),
-            ("mq6_on", include_str!("../pages/mq6_plugins.rs")),
-            ("mq7_on", include_str!("../pages/mq7_plugins.rs")),
-            ("mq8b_on", include_str!("../pages/mq8b_plugins.rs")),
-            ("mq9_on", include_str!("../pages/mq9_plugins.rs")),
-            ("mq10_on", include_str!("../pages/mq10_plugins.rs")),
-            ("mq11_on", include_str!("../pages/mq11_plugins.rs")),
-            ("mr1_on", include_str!("../pages/mr1_plugins.rs")),
-            ("mr2_on", include_str!("../pages/mr2_plugins.rs")),
-            ("mr3_on", include_str!("../pages/mr3_plugins.rs")),
-            ("mr4_on", include_str!("../pages/mr4_plugins.rs")),
-            ("mr5_on", include_str!("../pages/mr5_plugins.rs")),
+            ("mp2_on", include_str!("../pages/text_extras_page.rs")),
+            ("mp3_on", include_str!("../pages/view_extras_page.rs")),
+            ("mp4_on", include_str!("../pages/call_rules_page.rs")),
+            ("mp5_on", include_str!("../pages/guard_extras_page.rs")),
+            ("mp6_on", include_str!("../pages/small_tools_page.rs")),
+            ("mq1_on", include_str!("../pages/image_extras_page.rs")),
+            ("mq2_on", include_str!("../pages/compose_extras_page.rs")),
+            ("mq3_on", include_str!("../pages/reply_extras_page.rs")),
+            ("mq4_on", include_str!("../pages/outside_services_page.rs")),
+            ("mq5_on", include_str!("../pages/inspect_tools_page.rs")),
+            ("mq6_on", include_str!("../pages/call_extras_page.rs")),
+            ("mq7_on", include_str!("../pages/sound_extras_page.rs")),
+            ("mq8b_on", include_str!("../pages/channel_extras_page.rs")),
+            ("mq9_on", include_str!("../pages/automation_extras_page.rs")),
+            ("mq10_on", include_str!("../pages/look_extras_page.rs")),
+            ("mq11_on", include_str!("../pages/system_tools_page.rs")),
+            ("mr1_on", include_str!("../pages/call_tools_page.rs")),
+            ("mr2_on", include_str!("../pages/web_extras_page.rs")),
+            ("mr3_on", include_str!("../pages/fun_extras_page.rs")),
+            ("mr4_on", include_str!("../pages/outside_window_page.rs")),
+            ("mr5_on", include_str!("../pages/developer_tools_page.rs")),
         ] {
             let source = source.replace('\r', "");
             let source = source.split("#[cfg(test)]\nmod tests").next().unwrap_or("");

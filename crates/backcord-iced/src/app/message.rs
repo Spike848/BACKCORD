@@ -137,8 +137,8 @@ pub enum Message {
     /// Secret Guard's and Confirm Mass Mentions' question, and Undo Send's
     /// bar (`sendguard.rs`).
     Sendguard(crate::sendguard::Event),
-    /// The small plug-ins of `mp1.rs`: their lines, bars and steps.
-    Mp1(crate::mp1::Event),
+    /// The small plug-ins of `chat_extras.rs`: their lines, bars and steps.
+    ChatExtras(crate::chat_extras::Event),
     /// The text formatting button and its panel.
     Format(crate::format::Event),
     /// The expression picker: opened for the composer, the edit or a
@@ -290,8 +290,8 @@ pub enum Message {
     /// View Raw's, Decode Base64's and Unit Converter's dialog
     /// (`text_tools.rs`).
     TextTool(crate::text_tools::Event),
-    /// The "mp2" plug-ins' dialog and editor (`mp2_actions.rs`).
-    Mp2(crate::mp2_actions::Event),
+    /// The "text_extras" plug-ins' dialog and editor (`writing_extras.rs`).
+    TextExtras(crate::writing_extras::Event),
     StatusCycler(crate::status_cycler::Event),
     /// The risky plug-ins' tick; see `crate::risky_tick`.
     RiskyTick,
@@ -325,45 +325,45 @@ pub enum Message {
     Quoted(String, Option<std::path::PathBuf>),
     /// A tool's job (`settings/pages/tool_plugins.rs`).
     ToolJob(crate::settings::ToolJob),
-    /// The small tools' clocks, answers and buttons (`mp6.rs`).
-    Mp6(crate::mp6::Event),
-    /// The mq1 plug-ins' answers and Image Markup's dialog (`mq1.rs`).
-    Mq1(crate::mq1::Event),
-    /// What the plug-ins of `mq2.rs` ask and are told.
-    Mq2(crate::mq2::Event),
-    /// What the plug-ins of `mq3.rs` ask and are answered.
-    Mq3(crate::mq3::Event),
-    /// The integrations' searches, sends and buttons (`mq4.rs`).
-    Mq4(crate::mq4::Event),
-    /// The mq5 plug-ins' events (`mq5.rs`).
-    Mq5(crate::mq5::Event),
+    /// The small tools' clocks, answers and buttons (`small_tools.rs`).
+    SmallTools(crate::small_tools::Event),
+    /// The image_extras plug-ins' answers and Image Markup's dialog (`image_extras.rs`).
+    ImageExtras(crate::image_extras::Event),
+    /// What the plug-ins of `compose_extras.rs` ask and are told.
+    ComposeExtras(crate::compose_extras::Event),
+    /// What the plug-ins of `reply_extras.rs` ask and are answered.
+    ReplyExtras(crate::reply_extras::Event),
+    /// The integrations' searches, sends and buttons (`outside_services.rs`).
+    OutsideServices(crate::outside_services::Event),
+    /// The inspect_tools plug-ins' events (`inspect_tools.rs`).
+    InspectTools(crate::inspect_tools::Event),
     /// Soundboard Log's, Voice Priority Ducking's and Network Diagnostic's
-    /// buttons and answers (`mq6.rs`).
-    Mq6(crate::mq6::Event),
-    /// Place Sounds' files and packs, and the like (`mq7.rs`).
-    Mq7(crate::mq7::Event),
-    /// The "mq8b" plug-ins' dialog, previews and song (`mq8b.rs`).
-    Mq8b(crate::mq8b::Event),
-    /// The mq9 plugins' ticks, buttons and answers (`mq9.rs`).
-    Mq9(crate::mq9::Event),
-    /// The look and access plug-ins' clocks and controller (`mq10.rs`).
-    Mq10(crate::mq10::Event),
-    /// The system tools' clocks, buttons and commands (`mq11.rs`).
-    Mq11(crate::mq11::Event),
-    /// The "mr2" plugins' buttons and pages read (`mr2.rs`).
-    Mr2(crate::mr2::Event),
-    /// The call tools' checks and buttons (`mr1.rs`).
-    Mr1(crate::mr1::Event),
-    /// The "mr3" plug-ins' panels, buddies, nudges and theme (`mr3.rs`).
-    Mr3(crate::mr3::Event),
-    /// The developer tools' watch and buttons (`mr5.rs`).
-    Mr5(crate::mr5::Event),
-    /// IRC Bridge's and Folder Mirror's clock and buttons (`mr4.rs`).
-    Mr4(crate::mr4::Event),
+    /// buttons and answers (`call_extras.rs`).
+    CallExtras(crate::call_extras::Event),
+    /// Place Sounds' files and packs, and the like (`sound_extras.rs`).
+    SoundExtras(crate::sound_extras::Event),
+    /// The "channel_extras" plug-ins' dialog, previews and song (`channel_extras.rs`).
+    ChannelExtras(crate::channel_extras::Event),
+    /// The automation_extras plugins' ticks, buttons and answers (`automation_extras.rs`).
+    AutomationExtras(crate::automation_extras::Event),
+    /// The look and access plug-ins' clocks and controller (`look_extras.rs`).
+    LookExtras(crate::look_extras::Event),
+    /// The system tools' clocks, buttons and commands (`system_tools.rs`).
+    SystemTools(crate::system_tools::Event),
+    /// The "web_extras" plugins' buttons and pages read (`web_extras.rs`).
+    WebExtras(crate::web_extras::Event),
+    /// The call tools' checks and buttons (`call_tools.rs`).
+    CallTools(crate::call_tools::Event),
+    /// The "fun_extras" plug-ins' panels, buddies, nudges and theme (`fun_extras.rs`).
+    FunExtras(crate::fun_extras::Event),
+    /// The developer tools' watch and buttons (`developer_tools.rs`).
+    DeveloperTools(crate::developer_tools::Event),
+    /// IRC Bridge's and Folder Mirror's clock and buttons (`outside_window.rs`).
+    OutsideWindow(crate::outside_window::Event),
     /// The status plug-ins' ticks and buttons (`status_plugins.rs`).
     StatusPlugins(crate::status_plugins::Event),
-    /// The voice plug-ins' clock (`mp4_voice.rs`).
-    Mp4Voice(crate::mp4_voice::Event),
+    /// The voice plug-ins' clock (`call_rules.rs`).
+    CallRules(crate::call_rules::Event),
     /// The thread beside the channel, or the New Thread form (`thread.rs`).
     Thread(crate::thread::Event),
     Popover(crate::header_popovers::Event),

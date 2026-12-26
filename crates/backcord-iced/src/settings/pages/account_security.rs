@@ -361,7 +361,7 @@ impl<'a> Page<'a> {
             }
         };
         // Stream Proof's Hide Personal Information: neither may be revealed.
-        let streaming = crate::mp5_private::streaming(self.cx);
+        let streaming = crate::hide_personal::streaming(self.cx);
         let (reveal_email, reveal_phone) = (
             self.s.reveal_email && !streaming,
             self.s.reveal_phone && !streaming,

@@ -477,7 +477,7 @@ impl App {
     }
 
     pub fn sync(&mut self) -> Task<Message> {
-        crate::mp1::on_sync(self);
+        crate::chat_extras::on_sync(self);
         self.composer.follow_unsent(&self.client.state().unsent);
         // Bot Accounts: which privileged intents the bot lacks, said once,
         // in the window's language.
@@ -556,15 +556,15 @@ impl App {
         if self.account != account {
             self.account = account;
         }
-        crate::mq3_games::sync(self);
-        crate::mq3_groups::sync(self);
+        crate::game_mentions::sync(self);
+        crate::saved_groups::sync(self);
         crate::larpcord::sync(self);
         let mut tasks = vec![
             crate::profile::profile_sync(self),
             self.status.sync(self.client.state()),
             crate::look_plugins::sync(self),
-            crate::mp3::sync(self),
-            crate::mq3_mermaid::sync(self),
+            crate::view_extras::sync(self),
+            crate::mermaid::sync(self),
             crate::shop::follow(self),
             crate::profile::wishlist::follow(self),
         ];
@@ -1683,7 +1683,7 @@ impl App {
     /// be let go and fetched again each time.
     fn moving_wanted(&self) -> Option<bool> {
         let prefs = &self.layout.prefs;
-        crate::mp5_animate::everywhere(
+        crate::when_animated::everywhere(
             prefs.animate,
             prefs.reduce_motion == Some(true),
             false,

@@ -72,11 +72,11 @@ impl WebVideo {
     /// The site's embedded player, as Discord's client frames it: playing
     /// at once, with sound, from the start asked.
     pub fn player(&self) -> String {
-        self.player_on(crate::mp5_invidious::host().as_deref())
+        self.player_on(crate::invidious::host().as_deref())
     }
 
     /// [`Self::player`], a YouTube video's on the Invidious instance
-    /// `invidious` when Invidious Embeds has one (`mp5_invidious.rs`).
+    /// `invidious` when Invidious Embeds has one (`invidious.rs`).
     pub fn player_on(&self, invidious: Option<&str>) -> String {
         let id = &self.id;
         match self.site {
@@ -124,7 +124,7 @@ impl WebVideo {
             _ => "",
         };
         // YouTube Ad Block: where the video plays when YouTube won't.
-        let elsewhere = crate::mr2_youtube::page_script(self);
+        let elsewhere = crate::youtube_ad_block::page_script(self);
         format!(
             "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
              <meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">\

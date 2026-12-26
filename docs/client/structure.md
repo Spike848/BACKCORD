@@ -98,7 +98,7 @@ what costs is kept out of the view:
   tab holds its own, so they go with the tab before the heap is given
   back. A piece of text plays the custom emoji over its spans through the
   kit's `piece::Moving`, which `Animated` implements. One rule says
-  whether they play, wherever they show (`mp5_animate::everywhere`, asked
+  whether they play, wherever they show (`when_animated::everywhere`, asked
   through `pictures::plays`): always, unless Messages' Animate says
   otherwise, Reduce motion is on or the window is minimized; held
   still, each shows its first frame. Only a server's icon in the rail waits

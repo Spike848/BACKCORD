@@ -9,7 +9,7 @@ Licences of other parts kept apart: the icons in
 `crates/backcord-iced-kit/icons/` (`README.md` and `LICENSE` there), the
 fonts in `crates/backcord-iced-kit/fonts/`, the keyboard switch sounds in
 `crates/backcord-core/assets/keyboard-switches/CREDITS.md`, and
-`crates/backcord-core/src/mr2_facefinder.LICENSE`.
+`crates/backcord-core/src/facefinder.LICENSE`.
 
 ## Illegalcord plug-ins (Kamidere tools, Stalker, DiscordHardened, LarpCord)
 

@@ -959,11 +959,11 @@ pub enum Mark {
 pub use crate::icons::Icon;
 
 /// Whether moving pictures play, everywhere they show: the one rule for
-/// them all (`mp5_animate::everywhere`). While they don't, each shows its
+/// them all (`when_animated::everywhere`). While they don't, each shows its
 /// first frame and nothing asks for frames.
 pub fn plays(app: &App) -> bool {
     let prefs = &app.layout.prefs;
-    crate::mp5_animate::everywhere(
+    crate::when_animated::everywhere(
         prefs.animate,
         prefs.reduce_motion == Some(true),
         app.shell.minimized,

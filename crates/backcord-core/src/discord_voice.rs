@@ -980,7 +980,7 @@ fn beyond_measures(user: &str, report: Report) -> Option<Report> {
         } => {
             crate::video_in::worker_traffic(user, sent_kbps, received_kbps, tasks);
             // The first one says so to the window, which tells of it.
-            let news = straight && backcord_discord::mr1_relay::stream_went_straight();
+            let news = straight && backcord_discord::voice_relay::stream_went_straight();
             news.then(|| Report::Traffic {
                 sent_kbps,
                 received_kbps,
@@ -2165,7 +2165,7 @@ pub(crate) async fn call(
                             crate::video_in::worker_traffic("", sent_kbps, received_kbps, tasks);
                             // The first one says so to the window, which
                             // tells of it.
-                            if !(straight && backcord_discord::mr1_relay::stream_went_straight()) {
+                            if !(straight && backcord_discord::voice_relay::stream_went_straight()) {
                                 continue;
                             }
                         }

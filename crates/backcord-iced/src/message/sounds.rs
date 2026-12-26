@@ -93,7 +93,7 @@ pub fn play(app: &App, id: &str, volume: u8) -> Task<Message> {
     Task::perform(
         async move {
             let data = plugin_fetch::get_up_to(file, LARGEST).await?;
-            backcord_core::mq4_preview::play(data.into(), volume, speaker.as_deref());
+            backcord_core::music_preview::play(data.into(), volume, speaker.as_deref());
             Ok::<(), String>(())
         },
         |played: Result<(), String>| match played {

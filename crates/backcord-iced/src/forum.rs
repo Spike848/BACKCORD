@@ -472,9 +472,9 @@ pub fn forum_sync(app: &mut App) -> Task<Message> {
     };
     // Forum New First: new posts and those with new replies first, or
     // alone.
-    let new_first = crate::settings::mp4_plugins::is_on(
+    let new_first = crate::settings::call_rules_page::is_on(
         &app.layout.prefs,
-        crate::settings::mp4_plugins::Mp4::ForumNewFirst,
+        crate::settings::call_rules_page::CallRules::ForumNewFirst,
     );
     let new_only = new_first && app.forum_post.new_only;
     let note = match note {
@@ -1170,9 +1170,9 @@ fn filter_row<'a>(
         );
     }
     // Forum New First: New only, lit while on.
-    if crate::settings::mp4_plugins::is_on(
+    if crate::settings::call_rules_page::is_on(
         &ctx.layout.prefs,
-        crate::settings::mp4_plugins::Mp4::ForumNewFirst,
+        crate::settings::call_rules_page::CallRules::ForumNewFirst,
     ) {
         let lit = ctx.forum_post.new_only;
         let ink = if lit { theme.on_accent } else { theme.text };

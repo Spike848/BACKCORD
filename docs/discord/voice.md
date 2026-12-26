@@ -1407,21 +1407,21 @@ speaking with priority, the others play at a quarter of their volume
 heard here, muted for this account or silenced by Solo Audio or Stereo Guard,
 turns nobody down.
 
-## Call tools in Plugins (`mr1`)
+## Call tools in Plugins (`call_tools`)
 
 Four plug-ins in Plugins → Voice, each off until turned on
-(`settings/pages/mr1_plugins.rs`, `mr1.rs`):
+(`settings/pages/call_tools_page.rs`, `call_tools.rs`):
 
 - **Double Call.** Discord keeps one voice state per account: a second op 4
   from any session moves the account's call (see above, "Joining here takes
   the call over"). So the second channel is joined by a second saved
   account: a voice channel's menu offers Join with Second Account, which
-  writes `mr1-join.json` (the room, whether to join muted, when) in that
+  writes `call_tools-join.json` (the room, whether to join muted, when) in that
   account's window's data folder and opens the window as Account Windows
   does. An account window (`BACKCORD_WINDOW_ACCOUNT` set) looks for the
   file every 2 s, deletes it, and joins once Discord is online and the
   channel is known, for up to two minutes.
-- **Microphone VST Plugins.** VST 2.4 effects (`backcord-core/src/mr1_vst.rs`)
+- **Microphone VST Plugins.** VST 2.4 effects (`backcord-core/src/microphone_vst.rs`)
   run on the microphone in `Processing::pair`, after the pitch and before
   the gate, at 48 kHz mono in 10 ms blocks. The chain is swapped under a
   generation counter the microphone thread checks each block; a plug-in
@@ -1430,11 +1430,11 @@ Four plug-ins in Plugins → Voice, each off until turned on
   Editors open on Windows, each in a window on a thread of its own.
 - **Quiet Call.** In a call with the window minimized or in the tray, and no
   overlay, Picture in Picture or popped-out video showing, the
-  window's thread runs at EcoQoS (`mr1_quiet.rs`) and unused memory is
+  window's thread runs at EcoQoS (`quiet_call.rs`) and unused memory is
   trimmed, at once as it's hidden, with no clock; the call's threads keep
   `FullSpeed`. The process's CPU time is measured while quiet and while
   shown, for its dialog.
-- **Voice Relay.** `backcord-discord/src/mr1_relay.rs`: a SOCKS5 UDP
+- **Voice Relay.** `backcord-discord/src/voice_relay.rs`: a SOCKS5 UDP
   ASSOCIATE with the relay's server, or Security's proxy when it is a
   SOCKS5 one (VLESS Tunnel's Xray relays UDP). The call's socket is
   connected to a pump on 127.0.0.1 that wraps each datagram in SOCKS5's
@@ -1445,7 +1445,7 @@ Four plug-ins in Plugins → Voice, each off until turned on
   relay as it starts (`net::for_worker`). So is an account's own window,
   which keeps that relay unless it has its own relay, proxy or tunnel on.
   With a proxy or tunnel on, the first call whose sound and video go straight
-  says so in a notice (`mr1::say_direct`): with the relay off, with no server
+  says so in a notice (`call_tools::say_direct`): with the relay off, with no server
   for it, or once it failed, for a stream too, whose worker reports it
   (`Report::Traffic`). The call connects meanwhile as ever. It isn't said
   again until BACKCORD starts again or Voice Relay is set otherwise.

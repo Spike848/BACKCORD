@@ -8,18 +8,18 @@ use super::*;
 #[cfg(feature = "discord")]
 fn an_unlinked_accounts_summaries_go_with_it() {
     let mut app = connected();
-    let came = |key: &str| Event::Mq8bRead {
+    let came = |key: &str| Event::ChannelExtrasRead {
         key: key.into(),
         body: Ok(serde_json::json!({"summaries": []})),
     };
     for key in ["summaries:11", "summaries:12"] {
-        app.state.mq8b_reads.insert(key.into(), None);
+        app.state.channel_extras_reads.insert(key.into(), None);
     }
     app.apply(came("summaries:11"));
-    assert!(app.state.mq8b_reads["summaries:11"].is_some());
+    assert!(app.state.channel_extras_reads["summaries:11"].is_some());
     app.forget_discord();
     app.apply(came("summaries:12"));
-    assert!(app.state.mq8b_reads.is_empty());
+    assert!(app.state.channel_extras_reads.is_empty());
 }
 
 /// The account's avatar, asked for while no Discord was there to fetch it,

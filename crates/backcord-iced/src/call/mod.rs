@@ -229,8 +229,8 @@ pub struct Call {
     /// deafens on joining once.
     pub ready: bool,
     /// How Voice Relay was set as the person was told that calls go around
-    /// the proxy (`mr1.rs`): told again only once it's set otherwise.
-    pub direct_said: Option<crate::mr1::RelaySet>,
+    /// the proxy (`call_tools.rs`): told again only once it's set otherwise.
+    pub direct_said: Option<crate::call_tools::RelaySet>,
     /// Whose call it is ([`crate::account::whose`]), and how they were
     /// muted and deafened as last seen in it.
     pub hushed: Option<(String, crate::layout::Hushed)>,
@@ -1311,11 +1311,11 @@ pub fn call_sync(app: &mut App) {
     crate::call::stage::keep_focus(app);
     crate::call::dock::time_call(app);
     microphone_notice::follow(app);
-    crate::mr1::say_direct(app);
+    crate::call_tools::say_direct(app);
     crate::call::dock::time_people(app);
     ring(app);
     crate::call::stage::place_videos(app);
-    crate::mp4_voice::synced(app);
+    crate::call_rules::synced(app);
 }
 
 /// An Activity starting in the call's channel, or its last one ending,

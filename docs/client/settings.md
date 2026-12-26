@@ -464,7 +464,7 @@ out of its history (`copy_secret`).
   they are in place (`net::hold`, released in `App::new`). A SOCKS5 proxy looks the
   hosts' names up itself; when the encrypted DNS fails, the lookup fails
   rather than asking the system's. A proxy, or VLESS
-  Tunnel (`mq11_vless.rs`: Xray's SOCKS5 port on 127.0.0.1, a free one
+  Tunnel (`vless_tunnel.rs`: Xray's SOCKS5 port on 127.0.0.1, a free one
   unless one is written, with a login made anew each run; its config is
   deleted once Xray has read it; it opens on a thread of its own while the
   window is up, up to 8 s, in which everything waits for it or fails,
@@ -489,7 +489,7 @@ out of its history (`copy_secret`).
   - Calls' sound and video go over UDP straight to Discord unless [Voice
     Relay](../discord/voice.md) is on. In a call that goes so, a notice over
     the conversation says it once, until Voice Relay is set otherwise
-    (`mr1::say_direct`). Matrix, in builds with it, connects
+    (`call_tools::say_direct`). Matrix, in builds with it, connects
     straight.
 
   What's fetched from an address a stranger chose (Link Check, page
@@ -1127,36 +1127,36 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
 
 ### The "mp4" plug-ins
 
-`pages/mp4_plugins.rs` holds nine cards, each off unless turned on, kept in
+`pages/call_rules_page.rs` holds nine cards, each off unless turned on, kept in
 `layout.json` as `mp4_on` and `mp4_text` by key: Call
 Sleep Timer and Input Mode per Channel (Voice and calls; their clock is
-`mp4_voice.rs`, which ticks only while a call is on), Unmirrored Camera
+`call_rules.rs`, which ticks only while a call is on), Unmirrored Camera
 (Streams and camera), Sort Friends by Date (People and friends), Change
 HypeSquad, Fake Connections and Local Fakes (Profile and Nitro), Forum New
 First and AutoMod Context (Servers and lists). Change HypeSquad is the only
 one that asks Discord for anything (`POST` or `DELETE /hypesquad/online`).
 AutoMod Context links an alert only when it carries its server's id.
 
-### The mp5 plug-ins
+### The guard_extras plug-ins
 
-Six cards of Plugins live in `settings/pages/mp5_plugins.rs`, kept in
+Six cards of Plugins live in `settings/pages/guard_extras_page.rs`, kept in
 `layout.json` as `mp5_on` and `mp5_text` by key, each off unless turned on:
 
 - **Better Backreading** (Reading): a history request asks for the count
   chosen, 50 to 100 (`backcord_discord::api::set_page`), in place of 50.
 - **Invidious Embeds** (Media): a YouTube card's player is an Invidious
-  instance's (`backcord_core::mp5_invidious`, `WebVideo::player_on`): the one
+  instance's (`backcord_core::invidious`, `WebVideo::player_on`): the one
   typed, or the fastest of the healthiest api.invidious.io lists, timed once a
   run. Only the video's id goes there.
 - **Impersonation Alert** (People): a warning triangle by the name of someone
   who isn't a friend but writes under a name that passes for a friend's
-  (`mp5_lookalike.rs`, among `name_tags`' author tags).
+  (`impersonation.rs`, among `name_tags`' author tags).
 - **Hide Personal Info** (Tools): the sessions' places and times and the
   linked accounts' names show as dots, and in full under the pointer
-  (`mp5_private.rs`).
+  (`hide_personal.rs`).
 - **Mass Mention Shield** (Reading): a message mentioning the count chosen of
   people and roles (5), or @everyone, is covered as Content Warning's until
-  clicked (`mp5_shield.rs`).
+  clicked (`mention_shield.rs`).
 - **Block Keywords** and **Content Warning**: their words match as whole
   words, whatever the case, as Discord's keyword filters do ("ass" isn't in
   "class"); a `*` at a word's start or end lets it be part of a longer word
@@ -1166,30 +1166,30 @@ Six cards of Plugins live in `settings/pages/mp5_plugins.rs`, kept in
   without the token, when one is given.
 
 Messages' Animate is at Always until another is chosen, and has a fourth
-choice, "Only the message under the pointer" (`mp5_animate.rs`); Keybinds offers Show BACKCORD and Switch to Next and
-Previous Account (`mp5_keys.rs`); Rotator Suite also turns avatars, from
+choice, "Only the message under the pointer" (`when_animated.rs`); Keybinds offers Show BACKCORD and Switch to Next and
+Previous Account (`account_keys.rs`); Rotator Suite also turns avatars, from
 picture files.
 
-### The mq2 plug-ins
+### The compose_extras plug-ins
 
-Seven cards of Plugins live in `settings/pages/mq2_plugins.rs`, kept in
+Seven cards of Plugins live in `settings/pages/compose_extras_page.rs`, kept in
 `layout.json` as `mq2_on` and `mq2_text` by key, each off unless turned on:
 
 - **Auto Code Block** (Writing): code of two lines or more pasted in a
   composer goes in a code block naming the language its lines look written in
-  (`mq2_code.rs`); prose, Paste as Plain Text and a paste inside a block left
+  (`code_paste.rs`); prose, Paste as Plain Text and a paste inside a block left
   open stay as they are.
 - **Remember Reading Position** (Reading): the message at the view's top as a
   conversation is left scrolled up is kept (`mq2_places`, the last 200), and
-  opening the conversation jumps back to it (`mq2::place_sync`, after each
+  opening the conversation jumps back to it (`compose_extras::place_sync`, after each
   message); read to its end, the place is forgotten, as is one whose message
   is gone or that's left for the newest messages while it loads. One whose
   messages wouldn't load stays until others are read.
 - **JSON Tree** (Reading): each `json` block of a message that parses shows
-  under it as a tree whose objects and lists fold at a click (`mq2_json.rs`).
+  under it as a tree whose objects and lists fold at a click (`json_tree.rs`).
 - **LaTeX Preview** (Reading): formulas between `$$` and in `latex` blocks
   are drawn under the message from a small reader of its own
-  (`mq2_math.rs`): fractions, roots, scripts, Greek letters and common signs.
+  (`latex_preview.rs`): fractions, roots, scripts, Greek letters and common signs.
 - **BUZZ!** (People): the + menu of a DM or group chat sends the message
   `BUZZ!!!`, as Buzzcord does; one received there shakes the window
   (`window::move_to`, sixteen moves) with a sound BACKCORD makes, at most
@@ -1201,17 +1201,17 @@ Seven cards of Plugins live in `settings/pages/mq2_plugins.rs`, kept in
   has Save to Image Folder.
 - **GIF Converter** (Media): the + menu's Convert to GIF asks for a picture
   or a video and stages the GIF made of it, in the conversation it was asked
-  in (`backcord_core::mq2_gif`), frame by frame straight to a file in the
+  in (`backcord_core::gif_converter`), frame by frame straight to a file in the
   temporary folder, within the side and frames a second its settings give
   (480, 15).
 
-### The "mq9" plugins
+### The "automation_extras" plugins
 
-`pages/mq9_plugins.rs` holds six cards, each off unless turned on, kept in
+`pages/automation_extras_page.rs` holds six cards, each off unless turned on, kept in
 `layout.json` as `mq9_on` and `mq9_text` by key (the model's key,
 `llm_api_key`, is named as a secret, so Settings Backup leaves it out, and
 the address it's sent to, `llm_url`, with it). The
-window's part is `mq9.rs`; Discord's is `service/mq9_auto.rs`, which the
+window's part is `automation_extras.rs`; Discord's is `service/automations.rs`, which the
 session hands each MESSAGE_CREATE and which does what it decides at once,
 in order.
 
@@ -1227,7 +1227,7 @@ in order.
   one found in a file is ignored), without any key naming a webhook or text holding a
   webhook's address or a path on a computer (left out of one imported too),
   and, unless asked, without the picture and sound
-  files, to `mq9-share/backcord-setup.json` in the data folder, and stages
+  files, to `automation_extras-share/backcord-setup.json` in the data folder, and stages
   it in the open conversation. Import Shared Setup, on a message with a
   `.json` file, downloads it (up to 2 MiB, with no account) and opens
   Advanced with what it changes, for Apply or Cancel.
@@ -1275,11 +1275,11 @@ in order.
   300 lines of its output show in the dialog, without terminal colours,
   and every line goes to `bot-logs/bot-NAME.log` in the data folder
   (moved to `.old.log` past 2 MiB). Every bot stops when BACKCORD closes or
-  restarts, or Bot Manager is turned off (`backcord_core::mr5_bots`).
+  restarts, or Bot Manager is turned off (`backcord_core::bot_manager`).
 - **Developer Portal** (Tools): the account's applications
   (`GET /applications?with_team_applications=true`) and teams
   (`GET /teams`, `/teams/{id}/members`), on the developer portal's own
-  routes only (`backcord_discord::mr5_paths`): create an application (the
+  routes only (`backcord_discord::developer_portal_paths`): create an application (the
   account's or a team's), rename it and its description, add a bot, rename
   it, reset its token, move it to a team and delete it; create, rename and
   delete teams, invite a friend as Admin, Developer or Read-only, change a
@@ -1292,8 +1292,8 @@ in order.
 
 ### Window Material
 
-Window Material (Plugins, `pages/mq10_plugins.rs`, the window's part in
-`mq10.rs`) makes the window see-through on Windows 11 and asks the
+Window Material (Plugins, `pages/look_extras_page.rs`, the window's part in
+`look_extras.rs`) makes the window see-through on Windows 11 and asks the
 desktop for Mica, Acrylic or Tabbed under it, its grounds as solid as
 GROUNDS says. The window is made see-through as BACKCORD starts, so
 turning it on or off or changing the material takes a restart; the
@@ -1304,14 +1304,14 @@ which apply at once (see [Black Glass](../themes.md#black-glass)); while Window 
 is on, its own choice wins. Either needs the GPU: drawn on the processor,
 the window stays opaque.
 
-### The "mr3" plugins
+### The "fun_extras" plugins
 
-`pages/mr3_plugins.rs` holds five cards, each off unless turned on, kept in
+`pages/fun_extras_page.rs` holds five cards, each off unless turned on, kept in
 `layout.json` as `mr3_on` and `mr3_text` by key. The window's part is
-`mr3.rs` and its `mr3_*.rs`; Idle Games and Plugin Playground open in
-the `Mr3` layer, over Settings.
+`fun_extras.rs` and its `fun_extras_*.rs`; Idle Games and Plugin Playground open in
+the `FunExtras` layer, over Settings.
 
-- **Animated Background** (Profile and look, `mr3_fx.rs`): a WGSL shader
+- **Animated Background** (Profile and look, `shader_background.rs`): a WGSL shader
   under the whole window, through iced's shader widget: Silk Waves, Aurora,
   Bokeh, Plasma or Starfield, tinted by the theme's accent over its chat
   ground. The grounds become see-through by Show Through (40% unless set),
@@ -1324,7 +1324,7 @@ the `Mr3` layer, over Settings.
   CPU, not the GPU's own timer. With software rendering the shader widget
   draws nothing, so a gradient with a handful of round spots is drawn
   instead, still or moving once a second. Not in Pop Out Chat windows.
-- **Messenger Skin** (People, `mr3_msn.rs`): in Direct Messages the
+- **Messenger Skin** (People, `messenger_skin.rs`): in Direct Messages the
   sidebar is a buddy list: friend groups (Friends' Create Friend Group),
   then Online, Away, Busy, Offline, then group chats. A click opens the DM
   in Pop Out Chat when that plugin is on (else in the window), or starts a
@@ -1337,21 +1337,21 @@ the `Mr3` layer, over Settings.
   section's heading folds it (kept in `mr3_text`, `msn_folds`); Offline
   starts folded with more than 25 people, and a folded section whose people
   wrote has a brighter heading. Classic List brings the DMs back.
-- **Retro Discord** (Profile and look, `mr3_retro.rs`): adds the custom
+- **Retro Discord** (Profile and look, `retro_discord.rs`): adds the custom
   theme "Discord 2017 (Retro)" (2017's greys and blurple #7289da) once, and
   chooses it with corners at 50% and round avatars and icons; while it's
   shown the face is Figtree. Turned off, the theme, color theme and shapes
   from before come back (only the shapes, if another theme was chosen
   meanwhile); the theme stays in Themes.
-- **Idle Games** (Activity, `mr3_idle.rs`): a garden of six plots whose
+- **Idle Games** (Activity, `idle_games.rs`): a garden of six plots whose
   plants grow by the clock and sell for coins, fishing whose bite comes 4 to
   30 seconds after the cast and waits to be reeled in (twelve fish, by
   rarity, in a collection), an aquarium where the fish caught swim, and a
   fireplace that burns 20 minutes a log (3 hours at most). Kept in
-  `mr3-idle.json` in the data folder. A clock put back leaves nothing
+  `fun_extras-idle.json` in the data folder. A clock put back leaves nothing
   stuck ahead of it (`Progress::settle`).
-- **Plugin Playground** (Tools, `mr3_play.rs`, sandbox in
-  `backcord_core::mr3_playground`): an editor for a Luau plug-in, its name
+- **Plugin Playground** (Tools, `plugin_playground.rs`, sandbox in
+  `backcord_core::playground_sandbox`): an editor for a Luau plug-in, its name
   and permissions, run against a fake server, channel and friend with the
   plug-ins' own API, time and memory limits. Fake messages, edits,
   deletions, reactions, typing, voice, commands and timers can be sent;

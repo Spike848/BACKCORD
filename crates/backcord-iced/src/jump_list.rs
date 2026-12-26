@@ -53,7 +53,7 @@ pub fn place(state: &AppState, id: &str) -> Option<(String, Option<String>)> {
 /// the language changed, or they're to be hidden or shown. An account's
 /// window of its own leaves the taskbar's menu to the main one.
 pub fn sync(app: &mut App) {
-    if !cfg!(windows) || crate::chatwin::is_child() || crate::mr1::is_account_window() {
+    if !cfg!(windows) || crate::chatwin::is_child() || crate::call_tools::is_account_window() {
         return;
     }
     let state = app.client.state();

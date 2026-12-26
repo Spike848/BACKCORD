@@ -118,7 +118,7 @@ impl Boomerang {
     ) -> Option<Self> {
         let picture = crate::chat::decode_picture_at(file, width, height)?;
         let delays = &picture.animation.as_ref()?.delays;
-        let shown = crate::mq2_gif::thinned(delays, FPS);
+        let shown = crate::gif_converter::thinned(delays, FPS);
         let (width, height) = (picture.width, picture.height);
         let mut made = Self {
             width,

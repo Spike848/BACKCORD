@@ -1,5 +1,5 @@
 //! App Lock over the windows of other accounts. An account's window
-//! (`status.rs`, Double Call in `mr1.rs`) is a BACKCORD of its own, on the
+//! (`status.rs`, Double Call in `call_tools.rs`) is a BACKCORD of its own, on the
 //! folder `windows/ID` of the one that opened it, here the main one. With no
 //! App Lock in its own settings it borrows the main one's: it reads it from
 //! the main one's `layout.json` as it starts, so it starts locked, locks

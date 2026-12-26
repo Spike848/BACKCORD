@@ -687,7 +687,7 @@ impl Worker {
 
     fn run(&self) {
         // As the window's thread: pictures arriving don't hold its frames up.
-        backcord_core::mr1_quiet::raise_window_thread();
+        backcord_core::quiet_call::raise_window_thread();
         let mut passes: HashMap<u64, Pass> = HashMap::new();
         let mut state = self.state();
         loop {

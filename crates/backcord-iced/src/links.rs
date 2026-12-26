@@ -39,8 +39,8 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
         return Task::none();
     }
     // Game Mentions: a game's chip opens its profile.
-    if let Some(game) = link.strip_prefix(crate::mq3_games::LINK) {
-        return crate::mq3_games::open_profile(app, game);
+    if let Some(game) = link.strip_prefix(crate::game_mentions::LINK) {
+        return crate::game_mentions::open_profile(app, game);
     }
     // Twitch Emotes: an emote's link only names it under the pointer.
     if backcord_core::emojiplus_emotes::is_link(link) {

@@ -1145,18 +1145,18 @@ impl<'a> Page<'a> {
                 );
             }
             // Black Glass chosen in a window made solid: drawn solid until
-            // a restart makes the window see-through (`mq10.rs`).
+            // a restart makes the window see-through (`look_extras.rs`).
             // Black Glass's own glass, while it's the theme (or a copy).
-            if crate::mq10::glass_theme(self.cx.themes, self.cx.themes.chosen_id()) {
+            if crate::look_extras::glass_theme(self.cx.themes, self.cx.themes.chosen_id()) {
                 chooser.push(self.glass_controls());
             }
-            if crate::mq10::glass_needs_gpu(self.cx.themes) {
+            if crate::look_extras::glass_needs_gpu(self.cx.themes) {
                 chooser.push(form::note(
                     theme,
                     tr("Black Glass shows your desktop only while BACKCORD renders with the GPU (Advanced); on the processor it's drawn solid."),
                 ));
             }
-            if crate::mq10::glass_needs_restart(self.cx.themes) {
+            if crate::look_extras::glass_needs_restart(self.cx.themes) {
                 chooser.push(form::note(
                     theme,
                     tr("Black Glass lets your desktop show through once BACKCORD restarts; until then it's drawn solid."),
@@ -2244,9 +2244,9 @@ impl<'a> Page<'a> {
         let value = u32::from(
             prefs
                 .glass_opacity
-                .unwrap_or_else(|| crate::mq10::glass_opacity(prefs)),
+                .unwrap_or_else(|| crate::look_extras::glass_opacity(prefs)),
         );
-        let blur = u32::from(crate::mq10::glass_blur(prefs));
+        let blur = u32::from(crate::look_extras::glass_blur(prefs));
         let blur_pref = |value, done| {
             Message::Settings(SettingsEvent::Pref(super::pages::Pref::GlassBlur(
                 value, done,
@@ -2261,7 +2261,7 @@ impl<'a> Page<'a> {
             crate::controls::slider(
                 backcord_iced_kit::i18n::tr("Glass opacity"),
                 value,
-                u32::from(crate::mq10::GLASS_MOST),
+                u32::from(crate::look_extras::GLASS_MOST),
                 move |value| pref(value, false),
             )
             .on_release(pref(value, true))

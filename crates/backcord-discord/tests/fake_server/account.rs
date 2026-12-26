@@ -2909,9 +2909,9 @@ async fn reads_server_insights_tab_by_tab() {
 async fn searches_games_and_fetches_them_by_id() {
     let fixture = Fixture::start("searches_games_and_fetches_them_by_id").await;
     let (discord, server) = (&fixture.discord, fixture.server);
-    let found = discord.mq3_game_search("Star fall").await.unwrap();
+    let found = discord.reply_extras_game_search("Star fall").await.unwrap();
     assert_eq!(found.as_array().map(Vec::len), Some(0));
-    let found = discord.mq3_game_search("starf").await.unwrap();
+    let found = discord.reply_extras_game_search("starf").await.unwrap();
     assert_eq!(found[0]["id"], "1402418696126992445");
     assert_eq!(found[0]["name"], "Starfall Tactics");
     assert_eq!(
@@ -2919,7 +2919,7 @@ async fn searches_games_and_fetches_them_by_id() {
         r#"["star fall","starf"]"#
     );
     let named = discord
-        .mq3_games(&["1402418696126992445", "9"])
+        .game_mentions(&["1402418696126992445", "9"])
         .await
         .unwrap();
     assert_eq!(named.as_array().map(Vec::len), Some(1));

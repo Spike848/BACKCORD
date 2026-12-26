@@ -132,10 +132,10 @@ impl App {
         let shown = self.window_shows();
         // The Dynamic Island follows the Spotify on this PC while it's on
         // and the window shows; System Media Controls follows it too,
-        // without the Island (`mq5.rs`).
+        // without the Island (`inspect_tools.rs`).
         let island = self.layout.prefs.island == Some(true) && shown;
-        let media = crate::mq5::media(&self.layout.prefs);
-        backcord_core::mq5_mpris::set_on(media);
+        let media = crate::inspect_tools::media(&self.layout.prefs);
+        backcord_core::mpris::set_on(media);
         backcord_core::local_media::watch(island || media);
         // The title bar's performance readout reads each second while the
         // window is in front, and seldom while it only shows; what it reads
@@ -206,7 +206,7 @@ impl App {
             subscriptions.push(looks);
         }
         // The voice plug-ins' clock, while a call needs it.
-        if let Some(tick) = crate::mp4_voice::subscription(self) {
+        if let Some(tick) = crate::call_rules::subscription(self) {
             subscriptions.push(tick);
         }
         // Custom Icons' moving pictures play.
@@ -433,7 +433,7 @@ impl App {
         }
         subscriptions.extend(crate::voice_note::subscription(self));
         subscriptions.extend(crate::sendguard::subscription(self));
-        subscriptions.extend(crate::mp1::subscription(self));
+        subscriptions.extend(crate::chat_extras::subscription(self));
         subscriptions.extend(crate::questify::subscription(self));
         subscriptions.push(crate::away::away_subscription(self));
         subscriptions.extend(crate::app_lock::subscription(self));
@@ -457,17 +457,17 @@ impl App {
         subscriptions.extend(crate::settings::tool_plugins::subscriptions(
             &self.layout.prefs,
         ));
-        subscriptions.extend(crate::mp6::subscriptions(self));
-        subscriptions.extend(crate::mq2::subscriptions(self));
-        subscriptions.extend(crate::mq4::subscriptions(self));
-        subscriptions.extend(crate::mq5::subscriptions(self));
-        subscriptions.extend(crate::mq9::subscriptions(self));
-        subscriptions.extend(crate::mq10::subscriptions(self));
-        subscriptions.extend(crate::mq11::subscriptions(self));
-        subscriptions.extend(crate::mr1::subscriptions(self));
-        subscriptions.extend(crate::mr3::subscriptions(self));
-        subscriptions.extend(crate::mr5::subscriptions(self));
-        subscriptions.extend(crate::mr4::subscriptions(self));
+        subscriptions.extend(crate::small_tools::subscriptions(self));
+        subscriptions.extend(crate::compose_extras::subscriptions(self));
+        subscriptions.extend(crate::outside_services::subscriptions(self));
+        subscriptions.extend(crate::inspect_tools::subscriptions(self));
+        subscriptions.extend(crate::automation_extras::subscriptions(self));
+        subscriptions.extend(crate::look_extras::subscriptions(self));
+        subscriptions.extend(crate::system_tools::subscriptions(self));
+        subscriptions.extend(crate::call_tools::subscriptions(self));
+        subscriptions.extend(crate::fun_extras::subscriptions(self));
+        subscriptions.extend(crate::developer_tools::subscriptions(self));
+        subscriptions.extend(crate::outside_window::subscriptions(self));
         if let Some(path) = control_file::path() {
             subscriptions.push(
                 Subscription::run_with(path, |path| control_file::commands(path.clone()))

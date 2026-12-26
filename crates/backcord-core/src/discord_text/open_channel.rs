@@ -2826,7 +2826,7 @@ impl OpenChannel {
         // More Image Formats: an SVG, BMP, ICO or TIFF, drawn as one page.
         if let Some((url, most, _, name)) = found
             .clone()
-            .filter(|(_, _, _, name)| crate::mq1::is_odd_image(name))
+            .filter(|(_, _, _, name)| crate::image_extras::is_odd_image(name))
         {
             self.tasks.spawn(async move {
                 let pages = match link::download_now(

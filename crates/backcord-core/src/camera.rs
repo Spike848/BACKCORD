@@ -73,7 +73,7 @@ pub fn for_worker() -> Vec<(&'static str, std::ffi::OsString)> {
     if let Some(file) = virtual_file() {
         set.push((VIRTUAL_ENV, file.into_os_string()));
     }
-    let (exposure, saturation) = crate::mq7_camera::get();
+    let (exposure, saturation) = crate::camera_image::get();
     set.push((IMAGE_ENV, format!("{exposure} {saturation}").into()));
     set
 }
@@ -88,7 +88,7 @@ pub fn from_env() {
         && let Some((exposure, saturation)) = image.split_once(' ')
         && let (Ok(exposure), Ok(saturation)) = (exposure.parse(), saturation.parse())
     {
-        crate::mq7_camera::set(exposure, saturation);
+        crate::camera_image::set(exposure, saturation);
     }
 }
 
@@ -587,9 +587,9 @@ impl Camera {
             bail!(why);
         }
         // Camera Image: its exposure and saturation, on every picture.
-        let sink = crate::mq7_camera::adjusting(sink);
+        let sink = crate::camera_image::adjusting(sink);
         // Hide My Eyes: the eyes covered, before the exposure is changed.
-        let sink = crate::mr2_eyes::hiding(sink);
+        let sink = crate::hide_eyes::hiding(sink);
         if let Some(file) = virtual_file() {
             return Self::virtual_camera(&file, size, sink);
         }

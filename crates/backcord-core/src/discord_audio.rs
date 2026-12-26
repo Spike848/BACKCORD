@@ -51,7 +51,7 @@ pub struct Hearing {
     /// Stereo Guard: those it silenced, with the 20 ms frames left.
     guarded: Mutex<HashMap<u64, u32>>,
     /// Voice Priority Ducking's gains, while it's on.
-    mq6_duck: Mutex<crate::mq6_duck::Ducker>,
+    priority_ducking: Mutex<crate::priority_ducking::Ducker>,
     /// What each voice in the last 20 ms ended at.
     gains: Mutex<Gains>,
     /// Holds what everyone adds up to at full scale.
@@ -86,7 +86,7 @@ impl Hearing {
             pitched: Mutex::default(),
             room: Mutex::default(),
             guarded: Mutex::default(),
-            mq6_duck: Mutex::default(),
+            priority_ducking: Mutex::default(),
             gains: Mutex::default(),
             peaks: Mutex::default(),
             ended,
@@ -283,9 +283,9 @@ impl Listener for Hearing {
             || priority_ducks(&audible, backcord_discord::priority::is_priority);
         // Voice Priority Ducking: those under the highest priority
         // speaking play lower.
-        let mq6_ducked = if crate::mq6_duck::on() {
+        let call_extras_ducked = if crate::priority_ducking::on() {
             let heard: Vec<u64> = voices.iter().map(|(user, _)| *user).collect();
-            self.mq6_duck
+            self.priority_ducking
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .frame(&heard, &audible, now)
@@ -300,7 +300,7 @@ impl Listener for Hearing {
                 crate::volume::Kind::Voice,
                 &crate::volume::IdText::new(user),
             ) * backcord_discord::priority::duck(user, ducking)
-                * crate::mq6_duck::gain(&mq6_ducked, user)
+                * crate::priority_ducking::gain(&call_extras_ducked, user)
         };
         // Voices whose pitch is changed, shifted first.
         let mut pitched = self
@@ -1921,7 +1921,7 @@ struct Processing {
     pitch: crate::pitch::Shifter,
     doubled: Vec<i16>,
     /// Microphone VST Plugins' chain, as this microphone runs it.
-    vst: crate::mr1_vst::Chain,
+    vst: crate::microphone_vst::Chain,
 }
 
 impl Processing {
@@ -1950,7 +1950,7 @@ impl Processing {
             sent_by: [0; PAIR],
             pitch: crate::pitch::Shifter::default(),
             doubled: vec![0; BLOCK * 2],
-            vst: crate::mr1_vst::Chain::default(),
+            vst: crate::microphone_vst::Chain::default(),
         }
     }
 
@@ -2074,7 +2074,7 @@ impl Processing {
                 }
             }
         }
-        // Then Microphone VST Plugins' effects (`mr1_vst.rs`), so the gate
+        // Then Microphone VST Plugins' effects (`microphone_vst.rs`), so the gate
         // and the volume hear the voice as they leave it.
         for block in blocks.iter_mut() {
             self.vst.process(block);

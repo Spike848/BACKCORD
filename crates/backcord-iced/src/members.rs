@@ -841,7 +841,7 @@ impl<'a> View<'a> {
                     .then(|| skeleton(self.cx.look.theme)),
             )
             .push(list)
-            .push(crate::mp3::date_line(self.cx))
+            .push(crate::view_extras::date_line(self.cx))
             .into();
         let list = container(row![bar(edge, 1, Length::Fill), list])
             .width(fitted(self.cx.look.window.width, self.cx.layout))

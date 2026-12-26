@@ -76,7 +76,7 @@ pub(super) fn play(source: Source, volume: u8, cx: &Cx<'_>) -> Task<Message> {
                 Source::Server(id) => plugin_fetch::get_up_to(file(&id), LARGEST).await?,
                 Source::File(path) => read(&path)?,
             };
-            backcord_core::mq4_preview::play(data.into(), volume, speaker.as_deref());
+            backcord_core::music_preview::play(data.into(), volume, speaker.as_deref());
             Ok::<(), String>(())
         },
         |played: Result<(), String>| match played {

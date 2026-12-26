@@ -125,9 +125,9 @@ pub fn open(_owner: &dyn backcord_iced::Window, page: ActivityPage) -> bool {
         .with_url(&page.url)
         .with_initialization_script(page.script)
         // YouTube Ad Block, for Watch Together's player: in YouTube's
-        // frames alone, while it's on (`backcord_core::mr2_youtube`).
+        // frames alone, while it's on (`backcord_core::youtube_ad_block`).
         .with_initialization_script_for_main_only(
-            backcord_core::mr2_youtube::frame_script().unwrap_or_default(),
+            backcord_core::youtube_ad_block::frame_script().unwrap_or_default(),
             false,
         )
         .with_ipc_handler(move |request| heard(request.body().as_str(), reply.clone()))

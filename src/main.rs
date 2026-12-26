@@ -7,6 +7,7 @@
 #[cfg(feature = "desktop")]
 mod autostart;
 mod build_info;
+mod command_line_actions;
 #[cfg(feature = "desktop")]
 mod copy;
 #[cfg(feature = "desktop")]
@@ -23,7 +24,6 @@ mod icon;
 mod instance;
 #[cfg(feature = "desktop")]
 mod keybinds;
-mod mq11_cli;
 #[cfg(feature = "desktop")]
 mod notify;
 #[cfg(feature = "desktop")]
@@ -42,10 +42,6 @@ mod captcha_window;
 #[cfg(all(windows, feature = "desktop"))]
 mod jump_list;
 #[cfg(all(windows, feature = "desktop"))]
-mod mq10_material;
-#[cfg(feature = "desktop")]
-mod mq7_thumbar;
-#[cfg(all(windows, feature = "desktop"))]
 mod overlay_window;
 #[cfg(all(windows, feature = "desktop"))]
 mod screen_reader;
@@ -58,6 +54,8 @@ mod system_settings;
 #[cfg(feature = "desktop")]
 mod taskbar_badge;
 #[cfg(feature = "desktop")]
+mod taskbar_call_buttons;
+#[cfg(feature = "desktop")]
 mod tray;
 #[cfg(all(windows, feature = "desktop"))]
 mod uninstall;
@@ -67,6 +65,8 @@ mod update;
 mod web_video;
 #[cfg(all(windows, feature = "desktop"))]
 mod window_corners;
+#[cfg(all(windows, feature = "desktop"))]
+mod window_material;
 #[cfg(all(windows, feature = "desktop"))]
 mod window_place;
 #[cfg(all(windows, feature = "desktop"))]
@@ -109,7 +109,7 @@ fn main() -> Result<()> {
         // Its frames show in BACKCORD's window, but it has none of its own:
         // Windows 11 may take it for a background process, and run its
         // decoding on efficient cores at a low clock.
-        backcord_core::mr1_quiet::window_shown(true);
+        backcord_core::quiet_call::window_shown(true);
         return backcord_core::stream_worker::run();
     }
     // Nor does a preview worker, which reads one file someone sent.
@@ -136,14 +136,15 @@ fn main() -> Result<()> {
     // Without the proxy or VLESS Tunnel that is on, for this run.
     backcord_core::discord::set_direct(flag_argument(&mut arguments, CONNECT_DIRECTLY));
     // Command-Line Actions, --minimized, --demo, --repair and --peak-mb.
-    let asked = mq11_cli::take(&mut arguments)?;
+    let asked = command_line_actions::take(&mut arguments)?;
     let background = background || asked.minimized;
     if let Some(mb) = asked.peak_mb {
-        backcord_core::mq11_memory::set_cli_ceiling(mb);
+        backcord_core::memory_ceiling::set_cli_ceiling(mb);
     }
-    // Headless Mode: --headless, --panel PORT and --insecure-panel (`mr4`).
+    // Headless Mode: --headless, --panel PORT and --insecure-panel (`outside_window`).
     #[cfg(feature = "discord")]
-    let headless = backcord_core::mr4_headless::take(&mut arguments).map_err(anyhow::Error::msg)?;
+    let headless =
+        backcord_core::headless_mode::take(&mut arguments).map_err(anyhow::Error::msg)?;
     let account = account_argument(&mut arguments)?;
     let mut links: Vec<String> = handed.clone().ok().flatten().into_iter().collect();
     // A session or Scriptable Mode command's words are never links.
@@ -172,7 +173,7 @@ fn main() -> Result<()> {
         Some(directory) => logging::init_to_file(&directory.join("backcord.log")),
         _ => logging::init(),
     }
-    // Scriptable Mode's standard output is its JSON alone (`mr4`).
+    // Scriptable Mode's standard output is its JSON alone (`outside_window`).
     #[cfg(not(all(windows, feature = "desktop")))]
     if arguments
         .first()
@@ -217,7 +218,7 @@ fn main() -> Result<()> {
     if asked.repair
         && let Some(directory) = data_directory(&arguments)
     {
-        match backcord_iced::mq11_repair(&directory) {
+        match backcord_iced::system_tools_repair(&directory) {
             Ok(()) => println!("--repair: the settings' checked copy is back."),
             Err(error) => eprintln!("--repair: {error}"),
         }
@@ -235,16 +236,16 @@ fn main() -> Result<()> {
     {
         return runtime.block_on(cli::session(&arguments[1..]));
     }
-    // Scriptable Mode: one command, JSON out, an exit code (`mr4`).
+    // Scriptable Mode: one command, JSON out, an exit code (`outside_window`).
     #[cfg(feature = "discord")]
     if arguments
         .first()
         .is_some_and(|argument| argument == MR4_CLI)
     {
-        let code = backcord_core::mr4_cli::run(&runtime, &arguments[1..]);
+        let code = backcord_core::scriptable_mode::run(&runtime, &arguments[1..]);
         std::process::exit(code);
     }
-    // Headless Mode: no window, until Ctrl+C (`mr4`).
+    // Headless Mode: no window, until Ctrl+C (`outside_window`).
     #[cfg(feature = "discord")]
     if let Some(asked) = headless {
         let root = match arguments.as_slice() {
@@ -252,8 +253,8 @@ fn main() -> Result<()> {
             [argument, path] if argument == "--data-dir" => path.into(),
             _ => bail!("--headless takes --panel PORT, --insecure-panel and --data-dir PATH alone"),
         };
-        let ran = backcord_core::mr4_headless::run(std::sync::Arc::new(runtime), root, &asked);
-        backcord_core::mq11_vless::stop();
+        let ran = backcord_core::headless_mode::run(std::sync::Arc::new(runtime), root, &asked);
+        backcord_core::vless_tunnel::stop();
         return ran;
     }
     let start = Start {
@@ -320,9 +321,9 @@ fn main() -> Result<()> {
         _ => bail!("unknown argument; run backcord --help"),
     };
     // VLESS Tunnel's Xray stops with BACKCORD; --peak-mb is checked.
-    backcord_core::mq11_vless::stop();
+    backcord_core::vless_tunnel::stop();
     // Bot Manager's bots stop with BACKCORD.
-    backcord_core::mr5_bots::stop_all();
+    backcord_core::bot_manager::stop_all();
     // Opened from Explorer there's nowhere to print why no window opened.
     #[cfg(all(windows, feature = "desktop"))]
     if let Err(error) = &outcome
@@ -334,7 +335,7 @@ fn main() -> Result<()> {
         }
     }
     outcome?;
-    backcord_core::mq11_memory::verify_cli_peak().map_err(anyhow::Error::msg)
+    backcord_core::memory_ceiling::verify_cli_peak().map_err(anyhow::Error::msg)
 }
 
 /// Whether BACKCORD's output reaches someone: a file or pipe it was given, or
@@ -452,13 +453,13 @@ fn help() -> String {
     } else {
         "This build has no window; only the commands below that need none run.\n"
     };
-    let mq11 = if cfg!(feature = "desktop") {
-        mq11_cli::HELP
+    let system_tools = if cfg!(feature = "desktop") {
+        command_line_actions::HELP
     } else {
         ""
     };
-    // Scriptable Mode and Headless Mode (`mr4`).
-    let mr4 = if cfg!(feature = "discord") {
+    // Scriptable Mode and Headless Mode (`outside_window`).
+    let outside_window = if cfg!(feature = "discord") {
         "backcord cli COMMAND runs one command with the saved session and prints JSON (Scriptable Mode, in Plugins); backcord cli help lists them.\n\
          --headless runs without a window (Headless Mode, in Plugins): the saved session, custom plug-ins, IRC Bridge and Folder Mirror. --panel PORT adds a web panel on 127.0.0.1:PORT; --insecure-panel lets it listen on the address its settings name, without encryption.\n"
     } else {
@@ -479,7 +480,7 @@ fn help() -> String {
          \x20      backcord session recover --key-stdin [--data-dir PATH]\n\
          \x20      backcord session logout [--data-dir PATH]\n\
          \n\
-         {window}{mq11}{mr4}\
+         {window}{system_tools}{outside_window}\
          --preview opens local sample conversations without connecting to Matrix.\n\
          --smoke-test checks the linked stack without signing in or opening audio devices.\n\
          --version prints which build this is: its version, whether it is a stable release, a nightly or a development build, and its commit.\n\
@@ -615,9 +616,9 @@ fn relaunch_program(
     link: Option<&str>,
 ) -> Result<()> {
     // Bot Manager's bots stop here; the new BACKCORD starts its own.
-    backcord_core::mr5_bots::stop_all();
+    backcord_core::bot_manager::stop_all();
     // VLESS Tunnel's Xray too: on Unix this process becomes the next one.
-    backcord_core::mq11_vless::stop();
+    backcord_core::vless_tunnel::stop();
     let mut command = std::process::Command::new(program);
     command.args(arguments);
     // Connect directly: for the next run alone, and again when that one only

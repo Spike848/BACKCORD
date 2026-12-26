@@ -91,5 +91,5 @@ backcord-core = { path = "../backcord-core", default-features = false, features 
 tempfile.workspace = true
 # The Shop's measurement makes APNGs as large as Discord's effects' layers.
 png = "0.18"
-# Animated Background's test reads its WGSL as wgpu would (`mr3_fx.rs`).
+# Animated Background's test reads its WGSL as wgpu would (`shader_background.rs`).
 naga = { version = "27", features = ["wgsl-in", "hlsl-out"] }

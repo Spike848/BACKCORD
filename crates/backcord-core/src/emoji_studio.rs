@@ -189,7 +189,7 @@ impl EmojiSource {
             let (numer, denom) = frame.delay().numer_denom_ms();
             let millis = (numer / denom.max(1)).max(20);
             let mut image = cut_image(frame.buffer(), framing, SIDE);
-            crate::mq2_gif::clear_faint(&mut image);
+            crate::gif_converter::clear_faint(&mut image);
             cut.push((image, millis));
         }
         if cut.is_empty() {
@@ -203,7 +203,7 @@ impl EmojiSource {
                 let mut left = 0;
                 encoder
                     .encode_frames(cut.iter().map(|(image, millis)| {
-                        let millis = crate::mq2_gif::in_hundredths(*millis, &mut left);
+                        let millis = crate::gif_converter::in_hundredths(*millis, &mut left);
                         Frame::from_parts(
                             image.clone(),
                             0,
@@ -436,10 +436,10 @@ mod tests {
 
     #[test]
     fn a_moving_picture_keeps_its_length() {
-        let file = crate::mq2_gif::tests::thirty_a_second();
+        let file = crate::gif_converter::tests::thirty_a_second();
         let source = EmojiSource::new(halves(32, 32), Some((file.into(), ImageFormat::Png)));
         let gif = source.render_animated(&Framing::default()).unwrap();
-        assert_eq!(crate::mq2_gif::tests::length(&gif), 990);
+        assert_eq!(crate::gif_converter::tests::length(&gif), 990);
     }
 
     #[test]

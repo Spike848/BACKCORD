@@ -91,7 +91,7 @@ pub enum Event {
     ZoomClick(Vector),
     Pan(Vector),
     /// Image Colour Picker's eyedropper: picking, or no longer.
-    Mp6Pick,
+    SmallToolsPick,
 }
 
 /// What the window keeps of the viewer: the size it opened at, for its
@@ -101,8 +101,8 @@ pub struct Viewed {
     pub size: Option<(String, usize, Size)>,
     /// How far it's zoomed, which another picture starts again.
     zoom: Zoom,
-    /// Image Colour Picker: picking, and the colour picked (`mp6.rs`).
-    pub mp6_pick: crate::mp6::Pick,
+    /// Image Colour Picker: picking, and the colour picked (`small_tools.rs`).
+    pub small_tools_pick: crate::small_tools::Pick,
     /// The last step went back, so the picture before is fetched ahead; and
     /// the last one fetched so.
     back: bool,
@@ -170,7 +170,7 @@ impl Viewed {
                 cx.dispatch(Action::CloseImage);
                 self.size = None;
                 self.zoom = Zoom::default();
-                self.mp6_pick = Default::default();
+                self.small_tools_pick = Default::default();
                 cx.request(Request::Focus(Focus::Default));
             }
             Event::Step(step) => {
@@ -188,15 +188,17 @@ impl Viewed {
             Event::Wheel(notches, at) => {
                 self.zoom_to(self.zoom.level * ZOOM_STEP.powf(notches), at, cx);
             }
-            Event::Mp6Pick => {
-                self.mp6_pick = crate::mp6::Pick {
-                    on: !self.mp6_pick.on,
+            Event::SmallToolsPick => {
+                self.small_tools_pick = crate::small_tools::Pick {
+                    on: !self.small_tools_pick.on,
                     picked: None,
                 };
                 cx.touch();
             }
             // Picking, a click copies the colour under it.
-            Event::ZoomClick(at) if self.mp6_pick.on => return self.mp6_pick_at(at, cx),
+            Event::ZoomClick(at) if self.small_tools_pick.on => {
+                return self.small_tools_pick_at(at, cx);
+            }
             Event::ZoomClick(at) => {
                 let level = if self.zoom.level > 1.0 {
                     1.0
@@ -237,7 +239,7 @@ impl Viewed {
 
     /// Image Colour Picker: copies the code of the colour at the point
     /// `at` from the middle of the picture's box, and keeps it to show.
-    fn mp6_pick_at(&mut self, at: Vector, cx: &mut Cx<'_>) -> Task<Message> {
+    fn small_tools_pick_at(&mut self, at: Vector, cx: &mut Cx<'_>) -> Task<Message> {
         let state = cx.state();
         let picked = state.viewer.as_ref().and_then(|viewer| {
             let attachment = state.message(&viewer.item)?.attachments.get(viewer.index)?;
@@ -247,7 +249,7 @@ impl Viewed {
             // middle the pan from the box's.
             let across = fitted.width * self.zoom.level;
             let down = fitted.height * self.zoom.level;
-            crate::mp6::colour_at(
+            crate::small_tools::colour_at(
                 picture,
                 0.5 + (at.x - self.zoom.pan.x) / across,
                 0.5 + (at.y - self.zoom.pan.y) / down,
@@ -256,9 +258,9 @@ impl Viewed {
         let Some(colour) = picked else {
             return Task::none();
         };
-        self.mp6_pick.picked = Some(colour);
+        self.small_tools_pick.picked = Some(colour);
         cx.touch();
-        iced::clipboard::write(crate::mp6::hex(colour))
+        iced::clipboard::write(crate::small_tools::hex(colour))
     }
 
     /// How far past fitting the window the picture is zoomed, and where
@@ -310,13 +312,13 @@ impl Viewed {
         let Some(viewer) = state.viewer.as_ref() else {
             self.size = None;
             self.zoom = Zoom::default();
-            self.mp6_pick = Default::default();
+            self.small_tools_pick = Default::default();
             return Task::none();
         };
         if state.message(&viewer.item).is_none() {
             cx.dispatch(Action::CloseImage);
             self.size = None;
-            self.mp6_pick = Default::default();
+            self.small_tools_pick = Default::default();
             cx.request(Request::Focus(Focus::Default));
             return Task::none();
         }
@@ -428,7 +430,7 @@ pub fn save(item: String, index: usize, state: &AppState) -> Task<Message> {
         .message(&item)
         .and_then(|message| message.attachments.get(index));
     // Save Tenor GIFs as GIFs, in Plugins: the .gif rather than its video.
-    if let Some(gif) = attachment.and_then(crate::mp1::save_gif) {
+    if let Some(gif) = attachment.and_then(crate::chat_extras::save_gif) {
         return gif;
     }
     let name = attachment
@@ -551,7 +553,7 @@ pub fn view<'a>(viewed: &'a Viewed, cx: Ctx<'a>) -> Option<Element<'a, Message>>
     View {
         s: &viewed.size,
         zoom: viewed.zoom,
-        pick: viewed.mp6_pick,
+        pick: viewed.small_tools_pick,
         cx,
     }
     .view()
@@ -562,7 +564,7 @@ pub fn view<'a>(viewed: &'a Viewed, cx: Ctx<'a>) -> Option<Element<'a, Message>>
 struct View<'a> {
     s: &'a Option<(String, usize, Size)>,
     zoom: Zoom,
-    pick: crate::mp6::Pick,
+    pick: crate::small_tools::Pick,
     cx: Ctx<'a>,
 }
 
@@ -604,12 +606,13 @@ impl<'a> View<'a> {
                 pictures.players.keep(picture);
                 let room = backcord_iced_kit::viewer::room(self.cx.look.window);
                 // Image Lens: its lens over the picture, with Alt held.
-                let lens = crate::mq1::lens(&self.cx.layout.prefs).filter(|_| !self.pick.on);
+                let lens =
+                    crate::image_extras::lens(&self.cx.layout.prefs).filter(|_| !self.pick.on);
                 let zoomed = self.zoomed(Some(still.clone()), fitted, room);
                 let picture = match lens {
                     Some((zoom, size)) => stack![
                         zoomed,
-                        crate::mq1_lens::Lens::new(
+                        crate::image_lens::Lens::new(
                             still,
                             Size::new(
                                 fitted.width * self.zoom.level,
@@ -636,7 +639,7 @@ impl<'a> View<'a> {
                     Some(picture) => {
                         let mut layers = stack![shot, self.zoomed(None, fitted, fitted)];
                         // Image Lens: its lens over the picture, with Alt held.
-                        if let Some((zoom, size)) = crate::mq1::lens(&self.cx.layout.prefs)
+                        if let Some((zoom, size)) = crate::image_extras::lens(&self.cx.layout.prefs)
                             && !self.pick.on
                             && picture.width > 0
                             && picture.height > 0
@@ -647,7 +650,7 @@ impl<'a> View<'a> {
                                 .previews
                                 .borrow_mut()
                                 .get(picture, crate::pictures::shared);
-                            layers = layers.push(crate::mq1_lens::Lens::new(
+                            layers = layers.push(crate::image_lens::Lens::new(
                                 handle,
                                 fitted,
                                 Vector::ZERO,
@@ -701,7 +704,7 @@ impl<'a> View<'a> {
             zoom_button(Icon::ZoomIn, "Zoom In", Event::ZoomIn),
         ];
         // Image Colour Picker's eyedropper, lit while picking.
-        if crate::mp6::picker(&self.cx.layout.prefs) {
+        if crate::small_tools::picker(&self.cx.layout.prefs) {
             let ink = if self.pick.on {
                 self.cx.look.theme.link
             } else {
@@ -715,7 +718,7 @@ impl<'a> View<'a> {
                         self.cx.look.glyph(Icon::Eyedropper, 20, ink),
                         32.0,
                         backcord_iced_kit::i18n::tr("Pick Colour"),
-                        Message::Image(Event::Mp6Pick),
+                        Message::Image(Event::SmallToolsPick),
                     )
                     .below()
                     .into(),
@@ -789,7 +792,10 @@ impl<'a> View<'a> {
                             .height(16)
                             .style(move |_| rounded(ink, 4)),
                     );
-                    backcord_iced_kit::i18n::t(format!("{} copied", crate::mp6::hex(colour)))
+                    backcord_iced_kit::i18n::t(format!(
+                        "{} copied",
+                        crate::small_tools::hex(colour)
+                    ))
                 }
                 None => {
                     backcord_iced_kit::i18n::tr("Click a point of the picture to copy its colour")
@@ -930,11 +936,11 @@ pub(crate) fn media_menu(app: &mut App, item: String, index: usize, video: bool)
     let preview = app.client.state().preview;
     let link = attachment_link(app.client.state(), &item, index);
     let mut rows = media_rows(index, video, preview, !link.is_empty());
-    crate::mp6::pick_row(&app.layout.prefs, &mut rows, index, video);
-    crate::mq2::save_row(app, &mut rows, index, video);
-    crate::mq3::media_row(app, &mut rows, &item, index);
-    crate::mq4::ocr_row(&app.layout.prefs, &mut rows, index, video);
-    crate::mq5_compare::rows(app, &mut rows, &item, index, video);
+    crate::small_tools::pick_row(&app.layout.prefs, &mut rows, index, video);
+    crate::compose_extras::save_row(app, &mut rows, index, video);
+    crate::reply_extras::media_row(app, &mut rows, &item, index);
+    crate::outside_services::ocr_row(&app.layout.prefs, &mut rows, index, video);
+    crate::image_compare::rows(app, &mut rows, &item, index, video);
     // A picture a click uncovered goes back under its cover.
     if !video
         && app.client.state().viewer.is_none()
@@ -1040,22 +1046,24 @@ pub fn media_act(app: &mut App, act: MenuAct, item: String, index: usize) -> Tas
             crate::links::use_link(app, &link, LinkUse::Search(engine)),
         ]),
         // Image Text (OCR): the picture's text, read and copied.
-        MenuAct::Mq4ReadText => Task::batch([focus, crate::mq4::ocr_start(app, &item, index)]),
-        // Image Compare: the first picture, or the one compared with it.
-        MenuAct::Mq5ComparePick => {
-            Task::batch([focus, crate::mq5_compare::pick(app, &item, index)])
+        MenuAct::OutsideServicesReadText => {
+            Task::batch([focus, crate::outside_services::ocr_start(app, &item, index)])
         }
-        MenuAct::Mq5CompareWith => {
-            Task::batch([focus, crate::mq5_compare::with(app, &item, index)])
+        // Image Compare: the first picture, or the one compared with it.
+        MenuAct::ImageComparePick => {
+            Task::batch([focus, crate::image_compare::pick(app, &item, index)])
+        }
+        MenuAct::ImageCompareWith => {
+            Task::batch([focus, crate::image_compare::with(app, &item, index)])
         }
         // Image Colour Picker: the viewer, opened if it isn't, picking.
-        MenuAct::Mp6PickColour => {
+        MenuAct::SmallToolsPickColour => {
             let open = if app.client.state().viewer.is_none() {
                 app.image_event(Event::Open(item, index))
             } else {
                 Task::none()
             };
-            app.viewer.mp6_pick = crate::mp6::Pick {
+            app.viewer.small_tools_pick = crate::small_tools::Pick {
                 on: true,
                 picked: None,
             };

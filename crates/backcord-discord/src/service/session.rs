@@ -101,7 +101,7 @@ pub(super) async fn run(
     // Auto Delete's deleter, for as long as the service runs.
     let _deleter = AbortOnDrop(tokio::spawn(super::auto_delete::run(shared.api.clone())));
     let _automations = AbortOnDrop(tokio::spawn(super::automate::run(shared.api.clone())));
-    let _mq9 = AbortOnDrop(tokio::spawn(super::mq9_auto::run(shared.api.clone())));
+    let _automation_extras = AbortOnDrop(tokio::spawn(super::automations::run(shared.api.clone())));
     crate::voice_regions::refresh();
     let _ = tokio::task::spawn_blocking(crate::local_names::load).await;
     // With the build number kept from the last start (`Discord::start` read
@@ -164,7 +164,7 @@ pub(super) async fn run(
                 }
             }
             Err(error) => {
-                crate::mq5_stats::dropped(&error);
+                crate::gateway_stats::dropped(&error);
                 (error, None)
             }
         };
@@ -253,7 +253,7 @@ pub(super) async fn run(
             snapshot.voice = VoiceMap::default();
             snapshot.voice_unknown = true;
         });
-        crate::mq5_stats::tries_after(wait);
+        crate::gateway_stats::tries_after(wait);
         let wait = tokio::time::sleep(wait);
         tokio::pin!(wait);
         if up.is_some() {
@@ -269,7 +269,7 @@ pub(super) async fn run(
                     let soon = Instant::now()
                         + Duration::from_millis(rand::random_range(300..1_000));
                     if soon < wait.deadline() {
-                        crate::mq5_stats::tries_after(soon - Instant::now());
+                        crate::gateway_stats::tries_after(soon - Instant::now());
                         wait.as_mut().reset(soon);
                     }
                 }
@@ -1624,7 +1624,7 @@ impl Session<'_> {
         // Risky automations weigh what came.
         super::automate::note(&self.tracker, event, data, voice_before.as_deref());
         // Giveaway Joiner and Channel Bridge too.
-        super::mq9_auto::note(
+        super::automations::note(
             &self.tracker.me,
             self.tracker.session.as_deref(),
             event,
@@ -1633,8 +1633,8 @@ impl Session<'_> {
         // Custom plug-ins hear each event as it came.
         crate::plugin_feed::set_me(&self.tracker.me);
         crate::plugin_feed::push(event.name(), data);
-        // The IRC bridge and the folder mirror hear its messages (`mr4`).
-        crate::mr4_feed::push(event.name(), data);
+        // The IRC bridge and the folder mirror hear its messages (`outside_window`).
+        crate::message_feed::push(event.name(), data);
         // Surveillance and Message Statistics hear it too.
         crate::live_watch::note(event.name(), data, &self.tracker.me);
         if *event == Event::UserUpdate {

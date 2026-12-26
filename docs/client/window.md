@@ -460,8 +460,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   scrolls as smoothly with another program in front: while the window
   (or the overlay, Picture in Picture or a popped-out video)
   shows, BACKCORD opts out of Windows' power throttling
-  (`mr1_quiet::window_shown`), and the window's thread runs above ordinary
-  ones (`mr1_quiet::raise_window_thread`). A list held to its
+  (`quiet_call::window_shown`), and the window's thread runs above ordinary
+  ones (`quiet_call::raise_window_thread`). A list held to its
   foot (the timeline, the thread beside) counts the other way round. No
   rubber band at the ends.
 - No list shows a scroll bar, in any window or theme (the user's choice):

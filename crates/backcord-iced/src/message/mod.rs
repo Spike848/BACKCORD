@@ -237,11 +237,11 @@ pub fn message_content<'a>(
         );
     }
     // Collapse Repeated Messages: one faded line until clicked.
-    if let Some(repeated) = crate::mp1::repeated_row(ctx, index, message, look) {
+    if let Some(repeated) = crate::chat_extras::repeated_row(ctx, index, message, look) {
         return repeated;
     }
     // Mass Mention Shield: covered while it mentions many people.
-    if crate::mp5_shield::covers(&ctx.layout.prefs, message)
+    if crate::mention_shield::covers(&ctx.layout.prefs, message)
         && !ctx
             .lanes
             .timeline
@@ -405,7 +405,7 @@ pub fn message_content<'a>(
         });
     }
     // Hide Embed Links: the line that shows the links taken out.
-    if !editing && let Some(links) = crate::mp1::hidden_links(ctx, message) {
+    if !editing && let Some(links) = crate::chat_extras::hidden_links(ctx, message) {
         content = content.push(links);
     }
     if message.flags & LOADING != 0 {
@@ -448,7 +448,7 @@ pub fn message_content<'a>(
     }
     // Mermaid Diagrams, in Plugins: its code blocks drawn.
     if !editing {
-        for diagram in crate::mq3_mermaid::under(ctx, message) {
+        for diagram in crate::mermaid::under(ctx, message) {
             content = content.push(diagram);
         }
     }
@@ -458,11 +458,11 @@ pub fn message_content<'a>(
             content = content.push(line);
         }
         // LaTeX Preview and JSON Tree.
-        for line in crate::mq2::under(ctx, message) {
+        for line in crate::compose_extras::under(ctx, message) {
             content = content.push(line);
         }
         // Page Preview: a button under each link, or its page's card.
-        for line in crate::mr2::under(ctx, message) {
+        for line in crate::web_extras::under(ctx, message) {
             content = content.push(line);
         }
     }
@@ -694,16 +694,22 @@ pub fn message_content<'a>(
     // Chat Bubbles: a rounded ground behind the message, in the room the
     // row already has, so nothing moves.
     let end = if editing { 21.0 } else { END_PAD };
-    let (content, between, end) = match crate::mp3::bubble(ctx, message) {
+    let (content, between, end) = match crate::view_extras::bubble(ctx, message) {
         Some(ground) => {
-            let side = crate::mp3::BUBBLE_SIDE.min(end);
+            let side = crate::view_extras::BUBBLE_SIDE.min(end);
             (
                 container(content)
                     .width(Length::Fill)
-                    .padding(Padding::ZERO.left(crate::mp3::BUBBLE_SIDE).right(side))
-                    .style(move |_| crate::style::rounded(ground, crate::mp3::BUBBLE_RADIUS))
+                    .padding(
+                        Padding::ZERO
+                            .left(crate::view_extras::BUBBLE_SIDE)
+                            .right(side),
+                    )
+                    .style(move |_| {
+                        crate::style::rounded(ground, crate::view_extras::BUBBLE_RADIUS)
+                    })
                     .into(),
-                16.0 - crate::mp3::BUBBLE_SIDE,
+                16.0 - crate::view_extras::BUBBLE_SIDE,
                 end - side,
             )
         }
@@ -1359,9 +1365,9 @@ fn author_line<'a>(
     // badge stands in APP's place.
     let bridged = message
         .bot
-        .then(crate::mp2_text::config)
+        .then(crate::text_extras::config)
         .filter(|config| config.bridge)
-        .and_then(|config| crate::mp2_text::bridged(&config.origins, &message.author));
+        .and_then(|config| crate::text_extras::bridged(&config.origins, &message.author));
     let author = bridged
         .as_ref()
         .map_or(message.author.as_str(), |(author, _)| author);
@@ -1374,7 +1380,10 @@ fn author_line<'a>(
     // Custom User Colors: a colour of your own for them, before any other.
     let own_color = crate::user_colors::of(&ctx.layout.prefs, &message.sender);
     // Local Roles: the account's own name in its roles' colours and icon.
-    let local = message.own.then(|| crate::mq8b::own_name(ctx)).flatten();
+    let local = message
+        .own
+        .then(|| crate::channel_extras::own_name(ctx))
+        .flatten();
     let (gradient, role_color) = match local.as_ref().and_then(|(colour, _)| *colour) {
         Some((first, second)) => (second.map(|second| (second, None)), Some(first)),
         None => (message.gradient, message.color),
@@ -1478,7 +1487,7 @@ fn author_line<'a>(
             line = line.push(crate::name_tags::new_mark(ctx.look, days, 14.0));
         }
         if let Some(friend) = &tags.lookalike {
-            line = line.push(crate::mp5_lookalike::mark(ctx.look, friend, 14.0));
+            line = line.push(crate::impersonation::mark(ctx.look, friend, 14.0));
         }
         // User Messages Pronouns and Message Listening Cover.
         if let Some(pronouns) = &tags.pronouns {
@@ -1551,7 +1560,7 @@ fn author_line<'a>(
         line = line.push(platforms);
     }
     if let Some((_, badge)) = bridged {
-        line = line.push(crate::mp2_actions::origin_tag(badge));
+        line = line.push(crate::writing_extras::origin_tag(badge));
     } else if message.bot {
         line = line.push(if message.verified_bot {
             ctx.verified_tag()
@@ -1686,7 +1695,7 @@ fn thread_chip<'a>(ctx: crate::ctx::Ctx<'a>, thread: &'a chat::ThreadLink) -> El
     .spacing(10)
     .align_y(Alignment::Center);
     let (rest, lit, edge) = (
-        crate::mq10::glass_card(theme, theme.sidebar),
+        crate::look_extras::glass_card(theme, theme.sidebar),
         theme.hover,
         theme.edge,
     );
@@ -1795,7 +1804,7 @@ fn delivery_line<'a>(
             .push(upload_bar::upload_bar(percent, theme.accent, theme.line))
             .push(text(format!("{percent}%")).size(14).color(theme.muted));
         // Upload Details: how fast, and how long is left.
-        if let Some(detail) = crate::mq1::upload_detail(&ctx.layout.prefs, message) {
+        if let Some(detail) = crate::image_extras::upload_detail(&ctx.layout.prefs, message) {
             line = line.push(text(detail).size(14).color(theme.muted));
         }
     }

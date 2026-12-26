@@ -17,11 +17,11 @@ pub mod field_markdown;
 pub mod fonts;
 pub mod form;
 pub mod frames;
+/// High Contrast Focus's ring (`high_contrast_focus.rs`).
+pub mod high_contrast_focus;
 pub mod i18n;
 pub mod icons;
 pub mod look;
-/// High Contrast Focus's ring (`mq10_focus.rs`).
-pub mod mq10_focus;
 pub mod piece;
 pub mod popover;
 pub mod renderer;

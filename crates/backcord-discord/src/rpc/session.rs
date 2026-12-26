@@ -11,7 +11,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 
 use super::{
     Assets, Incoming, KEPT_IMAGES, Shared, Transport, WAIT, asset_lookup, external_lookup,
-    mq4_deck, normalize, snowflake, voice, web_address,
+    normalize, snowflake, stream_deck, voice, web_address,
 };
 
 /// Stream Deck: how long the servers' soundboard sounds are waited for.
@@ -281,24 +281,32 @@ impl Session {
                 .map(|_| Value::Null)
                 .ok_or_else(|| Refusal::new(INVALID_USER, "Invalid user id")),
             // Stream Deck: what Elgato's plugin asks besides.
-            (Access::App, "GET_GUILDS") if mq4_deck::on() => self
+            (Access::App, "GET_GUILDS") if stream_deck::on() => self
                 .may(&["rpc"])
-                .map(|()| mq4_deck::guilds(&self.context.snapshots.borrow())),
-            (Access::App, "GET_GUILD") if mq4_deck::on() => self.may(&["rpc"]).and_then(|()| {
+                .map(|()| stream_deck::guilds(&self.context.snapshots.borrow())),
+            (Access::App, "GET_GUILD") if stream_deck::on() => self.may(&["rpc"]).and_then(|()| {
                 args["guild_id"]
                     .as_str()
-                    .and_then(|guild| mq4_deck::guild_of(&self.context.snapshots.borrow(), guild))
+                    .and_then(|guild| {
+                        stream_deck::guild_of(&self.context.snapshots.borrow(), guild)
+                    })
                     .ok_or_else(|| Refusal::new(INVALID_GUILD, "Invalid guild id"))
             }),
-            (Access::App, "GET_CHANNELS") if mq4_deck::on() => self.may(&["rpc"]).and_then(|()| {
-                args["guild_id"]
-                    .as_str()
-                    .and_then(|guild| mq4_deck::channels(&self.context.snapshots.borrow(), guild))
-                    .ok_or_else(|| Refusal::new(INVALID_GUILD, "Invalid guild id"))
-            }),
-            (Access::App, "SELECT_TEXT_CHANNEL") if mq4_deck::on() => self.select_text(args),
-            (Access::App, "GET_SOUNDBOARD_SOUNDS") if mq4_deck::on() => self.deck_sounds().await,
-            (Access::App, "PLAY_SOUNDBOARD_SOUND") if mq4_deck::on() => self.deck_play(args).await,
+            (Access::App, "GET_CHANNELS") if stream_deck::on() => {
+                self.may(&["rpc"]).and_then(|()| {
+                    args["guild_id"]
+                        .as_str()
+                        .and_then(|guild| {
+                            stream_deck::channels(&self.context.snapshots.borrow(), guild)
+                        })
+                        .ok_or_else(|| Refusal::new(INVALID_GUILD, "Invalid guild id"))
+                })
+            }
+            (Access::App, "SELECT_TEXT_CHANNEL") if stream_deck::on() => self.select_text(args),
+            (Access::App, "GET_SOUNDBOARD_SOUNDS") if stream_deck::on() => self.deck_sounds().await,
+            (Access::App, "PLAY_SOUNDBOARD_SOUND") if stream_deck::on() => {
+                self.deck_play(args).await
+            }
             _ => Err(Refusal::new(
                 INVALID_COMMAND,
                 format!("BACKCORD doesn't support {cmd}"),
@@ -674,7 +682,7 @@ impl Session {
             return Ok(Value::Null);
         };
         let snapshot = self.context.snapshots.borrow().clone();
-        let (link, channel) = mq4_deck::text_channel(&snapshot, channel)
+        let (link, channel) = stream_deck::text_channel(&snapshot, channel)
             .ok_or_else(|| Refusal::new(INVALID_CHANNEL, "Invalid channel id"))?;
         self.context.bridge.ask(RpcAsk::OpenLink(link));
         Ok(channel)
@@ -703,7 +711,7 @@ impl Session {
                 .and_then(Result::ok)
                 .unwrap_or_default()
                 .iter()
-                .map(mq4_deck::sound)
+                .map(stream_deck::sound)
                 .collect();
         let mut waiting = guilds.len();
         if self.context.bridge.request_soundboard(guilds) {
@@ -711,7 +719,7 @@ impl Session {
                 while waiting > 0 {
                     match live.recv().await {
                         Ok(Live::SoundboardSounds { sounds: listed, .. }) => {
-                            sounds.extend(listed.iter().map(mq4_deck::sound));
+                            sounds.extend(listed.iter().map(stream_deck::sound));
                             waiting -= 1;
                         }
                         Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
@@ -729,7 +737,7 @@ impl Session {
         self.may(&["rpc"])?;
         self.online()?;
         let sound =
-            mq4_deck::asked_sound(args).ok_or_else(|| Refusal::new(4000, "Invalid sound id"))?;
+            stream_deck::asked_sound(args).ok_or_else(|| Refusal::new(4000, "Invalid sound id"))?;
         let channel = {
             let snapshot = self.context.snapshots.borrow();
             voice::own_channel(&snapshot).map(str::to_owned)

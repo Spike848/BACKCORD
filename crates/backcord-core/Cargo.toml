@@ -118,7 +118,7 @@ webrtc-sys = "=0.3.35"
 # Holds the camera's video source from those bindings.
 cxx = "1"
 hayro = "0.9.0"
-# Microphone VST Plugins: VST 2 effects loaded from their files (`mr1_vst.rs`).
+# Microphone VST Plugins: VST 2 effects loaded from their files (`microphone_vst.rs`).
 libloading = "0.8"
 
 [build-dependencies]
@@ -179,8 +179,8 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# Microphone VST Plugins' editor windows (`mr1_vst.rs`), Quiet Call's
-# thread (`mr1_quiet.rs`) and Windows' folders and links
+# Microphone VST Plugins' editor windows (`microphone_vst.rs`), Quiet Call's
+# thread (`quiet_call.rs`) and Windows' folders and links
 # (`system_program.rs`), with the features
 # the app's own windows already build.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

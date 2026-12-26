@@ -1871,12 +1871,12 @@ fn the_taskbar_does_not_flash_while_notifications_are_held_back() {
 #[test]
 fn stream_proof_covers_personal_information() {
     let (mut app, _folder) = preview();
-    assert!(!crate::mp5_private::covered(app.ctx()));
+    assert!(!crate::hide_personal::covered(app.ctx()));
     app.stream_proof.active = true;
-    assert!(crate::mp5_private::covered(app.ctx()));
-    assert!(crate::mp5_private::streaming(app.ctx()));
+    assert!(crate::hide_personal::covered(app.ctx()));
+    assert!(crate::hide_personal::streaming(app.ctx()));
     app.layout.prefs.stream_proof_private = Some(false);
-    assert!(!crate::mp5_private::covered(app.ctx()));
+    assert!(!crate::hide_personal::covered(app.ctx()));
 }
 
 /// Alone in a call for as long as Voice's "Leave when alone" says,

@@ -89,7 +89,7 @@ fn write(
                 image::imageops::crop_imm(frame.buffer(), left, top, width, height).to_image();
             let small = crate::chat::shrink(part, size.0, size.1);
             let mut image = RgbaImage::from_raw(size.0, size.1, small)?;
-            crate::mq2_gif::clear_faint(&mut image);
+            crate::gif_converter::clear_faint(&mut image);
             Some((image, time))
         })
         .map_while(|cut| cut);

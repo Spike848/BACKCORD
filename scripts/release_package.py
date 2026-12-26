@@ -14,7 +14,7 @@ SOURCE_FILES = ("Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml", "
 SOURCE_DIRECTORIES = (".cargo", "src", "ui", "packaging", "crates", "scripts", "nix", "vendor", "testing", "docs")
 OWN_NOTICES = {
     "THIRD_PARTY.md": "THIRD_PARTY.md",
-    "crates/backcord-core/src/mr2_facefinder.LICENSE": "LICENSE-facefinder.txt",
+    "crates/backcord-core/src/facefinder.LICENSE": "LICENSE-facefinder.txt",
     "crates/backcord-core/assets/keyboard-switches/CREDITS.md": "CREDITS-keyboard-switches.md",
     "crates/backcord-iced/assets/wallpapers/CREDITS.md": "CREDITS-wallpapers.md",
 }

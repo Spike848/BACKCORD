@@ -1545,7 +1545,7 @@ pub(crate) fn account_folder(root: &std::path::Path, id: &str) -> std::path::Pat
 
 /// Account Windows: starts another BACKCORD for the saved account `id`,
 /// pinned to it, on a data folder of its own beside this one's. Double
-/// Call (`mr1.rs`) opens one too.
+/// Call (`call_tools.rs`) opens one too.
 pub(crate) fn open_window(root: &std::path::Path, id: &str) -> std::io::Result<()> {
     let folder = account_folder(root, id);
     let started = backcord_core::program_path().and_then(|program| {

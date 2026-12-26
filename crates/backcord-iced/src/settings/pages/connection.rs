@@ -2,24 +2,24 @@
 //! went when it last dropped, in words that can be copied to ask for help:
 //! nothing in them names the account, its login or its network.
 
-use backcord_core::backcord_discord::mq5_stats::{self, Drop, Health};
+use backcord_core::backcord_discord::gateway_stats::{self, Drop, Health};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
 use crate::{
     app::Message,
+    bot_tools::span,
     controls::{Kind, action},
     form,
-    mq5_bot::span,
     settings::{Event, Page},
 };
 
 impl<'a> Page<'a> {
     pub(super) fn discord_connection(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let (connected, ping) = mq5_stats::now();
+        let (connected, ping) = gateway_stats::now();
         let words = words(
-            &mq5_stats::health(),
+            &gateway_stats::health(),
             connected.filter(|_| self.cx.state.discord_online),
             ping,
         );
@@ -78,7 +78,7 @@ fn words(
         "{}: {}/{}",
         tr("New sessions this hour"),
         health.sessions,
-        mq5_stats::MOST_SESSIONS
+        gateway_stats::MOST_SESSIONS
     ));
     lines.join("\n")
 }

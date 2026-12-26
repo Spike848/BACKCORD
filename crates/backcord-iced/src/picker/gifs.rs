@@ -478,7 +478,7 @@ impl<'a> View<'a> {
             );
         }
         // GIF Provider, in Plugins: who's searched, and a button to change.
-        let searched = crate::mq1::gif_searched(&self.cx.layout.prefs);
+        let searched = crate::image_extras::gif_searched(&self.cx.layout.prefs);
         let placeholder = if view == GifView::Favorites {
             backcord_iced_kit::i18n::tr("Search Favorites")
         } else {
@@ -516,7 +516,7 @@ impl<'a> View<'a> {
                     theme,
                     searched,
                     crate::controls::Kind::Plain,
-                    Some(Message::Mq1(crate::mq1::Event::GifNext)),
+                    Some(Message::ImageExtras(crate::image_extras::Event::GifNext)),
                 )
                 .small(),
             );

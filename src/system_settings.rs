@@ -17,7 +17,7 @@ use windows_sys::Win32::{
 pub type Changed = Arc<dyn Fn() + Send + Sync>;
 
 /// The subclass's id on the window, any number of BACKCORD's own but the
-/// others' (`mq7_thumbar.rs` and the like).
+/// others' (`taskbar_call_buttons.rs` and the like).
 const SUBCLASS: usize = 0xBC21;
 
 thread_local! {

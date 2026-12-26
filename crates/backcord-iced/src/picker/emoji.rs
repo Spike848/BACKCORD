@@ -199,7 +199,7 @@ pub enum Face {
 impl Face {
     /// Whether Hide Unusable Expressions and Hidden Emoji, in Plugins,
     /// leave it in the grid.
-    fn kept(&self, rules: &crate::mp1::PickerRules, usable: bool) -> bool {
+    fn kept(&self, rules: &crate::chat_extras::PickerRules, usable: bool) -> bool {
         (usable || !rules.hide_unusable)
             && match self {
                 Self::Unicode(key) => rules.keeps_unicode(key),
@@ -484,7 +484,7 @@ impl Picker {
         // Unicode's emoji in the skin tone chosen, where they have tones.
         let skin = cx.layout.prefs.skin_tone;
         let tone = move |key: &'static str| names::toned(key, skin).unwrap_or(key);
-        let rules = crate::mp1::PickerRules::of(&cx.layout.prefs);
+        let rules = crate::chat_extras::PickerRules::of(&cx.layout.prefs);
         let folded = &cx.layout.prefs.folded_picker;
         let signature = lists.signature()
             ^ kit::folds(folded).rotate_left(31)

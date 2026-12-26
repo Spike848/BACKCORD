@@ -273,7 +273,7 @@ const COPIES: [&str; 10] = [
     "backcord-quote",
     crate::composer::TEXT_FILES,
     backcord_core::security::OUTGOING_FOLDER,
-    crate::mq1_markup::FOLDER,
+    crate::image_markup::FOLDER,
 ];
 
 /// Takes away the old copies made to upload, whatever made them, as BACKCORD

@@ -230,20 +230,20 @@ pub fn activity_card_view<'a>(
         card = card.push(card_button(ctx, label.as_str(), press));
     }
     // Copy Spotify Song: the song's words, its page and its cover.
-    if let Some(song) = crate::mp6::song(&ctx.layout.prefs, activity) {
-        use crate::mp6::Event;
+    if let Some(song) = crate::small_tools::song(&ctx.layout.prefs, activity) {
+        use crate::small_tools::Event;
         let tr = backcord_iced_kit::i18n::tr;
         let mut copies = row![card_button(
             ctx,
             tr("Copy Song"),
-            Some(Message::Mp6(Event::Copy(song.words))),
+            Some(Message::SmallTools(Event::Copy(song.words))),
         )]
         .spacing(8);
         if let Some(link) = song.link {
             copies = copies.push(card_button(
                 ctx,
                 tr("Copy Link"),
-                Some(Message::Mp6(Event::Copy(link))),
+                Some(Message::SmallTools(Event::Copy(link))),
             ));
         }
         card = card.push(copies);
@@ -251,7 +251,7 @@ pub fn activity_card_view<'a>(
             card = card.push(card_button(
                 ctx,
                 tr("Save Cover"),
-                Some(Message::Mp6(Event::SaveCover(cover, name))),
+                Some(Message::SmallTools(Event::SaveCover(cover, name))),
             ));
         }
     }

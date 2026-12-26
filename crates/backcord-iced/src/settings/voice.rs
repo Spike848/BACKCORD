@@ -767,7 +767,7 @@ impl Settings {
                 } else {
                     InputMode::VoiceActivity
                 };
-                backcord_core::push_to_talk::set_on(crate::mp4_voice::push_to_talk(
+                backcord_core::push_to_talk::set_on(crate::call_rules::push_to_talk(
                     voice.input_mode == InputMode::PushToTalk,
                 ));
                 crate::layout::store(&root, "input_mode", voice.input_mode);

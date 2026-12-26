@@ -295,7 +295,7 @@ impl Reader<'_> {
         if let Target::Tag(tag) = &mention.target
             && mention::page(tag).is_none()
         {
-            let game = tag.starts_with("<@$") && crate::mq3_games::on();
+            let game = tag.starts_with("<@$") && crate::game_mentions::on();
             let text = if game { tag } else { &mention.text };
             return push(runs, style, text, true);
         }

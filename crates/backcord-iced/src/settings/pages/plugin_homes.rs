@@ -45,29 +45,29 @@ const APPEARANCE: &[&str] = &[
     // No Nitro Upsell
     "UiTweak(NoNitroUpsell, )",
     // Chat Bubbles
-    "Mp3(On(ChatBubbles, ))",
+    "ViewExtras(On(ChatBubbles, ))",
     // High Contrast Focus
-    "Mq10(On(FocusRing, ))",
+    "LookExtras(On(FocusRing, ))",
     // Nitro Client Themes
-    "Mq10(On(NitroThemes, ))",
+    "LookExtras(On(NitroThemes, ))",
     // No Minimum Window Size
-    "Mp3(On(SmallWindow, ))",
+    "ViewExtras(On(SmallWindow, ))",
     // Settings Theme
-    "Mq10(On(SettingsTheme, ))",
+    "LookExtras(On(SettingsTheme, ))",
     // Wallpaper Colours
-    "Mq10(On(WallpaperColours, ))",
+    "LookExtras(On(WallpaperColours, ))",
     // Window Material
-    "Mq10(On(WindowMaterial, ))",
+    "LookExtras(On(WindowMaterial, ))",
     // Zoom per Account
-    "Mp3(On(AccountZoom, ))",
+    "ViewExtras(On(AccountZoom, ))",
     // Animated Background
-    "Mr3(On(Background, ))",
+    "FunExtras(On(Background, ))",
     // Messenger Skin
-    "Mr3(On(Messenger, ))",
+    "FunExtras(On(Messenger, ))",
     // Retro Discord
-    "Mr3(On(Retro, ))",
+    "FunExtras(On(Retro, ))",
     // Server Labels
-    "Mp3(On(ServerLabels, ))",
+    "ViewExtras(On(ServerLabels, ))",
     // Clean Channel Names
     "Tweak(On(CleanChannelNames, ))",
     // Channel Badges
@@ -86,25 +86,25 @@ const APPEARANCE: &[&str] = &[
 
 const VOICE: &[&str] = &[
     // Call Sleep Timer
-    "Mp4(On(SleepTimer, ))",
+    "CallRules(On(SleepTimer, ))",
     // Camera Image
-    "Mq7(On(CameraImage, ))",
+    "SoundExtras(On(CameraImage, ))",
     // Controller Navigation
-    "Mq10(On(Controller, ))",
+    "LookExtras(On(Controller, ))",
     // Input Mode per Channel
-    "Mp4(On(InputModePerChannel, ))",
+    "CallRules(On(InputModePerChannel, ))",
     // Keep Awake in Calls
     "SysplusKeepAwake()",
     // Soundboard Log
-    "Mq6(On(SoundboardLog, ))",
+    "CallExtras(On(SoundboardLog, ))",
     // Stream Deck
-    "Mq4(On(StreamDeck, ))",
+    "OutsideServices(On(StreamDeck, ))",
     // Taskbar Call Buttons
-    "Mq7(On(Thumbar, ))",
+    "SoundExtras(On(Thumbar, ))",
     // Voice Priority Ducking
-    "Mq6(On(PriorityDucking, ))",
+    "CallExtras(On(PriorityDucking, ))",
     // Voice State Export
-    "Mp6(On(VoiceExport, ))",
+    "SmallTools(On(VoiceExport, ))",
     // Call Timer
     "CallTimer()",
     // Voice Channel Search
@@ -148,23 +148,23 @@ const VOICE: &[&str] = &[
     // Bigger Stream Preview
     "BiggerStreamPreview()",
     // Network Diagnostic
-    "Mq6(On(NetworkDiagnostic, ))",
+    "CallExtras(On(NetworkDiagnostic, ))",
     // Stream Crop
-    "Mq7(On(StreamCrop, ))",
+    "SoundExtras(On(StreamCrop, ))",
     // Unmirrored Camera
-    "Mp4(On(UnmirroredCamera, ))",
+    "CallRules(On(UnmirroredCamera, ))",
     // Double Call
-    "Mr1(On(DoubleCall, ))",
+    "CallTools(On(DoubleCall, ))",
     // Microphone VST Plugins
-    "Mr1(On(MicVst, ))",
+    "CallTools(On(MicVst, ))",
     // Quiet Call
-    "Mr1(On(QuietCall, ))",
+    "CallTools(On(QuietCall, ))",
     // Voice Relay
-    "Mr1(On(VoiceRelay, ))",
+    "CallTools(On(VoiceRelay, ))",
     // Hide My Eyes
-    "Mr2(On(HideEyes, ))",
+    "WebExtras(On(HideEyes, ))",
     // Share to a Browser
-    "Mr2(On(BrowserShare, ))",
+    "WebExtras(On(BrowserShare, ))",
     // Follow Me
     "Risky(On(FollowMe, ))",
     // Anchor
@@ -209,9 +209,9 @@ const NOTIFICATIONS: &[&str] = &[
     // XSOverlay
     "Tweak(On(XsOverlay, ))",
     // Muted Badges
-    "Mp3(On(MutedBadges, ))",
+    "ViewExtras(On(MutedBadges, ))",
     // Place Sounds
-    "Mq7(On(PlaceSounds, ))",
+    "SoundExtras(On(PlaceSounds, ))",
     // Status Alerts
     "LocalEdit(StatusOn())",
     // No Pending Count
@@ -232,17 +232,17 @@ const SECURITY: &[&str] = &[
     // Client Side Block
     "ClientBlock()",
     // Impersonation Alert
-    "Mp5(On(Lookalike, ))",
+    "GuardExtras(On(Lookalike, ))",
     // Mass Mention Shield
-    "Mp5(On(MentionShield, ))",
+    "GuardExtras(On(MentionShield, ))",
     // Authenticator
-    "Mq11(On(Authenticator, ))",
+    "SystemTools(On(Authenticator, ))",
     // Hide Personal Info
-    "Mp5(On(PrivateInfo, ))",
+    "GuardExtras(On(PrivateInfo, ))",
     // Startup Integrity Check
-    "Mq11(On(Integrity, ))",
+    "SystemTools(On(Integrity, ))",
     // VLESS Tunnel
-    "Mq11(On(VlessTunnel, ))",
+    "SystemTools(On(VlessTunnel, ))",
     // Secret Guard
     "Sendguard(Flip(SecretGuard, ))",
 ];
@@ -257,7 +257,7 @@ const MESSAGES: &[&str] = &[
     // More Jumbo Emoji
     "Tc(MoreJumbo, )",
     // Sticker Size
-    "Mp1(Flip(StickerSize, ))",
+    "ChatExtras(Flip(StickerSize, ))",
     // Emoji Packs
     "Look(On(EmojiPacks, ))",
     // No Mosaic
@@ -273,13 +273,13 @@ const MESSAGES: &[&str] = &[
     // Pin Icon
     "Tc(PinIcon, )",
     // Hide Embed Links
-    "Mp1(Flip(HideEmbedLinks, ))",
+    "ChatExtras(Flip(HideEmbedLinks, ))",
     // Play videos in messages
     "WebVideos()",
     // Better Backreading
-    "Mp5(On(Backread, ))",
+    "GuardExtras(On(Backread, ))",
     // Remember Reading Position
-    "Mq2(On(ReadingPlace, ))",
+    "ComposeExtras(On(ReadingPlace, ))",
     // Auto Jump to Message
     "ServerPlugins(Setting(AutoJumpToMessage, ))",
     // Compose Mode
@@ -297,9 +297,9 @@ const MESSAGES: &[&str] = &[
     // Confirm Mass Mentions
     "Sendguard(Flip(ConfirmMentions, ))",
     // Double Send Guard
-    "Mp1(Flip(DoubleSend, ))",
+    "ChatExtras(Flip(DoubleSend, ))",
     // Wrong Channel Guard
-    "Mp1(Flip(WrongChannel, ))",
+    "ChatExtras(Flip(WrongChannel, ))",
     // Scheduled Messages
     "Composing(Scheduled())",
     // Send Timestamps
@@ -309,13 +309,13 @@ const MESSAGES: &[&str] = &[
     // Better Upload Button
     "ComposePlus(Flip(BetterUpload, ))",
     // Auto-Spoiler Uploads
-    "Mp1(Flip(AutoSpoiler, ))",
+    "ChatExtras(Flip(AutoSpoiler, ))",
     // No Server Emojis
     "ComposePlus(Flip(NoServerEmoji, ))",
     // Better GIF Picker
     "ComposePlus(Flip(GifFavorites, ))",
     // GIF Provider
-    "Mq1(On(GifProvider, ))",
+    "ImageExtras(On(GifProvider, ))",
     // Embedded URLs
     "EmbeddedUrls()",
     // Original Images
@@ -337,9 +337,9 @@ const MESSAGES: &[&str] = &[
     // ZIP Preview
     "ZipPreview()",
     // Save Tenor GIFs as GIFs
-    "Mp1(Flip(TenorGif, ))",
+    "ChatExtras(Flip(TenorGif, ))",
     // Invidious Embeds
-    "Mp5(On(Invidious, ))",
+    "GuardExtras(On(Invidious, ))",
     // Open in App
     "OpenInApp()",
 ];
@@ -359,9 +359,9 @@ const PRIVACY: &[&str] = &[
 
 const ADVANCED: &[&str] = &[
     // Skip Confirmations
-    "Mp2(On(SkipConfirmations, ))",
+    "TextExtras(On(SkipConfirmations, ))",
     // Confirm First
-    "Mp2(On(ConfirmFirst, ))",
+    "TextExtras(On(ConfirmFirst, ))",
     // Context Menu Select Fix
     "ServerPlugins(Setting(ContextMenuSelectFix, ))",
     // Custom Idle
@@ -404,45 +404,45 @@ const TOOLS: &[&str] = &[
     // Search Selection
     "UiTweak(SearchSelection, )",
     // Anime and Manga Search
-    "Mq4(On(AnimeSearch, ))",
+    "OutsideServices(On(AnimeSearch, ))",
     // Aurora RGB Lighting
-    "Mq4(On(Aurora, ))",
+    "OutsideServices(On(Aurora, ))",
     // Bot API Explorer
-    "Mq5(On(ApiExplorer, ))",
+    "InspectTools(On(ApiExplorer, ))",
     // Bot Stats
-    "Mq5(On(BotStats, ))",
+    "InspectTools(On(BotStats, ))",
     // Command-Line Actions
-    "Mq11(On(CliActions, ))",
+    "SystemTools(On(CliActions, ))",
     // Discord Status
-    "Mp6(On(DiscordStatus, ))",
+    "SmallTools(On(DiscordStatus, ))",
     // Import from Other Mods
-    "Mq9(On(ModImport, ))",
+    "AutomationExtras(On(ModImport, ))",
     // MCP Server
-    "Mq4(On(Mcp, ))",
+    "OutsideServices(On(Mcp, ))",
     // Memory Ceiling
-    "Mq11(On(MemoryCeiling, ))",
+    "SystemTools(On(MemoryCeiling, ))",
     // Regex Tester
-    "Mq5(On(RegexTester, ))",
+    "InspectTools(On(RegexTester, ))",
     // Server Archive
-    "Mq5(On(Archive, ))",
+    "InspectTools(On(Archive, ))",
     // Share Setup
-    "Mq9(On(ShareSetup, ))",
+    "AutomationExtras(On(ShareSetup, ))",
     // World Clock
-    "Mp6(On(WorldClock, ))",
+    "SmallTools(On(WorldClock, ))",
     // Plugin Playground
-    "Mr3(On(Playground, ))",
+    "FunExtras(On(Playground, ))",
     // Scriptable Mode
-    "Mr4(On(ScriptCli, ))",
+    "OutsideWindow(On(ScriptCli, ))",
     // Headless Mode
-    "Mr4(On(Headless, ))",
+    "OutsideWindow(On(Headless, ))",
     // IRC Bridge
-    "Mr4(On(IrcBridge, ))",
+    "OutsideWindow(On(IrcBridge, ))",
     // Folder Mirror
-    "Mr4(On(FolderMirror, ))",
+    "OutsideWindow(On(FolderMirror, ))",
     // Bot Manager
-    "Mr5(On(BotManager, ))",
+    "DeveloperTools(On(BotManager, ))",
     // Developer Portal
-    "Mr5(On(DevPortal, ))",
+    "DeveloperTools(On(DevPortal, ))",
 ];
 
 /// The pages that show plugin cards of their own.

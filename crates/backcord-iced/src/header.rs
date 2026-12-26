@@ -395,7 +395,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     }
     head = head.extend(buttons);
     // Black Glass's tint, as the lists' (none in other themes).
-    let ground = crate::mq10::glass_header();
+    let ground = crate::look_extras::glass_header();
     container(head)
         .padding([0, 16])
         .width(Length::Fill)

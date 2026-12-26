@@ -174,7 +174,7 @@ pub(super) fn event_card<'a>(
         .spacing(12)
         .width(Length::Fill),
     ];
-    let ground = crate::mq10::glass_card(theme, theme.sidebar);
+    let ground = crate::look_extras::glass_card(theme, theme.sidebar);
     let card: Element<'a, Message> = if matches!(card, Some(EventCard::Found { .. })) {
         button(body)
             .padding(16)

@@ -864,7 +864,7 @@ pub fn picker_event(app: &mut App, event: Event) -> Task<Message> {
     };
     // Sticker Preview, in Plugins: a sticker picked waits over the composer.
     if let Event::Pick(index) = event
-        && let Some(staged) = crate::mp1::stage_sticker(app, index)
+        && let Some(staged) = crate::chat_extras::stage_sticker(app, index)
     {
         return staged;
     }

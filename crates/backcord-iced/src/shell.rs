@@ -449,7 +449,7 @@ impl App {
         self.shell.pending_link = start
             .link
             .filter(|link| !link.starts_with(desktop::JUMP_LINK));
-        let mq11_action = crate::mq11::take_start_action(self);
+        let system_tools_action = crate::system_tools::take_start_action(self);
         self.shell.gpu_notice = start.gpu_failed;
         self.shell.settings_notice = crate::layout::take_recovered(self.client.root());
         self.shell.crash_report = start.crash_report;
@@ -484,11 +484,11 @@ impl App {
             self.client.dispatch(Action::WindowFocused(false));
             return Task::batch([
                 heard,
-                mq11_action,
+                system_tools_action,
                 after(RELEASE_AFTER, Message::Shell(Event::Release)),
             ]);
         }
-        Task::batch([heard, chat_window, mq11_action, self.open_window()])
+        Task::batch([heard, chat_window, system_tools_action, self.open_window()])
     }
 
     pub fn shell_event(&mut self, event: Event) -> Task<Message> {
@@ -694,7 +694,7 @@ impl App {
                     long,
                     crate::window_bar::read_window_state(self),
                     refitted,
-                    crate::mq10::after_resize(self),
+                    crate::look_extras::after_resize(self),
                 ])
             }
             Event::Zoom(key, physical) => self.zoom_key(&key, physical).unwrap_or_else(Task::none),
@@ -761,9 +761,9 @@ impl App {
         let shown = self.window_shows();
         let any = shown || self.others_show();
         if std::mem::replace(&mut self.shell.told_shown, any) != any {
-            backcord_core::mr1_quiet::window_shown(any);
+            backcord_core::quiet_call::window_shown(any);
         }
-        crate::mr1::follow_quiet(self);
+        crate::call_tools::follow_quiet(self);
         // Told each time, as a start to the tray shows no window first.
         backcord_core::backcord_discord::service::set_window_hidden(!shown);
     }
@@ -800,7 +800,7 @@ impl App {
             return;
         };
         let zoom = self.shell.zoom;
-        let least = crate::mp3::min_size(&self.layout.prefs);
+        let least = crate::view_extras::min_size(&self.layout.prefs);
         // What the window's settings take: the app's units.
         let size = Size::new(kept.width as f32 / zoom, kept.height as f32 / zoom);
         self.shell.size = Some(Size::new(
@@ -823,8 +823,8 @@ impl App {
         let frame = self.shell.frame;
         if self.shell.window.is_none()
             || self.shell.full_screen
-            || frame.width < crate::mp3::min_size(&self.layout.prefs).width
-            || frame.height < crate::mp3::min_size(&self.layout.prefs).height
+            || frame.width < crate::view_extras::min_size(&self.layout.prefs).width
+            || frame.height < crate::view_extras::min_size(&self.layout.prefs).height
         {
             return;
         }
@@ -1091,9 +1091,9 @@ impl App {
             }
             Heard::Launched {
                 link: Some(link), ..
-            } if crate::mq11::is_action(&link) => {
+            } if crate::system_tools::is_action(&link) => {
                 // Command-Line Actions: a command, not a window to show.
-                crate::mq11::update(self, crate::mq11::Event::Run(link))
+                crate::system_tools::update(self, crate::system_tools::Event::Run(link))
             }
             Heard::Launched { token, link } => {
                 tracing::info!("BACKCORD started again; showing the window");
@@ -1111,7 +1111,7 @@ impl App {
             }
             Heard::Updates => crate::updates::updates_heard(self),
             Heard::Drag(drag) => self.dragged(drag),
-            Heard::Thumbar(button) => crate::mq7::thumbar_clicked(self, button),
+            Heard::Thumbar(button) => crate::sound_extras::thumbar_clicked(self, button),
         }
     }
 
@@ -1157,7 +1157,7 @@ impl App {
         let mut settings = window::Settings {
             size: self.shell.size.unwrap_or(self.shell.frame),
             visible: !self.made_hidden(),
-            min_size: Some(crate::mp3::min_size(&self.layout.prefs)),
+            min_size: Some(crate::view_extras::min_size(&self.layout.prefs)),
             decorations: !self.shell.own_title_bar,
             exit_on_close_request: false,
             icon: desktop::desktop()
@@ -1175,7 +1175,7 @@ impl App {
         }
         // Window Material's or Black Glass's backdrop shows through a
         // see-through window.
-        settings.transparent = crate::mq10::transparent(self);
+        settings.transparent = crate::look_extras::transparent(self);
         crate::chatwin::window_settings(&mut settings);
         settings
     }
@@ -1205,8 +1205,8 @@ impl App {
         });
         self.focus_changed(back.focused && !back.minimized);
         // Made see-through for Black Glass: its grounds glass from now.
-        crate::mq10::reshow_glass(self);
-        crate::mq10::glass_log(self);
+        crate::look_extras::reshow_glass(self);
+        crate::look_extras::glass_log(self);
         let tell = self.shell.tell.clone();
         // A window made again starts out in captures: Blackout Stream, still
         // on, leaves it out again.
@@ -1237,7 +1237,7 @@ impl App {
                 Task::none()
             },
             Self::read_scale(id),
-            crate::mq10::material_task(self),
+            crate::look_extras::material_task(self),
             Self::read_monitor_scale(id),
         ];
         let maximize = self.shell.maximized.then(|| window::maximize(id, true));
@@ -1505,19 +1505,19 @@ impl App {
         crate::jump_list::sync(self);
         self.tell_place();
         crate::sysplus_awake::sync(self);
-        crate::mp6::voice_sync(self);
-        crate::mq1::uploads_sync(self);
-        crate::mq5::sync(self);
-        crate::mq6::sync(self);
-        crate::mq7::synced(self);
+        crate::small_tools::voice_sync(self);
+        crate::image_extras::uploads_sync(self);
+        crate::inspect_tools::sync(self);
+        crate::call_extras::sync(self);
+        crate::sound_extras::synced(self);
         backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
         let mut tasks = vec![
             self.follow_alone(),
             crate::chatwin::sync(self),
-            crate::mq4::sync(self),
-            crate::mq8b::sync(self),
-            crate::mq10::sync(self),
-            crate::mr3::sync(self),
+            crate::outside_services::sync(self),
+            crate::channel_extras::sync(self),
+            crate::look_extras::sync(self),
+            crate::fun_extras::sync(self),
         ];
         // Once the windows kept are open again.
         crate::chatwin::hear_servers(self);
@@ -1537,9 +1537,9 @@ impl App {
                 continue;
             }
             // BUZZ!: a buzz shakes the window.
-            tasks.push(crate::mq2::buzz_alert(self, &alert));
-            // Messenger Skin: a nudge shakes the window (`mr3.rs`).
-            tasks.push(crate::mr3::alerted(self, &alert.room, &alert.body));
+            tasks.push(crate::compose_extras::buzz_alert(self, &alert));
+            // Messenger Skin: a nudge shakes the window (`fun_extras.rs`).
+            tasks.push(crate::fun_extras::alerted(self, &alert.room, &alert.body));
             tasks.push(self.alert(alert));
         }
         self.clear_read_notifications();
@@ -1710,7 +1710,8 @@ impl App {
                 Sound::Message
             };
             // Place Sounds: the person's, channel's or server's own.
-            let own = alert.notice.is_none() && crate::mq7::play_for(self, &alert.room, sound);
+            let own =
+                alert.notice.is_none() && crate::sound_extras::play_for(self, &alert.room, sound);
             if !own {
                 crate::call::play(self, sound);
             }
@@ -1970,7 +1971,7 @@ impl App {
             _ => format!("(99+) {name}"),
         };
         // Upload Details: the share sent of the files going leads it.
-        crate::mq1::titled(self, title)
+        crate::image_extras::titled(self, title)
     }
 
     /// The zoom, which iced multiplies the window's own scale by, and the
@@ -2031,7 +2032,7 @@ impl App {
             crate::layout::store(self.client.root(), "zoom", next);
             // Chosen by hand: the system's text size no longer decides it.
             self.layout.zoom = Some(next);
-            crate::mp3::zoomed(self, next);
+            crate::view_extras::zoomed(self, next);
         }
         Task::batch([refitted, self.note_zoom()])
     }
@@ -2050,7 +2051,7 @@ impl App {
         self.layout.zoom = None;
         let zoomed = self.zoom_to(crate::access::system_zoom());
         let level = self.shell.zoom;
-        crate::mp3::zoomed(self, level);
+        crate::view_extras::zoomed(self, level);
         Task::batch([zoomed, self.note_zoom()])
     }
 

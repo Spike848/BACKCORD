@@ -149,7 +149,7 @@ pub(super) fn quest_card<'a>(ctx: crate::ctx::Ctx<'a>, id: &'a str) -> Element<'
         .spacing(12)
         .width(Length::Fill),
     ];
-    let ground = crate::mq10::glass_card(theme, theme.sidebar);
+    let ground = crate::look_extras::glass_card(theme, theme.sidebar);
     let card: Element<'a, Message> = if found.is_some() {
         button(body)
             .padding(16)

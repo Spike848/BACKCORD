@@ -752,7 +752,7 @@ mod tests {
     }
 
     #[test]
-    fn decodes_mp3_and_ogg_to_48_khz_stereo() {
+    fn decodes_view_extras_and_ogg_to_48_khz_stereo() {
         // A 44.1 kHz mono MP3 and a 48 kHz mono Ogg Opus file, as Discord's
         // sounds come.
         for (name, seconds) in [("soundboard-tone.mp3", 0.5), ("voice-tone.ogg", 2.0)] {

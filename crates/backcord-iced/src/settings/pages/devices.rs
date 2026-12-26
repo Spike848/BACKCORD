@@ -128,9 +128,9 @@ impl<'a> Page<'a> {
                     .size(12)
                     .font(BOLD)
                     .color(theme.text),
-                crate::mp5_private::veil(
+                crate::hide_personal::veil(
                     theme,
-                    crate::mp5_private::covered(self.cx),
+                    crate::hide_personal::covered(self.cx),
                     &detail.join(" · "),
                     text(detail.join(" · ")).size(14).color(theme.muted),
                     14.0,

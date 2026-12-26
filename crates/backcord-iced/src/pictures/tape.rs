@@ -203,7 +203,7 @@ fn write_later(work: Work) -> bool {
 
     fn run(asked: &mpsc::Receiver<Work>) {
         // On the processor's slow cores where it has them.
-        backcord_core::mr1_quiet::quiet_this_thread(true);
+        backcord_core::quiet_call::quiet_this_thread(true);
         loop {
             let work = asked.recv_timeout(IDLE).or_else(|_| {
                 // Nobody asks while it's locked.

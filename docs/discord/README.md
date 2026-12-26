@@ -118,7 +118,7 @@ BACKCORD follows the rules Discord documents for every client:
   once it's lasted 3 seconds, and calls stay as they are meanwhile
   (`Session::run`, `Publisher::offline`). A change of network before READY
   waits for it, rather than identify twice. Settings › Advanced › Connection
-  tells how it goes (`mq5_stats::health`): since when it's connected, the ping,
+  tells how it goes (`gateway_stats::health`): since when it's connected, the ping,
   the last drop and why, the last resume, the new sessions of the hour and the
   time to the next try, to copy without the login. While the system says there's no
   network, no internet, or a sign-in page (Windows'

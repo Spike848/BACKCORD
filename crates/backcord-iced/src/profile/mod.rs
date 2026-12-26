@@ -1140,7 +1140,7 @@ pub(crate) fn banner_ground(ctx: crate::ctx::Ctx<'_>, shown: &Shown) -> Option<u
 /// PNG's clear parts) the card's theme runs up under it, as on Discord,
 /// never the banner colour (the accent) the picture took the place of.
 /// Else [`banner_ground`], else `otherwise`; under Black Glass, see-through
-/// (`mq10::glass_banner`), so a profile in the window stays glass.
+/// (`look_extras::glass_banner`), so a profile in the window stays glass.
 pub(crate) fn banner_backing(
     ctx: crate::ctx::Ctx<'_>,
     shown: &Shown,
@@ -1151,7 +1151,7 @@ pub(crate) fn banner_backing(
         return iced::Color::TRANSPARENT;
     }
     let colour = banner_ground(ctx, shown).map_or(otherwise, crate::style::hex);
-    crate::mq10::glass_banner(ctx.look.theme, colour)
+    crate::look_extras::glass_banner(ctx.look.theme, colour)
 }
 
 /// A picture for a profile at its size, made once while it's shown.
@@ -1379,7 +1379,7 @@ pub fn profile_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
 
 /// The profile's ink, ground and the rest, from its theme or BACKCORD's.
 pub fn inks(ctx: crate::ctx::Ctx<'_>, look: &Look, mode: Mode) -> look::Inks {
-    let plain = if crate::mq10::is_glass(ctx.look.theme) {
+    let plain = if crate::look_extras::is_glass(ctx.look.theme) {
         // Black Glass: a card's glass, on the panel's or the window's.
         ctx.look.theme.raised
     } else if mode == Mode::Docked {
@@ -1390,7 +1390,7 @@ pub fn inks(ctx: crate::ctx::Ctx<'_>, look: &Look, mode: Mode) -> look::Inks {
     // No Profile Themes: others' cards in BACKCORD's colours. Under Black
     // Glass, the window's own panel is glass, whatever the profile's.
     let theme = look.profile().theme.filter(|_| {
-        !crate::mq10::is_glass(ctx.look.theme)
+        !crate::look_extras::is_glass(ctx.look.theme)
             && (look.own
                 || !crate::settings::profile_plugins::Plugin::NoProfileThemes.on(&ctx.layout.prefs))
     });

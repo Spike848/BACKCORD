@@ -1065,7 +1065,7 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
             );
         }
         // World Clock: the time in the places chosen.
-        if let Some(clock) = crate::mp6::clock(&app.layout.prefs) {
+        if let Some(clock) = crate::small_tools::clock(&app.layout.prefs) {
             tools = tools.push(
                 container(
                     text(clock)

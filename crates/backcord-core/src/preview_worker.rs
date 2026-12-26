@@ -69,8 +69,8 @@ fn read(name: &str, bytes: Vec<u8>) -> Option<Read> {
         let (pages, total) = crate::chat::pdf_pages(bytes)?;
         return Some(Read::Pages(pages, total));
     }
-    if crate::mq1::odd_image_kind(name).is_some() {
-        let picture = crate::mq1::odd_image(name, &bytes)?;
+    if crate::image_extras::odd_image_kind(name).is_some() {
+        let picture = crate::image_extras::odd_image(name, &bytes)?;
         return Some(Read::Pages(vec![picture], 1));
     }
     let (mut text, mut cut) = if crate::chat::is_zip_file(name) {

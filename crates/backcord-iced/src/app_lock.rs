@@ -235,7 +235,7 @@ pub fn refuses(message: &Message) -> bool {
         | Message::Settings(crate::settings::Event::Reopen | crate::settings::Event::Billing(_))
         | Message::Call(crate::call::Event::OpenCall)
         | Message::ChatWin(crate::chatwin::Event::Open(_))
-        | Message::Mq11(crate::mq11::Event::Run(_))
+        | Message::SystemTools(crate::system_tools::Event::Run(_))
         | Message::Shortcut(_)
         | Message::Switcher(_)
         | Message::OpenPicker(..)
@@ -271,7 +271,7 @@ pub fn heard(heard: crate::desktop::Heard) -> Option<crate::desktop::Heard> {
             let jump = link
                 .strip_prefix(JUMP_LINK)
                 .is_some_and(|choice| jump_choice(choice).is_some());
-            let command = !jump && crate::mq11::is_action(&link);
+            let command = !jump && crate::system_tools::is_action(&link);
             Heard::Launched {
                 token,
                 link: (!command).then_some(link),

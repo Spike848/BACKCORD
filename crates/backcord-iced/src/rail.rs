@@ -457,7 +457,7 @@ pub fn shown(layout: &crate::layout::Layout) -> f32 {
     if layout.focus_view {
         0.0
     } else {
-        WIDTH + crate::mp3::labels_width(&layout.prefs)
+        WIDTH + crate::view_extras::labels_width(&layout.prefs)
     }
 }
 /// A server's tile, a folder's, and the gap after each, as Discord's.
@@ -488,7 +488,7 @@ const ABOVE: f32 = 3.0;
 /// Messages' at the window's top edge neither.
 const RING_GAP: f32 = 1.0;
 const _: () = assert!(RING_GAP + 2.0 <= ABOVE, "the focus ring is cut");
-/// The same, for Server Labels' names beside the tiles (`mp3.rs`).
+/// The same, for Server Labels' names beside the tiles (`view_extras.rs`).
 pub(crate) const LABEL_TOP: f32 = ABOVE;
 const BELOW: f32 = 4.0;
 /// Discord's colour for a folder that wasn't given one.
@@ -1133,8 +1133,8 @@ pub struct Local<'a> {
     pub hidden: &'a [String],
     pub pinned: &'a [String],
     pub hidden_folder: bool,
-    /// Muted Badges' choices (`mp3.rs`).
-    pub muted: crate::mp3::MutedBadges,
+    /// Muted Badges' choices (`view_extras.rs`).
+    pub muted: crate::view_extras::MutedBadges,
 }
 
 impl<'a> Local<'a> {
@@ -1144,7 +1144,7 @@ impl<'a> Local<'a> {
             hidden: hidden_servers(&layout.prefs),
             pinned: pinned_servers(&layout.prefs),
             hidden_folder: layout.prefs.hidden_servers_folder.unwrap_or(false),
-            muted: crate::mp3::MutedBadges::of(&layout.prefs),
+            muted: crate::view_extras::MutedBadges::of(&layout.prefs),
         }
     }
 
@@ -2136,7 +2136,7 @@ impl<'a> View<'a> {
             .forced(self.cx.modifiers.control());
         let line = container(bar(theme.outline, 32, 1)).center_x(WIDTH);
         // Server Labels: the names beside the tiles widen the rail.
-        let across = WIDTH + crate::mp3::labels_width(&self.cx.layout.prefs);
+        let across = WIDTH + crate::view_extras::labels_width(&self.cx.layout.prefs);
         let mut items = column![self.home_tile()].spacing(GAP).width(across);
         // Online Friends Count: how many friends are online, under the home.
         if backcord_core::tweaks::Tweak::OnlineCount.on() {
@@ -2566,7 +2566,7 @@ impl<'a> View<'a> {
             self.name_tip(name)
         };
         // Colour Labels: the dot of the colour chosen for it.
-        let face = crate::mp3_labels::dotted(
+        let face = crate::colour_labels::dotted(
             &self.cx.layout.prefs,
             &item.id,
             face,
@@ -2599,7 +2599,7 @@ impl<'a> View<'a> {
             face
         };
         // Server Labels: the name beside the tile, which a click opens too.
-        let label = crate::mp3::server_label(self.cx, item, side, message.clone());
+        let label = crate::view_extras::server_label(self.cx, item, side, message.clone());
         let cell = self.tile_cell(item.id.clone(), tip, face, (side, ABOVE), marks, message);
         let tile = container(cell).width(WIDTH).height(height + ABOVE);
         match label {

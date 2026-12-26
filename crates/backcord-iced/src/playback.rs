@@ -843,7 +843,7 @@ pub fn voice_card<'a>(
     }
     .sized(BARS as f32 * BAR_PITCH - (BAR_PITCH - BAR), PILL);
     // Audio Scope: the oscilloscope over the bars while it plays.
-    let wave = crate::mp3_scope::over(ctx, wave, playing, theme.accent);
+    let wave = crate::audio_scope::over(ctx, wave, playing, theme.accent);
     let wave: Element<'a, Message> = if enabled {
         let (seek, released) = (item.clone(), item.clone());
         Scrub::new(wave, move |at| {
@@ -1009,7 +1009,7 @@ pub fn sound_player<'a>(
     }
     .sized(Length::Fill, 16.0);
     // Audio Scope: the oscilloscope over the bar while it plays.
-    let track = crate::mp3_scope::over(ctx, track, playing, theme.accent);
+    let track = crate::audio_scope::over(ctx, track, playing, theme.accent);
     let track: Element<'a, Message> = if enabled {
         let (seek, released) = (item.to_owned(), item.to_owned());
         let scrub = Scrub::new(track, move |at| {

@@ -200,33 +200,33 @@ pub struct App {
     /// Safe Mode, the culprit finder's search and whether Keep Awake in
     /// Calls holds the system awake (`sysplus_safe.rs`).
     pub sysplus: crate::sysplus_safe::State,
-    /// What the small tools keep while BACKCORD runs (`mp6.rs`).
-    pub mp6: crate::mp6::State,
-    /// What the mq1 plug-ins keep while BACKCORD runs (`mq1.rs`).
-    pub mq1: crate::mq1::State,
-    /// What the plug-ins of `mq2.rs` keep while BACKCORD runs.
-    pub mq2: crate::mq2::State,
-    /// What the plug-ins of `mq3.rs` keep while BACKCORD runs.
-    pub mq3: crate::mq3::State,
-    /// What the integrations keep while BACKCORD runs (`mq4.rs`).
-    pub mq4: crate::mq4::State,
-    /// What the mq5 plug-ins keep while BACKCORD runs (`mq5.rs`).
-    pub mq5: crate::mq5::State,
+    /// What the small tools keep while BACKCORD runs (`small_tools.rs`).
+    pub small_tools: crate::small_tools::State,
+    /// What the image_extras plug-ins keep while BACKCORD runs (`image_extras.rs`).
+    pub image_extras: crate::image_extras::State,
+    /// What the plug-ins of `compose_extras.rs` keep while BACKCORD runs.
+    pub compose_extras: crate::compose_extras::State,
+    /// What the plug-ins of `reply_extras.rs` keep while BACKCORD runs.
+    pub reply_extras: crate::reply_extras::State,
+    /// What the integrations keep while BACKCORD runs (`outside_services.rs`).
+    pub outside_services: crate::outside_services::State,
+    /// What the inspect_tools plug-ins keep while BACKCORD runs (`inspect_tools.rs`).
+    pub inspect_tools: crate::inspect_tools::State,
     /// What Soundboard Log and Voice Priority Ducking keep while BACKCORD
-    /// runs (`mq6.rs`).
-    pub mq6: crate::mq6::State,
-    /// What the plug-ins of `mq7.rs` keep while BACKCORD runs.
-    pub mq7: crate::mq7::State,
-    /// What the "mq8b" plug-ins keep while BACKCORD runs (`mq8b.rs`).
-    pub mq8b: crate::mq8b::State,
-    /// What the look and access plug-ins keep while BACKCORD runs (`mq10.rs`).
-    pub mq10: crate::mq10::State,
-    /// What the system tools keep while BACKCORD runs (`mq11.rs`).
-    pub mq11: crate::mq11::State,
-    /// What the call tools keep while BACKCORD runs (`mr1.rs`).
-    pub mr1: crate::mr1::State,
-    /// What the "mr3" plug-ins keep while BACKCORD runs (`mr3.rs`).
-    pub mr3: crate::mr3::State,
+    /// runs (`call_extras.rs`).
+    pub call_extras: crate::call_extras::State,
+    /// What the plug-ins of `sound_extras.rs` keep while BACKCORD runs.
+    pub sound_extras: crate::sound_extras::State,
+    /// What the "channel_extras" plug-ins keep while BACKCORD runs (`channel_extras.rs`).
+    pub channel_extras: crate::channel_extras::State,
+    /// What the look and access plug-ins keep while BACKCORD runs (`look_extras.rs`).
+    pub look_extras: crate::look_extras::State,
+    /// What the system tools keep while BACKCORD runs (`system_tools.rs`).
+    pub system_tools: crate::system_tools::State,
+    /// What the call tools keep while BACKCORD runs (`call_tools.rs`).
+    pub call_tools: crate::call_tools::State,
+    /// What the "fun_extras" plug-ins keep while BACKCORD runs (`fun_extras.rs`).
+    pub fun_extras: crate::fun_extras::State,
     /// What the screens' updates asked of the root, and whether they
     /// changed what the window shows: `settle` takes them after each
     /// message.
@@ -248,8 +248,8 @@ pub struct App {
     pub link_dialogs: crate::link_dialogs::LinkDialogs,
     /// Secret Guard's and Confirm Mass Mentions' question (`sendguard.rs`).
     pub sendguard: crate::sendguard::Sendguard,
-    /// What the small plug-ins of `mp1.rs` keep.
-    pub mp1: crate::mp1::Mp1,
+    /// What the small plug-ins of `chat_extras.rs` keep.
+    pub chat_extras: crate::chat_extras::ChatExtras,
     /// Whether Discord heard nobody is using BACKCORD.
     pub away: crate::away::Away,
     pub channel_screen: crate::slot::Slot<crate::channel_settings::Screen>,
@@ -298,12 +298,12 @@ pub struct App {
     pub link_check: Option<crate::link_check::Shown>,
     /// The look plug-ins' state (`look_plugins.rs`).
     pub look: crate::look_plugins::State,
-    /// The state of the plug-ins of `mp3.rs`.
-    pub mp3: crate::mp3::State,
+    /// The state of the plug-ins of `view_extras.rs`.
+    pub view_extras: crate::view_extras::State,
     /// View Raw's, Decode Base64's or Unit Converter's dialog, while open.
     pub text_tool: Option<crate::text_tools::Shown>,
-    /// The "mp2" plug-ins' dialog, while open (`mp2_actions.rs`).
-    pub mp2: crate::mp2_actions::State,
+    /// The "text_extras" plug-ins' dialog, while open (`writing_extras.rs`).
+    pub text_extras: crate::writing_extras::State,
     /// View Icons: the large pictures already downloaded ahead, once each.
     pub icons_ahead: std::collections::HashSet<String>,
     /// Stream Proof, while on.
@@ -459,15 +459,15 @@ impl App {
         crate::settings::timed_messages(&layout.prefs);
         crate::settings::apply_composing(&layout.prefs);
         crate::settings::apply_compose_plus(&layout.prefs);
-        crate::settings::mp1_settings::apply(&layout.prefs);
+        crate::settings::chat_extras_page::apply(&layout.prefs);
         crate::settings::apply_quick_tools(&layout.prefs);
         crate::settings::apply_profile_plugins(&layout.prefs);
         crate::settings::people_plus::apply(&layout.prefs);
         crate::settings::localedit::apply(&layout.prefs);
         crate::settings::apply_server_plugins(&layout.prefs);
-        crate::settings::mp4_plugins::apply(&layout.prefs);
-        crate::settings::mq7_plugins::apply(&layout.prefs);
-        crate::settings::mr2_plugins::apply(&mut layout.prefs);
+        crate::settings::call_rules_page::apply(&layout.prefs);
+        crate::settings::sound_extras_page::apply(&layout.prefs);
+        crate::settings::web_extras_page::apply(&mut layout.prefs);
         backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
         backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));
         crate::highlight::set_on(layout.prefs.code_colours.unwrap_or(true));
@@ -497,7 +497,7 @@ impl App {
         );
         backcord_core::extras::set_zip_preview(layout.prefs.zip_preview.unwrap_or(true));
         backcord_core::extras::set_pdf_preview(layout.prefs.pdf_preview.unwrap_or(true));
-        crate::mq1::apply(&layout.prefs);
+        crate::image_extras::apply(&layout.prefs);
         backcord_core::extras::set_link_check(layout.prefs.link_check.unwrap_or(true));
         backcord_core::extras::set_picture_in_picture(
             layout.prefs.picture_in_picture.unwrap_or(true),
@@ -540,13 +540,13 @@ impl App {
         crate::rail::read_home_icon_ahead(&layout.prefs);
         // The proxy, VLESS Tunnel and encrypted DNS, before anything connects.
         let way = crate::tunnel::begin(client.root(), &mut layout.prefs, client.state().preview);
-        // Bot Manager's bots that start with BACKCORD (`mr5.rs`); with VLESS
+        // Bot Manager's bots that start with BACKCORD (`developer_tools.rs`); with VLESS
         // Tunnel opening, once it has.
         if !way.opens() {
-            crate::mr5::start(client.root(), &layout.prefs, client.state().preview);
+            crate::developer_tools::start(client.root(), &layout.prefs, client.state().preview);
         }
-        // Voice Relay and Microphone VST Plugins (`mr1.rs`).
-        crate::mr1::start(client.root(), &layout.prefs);
+        // Voice Relay and Microphone VST Plugins (`call_tools.rs`).
+        crate::call_tools::start(client.root(), &layout.prefs);
         // Share Permissions: the uses its grants had before a restart, and
         // word of those that do nothing (`settings/pages/risky_plugins.rs`).
         if !client.state().preview && !crate::chatwin::is_child() {
@@ -646,20 +646,20 @@ impl App {
             identity: Default::default(),
             backy_activity: false,
             sysplus: Default::default(),
-            mp2: Default::default(),
-            mp6: Default::default(),
-            mq1: Default::default(),
-            mq2: Default::default(),
-            mq3: Default::default(),
-            mq4: Default::default(),
-            mq5: Default::default(),
-            mq6: Default::default(),
-            mq7: Default::default(),
-            mq8b: Default::default(),
-            mq10: Default::default(),
-            mq11: Default::default(),
-            mr1: Default::default(),
-            mr3: Default::default(),
+            text_extras: Default::default(),
+            small_tools: Default::default(),
+            image_extras: Default::default(),
+            compose_extras: Default::default(),
+            reply_extras: Default::default(),
+            outside_services: Default::default(),
+            inspect_tools: Default::default(),
+            call_extras: Default::default(),
+            sound_extras: Default::default(),
+            channel_extras: Default::default(),
+            look_extras: Default::default(),
+            system_tools: Default::default(),
+            call_tools: Default::default(),
+            fun_extras: Default::default(),
             requests: Vec::new(),
             dirty: false,
             focus_asked: false,
@@ -669,7 +669,7 @@ impl App {
             server_dialogs: Default::default(),
             link_dialogs: Default::default(),
             sendguard: Default::default(),
-            mp1: Default::default(),
+            chat_extras: Default::default(),
             away: Default::default(),
             channel_screen: Default::default(),
             status: Default::default(),
@@ -693,7 +693,7 @@ impl App {
             app_directory_at: 0.0,
             link_check: None,
             look: Default::default(),
-            mp3: Default::default(),
+            view_extras: Default::default(),
             text_tool: None,
             stream_proof: Default::default(),
             notes: Default::default(),
@@ -1011,7 +1011,7 @@ impl App {
             Message::Day => crate::timeline::clocks::day_turned(self),
             Message::Write(event) => crate::composer::update(self, event),
             Message::Sendguard(event) => crate::sendguard::update(self, event),
-            Message::Mp1(event) => crate::mp1::update(self, event),
+            Message::ChatExtras(event) => crate::chat_extras::update(self, event),
             Message::Format(event) => crate::format::update(self, event),
             Message::OpenPicker(target, tab) => crate::picker::open_picker(self, target, tab),
             Message::Picker(event) => crate::picker::picker_event(self, event),
@@ -1128,7 +1128,7 @@ impl App {
             Message::LinkCheck(event) => crate::link_check::update(self, event),
             Message::Look(event) => crate::look_plugins::update(self, event),
             Message::TextTool(event) => crate::text_tools::update(self, event),
-            Message::Mp2(event) => crate::mp2_actions::update(self, event),
+            Message::TextExtras(event) => crate::writing_extras::update(self, event),
             Message::StatusCycler(event) => crate::status_cycler::update(self, event),
             Message::RiskyTick => crate::risky_tick::tick(self),
             Message::AutoPurgeTick => crate::auto_purge::tick(self),
@@ -1143,25 +1143,25 @@ impl App {
             Message::Gallery(event) => self.gallery_event(event),
             Message::RiskyJob(job) => crate::settings::run_risky_job(self, job),
             Message::ToolJob(job) => crate::settings::run_tool_job(self, job),
-            Message::Mp6(event) => crate::mp6::update(self, event),
-            Message::Mq1(event) => crate::mq1::update(self, event),
-            Message::Mq2(event) => crate::mq2::update(self, event),
-            Message::Mq3(event) => crate::mq3::update(self, event),
-            Message::Mq4(event) => crate::mq4::update(self, event),
-            Message::Mq5(event) => crate::mq5::update(self, event),
-            Message::Mq6(event) => crate::mq6::update(self, event),
-            Message::Mq7(event) => crate::mq7::update(self, event),
-            Message::Mq8b(event) => crate::mq8b::update(self, event),
-            Message::Mq9(event) => crate::mq9::update(self, event),
-            Message::Mq10(event) => crate::mq10::update(self, event),
-            Message::Mq11(event) => crate::mq11::update(self, event),
-            Message::Mr2(event) => crate::mr2::update(self, event),
-            Message::Mr1(event) => crate::mr1::update(self, event),
-            Message::Mr3(event) => crate::mr3::update(self, event),
-            Message::Mr5(event) => crate::mr5::update(self, event),
-            Message::Mr4(event) => crate::mr4::update(self, event),
+            Message::SmallTools(event) => crate::small_tools::update(self, event),
+            Message::ImageExtras(event) => crate::image_extras::update(self, event),
+            Message::ComposeExtras(event) => crate::compose_extras::update(self, event),
+            Message::ReplyExtras(event) => crate::reply_extras::update(self, event),
+            Message::OutsideServices(event) => crate::outside_services::update(self, event),
+            Message::InspectTools(event) => crate::inspect_tools::update(self, event),
+            Message::CallExtras(event) => crate::call_extras::update(self, event),
+            Message::SoundExtras(event) => crate::sound_extras::update(self, event),
+            Message::ChannelExtras(event) => crate::channel_extras::update(self, event),
+            Message::AutomationExtras(event) => crate::automation_extras::update(self, event),
+            Message::LookExtras(event) => crate::look_extras::update(self, event),
+            Message::SystemTools(event) => crate::system_tools::update(self, event),
+            Message::WebExtras(event) => crate::web_extras::update(self, event),
+            Message::CallTools(event) => crate::call_tools::update(self, event),
+            Message::FunExtras(event) => crate::fun_extras::update(self, event),
+            Message::DeveloperTools(event) => crate::developer_tools::update(self, event),
+            Message::OutsideWindow(event) => crate::outside_window::update(self, event),
             Message::StatusPlugins(event) => crate::status_plugins::update(self, event),
-            Message::Mp4Voice(event) => crate::mp4_voice::update(self, event),
+            Message::CallRules(event) => crate::call_rules::update(self, event),
             Message::RiskyNotice(notice) => {
                 self.client
                     .dispatch(backcord_core::application::Action::Notice(notice));

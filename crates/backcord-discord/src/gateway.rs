@@ -238,7 +238,7 @@ impl Reconnects {
             return Err(TooManyIdentifies.into());
         }
         self.identifies.push_back(now);
-        crate::mq5_stats::identified();
+        crate::gateway_stats::identified();
         Ok(())
     }
 
@@ -1137,7 +1137,7 @@ impl Connection {
                         bail!("Discord's gateway stopped answering heartbeats");
                     }
                     self.write(HEARTBEAT, &json!(self.sequence)).await?;
-                    crate::mq5_stats::beat();
+                    crate::gateway_stats::beat();
                     self.acked = false;
                     self.next_heartbeat += self.interval;
                 }
@@ -1151,7 +1151,7 @@ impl Connection {
                 {
                     if self.acked {
                         self.write(HEARTBEAT, &json!(self.sequence)).await?;
-                        crate::mq5_stats::beat();
+                        crate::gateway_stats::beat();
                         self.acked = false;
                         self.next_heartbeat = Instant::now() + self.interval;
                     }
@@ -1280,7 +1280,7 @@ impl Connection {
                         );
                         self.resumes = 0;
                         self.losing.send_replace(false);
-                        crate::mq5_stats::resumed();
+                        crate::gateway_stats::resumed();
                     }
                     _ => {}
                 }
@@ -1289,7 +1289,7 @@ impl Connection {
             Some(HEARTBEAT) => self.write(HEARTBEAT, &json!(self.sequence)).await?,
             Some(HEARTBEAT_ACK) => {
                 self.acked = true;
-                crate::mq5_stats::acked();
+                crate::gateway_stats::acked();
             }
             Some(RECONNECT) => bail!("Discord asked the gateway to reconnect"),
             // `d` says whether the session may resume.
@@ -1353,7 +1353,7 @@ impl Connection {
         // Discord asks for the first heartbeat after a random part of the interval.
         self.next_heartbeat = Instant::now() + self.interval.mul_f64(rand::random::<f64>());
         self.acked = true;
-        crate::mq5_stats::connected();
+        crate::gateway_stats::connected();
         Ok(())
     }
 
@@ -1361,7 +1361,7 @@ impl Connection {
     /// `lost`; Discord then replays what was missed, ending with RESUMED.
     /// Passes on `lost` when the session can't resume.
     async fn resume(&mut self, lost: anyhow::Error) -> Result<()> {
-        crate::mq5_stats::dropped(&lost);
+        crate::gateway_stats::dropped(&lost);
         // A bot's session never said a platform, so none can have changed.
         let said = if self.bot {
             client::emulated()

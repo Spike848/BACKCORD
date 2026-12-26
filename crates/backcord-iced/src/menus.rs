@@ -323,14 +323,14 @@ pub enum MenuAct {
     /// place of `image_viewer::IMAGE_SEARCHES`.
     SearchImage(u8),
     /// Image Colour Picker: the viewer opens on the picture, picking.
-    Mp6PickColour,
+    SmallToolsPickColour,
     /// Image Text (OCR): the picture's text is read and copied.
-    Mq4ReadText,
-    /// Server Archive: the message forwarded to the archive (`mq5_archive.rs`).
-    Mq5Archive,
+    OutsideServicesReadText,
+    /// Server Archive: the message forwarded to the archive (`server_archive.rs`).
+    ServerArchive,
     /// Image Compare: this picture is the first, or is compared with it.
-    Mq5ComparePick,
-    Mq5CompareWith,
+    ImageComparePick,
+    ImageCompareWith,
     /// Save All Attachments: every file of the message, in a folder.
     SaveAllAttachments,
     /// Quote as Image: a picture of the message, staged to send.
@@ -397,22 +397,22 @@ pub enum MenuAct {
     /// A row of the message and server plug-ins', by its `key`
     /// (`server_plugins::menu_act`).
     ServerPlugin,
-    /// A row of the "mp2" plug-ins', by its `key` (`mp2_actions::menu_act`).
-    Mp2,
-    /// A row of the plug-ins of `mq2.rs`, by its `key` (`mq2::menu_act`).
-    Mq2,
-    /// A row of the "mq3" plug-ins', by its `key` (`mq3::menu_act`).
-    Mq3,
-    /// A row of the "mq9" plugins', by its `key` (`mq9::menu_act`).
-    Mq9,
+    /// A row of the "text_extras" plug-ins', by its `key` (`writing_extras::menu_act`).
+    TextExtras,
+    /// A row of the plug-ins of `compose_extras.rs`, by its `key` (`compose_extras::menu_act`).
+    ComposeExtras,
+    /// A row of the "reply_extras" plug-ins', by its `key` (`reply_extras::menu_act`).
+    ReplyExtras,
+    /// A row of the "automation_extras" plugins', by its `key` (`automation_extras::menu_act`).
+    AutomationExtras,
     /// Colour Labels' row and its colours, by the row's `key`
-    /// (`mp3_labels::chosen`).
-    Mp3Label,
+    /// (`colour_labels::chosen`).
+    ViewExtrasLabel,
     /// Place Sounds' row and what it offers, by the row's `key`
-    /// (`mq7::menu_act`).
-    Mq7Sound,
-    /// A row of the "mq8b" plug-ins', by its `key` (`mq8b::menu_act`).
-    Mq8b,
+    /// (`sound_extras::menu_act`).
+    SoundExtrasSound,
+    /// A row of the "channel_extras" plug-ins', by its `key` (`channel_extras::menu_act`).
+    ChannelExtras,
     /// Solo media's and Solo testo's rows, by their `key`
     /// (`auto_purge::menu_act`).
     AutoPurge,
@@ -795,7 +795,7 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             Icon::Forward,
         ));
     }
-    rows.extend(crate::mq5_archive::row(app, &message.item));
+    rows.extend(crate::server_archive::row(app, &message.item));
     let selected = selection_forwards(app);
     if selected.len() >= 2 && crate::forward::allowed(app.client.state()) {
         rows.push(MenuRow {
@@ -1112,9 +1112,9 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             Icon::EyeOff,
         ));
     }
-    rows.extend(crate::mp2_actions::message_rows(app, &message));
-    rows.extend(crate::mq3::message_rows(app, &message));
-    rows.extend(crate::mq9::message_rows(app, &message));
+    rows.extend(crate::writing_extras::message_rows(app, &message));
+    rows.extend(crate::reply_extras::message_rows(app, &message));
+    rows.extend(crate::automation_extras::message_rows(app, &message));
     rows.extend(hench_rows(app, &message));
     // Context Larp: its joke actions on the author.
     if message.notice.is_none() {
@@ -1429,10 +1429,10 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         | MenuAct::CopyMediaLink
         | MenuAct::OpenMediaLink
         | MenuAct::CoverMedia
-        | MenuAct::Mp6PickColour
-        | MenuAct::Mq4ReadText
-        | MenuAct::Mq5ComparePick
-        | MenuAct::Mq5CompareWith
+        | MenuAct::SmallToolsPickColour
+        | MenuAct::OutsideServicesReadText
+        | MenuAct::ImageComparePick
+        | MenuAct::ImageCompareWith
         | MenuAct::SearchImage(_) => {
             let item = menu.item.clone().unwrap_or_default();
             let index = row.key.parse().unwrap_or_default();
@@ -1451,16 +1451,24 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         }
         MenuAct::BotCommand => crate::mod_tools::write_command(app, &row.key),
         MenuAct::ServerPlugin => crate::server_plugins::menu_act(app, &row.key, menu.at, focus),
-        MenuAct::Mp2 => crate::mp2_actions::menu_act(app, &row.key, menu.item.clone(), focus),
-        MenuAct::Mq2 => crate::mq2::menu_act(app, &row.key, menu.item.clone(), focus),
-        MenuAct::Mq3 => crate::mq3::menu_act(app, &row.key, menu.item.clone(), focus),
-        MenuAct::Mq9 => crate::mq9::menu_act(app, &row.key, menu.item.clone(), focus),
-        MenuAct::Mp3Label => {
-            crate::mp3_labels::chosen(app, &row.key);
+        MenuAct::TextExtras => {
+            crate::writing_extras::menu_act(app, &row.key, menu.item.clone(), focus)
+        }
+        MenuAct::ComposeExtras => {
+            crate::compose_extras::menu_act(app, &row.key, menu.item.clone(), focus)
+        }
+        MenuAct::ReplyExtras => {
+            crate::reply_extras::menu_act(app, &row.key, menu.item.clone(), focus)
+        }
+        MenuAct::AutomationExtras => {
+            crate::automation_extras::menu_act(app, &row.key, menu.item.clone(), focus)
+        }
+        MenuAct::ViewExtrasLabel => {
+            crate::colour_labels::chosen(app, &row.key);
             focus
         }
-        MenuAct::Mq7Sound => crate::mq7::menu_act(app, &row.key, focus),
-        MenuAct::Mq8b => crate::mq8b::menu_act(app, &row.key, focus),
+        MenuAct::SoundExtrasSound => crate::sound_extras::menu_act(app, &row.key, focus),
+        MenuAct::ChannelExtras => crate::channel_extras::menu_act(app, &row.key, focus),
         MenuAct::AutoPurge => crate::auto_purge::menu_act(app, &row.key, focus),
         MenuAct::HenchReact | MenuAct::HenchUnreact => {
             let Some(item) = menu.item.clone() else {
@@ -1771,7 +1779,7 @@ pub fn act(
             app.client.dispatch(Action::StartForward(item));
             Task::batch([app.sync(), app.forward.open()])
         }
-        MenuAct::Mq5Archive => crate::mq5_archive::save(app, item),
+        MenuAct::ServerArchive => crate::server_archive::save(app, item),
         MenuAct::ForwardSelection => {
             let items = selection_forwards(app);
             crate::forward::start_many(app, items)
@@ -2010,10 +2018,10 @@ pub fn act(
         | MenuAct::OpenMediaLink
         | MenuAct::CoverMedia
         | MenuAct::SearchImage(_)
-        | MenuAct::Mp6PickColour
-        | MenuAct::Mq4ReadText
-        | MenuAct::Mq5ComparePick
-        | MenuAct::Mq5CompareWith
+        | MenuAct::SmallToolsPickColour
+        | MenuAct::OutsideServicesReadText
+        | MenuAct::ImageComparePick
+        | MenuAct::ImageCompareWith
         | MenuAct::CopyTextLink
         | MenuAct::OpenTextLink
         | MenuAct::DownloadVideo
@@ -2021,13 +2029,13 @@ pub fn act(
         | MenuAct::VoiceAll(_)
         | MenuAct::BotCommand
         | MenuAct::ServerPlugin
-        | MenuAct::Mp2
-        | MenuAct::Mq2
-        | MenuAct::Mq3
-        | MenuAct::Mq9
-        | MenuAct::Mp3Label
-        | MenuAct::Mq7Sound
-        | MenuAct::Mq8b
+        | MenuAct::TextExtras
+        | MenuAct::ComposeExtras
+        | MenuAct::ReplyExtras
+        | MenuAct::AutomationExtras
+        | MenuAct::ViewExtrasLabel
+        | MenuAct::SoundExtrasSound
+        | MenuAct::ChannelExtras
         | MenuAct::AutoPurge
         | MenuAct::HenchReact
         | MenuAct::HenchUnreact

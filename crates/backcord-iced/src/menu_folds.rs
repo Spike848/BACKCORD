@@ -204,7 +204,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::Translate
         | MenuAct::Forward
         | MenuAct::ForwardSelection
-        | MenuAct::Mq5Archive
+        | MenuAct::ServerArchive
         | MenuAct::CopySelection
         | MenuAct::SearchWeb(_)
         | MenuAct::CopyWords
@@ -224,7 +224,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::PopOut
         | MenuAct::VerifyEncryption
         | MenuAct::StopWatchingStream
-        | MenuAct::Mq9 => Fold::Top,
+        | MenuAct::AutomationExtras => Fold::Top,
         MenuAct::ViewReactions
         | MenuAct::NewThread
         | MenuAct::ViewThread
@@ -240,14 +240,14 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::OpenMediaLink
         | MenuAct::CoverMedia
         | MenuAct::SearchImage(_)
-        | MenuAct::Mp6PickColour
-        | MenuAct::Mq4ReadText
-        | MenuAct::Mq5ComparePick
-        | MenuAct::Mq5CompareWith
+        | MenuAct::SmallToolsPickColour
+        | MenuAct::OutsideServicesReadText
+        | MenuAct::ImageComparePick
+        | MenuAct::ImageCompareWith
         | MenuAct::SaveAllAttachments
         | MenuAct::QuoteImage
-        | MenuAct::Mp2
-        | MenuAct::Mq2
+        | MenuAct::TextExtras
+        | MenuAct::ComposeExtras
         | MenuAct::TextTool(_)
         | MenuAct::CheckLinks => Fold::Media,
         MenuAct::CopyTextLink | MenuAct::OpenTextLink | MenuAct::DownloadVideo => Fold::Link,

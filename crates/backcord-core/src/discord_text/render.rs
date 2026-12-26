@@ -79,7 +79,7 @@ pub(super) fn notification(
         &message.channel_id,
     );
     // Place Sounds: whose message it is, for a person's own sound.
-    crate::mq7_notify::note(&room, &message.author_id);
+    crate::last_notified::note(&room, &message.author_id);
     Notification {
         room,
         author,

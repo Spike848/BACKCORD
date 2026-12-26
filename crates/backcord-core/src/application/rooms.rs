@@ -19,7 +19,7 @@ pub enum MenuChoice {
     JoinQuietly,
     /// Join with Second Account: a voice channel joined by the second
     /// saved account, in its own window (Double Call). The window adds it,
-    /// as Double Call is the window's (`mr1.rs`).
+    /// as Double Call is the window's (`call_tools.rs`).
     JoinWithSecondAccount,
     /// A voice channel's chat, without joining it.
     OpenChat,

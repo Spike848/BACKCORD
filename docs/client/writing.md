@@ -106,7 +106,7 @@ room has spoilers, and the X. The pencil opens Modify Attachment
 Description (Alt Text) and Mark as spoiler, then Cancel and Save, which
 hands them to the core (`Action::ModifyStaged`); Escape or a click outside
 closes it. A picture that isn't a GIF also has Crop and Rotate, which opens
-Edit Image (`mq1_markup.rs`): a drag keeps a part, Rotate and Flip turn it
+Edit Image (`image_markup.rs`): a drag keeps a part, Rotate and Flip turn it
 with what's marked on it, Undo and Reset take that back, and Save writes a
 PNG that takes the original's place among the files; one that's replaced
 or not used goes at once, and copies made to upload that are two days old
@@ -593,12 +593,12 @@ before sending) and the limit is checked.
 
 ### More plug-ins
 
-Fourteen small plug-ins (`mp1.rs`, their switches and gears in
-`settings/pages/mp1_settings.rs`), each off until turned on in Plugins and
+Fourteen small plug-ins (`chat_extras.rs`, their switches and gears in
+`settings/pages/chat_extras_page.rs`), each off until turned on in Plugins and
 kept in `layout.json` as `mp1_on` and `mp1_text`, by key.
 
 - **Double Send Guard** and **Wrong Channel Guard** ask over the window,
-  with Secret Guard's Edit and Send Anyway (`sendguard::What::Mp1`), after
+  with Secret Guard's Edit and Send Anyway (`sendguard::What::ChatExtras`), after
   its questions and before Undo Send holds: the first before the text last
   sent in the same chat goes again within its time (30 seconds unless
   written), the second before a message sent within its time (3 seconds)
@@ -608,7 +608,7 @@ kept in `layout.json` as `mp1_on` and `mp1_text`, by key.
   channel's composer or the thread's: pictures and videos, or every file;
   everywhere, in servers only, or in age-restricted channels only. The
   window watches the files of the next message grow as it takes in what
-  changed (`mp1::on_sync`); a mark taken off stays off.
+  changed (`chat_extras::on_sync`); a mark taken off stays off.
 - **Sticker Preview**: a sticker picked for the composer waits in a bar
   over it, with Send and an X, and goes on Enter before any text written.
   It's let go of as another chat opens.
@@ -628,7 +628,7 @@ kept in `layout.json` as `mp1_on` and `mp1_text`, by key.
   its own address that one of its embeds shows, with "Link hidden: click to
   show" under it, which lists them. **Zalgo Filter** keeps at most two
   combining marks (or the number written, 0 to 10) after each letter. Both
-  change the text as it's laid out (`mp1::lay`), never the message.
+  change the text as it's laid out (`chat_extras::lay`), never the message.
 - **Sticker Size** shows stickers in chat at 64, 96, 128 or 240 pixels
   instead of Discord's 160.
 - **Hide Unusable Expressions** leaves the emoji and stickers this account

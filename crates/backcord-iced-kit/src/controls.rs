@@ -259,7 +259,7 @@ impl<'a, M: Clone + 'a> From<Action<'a, M>> for Element<'a, M> {
                         radius: 6.0.into(),
                     };
                     if faces.ring.is_some() {
-                        crate::mq10_focus::focused(border)
+                        crate::high_contrast_focus::focused(border)
                     } else {
                         border
                     }
@@ -408,7 +408,7 @@ pub fn field_style(
                 radius: INPUT_RADIUS.into(),
             };
             if focused {
-                crate::mq10_focus::focused(border)
+                crate::high_contrast_focus::focused(border)
             } else {
                 border
             }
@@ -1463,7 +1463,7 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
                                 status,
                                 iced::widget::text_input::Status::Focused { .. }
                             ) {
-                                crate::mq10_focus::focused(
+                                crate::high_contrast_focus::focused(
                                     Border::default().rounded(4).width(1).color(accent),
                                 )
                             } else {

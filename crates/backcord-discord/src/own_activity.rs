@@ -45,7 +45,7 @@ pub fn discord_pages() -> bool {
 }
 
 /// Stream Deck (Plugins) is on: the local RPC server also answers what
-/// Elgato's Discord plugin asks beyond mute and deafen (`rpc/mq4_deck.rs`).
+/// Elgato's Discord plugin asks beyond mute and deafen (`rpc/stream_deck.rs`).
 static STREAM_DECK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Turns Stream Deck's RPC commands on or off.

@@ -177,8 +177,8 @@ impl<'a> Page<'a> {
         let tr = backcord_iced_kit::i18n::tr;
         let t = backcord_iced_kit::i18n::t;
         let service = service_name(&found.kind);
-        let shown: Element<'a, Message> = if crate::mp5_private::covered(self.cx) {
-            crate::mp5_private::veil(
+        let shown: Element<'a, Message> = if crate::hide_personal::covered(self.cx) {
+            crate::hide_personal::veil(
                 theme,
                 true,
                 &found.name,

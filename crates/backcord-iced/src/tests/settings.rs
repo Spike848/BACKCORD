@@ -390,7 +390,7 @@ fn black_glass_in_a_solid_window_is_opaque() {
         assert_eq!(ground, was);
         assert!((ground.a - 1.0).abs() < f32::EPSILON);
     }
-    assert_eq!(crate::mq10::clear_ground(&app), None);
+    assert_eq!(crate::look_extras::clear_ground(&app), None);
     open(&mut app, Section::Appearance);
     assert!(!shows(
         &app,
@@ -417,7 +417,7 @@ fn black_glass_has_its_opacity_and_blur_in_appearance() {
     // The first digit typed of "30" stays as it is, drawn at the least.
     let _ = app.update(pref(crate::settings::Pref::GlassOpacity(3, true)));
     assert_eq!(app.layout.prefs.glass_opacity, Some(3));
-    assert_eq!(crate::mq10::glass_opacity(&app.layout.prefs), 5);
+    assert_eq!(crate::look_extras::glass_opacity(&app.layout.prefs), 5);
     let _ = app.update(pref(crate::settings::Pref::GlassOpacity(60, true)));
     let _ = app.update(pref(crate::settings::Pref::GlassBlur(140, false)));
     assert_eq!(app.layout.prefs.glass_blur, Some(100), "as it's dragged");

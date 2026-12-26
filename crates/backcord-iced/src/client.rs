@@ -171,7 +171,7 @@ impl Client {
 
     pub fn dispatch(&mut self, action: Action) {
         // Skip Confirmations and Confirm First may answer or hold it.
-        for action in crate::mp2_actions::guard(&self.app.state, action)
+        for action in crate::writing_extras::guard(&self.app.state, action)
             .into_iter()
             .flatten()
         {
@@ -196,13 +196,13 @@ impl Client {
     }
 
     pub fn apply(&mut self, event: Event) {
-        if crate::mp2_actions::quiet(&event) {
+        if crate::writing_extras::quiet(&event) {
             return;
         }
         // Game Mentions: the games Discord answered with.
-        crate::mq3_games::arrived(&event);
+        crate::game_mentions::arrived(&event);
         // Auto-Save Files: the files that came with it, saved once it's in.
-        let saves = crate::mp2_actions::arrived(&self.app.state, &event);
+        let saves = crate::writing_extras::arrived(&self.app.state, &event);
         let effects = self.app.apply(event);
         self.execute(effects);
         for save in saves {

@@ -236,7 +236,7 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
     }
     // Edit Image: the picture cut and turned, and with Image Markup, in
     // Plugins, drawn on. It's written as a still, so a GIF isn't offered it.
-    let draws = crate::mq1::markup(&ctx.layout.prefs);
+    let draws = crate::image_extras::markup(&ctx.layout.prefs);
     if shown.image && (draws || !shown.moves) {
         body.push(
             action(
@@ -247,8 +247,8 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
                     tr("Crop and Rotate…")
                 },
                 Kind::Plain,
-                Some(Message::Mq1(crate::mq1::Event::Markup(
-                    crate::mq1_markup::Event::Open(shown.aside, shown.index),
+                Some(Message::ImageExtras(crate::image_extras::Event::Markup(
+                    crate::image_markup::Event::Open(shown.aside, shown.index),
                 ))),
             )
             .into(),

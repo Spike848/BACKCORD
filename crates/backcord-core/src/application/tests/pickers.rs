@@ -96,7 +96,7 @@ fn a_start_asks_for_the_gif_pickers_home_and_favourites_once() {
 #[test]
 fn another_gif_provider_is_asked_again() {
     use crate::chat::{Gif, GifCategory};
-    use crate::mq1::{GifProvider, set_gif_provider};
+    use crate::image_extras::{GifProvider, set_gif_provider};
     let mut app = Application::default();
     app.state.gifs.open = true;
     app.dispatch(Action::ShowGifs(GifView::Trending));

@@ -310,7 +310,7 @@ pub fn apply(prefs: &Prefs) {
 
 /// A token that can't be guessed: 32 hex digits.
 fn new_token() -> String {
-    backcord_core::mr2_webshare::new_key()
+    backcord_core::browser_share::new_key()
 }
 
 // Plugin Stars.

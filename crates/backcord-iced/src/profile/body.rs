@@ -385,7 +385,7 @@ pub(super) fn profile_body<'a>(
         );
     }
     let managing = role_place(ctx, shown);
-    let local_roles = !crate::mq8b::profile_roles(ctx, look.own).is_empty();
+    let local_roles = !crate::channel_extras::profile_roles(ctx, look.own).is_empty();
     if !profile.roles.is_empty() || managing.is_some() || local_roles {
         let mut roles = column![].spacing(6);
         if mode.full() {
@@ -395,8 +395,8 @@ pub(super) fn profile_body<'a>(
     }
     // Show Connections: on the small card too.
     // Fake Connections: one's own profile always has those made up.
-    let fakes =
-        look.own && !crate::settings::mp4_plugins::fake_connections(&ctx.layout.prefs).is_empty();
+    let fakes = look.own
+        && !crate::settings::call_rules_page::fake_connections(&ctx.layout.prefs).is_empty();
     if (mode.large() || plugin_on(ctx, Plugin::ShowConnections))
         && (!profile.connections.is_empty() || fakes)
     {
@@ -2081,7 +2081,7 @@ fn role_chips<'a>(
     // Better Role Dot: a click on a coloured dot copies its colour.
     let copies_colour = plugin_on(ctx, Plugin::BetterRoleDot);
     // Local Roles: the account's own, before Discord's.
-    for chip in crate::mq8b::role_chips(ctx, shown.look.own, ink) {
+    for chip in crate::channel_extras::role_chips(ctx, shown.look.own, ink) {
         chips = chips.push(chip);
     }
     let place = shown
@@ -2300,7 +2300,7 @@ fn connections<'a>(
     let mut list = column![title(backcord_iced_kit::i18n::tr("Connections"), inks.ink)].spacing(8);
     // Fake Connections: those made up, after one's own real ones.
     let fakes = if shown.look.own {
-        crate::settings::mp4_plugins::fake_connections(&ctx.layout.prefs)
+        crate::settings::call_rules_page::fake_connections(&ctx.layout.prefs)
     } else {
         Vec::new()
     };

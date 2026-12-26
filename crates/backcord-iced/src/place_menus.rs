@@ -348,7 +348,7 @@ fn place_menu(
         choices.insert(at, MenuChoice::OpenInNewWindow);
     }
     // Double Call: after joining, the second account's join.
-    if !header && voice && crate::mr1::offers_double(app) {
+    if !header && voice && crate::call_tools::offers_double(app) {
         let at = choices
             .iter()
             .rposition(|choice| matches!(choice, MenuChoice::JoinVoice | MenuChoice::JoinQuietly))
@@ -503,12 +503,12 @@ fn place_menu(
     }
     // Colour Labels: a server's, a channel's or a DM's own colour.
     if !header && (server || state.rooms.iter().any(|room| room.id == id)) {
-        rows.extend(crate::mp3_labels::rows(&app.layout.prefs, id));
-        rows.extend(crate::mq7::sound_rows(&app.layout.prefs, id));
+        rows.extend(crate::colour_labels::rows(&app.layout.prefs, id));
+        rows.extend(crate::sound_extras::sound_rows(&app.layout.prefs, id));
     }
     // Channel Statistics, Conversation Summaries and Server Hub.
     if !header {
-        rows.extend(crate::mq8b::place_rows(app, id, server));
+        rows.extend(crate::channel_extras::place_rows(app, id, server));
     }
     // Solo media and Solo testo: a chat's menu, and a thread's More.
     if !header && !server {
@@ -572,7 +572,7 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         MenuChoice::MarkRead => Action::MarkRead(place),
         MenuChoice::JoinVoice => Action::RequestJoinVoice(place),
         MenuChoice::JoinQuietly => Action::JoinVoiceQuietly(place),
-        MenuChoice::JoinWithSecondAccount => return crate::mr1::double_join(app, place),
+        MenuChoice::JoinWithSecondAccount => return crate::call_tools::double_join(app, place),
         MenuChoice::NotifyWhenFree | MenuChoice::JoinWhenFree => {
             Action::WaitForSpot(Some(backcord_core::application::SpotWait {
                 room: place,

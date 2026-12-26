@@ -157,22 +157,26 @@ pub(super) fn command(
         DiscordCommand::GifCategories => {
             tokio::spawn(async move {
                 // GIF Provider, in Plugins: Tenor's or Giphy's categories.
-                if let Some((provider, key)) = crate::mq1::gif_provider() {
-                    let home = crate::mq1::gif_ask(provider, &key, crate::mq1::GifAsk::Categories)
-                        .await
-                        .map(|answer| {
-                            let home = crate::mq1::gif_categories(provider, &answer);
-                            let categories = home
-                                .categories
-                                .into_iter()
-                                .map(|category| GifCategory {
-                                    name: category.name,
-                                    src: category.src,
-                                })
-                                .collect();
-                            (categories, home.preview.map(gif))
-                        })
-                        .map_err(|error| format!("Couldn't load GIFs: {error}"));
+                if let Some((provider, key)) = crate::image_extras::gif_provider() {
+                    let home = crate::image_extras::gif_ask(
+                        provider,
+                        &key,
+                        crate::image_extras::GifAsk::Categories,
+                    )
+                    .await
+                    .map(|answer| {
+                        let home = crate::image_extras::gif_categories(provider, &answer);
+                        let categories = home
+                            .categories
+                            .into_iter()
+                            .map(|category| GifCategory {
+                                name: category.name,
+                                src: category.src,
+                            })
+                            .collect();
+                        (categories, home.preview.map(gif))
+                    })
+                    .map_err(|error| format!("Couldn't load GIFs: {error}"));
                     let _ = events.send(Event::GifCategories(home));
                     return;
                 }
@@ -242,15 +246,15 @@ pub(super) fn command(
         DiscordCommand::Gifs(query) => {
             tokio::spawn(async move {
                 // GIF Provider, in Plugins: Tenor or Giphy asked instead.
-                let found = match crate::mq1::gif_provider() {
+                let found = match crate::image_extras::gif_provider() {
                     Some((provider, key)) => {
                         let ask = match &query {
-                            Some(query) => crate::mq1::GifAsk::Search(query),
-                            None => crate::mq1::GifAsk::Trending,
+                            Some(query) => crate::image_extras::GifAsk::Search(query),
+                            None => crate::image_extras::GifAsk::Trending,
                         };
-                        crate::mq1::gif_ask(provider, &key, ask)
+                        crate::image_extras::gif_ask(provider, &key, ask)
                             .await
-                            .map(|answer| crate::mq1::gif_list(provider, &answer))
+                            .map(|answer| crate::image_extras::gif_list(provider, &answer))
                     }
                     None => match &query {
                         Some(query) => discord.gifs_search(query).await,
@@ -267,10 +271,10 @@ pub(super) fn command(
         DiscordCommand::GifSuggestions(query) => {
             tokio::spawn(async move {
                 // GIF Provider, in Plugins: the provider's own suggestions.
-                if let Some((provider, key)) = crate::mq1::gif_provider() {
-                    let ask = crate::mq1::GifAsk::Suggest(&query);
-                    if let Ok(answer) = crate::mq1::gif_ask(provider, &key, ask).await {
-                        let terms = crate::mq1::gif_suggestions(provider, &answer);
+                if let Some((provider, key)) = crate::image_extras::gif_provider() {
+                    let ask = crate::image_extras::GifAsk::Suggest(&query);
+                    if let Ok(answer) = crate::image_extras::gif_ask(provider, &key, ask).await {
+                        let terms = crate::image_extras::gif_suggestions(provider, &answer);
                         let _ = events.send(Event::GifSuggestions { query, terms });
                     }
                     return;
@@ -287,7 +291,7 @@ pub(super) fn command(
         DiscordCommand::GifPicked { id, query } => {
             tokio::spawn(async move {
                 // Another provider's GIF isn't one Discord knows by its id.
-                if crate::mq1::gif_provider().is_some() {
+                if crate::image_extras::gif_provider().is_some() {
                     return;
                 }
                 if let Err(error) = discord.gif_select(&id, &query).await {

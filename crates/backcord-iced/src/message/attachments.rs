@@ -600,7 +600,7 @@ pub(super) fn stickers<'a>(
             continue;
         }
         // Sticker Size, in Plugins, or Discord's.
-        let side = crate::mp1::sticker_size(&ctx.layout.prefs);
+        let side = crate::chat_extras::sticker_size(&ctx.layout.prefs);
         let size = Size::new(side, side);
         let shown = match attachment.preview.as_ref() {
             Some(picture) => ctx.shot(
@@ -804,7 +804,7 @@ pub fn file_card<'a>(
         .into(),
         None => card.into(),
     };
-    let ground = crate::mq10::glass_card(theme, theme.sidebar);
+    let ground = crate::look_extras::glass_card(theme, theme.sidebar);
     let edge = if warning.is_some() {
         theme.danger
     } else {
@@ -867,7 +867,9 @@ fn file_preview<'a>(
         }
         FilePreview::Shown(text, cut) => (&**text, *cut),
         // More Image Formats: the picture alone, as large as it is.
-        FilePreview::Pages(pages, _) if backcord_core::mq1::odd_image_kind(name).is_some() => {
+        FilePreview::Pages(pages, _)
+            if backcord_core::image_extras::odd_image_kind(name).is_some() =>
+        {
             let mut shown = column![].spacing(8);
             for page in pages {
                 shown = shown.push(

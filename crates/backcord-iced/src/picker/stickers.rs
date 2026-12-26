@@ -138,7 +138,7 @@ impl Stickers {
 
 impl Picker {
     /// The usable sticker at `index` of the Stickers tab opened for the
-    /// composer: its id, name and picture (Sticker Preview, `mp1.rs`).
+    /// composer: its id, name and picture (Sticker Preview, `chat_extras.rs`).
     pub(crate) fn sticker_at(&self, index: usize) -> Option<(String, String, String)> {
         if self.tab != super::Tab::Stickers || self.target != super::Target::Composer {
             return None;
@@ -158,7 +158,7 @@ impl Picker {
     pub(super) fn build_stickers(&mut self, cx: &Cx<'_>) {
         let state = cx.state();
         // Hide Unusable Expressions, in Plugins.
-        let hide = crate::mp1::PickerRules::of(&cx.layout.prefs).hide_unusable;
+        let hide = crate::chat_extras::PickerRules::of(&cx.layout.prefs).hide_unusable;
         let picker_state = &state.stickers;
         let nitro = cx.client.app.discord_nitro();
         let listed = picker_state.listed(nitro);

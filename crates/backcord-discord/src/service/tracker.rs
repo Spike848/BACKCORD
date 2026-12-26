@@ -629,7 +629,7 @@ impl Tracker {
         tracker.sessions(&ready["sessions"]);
         tracker.sort_servers();
         // READY's settings are whole: a client theme they don't name is none.
-        crate::mq10_client_theme::forget();
+        crate::client_theme::forget();
         if let Some(encoded) = ready["user_settings_proto"].as_str() {
             tracker.settings(encoded);
         }
@@ -2639,7 +2639,7 @@ impl Tracker {
         if let Some(favorites) = crate::favorites::read(encoded) {
             self.set_favorites(favorites);
         }
-        crate::mq10_client_theme::learn(encoded);
+        crate::client_theme::learn(encoded);
     }
 
     /// The Favorites as the settings hold them, or as this session just

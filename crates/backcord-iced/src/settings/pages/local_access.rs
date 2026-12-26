@@ -7,7 +7,7 @@ use backcord_core::backcord_discord::rpc_access;
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
-use super::{Pref, mq4_plugins, mr4_plugins, pref, tool_plugins};
+use super::{Pref, outside_services_page, outside_window_page, pref, tool_plugins};
 use crate::{
     app::Message,
     controls::{Kind, action},
@@ -106,9 +106,12 @@ fn listening(prefs: &Prefs) -> Vec<String> {
         open.push(format!("{}: {address}", tr("Games and apps")));
     }
     let mut plugin = |name: &str, address: String| open.push(format!("{}: {address}", t(name)));
-    if mq4_plugins::is_on(prefs, mq4_plugins::Mq4::Mcp) {
-        let port = crate::mq4::mcp_port(prefs);
-        plugin(mq4_plugins::Mq4::Mcp.name(), format!("127.0.0.1:{port}"));
+    if outside_services_page::is_on(prefs, outside_services_page::OutsideServices::Mcp) {
+        let port = crate::outside_services::mcp_port(prefs);
+        plugin(
+            outside_services_page::OutsideServices::Mcp.name(),
+            format!("127.0.0.1:{port}"),
+        );
     }
     if tool_plugins::is_on(prefs, tool_plugins::Tool::Socket) {
         let port = tool_plugins::port(prefs, "socket_port", tool_plugins::SOCKET_PORT);
@@ -117,16 +120,16 @@ fn listening(prefs: &Prefs) -> Vec<String> {
             format!("127.0.0.1:{port}"),
         );
     }
-    if mr4_plugins::is_on(prefs, mr4_plugins::Mr4::IrcBridge) {
+    if outside_window_page::is_on(prefs, outside_window_page::OutsideWindow::IrcBridge) {
         plugin(
-            mr4_plugins::Mr4::IrcBridge.name(),
-            t(backcord_core::mr4_irc::status()),
+            outside_window_page::OutsideWindow::IrcBridge.name(),
+            t(backcord_core::irc_bridge::status()),
         );
     }
-    if let Some(share) = backcord_core::mr2_webshare::get() {
+    if let Some(share) = backcord_core::browser_share::get() {
         let port = share.port;
         plugin(
-            super::mr2_plugins::Mr2::BrowserShare.name(),
+            super::web_extras_page::WebExtras::BrowserShare.name(),
             t(format!("port {port}, to your network while you share")),
         );
     }

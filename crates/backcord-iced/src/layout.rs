@@ -557,10 +557,10 @@ pub struct Prefs {
     /// set ([`Prefs::ring_glow`]).
     pub neon_glow: Option<u8>,
     /// Black Glass's glass opacity, 5 to 95 %: how solid its grounds are
-    /// over the desktop (`mq10.rs`); [`crate::mq10::GLASS_OPACITY`]
+    /// over the desktop (`look_extras.rs`); [`crate::look_extras::GLASS_OPACITY`]
     /// unless set.
     pub glass_opacity: Option<u8>,
-    /// Black Glass's blur, 0 to 100 (`mq10::glass_veil`); none unless set. An
+    /// Black Glass's blur, 0 to 100 (`look_extras::glass_veil`); none unless set. An
     /// older layout's switch reads as 100 on, 0 off.
     #[serde(deserialize_with = "blur_level")]
     pub glass_blur: Option<u8>,
@@ -1146,7 +1146,7 @@ pub struct Prefs {
     pub keep_picker_open: Option<bool>,
     pub favorite_emoji_first: Option<bool>,
     pub no_server_emoji: Option<bool>,
-    /// The small plug-ins of `settings/pages/mp1_settings.rs`: on, and
+    /// The small plug-ins of `settings/pages/chat_extras_page.rs`: on, and
     /// their settings as written, by key.
     pub mp1_on: BTreeMap<String, bool>,
     pub mp1_text: BTreeMap<String, String>,
@@ -1492,11 +1492,11 @@ pub struct Prefs {
     /// settings as written, by key.
     pub look_on: BTreeMap<String, bool>,
     pub look_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/mp3_plugins.rs`: on, and their
+    /// The plug-ins of `settings/pages/view_extras_page.rs`: on, and their
     /// settings as written, by key.
     pub mp3_on: BTreeMap<String, bool>,
     pub mp3_text: BTreeMap<String, String>,
-    /// The "mp4" plug-ins (`settings/pages/mp4_plugins.rs`): on, and their
+    /// The "mp4" plug-ins (`settings/pages/call_rules_page.rs`): on, and their
     /// settings as written, by key.
     pub mp4_on: BTreeMap<String, bool>,
     pub mp4_text: BTreeMap<String, String>,
@@ -1504,49 +1504,49 @@ pub struct Prefs {
     /// does unless turned off).
     pub sysplus_keep_awake: Option<bool>,
     pub sysplus_awake_display: Option<bool>,
-    /// The "mp2" plug-ins' switches and settings as written, by key
-    /// (`settings/pages/mp2_plugins.rs`).
+    /// The "text_extras" plug-ins' switches and settings as written, by key
+    /// (`settings/pages/text_extras_page.rs`).
     pub mp2_on: BTreeMap<String, bool>,
     pub mp2_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/mp5_plugins.rs`: on, and their
+    /// The plug-ins of `settings/pages/guard_extras_page.rs`: on, and their
     /// settings as written, by key.
     pub mp5_on: BTreeMap<String, bool>,
     pub mp5_text: BTreeMap<String, String>,
-    /// The small tools of `settings/pages/mp6_plugins.rs`: on, and their
+    /// The small tools of `settings/pages/small_tools_page.rs`: on, and their
     /// settings as written, by key.
     pub mp6_on: BTreeMap<String, bool>,
     pub mp6_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/mq1_plugins.rs`: on, and their
+    /// The plug-ins of `settings/pages/image_extras_page.rs`: on, and their
     /// settings as written, by key.
     pub mq1_on: BTreeMap<String, bool>,
     pub mq1_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/mq2_plugins.rs`: on, and their
+    /// The plug-ins of `settings/pages/compose_extras_page.rs`: on, and their
     /// settings as written, by key; and Remember Reading Position's places,
     /// a conversation and the message read there, the oldest first.
     pub mq2_on: BTreeMap<String, bool>,
     pub mq2_text: BTreeMap<String, String>,
     pub mq2_places: Vec<(String, String)>,
-    /// The plug-ins of `settings/pages/mq3_plugins.rs`: on, and their
+    /// The plug-ins of `settings/pages/reply_extras_page.rs`: on, and their
     /// settings as written, by key.
     pub mq3_on: BTreeMap<String, bool>,
     pub mq3_text: BTreeMap<String, String>,
-    /// The integrations of `settings/pages/mq4_plugins.rs`: on, and their
+    /// The integrations of `settings/pages/outside_services_page.rs`: on, and their
     /// settings as written, by key.
     pub mq4_on: BTreeMap<String, bool>,
     pub mq4_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/mq5_plugins.rs`: on, and their
+    /// The plug-ins of `settings/pages/inspect_tools_page.rs`: on, and their
     /// settings as written, by key.
     pub mq5_on: BTreeMap<String, bool>,
     pub mq5_text: BTreeMap<String, String>,
-    /// The plugins of `settings/pages/mq6_plugins.rs`: on, and their
+    /// The plugins of `settings/pages/call_extras_page.rs`: on, and their
     /// settings as written, by key.
     pub mq6_on: BTreeMap<String, bool>,
     pub mq6_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/mq7_plugins.rs`: on, and their
+    /// The plug-ins of `settings/pages/sound_extras_page.rs`: on, and their
     /// settings as written, by key.
     pub mq7_on: BTreeMap<String, bool>,
     pub mq7_text: BTreeMap<String, String>,
-    /// The plug-ins of `settings/pages/mq8b_plugins.rs`: on, and their
+    /// The plug-ins of `settings/pages/channel_extras_page.rs`: on, and their
     /// settings as written, by key.
     pub mq8b_on: BTreeMap<String, bool>,
     pub mq8b_text: BTreeMap<String, String>,
@@ -1556,36 +1556,36 @@ pub struct Prefs {
     pub auto_purge_on: BTreeMap<String, bool>,
     pub auto_purge_text: BTreeMap<String, String>,
     pub auto_purges: Vec<backcord_core::auto_purge::AutoPurgeChat>,
-    /// The plugins of `settings/pages/mq9_plugins.rs`: on, and their
+    /// The plugins of `settings/pages/automation_extras_page.rs`: on, and their
     /// settings as written, by key.
     pub mq9_on: BTreeMap<String, bool>,
     pub mq9_text: BTreeMap<String, String>,
-    /// The look and access plug-ins of `settings/pages/mq10_plugins.rs`:
+    /// The look and access plug-ins of `settings/pages/look_extras_page.rs`:
     /// on, and their settings as written, by key.
     pub mq10_on: BTreeMap<String, bool>,
     pub mq10_text: BTreeMap<String, String>,
-    /// The system tools of `settings/pages/mq11_plugins.rs`: on, and their
+    /// The system tools of `settings/pages/system_tools_page.rs`: on, and their
     /// settings as written, by key.
     pub mq11_on: BTreeMap<String, bool>,
     pub mq11_text: BTreeMap<String, String>,
-    /// The plugins of `settings/pages/mr2_plugins.rs`: on, and their
+    /// The plugins of `settings/pages/web_extras_page.rs`: on, and their
     /// settings as written, by key.
     pub mr2_on: BTreeMap<String, bool>,
     pub mr2_text: BTreeMap<String, String>,
-    /// The call tools of `settings/pages/mr1_plugins.rs`: on, and their
+    /// The call tools of `settings/pages/call_tools_page.rs`: on, and their
     /// settings as written, by key.
     pub mr1_on: BTreeMap<String, bool>,
     pub mr1_text: BTreeMap<String, String>,
-    /// The fun and look plug-ins of `settings/pages/mr3_plugins.rs`: on,
+    /// The fun and look plug-ins of `settings/pages/fun_extras_page.rs`: on,
     /// and their settings as written, by key.
     pub mr3_on: BTreeMap<String, bool>,
     pub mr3_text: BTreeMap<String, String>,
-    /// The developer tools of `settings/pages/mr5_plugins.rs`: on, and
+    /// The developer tools of `settings/pages/developer_tools_page.rs`: on, and
     /// their settings as written, by key.
     pub mr5_on: BTreeMap<String, bool>,
     pub mr5_text: BTreeMap<String, String>,
     /// The ways to run BACKCORD beside its window, of
-    /// `settings/pages/mr4_plugins.rs`: on, and their settings as
+    /// `settings/pages/outside_window_page.rs`: on, and their settings as
     /// written, by key; the command line and headless mode read them too.
     pub mr4_on: BTreeMap<String, bool>,
     pub mr4_text: BTreeMap<String, String>,
@@ -2409,7 +2409,7 @@ impl Layout {
     fn kept(root: &Path) -> Self {
         flush(root);
         // Startup Integrity Check's copy, when the file is missing or broken.
-        backcord_core::mq11_integrity::restore_if_broken(root, LAYOUT);
+        backcord_core::startup_integrity::restore_if_broken(root, LAYOUT);
         let bytes = match bytes_on_disk(root) {
             Ok(Some(bytes)) => bytes,
             Ok(None) if noted_on_disk(root).is_some() => b"{}".to_vec(),
@@ -2509,8 +2509,8 @@ pub(crate) fn seal_kept(root: &Path) {
         .or_insert_with(|| Waiting::new(root));
     flush(root);
     // Startup Integrity Check's copy had them too.
-    if backcord_core::mq11_integrity::kept(root, LAYOUT)
-        && let Err(error) = backcord_core::mq11_integrity::back_up(root, LAYOUT)
+    if backcord_core::startup_integrity::kept(root, LAYOUT)
+        && let Err(error) = backcord_core::startup_integrity::back_up(root, LAYOUT)
     {
         tracing::warn!(%error, "could not copy layout.json again");
     }

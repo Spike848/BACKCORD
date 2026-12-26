@@ -73,7 +73,7 @@ fn pilled(link: &str) -> bool {
         || link == "backcord:everyone"
         || link.starts_with("backcord:command/")
         || link.starts_with("backcord:tag/")
-        || link.starts_with(crate::mq3_games::LINK)
+        || link.starts_with(crate::game_mentions::LINK)
 }
 
 /// Whether a link is a Discord timestamp's, drawn on a grey pill with its
@@ -348,7 +348,7 @@ pub struct Part {
     /// A table's cells, laid out.
     pub table: Option<Box<Table>>,
     /// A code block whose fence names `regex`: Regex Tester's field goes
-    /// under it (`mq5_regex.rs`).
+    /// under it (`regex_tester.rs`).
     pub regex: bool,
 }
 
@@ -506,10 +506,10 @@ fn parse_in(
                 .runs
                 .first()
                 .map_or("", |run| fence_language(markdown, run.start));
-            if language.eq_ignore_ascii_case("ansi") && crate::mp2_text::ansi_on() {
-                crate::mp2_text::ansi_runs(&typed)
+            if language.eq_ignore_ascii_case("ansi") && crate::text_extras::ansi_on() {
+                crate::text_extras::ansi_runs(&typed)
             } else {
-                regex = backcord_core::mq5_regex::is_regex(language);
+                regex = backcord_core::regex_tester::is_regex(language);
                 crate::highlight::stretches(language, &typed)
                     .into_iter()
                     .map(|(range, tint)| Run {
@@ -1641,7 +1641,10 @@ impl<'c> crate::ctx::Ctx<'c> {
                     piece = piece.leads(link.clone());
                 }
                 let shown: Element<'c, Message> = if part.shape == Shape::Code {
-                    let (ground, line) = (crate::mq10::glass_card(theme, theme.panel), theme.line);
+                    let (ground, line) = (
+                        crate::look_extras::glass_card(theme, theme.panel),
+                        theme.line,
+                    );
                     let block = container(piece)
                         .padding(size / 2.0)
                         .width(Length::Fill)
@@ -1680,7 +1683,7 @@ impl<'c> crate::ctx::Ctx<'c> {
                     // Regex Tester's field, under a regex block.
                     match part
                         .regex
-                        .then(|| crate::mq5_regex::under(theme, part.plain()))
+                        .then(|| crate::regex_tester::under(theme, part.plain()))
                         .flatten()
                     {
                         Some(tester) => column![block, tester].spacing(4).into(),

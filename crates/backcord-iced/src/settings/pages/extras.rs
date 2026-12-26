@@ -63,8 +63,8 @@ pub enum Extra {
     SecretGuard,
     UndoSend,
     ConfirmMentions,
-    /// A small plug-in's settings (`mp1_settings.rs`).
-    Mp1(super::mp1_settings::Switch),
+    /// A small plug-in's settings (`chat_extras_page.rs`).
+    ChatExtras(super::chat_extras_page::Switch),
     /// Send Timestamps' key (`quick_tools.rs`).
     SendTimestamps,
     /// Pop Out Chat (`chatwin_page.rs`).
@@ -122,53 +122,53 @@ pub enum Extra {
     LocalEdits,
     /// A look plug-in (`look_plugins.rs`).
     Look(super::look_plugins::Look),
-    /// One of the "mp2" plug-ins (`mp2_plugins.rs`).
-    Mp2(super::mp2_plugins::Mp2),
-    /// One of the plug-ins of `mp3_plugins.rs`.
-    Mp3(super::mp3_plugins::Mp3),
-    /// One of the "mp4" plug-ins (`mp4_plugins.rs`).
-    Mp4(super::mp4_plugins::Mp4),
-    /// One of `mp5_plugins.rs`'s.
-    Mp5(super::mp5_plugins::Mp5),
+    /// One of the "text_extras" plug-ins (`text_extras_page.rs`).
+    TextExtras(super::text_extras_page::TextExtras),
+    /// One of the plug-ins of `view_extras_page.rs`.
+    ViewExtras(super::view_extras_page::ViewExtras),
+    /// One of the "mp4" plug-ins (`call_rules_page.rs`).
+    CallRules(super::call_rules_page::CallRules),
+    /// One of `guard_extras_page.rs`'s.
+    GuardExtras(super::guard_extras_page::GuardExtras),
     /// A tool's settings (`tool_plugins.rs`).
     Tool(super::tool_plugins::Tool),
-    /// One of the small tools' settings (`mp6_plugins.rs`).
-    Mp6(super::mp6_plugins::Mp6),
-    /// One of `mq1_plugins.rs`'s.
-    Mq1(super::mq1_plugins::Mq1),
-    /// One of the settings of `mq2_plugins.rs`.
-    Mq2(super::mq2_plugins::Mq2),
-    /// One of `mq3_plugins.rs`'s.
-    Mq3(super::mq3_plugins::Mq3),
-    /// One of the integrations' settings (`mq4_plugins.rs`).
-    Mq4(super::mq4_plugins::Mq4),
-    /// One of the mq5 plug-ins' settings (`mq5_plugins.rs`).
-    Mq5(super::mq5_plugins::Mq5),
+    /// One of the small tools' settings (`small_tools_page.rs`).
+    SmallTools(super::small_tools_page::SmallTools),
+    /// One of `image_extras_page.rs`'s.
+    ImageExtras(super::image_extras_page::ImageExtras),
+    /// One of the settings of `compose_extras_page.rs`.
+    ComposeExtras(super::compose_extras_page::ComposeExtras),
+    /// One of `reply_extras_page.rs`'s.
+    ReplyExtras(super::reply_extras_page::ReplyExtras),
+    /// One of the integrations' settings (`outside_services_page.rs`).
+    OutsideServices(super::outside_services_page::OutsideServices),
+    /// One of the inspect_tools plug-ins' settings (`inspect_tools_page.rs`).
+    InspectTools(super::inspect_tools_page::InspectTools),
     /// Soundboard Log's, Voice Priority Ducking's or Network Diagnostic's
-    /// settings (`mq6_plugins.rs`).
-    Mq6(super::mq6_plugins::Mq6),
-    /// One of `mq7_plugins.rs`'s.
-    Mq7(super::mq7_plugins::Mq7),
-    /// One of the "mq8b" plug-ins' settings (`mq8b_plugins.rs`).
-    Mq8b(super::mq8b_plugins::Mq8b),
+    /// settings (`call_extras_page.rs`).
+    CallExtras(super::call_extras_page::CallExtras),
+    /// One of `sound_extras_page.rs`'s.
+    SoundExtras(super::sound_extras_page::SoundExtras),
+    /// One of the "channel_extras" plug-ins' settings (`channel_extras_page.rs`).
+    ChannelExtras(super::channel_extras_page::ChannelExtras),
     /// Solo media's or Solo testo's settings (`purge_plugins.rs`).
     AutoPurge(backcord_core::auto_purge::PurgeMode),
-    /// One of the mq9 plugins' settings (`mq9_plugins.rs`).
-    Mq9(super::mq9_plugins::Mq9),
-    /// One of the look and access plug-ins' settings (`mq10_plugins.rs`).
-    Mq10(super::mq10_plugins::Mq10),
-    /// One of the system tools' settings (`mq11_plugins.rs`).
-    Mq11(super::mq11_plugins::Mq11),
-    /// One of the "mr2" plugins' settings (`mr2_plugins.rs`).
-    Mr2(super::mr2_plugins::Mr2),
-    /// One of the call tools' settings (`mr1_plugins.rs`).
-    Mr1(super::mr1_plugins::Mr1),
-    /// One of the "mr3" plug-ins' settings (`mr3_plugins.rs`).
-    Mr3(super::mr3_plugins::Mr3),
-    /// One of the developer tools' settings (`mr5_plugins.rs`).
-    Mr5(super::mr5_plugins::Mr5),
-    /// One of the ways to run BACKCORD beside its window (`mr4_plugins.rs`).
-    Mr4(super::mr4_plugins::Mr4),
+    /// One of the automation_extras plugins' settings (`automation_extras_page.rs`).
+    AutomationExtras(super::automation_extras_page::AutomationExtras),
+    /// One of the look and access plug-ins' settings (`look_extras_page.rs`).
+    LookExtras(super::look_extras_page::LookExtras),
+    /// One of the system tools' settings (`system_tools_page.rs`).
+    SystemTools(super::system_tools_page::SystemTools),
+    /// One of the "web_extras" plugins' settings (`web_extras_page.rs`).
+    WebExtras(super::web_extras_page::WebExtras),
+    /// One of the call tools' settings (`call_tools_page.rs`).
+    CallTools(super::call_tools_page::CallTools),
+    /// One of the "fun_extras" plug-ins' settings (`fun_extras_page.rs`).
+    FunExtras(super::fun_extras_page::FunExtras),
+    /// One of the developer tools' settings (`developer_tools_page.rs`).
+    DeveloperTools(super::developer_tools_page::DeveloperTools),
+    /// One of the ways to run BACKCORD beside its window (`outside_window_page.rs`).
+    OutsideWindow(super::outside_window_page::OutsideWindow),
     /// A status or rich presence plug-in (`presence_plugins.rs`).
     Presence(super::presence_plugins::Plugin),
 }
@@ -232,8 +232,8 @@ pub fn apply_virtual_camera(cx: &mut crate::ctx::Cx<'_>) {
 /// `prefs` has them, each off unless turned on.
 pub fn apply_av(prefs: &crate::layout::Prefs) {
     super::risky_plugins::apply(prefs);
-    super::mp5_plugins::apply(prefs);
-    crate::mq9::configure(prefs);
+    super::guard_extras_page::apply(prefs);
+    crate::automation_extras::configure(prefs);
     super::tool_plugins::apply(prefs);
     super::presence_plugins::apply(prefs);
     use backcord_core::backcord_discord::stream_connection;
@@ -275,8 +275,8 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     backcord_core::extras::set_camera_sounds(prefs.camera_sounds.unwrap_or(false));
     backcord_core::extras::set_open_in_app(prefs.open_in_app.unwrap_or(false));
     super::ui_tweaks::apply_tweaks(prefs);
-    super::mp2_plugins::apply(prefs);
-    crate::mp2_actions::watch();
+    super::text_extras_page::apply(prefs);
+    crate::writing_extras::watch();
     backcord_core::extras::set_favorite_media(prefs.favorite_media.unwrap_or(false));
     backcord_core::extras::set_office_preview(prefs.office_preview.unwrap_or(true));
     backcord_core::extras::set_fix_file_extensions(prefs.fix_file_extensions.unwrap_or(true));
@@ -839,7 +839,7 @@ impl PluginGroup {
         use super::quick_tools::Setting as Quick;
         Some(match flip {
             Pref::UiTweak(tweak, _) => super::ui_tweaks::group(*tweak),
-            Pref::Mp1(setting) => super::mp1_settings::group(setting),
+            Pref::ChatExtras(setting) => super::chat_extras_page::group(setting),
             Pref::QuickTools(Quick::GameActivityToggle(..)) => PluginGroup::Activity,
             Pref::Composing(..)
             | Pref::ComposePlus(..)
@@ -1009,29 +1009,43 @@ impl PluginGroup {
             Pref::LocalEdit(setting) => setting.group(),
             Pref::Risky(super::risky_plugins::Setting::On(risky, _)) => risky.group(),
             Pref::Look(super::look_plugins::Setting::On(look, _)) => look.group(),
-            Pref::Mp2(super::mp2_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mp3(super::mp3_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mp4(super::mp4_plugins::Setting::On(mp4, _)) => mp4.group(),
-            Pref::Mp5(super::mp5_plugins::Setting::On(plugin, _)) => plugin.group(),
+            Pref::TextExtras(super::text_extras_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::ViewExtras(super::view_extras_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::CallRules(super::call_rules_page::Setting::On(call_rules, _)) => {
+                call_rules.group()
+            }
+            Pref::GuardExtras(super::guard_extras_page::Setting::On(plugin, _)) => plugin.group(),
             Pref::Tools(super::tool_plugins::Setting::On(tool, _)) => tool.group(),
-            Pref::Mp6(super::mp6_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mq1(super::mq1_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mq2(super::mq2_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mq3(super::mq3_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mq4(super::mq4_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mq5(super::mq5_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mq6(super::mq6_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mq7(super::mq7_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mq8b(super::mq8b_plugins::Setting::On(plugin, _)) => plugin.group(),
+            Pref::SmallTools(super::small_tools_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::ImageExtras(super::image_extras_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::ComposeExtras(super::compose_extras_page::Setting::On(plugin, _)) => {
+                plugin.group()
+            }
+            Pref::ReplyExtras(super::reply_extras_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::OutsideServices(super::outside_services_page::Setting::On(plugin, _)) => {
+                plugin.group()
+            }
+            Pref::InspectTools(super::inspect_tools_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::CallExtras(super::call_extras_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::SoundExtras(super::sound_extras_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::ChannelExtras(super::channel_extras_page::Setting::On(plugin, _)) => {
+                plugin.group()
+            }
             Pref::AutoPurge(super::purge_plugins::Setting::On(..)) => PluginGroup::Reading,
-            Pref::Mq9(super::mq9_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mq10(super::mq10_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mq11(super::mq11_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mr2(super::mr2_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mr1(super::mr1_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mr3(super::mr3_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mr5(super::mr5_plugins::Setting::On(plugin, _)) => plugin.group(),
-            Pref::Mr4(super::mr4_plugins::Setting::On(plugin, _)) => plugin.group(),
+            Pref::AutomationExtras(super::automation_extras_page::Setting::On(plugin, _)) => {
+                plugin.group()
+            }
+            Pref::LookExtras(super::look_extras_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::SystemTools(super::system_tools_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::WebExtras(super::web_extras_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::CallTools(super::call_tools_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::FunExtras(super::fun_extras_page::Setting::On(plugin, _)) => plugin.group(),
+            Pref::DeveloperTools(super::developer_tools_page::Setting::On(plugin, _)) => {
+                plugin.group()
+            }
+            Pref::OutsideWindow(super::outside_window_page::Setting::On(plugin, _)) => {
+                plugin.group()
+            }
             Pref::Presence(super::presence_plugins::Setting::On(plugin, _)) => plugin.group(),
             _ => return None,
         })
@@ -1617,7 +1631,7 @@ impl<'a> Page<'a> {
                 }),
         )
         .chain(
-            super::mp1_settings::cards(prefs)
+            super::chat_extras_page::cards(prefs)
                 .into_iter()
                 .map(|(name, description, on, flip, settings)| {
                     self.plugin(name, description, on, flip, settings)
@@ -2625,29 +2639,29 @@ impl<'a> Page<'a> {
         .chain(self.ui_tweak_cards())
         .chain(self.risky_cards())
         .chain(self.look_cards())
-        .chain(self.mp2_cards())
-        .chain(self.mp3_cards())
-        .chain(self.mp4_cards())
-        .chain(self.mp5_cards())
+        .chain(self.text_extras_cards())
+        .chain(self.view_extras_cards())
+        .chain(self.call_rules_cards())
+        .chain(self.guard_extras_cards())
         .chain(self.tool_cards())
-        .chain(self.mp6_cards())
-        .chain(self.mq1_cards())
-        .chain(self.mq2_cards())
-        .chain(self.mq3_cards())
-        .chain(self.mq4_cards())
-        .chain(self.mq5_cards())
-        .chain(self.mq6_cards())
-        .chain(self.mq7_cards())
-        .chain(self.mq8b_cards())
+        .chain(self.small_tools_cards())
+        .chain(self.image_extras_cards())
+        .chain(self.compose_extras_cards())
+        .chain(self.reply_extras_cards())
+        .chain(self.outside_services_cards())
+        .chain(self.inspect_tools_cards())
+        .chain(self.call_extras_cards())
+        .chain(self.sound_extras_cards())
+        .chain(self.channel_extras_cards())
         .chain(self.purge_cards())
-        .chain(self.mq9_cards())
-        .chain(self.mq10_cards())
-        .chain(self.mq11_cards())
-        .chain(self.mr2_cards())
-        .chain(self.mr1_cards())
-        .chain(self.mr3_cards())
-        .chain(self.mr5_cards())
-        .chain(self.mr4_cards())
+        .chain(self.automation_extras_cards())
+        .chain(self.look_extras_cards())
+        .chain(self.system_tools_cards())
+        .chain(self.web_extras_cards())
+        .chain(self.call_tools_cards())
+        .chain(self.fun_extras_cards())
+        .chain(self.developer_tools_cards())
+        .chain(self.outside_window_cards())
         .chain(self.presence_cards())
         .flatten()
         .collect();
@@ -3264,29 +3278,29 @@ impl<'a> Page<'a> {
             Extra::Tweak(tweak) => self.tweak_extra(tweak),
             Extra::Risky(risky) => self.risky_extra(risky),
             Extra::Look(look) => self.look_extra(look),
-            Extra::Mp2(plugin) => self.mp2_extra(plugin),
-            Extra::Mp3(plugin) => self.mp3_extra(plugin),
-            Extra::Mp4(mp4) => self.mp4_extra(mp4),
-            Extra::Mp5(plugin) => self.mp5_extra(plugin),
+            Extra::TextExtras(plugin) => self.text_extras_extra(plugin),
+            Extra::ViewExtras(plugin) => self.view_extras_extra(plugin),
+            Extra::CallRules(call_rules) => self.call_rules_extra(call_rules),
+            Extra::GuardExtras(plugin) => self.guard_extras_extra(plugin),
             Extra::Tool(tool) => self.tool_extra(tool),
-            Extra::Mp6(plugin) => self.mp6_extra(plugin),
-            Extra::Mq1(plugin) => self.mq1_extra(plugin),
-            Extra::Mq2(plugin) => self.mq2_extra(plugin),
-            Extra::Mq3(plugin) => self.mq3_extra(plugin),
-            Extra::Mq4(plugin) => self.mq4_extra(plugin),
-            Extra::Mq5(plugin) => self.mq5_extra(plugin),
-            Extra::Mq6(plugin) => self.mq6_extra(plugin),
-            Extra::Mq7(plugin) => self.mq7_extra(plugin),
-            Extra::Mq8b(plugin) => self.mq8b_extra(plugin),
+            Extra::SmallTools(plugin) => self.small_tools_extra(plugin),
+            Extra::ImageExtras(plugin) => self.image_extras_extra(plugin),
+            Extra::ComposeExtras(plugin) => self.compose_extras_extra(plugin),
+            Extra::ReplyExtras(plugin) => self.reply_extras_extra(plugin),
+            Extra::OutsideServices(plugin) => self.outside_services_extra(plugin),
+            Extra::InspectTools(plugin) => self.inspect_tools_extra(plugin),
+            Extra::CallExtras(plugin) => self.call_extras_extra(plugin),
+            Extra::SoundExtras(plugin) => self.sound_extras_extra(plugin),
+            Extra::ChannelExtras(plugin) => self.channel_extras_extra(plugin),
             Extra::AutoPurge(mode) => self.purge_extra(mode),
-            Extra::Mq9(plugin) => self.mq9_extra(plugin),
-            Extra::Mq10(plugin) => self.mq10_extra(plugin),
-            Extra::Mq11(plugin) => self.mq11_extra(plugin),
-            Extra::Mr2(plugin) => self.mr2_extra(plugin),
-            Extra::Mr1(plugin) => self.mr1_extra(plugin),
-            Extra::Mr3(plugin) => self.mr3_extra(plugin),
-            Extra::Mr5(plugin) => self.mr5_extra(plugin),
-            Extra::Mr4(plugin) => self.mr4_extra(plugin),
+            Extra::AutomationExtras(plugin) => self.automation_extras_extra(plugin),
+            Extra::LookExtras(plugin) => self.look_extras_extra(plugin),
+            Extra::SystemTools(plugin) => self.system_tools_extra(plugin),
+            Extra::WebExtras(plugin) => self.web_extras_extra(plugin),
+            Extra::CallTools(plugin) => self.call_tools_extra(plugin),
+            Extra::FunExtras(plugin) => self.fun_extras_extra(plugin),
+            Extra::DeveloperTools(plugin) => self.developer_tools_extra(plugin),
+            Extra::OutsideWindow(plugin) => self.outside_window_extra(plugin),
             Extra::Presence(plugin) => self.presence_extra(plugin),
             Extra::KeyboardSounds => {
                 use backcord_core::fun_sounds::Switch;
@@ -4078,7 +4092,7 @@ impl<'a> Page<'a> {
             Extra::SecretGuard | Extra::UndoSend | Extra::ConfirmMentions => {
                 super::sendguard_settings::dialog(self.cx, extra)
             }
-            Extra::Mp1(switch) => super::mp1_settings::dialog(self.cx, switch),
+            Extra::ChatExtras(switch) => super::chat_extras_page::dialog(self.cx, switch),
             Extra::TimedMessages => {
                 let chosen = timed_after(prefs);
                 let row = |from: usize| {

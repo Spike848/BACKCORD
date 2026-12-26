@@ -938,13 +938,15 @@ pub struct AppState {
     /// Keyword Notify's messages, the newest first, as the inbox's Keywords
     /// lists them; the newest [`KEYWORD_HITS`] since BACKCORD started.
     pub keyword_hits: Vec<chat::KeywordHit>,
-    /// The "mq8b" plug-ins' reads, by key: `None` while asked, then
+    /// The "channel_extras" plug-ins' reads, by key: `None` while asked, then
     /// Discord's JSON or what went wrong. Those that came go as the dialog
     /// that shows them closes.
-    pub mq8b_reads: std::collections::BTreeMap<String, Option<Result<serde_json::Value, String>>>,
-    /// Developer Portal's requests (`mr5`), by key: `None` while one is
+    pub channel_extras_reads:
+        std::collections::BTreeMap<String, Option<Result<serde_json::Value, String>>>,
+    /// Developer Portal's requests (`developer_tools`), by key: `None` while one is
     /// on its way, then Discord's answer or why it failed.
-    pub mr5_dev: std::collections::BTreeMap<String, Option<Result<serde_json::Value, String>>>,
+    pub developer_tools_dev:
+        std::collections::BTreeMap<String, Option<Result<serde_json::Value, String>>>,
     /// Bots' controls and forms used, waiting for Discord's word.
     pub interactions: Interactions,
     /// The open room's apps' commands, once the person typed `/`.
@@ -3986,10 +3988,10 @@ pub enum Action {
     /// Game Mentions: ask Discord's games, with the Discord account; the
     /// window takes the answer ([`chat::Event::Games`]) as it comes.
     Games(chat::GameAsk),
-    /// A request of Developer Portal (`mr5`) with the Discord account:
+    /// A request of Developer Portal (`developer_tools`) with the Discord account:
     /// `method` on `path` with `body`, its answer kept in
-    /// [`AppState::mr5_dev`] under `key`.
-    Mr5Dev {
+    /// [`AppState::developer_tools_dev`] under `key`.
+    DeveloperToolsDev {
         key: String,
         method: String,
         path: String,
@@ -3997,11 +3999,11 @@ pub enum Action {
     },
     /// Forget Developer Portal's answer under this key, such as a bot's new
     /// token once the window has taken it.
-    Mr5DevForget(String),
-    /// A read for the "mq8b" plug-ins (Summaries, Server Hub): `path`'s
-    /// JSON, kept in [`AppState::mq8b_reads`] under `key`. A key asked
+    DeveloperToolsDevForget(String),
+    /// A read for the "channel_extras" plug-ins (Summaries, Server Hub): `path`'s
+    /// JSON, kept in [`AppState::channel_extras_reads`] under `key`. A key asked
     /// already is asked again.
-    Mq8bRead {
+    ChannelExtrasRead {
         key: String,
         path: String,
     },
@@ -7370,7 +7372,7 @@ impl Application {
                     ask,
                 )))]
             }
-            Action::Mr5Dev {
+            Action::DeveloperToolsDev {
                 key,
                 method,
                 path,
@@ -7378,32 +7380,34 @@ impl Application {
             } => {
                 if self.state.preview || self.state.discord_user.is_none() {
                     self.state
-                        .mr5_dev
+                        .developer_tools_dev
                         .insert(key, Some(Err("Discord isn't linked".to_owned())));
                     return vec![];
                 }
-                self.state.mr5_dev.insert(key.clone(), None);
-                vec![Effect::Backend(Command::Discord(DiscordCommand::Mr5Dev {
-                    key,
-                    method,
-                    path,
-                    body,
-                }))]
+                self.state.developer_tools_dev.insert(key.clone(), None);
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::DeveloperToolsDev {
+                        key,
+                        method,
+                        path,
+                        body,
+                    },
+                ))]
             }
-            Action::Mr5DevForget(key) => {
-                self.state.mr5_dev.remove(&key);
+            Action::DeveloperToolsDevForget(key) => {
+                self.state.developer_tools_dev.remove(&key);
                 vec![]
             }
-            Action::Mq8bRead { key, path } => {
+            Action::ChannelExtrasRead { key, path } => {
                 if self.state.preview || self.state.discord_user.is_none() {
                     self.state
-                        .mq8b_reads
+                        .channel_extras_reads
                         .insert(key, Some(Err("Discord isn't linked".to_owned())));
                     return vec![];
                 }
-                self.state.mq8b_reads.insert(key.clone(), None);
+                self.state.channel_extras_reads.insert(key.clone(), None);
                 vec![Effect::Backend(Command::Discord(
-                    DiscordCommand::Mq8bRead { key, path },
+                    DiscordCommand::ChannelExtrasRead { key, path },
                 ))]
             }
             Action::SetHypesquad(house) => {
@@ -7895,7 +7899,7 @@ impl Application {
             messages.iter().map(|message| hidden(message)).collect()
         });
         if !hides.contains(&true) {
-            return match crate::mq1::with_fakes(room.as_deref(), &messages) {
+            return match crate::image_extras::with_fakes(room.as_deref(), &messages) {
                 Some(faked) => {
                     self.with_blocked = Some((messages, faked.clone()));
                     faked
@@ -7914,7 +7918,7 @@ impl Application {
                 .map(|(message, _)| message.clone())
                 .collect(),
         );
-        let shown = crate::mq1::with_fakes(room.as_deref(), &shown).unwrap_or(shown);
+        let shown = crate::image_extras::with_fakes(room.as_deref(), &shown).unwrap_or(shown);
         self.with_blocked = Some((messages, shown.clone()));
         shown
     }
@@ -8422,13 +8426,13 @@ impl Application {
             }
             // Game Mentions: the window keeps the games it asked for.
             Event::Games { .. } => {}
-            Event::Mr5Dev { key, body } => {
-                self.state.mr5_dev.insert(key, Some(body));
+            Event::DeveloperToolsDev { key, body } => {
+                self.state.developer_tools_dev.insert(key, Some(body));
             }
             // One let go of meanwhile, as another account was linked, isn't
             // kept.
-            Event::Mq8bRead { key, body } => {
-                if let Some(read) = self.state.mq8b_reads.get_mut(&key) {
+            Event::ChannelExtrasRead { key, body } => {
+                if let Some(read) = self.state.channel_extras_reads.get_mut(&key) {
                     *read = Some(body);
                 }
             }

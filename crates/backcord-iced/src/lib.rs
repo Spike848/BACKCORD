@@ -60,57 +60,57 @@ mod composing;
 mod control_file;
 mod quick_tools;
 use backcord_iced_kit::controls;
+mod automation_extras;
+mod bot_tools;
+mod call_extras;
+mod call_tools;
+mod channel_extras;
+mod code_paste;
+mod compose_extras;
+mod controller;
 mod conversation;
 mod ctx;
 mod desktop;
+mod developer_tools;
 mod devtools;
-mod mp2_actions;
-mod mp2_text;
-mod mp6;
-mod mq1;
-mod mq10;
-mod mq10_pad;
-mod mq11;
-mod mq1_lens;
-mod mq1_markup;
-mod mq2;
-mod mq2_code;
-mod mq2_json;
-mod mq2_math;
-mod mq3;
-mod mq3_games;
-mod mq3_groups;
-mod mq3_mermaid;
-mod mq4;
-mod mq4_mcp;
-mod mq4_music;
-mod mq4_ocr;
-mod mq5;
-mod mq5_archive;
-mod mq5_bot;
-mod mq5_compare;
-mod mq5_lyrics;
-mod mq5_regex;
-mod mq6;
-mod mq7;
-mod mq8b;
-mod mq9;
-mod mr1;
-mod mr2;
-mod mr3;
-mod mr3_fx;
-mod mr3_idle;
-mod mr3_msn;
-mod mr3_play;
-mod mr3_retro;
-mod mr4;
-mod mr5;
+mod fun_extras;
+mod game_mentions;
+mod idle_games;
+mod image_compare;
+mod image_extras;
+mod image_lens;
+mod image_markup;
+mod image_text;
+mod inspect_tools;
+mod json_tree;
+mod latex_preview;
+mod look_extras;
+mod lyrics_status;
+mod mcp_server;
+mod mermaid;
+mod messenger_skin;
+mod music_previews;
+mod outside_services;
+mod outside_window;
+mod plugin_playground;
 mod predict;
+mod regex_tester;
+mod reply_extras;
+mod retro_discord;
+mod saved_groups;
+mod server_archive;
+mod shader_background;
 mod slot;
+mod small_tools;
+mod sound_extras;
 mod sysplus_awake;
 mod sysplus_safe;
+mod system_tools;
+mod text_extras;
 mod tts_panel;
 mod tunnel;
+mod web_extras;
+mod writing_extras;
 use backcord_iced_kit::dialog;
 mod dialogs;
 mod edit;
@@ -123,10 +123,15 @@ mod even_clock;
 use backcord_iced_kit::elide;
 use backcord_iced_kit::field;
 use backcord_iced_kit::fonts;
+mod account_keys;
 mod account_lock;
 mod anonli;
 mod app_lock;
+mod audio_scope;
 mod auto_purge;
+mod chat_extras;
+mod colour_labels;
+mod confetti;
 mod custom_icon;
 mod eye_glow;
 mod file_dialog;
@@ -139,24 +144,17 @@ mod forum;
 mod forward;
 mod found;
 mod frame;
+mod hide_personal;
+mod impersonation;
 mod link_check;
 mod look_more;
 mod look_plugins;
+mod mention_shield;
 mod message_log;
 mod message_tools;
 mod mod_view;
 mod modify_attachment;
 mod moving;
-mod mp1;
-mod mp3;
-mod mp3_confetti;
-mod mp3_labels;
-mod mp3_scope;
-mod mp5_animate;
-mod mp5_keys;
-mod mp5_lookalike;
-mod mp5_private;
-mod mp5_shield;
 mod pip;
 mod risky_tick;
 mod secret_chat;
@@ -164,6 +162,8 @@ mod sendguard;
 mod status_cycler;
 mod status_plugins;
 mod text_tools;
+mod view_extras;
+mod when_animated;
 use backcord_iced_kit::frames;
 mod friends;
 mod graphics;
@@ -172,6 +172,7 @@ mod highlight;
 use backcord_iced_kit::icons;
 mod backdrop;
 mod badge_directory;
+mod call_rules;
 mod henchman_profile;
 mod identity;
 mod image_viewer;
@@ -185,7 +186,6 @@ mod link_dialogs;
 mod links;
 mod lists_seen;
 mod loading_tips;
-mod mp4_voice;
 use backcord_iced_kit::look;
 mod bot_modal;
 mod crop_step;
@@ -411,7 +411,7 @@ pub fn run(
     root: PathBuf,
     options: Options,
 ) -> anyhow::Result<Exit> {
-    backcord_core::mr1_quiet::raise_window_thread();
+    backcord_core::quiet_call::raise_window_thread();
     // The settings are read once for all of the start.
     let kept = layout::Layout::read(&root);
     // The renderer first: each picture is made in its format.
@@ -461,7 +461,7 @@ pub fn run(
             && options
                 .open_link
                 .as_deref()
-                .is_none_or(crate::mq11::is_action),
+                .is_none_or(crate::system_tools::is_action),
         link: options.open_link.filter(|_| !options.preview),
         gpu_failed: plan.failed,
         crash_report: options.crash_report.filter(|_| !options.preview),
@@ -500,7 +500,7 @@ pub fn run(
         })
         .scale_factor(App::scale_factor)
         .run();
-    backcord_core::mr1_vst::save_edited();
+    backcord_core::microphone_vst::save_edited();
     // The start on the CPU that follows joins the call going on again.
     let on_the_cpu = match &ran {
         Ok(()) => matches!(
@@ -538,7 +538,7 @@ pub fn run(
 pub fn save_last() {
     status_plugins::keep_last();
     layout::flush_all();
-    mq11::finish_copy();
+    system_tools::finish_copy();
     chatwin::flush();
     backcord_core::backcord_discord::name_history::flush();
     backcord_core::presence_lab::flush();
@@ -549,7 +549,7 @@ pub fn save_last() {
     backcord_core::send_trail::flush();
     backcord_core::mutual_scanner::flush();
     backcord_core::account_counts::flush();
-    mp6::voice_ended();
+    small_tools::voice_ended();
     // The account too, saved off this thread. Nobody waits for it but the
     // process.
     backcord_core::backcord_discord::cache::finish_saving(LAST_SAVE);
@@ -611,11 +611,11 @@ pub(crate) fn copy_secret<M: Send + 'static>(text: String) -> iced::Task<M> {
 }
 
 /// `--repair`: Startup Integrity Check's checked copy of `layout.json`
-/// put back in `root` (`mq11.rs`).
-pub fn mq11_repair(root: &std::path::Path) -> Result<(), String> {
-    mq11::repair(root)
+/// put back in `root` (`system_tools.rs`).
+pub fn system_tools_repair(root: &std::path::Path) -> Result<(), String> {
+    system_tools::repair(root)
 }
 
 /// What a command-line action is handed to the running BACKCORD as, its
-/// action's name after it (Command-Line Actions, `mq11.rs`).
-pub const MQ11_ACTION_LINK: &str = mq11::ACTION_LINK;
+/// action's name after it (Command-Line Actions, `system_tools.rs`).
+pub const MQ11_ACTION_LINK: &str = system_tools::ACTION_LINK;

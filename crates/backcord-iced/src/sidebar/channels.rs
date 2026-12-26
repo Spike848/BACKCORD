@@ -1376,7 +1376,7 @@ impl<'a> super::View<'a> {
         // Channel Preview: a text channel's last kept messages beside it.
         if pointed
             && !room.voice
-            && let Some(card) = crate::mq8b::preview_card(self.cx, &room.id)
+            && let Some(card) = crate::channel_extras::preview_card(self.cx, &room.id)
         {
             return iced::widget::tooltip(row, card, iced::widget::tooltip::Position::Right)
                 .gap(VOICE_CARD_GAP)
@@ -1411,7 +1411,7 @@ impl<'a> super::View<'a> {
             theme.channel_read
         };
         // Colour Labels: the name in the colour chosen for it.
-        let ink = crate::mp3_labels::ink(&self.cx.layout.prefs, &room.id).unwrap_or(ink);
+        let ink = crate::colour_labels::ink(&self.cx.layout.prefs, &room.id).unwrap_or(ink);
         let opacity = if room.muted && !room.selected && !pointed {
             0.5
         } else {

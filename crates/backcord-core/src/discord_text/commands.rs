@@ -264,16 +264,16 @@ pub fn command(
     let Some(command) = super::reaction_notices::command(command, discord, events) else {
         return;
     };
-    let Some(command) = super::mp4::command(command, discord, events) else {
+    let Some(command) = super::hypesquad::command(command, discord, events) else {
         return;
     };
-    let Some(command) = super::mq3_games::command(command, discord, events) else {
+    let Some(command) = super::game_mentions::command(command, discord, events) else {
         return;
     };
-    let Some(command) = super::mq8b::command(command, discord, events) else {
+    let Some(command) = super::channel_extras::command(command, discord, events) else {
         return;
     };
-    let Some(command) = super::mr5::command(command, discord, events) else {
+    let Some(command) = super::developer_tools::command(command, discord, events) else {
         return;
     };
     let Some(command) = super::events::command(command, discord, events) else {

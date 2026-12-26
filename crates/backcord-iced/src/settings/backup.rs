@@ -385,7 +385,7 @@ fn sound_files(settings: &Map<String, Value>) -> Vec<String> {
         .and_then(Value::as_object)
         .into_iter()
         .flatten()
-        .filter(|(key, _)| key.starts_with(crate::mq7::SOUND))
+        .filter(|(key, _)| key.starts_with(crate::sound_extras::SOUND))
         .filter_map(|(_, kept)| Some(kept.as_str()?.split_once('|')?.0));
     let mut files: Vec<String> = settings
         .get("sound_presets")

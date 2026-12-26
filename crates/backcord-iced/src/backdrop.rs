@@ -201,9 +201,9 @@ pub fn built_in(prefs: &crate::layout::Prefs) -> bool {
         && prefs.backdrop_off != Some(true)
         && prefs.backdrop.as_deref().is_none_or(str::is_empty)
         && !crate::colour_theme::on(prefs)
-        && !crate::mr3_fx::on(prefs)
-        && crate::mq10::nitro(prefs).is_none()
-        && crate::mq10::material(prefs).is_none()
+        && !crate::shader_background::on(prefs)
+        && crate::look_extras::nitro(prefs).is_none()
+        && crate::look_extras::material(prefs).is_none()
 }
 
 /// How far the theme's own background shows through the grounds; a
@@ -403,7 +403,9 @@ fn menu_blur(prefs: &crate::layout::Prefs) -> u8 {
 /// taken (which would come out opaque), so the menu's own see-through
 /// ground shows it as it is.
 fn frosted(prefs: &crate::layout::Prefs) -> bool {
-    menu_blur(prefs) > 0 && prefs.menu_opacity.unwrap_or(100) < 100 && !crate::mq10::made_clear()
+    menu_blur(prefs) > 0
+        && prefs.menu_opacity.unwrap_or(100) < 100
+        && !crate::look_extras::made_clear()
 }
 
 /// Profile cards' blur, 0 for none.
@@ -414,7 +416,9 @@ fn profile_blur(prefs: &crate::layout::Prefs) -> u8 {
 /// Whether profile cards show the window frosted under them: their blur,
 /// and grounds not fully opaque (they're as see-through as the menus).
 fn profile_frosted(prefs: &crate::layout::Prefs) -> bool {
-    profile_blur(prefs) > 0 && prefs.menu_opacity.unwrap_or(100) < 100 && !crate::mq10::made_clear()
+    profile_blur(prefs) > 0
+        && prefs.menu_opacity.unwrap_or(100) < 100
+        && !crate::look_extras::made_clear()
 }
 
 /// A profile card, its corners `radius`, on its frosted glass while
@@ -539,7 +543,7 @@ const DRAWN_WITHIN: std::time::Duration = std::time::Duration::from_millis(500);
 fn capture(app: &mut App) -> Task<Message> {
     // A see-through window is never taken: its copy would be opaque, and
     // nothing frosts over it ([`frosted`]).
-    if app.backdrop.capturing || crate::mq10::made_clear() {
+    if app.backdrop.capturing || crate::look_extras::made_clear() {
         return Task::none();
     }
     app.backdrop.capturing = true;

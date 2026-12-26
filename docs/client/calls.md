@@ -928,31 +928,31 @@ off, the display on; it lets go as the call ends. The root crate's
 `org.freedesktop.ScreenSaver.Inhibit` over D-Bus, with `systemd-inhibit`
 where logind doesn't answer.
 
-## The mq7 plug-ins
+## The sound_extras plug-ins
 
 - Stream Crop (Plugins, off unless on): a watched stream's tile shows the
   middle of the picture at the shape chosen (4:3, 16:10, 16:9, 21:9, 1:1 or
   the tile's own), the rest cut (`video::Video::crop`, asked by
-  `mq7::crop`); cameras too where its dialog says. The wheel zooms and
+  `sound_extras::crop`); cameras too where its dialog says. The wheel zooms and
   the drag moves the picture within the part shown.
 - Camera Image: exposure and saturation are tables applied to each camera
   picture's planes before it's shown and sent
-  (`backcord_core::mq7_camera::adjusting`, wrapped round the sink in
+  (`backcord_core::camera_image::adjusting`, wrapped round the sink in
   `Camera::open_at`); at rest a picture passes through with no copy.
 - Taskbar Call Buttons: on Windows, Mute, Deafen, Camera and Disconnect
-  under the taskbar's preview while in a call (`src/mq7_thumbar.rs`,
-  told by `mq7::thumbar` through `Desktop::thumbar`); a click comes back
+  under the taskbar's preview while in a call (`src/taskbar_call_buttons.rs`,
+  told by `sound_extras::thumbar` through `Desktop::thumbar`); a click comes back
   as `Heard::Thumbar`.
-- Place Sounds and Trophies are in `mq7.rs` too: a notification plays the
-  sound kept for its author (`backcord_core::mq7_notify`), else its
+- Place Sounds and Trophies are in `sound_extras.rs` too: a notification plays the
+  sound kept for its author (`backcord_core::last_notified`), else its
   channel's, else its server's; trophies count in `mq7_text`.
 
-## The mr2 plug-ins
+## The web_extras plug-ins
 
-All four are off unless turned on; `settings::mr2_plugins::apply` hands
+All four are off unless turned on; `settings::web_extras_page::apply` hands
 the core their switches at the start and after each change.
 
-- Hide My Eyes: `backcord_core::mr2_eyes::hiding`, wrapped round the
+- Hide My Eyes: `backcord_core::hide_eyes::hiding`, wrapped round the
   sink in `Camera::open_at`, looks for faces on every other picture with
   pico's built-in `facefinder` cascade on a grey copy at most 320 pixels
   wide, and fills a band over each face's eyes with squares of noise. With
@@ -960,7 +960,7 @@ the core their switches at the start and after each change.
   is BACKCORD's mark or the picture chosen. Off, a picture passes through
   with no copy. A stream worker sharing a camera hears it through
   `BACKCORD_MR2_EYES`.
-- Share to a Browser: `backcord_core::mr2_webshare`. The window sets the
+- Share to a Browser: `backcord_core::browser_share`. The window sets the
   configuration (port, the link's key, an optional password, pictures a
   second); a stream worker started for a share gets it as
   `BACKCORD_MR2_WEB` and serves `http://<address>:<port>/s/<key>`: a page,
@@ -969,7 +969,7 @@ the core their switches at the start and after each change.
   slow ones can't hold every place. `Sink::frame` makes a copy at most 1280×720 only
   while someone watches and a picture is due; a thread of its own makes
   the JPEG, and the server stops with the share. Chat windows leave it off.
-- YouTube Ad Block: `backcord_core::mr2_youtube`. Both web views (a
+- YouTube Ad Block: `backcord_core::youtube_ad_block`. Both web views (a
   card's video in `src/web_video.rs`, Activities such as Watch Together
   in `src/activity_window.rs`) add its frame script, which acts only in
   YouTube's frames: ad fields pruned from the player's JSON, ad requests
@@ -977,8 +977,8 @@ the core their switches at the start and after each change.
   When the player can't play the video it tells the card's page, whose
   script (`page_script`, added by `WebVideo::frame_page`) moves the frame
   to an Invidious instance, else opens the video's page in the browser.
-- Page Preview: `mr2.rs` puts a Preview Page button under a message's web
+- Page Preview: `web_extras.rs` puts a Preview Page button under a message's web
   links and HTML files; the page is fetched with `plugin_fetch` (HTTPS, no
-  cookies, only from the internet, 1 MB at most) and read by `backcord_core::mr2_page` as text
+  cookies, only from the internet, 1 MB at most) and read by `backcord_core::page_preview` as text
   alone: title, site, description, first paragraphs and the picture,
   never running anything of it.

@@ -617,7 +617,7 @@ pub const FROST_BLUE: Theme = Theme {
 /// dark one `#101218`, the chat, cards, menus, tooltips and dialogs its
 /// solid `#161921`. Its washes are DarkMatter's white at 7.5% (hover) and
 /// 5% (a row pointed at), and its accent at 25% (selected), here solid over
-/// `#161921`; `mq10.rs` makes them see-through again, with the grounds,
+/// `#161921`; `look_extras.rs` makes them see-through again, with the grounds,
 /// while the window is glass over the desktop on Windows. The rings and
 /// glow of those speaking are neon white.
 pub const BLACK_GLASS: Theme = Theme {

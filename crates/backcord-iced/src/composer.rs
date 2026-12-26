@@ -46,8 +46,8 @@ const HINT: f32 = 22.0;
 /// The composer, the edit in its row and the suggestions over them.
 #[derive(Default)]
 pub struct Composer {
-    /// Sticker Preview's sticker, waiting over the composer (`mp1.rs`).
-    pub mp1_sticker: Option<crate::mp1::Sticker>,
+    /// Sticker Preview's sticker, waiting over the composer (`chat_extras.rs`).
+    pub chat_extras_sticker: Option<crate::chat_extras::Sticker>,
     /// The composer's text and history: the core's draft for the open room.
     pub draft: crate::field::Draft,
     /// The draft the core last had, to tell its own changes from ours.
@@ -517,7 +517,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     if link.is_some() {
                         link
                     } else {
-                        crate::mq2::pasted(&app.layout.prefs, before, pasted)
+                        crate::compose_extras::pasted(&app.layout.prefs, before, pasted)
                     }
                 };
                 draft.act(MenuEdit::Paste, pasted);
@@ -1062,9 +1062,9 @@ fn plus_has_menu(app: &App, look: &Look) -> bool {
         || look.count.is_some_and(Count::over)
         || crate::anonli::ready(prefs)
         || prefs.file_hosts.unwrap_or(false)
-        || crate::mq2::has_rows(prefs, app.client.state())
-        || !crate::mp2_actions::composer_rows(app).is_empty()
-        || !crate::mq3_games::composer_rows(app).is_empty()
+        || crate::compose_extras::has_rows(prefs, app.client.state())
+        || !crate::writing_extras::composer_rows(app).is_empty()
+        || !crate::game_mentions::composer_rows(app).is_empty()
 }
 
 /// The + opens Discord's menu where threads or polls can start, and the
@@ -1176,9 +1176,9 @@ fn plus(app: &mut App) -> Task<Message> {
             )
         });
     }
-    rows.extend(crate::mp2_actions::composer_rows(app));
-    rows.extend(crate::mq2::composer_rows(app));
-    rows.extend(crate::mq3_games::composer_rows(app));
+    rows.extend(crate::writing_extras::composer_rows(app));
+    rows.extend(crate::compose_extras::composer_rows(app));
+    rows.extend(crate::game_mentions::composer_rows(app));
     let at = iced::Point::new(
         crate::conversation::chat_left(app) + GUTTER + 10.0,
         composer_top(app) - 8.0,
@@ -1233,7 +1233,7 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
     }
     let commanding = app.client.state().command_draft().is_some();
     // Sticker Preview: the sticker waiting goes first.
-    if !commanding && let Some(sent) = crate::mp1::enter(app) {
+    if !commanding && let Some(sent) = crate::chat_extras::enter(app) {
         return sent;
     }
     if !commanding {
@@ -1246,12 +1246,12 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
             .selected_room()
             .is_some_and(|room| room.network == Network::Discord);
         // Text to Speech File: /wav's text becomes a .wav waiting to go.
-        if let Some(spoken) = crate::mq3::speech(app, &text) {
+        if let Some(spoken) = crate::reply_extras::speech(app, &text) {
             return spoken;
         }
         // GIF Roulette: /gifroulette becomes one of the favourite GIFs;
         // with none to send yet, it stays written.
-        if discord && crate::mp3::roulette(app, &mut text) {
+        if discord && crate::view_extras::roulette(app, &mut text) {
             return Task::none();
         }
         // Fun Commands: the text rewritten, or Chinese Whispers waited for.
@@ -1259,18 +1259,18 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
             return waits;
         }
         // Fake Messages' commands, done here, and Image Commands'.
-        if discord && let Some(done) = crate::mq1::enter(app, &mut text) {
+        if discord && let Some(done) = crate::image_extras::enter(app, &mut text) {
             return done;
         }
         // User Embeds and Animated Messages: their commands rewritten.
         if discord {
-            crate::mp1::rewrite(app, &mut text);
+            crate::chat_extras::rewrite(app, &mut text);
         }
         // Colour Text: `/color red …` as the ansi block that shows it.
         if discord
             && text.trim_start().starts_with('/')
-            && crate::mp2_text::config().colour_text
-            && let Some(coloured) = crate::mp2_text::coloured(&text)
+            && crate::text_extras::config().colour_text
+            && let Some(coloured) = crate::text_extras::coloured(&text)
         {
             text = coloured;
         }
@@ -1295,7 +1295,7 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         if discord {
             crate::fun::sign(app, &mut text);
             // Animated Messages: its message as it goes.
-            crate::mp1::going(app, &text);
+            crate::chat_extras::going(app, &text);
         }
         // Keyboard Sounds: Enter's.
         crate::fun::pressed(app, backcord_core::fun_sounds::Key::Enter);
@@ -1358,7 +1358,7 @@ pub(crate) fn send_gated(
     }
     // Double Send Guard and Wrong Channel Guard, in Plugins: before the list
     // moves, as what's read stays while they ask.
-    if !commanding && let Some(asks) = crate::mp1::gate(app, passed) {
+    if !commanding && let Some(asks) = crate::chat_extras::gate(app, passed) {
         return asks;
     }
     // Sending goes to the newest message, as Discord does, so the sent
@@ -1402,7 +1402,7 @@ pub(crate) fn send_gated(
     }
     crate::composing::sent(app);
     crate::status_plugins::sent(app);
-    crate::mq7::sent(app);
+    crate::sound_extras::sent(app);
     if let Some((room, every)) = slowed
         && app.client.state().sending.as_deref() == Some(room.as_str())
     {
@@ -1727,7 +1727,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             compose = compose.push(held);
         }
         if let Some(room) = ctx.state.selected.as_deref()
-            && let Some(sticker) = crate::mp1::sticker_bar(ctx, room)
+            && let Some(sticker) = crate::chat_extras::sticker_bar(ctx, room)
         {
             compose = compose.push(sticker);
         }

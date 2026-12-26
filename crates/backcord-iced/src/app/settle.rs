@@ -228,7 +228,7 @@ impl App {
     pub fn settle(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
         // Remember Reading Position: the place read, and the way back to it.
-        crate::mq2::place_sync(self);
+        crate::compose_extras::place_sync(self);
         // Someone's volume moved as their menu went is kept.
         crate::call::popups::person::keep_left_volume(self);
         // A sync may close a screen the core closed, whose close asks
@@ -268,9 +268,9 @@ impl App {
         // Moyai, Sound Triggers and Animalese: the chat's new messages.
         crate::fun::heard(self);
         // Confetti: the same messages, for its words.
-        crate::mp3_confetti::heard(self);
+        crate::confetti::heard(self);
         // BUZZ!: the same messages, for a buzz.
-        tasks.push(crate::mq2::buzz_heard(self));
+        tasks.push(crate::compose_extras::buzz_heard(self));
         // Staff Scanner: who joins the voice channel this account is in.
         crate::mod_tools::scan(self);
         // Record My Mic turned off while it records: it stops there.
@@ -360,7 +360,7 @@ impl App {
                         ));
                     }
                     Request::StopDevice(device) => crate::hardening::stop_device(self, device),
-                    Request::CopySettings => tasks.push(crate::mq11::copy_now(self)),
+                    Request::CopySettings => tasks.push(crate::system_tools::copy_now(self)),
                 }
             }
         }
@@ -443,7 +443,7 @@ impl App {
                     self.show_theme(shown);
                     // The window's backdrop and blur set again with it, as
                     // the theme or Glass blur changed.
-                    task = crate::mq10::material_task(self);
+                    task = crate::look_extras::material_task(self);
                 }
             }
             Pref::Noise => {

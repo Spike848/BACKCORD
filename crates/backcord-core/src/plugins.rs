@@ -1970,7 +1970,7 @@ impl Host {
         if !ids
             .into_iter()
             .flatten()
-            .all(|id| backcord_discord::mr4_rest::is_snowflake(id))
+            .all(|id| backcord_discord::outside_window_rest::is_snowflake(id))
         {
             say(id, "not sent: the channel's or message's id isn't one");
             return;

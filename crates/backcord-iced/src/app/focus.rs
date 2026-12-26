@@ -158,8 +158,9 @@ pub(crate) fn list_shown(app: &App, list: Listed) -> bool {
         Listed::Channels => {
             let state = app.client.state();
             !crate::conversation::hides_channels(&app.layout)
-                && !(crate::mr3_msn::shows(&app.layout.prefs, state)
-                    && crate::mr3_msn::sections(state, &app.layout.friends_list.groups).is_empty())
+                && !(crate::messenger_skin::shows(&app.layout.prefs, state)
+                    && crate::messenger_skin::sections(state, &app.layout.friends_list.groups)
+                        .is_empty())
         }
         Listed::Members => crate::header::members_shown(app),
     }

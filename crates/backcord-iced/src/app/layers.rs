@@ -72,14 +72,14 @@ pub enum Layer {
     InvisibleChat,
     /// View Raw's, Decode Base64's or Unit Converter's dialog.
     TextTool,
-    /// The "mp2" plug-ins' dialog: Edit Locally, or Confirm First's question.
-    Mp2,
-    /// Image Folder's dialog (`mq2.rs`).
-    Mq2,
-    /// The "mq3" plug-ins' dialog (`mq3.rs`).
-    Mq3,
-    /// Image Compare's dialog (`mq5_compare.rs`).
-    Mq5Compare,
+    /// The "text_extras" plug-ins' dialog: Edit Locally, or Confirm First's question.
+    TextExtras,
+    /// Image Folder's dialog (`compose_extras.rs`).
+    ComposeExtras,
+    /// The "reply_extras" plug-ins' dialog (`reply_extras.rs`).
+    ReplyExtras,
+    /// Image Compare's dialog (`image_compare.rs`).
+    ImageCompare,
     /// LarpCord's panel (`larpcord.rs`).
     LarpCord,
     /// Identity's dialog (`identity.rs`).
@@ -88,12 +88,12 @@ pub enum Layer {
     HenchProfile,
     /// Backy activity's popout, the title bar's clock's (`backy.rs`).
     BackyActivity,
-    /// The "mq8b" plug-ins' dialog: Channel Statistics, Conversation
+    /// The "channel_extras" plug-ins' dialog: Channel Statistics, Conversation
     /// Summaries or Server Hub.
-    Mq8b,
-    /// The "mr3" plug-ins' panels: Idle Games or Plugin Playground
-    /// (`mr3.rs`), over Settings they open from.
-    Mr3,
+    ChannelExtras,
+    /// The "fun_extras" plug-ins' panels: Idle Games or Plugin Playground
+    /// (`fun_extras.rs`), over Settings they open from.
+    FunExtras,
     /// Encrypted Messages' password for a chat.
     SecretChat,
     /// A search's Filters dialog.
@@ -196,16 +196,16 @@ const LAYERS: [Layer; 81] = [
     Layer::MetadataScan,
     Layer::InvisibleChat,
     Layer::TextTool,
-    Layer::Mp2,
-    Layer::Mq2,
-    Layer::Mq3,
-    Layer::Mq5Compare,
+    Layer::TextExtras,
+    Layer::ComposeExtras,
+    Layer::ReplyExtras,
+    Layer::ImageCompare,
     Layer::LarpCord,
     Layer::Identity,
     Layer::HenchProfile,
     Layer::BackyActivity,
-    Layer::Mq8b,
-    Layer::Mr3,
+    Layer::ChannelExtras,
+    Layer::FunExtras,
     Layer::SecretChat,
     Layer::SearchFilters,
     Layer::Badges,
@@ -360,16 +360,16 @@ impl Layer {
                 | Layer::MetadataScan
                 | Layer::InvisibleChat
                 | Layer::TextTool
-                | Layer::Mp2
-                | Layer::Mq2
-                | Layer::Mq3
-                | Layer::Mq5Compare
+                | Layer::TextExtras
+                | Layer::ComposeExtras
+                | Layer::ReplyExtras
+                | Layer::ImageCompare
                 | Layer::LarpCord
                 | Layer::Identity
                 | Layer::HenchProfile
                 | Layer::BackyActivity
-                | Layer::Mq8b
-                | Layer::Mr3
+                | Layer::ChannelExtras
+                | Layer::FunExtras
                 | Layer::SecretChat
                 | Layer::SearchFilters
                 | Layer::Badges
@@ -534,15 +534,15 @@ impl Layer {
                 | Layer::MetadataScan
                 | Layer::InvisibleChat
                 | Layer::TextTool
-                | Layer::Mp2
-                | Layer::Mq2
-                | Layer::Mq3
-                | Layer::Mq5Compare
+                | Layer::TextExtras
+                | Layer::ComposeExtras
+                | Layer::ReplyExtras
+                | Layer::ImageCompare
                 | Layer::LarpCord
                 | Layer::Identity
                 | Layer::HenchProfile
-                | Layer::Mq8b
-                | Layer::Mr3
+                | Layer::ChannelExtras
+                | Layer::FunExtras
                 | Layer::SecretChat
                 | Layer::LinkDialog
                 | Layer::SearchFilters
@@ -584,23 +584,23 @@ impl App {
             Layer::Combos => self.combos,
             Layer::ModifyAttachment => {
                 self.modify_attachment.is_some()
-                    || self.mq1.markup.is_some()
+                    || self.image_extras.markup.is_some()
                     || self.file_view.is_some()
             }
             Layer::LinkCheck => self.link_check.is_some(),
             Layer::MetadataScan => self.look.scan.is_some(),
             Layer::InvisibleChat => crate::look_more::dialog_open(&self.look.more),
             Layer::TextTool => self.text_tool.is_some(),
-            Layer::Mp2 => crate::mp2_actions::open(&self.mp2),
-            Layer::Mq2 => crate::mq2::open(&self.mq2),
-            Layer::Mq3 => crate::mq3::open(&self.mq3),
-            Layer::Mq5Compare => crate::mq5_compare::open(&self.mq5.compare),
+            Layer::TextExtras => crate::writing_extras::open(&self.text_extras),
+            Layer::ComposeExtras => crate::compose_extras::open(&self.compose_extras),
+            Layer::ReplyExtras => crate::reply_extras::open(&self.reply_extras),
+            Layer::ImageCompare => crate::image_compare::open(&self.inspect_tools.compare),
             Layer::LarpCord => crate::larpcord::open(&self.larpcord),
             Layer::Identity => crate::identity::open(&self.identity),
             Layer::HenchProfile => crate::henchman_profile::open(self),
             Layer::BackyActivity => self.backy_activity,
-            Layer::Mq8b => crate::mq8b::open(&self.mq8b),
-            Layer::Mr3 => crate::mr3::open(&self.mr3),
+            Layer::ChannelExtras => crate::channel_extras::open(&self.channel_extras),
+            Layer::FunExtras => crate::fun_extras::open(&self.fun_extras),
             Layer::SecretChat => self.secret_chat.is_some(),
             Layer::StatusEditor => state.status_editor.is_some(),
             Layer::AccountPopover => self.status.popover.is_some(),
@@ -1187,9 +1187,9 @@ impl App {
         match (layer, named) {
             (Layer::TtsPanel, _) => crate::tts_panel::key(self, named),
             (Layer::ConfirmDelete, _) => crate::dialogs::confirm_key(self, named),
-            (Layer::Mp2, Some(key::Named::Enter)) => crate::mp2_actions::key(self, named),
-            (Layer::Mq3, Some(key::Named::ArrowLeft | key::Named::ArrowRight)) => {
-                crate::mq3::key(self, named)
+            (Layer::TextExtras, Some(key::Named::Enter)) => crate::writing_extras::key(self, named),
+            (Layer::ReplyExtras, Some(key::Named::ArrowLeft | key::Named::ArrowRight)) => {
+                crate::reply_extras::key(self, named)
             }
             (Layer::AskMessage, Some(key::Named::Escape | key::Named::Enter)) => {
                 let yes = named == Some(key::Named::Enter);
@@ -1350,8 +1350,8 @@ impl App {
             // other.
             Layer::ModifyAttachment if self.file_view.is_some() => crate::file_view::escape(self),
             // Image Markup's dialog is Modify Attachment's next step.
-            Layer::ModifyAttachment if self.mq1.markup.is_some() => {
-                crate::mq1_markup::update(self, crate::mq1_markup::Event::Close)
+            Layer::ModifyAttachment if self.image_extras.markup.is_some() => {
+                crate::image_markup::update(self, crate::image_markup::Event::Close)
             }
             Layer::ModifyAttachment => {
                 crate::modify_attachment::update(self, crate::modify_attachment::Event::Close)
@@ -1361,18 +1361,28 @@ impl App {
                 crate::look_plugins::update(self, crate::look_plugins::Event::CloseScan)
             }
             Layer::TextTool => crate::text_tools::update(self, crate::text_tools::Event::Close),
-            Layer::Mp2 => crate::mp2_actions::update(self, crate::mp2_actions::Event::Close),
-            Layer::Mq2 => crate::mq2::update(self, crate::mq2::Event::FolderClose),
-            Layer::Mq3 => crate::mq3::update(self, crate::mq3::Event::Close),
-            Layer::Mq5Compare => crate::mq5::update(self, crate::mq5::Event::CompareClose),
+            Layer::TextExtras => {
+                crate::writing_extras::update(self, crate::writing_extras::Event::Close)
+            }
+            Layer::ComposeExtras => {
+                crate::compose_extras::update(self, crate::compose_extras::Event::FolderClose)
+            }
+            Layer::ReplyExtras => {
+                crate::reply_extras::update(self, crate::reply_extras::Event::Close)
+            }
+            Layer::ImageCompare => {
+                crate::inspect_tools::update(self, crate::inspect_tools::Event::CompareClose)
+            }
             Layer::LarpCord => crate::larpcord::update(self, crate::larpcord::Event::Close),
             Layer::Identity => crate::identity::update(self, crate::identity::Event::Close),
             Layer::HenchProfile => {
                 crate::henchman_profile::update(self, crate::henchman_profile::Event::Close)
             }
             Layer::BackyActivity => crate::backy::popout(self, crate::backy::Popout::Close),
-            Layer::Mq8b => crate::mq8b::update(self, crate::mq8b::Event::Close),
-            Layer::Mr3 => crate::mr3::update(self, crate::mr3::Event::Close),
+            Layer::ChannelExtras => {
+                crate::channel_extras::update(self, crate::channel_extras::Event::Close)
+            }
+            Layer::FunExtras => crate::fun_extras::update(self, crate::fun_extras::Event::Close),
             Layer::InvisibleChat => crate::look_plugins::update(
                 self,
                 crate::look_plugins::Event::More(crate::look_more::Event::Close),

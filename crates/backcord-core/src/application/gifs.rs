@@ -125,7 +125,7 @@ pub struct GifPicker {
     pub home_loading: bool,
     pub home_error: Option<String>,
     /// GIF Provider's choice that the home and the results came from.
-    provider: Option<crate::mq1::GifProvider>,
+    provider: Option<crate::image_extras::GifProvider>,
     /// The GIFs found: a search's, or those trending.
     pub results: Vec<Gif>,
     /// What they're for: a search, or `None` for those trending; `None`
@@ -212,7 +212,7 @@ impl Application {
     /// Lets go of what another provider answered, once GIF Provider's choice
     /// changed.
     fn gif_provider_changed(&mut self) {
-        let provider = crate::mq1::gif_provider().map(|(provider, _)| provider);
+        let provider = crate::image_extras::gif_provider().map(|(provider, _)| provider);
         let picker = &mut self.state.gifs;
         if picker.provider == provider {
             return;

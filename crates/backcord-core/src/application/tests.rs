@@ -353,6 +353,8 @@ mod forwarding;
 mod gone;
 mod henchmen;
 #[cfg(feature = "discord")]
+mod hypesquad;
+#[cfg(feature = "discord")]
 mod inventory;
 mod kept_pictures;
 #[cfg(feature = "discord")]
@@ -364,8 +366,6 @@ mod mentions;
 mod menus;
 #[cfg(feature = "discord")]
 mod moderation;
-#[cfg(feature = "discord")]
-mod mp4;
 mod navigation;
 #[cfg(feature = "discord")]
 mod ownership;

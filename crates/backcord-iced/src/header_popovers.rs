@@ -1344,8 +1344,8 @@ impl<'a> View<'a> {
                 let copied = self.s.link_copied.as_deref() == Some(link.as_str());
                 (
                     // Stream Proof: Copy still takes the link.
-                    text(if crate::mp5_private::streaming(self.cx) {
-                        crate::mp5_private::dots(link)
+                    text(if crate::hide_personal::streaming(self.cx) {
+                        crate::hide_personal::dots(link)
                     } else {
                         link.clone()
                     })

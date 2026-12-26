@@ -216,7 +216,7 @@ pub fn open_person_menu(
     // Save User GIFs and Reaction Tracker.
     rows.extend(crate::server_plugins::person_rows(app, user));
     // Place Sounds: their own notification sound.
-    rows.extend(crate::mq7::sound_rows(&app.layout.prefs, user));
+    rows.extend(crate::sound_extras::sound_rows(&app.layout.prefs, user));
     // LarpCord: their profile, imported or saved.
     rows.extend(crate::larpcord::person_rows(app, user));
     // Context Larp: its joke actions.

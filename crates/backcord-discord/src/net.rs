@@ -5,7 +5,7 @@
 //! gateway, voice's signalling, Spotify's dealer, linking by QR code) open
 //! their connection here, in TLS to an `https://` proxy as reqwest does. A call's sound
 //! and video go over UDP straight to Discord's voice servers, or through a
-//! SOCKS5 server's UDP relay with Voice Relay (`mr1_relay.rs`). Set once as BACKCORD starts: a change takes effect on the
+//! SOCKS5 server's UDP relay with Voice Relay (`voice_relay.rs`). Set once as BACKCORD starts: a change takes effect on the
 //! next start. A proxy or tunnel that is on and can't be used closes the
 //! network instead ([`block`]): nothing goes straight behind the person's back.
 //! Web views go the same way, at a door of theirs ([`web_way`]).
@@ -200,7 +200,7 @@ pub const WORKER_ENV: &str = "BACKCORD_WORKER_NETWORK";
 /// The proxy, the encrypted DNS and Voice Relay as set here, for a worker's
 /// environment; none while everything goes straight.
 pub fn for_worker() -> Option<String> {
-    let (proxy, doh, (mode, server)) = (proxy(), doh(), crate::mr1_relay::setting());
+    let (proxy, doh, (mode, server)) = (proxy(), doh(), crate::voice_relay::setting());
     if proxy.is_none() && doh.is_none() && mode == "off" && !blocked() {
         return None;
     }
@@ -232,7 +232,7 @@ pub fn worker_from_env() {
         block();
     }
     set(word("proxy"), word("doh"));
-    crate::mr1_relay::set_from(
+    crate::voice_relay::set_from(
         told["relay"].as_str().unwrap_or("off"),
         word("relay_server"),
     );

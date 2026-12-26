@@ -547,7 +547,7 @@ pub(super) fn embed<'a>(
         left: 12.0,
         right: 16.0,
     });
-    let ground = crate::mq10::glass_card(theme, theme.sidebar);
+    let ground = crate::look_extras::glass_card(theme, theme.sidebar);
     let line = theme.line;
     let card: Element<'a, Message> = container(row![bar, body].height(Length::Shrink))
         .width(width)

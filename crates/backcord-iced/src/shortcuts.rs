@@ -434,7 +434,7 @@ impl App {
         places.extend(state.servers.iter().map(|server| Some(server.id.as_str())));
         let start = places.iter().position(|place| *place == here).unwrap_or(0);
         // Muted Badges can have the rail show a muted server's dot.
-        let dots = crate::mp3::MutedBadges::of(&self.layout.prefs).server_unread;
+        let dots = crate::view_extras::MutedBadges::of(&self.layout.prefs).server_unread;
         let mut order: Vec<(String, bool)> = Vec::new();
         for step in 0..places.len() {
             let place = places[(start + step) % places.len()];
