@@ -156,6 +156,10 @@ pub(crate) struct Waiting {
     /// Timed Messages' own, which goes even with Auto Delete off.
     #[serde(default)]
     pub timed: bool,
+    /// How long before `due` that was settled, in ms: as the message came, or
+    /// as a delete failed. 0 in a queue kept from before this was.
+    #[serde(default)]
+    pub rest: u64,
 }
 
 struct Queue {
@@ -250,7 +254,32 @@ pub(super) fn waiting_for(data: &Value, me: &str, after_ms: u64, now: u64) -> Op
         due: now.saturating_add(after_ms),
         tries: 0,
         timed: false,
+        rest: after_ms,
     })
+}
+
+/// How far back the clock goes, in ms, before it was put back rather than
+/// kept in step.
+const CLOCK_STEP: u64 = 30_000;
+
+/// Settles again when the messages of `waiting` go that are further off at
+/// `now` than they ever were: the clock was put back since, and they'd stay
+/// as much longer. Each goes its rest after Discord got it, so never sooner
+/// than asked, nor later than that from now. Whether any changed.
+fn settle_again(waiting: &mut [Waiting], now: u64) -> bool {
+    let mut changed = false;
+    for known in waiting {
+        let latest = now.saturating_add(known.rest);
+        if known.rest == 0 || known.due <= latest.saturating_add(CLOCK_STEP) {
+            continue;
+        }
+        known.due = match crate::message::snowflake_ms(&known.message) {
+            0 => latest,
+            sent => sent.saturating_add(known.rest).min(latest),
+        };
+        changed = true;
+    }
+    changed
 }
 
 /// Whether `waiting` still goes, once the kept ones are read: Timed
@@ -373,7 +402,11 @@ pub(super) async fn run(api: Arc<Api>) {
                 WAKE.notify_one();
                 return;
             }
-            let due = take_due(&mut queue.waiting, super::now_ms());
+            let now = super::now_ms();
+            if settle_again(&mut queue.waiting, now) {
+                queue.changed = true;
+            }
+            let due = take_due(&mut queue.waiting, now);
             queue.going.clone_from(&due);
             due
         };
@@ -420,6 +453,7 @@ pub(super) async fn run(api: Arc<Api>) {
                 if waiting.tries < TRIES && (AFTER.load(Ordering::Relaxed) != 0 || waiting.timed) {
                     tracing::warn!(%error, "Auto Delete: could not delete a message; trying again later");
                     waiting.due = super::now_ms() + RETRY_MS;
+                    waiting.rest = RETRY_MS;
                     queue.waiting.push(waiting);
                 } else {
                     tracing::warn!(%error, "Auto Delete: could not delete a message; giving up");
@@ -481,7 +515,8 @@ mod tests {
                 message: "9".into(),
                 due: 31_000,
                 tries: 0,
-                timed: false
+                timed: false,
+                rest: 30_000
             })
         );
         assert!(
@@ -575,6 +610,7 @@ mod tests {
             due: 10,
             tries: 0,
             timed: false,
+            rest: 0,
         };
         let one = |session| Some(Owner::of(session, "one"));
         let mut queue = Queue::new();
@@ -612,6 +648,7 @@ mod tests {
             due: 10,
             tries: 0,
             timed,
+            rest: 0,
         };
         let (before, after) = (since - 1_000, since + 1_000);
         assert!(!still_goes(&sent(before, false), true, since));
@@ -622,6 +659,44 @@ mod tests {
         assert!(still_goes(&sent(after, true), false, since));
     }
 
+    /// Sent with the clock two hours ahead, which was then set right, a
+    /// message stayed two hours too long.
+    #[test]
+    fn a_clock_put_back_keeps_no_message_longer() {
+        let sent = crate::message::DISCORD_EPOCH_MS + 1_000_000_000;
+        let (ahead, rest) = (7_200_000, 300_000);
+        let message = |noted: u64, rest: u64| Waiting {
+            channel: "5".into(),
+            message: crate::message::snowflake_at(sent).to_string(),
+            due: noted + 300_000,
+            tries: 0,
+            timed: false,
+            rest,
+        };
+        let settled = |noted: u64, rest: u64, now: u64| {
+            let mut waiting = [message(noted, rest)];
+            let changed = settle_again(&mut waiting, now);
+            (changed, waiting[0].due)
+        };
+        // Still ahead, or a clock kept in step: nothing to settle.
+        let due = sent + ahead + rest;
+        assert_eq!(settled(sent + ahead, rest, sent + ahead), (false, due));
+        let step = sent + ahead - CLOCK_STEP;
+        assert_eq!(settled(sent + ahead, rest, step), (false, due));
+        // Set right: five minutes after it was sent, no sooner.
+        assert_eq!(
+            settled(sent + ahead, rest, sent + 60_000),
+            (true, sent + rest)
+        );
+        // Put back too far: five minutes from now at most.
+        let behind = sent - ahead;
+        assert_eq!(settled(sent, rest, behind), (true, behind + rest));
+        // One kept from before its rest was stays as it was.
+        assert_eq!(settled(sent + ahead, 0, sent), (false, due));
+        let kept = r#"{"channel":"5","message":"9","due":10}"#;
+        assert_eq!(serde_json::from_str::<Waiting>(kept).unwrap().rest, 0);
+    }
+
     #[test]
     fn those_due_are_taken_and_the_rest_wait() {
         let waiting = |message: &str, due: u64| Waiting {
@@ -630,6 +705,7 @@ mod tests {
             due,
             tries: 0,
             timed: false,
+            rest: 0,
         };
         let mut queue = vec![waiting("a", 10), waiting("b", 30), waiting("c", 20)];
         let due = take_due(&mut queue, 20);

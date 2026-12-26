@@ -58,6 +58,10 @@ pub fn minutes(written: &str) -> Option<u32> {
         .filter(|minutes| (1..=MOST_MINUTES).contains(minutes))
 }
 
+/// How far back the clock goes, in milliseconds, before it was put back
+/// rather than kept in step.
+const CLOCK_STEP: u64 = 30_000;
+
 /// One chat Solo media or Solo testo runs in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoPurgeChat {
@@ -100,9 +104,16 @@ impl AutoPurgeChat {
         self.user.is_some() && self.user.as_deref() == user
     }
 
-    /// Whether a run is due at `now`.
+    /// With the clock before this, in Unix milliseconds, it was put back
+    /// since the last run: the next is further off than one ever is.
+    pub fn put_back_before(&self) -> u64 {
+        self.next_ms.saturating_sub(self.every_ms() + CLOCK_STEP)
+    }
+
+    /// Whether a run is due at `now`, or the clock was put back since the
+    /// last, which would keep the next waiting as much longer.
     pub fn due(&self, now: u64) -> bool {
-        !self.running && now >= self.next_ms
+        !self.running && (now >= self.next_ms || now < self.put_back_before())
     }
 }
 
@@ -197,6 +208,24 @@ mod tests {
         chat.next_ms = 1 + chat.every_ms();
         assert!(!chat.due(300_000));
         assert!(chat.due(300_001));
+    }
+
+    /// Run two hours ahead and the clock then set right, a chat rested two
+    /// hours too long.
+    #[test]
+    fn a_clock_put_back_does_not_hold_a_chat() {
+        let now = 1_800_000_000_000;
+        let mut chat: AutoPurgeChat =
+            serde_json::from_str(r#"{"room":"discord:1:2","mode":"media_only","every_min":5}"#)
+                .unwrap();
+        assert_eq!(chat.put_back_before(), 0, "never run");
+        chat.next_ms = now + chat.every_ms();
+        assert!(!chat.due(now));
+        assert!(!chat.due(now - CLOCK_STEP), "kept in step");
+        assert!(chat.due(now - CLOCK_STEP - 1));
+        assert!(chat.due(now - 7_200_000));
+        chat.running = true;
+        assert!(!chat.due(now - 7_200_000), "one at a time");
     }
 
     #[test]

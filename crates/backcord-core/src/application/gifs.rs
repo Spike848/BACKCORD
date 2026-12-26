@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::chat::{FavoriteGif, Gif, GifCategory};
+use crate::image_extras::GifProvider;
 
 /// GIF Transfer's file of the favourite GIFs: a JSON list of each one's
 /// page, picture and size, which [`read_favorite_gifs_file`] reads back,
@@ -125,7 +126,7 @@ pub struct GifPicker {
     pub home_loading: bool,
     pub home_error: Option<String>,
     /// GIF Provider's choice that the home and the results came from.
-    provider: Option<crate::image_extras::GifProvider>,
+    provider: Option<GifProvider>,
     /// The GIFs found: a search's, or those trending.
     pub results: Vec<Gif>,
     /// What they're for: a search, or `None` for those trending; `None`
@@ -625,9 +626,15 @@ impl Application {
 
     pub(super) fn gif_categories_came(
         &mut self,
+        provider: Option<GifProvider>,
         result: Result<(Vec<GifCategory>, Option<Gif>), String>,
     ) {
         let picker = &mut self.state.gifs;
+        // Asked before GIF Provider's choice changed: the new one was asked
+        // since, or is as the picker opens.
+        if picker.provider != provider {
+            return;
+        }
         picker.home_loading = false;
         match result {
             Ok((categories, preview)) => {
@@ -638,9 +645,14 @@ impl Application {
         }
     }
 
-    pub(super) fn gifs_came(&mut self, query: Option<String>, result: Result<Vec<Gif>, String>) {
+    pub(super) fn gifs_came(
+        &mut self,
+        provider: Option<GifProvider>,
+        query: Option<String>,
+        result: Result<Vec<Gif>, String>,
+    ) {
         let picker = &mut self.state.gifs;
-        if picker.results_for.as_ref() != Some(&query) {
+        if picker.provider != provider || picker.results_for.as_ref() != Some(&query) {
             return;
         }
         picker.loading = false;
@@ -650,9 +662,14 @@ impl Application {
         }
     }
 
-    pub(super) fn gif_suggestions_came(&mut self, query: String, terms: Vec<String>) {
+    pub(super) fn gif_suggestions_came(
+        &mut self,
+        provider: Option<GifProvider>,
+        query: String,
+        terms: Vec<String>,
+    ) {
         let picker = &mut self.state.gifs;
-        if picker.searched() == Some(query.as_str()) {
+        if picker.provider == provider && picker.searched() == Some(query.as_str()) {
             picker.suggestions = terms;
         }
     }

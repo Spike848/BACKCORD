@@ -25,6 +25,9 @@ pub(super) struct Said {
     /// This account's stream it ended last, by its key, until it shares
     /// again.
     stream_ended: Option<String>,
+    /// The server left without telling Discord, which showed this session
+    /// nowhere there.
+    left: Option<String>,
 }
 
 /// A voice state as this account asked for it.
@@ -40,7 +43,21 @@ pub(super) struct Voice {
 
 impl Said {
     pub(super) fn voice(&mut self, voice: Voice) {
+        self.left = None;
         self.voice = Some(voice);
+    }
+
+    /// Notes that this account left `guild`, where Discord doesn't show this
+    /// session, so nothing was sent.
+    pub(super) fn left(&mut self, guild: String) {
+        self.left = Some(guild);
+    }
+
+    /// The server left that way where Discord shows this session after all,
+    /// once: a mute that crossed a moderator's disconnecting joins again.
+    /// Never one where another client of this account is.
+    pub(super) fn still_in(&mut self, tracker: &Tracker) -> Option<String> {
+        self.left.take_if(|guild| tracker.in_voice_here(guild))
     }
 
     /// Notes that this account shares its screen, or with a key that it
@@ -78,6 +95,9 @@ impl Said {
 pub(super) struct VoiceJoin {
     pending: Option<Pending>,
     deadline: Pin<Box<Sleep>>,
+    /// The server and channel last asked for, until Discord shows this
+    /// account there.
+    asked: Option<(String, String)>,
 }
 
 struct Pending {
@@ -104,6 +124,7 @@ impl VoiceJoin {
         Self {
             pending: None,
             deadline: Box::pin(tokio::time::sleep(JOIN_TIMEOUT)),
+            asked: None,
         }
     }
 
@@ -115,6 +136,7 @@ impl VoiceJoin {
         reply: oneshot::Sender<Result<VoiceServer>>,
     ) {
         self.deadline.as_mut().reset(Instant::now() + JOIN_TIMEOUT);
+        self.asked = Some((guild.clone(), channel.clone()));
         let pending = Pending {
             guild,
             channel,
@@ -132,6 +154,7 @@ impl VoiceJoin {
     /// Stops waiting for a join in `guild`, which this account left;
     /// returns whether one was under way.
     pub(super) fn leave(&mut self, guild: &str) -> bool {
+        self.asked.take_if(|(asked, _)| asked == guild);
         let joining = self
             .pending
             .as_ref()
@@ -158,6 +181,12 @@ impl VoiceJoin {
     /// needs. Only a voice state of this gateway session answers it, not
     /// one of this account's other clients.
     pub(super) fn apply(&mut self, tracker: &Tracker, event: &Dispatch) {
+        if event.event == Event::VoiceStateUpdate && event.data["user_id"] == tracker.me.as_str() {
+            self.asked.take_if(|(guild, channel)| {
+                server(guild).is_some_and(|guild| event.data["guild_id"] == guild)
+                    && event.data["channel_id"] == channel.as_str()
+            });
+        }
         let Some(waiting) = self.pending.as_mut() else {
             return;
         };
@@ -197,6 +226,20 @@ impl VoiceJoin {
         }
     }
 
+    /// The channel a mute, a deafening or the camera of the call in `channel`
+    /// is said for: in a server, where Discord last had this account, as
+    /// naming the channel someone just moved it out of would take it back
+    /// there. One asked for goes first until Discord shows it. None where
+    /// Discord shows this session nowhere: naming a channel would join it,
+    /// as after a moderator disconnected this account.
+    pub(super) fn place(&self, tracker: &Tracker, guild: &str, channel: String) -> Option<String> {
+        if self.asked.as_ref().is_some_and(|(asked, _)| asked == guild) {
+            return Some(channel);
+        }
+        let (at, _) = tracker.own_voice(guild)?;
+        Some(server(guild).map_or(channel, |_| at.to_owned()))
+    }
+
     /// Gives up on the join once Discord took too long to assign a server.
     pub(super) async fn timed_out(&mut self) {
         self.deadline.as_mut().await;
@@ -204,6 +247,7 @@ impl VoiceJoin {
     }
 
     pub(super) fn fail(&mut self, message: &str) {
+        self.asked = None;
         if let Some(pending) = self.pending.take() {
             let _ = pending.reply.send(Err(anyhow!("{message}")));
         }
@@ -242,6 +286,87 @@ mod tests {
         let server = answer.try_recv().unwrap().unwrap();
         assert_eq!(server.session_id, "here");
         assert!(!join.leave("10"), "nothing is under way once answered");
+    }
+
+    /// Muted just as someone moves it, this account isn't taken back to the
+    /// channel it left; one asked for still counts until Discord shows it.
+    #[tokio::test]
+    async fn a_mute_is_said_where_discord_has_the_account() {
+        let mut tracker = Tracker::from_ready(
+            "1".into(),
+            &json!({"session_id": "here", "user": {"id": "1"}, "guilds": [
+                {"id": "10", "properties": {"name": "Test"}, "channels": []},
+            ]}),
+            Default::default(),
+        );
+        let mut join = VoiceJoin::new();
+        let place = |join: &VoiceJoin, tracker: &Tracker, guild: &str, channel: &str| {
+            join.place(tracker, guild, channel.into())
+                .unwrap_or_default()
+        };
+        assert_eq!(place(&join, &tracker, "10", "11"), "", "in none");
+        assert_eq!(place(&join, &tracker, PRIVATE, "20"), "", "nor a DM's");
+        let shown = |join: &mut VoiceJoin, tracker: &mut Tracker, channel: &str| {
+            let dispatch = Dispatch {
+                event: Event::VoiceStateUpdate,
+                data: json!({"guild_id": "10", "user_id": "1", "channel_id": channel, "session_id": "here"}),
+            };
+            join.apply(tracker, &dispatch);
+            tracker.apply(&dispatch.event, &dispatch.data);
+        };
+        shown(&mut join, &mut tracker, "12");
+        assert_eq!(place(&join, &tracker, "10", "11"), "12", "moved");
+
+        let (reply, _answer) = oneshot::channel();
+        join.start("10".into(), "13".into(), reply);
+        assert_eq!(place(&join, &tracker, "10", "13"), "13", "asked for");
+        shown(&mut join, &mut tracker, "12");
+        assert_eq!(place(&join, &tracker, "10", "13"), "13", "not yet");
+        shown(&mut join, &mut tracker, "13");
+        shown(&mut join, &mut tracker, "14");
+        assert_eq!(place(&join, &tracker, "10", "13"), "14", "moved on");
+
+        let (reply, _answer) = oneshot::channel();
+        join.start("10".into(), "15".into(), reply);
+        join.fail("no answer");
+        assert_eq!(place(&join, &tracker, "10", "15"), "14", "given up");
+        let (reply, _answer) = oneshot::channel();
+        join.start(PRIVATE.into(), "20".into(), reply);
+        assert_eq!(place(&join, &tracker, PRIVATE, "20"), "20", "a DM's");
+    }
+
+    /// Left while Discord showed this session nowhere, it leaves once more
+    /// if a voice state shows it there after all; not for another client's,
+    /// nor once it joined again.
+    #[test]
+    fn a_call_left_unsaid_is_left_once_discord_shows_it() {
+        let tracker = |session: &str| {
+            let mut tracker = Tracker::from_ready(
+                "1".into(),
+                &json!({"session_id": "here", "user": {"id": "1"}, "guilds": [
+                    {"id": "10", "properties": {"name": "Test"}, "channels": []},
+                ]}),
+                Default::default(),
+            );
+            let state = json!({"guild_id": "10", "user_id": "1", "channel_id": "11", "session_id": session});
+            tracker.apply(&Event::VoiceStateUpdate, &state);
+            tracker
+        };
+        let mut said = Said::default();
+        assert_eq!(said.still_in(&tracker("here")), None, "never left");
+        said.left("10".into());
+        assert_eq!(said.still_in(&tracker("phone")), None, "another client's");
+        assert_eq!(said.still_in(&tracker("here")).as_deref(), Some("10"));
+        assert_eq!(said.still_in(&tracker("here")), None, "once");
+        said.left("10".into());
+        said.voice(Voice {
+            guild: "10".into(),
+            channel: Some("11".into()),
+            mute: true,
+            deaf: false,
+            video: false,
+        });
+        assert_eq!(said.still_in(&tracker("here")), None, "joined again");
     }
 
     #[test]

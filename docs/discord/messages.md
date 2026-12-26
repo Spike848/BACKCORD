@@ -2340,7 +2340,9 @@ of that plug-in going on; the next delete this account's alone.
 The core (`application/auto_purge.rs`) starts each run due while the account
 that asked for it is connected and knows the chat. The window looks every
 15 s while a chat has a plug-in on, and wakes only once a run is due
-(`AppState::next_auto_purge`) or Backy protects the chat by now. A run (`Discord::purge_kind`, through
+(`AppState::next_auto_purge`) or Backy protects the chat by now. With the
+computer's clock put back by more than 30 seconds since a chat's last run,
+the next is due at once (`AutoPurgeChat::due`). A run (`Discord::purge_kind`, through
 `discord_text/delete_all.rs`) reads the chat with `GET
 /channels/{id}/messages`: the first time the whole history, 100 at a time
 with `before`, newest first; after that only the messages `after` the
@@ -2656,7 +2658,10 @@ it. Turning Auto Delete off forgets
 the queue: the messages still waiting stay, those due and not yet asked for
 too. When it was last turned on or off is kept (`auto_delete_since`), so a
 queue read from disk later, as another account's is once it connects, loses
-the messages sent before then too.
+the messages sent before then too. A message further off than it ever was,
+as the computer's clock was put back by more than 30 seconds since, goes its
+time after Discord got it (`settle_again`); one kept by an earlier BACKCORD,
+without how long it waits, goes when it was to.
 
 ## Auto-bump
 

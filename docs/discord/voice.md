@@ -49,12 +49,27 @@ every join does; once the call follows, it sends the account's own mute,
 deafen and camera again, or others would see it muted in the new channel.
 Discord may also name the new server before the old call ends, and that
 server then answers 4006 (Session is no longer valid) once the move has
-ended the old call: the call keeps waiting, BACKCORD asks where it is, and
-it follows to the fresh server Discord names. Leaving, muting and deafening
+ended the old call: the call keeps waiting, goes on to the newest server
+Discord named meanwhile or else asks where it is, and follows to the fresh
+one. It ends, saying the move failed, only once that failed too; a server
+that refuses a call nobody moved gets five seconds for another to be named,
+then the call tries that server again and asks; never the one it had before,
+which may still take it, alone there.
+A mute, deafening or camera names the channel, and Discord takes naming the
+one just left for going back there. So the session names the channel Discord
+last showed the account in (`VoiceJoin::place`), unless one asked for isn't
+shown yet, and says nothing where Discord shows the session nowhere: that
+would join again after a moderator disconnected it. One already on its way
+then does join it, with the call over: the session, which had nothing to
+leave, leaves once Discord shows it there (`Said::still_in`), never for
+another client of the account. One already on its way when the move happens still takes the
+account back; the call then reads all Discord said before it asks for
+anything, and goes on where the account ended up. Leaving, muting and deafening
 work while it connects there.
 After an outage longer than the connection's own tries, the call first goes
 back to the server it had, as Discord names none for a call that hasn't
-moved, and asks for one only when that server refuses it (`return_to`); in a
+moved, and asks for one only when that server refuses it (`return_to`) and
+it has read what Discord said meanwhile, such as a move or a kick; in a
 new gateway session, which isn't in the call, it asks at once.
 Moved to another channel by someone, what this account shares ends at once,
 and the call says why, whether or not `STREAM_DELETE` comes: it was for the

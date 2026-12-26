@@ -225,6 +225,7 @@ fn a_moved_call_goes_to_its_own_server_or_asks_where_it_is() {
     moving.named = Some(server("new"));
     let named = moving.ended().flatten().expect("the one named since");
     assert_eq!(named.token, "new");
+    assert!(moving.asks(true), "that one refused it");
 
     // The connection's end came first.
     moving = Moving::default();
@@ -234,6 +235,10 @@ fn a_moved_call_goes_to_its_own_server_or_asks_where_it_is() {
     assert!(!moving.asks(false));
     moving = Moving::default();
     assert!(moving.asks(false) && !moving.asks(true), "the network's");
+    // Refused by the server it had, it asks Discord, however lately it did.
+    moving.goes_back();
+    assert!(moving.has_none() && moving.ended().is_none());
+    assert!(moving.asks(true) && !moving.asks(false), "once");
 }
 
 /// Back after the gateway dropped, the call asks for its place again only
@@ -1390,6 +1395,13 @@ async fn a_drop_keeps_the_mute_and_push_to_talk() {
 async fn a_call_moved_while_live_ends_the_share() {
     let _alone = CALLS.lock().await;
     let discord = online().await;
+    moved_while_live(&discord, "").await;
+    // What it said of itself crossed the move, as a mute may.
+    moved_while_live(&discord, "&crossed").await;
+}
+
+/// Goes live in the Lounge, is moved away as `how` says, and leaves.
+async fn moved_while_live(discord: &Discord, how: &str) {
     let (commands, mut received) = mpsc::unbounded_channel();
     let (snapshots, mut states) = watch::channel(State::default());
     let mut state = State::default();
@@ -1418,8 +1430,18 @@ async fn a_call_moved_while_live_ends_the_share() {
                 .is_some_and(|sharing| sharing.phase == SharePhase::Live)
         })
         .await;
+        // Once Discord has the stream, and all this account said with it.
+        let live = |snapshot: &Snapshot| {
+            let mut there = snapshot.voice.get(LOUNGE).into_iter().flatten();
+            there.any(|one| one.user_id == ALICE && one.streaming)
+        };
+        let mut seen = discord.snapshots();
+        tokio::time::timeout(Duration::from_secs(10), seen.wait_for(|now| live(now)))
+            .await
+            .expect("Discord shows the stream")
+            .unwrap();
         let before = identified().await;
-        control("/_control/voice-move?channel=1400000000000000104").await;
+        control(&format!("/_control/voice-move?channel={CREATE_ROOM}{how}")).await;
         reaches(&mut states, "ended", |state| {
             state.sharing.is_none() && state.error.as_deref() == Some(MOVED_WHILE_LIVE)
         })
@@ -1438,6 +1460,167 @@ async fn a_call_moved_while_live_ends_the_share() {
             state.phase == Phase::Connected
         })
         .await;
+        commands.send(Command::Leave).unwrap();
+    };
+    call_through(discord, &mut received, (&mut state, &snapshots), steps)
+        .await
+        .unwrap();
+    assert_eq!(state.error, None);
+}
+
+/// Moved by a moderator, the call goes on where Discord has the account,
+/// whether the new server is named after the old one closes, before it, or
+/// twice; and when something this account said of itself crossed the move,
+/// which takes it back: the call then asked for the channel read first, went
+/// to and fro, and ended.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_moved_call_goes_on_however_discord_says_it() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    for how in ["", "&named=before", "&named=twice", "&crossed"] {
+        let (commands, mut received) = mpsc::unbounded_channel();
+        let (snapshots, mut states) = watch::channel(State::default());
+        let mut state = State::default();
+        let steps = async {
+            reaches(&mut states, "connected", |state| {
+                state.phase == Phase::Connected
+            })
+            .await;
+            let before = identified().await;
+            let answer = control(&format!("/_control/voice-move?channel={CREATE_ROOM}{how}")).await;
+            assert!(answer.starts_with("HTTP/1.1 200"), "{how}: {answer}");
+            let started = std::time::Instant::now();
+            while identified().await == before {
+                let took = started.elapsed();
+                assert!(took < Duration::from_secs(15), "{how}: not followed");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            // Any going to and fro over, the call is where Discord has it.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let limit = Duration::from_secs(15);
+            loop {
+                let at = {
+                    let snapshot = discord.snapshots().borrow().clone();
+                    let mut rooms = snapshot.voice.iter();
+                    rooms
+                        .find(|(_, there)| there.iter().any(|one| one.user_id == ALICE))
+                        .map(|(channel, _)| crate::discord::room_id("1400000000000000100", channel))
+                };
+                let now = states.borrow().clone();
+                if at.is_some() && now.room == at && now.phase == Phase::Connected {
+                    break;
+                }
+                let took = started.elapsed();
+                assert!(took < limit, "{how}: in {:?}, not {at:?}", now.room);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            // And it hears there, or once moved back.
+            let lounge = crate::discord::room_id("1400000000000000100", LOUNGE);
+            let back = if states.borrow().room.as_ref() == Some(&lounge) {
+                String::new()
+            } else {
+                format!("/_control/voice-move?channel={LOUNGE}")
+            };
+            heard_after(how, &back, limit, &states).await;
+            control("/_control/speakers-stop").await;
+            commands.send(Command::Leave).unwrap();
+        };
+        call_through(&discord, &mut received, (&mut state, &snapshots), steps)
+            .await
+            .unwrap();
+        assert_eq!(state.error, None, "{how}");
+    }
+}
+
+/// Disconnected by a moderator just as this account muted itself, which
+/// Discord takes for joining again: the call ends, and the account isn't
+/// left shown in the channel without one.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_kick_crossed_by_a_mute_leaves_nobody_behind() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    let mut live = discord.live();
+    let (_commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, mut states) = watch::channel(State::default());
+    let mut state = State::default();
+    let call = call(
+        &discord,
+        "1400000000000000100",
+        LOUNGE,
+        &mut state,
+        &mut received,
+        &snapshots,
+        None,
+    );
+    let kick = async {
+        reaches(&mut states, "connected", |state| {
+            state.phase == Phase::Connected
+        })
+        .await;
+        control("/_control/voice-kick?crossed").await;
+        std::future::pending::<()>().await;
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::select! {
+            ended = call => ended,
+            () = kick => unreachable!(),
+        }
+    })
+    .await
+    .expect("the call ended");
+    assert_eq!(
+        ended.unwrap_err().to_string(),
+        "You were disconnected from the voice channel."
+    );
+    // Out, in again by the mute, and out for good.
+    let mut seen = Vec::new();
+    let settled = async {
+        while seen != [false, true, false] {
+            match live.recv().await {
+                Ok(Live::VoiceLeft { .. }) => seen.push(false),
+                // Its own join comes first.
+                Ok(Live::VoiceChannel { .. }) if !seen.is_empty() => seen.push(true),
+                _ => {}
+            }
+        }
+    };
+    let in_time = tokio::time::timeout(Duration::from_secs(10), settled).await;
+    assert!(in_time.is_ok(), "left shown in the channel: {seen:?}");
+}
+
+/// Discord moves the call's server, and the new one refuses it while the old
+/// one would still take it, where the others are no more: the call asks for
+/// another rather than go back alone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_call_refused_by_its_new_server_doesnt_go_back_to_the_old() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    let (commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, mut states) = watch::channel(State::default());
+    let mut state = State::default();
+    let steps = async {
+        reaches(&mut states, "connected", |state| {
+            state.phase == Phase::Connected
+        })
+        .await;
+        let before = identified().await;
+        control("/_control/voice-move?named=refused").await;
+        let started = std::time::Instant::now();
+        while identified().await == before {
+            assert!(started.elapsed() < Duration::from_secs(30), "it's lost");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let tokens = control("/_control/voice-identifies").await;
+        let last = tokens.rfind("fake-voice-token").map(|at| &tokens[at..]);
+        assert!(
+            last.is_some_and(|last| last.starts_with("fake-voice-token-moved")),
+            "back on the old server: {tokens}"
+        );
+        heard_after("moved", "", Duration::from_secs(8), &states).await;
+        control("/_control/speakers-stop").await;
         commands.send(Command::Leave).unwrap();
     };
     call_through(&discord, &mut received, (&mut state, &snapshots), steps)

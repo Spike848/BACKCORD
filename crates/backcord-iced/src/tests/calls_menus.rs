@@ -83,14 +83,17 @@ fn call_volumes_play_while_dragged_and_are_remembered() {
     let _volumes = crate::layout::tests::hold_volumes();
     let stored = || crate::layout::Layout::read(folder.path()).voice;
     let _ = crate::call::update(&mut app, Event::DeviceVolume(true, 200, false));
-    let _ = crate::call::update(&mut app, Event::DeviceVolume(false, 50, false));
-    assert!((backcord_core::volume::microphone() - 1.995).abs() < 1e-3);
-    assert!((backcord_core::volume::speakers() - 0.143).abs() < 1e-3);
     assert_eq!(
         stored().microphone_volume,
         None,
         "a drag's steps aren't saved"
     );
+    let _ = crate::call::update(&mut app, Event::DeviceVolume(false, 50, false));
+    assert!((backcord_core::volume::microphone() - 1.995).abs() < 1e-3);
+    assert!((backcord_core::volume::speakers() - 0.143).abs() < 1e-3);
+    // The arrows never let go: the other's moving keeps the first.
+    assert_eq!(stored().microphone_volume, Some(200));
+    assert_eq!(stored().speaker_volume, None);
     let _ = crate::call::update(&mut app, Event::DeviceVolume(true, 200, true));
     let _ = crate::call::update(&mut app, Event::DeviceVolume(false, 50, true));
     assert_eq!(stored().microphone_volume, Some(200));
@@ -536,6 +539,39 @@ fn a_slider_still_moving_as_its_menu_goes_is_kept() {
     // As the other tests have them.
     backcord_core::room::set_reverb(0.0);
     backcord_core::volume::set_pitch(person, 0.0);
+    crate::layout::Voice::default().play_volumes();
+}
+
+/// The arrows move a slider and never let go of it: Tab to the next one,
+/// moved or let go of too, loses neither.
+#[test]
+fn two_sliders_moved_one_after_the_other_are_both_kept() {
+    let (mut app, folder) = with_person("slider-both");
+    let _volumes = crate::layout::tests::hold_volumes();
+    let stored = || {
+        let voice = crate::layout::Layout::read(folder.path()).voice;
+        (voice.upscale_sharpness, voice.ai_upscale_strength)
+    };
+    let _ = crate::call::update(&mut app, Event::Sharpness(29, false));
+    let _ = crate::call::update(&mut app, Event::Sharpness(30, false));
+    assert_eq!(stored(), (None, None), "the same one's steps aren't saved");
+    let _ = crate::call::update(&mut app, Event::AiStrength(40, false));
+    assert_eq!(stored(), (Some(30), None));
+    // Escape.
+    app.win.menu = None;
+    let _ = app.settle();
+    assert_eq!(stored(), (Some(30), Some(40)));
+    // The second let go of keeps the first too, and nothing waits.
+    let _ = crate::call::update(&mut app, Event::Sharpness(20, false));
+    let _ = crate::call::update(&mut app, Event::AiStrength(50, true));
+    assert_eq!(stored(), (Some(20), Some(50)));
+    assert!(app.call.unkept_slider.is_none());
+    // Let go of itself, it's kept where it was let go.
+    let _ = crate::call::update(&mut app, Event::Sharpness(60, false));
+    let _ = crate::call::update(&mut app, Event::Sharpness(70, true));
+    assert_eq!(stored(), (Some(70), Some(50)));
+    assert!(app.call.unkept_slider.is_none());
+    // As the other tests have them.
     crate::layout::Voice::default().play_volumes();
 }
 

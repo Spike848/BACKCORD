@@ -88,9 +88,10 @@ impl App {
         // App Lock: no shortcut, and no file dropped, reaches what it hides.
         let locked = self.lock.locked;
         if !locked {
-            subscriptions.extend([drops, crate::window_bar::history_keys()]);
+            subscriptions.push(drops);
             if shortcuts {
                 subscriptions.extend([
+                    crate::window_bar::history_keys(),
                     crate::devtools::subscription(self),
                     crate::tts_panel::subscription(self),
                 ]);
@@ -527,8 +528,8 @@ fn is_restart(
 
 impl App {
     /// Whether the window's shortcuts heard wherever the keys are (Ctrl+R,
-    /// Ctrl+K, Ctrl+Shift+M, F12, the zoom) are: not while a keybind is
-    /// recorded, which may be one of them.
+    /// Ctrl+K, Ctrl+Shift+M, F12, the zoom, Alt+Left, Mouse 4) are: not
+    /// while a keybind is recorded, which may be one of them.
     pub(crate) fn hears_shortcuts(&self) -> bool {
         !self.recording_keybind()
     }

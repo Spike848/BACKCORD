@@ -521,3 +521,68 @@ fn a_soundboard_line_is_as_tall_as_its_names() {
     }
     assert!(name_height(names[2], true) > name_height(names[0], true) * 1.5);
 }
+
+/// Another face for the window's text, as a theme, the easy-reading font or
+/// Font Loader brings, wraps names elsewhere: their heights follow it. Every
+/// test thread shares the font system, so this one changes the face in a
+/// process of its own.
+#[test]
+fn a_soundboards_names_are_measured_again_in_another_face() {
+    use crate::{
+        call::popups::soundboard::name_height,
+        fonts::{self, UiFace},
+    };
+    const ALONE: &str = "BACKCORD_TEST_FACE_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let (_, module) = module_path!().split_once("::").expect("the crate's name");
+        let run = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .arg(format!(
+                "{module}::a_soundboards_names_are_measured_again_in_another_face"
+            ))
+            .args(["--exact", "--nocapture"])
+            .env(ALONE, "1")
+            .output()
+            .expect("the test alone");
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            run.status.success() && said.contains("1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        return;
+    }
+    let (mut app, _folder) = many_sounds(1);
+    // Of many lengths, so that some wrap in one face and not in the other;
+    // no more than the board builds at its top.
+    let names: Vec<String> = (5..=28).map(|letters| "e".repeat(letters)).collect();
+    let mut groups = app
+        .client
+        .state()
+        .voice
+        .soundboard
+        .as_deref()
+        .unwrap()
+        .to_vec();
+    for (sound, name) in groups[0].sounds.iter_mut().zip(&names) {
+        sound.name.clone_from(name);
+    }
+    app.client.app.state.voice.soundboard = Some(std::sync::Arc::from(groups));
+    let heights = || -> Vec<f32> {
+        names
+            .iter()
+            .map(|name| {
+                let (drawn, counted) = (super::text_height(&app, name), name_height(name, false));
+                assert!(
+                    (drawn - counted).abs() < 0.1,
+                    "{name}: {drawn}, not {counted}"
+                );
+                counted
+            })
+            .collect()
+    };
+    let before = heights();
+    fonts::choose_face(UiFace::Pixel);
+    assert_ne!(heights(), before, "some wrap elsewhere");
+    fonts::choose_face(UiFace::DmSans);
+    assert_eq!(heights(), before, "and back");
+}

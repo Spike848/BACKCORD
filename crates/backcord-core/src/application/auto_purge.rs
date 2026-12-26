@@ -66,20 +66,28 @@ impl AppState {
     /// milliseconds: none while nothing would start one, as offline or
     /// while each chat's run goes on.
     pub fn next_auto_purge(&self) -> Option<u64> {
-        if self.preview || !self.discord_online {
-            return None;
-        }
-        self.auto_purge
-            .chats
-            .iter()
-            .filter(|chat| {
-                self.auto_purge.on(chat.mode)
-                    && !chat.running
-                    && chat.runs_for(self.discord_user.as_deref())
-                    && self.knows_chat(&chat.room)
-            })
-            .map(|chat| chat.next_ms)
-            .min()
+        self.auto_purges_ahead().map(|chat| chat.next_ms).min()
+    }
+
+    /// With the clock before this, in Unix milliseconds, a run is due too: it
+    /// was put back since that chat's last ([`AutoPurgeChat::due`]).
+    pub fn auto_purge_put_back(&self) -> u64 {
+        self.auto_purges_ahead()
+            .map(AutoPurgeChat::put_back_before)
+            .max()
+            .unwrap_or_default()
+    }
+
+    /// The chats whose next run would start once it's due.
+    fn auto_purges_ahead(&self) -> impl Iterator<Item = &AutoPurgeChat> {
+        let connected = !self.preview && self.discord_online;
+        self.auto_purge.chats.iter().filter(move |chat| {
+            connected
+                && self.auto_purge.on(chat.mode)
+                && !chat.running
+                && chat.runs_for(self.discord_user.as_deref())
+                && self.knows_chat(&chat.room)
+        })
     }
 }
 

@@ -324,7 +324,7 @@ The call's views and what they do are in `call/`.
   Typing or another group lets go of it. Only the rows in view, and
   `sync::MARGIN` beyond, are built, here and where Settings chooses an
   entrance sound: `lines` gives each its place, a name's height being
-  measured once (`name_height`). Beside its volume, Upload a Sound, where
+  measured once (`name_height`) until the fonts change. Beside its volume, Upload a Sound, where
   this account may add sounds to a server; a sound's menu has Edit Sound
   where it may change it. Both open the core's `state.call_sound` in
   `server_dialogs/call_sound.rs`. With the soundboard's volume at 0, a
@@ -338,7 +338,8 @@ The call's views and what they do are in `call/`.
   channels they may be moved to (this account moves by joining). Volumes
   play while dragged and are kept when let go, or as the menu or BACKCORD
   closes meanwhile, as are those muted; so are its other sliders, the input
-  menu's and Room mode's reverb (`call::keep_left_slider`).
+  menu's and Room mode's reverb (`call::keep_left_slider`). One moved by the
+  arrows and never let go of is kept as another moves.
 - The dock (`call/dock.rs`), the top of the account's card at the
   sidebar's foot, laid out as Discord Phoenix's: the signal on a 32 px
   tile of its own, the connection's state in green over the channel and

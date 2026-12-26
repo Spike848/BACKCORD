@@ -68,6 +68,8 @@ impl Application {
             *self.reaction_uses.entry(counted).or_default() += 1;
         }
         if self.state.preview {
+            // By the key it's shown under, however this one names it.
+            let key = there.map_or(key, |reaction| reaction.key.clone());
             self.update_sample(&room, &item, |message| {
                 if let Some(index) = message
                     .reactions

@@ -82,8 +82,13 @@
 // of (`notified`, POST /streams/{key}/notify, a server's only).
 // /_control/voice-move moves Alice's call in the server to another voice
 // server, or with ?channel=ID moves her to that channel on another voice
-// server, as a member who drags her there does; POST /_control/voice-kick
-// disconnects her from voice. GET /_control/voice-identifies lists the tokens voice
+// server, as a member who drags her there does (&named=before names that
+// server before the old one closes, &named=twice names a stale one first, and
+// &crossed has her own voice state cross the move, which takes her back);
+// without a channel, ?named=refused names a server that refuses her while the
+// old one still would take her. POST /_control/voice-kick
+// disconnects her from voice, and with ?crossed a mute of hers that crossed it
+// joins her again. GET /_control/voice-identifies lists the tokens voice
 // connections identified with. POST /_control/elsewhere has Alice join the
 // Lounge on another client, whose session her voice state then names, and
 // ends her calls here; ?leave leaves it there. Op 4 with no channel takes
@@ -6106,10 +6111,12 @@ function gatewayMessage(ws: Socket, text: string) {
       // So does asking again once the voice server gave the session up.
       if (channel && (before?.channel !== channel || before.session !== ws.data.session || voiceGone)) {
         voiceGone = false;
+        const token = nextMoved ? MOVED_VOICE_TOKEN : VOICE_TOKEN;
+        nextMoved = false;
         const server = guild
-          ? { guild_id: guild, token: VOICE_TOKEN }
+          ? { guild_id: guild, token }
           : { guild_id: null, channel_id: channel, token: callToken(channel) };
-        if (guild) voiceToken = VOICE_TOKEN;
+        if (guild) voiceToken = token;
         send(ws, 0, { ...server, endpoint: voiceEndpoint(ws) }, "VOICE_SERVER_UPDATE");
         if (channel === CREATE_ROOM) makeRoom(ws);
       }
@@ -6443,6 +6450,8 @@ function ring(channel: string, people: string[], origin: string) {
 const VOICE_TOKEN = "fake-voice-token";
 /** The token of the server POST /_control/voice-move moves Alice's call to. */
 const MOVED_VOICE_TOKEN = "fake-voice-token-moved";
+/** The token of a server named for a move that no longer takes her. */
+const STALE_VOICE_TOKEN = "fake-voice-token-stale";
 /** The token each voice connection identified with, in order, for GET
  *  /_control/voice-identifies. */
 const voiceIdentifies: string[] = [];
@@ -6454,6 +6463,9 @@ let voiceToken = VOICE_TOKEN;
 /** Whether POST /_control/voice-drop?code=4006 gave Alice's voice session up,
  *  until she asks for a voice server again. */
 let voiceGone = false;
+/** Whether the voice server Alice asks for next is the one she's moved to,
+ *  after POST /_control/voice-move?named=refused. */
+let nextMoved = false;
 /** Until when POST /_control/voice-drop?away has the voice server refuse
  *  connections. */
 let voiceAway = 0;
@@ -7631,6 +7643,10 @@ function voiceMessage(ws: Socket, text: string) {
   const reply = (op: number, data: unknown) => ws.send(JSON.stringify({ op, d: data }));
   switch (payload.op) {
     case 0: // Identify
+      if (d.token === STALE_VOICE_TOKEN) {
+        ws.close(4006, "Session is no longer valid.");
+        return;
+      }
       if (d.token !== VOICE_TOKEN && d.token !== MOVED_VOICE_TOKEN && !String(d.token).startsWith("stream-token-") && !String(d.token).startsWith("call-token-")) {
         ws.close(4004, "Authentication failed.");
         return;
@@ -14154,20 +14170,37 @@ const server = Bun.serve<SocketData>({
       // with 4014 (or ?code=), and the new one is named 40 ms later.
       const state = voice.get(ALICE);
       if (!state?.guild) return new Response("Alice isn't in a server's voice channel\n", { status: 409 });
-      const name = () => {
+      const name = (token = MOVED_VOICE_TOKEN) => {
         voiceToken = MOVED_VOICE_TOKEN;
         for (const ws of sockets) {
           if (ws.data.session !== state.session) continue;
-          send(ws, 0, { guild_id: state.guild, token: MOVED_VOICE_TOKEN, endpoint: voiceEndpoint(ws) }, "VOICE_SERVER_UPDATE");
+          send(ws, 0, { guild_id: state.guild, token, endpoint: voiceEndpoint(ws) }, "VOICE_SERVER_UPDATE");
         }
       };
+      const from = state.channel;
+      const named = url.searchParams.get("named");
       const to = url.searchParams.get("channel");
+      // Without a channel, ?named=refused names a server that doesn't take
+      // her, while the old one still would, alone there; asked again, Discord
+      // names one that does.
+      if (!to && named === "refused") {
+        const kept = voiceToken;
+        name(STALE_VOICE_TOKEN);
+        voiceToken = kept;
+        voiceGone = true;
+        nextMoved = true;
+        return new Response("moved Alice's call to a server that refuses it\n");
+      }
       if (!to) {
         name();
         return new Response("moved Alice's call\n");
       }
       state.channel = to;
       announce(ALICE);
+      // ?named=before names the new server while the old one still has her;
+      // ?named=twice names one first that no longer takes her (4006).
+      if (named === "before") name();
+      if (named === "twice") name(STALE_VOICE_TOKEN);
       // ?code=4022 closes it as Discord does when a bot moves her: Call
       // terminated, after which the old session neither resumes nor
       // identifies again (4006).
@@ -14182,10 +14215,19 @@ const server = Bun.serve<SocketData>({
       for (const ws of closing) ws.close(code, code === 4022 ? "Disconnected: Call terminated." : "Disconnected.");
       // Unless she left meanwhile: the token would change under her next
       // call, which nobody would tell of it.
-      setTimeout(() => {
-        const now = voice.get(ALICE);
-        if (now?.session === state.session && now.channel === to) name();
-      }, 40);
+      if (named !== "before") {
+        setTimeout(() => {
+          const now = voice.get(ALICE);
+          if (now?.session === state.session && now.channel === to) name();
+        }, 40);
+      }
+      // ?crossed: her client said something of herself, such as a mute,
+      // before it heard of the move. Discord takes that for going back.
+      if (url.searchParams.has("crossed")) {
+        const d = { guild_id: state.guild, channel_id: from, self_mute: state.self_mute, self_deaf: state.self_deaf, self_video: state.self_video };
+        const hers = [...sockets].find((ws) => ws.data.session === state.session);
+        if (hers) gatewayMessage(hers, JSON.stringify({ op: 4, d }));
+      }
       return new Response(`moved Alice to ${to}\n`);
     }
     if (req.method === "POST" && path === "/_control/voice-kick") {
@@ -14196,6 +14238,15 @@ const server = Bun.serve<SocketData>({
       voice.delete(ALICE);
       moved(ALICE, before, origin);
       for (const ws of voiceSockets) if (!ws.data.stream && ws.data.callKey) ws.close(4014, "Disconnected.");
+      // ?crossed: a mute sent before she heard of it comes 100 ms later,
+      // which Discord takes for joining again.
+      if (url.searchParams.has("crossed")) {
+        const d = { guild_id: before.guild, channel_id: before.channel, self_mute: true, self_deaf: before.self_deaf, self_video: false };
+        setTimeout(() => {
+          const hers = [...sockets].find((ws) => ws.data.session === before.session);
+          if (hers && !voice.get(ALICE)) gatewayMessage(hers, JSON.stringify({ op: 4, d }));
+        }, 100);
+      }
       return new Response("disconnected Alice from voice\n");
     }
     if (req.method === "POST" && path === "/_control/elsewhere") {

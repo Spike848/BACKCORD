@@ -622,6 +622,13 @@ pub(crate) fn keep_left_slider(app: &mut App) {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     if let Some(unkept) = slid(&event) {
+        // Another slider, moved just before by the arrows and never let go
+        // of, is kept first: there's room for one.
+        if let Some(before) = app.call.unkept_slider.take()
+            && std::mem::discriminant(&before) != std::mem::discriminant(&event)
+        {
+            drop(update(app, before));
+        }
         app.call.unkept_slider = unkept;
     }
     let voice = &app.client.state().voice;

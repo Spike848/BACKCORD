@@ -2267,6 +2267,14 @@ fn solo_media_and_solo_testo_run_a_chat_on_schedule() {
     assert_eq!(app.state.next_auto_purge(), None, "nothing runs offline");
     app.state.discord_online = true;
     assert!(runs(&app.auto_purge_due(now)).is_empty());
+    // With the clock put back two hours it's due at once, and the window
+    // looks for it.
+    let back = app.state.auto_purge_put_back();
+    assert!(now >= back && now - 7_200_000 < back);
+    let mut set_right = app.state.auto_purge.of(&dm).unwrap().clone();
+    assert!(set_right.due(now - 7_200_000));
+    set_right.running = true;
+    assert!(!set_right.due(now - 7_200_000));
     assert_eq!(
         runs(&app.auto_purge_due(now + 5 * 60_000 + 1_000)),
         [(dm.clone(), PurgeMode::MediaOnly, Some("90".into()), false)]

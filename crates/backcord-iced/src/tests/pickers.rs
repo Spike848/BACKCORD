@@ -716,6 +716,7 @@ fn a_gif_search_that_finds_nothing_asks_for_other_terms() {
     let _ = app.sync();
     app.client.sent.clear();
     app.client.apply(backcord_core::chat::Event::Gifs {
+        provider: None,
         query: Some("zzz".into()),
         result: Ok(Vec::new()),
     });

@@ -938,6 +938,7 @@ impl Session<'_> {
                 // A call there on another client stays: no channel would
                 // take it out of that one too.
                 if !self.join.leave(&guild) && !self.tracker.in_voice_here(&guild) {
+                    self.said.left(guild);
                     return Ok(());
                 }
                 self.said.voice(Voice {
@@ -960,6 +961,9 @@ impl Session<'_> {
             } => {
                 let (mute, deaf) = crate::client::shown_voice(mute, deaf);
                 let video = crate::client::shown_video(video);
+                let Some(channel) = self.join.place(&self.tracker, &guild, channel) else {
+                    return Ok(());
+                };
                 self.said.voice(Voice {
                     guild: guild.clone(),
                     channel: Some(channel.clone()),
@@ -1566,6 +1570,21 @@ impl Session<'_> {
             ) {
                 self.ask_previews();
             }
+        }
+        if *event == Event::VoiceStateUpdate
+            && let Some(guild) = self.said.still_in(&self.tracker)
+        {
+            tracing::info!("in voice after leaving it; leaving again");
+            self.gateway
+                .update_voice_state(server(&guild), None, false, false, false)
+                .await?;
+            self.said.voice(Voice {
+                guild,
+                channel: None,
+                mute: false,
+                deaf: false,
+                video: false,
+            });
         }
         // Who can read the channel on screen may have changed, and with it
         // which member list is the channel's.
@@ -2480,7 +2499,7 @@ mod tests {
         let mut api = Api::anonymous().unwrap();
         // Nothing here asks Discord anything; nobody would answer.
         api.base = "http://127.0.0.1:9".into();
-        let (live, _) = broadcast::channel(64);
+        let (live, mut heard) = broadcast::channel(64);
         let names = Arc::new(RwLock::new(Names::default()));
         let (_game, activity) = watch::channel(None);
         let (_music, music) = watch::channel(None);
@@ -2525,6 +2544,10 @@ mod tests {
         };
 
         dispatch(&mut peer, 2, "VOICE_STATE_UPDATE", state(false)).await;
+        // Said before Discord shows it in the call, a mute goes nowhere.
+        let joined =
+            async { while !matches!(heard.recv().await.unwrap(), Live::VoiceChannel { .. }) {} };
+        timeout(WAIT, joined).await.unwrap();
         requests
             .send(Request::SelfState {
                 guild: "10".into(),
@@ -2549,6 +2572,20 @@ mod tests {
         assert!(sent_voice(&mut peer).await["channel_id"].is_null());
         drop(peer);
         let mut peer = resumed(5).await;
+        assert!(sent_voice(&mut peer).await["channel_id"].is_null());
+
+        // Left where Discord shows it nowhere, then shown there after all, as
+        // when a mute crossed a moderator's disconnecting: it leaves again.
+        let mut nowhere = state(true);
+        nowhere["channel_id"] = Value::Null;
+        dispatch(&mut peer, 6, "VOICE_STATE_UPDATE", nowhere).await;
+        let left =
+            async { while !matches!(heard.recv().await.unwrap(), Live::VoiceLeft { .. }) {} };
+        timeout(WAIT, left).await.unwrap();
+        requests
+            .send(Request::Leave { guild: "10".into() })
+            .unwrap();
+        dispatch(&mut peer, 7, "VOICE_STATE_UPDATE", state(true)).await;
         assert!(sent_voice(&mut peer).await["channel_id"].is_null());
 
         session.abort();

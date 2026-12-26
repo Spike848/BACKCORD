@@ -86,7 +86,10 @@ fn a_start_asks_for_the_gif_pickers_home_and_favourites_once() {
     assert_eq!(asks(&app.apply(snapshot())), 2);
     // Discord failing doesn't make every later snapshot ask again; opening the
     // picker does.
-    app.apply(Event::GifCategories(Err("down".into())));
+    app.apply(Event::GifCategories {
+        provider: None,
+        result: Err("down".into()),
+    });
     app.apply(Event::FavoriteGifs(Err("down".into())));
     assert_eq!(asks(&app.apply(snapshot())), 0);
 }
@@ -101,16 +104,20 @@ fn another_gif_provider_is_asked_again() {
     app.state.gifs.open = true;
     app.dispatch(Action::ShowGifs(GifView::Trending));
     app.apply(Event::Gifs {
+        provider: None,
         query: None,
         result: Ok(vec![Gif::default()]),
     });
-    app.apply(Event::GifCategories(Ok((
-        vec![GifCategory {
-            name: "happy".into(),
-            src: String::new(),
-        }],
-        None,
-    ))));
+    app.apply(Event::GifCategories {
+        provider: None,
+        result: Ok((
+            vec![GifCategory {
+                name: "happy".into(),
+                src: String::new(),
+            }],
+            None,
+        )),
+    });
     assert!(app.dispatch(Action::ShowGifs(GifView::Trending)).is_empty());
     set_gif_provider(Some((GifProvider::Tenor, "key".into())));
     let asked = app.dispatch(Action::ShowGifs(GifView::Trending));
@@ -122,6 +129,69 @@ fn another_gif_provider_is_asked_again() {
         )))]
     ));
     assert!(app.state.gifs.results.is_empty() && app.state.gifs.categories.is_empty());
+}
+
+/// An answer of the GIF provider left, coming after the new one was asked
+/// the same, isn't taken for its own.
+#[cfg(feature = "test-fixtures")]
+#[test]
+fn a_late_answer_of_the_gif_provider_left_is_dropped() {
+    use crate::chat::{Gif, GifCategory};
+    use crate::image_extras::{GifProvider, set_gif_provider};
+    let mut app = Application::default();
+    app.state.gifs.open = true;
+    let ask = |app: &mut Application| {
+        app.dispatch(Action::ShowGifs(GifView::Home));
+        app.dispatch(Action::SearchGifs("cat".into()));
+        assert!(app.state.gifs.home_loading && app.state.gifs.loading);
+    };
+    ask(&mut app);
+    set_gif_provider(Some((GifProvider::Tenor, "key".into())));
+    ask(&mut app);
+    set_gif_provider(None);
+    let answer = |app: &mut Application, provider| {
+        app.apply(Event::GifCategories {
+            provider,
+            result: Ok((
+                vec![GifCategory {
+                    name: "happy".into(),
+                    src: String::new(),
+                }],
+                None,
+            )),
+        });
+        app.apply(Event::Gifs {
+            provider,
+            query: Some("cat".into()),
+            result: Ok(vec![Gif::default()]),
+        });
+        app.apply(Event::GifSuggestions {
+            provider,
+            query: "cat".into(),
+            terms: vec!["kitten".into()],
+        });
+        let picker = &app.state.gifs;
+        (
+            [picker.home_loading, picker.loading],
+            [
+                picker.categories.len(),
+                picker.results.len(),
+                picker.suggestions.len(),
+            ],
+        )
+    };
+    let waits = ([true, true], [0, 0, 0]);
+    assert_eq!(answer(&mut app, None), waits, "Discord's, late");
+    assert_eq!(answer(&mut app, Some(GifProvider::Giphy)), waits);
+    let came = ([false, false], [1, 1, 1]);
+    assert_eq!(answer(&mut app, Some(GifProvider::Tenor)), came);
+    // Nor does a late one replace what the new one said.
+    app.apply(Event::Gifs {
+        provider: None,
+        query: Some("cat".into()),
+        result: Err("down".into()),
+    });
+    assert!(app.state.gifs.error.is_none() && app.state.gifs.results.len() == 1);
 }
 
 #[test]
@@ -332,13 +402,16 @@ fn the_gif_picker_searches_sends_and_keeps_favorites() {
         asked.is_empty(),
         "the start asked for the home and the favourites"
     );
-    app.apply(Event::GifCategories(Ok((
-        vec![GifCategory {
-            name: "happy".into(),
-            src: "https://static.klipy.com/happy.webp".into(),
-        }],
-        Some(gif("trend")),
-    ))));
+    app.apply(Event::GifCategories {
+        provider: None,
+        result: Ok((
+            vec![GifCategory {
+                name: "happy".into(),
+                src: "https://static.klipy.com/happy.webp".into(),
+            }],
+            Some(gif("trend")),
+        )),
+    });
     app.apply(Event::FavoriteGifs(Ok(vec![])));
     app.dispatch(Action::CloseGifs);
     assert!(backend(app.dispatch(Action::OpenGifs)).is_empty());
@@ -352,6 +425,7 @@ fn the_gif_picker_searches_sends_and_keeps_favorites() {
     ));
     assert_eq!(app.state.gifs.view, GifView::Search);
     app.apply(Event::Gifs {
+        provider: None,
         query: Some("happy".into()),
         result: Ok(vec![gif("cat"), gif("dog")]),
     });
@@ -1666,6 +1740,7 @@ fn the_favourite_gifs_open_unfiltered_by_the_last_search() {
     app.dispatch(Action::OpenGifs);
     app.dispatch(Action::SearchGifCategory("happy".into()));
     app.apply(Event::Gifs {
+        provider: None,
         query: Some("happy".into()),
         result: Ok(vec![]),
     });
@@ -1695,6 +1770,7 @@ fn a_search_left_open_asks_the_new_gif_provider() {
     app.dispatch(Action::OpenGifs);
     app.dispatch(Action::SearchGifCategory("happy".into()));
     app.apply(Event::Gifs {
+        provider: None,
         query: Some("happy".into()),
         result: Ok(vec![crate::chat::Gif::default()]),
     });

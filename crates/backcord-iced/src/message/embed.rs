@@ -109,13 +109,20 @@ fn wide(content: &str, size: f32, font: Font) -> f32 {
 const FOOTERS: usize = 128;
 
 /// How wide an embed's footer is on one line, shaped once rather than by
-/// every view built while the card is near the list's view.
+/// every view built while the card is near the list's view, and again once
+/// the fonts change.
 fn footer_width(footer: &str) -> f32 {
+    use iced::advanced::graphics::text::{Version, font_system};
+    type Known = (Option<Version>, std::collections::HashMap<String, f32>);
     thread_local! {
-        static KNOWN: std::cell::RefCell<std::collections::HashMap<String, f32>> =
-            std::cell::RefCell::default();
+        static KNOWN: std::cell::RefCell<Known> = std::cell::RefCell::default();
     }
-    KNOWN.with_borrow_mut(|known| {
+    let version = font_system().read().expect("font system").version();
+    KNOWN.with_borrow_mut(|(of, known)| {
+        if *of != Some(version) {
+            *of = Some(version);
+            known.clear();
+        }
         if let Some(width) = known.get(footer) {
             return *width;
         }

@@ -518,8 +518,8 @@ its line), and whatever else `of` and `anywhere` answer to, found by trying
 every key with every modifier, so plug-ins' keys show while they're on. A
 new `Shortcut` doesn't build until it's named for the list.
 
-Ctrl+K, Ctrl+F, Ctrl+T, Ctrl+W, Ctrl+Tab, Alt+Left and Right, Ctrl+R, the
-zoom keys and Ctrl+Shift+Alt+V are heard wherever the keys are, as before;
+Ctrl+K, Ctrl+F, Ctrl+T, Ctrl+W, Ctrl+Tab, Alt+Left and Right (and Mouse 4
+and 5), Ctrl+R, the zoom keys and Ctrl+Shift+Alt+V are heard wherever the keys are, as before;
 but Ctrl+K and the tabs' keys do nothing under a dialog, and none of them, nor
 F12 and Loquendo's Ctrl+Shift+L, while a keybind is recorded
 (`App::hears_shortcuts`).

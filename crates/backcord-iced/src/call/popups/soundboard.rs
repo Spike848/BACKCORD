@@ -174,11 +174,14 @@ const NAMES: usize = 8192;
 
 /// How tall a sound's name is in its button, beside a picture or not. Each
 /// is shaped once at most, not by every view; a plain one whose letters fit
-/// on one line, never.
+/// on one line, never. All are measured anew once the fonts change: another
+/// face for the window's text, or a fallback that came later.
 pub(crate) fn name_height(name: &str, picture: bool) -> f32 {
     use std::{cell::RefCell, collections::HashMap};
     #[derive(Default)]
     struct Known {
+        /// The fonts these were measured with.
+        version: iced::advanced::graphics::text::Version,
         letters: HashMap<char, f32>,
         /// By whether a picture is beside.
         names: [HashMap<String, f32>; 2],
@@ -193,7 +196,17 @@ pub(crate) fn name_height(name: &str, picture: bool) -> f32 {
         } else {
             0.0
         };
+    let version = iced::advanced::graphics::text::font_system()
+        .read()
+        .expect("font system")
+        .version();
     KNOWN.with_borrow_mut(|known| {
+        if known.version != version {
+            *known = Known {
+                version,
+                ..Known::default()
+            };
+        }
         let names = &mut known.names[usize::from(picture)];
         if let Some(height) = names.get(name) {
             return *height;
@@ -207,15 +220,20 @@ pub(crate) fn name_height(name: &str, picture: bool) -> f32 {
             let wide: f32 = name
                 .chars()
                 .map(|letter| {
-                    // Between two others, as a space at an end has no width.
+                    // Between two others, as a space at an end has no width,
+                    // and beside itself, which some faces set wider.
                     *letters.entry(letter).or_insert_with(|| {
-                        name_size(&format!("n{letter}n"), f32::INFINITY).width
-                            - name_size("nn", f32::INFINITY).width
+                        let wide = |name: String| name_size(&name, f32::INFINITY).width;
+                        let none = wide("nn".into());
+                        let one = wide(format!("n{letter}n"));
+                        let two = wide(format!("n{letter}{letter}n"));
+                        (one - none).max(two - one)
                     })
                 })
                 .sum();
-            // Some room for how letters sit side by side.
-            wide + 4.0 <= room
+            // Some room for how letters sit side by side: one that may not
+            // fit is shaped whole.
+            wide * 1.1 + 4.0 <= room
         };
         let height = if one_line {
             name_size("n", room).height

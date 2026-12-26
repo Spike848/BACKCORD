@@ -227,15 +227,18 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
         .iter()
         .any(|chat| purges.on(chat.mode) && protected(&app.client, &app.layout.prefs, &chat.room));
     let next = if stops { 0 } else { state.next_auto_purge()? };
-    Some(looks(TICK, next))
+    Some(looks(TICK, next, state.auto_purge_put_back()))
 }
 
 /// A look `every` so often, which sends its tick from `next` on, in Unix
-/// milliseconds.
-pub(crate) fn looks(every: Duration, next: u64) -> Subscription<Message> {
-    iced::time::every(every).with(next).filter_map(|(next, _)| {
-        (backcord_core::clock::now_ms() >= next).then_some(Message::AutoPurgeTick)
-    })
+/// milliseconds, or with the clock put back before `back`.
+pub(crate) fn looks(every: Duration, next: u64, back: u64) -> Subscription<Message> {
+    iced::time::every(every)
+        .with((next, back))
+        .filter_map(|((next, back), _)| {
+            let now = backcord_core::clock::now_ms();
+            (now >= next || now < back).then_some(Message::AutoPurgeTick)
+        })
 }
 
 pub fn tick(app: &mut App) -> Task<Message> {

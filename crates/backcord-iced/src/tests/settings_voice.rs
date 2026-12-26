@@ -265,6 +265,82 @@ fn a_recorded_push_to_talk_key_is_named_and_kept() {
     );
 }
 
+/// Mouse 4 pressed, for the listener that goes back through the rooms, if
+/// the window has it now; whether it does.
+fn mouse_4_goes_back(app: &mut App) -> bool {
+    use std::hash::Hasher as _;
+
+    use iced::futures::{FutureExt as _, StreamExt as _, stream};
+    use iced_runtime::futures::subscription::{Event as Said, Hasher, Recipe, into_recipes};
+
+    fn id(recipe: &dyn Recipe<Output = Message>) -> u64 {
+        let mut hasher = Hasher::default();
+        recipe.hash(&mut hasher);
+        hasher.finish()
+    }
+    let history = into_recipes(crate::window_bar::history_keys());
+    let history = id(history[0].as_ref());
+    let Some(listener) = into_recipes(app.subscription())
+        .into_iter()
+        .find(|recipe| id(recipe.as_ref()) == history)
+    else {
+        return false;
+    };
+    let press = Said::Interaction {
+        window: iced::window::Id::unique(),
+        event: iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Back)),
+        status: iced::event::Status::Ignored,
+    };
+    let said = listener
+        .stream(stream::iter([press]).boxed())
+        .collect::<Vec<Message>>()
+        .now_or_never()
+        .expect("nothing to wait for");
+    assert_eq!(said.len(), 1, "one press, one step back");
+    for message in said {
+        let _ = app.update(message);
+    }
+    true
+}
+
+/// Mouse 4 recorded as a keybind is the keybind's alone: the room stays,
+/// and once it's recorded the button goes back again.
+#[test]
+fn mouse_4_goes_back_but_not_while_a_keybind_is_recorded() {
+    use crate::settings::keybinds::{Heard, Target};
+    let (mut app, _folder) = preview();
+    let selected = |app: &App| app.client.state().selected.clone();
+    let first = selected(&app);
+    interact(&mut app, |ui| {
+        ui.click("games").expect("the games channel");
+    });
+    let games = selected(&app);
+    assert_ne!(games, first);
+
+    open(&mut app, Section::Voice);
+    let _ = app.update(Message::Settings(Event::Record(Target::Talk, true)));
+    assert!(app.recording_keybind());
+    assert!(!mouse_4_goes_back(&mut app), "it may be the keybind");
+    assert_eq!(selected(&app), games);
+    for pressed in [true, false] {
+        let _ = app.update(Message::Settings(Event::Heard(Heard::Key {
+            key: backcord_core::keybinds::Key {
+                scancode: 0xFFFF_0004,
+                name: "Mouse 4".into(),
+                trigger: None,
+            },
+            pressed,
+            escape: false,
+        })));
+    }
+    assert!(!app.recording_keybind());
+    let _ = app.close_settings();
+    assert_eq!(selected(&app), games, "recording it moved nothing");
+
+    assert!(mouse_4_goes_back(&mut app), "recorded: heard again");
+    assert_eq!(selected(&app), first);
+}
+
 #[test]
 fn keybinds_are_added_chosen_recorded_and_removed() {
     let (mut app, folder) = preview();

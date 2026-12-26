@@ -324,6 +324,49 @@ fn a_custom_reaction_counts_by_its_id_however_it_was_given() {
     assert!(!app.frequent_reactions(3).contains(&":old:".to_owned()));
 }
 
+/// In the preview, a custom emoji from the picker joins the reaction shown
+/// by its name, where it made a second one, and takes it back.
+#[test]
+fn a_previews_reaction_is_found_however_it_is_named() {
+    let mut app = Application::default();
+    app.dispatch(Action::Preview);
+    let room = app.state.selected.clone().unwrap();
+    let item = app.state.messages[0].item.clone();
+    app.update_sample(&room, &item, |message| {
+        message.can_react = true;
+        message.emoji = vec![crate::chat::CustomEmoji {
+            text: ":pog:".into(),
+            id: "6".into(),
+            animated: false,
+            usable: true,
+            picture: String::new(),
+        }];
+        message.reactions = vec![Reaction {
+            key: ":pog:".into(),
+            count: 2,
+            ..Reaction::default()
+        }];
+    });
+    for (key, count, mine) in [
+        ("pog:6", 3, true),
+        ("pog:6", 2, false),
+        (":pog:", 3, true),
+        ("pog:6", 2, false),
+    ] {
+        let effects = app.dispatch(Action::React {
+            item: item.clone(),
+            key: key.into(),
+        });
+        assert!(effects.is_empty(), "nothing leaves the preview");
+        let shown = &app.state.message(&item).unwrap().reactions;
+        assert_eq!(shown.len(), 1, "{key} is the one there");
+        assert_eq!(
+            (shown[0].key.as_str(), shown[0].count, shown[0].mine),
+            (":pog:", count, mine)
+        );
+    }
+}
+
 /// Super reactions count as the others do: a custom emoji by its id, however
 /// it was given, and one taken back not at all.
 #[test]

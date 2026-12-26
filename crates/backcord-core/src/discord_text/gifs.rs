@@ -10,6 +10,7 @@ use super::*;
 use crate::{
     chat::{FavoriteGif, Gif, GifCategory},
     discord::Turns,
+    image_extras::{GifProvider, gif_provider},
 };
 
 /// The largest GIF picture the picker downloads. A favourite from another
@@ -104,6 +105,11 @@ impl Drop for Picked {
     }
 }
 
+/// GIF Provider's choice, without its key: what an answer says it's from.
+fn chosen() -> Option<GifProvider> {
+    gif_provider().map(|(provider, _)| provider)
+}
+
 /// Carries out a GIF picker command, or gives back any other.
 pub(super) fn command(
     command: Command,
@@ -127,11 +133,15 @@ pub(super) fn command(
             Ok(discord),
         ) => discord.clone(),
         (DiscordCommand::GifCategories, Err(why)) => {
-            let _ = events.send(Event::GifCategories(Err(why.into())));
+            let _ = events.send(Event::GifCategories {
+                provider: chosen(),
+                result: Err(why.into()),
+            });
             return None;
         }
         (DiscordCommand::Gifs(query), Err(why)) => {
             let _ = events.send(Event::Gifs {
+                provider: chosen(),
                 query: query.clone(),
                 result: Err(why.into()),
             });
@@ -177,7 +187,10 @@ pub(super) fn command(
                         (categories, home.preview.map(gif))
                     })
                     .map_err(|error| format!("Couldn't load GIFs: {error}"));
-                    let _ = events.send(Event::GifCategories(home));
+                    let _ = events.send(Event::GifCategories {
+                        provider: Some(provider),
+                        result: home,
+                    });
                     return;
                 }
                 // The home Discord last answered shows at once, and one answered
@@ -188,8 +201,10 @@ pub(super) fn command(
                     .ok()
                     .flatten();
                 if let Some(home) = &kept {
-                    let (categories, preview) = kept_home(home);
-                    let _ = events.send(Event::GifCategories(Ok((categories, preview))));
+                    let _ = events.send(Event::GifCategories {
+                        provider: None,
+                        result: Ok(kept_home(home)),
+                    });
                     if backcord_discord::cache::gif_home_is_fresh(home.fetched) {
                         let urls = home.terms.iter().map(|term| term.src.clone()).collect();
                         keep_home_pictures(&discord, urls).await;
@@ -223,7 +238,10 @@ pub(super) fn command(
                         })
                         .await;
                         let preview = trending.preview.map(gif);
-                        let _ = events.send(Event::GifCategories(Ok((categories, preview))));
+                        let _ = events.send(Event::GifCategories {
+                            provider: None,
+                            result: Ok((categories, preview)),
+                        });
                         let urls = trending
                             .categories
                             .into_iter()
@@ -236,9 +254,10 @@ pub(super) fn command(
                         tracing::debug!(%error, "could not refresh the GIF picker's home");
                     }
                     Err(error) => {
-                        let _ = events.send(Event::GifCategories(Err(format!(
-                            "Couldn't load GIFs: {error}"
-                        ))));
+                        let _ = events.send(Event::GifCategories {
+                            provider: None,
+                            result: Err(format!("Couldn't load GIFs: {error}")),
+                        });
                     }
                 }
             });
@@ -246,7 +265,9 @@ pub(super) fn command(
         DiscordCommand::Gifs(query) => {
             tokio::spawn(async move {
                 // GIF Provider, in Plugins: Tenor or Giphy asked instead.
-                let found = match crate::image_extras::gif_provider() {
+                let from = gif_provider();
+                let provider = from.as_ref().map(|(provider, _)| *provider);
+                let found = match from {
                     Some((provider, key)) => {
                         let ask = match &query {
                             Some(query) => crate::image_extras::GifAsk::Search(query),
@@ -265,7 +286,11 @@ pub(super) fn command(
                 let result = found
                     .map(|gifs| gifs.into_iter().map(gif).collect())
                     .map_err(|error| format!("Couldn't load GIFs: {error}"));
-                let _ = events.send(Event::Gifs { query, result });
+                let _ = events.send(Event::Gifs {
+                    provider,
+                    query,
+                    result,
+                });
             });
         }
         DiscordCommand::GifSuggestions(query) => {
@@ -275,14 +300,22 @@ pub(super) fn command(
                     let ask = crate::image_extras::GifAsk::Suggest(&query);
                     if let Ok(answer) = crate::image_extras::gif_ask(provider, &key, ask).await {
                         let terms = crate::image_extras::gif_suggestions(provider, &answer);
-                        let _ = events.send(Event::GifSuggestions { query, terms });
+                        let _ = events.send(Event::GifSuggestions {
+                            provider: Some(provider),
+                            query,
+                            terms,
+                        });
                     }
                     return;
                 }
                 // As Discord's client asks: five, which show under the results.
                 match discord.gifs_suggest(&query, 5).await {
                     Ok(terms) => {
-                        let _ = events.send(Event::GifSuggestions { query, terms });
+                        let _ = events.send(Event::GifSuggestions {
+                            provider: None,
+                            query,
+                            terms,
+                        });
                     }
                     Err(error) => tracing::debug!(%error, "could not suggest GIF searches"),
                 }

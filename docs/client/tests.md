@@ -168,6 +168,12 @@ gives its session up (4006), a moderator moves it to another channel and back,
 the first time while the call still comes back from the five minutes the clock
 says the computer slept, Bob's camera goes on and off, and another device takes the call over, which ends it without an error. Nobody
 may be listed twice. `scripts/test-fake-discord` runs one round of it.
+`a_moved_call_goes_on_however_discord_says_it`, beside it, has the fake name
+the new server after the old one closes, before it (`&named=before` on
+`/_control/voice-move`) and twice (`&named=twice`), and has the account's own
+voice state cross the move (`&crossed`). `/_control/voice-kick?crossed` has a
+mute cross a kick, and `voice-move?named=refused` names a server that refuses
+the call while the old one would still take it.
 
 The report, a row per round, goes in `target/practice-call/DATE.md`, with the
 tests' output beside it; the script exits with 1 when a round goes wrong.

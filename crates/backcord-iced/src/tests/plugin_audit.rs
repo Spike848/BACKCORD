@@ -499,7 +499,7 @@ fn a_look_that_finds_nothing_new_doesnt_wake_the_window() {
         tool_plugins::export_ticks((None, None)),
         inspect_tools::media_ticks(version),
         hardening::grant_seconds(later, false),
-        auto_purge::looks(soon, due),
+        auto_purge::looks(soon, due, 0),
     ]);
     assert_eq!(ticks_of(nothing, window), 0, "nothing new");
     // What it shows is behind, or its time came.
@@ -519,7 +519,8 @@ fn a_look_that_finds_nothing_new_doesnt_wake_the_window() {
             "a permission's end",
             hardening::grant_seconds(Instant::now(), false),
         ),
-        ("a run due", auto_purge::looks(soon, 0)),
+        ("a run due", auto_purge::looks(soon, 0, 0)),
+        ("the clock put back", auto_purge::looks(soon, due, due)),
     ];
     for (name, ticks) in behind {
         assert!(ticks_of(ticks, window) >= 1, "{name}");

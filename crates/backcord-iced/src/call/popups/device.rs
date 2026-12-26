@@ -133,6 +133,11 @@ pub(super) fn device_label(name: &str) -> String {
 /// A device menu's volume: how loud calls send the microphone or play,
 /// kept as the drag lets go.
 pub(in crate::call) fn device_volume(app: &mut App, input: bool, value: u32, done: bool) {
+    // The other device's, moved just before and never let go of: VC Panel
+    // Settings shows both.
+    if app.call.unkept_device == Some(!input) {
+        keep_left_volume(app);
+    }
     let value = value.min(backcord_core::volume::MOST) as u16;
     let voice = &mut app.layout.voice;
     let (kept, key) = if input {

@@ -788,12 +788,17 @@ mod tests {
             !socket(root.path()).exists(),
             "the first lets go of its socket"
         );
-        assert!(matches!(
-            claim_with(root.path(), || true, false, Launch::default()),
-            Start::Run(Instance {
-                _lock: Some(_),
-                listener: Some(_)
-            })
-        ));
+        // A program another test starts at this moment holds a copy of the
+        // lock until it runs (Unix).
+        let first_again = || {
+            matches!(
+                claim_with(root.path(), || true, false, Launch::default()),
+                Start::Run(Instance {
+                    _lock: Some(_),
+                    listener: Some(_)
+                })
+            )
+        };
+        assert!((0..5).any(|_| first_again()));
     }
 }

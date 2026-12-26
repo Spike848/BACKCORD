@@ -47,14 +47,20 @@ pub enum Event {
         nonce: String,
         choices: serde_json::Value,
     },
-    /// The GIF picker's home, or why it couldn't load.
-    GifCategories(Result<(Vec<GifCategory>, Option<Gif>), String>),
+    /// The GIF picker's home, or why it couldn't load; like the next two,
+    /// with GIF Provider's choice it was asked of, none for Discord's.
+    GifCategories {
+        provider: Option<crate::image_extras::GifProvider>,
+        result: Result<(Vec<GifCategory>, Option<Gif>), String>,
+    },
     /// GIFs for a search, or with `None` those trending, or why not.
     Gifs {
+        provider: Option<crate::image_extras::GifProvider>,
         query: Option<String>,
         result: Result<Vec<Gif>, String>,
     },
     GifSuggestions {
+        provider: Option<crate::image_extras::GifProvider>,
         query: String,
         terms: Vec<String>,
     },
