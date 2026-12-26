@@ -38,16 +38,29 @@ pub(crate) enum Command {
 /// Laid out words, held: the renderer only borrows its widget's, which go
 /// with it.
 #[derive(Debug)]
-pub(crate) struct Held(Paragraph);
+pub struct Held(Paragraph);
 
 impl Held {
-    pub(crate) fn new(paragraph: &Paragraph) -> Self {
+    /// Holds `paragraph`, whose words can't change while it does.
+    pub fn new(paragraph: &Paragraph) -> Self {
         Self(
             paragraph
                 .downgrade()
                 .upgrade()
                 .expect("a paragraph is there while it's borrowed"),
         )
+    }
+
+    pub(crate) fn paragraph(&self) -> &Paragraph {
+        &self.0
+    }
+}
+
+/// The same laid out words. A paragraph's own `==` compares its size and
+/// look, not what it says.
+impl PartialEq for Held {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.0.buffer(), other.0.buffer())
     }
 }
 

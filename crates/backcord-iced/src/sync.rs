@@ -348,6 +348,7 @@ impl App {
     fn rejoin_voice_sync(&mut self) {
         let state = self.client.state();
         let user = state.discord_user.clone();
+        note_call(user.as_deref(), &state.voice);
         let here = state
             .voice
             .active()
@@ -378,6 +379,10 @@ impl App {
             }
             self.shell.voice_seen = here;
         }
+        if self.lost_call_sync() {
+            return;
+        }
+        let state = self.client.state();
         if self.shell.voice_rejoined || !self.layout.prefs.rejoin_voice.unwrap_or(true) {
             return;
         }
@@ -389,6 +394,36 @@ impl App {
         ) else {
             return;
         };
+        self.join_left_open(user, room);
+    }
+
+    /// Joins again the call the graphics card's loss ended, a DM's too and
+    /// with Rejoin Voice off as well: nobody closed BACKCORD. Whether it's
+    /// still being seen to.
+    fn lost_call_sync(&mut self) -> bool {
+        if let Some(lost) = self.layout.lost_call.take() {
+            crate::layout::forget(self.client.root(), "lost_call");
+            self.shell.lost_call = Some(lost);
+        }
+        let Some(lost) = self.shell.lost_call.take() else {
+            return false;
+        };
+        match lost_call_now(&lost, self.client.state(), backcord_core::clock::now_ms()) {
+            LostNow::Waits => {
+                self.shell.lost_call = Some(lost);
+                true
+            }
+            LostNow::Over => false,
+            LostNow::Joins => {
+                self.shell.lost_call_back = Some(lost.room.clone());
+                self.join_left_open(Some(lost.user), lost.room);
+                true
+            }
+        }
+    }
+
+    /// Joins `room`, the call `user` was in as BACKCORD last ended.
+    fn join_left_open(&mut self, user: Option<String>, room: String) {
         self.shell.voice_rejoined = true;
         // It starts as the account was left. A file from before that was
         // kept doesn't say: muted, never the microphone opened unasked.
@@ -403,7 +438,7 @@ impl App {
             crate::layout::store_now(self.client.root(), "hushed", &self.layout.hushed);
         }
         crate::call::tell_start(self);
-        tracing::info!("Rejoin Voice: joining the voice channel left open last time");
+        tracing::info!("joining the call left open last time");
         self.client
             .dispatch(backcord_core::application::Action::RequestJoinVoice(room));
     }
@@ -1930,6 +1965,93 @@ impl App {
             self.client
                 .dispatch(backcord_core::application::Action::PrefetchPictures(ahead));
         }
+    }
+}
+
+thread_local! {
+    /// The Discord call this window is in and whose, as last seen: on the
+    /// window's thread, for [`keep_lost_call`], when the window is gone.
+    static IN_CALL: std::cell::RefCell<Option<crate::layout::LastVoice>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn note_call(user: Option<&str>, voice: &backcord_core::voice::State) {
+    use backcord_core::voice::Phase;
+    let room = voice.room.as_deref().filter(|room| {
+        !matches!(voice.phase, Phase::Disconnected | Phase::Leaving) && room.starts_with("discord:")
+    });
+    let now = user.zip(room);
+    IN_CALL.with_borrow_mut(|kept| {
+        if kept
+            .as_ref()
+            .map(|kept| (kept.user.as_str(), kept.room.as_str()))
+            != now
+        {
+            *kept = now.map(|(user, room)| crate::layout::LastVoice {
+                user: user.to_owned(),
+                room: room.to_owned(),
+            });
+        }
+    });
+}
+
+/// Keeps the call going on for the next start, which joins it again: the
+/// graphics card was lost for good, and BACKCORD starts again on the CPU.
+pub(crate) fn keep_lost_call(root: &std::path::Path) {
+    if let Some(call) = IN_CALL.take() {
+        let lost = crate::layout::LostCall {
+            user: call.user,
+            room: call.room,
+            at: backcord_core::clock::now_ms(),
+        };
+        crate::layout::store(root, "lost_call", lost);
+    }
+}
+
+/// How long after the graphics card was lost its call is joined again: a
+/// start that takes longer, or comes later, leaves it.
+const LOST_CALL_FOR_MS: u64 = 2 * 60 * 1000;
+
+/// What to do now about a call the graphics card's loss ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LostNow {
+    /// Discord isn't online yet, or doesn't list it yet.
+    Waits,
+    Joins,
+    Over,
+}
+
+/// A DM's call is joined only while someone else is in it: joining an empty
+/// one would ring them. One that rings here is for the person to answer.
+fn lost_call_now(
+    lost: &crate::layout::LostCall,
+    state: &backcord_core::application::AppState,
+    now: u64,
+) -> LostNow {
+    if state.voice.active() || now.saturating_sub(lost.at) > LOST_CALL_FOR_MS {
+        return LostNow::Over;
+    }
+    let user = match state.discord_user.as_deref() {
+        Some(user) if state.discord_online => user,
+        _ => return LostNow::Waits,
+    };
+    if user != lost.user {
+        return LostNow::Over;
+    }
+    let Some(room) = state.rooms.iter().find(|room| room.id == lost.room) else {
+        return LostNow::Waits;
+    };
+    if room.incoming {
+        return LostNow::Over;
+    }
+    let someone = room
+        .people
+        .iter()
+        .any(|person| backcord_core::application::network_id(&person.id) != user);
+    if state.can_join_voice(&lost.room) && (!room.direct || someone) {
+        LostNow::Joins
+    } else {
+        LostNow::Waits
     }
 }
 

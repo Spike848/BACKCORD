@@ -11,10 +11,15 @@
 //!
 //! What it tells of goes to BACKCORD's notifications through
 //! [`take_notices`], which the window drains. What it logs, while
-//! "enableLogging" is on, is written as Stalker's `native.ts` writes it:
-//! one JSON array a day for each target, `stalker-log-YYYY-MM-DD.json` in
-//! `@username_userid/`, under the data folder's `Stalking/`, apart for
-//! each account ([`folder`]). Nothing leaves this computer.
+//! "enableLogging" is on, are Stalker's entries, one file a day for each
+//! target, `stalker-log-YYYY-MM-DD.sealed` in `@username_userid/`, under
+//! the data folder's `Stalking/`, apart for each account ([`folder`]). Each
+//! entry is sealed with the key the cache's files are
+//! ([`backcord_discord::cache::entry_log`]); without the key none is
+//! written. [`export`] writes them as Stalker's `native.ts` does, a JSON
+//! array in the clear, where the person asks. Plain logs, that array in
+//! `stalker-log-YYYY-MM-DD.json`, are read too, and sealed once the account
+//! is known. Nothing leaves this computer.
 //!
 //! [`Engine`] decides, from what came and what it knew, what to tell and
 //! log, as Stalker's `status.ts`, `activity.ts` and `voice.ts` do; the
@@ -22,16 +27,19 @@
 
 use std::{
     collections::HashMap,
-    io::{Read, Seek, SeekFrom, Write},
+    io::Write,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, PoisonError, RwLock, Weak,
+        Arc, Mutex, Once, PoisonError, RwLock, Weak,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
 };
 
-use backcord_discord::service::Snapshot;
+use backcord_discord::{
+    cache::entry_log::{self, LogKey},
+    service::Snapshot,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -42,6 +50,11 @@ pub const SETTLE_MS: u64 = 15_000;
 pub const PREVIEW: usize = 100;
 /// The most log entries the page reads back.
 pub const MOST_READ: usize = 2_000;
+/// How a log's name starts, before its day, and how it ends: sealed, or
+/// plain as Stalker's.
+const LOG: &str = "stalker-log-";
+const SEALED: &str = ".sealed";
+const PLAIN: &str = ".json";
 /// The most notices waiting for the window.
 const MOST_WAITING: usize = 200;
 /// The platforms a client status names, in Stalker's order.
@@ -1021,67 +1034,31 @@ pub fn file_of(folder: &Path, entry: &Entry) -> PathBuf {
             sanitize(&entry.username),
             sanitize(&entry.user_id)
         ))
-        .join(format!("stalker-log-{day}.json"))
+        .join(format!("{LOG}{day}{SEALED}"))
 }
 
-/// Appends `entry` to its target's file of the day under `folder`, a
-/// JSON array, as Stalker's `appendStalkerLog`: in place, the file's end
-/// rewritten; a file that isn't an array is left as it is.
-pub fn append(folder: &Path, entry: &Entry) -> std::io::Result<()> {
+/// Appends `entry`, sealed with `key`, to its target's file of the day under
+/// `folder`: after what's there, which isn't written again.
+pub fn append(folder: &Path, key: &LogKey, entry: &Entry) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
     if entry.user_id.is_empty() || !entry.user_id.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(Error::new(ErrorKind::InvalidInput, "invalid user id"));
     }
-    let path = file_of(folder, entry);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let contents = serde_json::to_string(entry).map_err(Error::other)?;
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)?;
-    let size = file.metadata()?.len();
-    let (position, prefix) = if size == 0 {
-        (0, "[")
-    } else {
-        let mut head = vec![0; size.min(64) as usize];
-        file.read_exact(&mut head)?;
-        let tail_len = size.min(64);
-        let mut tail = vec![0; tail_len as usize];
-        file.seek(SeekFrom::Start(size - tail_len))?;
-        file.read_exact(&mut tail)?;
-        let first = String::from_utf8_lossy(&head);
-        let first = first.trim_start();
-        let next = first
-            .get(1..)
-            .map(str::trim_start)
-            .and_then(|rest| rest.chars().next());
-        let end = tail.iter().rposition(|byte| !byte.is_ascii_whitespace());
-        let (Some(next), Some(end)) = (next, end) else {
-            return Err(Error::new(ErrorKind::InvalidData, "the log isn't an array"));
-        };
-        if !first.starts_with('[') || tail[end] != b']' {
-            return Err(Error::new(ErrorKind::InvalidData, "the log isn't an array"));
-        }
-        (
-            size - tail_len + end as u64,
-            if next == ']' { "" } else { "," },
-        )
-    };
-    let data = format!("{prefix}\n{contents}\n]");
-    file.seek(SeekFrom::Start(position))?;
-    file.write_all(data.as_bytes())?;
-    file.set_len(position + data.len() as u64)?;
-    Ok(())
+    entry_log::append(&file_of(folder, entry), key, &serde_json::to_vec(entry)?)
 }
 
-/// The entries logged under `folder`, the newest first: the newest days'
-/// files read first, until at least `most` are, then the newest `most`.
-pub fn read_logs(folder: &Path, most: usize) -> Vec<Entry> {
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
+/// One of the files logged under an account's folder.
+struct LogFile {
+    /// Its day, as its name says.
+    day: String,
+    path: PathBuf,
+    /// Whether its entries are sealed; a JSON array otherwise.
+    sealed: bool,
+}
+
+/// The logs under `folder`, in no order.
+fn log_files(folder: &Path) -> Vec<LogFile> {
+    let mut files = Vec::new();
     for target in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         if !target.file_name().to_string_lossy().starts_with('@') {
             continue;
@@ -1092,32 +1069,154 @@ pub fn read_logs(folder: &Path, most: usize) -> Vec<Entry> {
             .flatten()
         {
             let name = file.file_name().to_string_lossy().into_owned();
-            if let Some(day) = name
-                .strip_prefix("stalker-log-")
-                .and_then(|rest| rest.strip_suffix(".json"))
-            {
-                files.push((day.to_owned(), file.path()));
-            }
+            let Some(rest) = name.strip_prefix(LOG) else {
+                continue;
+            };
+            let (day, sealed) = if let Some(day) = rest.strip_suffix(PLAIN) {
+                (day, false)
+            } else if rest.ends_with(SEALED) {
+                // The day alone: a number may follow it.
+                (rest.get(..10).unwrap_or(rest), true)
+            } else {
+                continue;
+            };
+            files.push(LogFile {
+                day: day.to_owned(),
+                path: file.path(),
+                sealed,
+            });
         }
     }
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files
+}
+
+/// The entries of `file`, each as JSON, and whether all of it was read: not
+/// a sealed one without its key, nor what follows an entry that's damaged. A
+/// plain one that's sealed beside already gives none, as they're there.
+fn entries_in(file: &LogFile, key: Option<&LogKey>) -> (Vec<Vec<u8>>, bool) {
+    if file.sealed {
+        let mut entries = Vec::new();
+        let whole = key.is_some_and(|key| {
+            entry_log::read(&file.path, key, |entry| entries.push(entry.to_vec())).unwrap_or(false)
+        });
+        return (entries, whole);
+    }
+    match entry_log::plain(&file.path) {
+        Ok(entries)
+            if key.is_some_and(|key| entry_log::is_sealed_already(&file.path, key, &entries)) =>
+        {
+            (Vec::new(), true)
+        }
+        Ok(entries) => (entries, true),
+        // Sealed and gone since it was listed: its sealed one has them.
+        Err(error) => (Vec::new(), error.kind() == std::io::ErrorKind::NotFound),
+    }
+}
+
+/// The entries logged under `folder`, the newest first: the newest days'
+/// files read first, until at least `most` are, then the newest `most`.
+/// Without the key, only those in the clear.
+pub fn read_logs(folder: &Path, key: Option<&LogKey>, most: usize) -> Vec<Entry> {
+    let mut files = log_files(folder);
+    files.sort_by(|a, b| b.day.cmp(&a.day));
     let mut entries: Vec<Entry> = Vec::new();
     let mut last_day: Option<String> = None;
-    for (day, path) in files {
-        if entries.len() >= most && last_day.as_ref() != Some(&day) {
+    for file in files {
+        if entries.len() >= most && last_day.as_ref() != Some(&file.day) {
             break;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        if let Ok(read) = serde_json::from_str::<Vec<Entry>>(&text) {
-            entries.extend(read);
-        }
-        last_day = Some(day);
+        entries.extend(
+            entries_in(&file, key)
+                .0
+                .iter()
+                .filter_map(|entry| serde_json::from_slice::<Entry>(entry).ok()),
+        );
+        last_day = Some(file.day);
     }
     entries.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
     entries.truncate(most);
     entries
+}
+
+/// Seals the plain logs under `root`, every account's: those from before
+/// BACKCORD sealed them. One that can't be stays as it is, and is read all
+/// the same; how many were sealed.
+fn seal_plain_logs(root: &Path, key: &LogKey) -> usize {
+    let mut sealed = 0;
+    for account in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        for file in log_files(&account.path()) {
+            if file.sealed {
+                continue;
+            }
+            match entry_log::seal_plain(&file.path, key) {
+                Ok(()) => sealed += 1,
+                Err(error) => {
+                    tracing::warn!(%error, "could not seal a Stalking log; it stays as it is");
+                }
+            }
+        }
+    }
+    sealed
+}
+
+/// What [`export`] wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Exported {
+    pub entries: usize,
+    /// The files that couldn't be read whole: what they lack isn't in it.
+    pub missed: usize,
+}
+
+/// Writes every entry logged under `folder` to `to` in the clear, as one JSON
+/// array in the shape of Stalker's logs, the oldest first. A day is held at a
+/// time, and `to` is only replaced once all is written.
+///
+/// # Errors
+///
+/// When it can't be written; what was at `to` stays then.
+pub fn export(folder: &Path, key: Option<&LogKey>, to: &Path) -> std::io::Result<Exported> {
+    #[derive(Deserialize)]
+    struct At {
+        #[serde(default)]
+        timestamp: String,
+    }
+    let mut files = log_files(folder);
+    files.sort_by(|a, b| a.day.cmp(&b.day));
+    let parent = to.parent().unwrap_or(Path::new("."));
+    let mut out = std::io::BufWriter::new(tempfile::NamedTempFile::new_in(parent)?);
+    let mut done = Exported {
+        entries: 0,
+        missed: 0,
+    };
+    out.write_all(b"[")?;
+    for day in files.chunk_by(|a, b| a.day == b.day) {
+        let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+        for file in day {
+            let (mut found, mut whole) = entries_in(file, key);
+            if !whole && key.is_some() {
+                // One was being added, perhaps.
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                (found, whole) = entries_in(file, key);
+            }
+            done.missed += usize::from(!whole);
+            entries.extend(found.into_iter().map(|entry| {
+                let at = serde_json::from_slice::<At>(&entry).map(|at| at.timestamp);
+                (at.unwrap_or_default(), entry)
+            }));
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        for (_, entry) in entries {
+            out.write_all(if done.entries == 0 { b"\n" } else { b",\n" })?;
+            out.write_all(&entry)?;
+            done.entries += 1;
+        }
+    }
+    out.write_all(b"\n]\n")?;
+    let file = out
+        .into_inner()
+        .map_err(std::io::IntoInnerError::into_error)?;
+    file.persist(to).map_err(|error| error.error)?;
+    Ok(done)
 }
 
 /// Stalking's settings while it's on.
@@ -1207,6 +1306,7 @@ pub fn observe(snapshot: &Arc<Snapshot>) {
         if known.as_deref() != Some(me) {
             let before = known.replace(me.to_owned());
             drop(known);
+            seal_before();
             // What another account saw isn't compared with this one's.
             if before.is_some()
                 && let Some(engine) = lock(&ENGINE).as_mut()
@@ -1216,6 +1316,21 @@ pub fn observe(snapshot: &Arc<Snapshot>) {
         }
     }
     take_in(snapshot);
+}
+
+/// Seals the plain logs kept from before, on a thread of its own; without
+/// the key they stay as they are.
+fn seal_before() {
+    let Some(root) = backcord_discord::cache::stalking_folder().filter(|root| root.is_dir()) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        if let Some(key) = LogKey::kept()
+            && seal_plain_logs(&root, &key) > 0
+        {
+            VERSION.fetch_add(1, Ordering::Relaxed);
+        }
+    });
 }
 
 fn take_in(snapshot: &Snapshot) {
@@ -1311,8 +1426,16 @@ fn keep(out: Out) {
     let sender = writer.get_or_insert_with(|| {
         let (sender, written) = mpsc::channel::<(PathBuf, Entry)>();
         std::thread::spawn(move || {
+            static NO_KEY: Once = Once::new();
             for (folder, entry) in written {
-                if let Err(error) = append(&folder, &entry) {
+                // Never in the clear instead.
+                let Some(key) = LogKey::kept() else {
+                    NO_KEY.call_once(|| {
+                        tracing::warn!("no key to seal Stalking's logs with; none is written");
+                    });
+                    continue;
+                };
+                if let Err(error) = append(&folder, &key, &entry) {
                     tracing::warn!(%error, "could not write a Stalking log entry");
                 }
                 VERSION.fetch_add(1, Ordering::Relaxed);
@@ -1357,7 +1480,26 @@ pub fn folder() -> Option<PathBuf> {
 
 /// The entries logged for this account, the newest first.
 pub fn logs() -> Vec<Entry> {
-    folder().map_or_else(Vec::new, |folder| read_logs(&folder, MOST_READ))
+    folder().map_or_else(Vec::new, |folder| {
+        read_logs(&folder, LogKey::kept().as_ref(), MOST_READ)
+    })
+}
+
+/// Whether this account's logs can be neither read nor added to, as the
+/// credential store gave no key.
+pub fn locked() -> bool {
+    folder().is_some() && LogKey::kept().is_none()
+}
+
+/// [`export`]s this account's logs to `to`. It reads and writes the disk, so
+/// callers do it off the window's thread.
+///
+/// # Errors
+///
+/// When no account is known, or it can't be written.
+pub fn export_logs(to: &Path) -> std::io::Result<Exported> {
+    let folder = folder().ok_or_else(|| std::io::Error::other("no account is linked"))?;
+    export(&folder, LogKey::kept().as_ref(), to)
 }
 
 #[cfg(test)]

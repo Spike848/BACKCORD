@@ -24,6 +24,7 @@ scripts/check --fast
 cargo build --locked --release
 ```
 
+`scripts/check` without `--fast` runs the Discord service tests as well.
 `scripts/check` enters the Nix shell itself when Nix is installed; [building](building.md#checks)
 lists what it covers.
 

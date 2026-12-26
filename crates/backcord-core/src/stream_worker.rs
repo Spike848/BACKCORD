@@ -541,6 +541,9 @@ pub enum Report {
         received_kbps: u32,
         #[serde(default)]
         tasks: Vec<backcord_discord::timing::Task>,
+        /// Voice Relay failed and the stream goes straight to Discord.
+        #[serde(default)]
+        straight: bool,
     },
     /// A clip saved at `path`, or why it wasn't.
     Clipped {
@@ -578,6 +581,7 @@ fn traffic() -> Option<Report> {
         sent_kbps: rates.sent_kbps,
         received_kbps: rates.received_kbps,
         tasks: backcord_discord::timing::read(),
+        straight: backcord_discord::mr1_relay::went_straight(),
     })
 }
 
@@ -585,12 +589,33 @@ fn traffic() -> Option<Report> {
 /// ([`Worker::inside`]).
 static OWN_PROCESS: AtomicBool = AtomicBool::new(false);
 
-/// Before a worker decodes what others sent: at most so much memory, and no
-/// other program started. A share's worker has neither limit, as the capture
-/// and the encoders may need more.
-fn confine() {
-    if OWN_PROCESS.load(Ordering::Relaxed) {
-        crate::confine::video();
+/// What a worker's process is held to while it does its job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Limits {
+    /// It decodes what others sent: at most so much memory, and no other
+    /// program started.
+    Video,
+    /// It captures and encodes: more memory, against a leak alone.
+    Share,
+}
+
+/// The limits for `job`; none in BACKCORD's own process, which they'd hold
+/// until it quits.
+fn limits(job: &Job, own_process: bool) -> Option<Limits> {
+    match job {
+        _ if !own_process => None,
+        Job::Share { .. } => Some(Limits::Share),
+        Job::Watch { .. } | Job::Play { .. } => Some(Limits::Video),
+        Job::Glance { .. } | Job::Prove => None,
+    }
+}
+
+/// Limits this process before it starts `job`, if it's a worker's.
+fn confine(job: &Job) {
+    match limits(job, OWN_PROCESS.load(Ordering::Relaxed)) {
+        Some(Limits::Video) => crate::confine::video(),
+        Some(Limits::Share) => crate::confine::share(),
+        None => {}
     }
 }
 
@@ -662,7 +687,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
     });
     // A stream's, whose saves are waited for once it ends.
     let mut recorder = None;
-    let result = job.and_then(|job| match job {
+    let result = job.inspect(confine).and_then(|job| match job {
         Job::Share {
             source,
             frames,
@@ -750,7 +775,6 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             clips,
             hardware,
         } => {
-            confine();
             let writer = Writer::open(&frames)?;
             report(Report::Ready);
             let clips = crate::clips::Recorder::new(clips);
@@ -777,7 +801,6 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             media,
             hardware,
         } => {
-            confine();
             let writer = Writer::open(&frames)?;
             report(Report::Ready);
             let job = crate::video_player::Playing {
@@ -4034,6 +4057,48 @@ mod tests {
         spare.warm(start("exit 0")).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert!(spare.take().is_none(), "it ended");
+    }
+
+    /// A share's worker is held to its own limit, one that decodes to the
+    /// stricter; BACKCORD doing a job itself ([`Worker::inside`]) to none.
+    #[test]
+    fn only_a_workers_own_process_is_limited() {
+        let share = Job::Share {
+            source: Source::Blank,
+            frames: PathBuf::new(),
+            width: 3840,
+            height: 2160,
+            fps: 60,
+            effort: Effort::Light,
+            hardware: true,
+            cursor: true,
+            media: None,
+            clips: 0,
+            sound: None,
+            bitrate: None,
+            decodes: false,
+        };
+        let play = Job::Play {
+            file: PathBuf::new(),
+            size: None,
+            frames: PathBuf::new(),
+            width: 16,
+            height: 16,
+            speakers: None,
+            volume: 1.0,
+            media: None,
+            hardware: false,
+        };
+        assert_eq!(limits(&share, true), Some(Limits::Share));
+        assert_eq!(limits(&play, true), Some(Limits::Video));
+        assert_eq!(limits(&Job::Prove, true), None);
+        for job in [share, play, Job::Prove] {
+            assert_eq!(limits(&job, false), None, "{}", job.kind());
+        }
+        assert!(
+            !OWN_PROCESS.load(Ordering::Relaxed),
+            "only a worker's start says so"
+        );
     }
 
     /// A worker that dies without a [`Report::Ended`] logs a warning with

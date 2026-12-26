@@ -85,7 +85,8 @@ its standard output:
   long itself. `unlock` opens it, once the password was written in the main
   window. A chat window starts locked as any BACKCORD does, and hears `unlock`
   at once when the main window is unlocked as it opens it. While locked its
-  title is only BACKCORD;
+  title is only BACKCORD. The chat windows of another account's window go by
+  its App Lock, or by the main window's when it does (`account_lock.rs`);
 - `lockset`, as the window opens and as one changes, carries App Lock's
   settings as JSON (`chatwin::LockSet`): whether it's on, its time and the
   password's salted hash, which goes on this pipe only, never in an argument,

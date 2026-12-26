@@ -1,7 +1,7 @@
 //! A window's new pictures without the rest of it: when only moving
 //! pictures (avatars, emoji, decorations, GIFs), a call's video, Animated
 //! Background or a widget's own moving part (a fire, a glow, the typing
-//! dots: `widgets::parts`) ask for a redraw, no widget is asked anything.
+//! dots, a clock's words: `widgets::parts`) ask for a redraw, no widget is asked anything.
 //! What each window drew is noted here as it's drawn, and each picture's new
 //! frame takes its last one's place in what the renderer holds of the window
 //! (`iced_wgpu::swap`), which is presented again.
@@ -13,7 +13,8 @@
 //! or an event came since the last, or a picture that changed was drawn in
 //! any way but as itself: until its first frame, through Upscale's passes,
 //! at another size, or beside something that reads how far it's got. And at
-//! least once each [`WHOLE`], whatever happens.
+//! least once each [`WHOLE`] while anything moves; words that only tick (a
+//! clock's, the title bar's readout's) don't ask for that.
 
 use std::{
     cell::RefCell,
@@ -183,14 +184,18 @@ impl Window {
         self.drawn.insert(name, Drawn::Otherwise);
     }
 
+    /// Whether it was never drawn whole, or, while anything in it `moves`,
+    /// not for [`WHOLE`].
+    fn stale(&self, now: Instant, moves: bool) -> bool {
+        self.whole
+            .is_none_or(|whole| moves && now.saturating_duration_since(whole) >= WHOLE)
+    }
+
     /// A redraw at `now` that only pictures asked for: what takes the place
     /// of what, by whose, and when the next is due. None if the window must
     /// be drawn whole.
     fn frame(&mut self, now: Instant) -> Option<(Vec<New>, Option<Instant>)> {
-        if self
-            .whole
-            .is_none_or(|whole| now.saturating_duration_since(whole) >= WHOLE)
-        {
+        if self.stale(now, !self.asked.is_empty()) {
             return None;
         }
         for (name, asked) in &mut self.asked {
@@ -323,6 +328,9 @@ fn frame(id: window::Id, now: Instant) -> Frame {
     let started = Instant::now();
     let new = WINDOWS.with_borrow_mut(|windows| {
         let window = windows.get_mut(&id)?;
+        if window.stale(now, parts::moves(id)) {
+            return None;
+        }
         let (new, next) = window.frame(now)?;
         let changed = !new.is_empty() || std::mem::take(&mut window.moved);
         Some((new, next, changed))
@@ -747,6 +755,18 @@ mod tests {
         assert!(window.frame(start + WHOLE).is_none());
         window.begins(Phase::Draw, start + WHOLE);
         assert!(window.drawn.is_empty(), "what it no longer draws goes");
+    }
+
+    /// Only what moves has the window drawn whole now and then.
+    #[test]
+    fn a_window_where_words_only_tick_is_not_drawn_whole_for_them() {
+        let start = Instant::now();
+        let mut window = window(start);
+        let later = start + WHOLE * 10;
+        let (none, next) = window.frame(later).expect("alone");
+        assert!(none.is_empty() && next.is_none());
+        assert!(!window.stale(later, false) && window.stale(later, true));
+        assert!(Window::default().stale(start, false), "never drawn");
     }
 
     /// Outside iced's runtime, or on the CPU, everything asks the window.

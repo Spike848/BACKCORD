@@ -55,8 +55,9 @@
 //!   `voice-stats.json` and `message-stats.json`, where every account was
 //!   counted together before.
 //! - `Stalking/`: Stalking's logs, a folder for each account and in it one
-//!   for each person stalked, plain JSON a day, as the Stalker plug-in it
-//!   ports writes them; see `backcord_core::stalking`.
+//!   for each person stalked, a file a day, each entry sealed on its own as
+//!   it's added; see [`entry_log`] and `backcord_core::stalking`. Unlinking
+//!   an account leaves them: the person deletes them from there.
 //! - `discord-favorite-gifs.json`: the favourite GIFs, as Discord's settings
 //!   last gave them, so the picker shows them before Discord answers.
 //! - `discord-gifs/`: a thumbnail of each favourite GIF, by its picture's
@@ -88,13 +89,14 @@
 //! place, each reads, writes and deletes its own login's alone, where they
 //! were set aside.
 //! They're readable only by the user. The account, messages, profiles,
-//! favourite GIFs, message log and previews are encrypted, with a key kept beside the
+//! favourite GIFs, message log, Stalking's logs and previews are encrypted, with a key kept beside the
 //! token in the OS credential store (see [`sealed`]), so a backup or a disk
 //! read without it shows none of them. The pictures, public on Discord's
 //! CDN, aren't, nor the videos and sounds played lately, gone once BACKCORD
 //! closes.
 
 mod counts;
+pub mod entry_log;
 mod media;
 mod packed;
 mod sealed;
@@ -941,8 +943,7 @@ fn message_log_latest_file() -> Option<PathBuf> {
 }
 
 /// Stalking's logs, beside the account cache: a folder for each account,
-/// plain JSON as the Stalker plug-in it ports writes them; see
-/// `backcord_core::stalking`.
+/// their entries sealed ([`entry_log`]); see `backcord_core::stalking`.
 pub fn stalking_folder() -> Option<PathBuf> {
     Some(file()?.with_file_name("Stalking"))
 }

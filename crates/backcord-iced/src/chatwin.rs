@@ -259,7 +259,7 @@ impl std::fmt::Debug for LockSet {
 }
 
 impl LockSet {
-    fn of(prefs: &Prefs) -> Self {
+    pub(crate) fn of(prefs: &Prefs) -> Self {
         Self {
             on: prefs.app_lock.unwrap_or(false),
             after: prefs.app_lock_after,
@@ -268,10 +268,15 @@ impl LockSet {
     }
 
     /// Whether `prefs` say the same, looked at after every message.
-    fn is(&self, prefs: &Prefs) -> bool {
+    pub(crate) fn is(&self, prefs: &Prefs) -> bool {
         self.on == prefs.app_lock.unwrap_or(false)
             && self.after == prefs.app_lock_after
             && self.hash == prefs.app_lock_password_hash
+    }
+
+    /// Whether it locks: it's on, with a password.
+    pub(crate) fn armed(&self) -> bool {
+        self.on && self.hash.is_some()
     }
 
     fn line(&self) -> String {
@@ -826,6 +831,7 @@ fn chat_layout(layout: &mut Layout) {
     layout.placement = None;
     // Rejoin Voice is the main window's: joined here, its call would leave it.
     layout.last_voice = None;
+    layout.lost_call = None;
     let prefs = &mut layout.prefs;
     prefs.collapsible_ui = Some(true);
     prefs.collapse_channels = Some(true);
@@ -1233,10 +1239,10 @@ fn called_line(word: &str, line: &str) -> Option<bool> {
     }
 }
 
-/// A word nobody else knows, for a chat window's [`PARENT`]. Each
-/// `RandomState` hashes with keys the system made at random.
-#[cfg(not(test))]
-fn word() -> String {
+/// A word nobody else knows, for a chat window's [`PARENT`] and where an
+/// account's window listens (`account_lock.rs`). Each `RandomState` hashes
+/// with keys the system made at random.
+pub(crate) fn word() -> String {
     use std::hash::{BuildHasher, RandomState};
     let half = |at: u8| RandomState::new().hash_one(at);
     format!("{:016x}{:016x}", half(0), half(1))

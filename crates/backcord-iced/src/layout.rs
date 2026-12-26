@@ -35,6 +35,16 @@ pub struct LastVoice {
     pub room: String,
 }
 
+/// The call going on as the graphics card was lost for good, whose it is, and
+/// when that was, in Unix milliseconds: the start on the CPU that follows
+/// joins it again (`App::lost_call_sync`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LostCall {
+    pub user: String,
+    pub room: String,
+    pub at: u64,
+}
+
 /// How an account's microphone and hearing were left: muted by its own mute,
 /// and deafened, which leaves that mute as it was beneath. What a file
 /// doesn't say counts as muted.
@@ -127,6 +137,9 @@ pub struct Layout {
     /// last closed, crashed or restarted, which it joins again; none once
     /// it was left.
     pub last_voice: Option<LastVoice>,
+    /// The call a graphics card lost for good ended, a DM's too, until the
+    /// next start takes it.
+    pub lost_call: Option<LostCall>,
     /// How each Discord account was last muted and deafened, by user id, as
     /// Discord's client remembers it: its next call starts so, after a
     /// restart, a crash or a kill too ([`Layout::joins`]).
@@ -2867,6 +2880,16 @@ pub(crate) fn bytes_on_disk(root: &Path) -> std::io::Result<Option<Vec<u8>>> {
             }
         }
     }
+}
+
+/// Another data folder's settings, only read: an empty layout for a missing
+/// file, and an error for one that isn't a layout, which stays where it is.
+pub(crate) fn peek(root: &Path) -> std::io::Result<serde_json::Value> {
+    let bytes = bytes_on_disk(root)?.unwrap_or_else(|| b"{}".to_vec());
+    let mut layout =
+        layout_of(&bytes).ok_or_else(|| std::io::Error::other("layout.json isn't a layout"))?;
+    put_noted(root, &mut layout);
+    Ok(layout)
 }
 
 /// The file as it is: an empty layout for a missing one, one that isn't a

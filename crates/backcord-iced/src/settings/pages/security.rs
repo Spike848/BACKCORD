@@ -227,14 +227,21 @@ impl<'a> Page<'a> {
         parts.push(form::heading(theme, tr("LOCK")));
         let locks = prefs.app_lock.unwrap_or(false);
         // With a password, turning it off asks for it below.
-        let flipped = if locks && prefs.app_lock_password_hash.is_some() {
-            crate::app_lock::message(crate::app_lock::Event::TurnOff)
+        let borrowed = crate::account_lock::borrows();
+        let flipped = if borrowed {
+            None
+        } else if locks && prefs.app_lock_password_hash.is_some() {
+            Some(crate::app_lock::message(crate::app_lock::Event::TurnOff))
         } else {
-            pref(Pref::AppLock(!locks))
+            Some(pref(Pref::AppLock(!locks)))
         };
         parts.push(
-            form::switch(tr("App Lock"), locks, Some(flipped))
-                .description(tr("BACKCORD asks for a password when it starts and after a while without use. Locked, notifications only say a message came."))
+            form::switch(tr("App Lock"), locks, flipped)
+                .description(if borrowed {
+                    tr("This window locks and opens with BACKCORD's main window, by the same password. Set another below to give it an App Lock of its own.")
+                } else {
+                    tr("BACKCORD asks for a password when it starts and after a while without use. Locked, notifications only say a message came.")
+                })
                 .view(self.cx.look),
         );
         if prefs.app_lock.unwrap_or(false) {
@@ -259,7 +266,11 @@ impl<'a> Page<'a> {
                     .on_submit(message(Lock::SetPassword))
                     .into(),
                 );
-                let asks = tr("Write your current password to change it or to turn App Lock off.");
+                let asks = if borrowed {
+                    tr("Write the main window's password to set this window's own.")
+                } else {
+                    tr("Write your current password to change it or to turn App Lock off.")
+                };
                 group.push(if self.s.lock_refused {
                     form::error(theme, asks).into()
                 } else {
@@ -269,7 +280,7 @@ impl<'a> Page<'a> {
             group.extend([
                 form::heading(
                     theme,
-                    if has {
+                    if has && !borrowed {
                         tr("CHANGE PASSWORD")
                     } else {
                         tr("PASSWORD")
@@ -296,25 +307,28 @@ impl<'a> Page<'a> {
                     )
                     .into(),
                 );
-            } else {
+            } else if !borrowed {
+                group.push(form::note(theme, tr("Your other accounts' windows lock and open with this one, unless they have an App Lock of their own.")));
                 group.push(form::note(theme, tr("Kept only as a salted hash. If you forget it, remove app_lock_password_hash from layout.json to take the lock away.")));
             }
-            group.push(form::heading(theme, tr("LOCK AFTER")));
-            let names: Vec<&str> = AFTER.iter().map(|(name, _)| tr(name)).collect();
-            group.push(choices(
-                theme,
-                &names,
-                prefs
-                    .app_lock_after
-                    .unwrap_or(AFTER_DEFAULT)
-                    .min(AFTER.len() - 1),
-                |index| pref(Pref::AppLockAfter(index)),
-            ));
-            if cfg!(windows) {
-                group.push(form::note(
+            if !borrowed {
+                group.push(form::heading(theme, tr("LOCK AFTER")));
+                let names: Vec<&str> = AFTER.iter().map(|(name, _)| tr(name)).collect();
+                group.push(choices(
                     theme,
-                    tr("Unless it's Never, BACKCORD also locks when Windows is locked or goes to sleep."),
+                    &names,
+                    prefs
+                        .app_lock_after
+                        .unwrap_or(AFTER_DEFAULT)
+                        .min(AFTER.len() - 1),
+                    |index| pref(Pref::AppLockAfter(index)),
                 ));
+                if cfg!(windows) {
+                    group.push(form::note(
+                        theme,
+                        tr("Unless it's Never, BACKCORD also locks when Windows is locked or goes to sleep."),
+                    ));
+                }
             }
             if has {
                 group.push(

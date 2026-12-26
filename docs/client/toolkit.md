@@ -34,7 +34,7 @@ the GPU, each picture's new frame takes its last one's place in the layers the
 renderer holds (`swaps.rs`, `iced_wgpu::swap`), which are drawn again. The
 window is drawn whole whenever anything else asked, after any message or
 event, when a picture was drawn in any way but as itself, and each second at
-least. A widget that draws a moving picture says so with `swaps::drew`, and
+least while anything moves. A widget that draws a moving picture says so with `swaps::drew`, and
 asks for its next frame through `swaps::asks`; one that holds its child's
 redraws back runs it within `iced_runtime::pictures::without`. A widget whose
 own quads or pictures move (Flaming buttons, the eyes' glow, Backy, a super
@@ -42,7 +42,14 @@ reaction's ring, the typing line) draws them with `widgets::parts` of the kit,
 and they're replaced the same way; Animated Background's shader is given its
 new time (`swaps::drew_shader`). A part must paint as many shapes of the same
 kinds each time, what doesn't show transparent, or the window is drawn whole;
-so it is when one that asked wasn't drawn as a part, or stops. A part due
+so it is when one that asked wasn't drawn as a part, or stops. A line of text
+that changes by itself is a part too: `widgets::part_text` reads its words on a
+timer, and `widgets::told_text` only as whoever changes them asks the window
+for its pictures (`pictures::ask`), as the title bar's readout does. The same
+words present nothing. Words of another width lay the window out again, unless
+the text keeps room for its widest (`room_for`) or takes all there is
+(`filling`). `widgets::live_text`, which may borrow from the view, has the
+window drawn whole each time. A part due
 within half a frame of the screen goes with the frame being made. So does a
 picture due up to 6 ms later (`swaps::EARLY`), once its frame is decoded and
 if its last one showed for most of its time: each present costs the same,

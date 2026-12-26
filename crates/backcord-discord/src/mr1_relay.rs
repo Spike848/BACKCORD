@@ -40,12 +40,27 @@ pub enum Mode {
 static SETTING: RwLock<(Mode, Option<String>)> = RwLock::new((Mode::Off, None));
 /// What the last call's connection did, for Settings to show.
 #[cfg(not(test))]
-static LAST: Mutex<Option<String>> = Mutex::new(None);
+static LAST: Mutex<Last> = Mutex::new(Last::NONE);
 #[cfg(test)]
 thread_local! {
     /// Each test's own: they run side by side, and one's call wrote over
     /// what another had just read.
-    static LAST: Mutex<Option<String>> = const { Mutex::new(None) };
+    static LAST: Mutex<Last> = const { Mutex::new(Last::NONE) };
+}
+
+/// What the calls' connections did with the relay.
+struct Last {
+    /// The last one's, in a sentence.
+    said: Option<String>,
+    /// One went straight as the relay failed, since [`set`].
+    straight: bool,
+}
+
+impl Last {
+    const NONE: Self = Self {
+        said: None,
+        straight: false,
+    };
 }
 
 /// How long the relay has to be set up and answer address discovery
@@ -64,14 +79,20 @@ pub fn set(mode: Mode, server: Option<String>) {
     *SETTING
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = (mode, server);
+    with_last(|last| last.straight = false);
+}
+
+/// How calls connect, as [`set`] last had it.
+pub fn current() -> (Mode, Option<String>) {
+    SETTING
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 /// What [`set`] last set, as words a stream's worker is started with.
 pub(crate) fn setting() -> (&'static str, Option<String>) {
-    let (mode, server) = SETTING
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
+    let (mode, server) = current();
     let mode = match mode {
         Mode::Off => "off",
         Mode::Fallback => "fallback",
@@ -92,41 +113,70 @@ pub(crate) fn set_from(mode: &str, server: Option<String>) {
 
 /// What the last call's connection did with the relay, in a sentence.
 pub fn last() -> Option<String> {
-    with_last(|last| last.clone())
+    with_last(|last| last.said.clone())
+}
+
+/// Whether a call's sound and video, or a stream's, go straight to
+/// Discord's voice servers: with the relay off, with no server to go
+/// through, or once it failed and one went straight.
+pub fn direct() -> bool {
+    let (mode, server) = current();
+    goes_straight(mode, server_for(server).is_some(), went_straight())
+}
+
+fn goes_straight(mode: Mode, server: bool, failed: bool) -> bool {
+    match mode {
+        Mode::Off => true,
+        Mode::Fallback => !server || failed,
+        Mode::Only => false,
+    }
+}
+
+/// Whether one went straight as the relay failed, since [`set`].
+pub fn went_straight() -> bool {
+    with_last(|last| last.straight)
+}
+
+/// A stream's worker, a process of its own, went straight; whether that's
+/// news here.
+pub fn stream_went_straight() -> bool {
+    with_last(|last| !std::mem::replace(&mut last.straight, true))
 }
 
 #[cfg(not(test))]
-fn with_last<T>(read: impl FnOnce(&mut Option<String>) -> T) -> T {
+fn with_last<T>(read: impl FnOnce(&mut Last) -> T) -> T {
     read(&mut LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
 }
 
 #[cfg(test)]
-fn with_last<T>(read: impl FnOnce(&mut Option<String>) -> T) -> T {
+fn with_last<T>(read: impl FnOnce(&mut Last) -> T) -> T {
     LAST.with(|last| read(&mut last.lock().unwrap_or_else(|poisoned| poisoned.into_inner())))
 }
 
 fn note(what: String) {
     tracing::info!(what, "Voice Relay");
-    with_last(|last| *last = Some(what));
+    with_last(|last| last.said = Some(what));
+}
+
+/// The SOCKS5 server to relay through: the relay's own, or the proxy when
+/// it's a SOCKS5 one.
+fn server_for(own: Option<String>) -> Option<String> {
+    own.or_else(|| {
+        crate::net::proxy().filter(|proxy| {
+            let proxy = proxy.trim().to_ascii_lowercase();
+            proxy.starts_with("socks5://") || proxy.starts_with("socks5h://")
+        })
+    })
 }
 
 /// The mode and the SOCKS5 server calls go through, if they go through one;
 /// an error when "relay only" has no server to go through.
 fn wanted() -> Result<Option<(Mode, String)>> {
-    let (mode, server) = SETTING
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
+    let (mode, server) = current();
     if mode == Mode::Off {
         return Ok(None);
     }
-    let server = server.or_else(|| {
-        crate::net::proxy().filter(|proxy| {
-            let proxy = proxy.trim().to_ascii_lowercase();
-            proxy.starts_with("socks5://") || proxy.starts_with("socks5h://")
-        })
-    });
-    match server {
+    match server_for(server) {
         Some(server) => Ok(Some((mode, server))),
         None if mode == Mode::Only => {
             note(
@@ -247,6 +297,7 @@ async fn connect_with(
                 note("The relay didn't answer in time; the last call went straight.".into());
             }
         }
+        with_last(|last| last.straight = true);
     }
     let udp = UdpSocket::bind(if ip.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }).await?;
     udp.connect((ip, port)).await?;
@@ -430,6 +481,28 @@ mod tests {
     }
 
     #[test]
+    fn only_a_relay_that_works_keeps_calls_from_going_straight() {
+        for (mode, server, failed, straight) in [
+            (Mode::Off, true, false, true),
+            (Mode::Fallback, true, false, false),
+            (Mode::Fallback, false, false, true),
+            (Mode::Fallback, true, true, true),
+            (Mode::Only, true, false, false),
+            // It connects nowhere, never straight.
+            (Mode::Only, false, true, false),
+        ] {
+            assert_eq!(
+                goes_straight(mode, server, failed),
+                straight,
+                "{mode:?}, server {server}, failed {failed}"
+            );
+        }
+        assert!(stream_went_straight(), "news");
+        assert!(went_straight());
+        assert!(!stream_went_straight(), "known");
+    }
+
+    #[test]
     fn reads_socks5_servers() {
         assert_eq!(
             parse_server("127.0.0.1:10808").unwrap(),
@@ -570,6 +643,7 @@ mod tests {
             .unwrap();
         assert_eq!(&echoed[..length], b"hello");
         assert!(last().unwrap().contains("through the relay"));
+        assert!(!went_straight());
 
         // A server that won't relay UDP: straight, or no call at all.
         let refusing = socks_server(true).await;
@@ -583,6 +657,7 @@ mod tests {
         .unwrap();
         assert!(relay.is_none(), "straight");
         assert!(last().unwrap().contains("went straight"));
+        assert!(went_straight());
         let refusing = socks_server(true).await;
         assert!(
             connect_with(

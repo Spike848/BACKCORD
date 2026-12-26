@@ -30,7 +30,7 @@ const MOST_CHANGED: usize = 4;
 
 /// BACKCORD port: how far inside its layer, in pixels, a text has to be for
 /// a scroll to move it as prepared: what a glyph draws past its text's box.
-const MARGIN: f32 = 4.0;
+pub(crate) const MARGIN: f32 = 4.0;
 
 /// BACKCORD port: the slots kept past those a frame used, for its groups to
 /// move among.
@@ -670,7 +670,7 @@ fn all_same(a: &[Text], b: &[Text]) -> bool {
 
 /// BACKCORD port: the paragraph or editor a text draws, by its address: the
 /// same one has the same words, as in [`same`].
-fn words(text: &Text) -> Option<usize> {
+pub(crate) fn words(text: &Text) -> Option<usize> {
     match text {
         Text::Paragraph { paragraph, .. } => paragraph
             .upgrade()
@@ -1471,7 +1471,7 @@ impl State {
         pipeline: &'a Pipeline,
         viewport: &'a Viewport,
         start: usize,
-        batch: &'a Batch,
+        batch: &Batch,
         bounds: Rectangle<u32>,
         render_pass: &mut wgpu::RenderPass<'a>,
     ) -> usize {

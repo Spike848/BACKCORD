@@ -70,7 +70,8 @@ a tile's frames are made at, `call/dock.rs` the call's time,
 theme a layout names.
 
 `scripts/check` lints the build, runs the tests, and builds and smoke-tests
-it; see [building](../building.md#checks).
+it, then runs the Discord service tests unless it's given `--fast` without
+`--fake`; see [building](../building.md#checks).
 
 `tests/labels.rs` reads the window's and the kit's sources for each literal
 `tr("...")` label and fails for one with no line in

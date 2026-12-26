@@ -103,14 +103,14 @@ pub fn time_people(app: &mut App) {
 
 /// How long since `since`, as a clock, read each second as it's drawn.
 pub fn clock<'a>(since: Instant) -> crate::widgets::LiveText<'a> {
-    crate::widgets::live_text(Duration::from_secs(1), move || elapsed(gone(since)))
+    crate::widgets::part_text(Duration::from_secs(1), move || elapsed(gone(since)))
 }
 
 /// How long a voice channel's call has gone on, as a clock, from when
 /// Discord says it `started`, in Unix seconds; none in the tests, as
 /// [`clock`].
 pub fn call_clock<'a>(started: u64) -> crate::widgets::LiveText<'a> {
-    crate::widgets::live_text(Duration::from_secs(1), move || {
+    crate::widgets::part_text(Duration::from_secs(1), move || {
         let now = if cfg!(test) {
             started
         } else {

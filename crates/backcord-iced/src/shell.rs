@@ -76,6 +76,11 @@ pub struct Shell {
     /// [`crate::app::App::rejoin_voice_sync`].
     pub voice_seen: Option<String>,
     pub voice_rejoined: bool,
+    /// The call the last start lost with the graphics card, until it's
+    /// joined again or no longer worth it ([`crate::app::App::lost_call_sync`]),
+    /// and its room while that join connects: nothing is shared in it unasked.
+    pub lost_call: Option<crate::layout::LostCall>,
+    pub lost_call_back: Option<String>,
     /// The window, while open.
     pub window: Option<window::Id>,
     pub focused: bool,

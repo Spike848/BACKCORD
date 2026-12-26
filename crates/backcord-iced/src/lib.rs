@@ -123,6 +123,7 @@ mod even_clock;
 use backcord_iced_kit::elide;
 use backcord_iced_kit::field;
 use backcord_iced_kit::fonts;
+mod account_lock;
 mod anonli;
 mod app_lock;
 mod auto_purge;
@@ -441,7 +442,7 @@ pub fn run(
     let _held = backcord_core::backcord_discord::net::hold();
     // It starts on the preview, a saved session, or the sign-in screen.
     let restore = !options.preview && backcord_core::chat::can_restore(&root);
-    let mut client = Client::new(runtime, root);
+    let mut client = Client::new(runtime, root.clone());
     if options.preview {
         client.dispatch(Action::Preview);
     } else if restore {
@@ -500,6 +501,19 @@ pub fn run(
         .scale_factor(App::scale_factor)
         .run();
     backcord_core::mr1_vst::save_edited();
+    // The start on the CPU that follows joins the call going on again.
+    let on_the_cpu = match &ran {
+        Ok(()) => matches!(
+            *EXIT
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            Exit::UseSoftware(_)
+        ),
+        Err(error) => plan.gpu && matches!(error, iced::Error::GraphicsCreationFailed(_)),
+    };
+    if on_the_cpu {
+        sync::keep_lost_call(&root);
+    }
     save_last();
     match ran {
         Ok(()) => {}

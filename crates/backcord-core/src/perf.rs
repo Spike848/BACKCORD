@@ -3,12 +3,15 @@
 //! Manager shows it), its memory (working set) and its share of the
 //! graphics card (the busiest engine, as Task Manager's GPU column). Read
 //! once a second on a thread of its own while asked for ([`watch`]), or every
-//! five while the window isn't in front ([`set_slow`]).
+//! five while the window isn't in front ([`set_slow`]). [`turns`] tells of a
+//! reading only when it changes the readout's words.
 
 use std::sync::{
-    Mutex,
+    LazyLock, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+
+use tokio::sync::watch;
 
 /// One reading.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -19,6 +22,50 @@ pub struct Usage {
     pub memory: u64,
     /// Percent of the graphics card's busiest engine, when Windows tells.
     pub gpu: Option<f32>,
+}
+
+impl Usage {
+    /// The readout's words for it.
+    pub fn words(&self) -> String {
+        let ram = self.memory / (1024 * 1024);
+        match self.gpu {
+            Some(gpu) => format!("CPU {:.0}%  ·  RAM {ram} MB  ·  GPU {gpu:.0}%", self.cpu),
+            None => format!("CPU {:.0}%  ·  RAM {ram} MB", self.cpu),
+        }
+    }
+}
+
+/// How many times the readings changed what the readout shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Turns {
+    /// A reading came where there was none: the readout comes with it.
+    pub first: u64,
+    /// The readout's words became others.
+    pub words: u64,
+}
+
+static TURNS: LazyLock<watch::Sender<Turns>> =
+    LazyLock::new(|| watch::Sender::new(Turns::default()));
+
+/// Follows what the readings change: it wakes only as one does.
+pub fn turns() -> watch::Receiver<Turns> {
+    TURNS.subscribe()
+}
+
+/// Tells `turns` of `read`, the reading after `last`, if it shows as other
+/// words.
+fn tell(turns: &watch::Sender<Turns>, last: Option<Usage>, read: Option<Usage>) {
+    let words = |usage: Option<Usage>| usage.map(|usage| usage.words());
+    turns.send_if_modified(|turns| {
+        if last.is_none() && read.is_some() {
+            turns.first += 1;
+        } else if words(last) != words(read) {
+            turns.words += 1;
+        } else {
+            return false;
+        }
+        true
+    });
 }
 
 /// Whether this system gives readings: Windows only; elsewhere nothing
@@ -60,7 +107,11 @@ pub fn watch(on: bool) {
             let mut reader = imp::Reader::new();
             while WANTED.load(Ordering::Relaxed) {
                 let read = reader.read();
-                *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = read;
+                let last = std::mem::replace(
+                    &mut *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
+                    read,
+                );
+                tell(&TURNS, last, read);
                 // A second at a time, so it stops, or reads each second
                 // again, as soon as asked.
                 for _ in 0..SLOW {
@@ -294,6 +345,42 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const USAGE: Usage = Usage {
+        cpu: 3.4,
+        memory: 300 * 1024 * 1024,
+        gpu: Some(12.6),
+    };
+
+    #[test]
+    fn the_performance_readout_reads_cpu_memory_and_gpu_when_told() {
+        assert_eq!(USAGE.words(), "CPU 3%  ·  RAM 300 MB  ·  GPU 13%");
+        let usage = Usage { gpu: None, ..USAGE };
+        assert_eq!(usage.words(), "CPU 3%  ·  RAM 300 MB");
+    }
+
+    /// A reading that shows as the same words wakes nobody.
+    #[test]
+    fn only_readings_with_other_words_are_told() {
+        let turns = watch::Sender::new(Turns::default());
+        let mut told = turns.subscribe();
+        tell(&turns, None, Some(USAGE));
+        assert!(told.has_changed().expect("open"));
+        assert_eq!(*told.borrow_and_update(), Turns { first: 1, words: 0 });
+        let near = Usage {
+            cpu: 2.9,
+            memory: USAGE.memory + 4096,
+            gpu: Some(13.2),
+        };
+        tell(&turns, Some(USAGE), Some(near));
+        assert!(!told.has_changed().expect("open"), "the same words");
+        let busy = Usage { cpu: 40.0, ..near };
+        tell(&turns, Some(near), Some(busy));
+        assert!(told.has_changed().expect("open"));
+        assert_eq!(*told.borrow_and_update(), Turns { first: 1, words: 1 });
+        tell(&turns, None, None);
+        assert!(!told.has_changed().expect("open"));
+    }
 
     #[test]
     fn the_busiest_engine_of_this_process() {

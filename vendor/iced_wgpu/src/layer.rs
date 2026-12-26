@@ -58,6 +58,27 @@ struct Part {
     quads: [usize; 2],
     /// Its first picture.
     images: usize,
+    /// Its first words: the group they're in, and their place there.
+    words: [usize; 2],
+}
+
+/// BACKCORD port: where a text may draw, in units: a little past its box, as
+/// letters do.
+fn reach(text: &Text) -> Option<Rectangle> {
+    let Text::Paragraph {
+        paragraph,
+        position,
+        clip_bounds,
+        transformation,
+        ..
+    } = text
+    else {
+        return text.visible_bounds();
+    };
+    Rectangle::new(*position, paragraph.min_bounds)
+        .expand(text::MARGIN)
+        .intersection(clip_bounds)
+        .map(|bounds| bounds * *transformation)
 }
 
 #[derive(Debug)]
@@ -71,7 +92,8 @@ pub struct Layer {
     /// window already drawn ([`crate::swap`]) and iced's stack lends its
     /// layers unchanged.
     pub images: RefCell<image::Batch>,
-    pub text: text::Batch,
+    /// BACKCORD port: a cell, as `images` is.
+    pub text: RefCell<text::Batch>,
     pending_meshes: Vec<Mesh>,
     pending_text: Vec<Text>,
     /// BACKCORD port: the parts in it that move by themselves.
@@ -91,6 +113,7 @@ impl Layer {
                 fade: crate::fade::fade(),
                 quads: self.quads.get_mut().place(),
                 images: self.images.get_mut().len(),
+                words: [self.text.get_mut().len(), self.pending_text.len()],
             });
         }
     }
@@ -137,6 +160,22 @@ impl Layer {
                 differs(image::extent(&new));
                 *old = new;
             }
+
+            // Drawn one after the other, they're all in one group.
+            let [group, first] = part.words;
+            let mut text = self.text.borrow_mut();
+            if let Some(text::Item::Group { text, .. }) = text.get_mut(group) {
+                for (old, new) in text
+                    .iter_mut()
+                    .skip(first)
+                    .zip(drawn.pending_text.drain(..))
+                {
+                    for at in [reach(old), reach(&new)].into_iter().flatten() {
+                        differs(at);
+                    }
+                    *old = new;
+                }
+            }
         }
     }
 
@@ -161,6 +200,15 @@ impl Layer {
                     transformation,
                 );
             }
+            crate::swap::Shape::Text(words, position, color, clip_bounds) => {
+                self.draw_paragraph(
+                    words.paragraph(),
+                    *position,
+                    *color,
+                    *clip_bounds,
+                    transformation,
+                );
+            }
         }
     }
 
@@ -169,7 +217,7 @@ impl Layer {
             && self.triangles.is_empty()
             && self.primitives.is_empty()
             && self.images.borrow().is_empty()
-            && self.text.is_empty()
+            && self.text.borrow().is_empty()
             && self.pending_meshes.is_empty()
             && self.pending_text.is_empty()
     }
@@ -217,6 +265,7 @@ impl Layer {
         clip_bounds: Rectangle,
         transformation: Transformation,
     ) {
+        self.note_part(transformation);
         let paragraph = Text::Paragraph {
             paragraph: paragraph.downgrade(),
             position,
@@ -403,7 +452,7 @@ impl Layer {
     ) {
         self.flush_text();
 
-        self.text.push(text::Item::Group {
+        self.text.get_mut().push(text::Item::Group {
             text,
             transformation,
         });
@@ -416,7 +465,7 @@ impl Layer {
     ) {
         self.flush_text();
 
-        self.text.push(text::Item::Cached {
+        self.text.get_mut().push(text::Item::Cached {
             cache,
             transformation,
         });
@@ -445,7 +494,7 @@ impl Layer {
 
     fn flush_text(&mut self) {
         if !self.pending_text.is_empty() {
-            self.text.push(text::Item::Group {
+            self.text.get_mut().push(text::Item::Group {
                 transformation: Transformation::IDENTITY,
                 text: self.pending_text.drain(..).collect(),
             });
@@ -481,7 +530,7 @@ impl graphics::Layer for Layer {
         self.parts.clear();
         self.triangles.clear();
         self.primitives.clear();
-        self.text.clear();
+        self.text.get_mut().clear();
         self.images.get_mut().clear();
         self.pending_meshes.clear();
         self.pending_text.clear();
@@ -504,7 +553,7 @@ impl graphics::Layer for Layer {
             return 4;
         }
 
-        if !self.text.is_empty() {
+        if !self.text.borrow().is_empty() {
             return 5;
         }
 
@@ -512,7 +561,7 @@ impl graphics::Layer for Layer {
     }
 
     fn end(&self) -> usize {
-        if !self.text.is_empty() {
+        if !self.text.borrow().is_empty() {
             return 5;
         }
 
@@ -539,17 +588,19 @@ impl graphics::Layer for Layer {
         // BACKCORD port: its parts' places move with what's before them.
         let [solids, gradients] = self.quads.get_mut().place();
         let images = self.images.get_mut().len();
+        let groups = self.text.get_mut().len();
         self.parts.extend(layer.parts.drain(..).map(|mut part| {
             part.quads[0] += solids;
             part.quads[1] += gradients;
             part.images += images;
+            part.words[0] += groups;
             part
         }));
         self.quads.get_mut().append(layer.quads.get_mut());
         self.triangles.append(&mut layer.triangles);
         self.primitives.append(&mut layer.primitives);
         self.images.get_mut().append(layer.images.get_mut());
-        self.text.append(&mut layer.text);
+        self.text.get_mut().append(layer.text.get_mut());
     }
 }
 
@@ -560,7 +611,7 @@ impl Default for Layer {
             quads: RefCell::default(),
             triangles: triangle::Batch::default(),
             primitives: primitive::Batch::default(),
-            text: text::Batch::default(),
+            text: RefCell::default(),
             images: RefCell::default(),
             pending_meshes: Vec::new(),
             pending_text: Vec::new(),

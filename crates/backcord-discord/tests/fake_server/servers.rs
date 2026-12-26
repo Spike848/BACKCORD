@@ -878,6 +878,12 @@ async fn changes_server_settings_as_discords_client_does() {
         ("Server", "")
     );
     assert!(profile.icon.is_some());
+    // As many online as the member list and the server's card count.
+    assert_eq!(profile.online, Some(3), "Dave is offline");
+    assert_eq!(
+        discord.guild_preview(guild).await.unwrap().online,
+        profile.online
+    );
     // The card of Bob's tag shows the same profile, with its counts. A
     // server that shows its profile only to its members is private, and one
     // Discord doesn't know is a failure, which isn't kept.
@@ -888,7 +894,7 @@ async fn changes_server_settings_as_discords_client_does() {
         .expect("its profile");
     assert_eq!(card.name, "Server");
     assert!(card.members.is_some_and(|members| members > 1));
-    assert_eq!(card.online, Some(1));
+    assert_eq!(card.online, profile.online);
     let private = discord.tag_server("1400000000000000990").await.unwrap();
     assert_eq!(private, None, "a private server");
     assert!(discord.tag_server("1400000000000000999").await.is_err());

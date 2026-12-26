@@ -1,13 +1,17 @@
 //! What moves while the view stays as it was built: a meter's level and a
 //! clock, read as they're drawn and drawn again while they show: a clock on
-//! a timer of its own, what moves ([`each_frame`]) with every frame of the
-//! screen. Neither sends a message, so iced builds and lays out nothing anew
+//! a timer of its own or as it's told ([`told_text`]), what moves
+//! ([`each_frame`]) with every frame of the screen. None sends a message, so iced builds and lays out nothing anew
 //! for them; tiny-skia repaints only what changed.
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use iced::{
-    Color, Element, Font, Length, Pixels, Rectangle, Size, Theme,
+    Color, Element, Font, Length, Pixels, Point, Rectangle, Size, Theme,
     advanced::{
         Layout, Shell, Widget,
         graphics::text::Paragraph,
@@ -17,6 +21,7 @@ use iced::{
     },
     window,
 };
+use iced_wgpu::{ghost::Held, swap::Shape};
 
 use super::{
     Renderer,
@@ -283,10 +288,14 @@ impl<'a, M: 'a> From<Gauge<'a>> for Element<'a, M> {
 /// window out again, with no message, unless it has room to spare
 /// ([`LiveText::room_for`]).
 pub struct LiveText<'a> {
-    read: Box<dyn Fn() -> String + 'a>,
+    read: Read<'a>,
     /// What it keeps room for, at the least.
     room: Option<&'a str>,
-    every: Duration,
+    /// It takes all the width there is ([`LiveText::filling`]), with this
+    /// share of what it spares before it.
+    fills: Option<f32>,
+    /// None for one that's told ([`told_text`]).
+    every: Option<Duration>,
     size: f32,
     font: Font,
     color: Color,
@@ -294,11 +303,47 @@ pub struct LiveText<'a> {
     line_height: LineHeight,
 }
 
+/// What a [`LiveText`] reads.
+enum Read<'a> {
+    /// As the window is redrawn whole.
+    Whole(Box<dyn Fn() -> String + 'a>),
+    /// As a part that's painted again alone.
+    Part(Rc<dyn Fn() -> String>),
+}
+
+impl Read<'_> {
+    fn now(&self) -> String {
+        match self {
+            Read::Whole(read) => read(),
+            Read::Part(read) => read(),
+        }
+    }
+}
+
 /// A [`LiveText`] showing what `read` says, read again each `every`.
 pub fn live_text<'a>(every: Duration, read: impl Fn() -> String + 'a) -> LiveText<'a> {
+    text_of(Some(every), Read::Whole(Box::new(read)))
+}
+
+/// A [`live_text`] whose new words draw nothing else of the window, and the
+/// same ones nothing at all ([`parts`]); words of another width still lay the
+/// window out again.
+pub fn part_text<'a>(every: Duration, read: impl Fn() -> String + 'static) -> LiveText<'a> {
+    text_of(Some(every), Read::Part(Rc::new(read)))
+}
+
+/// A [`part_text`] that asks for no redraw by itself: whoever changes what
+/// `read` says has the window redrawn, for its pictures alone
+/// (`iced_runtime::pictures::Ask`).
+pub fn told_text<'a>(read: impl Fn() -> String + 'static) -> LiveText<'a> {
+    text_of(None, Read::Part(Rc::new(read)))
+}
+
+fn text_of(every: Option<Duration>, read: Read<'_>) -> LiveText<'_> {
     LiveText {
-        read: Box::new(read),
+        read,
         room: None,
+        fills: None,
         every,
         size: 14.0,
         font: REGULAR,
@@ -319,6 +364,14 @@ impl<'a> LiveText<'a> {
     /// it reads changes with nothing laid out again.
     pub fn room_for(mut self, widest: &'a str) -> Self {
         self.room = Some(widest);
+        self
+    }
+
+    /// As wide as it may be, with `share` of the room it spares before its
+    /// text (none has it at the left, a half in the middle): its words
+    /// change with nothing laid out again, whatever their width.
+    pub fn filling(mut self, share: f32) -> Self {
+        self.fills = Some(share);
         self
     }
 
@@ -344,23 +397,102 @@ impl<'a> LiveText<'a> {
     }
 
     fn paragraph(&self, content: &str) -> Paragraph {
-        Paragraph::with_text(text::Text {
-            content,
-            bounds: Size::new(f32::INFINITY, f32::INFINITY),
-            size: Pixels(self.size),
-            line_height: self.line_height,
-            font: self.font,
-            align_x: text::Alignment::Default,
-            align_y: iced::alignment::Vertical::Top,
-            shaping: Shaping::Advanced,
-            wrapping: Wrapping::None,
+        shaped(content, self.size, self.line_height, self.font)
+    }
+
+    fn width(&self) -> Length {
+        if self.fills.is_some() {
+            Length::Fill
+        } else {
+            Length::Shrink
+        }
+    }
+
+    /// The share of the room it spares that's before its text.
+    fn share(&self) -> f32 {
+        let end = if self.room.is_some() { 1.0 } else { 0.0 };
+        self.fills.unwrap_or(end)
+    }
+
+    /// What it reads as a part painted alone; none for one drawn with the
+    /// window, as one whose colour is read is.
+    fn part(&self) -> Option<&Rc<dyn Fn() -> String>> {
+        match &self.read {
+            Read::Part(read) if self.ink.is_none() => Some(read),
+            _ => None,
+        }
+    }
+
+    /// How its part is painted from now on, showing `content` as `shape` in
+    /// `bounds`: shaped anew only for other words. `room` is the width it
+    /// keeps, and `width` the laid out words'.
+    fn paint(
+        &self,
+        read: Rc<dyn Fn() -> String>,
+        (content, shape): (String, Shape),
+        (room, width): (f32, f32),
+        (bounds, clip): (Rectangle, Rectangle),
+    ) -> parts::Paint {
+        let (size, line_height, font) = (self.size, self.line_height, self.font);
+        let (color, every, share) = (self.color, self.every, self.share());
+        let fills = self.fills.is_some();
+        let last = RefCell::new((content, shape));
+        Rc::new(move |now| {
+            let content = read();
+            let mut last = last.borrow_mut();
+            if content != last.0 {
+                let paragraph = shaped(&content, size, line_height, font);
+                let new = paragraph.min_bounds().width;
+                // The window is laid out again for it.
+                if !fills && resized(width, new, room) {
+                    return parts::Painted {
+                        shapes: Vec::new(),
+                        due: None,
+                    };
+                }
+                let at = place(share, bounds, new);
+                *last = (content, Shape::Text(Held::new(&paragraph), at, color, clip));
+            }
+            parts::Painted {
+                shapes: vec![last.1.clone()],
+                due: Some(every.map_or(now, |every| now + paced(every))),
+            }
         })
     }
+}
+
+/// Whether a text `new` wide takes another width than one `old` wide, both
+/// `room` wide at the least.
+fn resized(old: f32, new: f32, room: f32) -> bool {
+    (new.max(room) - old.max(room)).abs() > 0.01
+}
+
+/// Where a text `width` wide goes in `bounds`, with `share` of the room it
+/// spares before it.
+fn place(share: f32, bounds: Rectangle, width: f32) -> Point {
+    let spare = (bounds.width - width).max(0.0) * share;
+    bounds.position() + iced::Vector::new(spare, 0.0)
+}
+
+/// `content` in one line.
+fn shaped(content: &str, size: f32, line_height: LineHeight, font: Font) -> Paragraph {
+    Paragraph::with_text(text::Text {
+        content,
+        bounds: Size::new(f32::INFINITY, f32::INFINITY),
+        size: Pixels(size),
+        line_height,
+        font,
+        align_x: text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: Shaping::Advanced,
+        wrapping: Wrapping::None,
+    })
 }
 
 /// What the text shows, as last shaped, and how.
 #[derive(Default)]
 struct Shown {
+    key: parts::Key,
     content: String,
     paragraph: Option<Paragraph>,
     /// The width it keeps ([`LiveText::room_for`]), and for what.
@@ -385,7 +517,7 @@ impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Shrink, Length::Shrink)
+        Size::new(self.width(), Length::Shrink)
     }
 
     fn layout(
@@ -397,7 +529,7 @@ impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
         let shown = tree.state.downcast_mut::<Shown>();
         // Shaped anew only when what it says or how changed with the view;
         // a view built again with the same keeps its shape.
-        let content = (self.read)();
+        let content = self.read.now();
         let version = iced::advanced::graphics::text::font_system()
             .read()
             .expect("font system")
@@ -419,7 +551,7 @@ impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
             .as_ref()
             .map_or(Size::ZERO, |paragraph| paragraph.min_bounds());
         size.width = size.width.max(shown.room);
-        layout::Node::new(limits.resolve(Length::Shrink, Length::Shrink, size))
+        layout::Node::new(limits.resolve(self.width(), Length::Shrink, size))
     }
 
     fn update(
@@ -443,8 +575,15 @@ impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
         if !shown.content.is_empty() && !viewport.intersects(&layout.bounds()) {
             return;
         }
-        shell.request_redraw_at(*now + paced(self.every));
-        let content = (self.read)();
+        match self.every.map(|every| *now + paced(every)) {
+            Some(due) if self.part().is_some() => {
+                parts::ticks(&shown.key, shell, *now, window::RedrawRequest::At(due));
+            }
+            Some(due) => shell.request_redraw_at(due),
+            None if self.part().is_some() => parts::told(&shown.key),
+            None => {}
+        }
+        let content = self.read.now();
         if content == shown.content {
             return;
         }
@@ -453,8 +592,8 @@ impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
             .as_ref()
             .map_or(0.0, |paragraph| paragraph.min_bounds().width);
         let paragraph = self.paragraph(&content);
-        let room = shown.room;
-        let wider = (paragraph.min_bounds().width.max(room) - before.max(room)).abs() > 0.01;
+        let wider =
+            self.fills.is_none() && resized(before, paragraph.min_bounds().width, shown.room);
         shown.content = content;
         shown.paragraph = Some(paragraph);
         if wider {
@@ -477,18 +616,23 @@ impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
             return;
         };
         let bounds = layout.bounds();
-        // At the right end of the room it keeps.
-        let spare = if self.room.is_some() {
-            (bounds.width - paragraph.min_bounds().width).max(0.0)
-        } else {
-            0.0
-        };
-        renderer.fill_paragraph(
-            paragraph,
-            bounds.position() + iced::Vector::new(spare, 0.0),
-            self.ink.as_ref().map_or(self.color, |ink| ink()),
-            bounds.intersection(viewport).unwrap_or(bounds),
-        );
+        let width = paragraph.min_bounds().width;
+        let at = place(self.share(), bounds, width);
+        let clip = bounds.intersection(viewport).unwrap_or(bounds);
+        if let Some(read) = self.part() {
+            let shape = Shape::Text(Held::new(paragraph), at, self.color, clip);
+            parts::draw(&shown.key, renderer, vec![shape.clone()], || {
+                self.paint(
+                    read.clone(),
+                    (shown.content.clone(), shape),
+                    (shown.room, width),
+                    (bounds, clip),
+                )
+            });
+            return;
+        }
+        let color = self.ink.as_ref().map_or(self.color, |ink| ink());
+        renderer.fill_paragraph(paragraph, at, color, clip);
     }
 
     /// What it shows, for operations that look for text.
@@ -512,10 +656,10 @@ impl<'a, M: 'a> From<LiveText<'a>> for Element<'a, M> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::{cell::Cell, rc::Rc, time::Instant};
 
     use iced::{
-        Color, Element, Font, Pixels, Settings, Size,
+        Color, Element, Font, Pixels, Rectangle, Settings, Size,
         advanced::renderer::Headless as _,
         window::{self, RedrawRequest},
     };
@@ -527,7 +671,13 @@ mod tests {
         },
     };
 
-    use super::{GAME_FRAME, gauge, live_text, set_game_mode};
+    use iced::advanced::text::Paragraph as _;
+    use iced_wgpu::{
+        ghost::Held,
+        swap::{Shape, alike},
+    };
+
+    use super::{GAME_FRAME, gauge, live_text, part_text, set_game_mode, told_text};
     use crate::{
         testing::Message,
         widgets::{flames, motion::set_reduce_motion},
@@ -590,6 +740,88 @@ mod tests {
         let steady = meter().steady();
         assert_eq!(asks(steady.into(), now), RedrawRequest::NextFrame);
         set_game_mode(false);
+    }
+
+    /// Words that didn't change give a part nothing to present; others take
+    /// their place, at the same right end, until they need more room.
+    #[test]
+    fn a_part_of_words_changes_only_with_what_it_reads() {
+        crate::testing::install_fonts();
+        let says = Rc::new(Cell::new(3));
+        let own = says.clone();
+        let line = told_text(move || format!("CPU {}%", own.get())).room_for("CPU 100%");
+        let read = line.part().expect("a part").clone();
+        let room = line.paragraph("CPU 100%").min_bounds().width;
+        let bounds = Rectangle::with_size(Size::new(room, 20.0));
+        let content = read();
+        let paragraph = line.paragraph(&content);
+        let width = paragraph.min_bounds().width;
+        let at = super::place(1.0, bounds, width);
+        let shape = Shape::Text(Held::new(&paragraph), at, Color::WHITE, bounds);
+        let paint = line.paint(
+            read,
+            (content, shape.clone()),
+            (room, width),
+            (bounds, bounds),
+        );
+        let now = Instant::now();
+        let same = paint(now);
+        assert!(same.due.is_some() && same.shapes == [shape.clone()]);
+        says.set(42);
+        let new = paint(now);
+        assert!(new.due.is_some() && alike(std::slice::from_ref(&shape), &new.shapes));
+        assert!(new.shapes != [shape], "other words");
+        let [Shape::Text(_, moved, ..)] = &new.shapes[..] else {
+            panic!("words alone");
+        };
+        assert!(moved.x < at.x, "longer, they end where the others did");
+        assert!(paint(now).shapes == new.shapes, "kept until they change");
+        says.set(100_000);
+        assert!(paint(now).due.is_none(), "the window is laid out for them");
+    }
+
+    /// One that takes all the width there is keeps its place, however wide
+    /// what it says becomes.
+    #[test]
+    fn a_text_that_fills_its_room_is_never_laid_out_again() {
+        crate::testing::install_fonts();
+        let bounds = Rectangle::with_size(Size::new(200.0, 20.0));
+        let line = part_text(GAME_FRAME, || "10:00".to_owned()).filling(0.5);
+        let shape = |content: &str| {
+            let paragraph = line.paragraph(content);
+            let width = paragraph.min_bounds().width;
+            let at = super::place(line.share(), bounds, width);
+            assert!((at.x + width / 2.0 - 100.0).abs() < 0.01, "in the middle");
+            let shape = Shape::Text(Held::new(&paragraph), at, Color::WHITE, bounds);
+            (width, shape)
+        };
+        let (width, old) = shape("9:59");
+        let (_, new) = shape("10:00");
+        let read = line.part().expect("a part").clone();
+        let paint = line.paint(
+            read,
+            ("9:59".to_owned(), old),
+            (0.0, width),
+            (bounds, bounds),
+        );
+        let painted = paint(Instant::now());
+        assert!(painted.due.is_some());
+        let place = |shape: &Shape| match shape {
+            Shape::Text(_, at, ..) => *at,
+            _ => panic!("words alone"),
+        };
+        assert_eq!(place(&painted.shapes[0]), place(&new));
+    }
+
+    /// One that's told wakes nobody; one that ticks waits for its timer.
+    #[test]
+    fn a_text_that_is_told_asks_for_no_redraw() {
+        let now = Instant::now();
+        let told = told_text(|| "CPU 3%".to_owned());
+        assert_eq!(asks(told.into(), now), RedrawRequest::Wait);
+        let second = std::time::Duration::from_secs(1);
+        let clock = part_text(second, || "0:42".to_owned());
+        assert_eq!(asks(clock.into(), now), RedrawRequest::At(now + second));
     }
 
     #[test]

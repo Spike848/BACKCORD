@@ -689,6 +689,59 @@ fn prune_counts_then_prunes() {
     assert_eq!(page.notice.as_deref(), Some("Pruned 2 members"));
 }
 
+/// The backend stopping, or starting anew, answers nothing it was asked.
+/// Waiting on it, Select Members by List took nothing but Cancel, and Prune,
+/// while it kicked, not even that.
+#[test]
+fn select_by_list_and_prune_can_be_tried_again_once_the_backend_goes() {
+    for restarts in [false, true] {
+        let end = |app: &mut Application| {
+            if restarts {
+                app.apply(Event::Restarting("Tries again in 2 s.".into()));
+            } else {
+                app.stopped();
+            }
+        };
+        let mut app = discord_server();
+        listing(&mut app, vec![member(1001, 10)], Some(1));
+        app.dispatch(Action::Members(MemberInput::ListOpen));
+        app.dispatch(Action::Members(MemberInput::ListText("bob".into())));
+        app.dispatch(Action::Members(MemberInput::ListFind));
+        assert!(members(&app).list.as_ref().unwrap().finding);
+        end(&mut app);
+        let dialog = members(&app).list.as_ref().expect("still open");
+        assert!(!dialog.finding && dialog.text == "bob");
+        assert_eq!(dialog.error.as_deref(), Some(STOPPED));
+        let again = app.dispatch(Action::Members(MemberInput::ListFind));
+        assert_eq!(again.len(), 1, "it's asked again");
+
+        // Prune, as it counts whom it would kick.
+        let mut app = discord_server();
+        listing(&mut app, vec![member(1001, 10)], Some(1));
+        app.dispatch(Action::Members(MemberInput::PruneOpen));
+        end(&mut app);
+        let dialog = members(&app).prune.as_ref().expect("still open");
+        assert_eq!(dialog.error.as_deref(), Some(STOPPED));
+        // Another choice counts again; then as it kicks them.
+        app.dispatch(Action::Members(MemberInput::PruneDays(30)));
+        app.apply(Event::Pruned {
+            server: SERVER.into(),
+            days: 30,
+            roles: vec![],
+            prune: false,
+            result: Ok(Some(2)),
+        });
+        app.dispatch(Action::Members(MemberInput::PruneConfirm));
+        assert!(members(&app).prune.as_ref().unwrap().pruning);
+        end(&mut app);
+        let dialog = members(&app).prune.as_ref().expect("still open");
+        assert!(!dialog.pruning);
+        assert_eq!(dialog.error.as_deref(), Some(STOPPED));
+        let again = app.dispatch(Action::Members(MemberInput::PruneConfirm));
+        assert_eq!(again.len(), 1, "it's asked again");
+    }
+}
+
 #[test]
 fn mod_view_opens_for_moderators_and_shows_what_discord_found() {
     use crate::chat::{ModViewMessage, ModViewMessages};

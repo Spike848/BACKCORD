@@ -78,6 +78,24 @@ fn a_window_drawn_anew_now_and_then_keeps_to_its_canvas() {
     assert_eq!(pace.next(SEEN, true, false), Way::Whole);
 }
 
+/// Frames that change little but come seldom (a clock's, each quarter of a
+/// minute) ask for no canvas, however many follow.
+#[test]
+fn frames_far_apart_bring_no_canvas() {
+    let mut pace = Pace::default();
+    for _ in 0..FIRST * 3 {
+        pace.after(KEPT);
+        assert_eq!(pace.next(SEEN, true, false), Way::Screen);
+    }
+    let ways: Vec<_> = (0..FIRST)
+        .map(|_| {
+            pace.after(KEPT / 3);
+            pace.next(SEEN, true, false)
+        })
+        .collect();
+    assert_eq!(ways.last(), Some(&Way::Whole), "each second it's worth it");
+}
+
 fn window(width: u32, height: u32) -> Damage {
     Damage::new(&Viewport::with_physical_size(Size::new(width, height), 1.0))
 }
@@ -335,6 +353,8 @@ fn part(random: &mut Random) -> Arc<[Shape]> {
         ..boxed(random, 1.0)
     };
     let picture = random.picture();
+    let words = format!("{} gjpqy", random.up_to(1000));
+    let words = crate::ghost::Held::new(&letters(&words, random.at(9.0, 22.0)));
     let ink = if random.one_in(3) {
         Color::TRANSPARENT
     } else {
@@ -345,6 +365,12 @@ fn part(random: &mut Random) -> Arc<[Shape]> {
         Shape::Image(pictured(random, picture), at, at),
         Shape::Quad(near(random), blend(random)),
         Shape::Quad(near(random), random.color().into()),
+        Shape::Text(
+            words,
+            at.position(),
+            random.color(),
+            Rectangle::with_size(WINDOW),
+        ),
     ])
 }
 
@@ -790,7 +816,9 @@ fn the_canvas_goes_when_nothing_moves() {
     assert!(holds(&kept), "used since");
     std::thread::sleep(KEPT);
     assert!(!holds(&kept));
-    assert!(presented(&mut kept, 1.0, scene.ground) == first);
+    for _ in 0..FIRST {
+        assert!(presented(&mut kept, 1.0, scene.ground) == first);
+    }
     assert!(holds(&kept));
     kept.release();
     assert!(!holds(&kept), "a window that isn't shown has none");

@@ -4,6 +4,8 @@
 # discord_text, discord_voice and discord_link tests and Switch Accounts' app
 # test (application::tests::discord_account), against testing/fake_discord.ts, then
 # crates/backcord-discord/tests/fake_env.rs against it with an environment.
+# scripts/check runs it all, as its last step without --matrix; its --fast
+# leaves it out unless --fake is given too.
 # Usage: scripts/test-fake-discord [FILTER…], test names or parts of them
 # (`scripts/test-fake-discord forum`), passed to each test binary; in
 # backcord-core they pick among the Discord tests above alone.

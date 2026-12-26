@@ -1876,9 +1876,18 @@ pub fn controls_away(app: &App) -> bool {
     full_screen(app) && !controls_awake(app)
 }
 
-/// They show and may go: the window looks every [`REST_BEAT`].
-pub fn controls_resting(app: &App) -> bool {
-    full_screen(app) && app.call.stirred.is_some()
+/// They show and may go, the pointer on none of them and no popup of theirs
+/// open: since when it's still. The window looks every [`REST_BEAT`], and
+/// acts once it's [`rested`].
+pub fn controls_resting(app: &App) -> Option<std::time::Instant> {
+    app.call
+        .stirred
+        .filter(|_| full_screen(app) && !app.call.on_controls && app.call.popup.is_none())
+}
+
+/// The pointer, still since `stirred`, has been for [`CONTROLS_STILL`].
+pub fn rested(stirred: std::time::Instant) -> bool {
+    stirred.elapsed() >= CONTROLS_STILL
 }
 
 /// The call just went full screen, or back: its controls show, unfolded,
@@ -1901,10 +1910,7 @@ pub fn stir_controls(app: &mut App) {
 /// [`CONTROLS_STILL`], unless it's on them, one of their popups is open or
 /// the keys are on one.
 pub fn rest_controls(app: &mut App) {
-    let still = app
-        .call
-        .stirred
-        .is_some_and(|at| at.elapsed() >= CONTROLS_STILL);
+    let still = app.call.stirred.is_some_and(rested);
     let keyed = crate::widgets::press::held().is_some();
     if still && !keyed && !app.call.on_controls && app.call.popup.is_none() {
         app.call.stirred = None;

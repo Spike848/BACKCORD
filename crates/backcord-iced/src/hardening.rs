@@ -648,16 +648,21 @@ fn export(page: &Page) -> Task<Message> {
     )
 }
 
-/// Looks for changes to the logs while Security's page shows.
+/// Looks for changes to the logs while Security's page shows: only one has
+/// it built again.
 pub fn subscription(app: &App) -> Vec<Subscription<Message>> {
     let mut subscriptions = Vec::new();
-    if app
+    if let Some(settings) = app
         .win
         .settings
         .get()
-        .is_some_and(|settings| settings.section() == Section::Security)
+        .filter(|settings| settings.section() == Section::Security)
     {
-        subscriptions.push(iced::time::every(Duration::from_secs(1)).map(|_| message(Event::Tick)));
+        subscriptions.push(
+            iced::time::every(Duration::from_secs(1))
+                .with(settings.hardening.version)
+                .filter_map(|(shown, _)| looked(shown)),
+        );
     }
     // A permission for a while counts down, and ends.
     if hardening::granting() {
@@ -672,6 +677,11 @@ pub fn subscription(app: &App) -> Vec<Subscription<Message>> {
         );
     }
     subscriptions
+}
+
+/// A look at the logs, whose version `shown` shows.
+fn looked(shown: Option<u64>) -> Option<Message> {
+    (shown != Some(firewall::version())).then(|| message(Event::Tick))
 }
 
 /// What Hardening does outside its page.
@@ -1569,6 +1579,16 @@ fn links_part<'a>(page: &'a Page, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A look that finds the logs as they're shown builds nothing again.
+    #[test]
+    fn only_changed_logs_are_shown_again() {
+        assert!(looked(None).is_some());
+        let version = firewall::version();
+        assert!(looked(Some(version.wrapping_sub(1))).is_some());
+        // Other tests may log meanwhile.
+        assert!((0..100).any(|_| looked(Some(firewall::version())).is_none()));
+    }
 
     #[test]
     fn block_and_allow_request_edit_the_exact_lists() {

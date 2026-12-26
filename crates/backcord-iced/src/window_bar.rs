@@ -12,14 +12,18 @@
 //! Appearance's "Use the system title bar" chooses. A window is made with
 //! the frame or without; changing it makes the window again.
 
+use std::sync::{Mutex, PoisonError};
+
 use crate::widgets::scroll_view;
-use backcord_core::application::DmScreen;
+use backcord_core::{application::DmScreen, perf::Turns};
 use iced::{
     Alignment, Element, Length, Point, Size, Task,
+    futures::{Stream, stream},
     mouse::Interaction,
     widget::{Space, button, column, container, mouse_area, row, stack, text, tooltip},
     window,
 };
+use iced_runtime::pictures::{self, Ask};
 
 use crate::{
     app::{App, Message},
@@ -264,13 +268,84 @@ pub fn history_keys() -> iced::Subscription<Message> {
     })
 }
 
-/// The performance readout's words for a reading.
-fn perf_words(usage: backcord_core::perf::Usage) -> String {
-    let ram = usage.memory / (1024 * 1024);
-    match usage.gpu {
-        Some(gpu) => format!("CPU {:.0}%  ·  RAM {ram} MB  ·  GPU {gpu:.0}%", usage.cpu),
-        None => format!("CPU {:.0}%  ·  RAM {ram} MB", usage.cpu),
+/// The window whose title bar shows the performance readout.
+static READOUT: Mutex<Option<window::Id>> = Mutex::new(None);
+
+/// Whether the title bar has the performance readout: BACKCORD draws the
+/// bar, and it's neither locked nor signed out. Full screen covers it, but
+/// the readings go on, so it's back at once.
+pub fn has_readout(app: &App) -> bool {
+    app.layout.prefs.perf_bar != Some(false)
+        && app.shell.own_title_bar
+        && crate::signin::workspace(app)
+        && !app.lock.locked
+}
+
+/// What the performance readout says now. The window is noted before the
+/// reading is read, so no change passes between the two.
+fn readout() -> String {
+    if let Some((window, _)) = pictures::window() {
+        *READOUT.lock().unwrap_or_else(PoisonError::into_inner) = Some(window);
     }
+    backcord_core::perf::now()
+        .map(|usage| usage.words())
+        .unwrap_or_default()
+}
+
+/// What a reading asks of the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reads {
+    /// The first: the view is built with the readout.
+    View,
+    /// Other words than the last one's: the readout alone is drawn again.
+    Words,
+}
+
+/// What `now` asks for after `before`.
+fn reads(before: Turns, now: Turns) -> Option<Reads> {
+    if now.first != before.first {
+        Some(Reads::View)
+    } else {
+        (now.words != before.words).then_some(Reads::Words)
+    }
+}
+
+/// What each change of the readings asks for, as they come.
+fn readings() -> impl Stream<Item = Reads> + Send + 'static {
+    let turns = backcord_core::perf::turns();
+    // From none: a first reading that came before this began counts.
+    stream::unfold(
+        (turns, Turns::default()),
+        |(mut turns, before)| async move {
+            loop {
+                let now = *turns.borrow_and_update();
+                if let Some(reads) = reads(before, now) {
+                    return Some((reads, (turns, now)));
+                }
+                turns.changed().await.ok()?;
+            }
+        },
+    )
+}
+
+/// Follows the performance readings: `view`, a message, for the first, and
+/// for one that shows as other words a redraw of the readout alone, with no
+/// message. One that shows as the same words does nothing.
+pub fn follow_readings<M: Send + 'static>(view: fn() -> M) -> Task<M> {
+    Task::run(readings(), |reads| reads).then(move |reads| match reads {
+        Reads::View => Task::done(view()),
+        Reads::Words => {
+            let window = *READOUT.lock().unwrap_or_else(PoisonError::into_inner);
+            window.map_or_else(Task::none, |window| {
+                iced_runtime::task::effect(iced_runtime::Action::Window(
+                    iced_runtime::window::Action::Run(
+                        window,
+                        Box::new(|_| pictures::ask(Ask::Pictures)),
+                    ),
+                ))
+            })
+        }
+    })
 }
 
 /// While the bar is pressed, the pointer's moves and the button let go,
@@ -969,16 +1044,10 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
     if workspace {
         let mut tools = row![].spacing(4).align_y(Alignment::Center);
         // Appearance's performance readout: BACKCORD's own CPU, memory and GPU.
-        // It reads each second as it redraws, with no message, so the
-        // window isn't built again for it.
-        if app.layout.prefs.perf_bar != Some(false) && backcord_core::perf::now().is_some() {
+        // It's drawn again alone, and only as its words change
+        // (`follow_readings`).
+        if has_readout(app) && backcord_core::perf::now().is_some() {
             let theme = &app.theme;
-            // As often as it's read: seldom while the window isn't in front.
-            let every = if app.shell.focused {
-                1
-            } else {
-                backcord_core::perf::SLOW
-            };
             // Room for its widest, so new digits lay nothing out again.
             let widest = if backcord_core::perf::now().is_some_and(|usage| usage.gpu.is_some()) {
                 "CPU 100%  ·  RAM 9999 MB  ·  GPU 100%"
@@ -987,14 +1056,10 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
             };
             tools = tools.push(
                 container(
-                    crate::widgets::live_text(std::time::Duration::from_secs(every), || {
-                        backcord_core::perf::now()
-                            .map(perf_words)
-                            .unwrap_or_default()
-                    })
-                    .room_for(widest)
-                    .size(12)
-                    .color(theme.muted),
+                    crate::widgets::told_text(readout)
+                        .room_for(widest)
+                        .size(12)
+                        .color(theme.muted),
                 )
                 .padding(iced::Padding::ZERO.right(8)),
             );
@@ -2287,19 +2352,21 @@ fn inbox_span(
 
 #[cfg(test)]
 mod perf_tests {
-    use backcord_core::perf::Usage;
+    use backcord_core::perf::Turns;
 
-    use super::perf_words;
+    use super::{Reads, reads};
 
+    /// A reading with the last one's words asks for no redraw, and one with
+    /// others for the readout's alone.
     #[test]
-    fn the_performance_readout_reads_cpu_memory_and_gpu_when_told() {
-        let usage = Usage {
-            cpu: 3.4,
-            memory: 300 * 1024 * 1024,
-            gpu: Some(12.6),
-        };
-        assert_eq!(perf_words(usage), "CPU 3%  ·  RAM 300 MB  ·  GPU 13%");
-        let usage = Usage { gpu: None, ..usage };
-        assert_eq!(perf_words(usage), "CPU 3%  ·  RAM 300 MB");
+    fn only_other_words_have_the_readout_drawn_again() {
+        let none = Turns::default();
+        let first = Turns { first: 1, words: 0 };
+        let moved = Turns { first: 1, words: 1 };
+        assert_eq!(reads(none, first), Some(Reads::View));
+        assert_eq!(reads(first, first), None);
+        assert_eq!(reads(first, moved), Some(Reads::Words));
+        let again = Turns { first: 2, words: 1 };
+        assert_eq!(reads(moved, again), Some(Reads::View));
     }
 }

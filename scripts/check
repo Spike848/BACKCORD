@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Formatting, doc links, the crates' security advisories (where cargo-audit is
 # installed), Clippy, tests and a smoke run of the default build, the window
-# with Discord; --matrix adds the builds with Matrix.
-# Usage: scripts/check [--fast] [--matrix]
-# --fast builds with the `fast` profile, which local work uses. Each step
+# with Discord, then the Discord service tests (scripts/test-fake-discord);
+# --matrix adds the builds with Matrix.
+# Usage: scripts/check [--fast] [--fake] [--matrix]
+# --fast builds with the `fast` profile, which local work uses, and leaves the
+# Discord service tests out unless --fake asks for them. Each step
 # prints `=== step` and `rc=N` when it ends; its full output is in
 # target/check/. The script exits non-zero when any step failed, after running
 # them all.
@@ -17,12 +19,15 @@ fi
 
 profile=()
 profile_dir=debug
+fast=
+fake=
 matrix=
 for argument in "$@"; do
   case $argument in
-    --fast) profile=(--profile fast) profile_dir=fast ;;
+    --fast) fast=1 profile=(--profile fast) profile_dir=fast ;;
+    --fake) fake=1 ;;
     --matrix) matrix=1 ;;
-    *) echo "usage: scripts/check [--fast] [--matrix]" >&2; exit 2 ;;
+    *) echo "usage: scripts/check [--fast] [--fake] [--matrix]" >&2; exit 2 ;;
   esac
 done
 
@@ -46,7 +51,7 @@ run() {
     # Not `grep | head || tail`: when head stops reading, pipefail takes
     # grep's SIGPIPE for a failure, and the tail came after the diagnostics.
     local diagnostics
-    diagnostics=$(grep -E -A12 '^(error|warning)(\[|:)|^test .* FAILED|panicked at' "$logs/$name.log" | head -80)
+    diagnostics=$(grep -E -A12 '^(error|warning)(\[|:)|^test .* FAILED|^ +FAIL \[|panicked at' "$logs/$name.log" | head -80)
     [[ -n $diagnostics ]] || diagnostics=$(tail -20 "$logs/$name.log")
     report+=$'\n'$diagnostics
     report+=$'\n'"(full output: $logs/$name.log)"
@@ -55,7 +60,7 @@ run() {
 }
 
 clippy=(cargo clippy --locked "${profile[@]}" --all-targets)
-steps=(fmt doc-links font-notices audit clippy test build smoke)
+steps=(fmt doc-links font-notices audit clippy test build smoke fake-discord)
 
 run fmt cargo fmt --all -- --check
 run doc-links scripts/check-doc-links
@@ -76,6 +81,19 @@ if [[ "$(cat "$logs/build.rc")" == 0 ]]; then
   run smoke "target/$profile_dir/BACKCORD" --smoke-test
 else
   echo "=== smoke: skipped, as the build failed"
+fi
+# The ignored tests that need a fake Discord, which the test step leaves out.
+# Asked for with --fake, they run, and fail, where what they need is missing.
+missing=
+for tool in bun curl python3; do
+  command -v "$tool" >/dev/null || missing+=" $tool"
+done
+if [[ $fast && ! $fake ]]; then
+  echo "=== fake-discord: skipped, as --fast leaves it out; --fake runs it"
+elif [[ $missing && ! $fake ]]; then
+  echo "=== fake-discord: skipped, as these aren't installed:$missing"
+else
+  run fake-discord scripts/test-fake-discord
 fi
 
 # The builds with Matrix: Matrix beside Discord in the window, with its

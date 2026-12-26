@@ -1,6 +1,7 @@
 //! The limits a worker process puts on itself before it reads what others
 //! sent. A decoder's fault, or a file made to take gigabytes, then ends the
-//! worker alone, and what took it over starts no other program.
+//! worker alone, and what took it over starts no other program. A share's
+//! worker, which decodes nobody's stream, has a limit against a leak alone.
 //!
 //! BACKCORD's own process never calls these: they last as long as the process.
 
@@ -8,6 +9,17 @@
 /// video at 10 bits, its decoder's pictures and the shared frames fit.
 #[cfg(windows)]
 const VIDEO_MEMORY: usize = 4 << 30;
+/// The most a worker sharing a screen, camera or video file takes, far past
+/// what one needs, so that a leak ends the share rather than fill the
+/// computer's memory. The largest need is about 8.5 GB: a shared file
+/// decoding, as much as [`VIDEO_MEMORY`]; the clip's 768 MB, as much again of
+/// one being saved and as much of it encoded again; two 8K captures while one
+/// takes the other's place, 133 MB a picture and three each, 0.8 GB; the 4K
+/// pictures on their way, blurred and encoded, 33 MB at most each, under
+/// 0.3 GB; and 1 GB for the graphics driver and the encoder. A 4K screen
+/// shared from the graphics card with blur and no clip takes under 2 GB of it.
+#[cfg(windows)]
+const SHARE_MEMORY: usize = 12 << 30;
 /// The most a file's preview takes to read: a page's scan or two fit.
 const PREVIEW_MEMORY: usize = 2 << 30;
 
@@ -15,8 +27,18 @@ const PREVIEW_MEMORY: usize = 2 << 30;
 /// a video file. On Windows; elsewhere it runs as BACKCORD does.
 pub(crate) fn video() {
     #[cfg(windows)]
-    if let Err(error) = job(VIDEO_MEMORY) {
+    if let Err(error) = job(VIDEO_MEMORY, true) {
         tracing::warn!(%error, "decoding without a memory limit");
+    }
+}
+
+/// Limits this process, a stream worker about to share: its memory alone.
+/// What it starts, if anything, is outside the limit. On Windows; elsewhere
+/// it runs as BACKCORD does.
+pub(crate) fn share() {
+    #[cfg(windows)]
+    if let Err(error) = job(SHARE_MEMORY, false) {
+        tracing::warn!(%error, "sharing without a memory limit");
     }
 }
 
@@ -26,7 +48,7 @@ pub(crate) fn video() {
 pub(crate) fn preview() -> anyhow::Result<()> {
     #[cfg(windows)]
     {
-        job(PREVIEW_MEMORY)?;
+        job(PREVIEW_MEMORY, true)?;
         // Not every setup lets a process lower itself; the limits above
         // stand without it.
         if let Err(error) = low_integrity() {
@@ -49,29 +71,36 @@ pub(crate) fn preview() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Puts this process in a job of its own, with at most `memory` bytes and no
-/// other process in it. The job lasts as long as the process, with no handle
-/// left open to change it by.
+/// Puts this process in a job of its own, with at most `memory` bytes; it
+/// starts no other process if `alone`, and else those it starts are outside
+/// the job. The job lasts as long as the process, with no handle left open to
+/// change it by.
 #[cfg(windows)]
-fn job(memory: usize) -> windows::core::Result<()> {
+fn job(memory: usize, alone: bool) -> windows::core::Result<()> {
     use windows::{
         Win32::{
             Foundation::CloseHandle,
             System::{
                 JobObjects::{
                     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
-                    JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_BASIC_LIMIT_INFORMATION,
-                    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-                    SetInformationJobObject,
+                    JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+                    JOBOBJECT_BASIC_LIMIT_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                    JobObjectExtendedLimitInformation, SetInformationJobObject,
                 },
                 Threading::GetCurrentProcess,
             },
         },
         core::PCWSTR,
     };
+    let others = if alone {
+        JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+    } else {
+        JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
+    };
+    // `ActiveProcessLimit` counts only with its flag.
     let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
         BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
-            LimitFlags: JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+            LimitFlags: JOB_OBJECT_LIMIT_PROCESS_MEMORY | others,
             ActiveProcessLimit: 1,
             ..Default::default()
         },

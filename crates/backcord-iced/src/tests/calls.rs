@@ -135,6 +135,101 @@ fn a_restart_joins_again_muted_and_deafened_as_it_was() {
     }
 }
 
+/// What the file holds once the graphics card was lost for good in a call in
+/// Lounge, muted and deafened.
+fn card_lost_in_lounge() -> crate::layout::Layout {
+    let (mut app, folder) = lounge_to_join();
+    lounge_says(&mut app, true, false, false);
+    lounge_says(&mut app, true, true, false);
+    crate::sync::keep_lost_call(folder.path());
+    crate::layout::flush(folder.path());
+    crate::layout::Layout::read(folder.path())
+}
+
+/// A graphics card lost for good starts BACKCORD again on its own: the call
+/// comes back as it was even with Rejoin Voice off, and Instant Screenshare
+/// shares nothing in it. Any other restart, or one long after, leaves it.
+#[test]
+fn a_call_lost_with_the_graphics_card_comes_back_without_sharing() {
+    use backcord_core::chat::Command as Sent;
+    let kept = card_lost_in_lounge();
+    let lost = kept.lost_call.clone().expect("the call is kept");
+    assert_eq!((&*lost.user, &*lost.room), ("1", "discord:10:14"));
+    let start = |lost| {
+        let (mut app, folder) = lounge_to_join();
+        app.layout.prefs.rejoin_voice = Some(false);
+        app.layout.prefs.instant_screenshare = Some(true);
+        app.layout.hushed.clone_from(&kept.hushed);
+        app.layout.last_voice.clone_from(&kept.last_voice);
+        app.layout.lost_call = lost;
+        app.client.sent.clear();
+        let _ = app.sync();
+        (app, folder)
+    };
+    let (mut app, _folder) = start(Some(lost.clone()));
+    assert_eq!(told_the_call(&mut app), ["join"]);
+    assert_eq!(crate::account::silenced(&app), (true, true));
+    lounge_says(&mut app, true, false, false);
+    assert!(
+        !app.client.sent.iter().any(|sent| matches!(
+            sent,
+            Sent::Voice(voice::Command::GoLive(..) | voice::Command::Video(true))
+        )),
+        "nothing shared or filmed"
+    );
+    assert_eq!(told_the_call(&mut app), ["deafen"]);
+
+    let (mut app, _folder) = start(None);
+    assert!(told_the_call(&mut app).is_empty(), "Rejoin Voice is off");
+    let (mut app, _folder) = start(Some(crate::layout::LostCall { at: 1, ..lost }));
+    assert!(told_the_call(&mut app).is_empty(), "long ago");
+}
+
+/// A DM's call comes back only while someone else is still in it, as an
+/// empty one would ring them, and not while it rings here.
+#[test]
+fn a_dm_call_lost_with_the_graphics_card_comes_back_to_who_is_there() {
+    let lost = card_lost_in_lounge().lost_call;
+    // Lounge as a DM, with those by these ids in its call.
+    let dm = |app: &mut App, people: &[&str], incoming: bool| {
+        change(app, |state| {
+            let room = state
+                .rooms
+                .iter_mut()
+                .find(|room| room.id == "discord:10:14")
+                .map(std::sync::Arc::make_mut)
+                .expect("Lounge");
+            (room.voice, room.direct, room.incoming) = (false, true, incoming);
+            room.capabilities.dm_calls = true;
+            room.people = people
+                .iter()
+                .map(|id| backcord_core::chat::VoicePerson {
+                    id: format!("discord:{id}"),
+                    ..Default::default()
+                })
+                .collect();
+        });
+    };
+    let (mut app, _folder) = lounge_to_join();
+    app.layout.lost_call.clone_from(&lost);
+    app.client.sent.clear();
+    dm(&mut app, &[], false);
+    dm(&mut app, &["1"], false);
+    assert!(told_the_call(&mut app).is_empty(), "nobody else there");
+    dm(&mut app, &["1", "2"], false);
+    assert_eq!(told_the_call(&mut app), ["join"]);
+
+    let (mut app, _folder) = lounge_to_join();
+    app.layout.lost_call = lost;
+    app.client.sent.clear();
+    dm(&mut app, &["2"], true);
+    dm(&mut app, &["2"], false);
+    assert!(
+        told_the_call(&mut app).is_empty(),
+        "it rang: theirs to answer"
+    );
+}
+
 /// Muted in a call, the next one starts muted too, whoever starts it, until
 /// the account's microphone is turned on; another account's isn't muted by
 /// it, nor is its own mute undone by the other.
@@ -2474,14 +2569,22 @@ fn the_full_screen_calls_controls_show_while_the_pointer_moves() {
     // A popup of theirs open keeps them.
     app.call.popup = Some(Popup::Input);
     app.call.stirred = still();
+    let resting = crate::call::stage::controls_resting;
+    assert_eq!(resting(&app), None, "nothing to look for meanwhile");
     let _ = app.update(Message::Call(Event::Rest));
     assert!(app.call.stirred.is_some(), "kept while a popup is open");
     app.call.popup = None;
+    // No message until it has been still long enough.
+    assert!(resting(&app).is_some_and(crate::call::stage::rested));
+    assert!(!crate::call::stage::rested(Instant::now()));
+    app.call.on_controls = true;
+    assert_eq!(resting(&app), None, "they stay under the pointer");
+    app.call.on_controls = false;
     // The large tile full screen has them too.
     let _ = app.update(Message::Call(Event::Theatre(false)));
     let _ = app.update(Message::Call(Event::Focus(Some(0))));
     let _ = app.update(Message::Call(Event::Full(true)));
-    assert!(crate::call::stage::controls_resting(&app));
+    assert!(crate::call::stage::controls_resting(&app).is_some());
 }
 
 /// Disable Video in someone's voice menu stops showing their camera and

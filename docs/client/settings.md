@@ -487,7 +487,9 @@ out of its history (`copy_secret`).
     plug-in runs before the proxy or tunnel is in place (`net::wait_released`).
     A program a plug-in with full access runs is not held back.
   - Calls' sound and video go over UDP straight to Discord unless [Voice
-    Relay](../discord/voice.md) is on. Matrix, in builds with it, connects
+    Relay](../discord/voice.md) is on. In a call that goes so, a notice over
+    the conversation says it once, until Voice Relay is set otherwise
+    (`mr1::say_direct`). Matrix, in builds with it, connects
     straight.
 
   What's fetched from an address a stranger chose (Link Check, page
@@ -566,6 +568,23 @@ out of its history (`copy_secret`).
     Settings or before a call, and a voice message being recorded end. The chat windows lock
     with it, or once they've been idle as long themselves, and open with it;
     a new password or time, or App Lock turned off, reaches them at once.
+    So does a window of another account (Account Windows, Double Call) with no
+    App Lock of its own (`account_lock.rs`). It reads the main window's from
+    `layout.json` two folders up as it starts, so it starts locked, also with
+    the main window closed, and opens with that password written there or in
+    the main window; a main window that starts locked locks those open. One
+    that can't read those settings starts locked too, and reads them again as
+    a password is tried. Its Settings say it goes by the main window's, which
+    is turned off only there; a new password, with the main one's written,
+    gives it an App Lock of its own, and it hears the main one no more. It
+    listens on a named pipe, or off Windows a socket only this account may
+    write to, with a random name it leaves in `app-lock.WORD.link` in its
+    folder. The main window writes there, as it locks, opens or changes its
+    settings, a line of JSON (`account_lock::Told`) with those settings, the
+    salted hash among them, which never goes in an argument, the environment
+    or a log. A line it can't read, or a pipe it can't listen on, locks it; the
+    main window closed or crashed changes nothing, and its own time without
+    use goes on locking it.
     What asks for something from outside waits for the password
     (`app_lock::refuses`, `heard` and `keybind`): shortcuts, dropped files,
     a notification's click and buttons, links and commands of a later start,
@@ -630,7 +649,8 @@ out of its history (`copy_secret`).
   a client mod's hardening plug-in (credits in `THIRD_PARTY.md`) where a
   native client has something to protect; the browser-identity spoofs, Electron's and the CSP have nothing
   to act on here and are left out, and its proxy is Security's. Its logs
-  are read again each second while Security shows. In groups:
+  are looked at each second while Security shows, and read again as they
+  change. In groups:
   - ATTACHMENTS AND EMBEDS: Warn about suspicious attachments is
     Suspicious Files; Block embeds from unknown sites (`block_embeds`,
     `embed_domains`) hides an embed unless every address it names
@@ -953,7 +973,7 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
     its channel), Ignore user, channel or server (added to the fields
     above), and Remove. Clear log asks, then empties it, files and all.
     Open, it looks each second for what another window logged or took out
-    (`message_log::look_again`).
+    (`message_log::look_again`), and is built again only for a change.
 - Show Me Your Name (`show_me_your_name`, with `name_format` for its
   dialog: Name (username), Name (display name) or Name (display name,
   username)), Show Roles in Chat (`roles_in_chat`) and Staff Tags

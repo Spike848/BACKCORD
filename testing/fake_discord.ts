@@ -3325,6 +3325,11 @@ function heldForMfa(req: Request): Response | null {
   }, 401);
 }
 
+/** How many of "Server"'s people aren't offline, Alice among them. */
+function onlineCount(): number {
+  return Object.values(users).filter((user) => (presences[user.id]?.status ?? "offline") !== "offline").length;
+}
+
 /** "Server"'s profile, as GET /guilds/{id}/profile answers. */
 function guildProfile() {
   return {
@@ -3333,7 +3338,7 @@ function guildProfile() {
     icon_hash: serverSettings.icon,
     description: serverSettings.description,
     member_count: Object.keys(users).length,
-    online_count: 1,
+    online_count: onlineCount(),
     brand_color_primary: serverSettings.brand_color_primary,
     banner_hash: null,
     game_application_ids: [],
@@ -9041,9 +9046,6 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   if (method === "GET" && (m = path.match(/^\/guilds\/(\d+)\/preview$/))) {
     if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
     const { properties } = guild();
-    const around = Object.values(users).filter(
-      (user) => (presences[user.id]?.status ?? "offline") !== "offline",
-    );
     return json({
       id: GUILD,
       name: properties.name,
@@ -9055,7 +9057,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       emojis: guild().emojis,
       stickers: guild().stickers,
       approximate_member_count: Object.keys(users).length,
-      approximate_presence_count: around.length,
+      approximate_presence_count: onlineCount(),
     });
   }
 

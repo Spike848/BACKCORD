@@ -1,8 +1,9 @@
 //! Stalking's page (`backcord_core::stalking`), a port of a client mod's
 //! Stalker plug-in (credits in THIRD_PARTY.md), laid out as Backy's other
 //! pages: its hero and tags; the monitoring warning; Stalker's settings,
-//! each with its own words and default, and Open Stalking Folder; the
-//! targets, written as user ids apart by commas or chosen from a person's
+//! each with its own words and default, Open Stalking Folder and Export
+//! Logs, which saves the logs, sealed on disk, as plain JSON where the
+//! person chooses; the targets, written as user ids apart by commas or chosen from a person's
 //! menu (Stalk and Unstalk); and the log viewer, its entries searched.
 //! Turning it on the first time asks first, with the same warning.
 
@@ -98,6 +99,10 @@ pub enum Event {
     Unstalk(String),
     Query(String),
     OpenFolder,
+    /// Asks where to save the logs in the clear, and saves them there.
+    Export,
+    /// How that went, in words; none when it was cancelled.
+    Exported(Option<String>),
 }
 
 fn message(event: Event) -> Message {
@@ -185,9 +190,63 @@ pub fn update(stalking: &mut Stalking, event: Event, cx: &mut Cx<'_>) -> Task<Me
                 crate::browser::open_folder(&folder);
             }
         }
+        Event::Export => return export(),
+        Event::Exported(words) => exported(words, cx),
     }
     stalking.fresh();
     Task::none()
+}
+
+/// Asks where to save the logs, in Downloads unless another folder is
+/// chosen, and writes them there as plain JSON.
+fn export() -> Task<Message> {
+    let folder = backcord_core::chat_export::downloads();
+    Task::perform(
+        async move {
+            let mut asked = crate::file_dialog::new()
+                .set_title(tr("Export Stalking logs"))
+                .set_file_name("stalking-logs.json")
+                .add_filter("JSON", &["json"]);
+            if let Some(folder) = folder {
+                asked = asked.set_directory(folder);
+            }
+            let path = asked.save_file().await?.path().to_owned();
+            let written = tokio::task::spawn_blocking({
+                let path = path.clone();
+                move || stalking::export_logs(&path).map_err(|error| error.to_string())
+            })
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()));
+            Some(export_words(&path, written))
+        },
+        |words| message(Event::Exported(words)),
+    )
+}
+
+/// What's said of an export to `path`: where it is and whether some of the
+/// logs couldn't be read, or why there's none.
+fn export_words(path: &std::path::Path, written: Result<stalking::Exported, String>) -> String {
+    match written {
+        Ok(done) => {
+            let words = t(format!("Stalking logs exported to {}", path.display()));
+            if done.missed == 0 {
+                return words;
+            }
+            let missed = t(format!(
+                "{} log files couldn't be read whole: what they lack isn't in it.",
+                done.missed
+            ));
+            format!("{words}. {missed}")
+        }
+        Err(error) => t(format!("Could not export the Stalking logs: {error}")),
+    }
+}
+
+/// Tells how an export went, on the page or after it closed.
+pub fn exported(words: Option<String>, cx: &mut Cx<'_>) {
+    if let Some(words) = words {
+        cx.dispatch(backcord_core::application::Action::Notice(words));
+    }
 }
 
 /// The page's look for changes: the logs read again once written.
@@ -283,15 +342,15 @@ pub fn page<'a>(stalking: &'a Stalking, cx: Ctx<'a>) -> Vec<Element<'a, Message>
             ],
         ),
         warning(cx),
-        settings_panel(on, cx),
+        settings_panel(on, !stalking.entries.is_empty(), cx),
         targets_panel(cx),
         log(stalking, logging, cx),
     ]
 }
 
-/// Stalker's settings: its switch, each of its own with its words, and
-/// Open Stalking Folder.
-fn settings_panel<'a>(on: bool, cx: Ctx<'a>) -> Element<'a, Message> {
+/// Stalker's settings: its switch, each of its own with its words, Open
+/// Stalking Folder and, with something `logged`, Export Logs.
+fn settings_panel<'a>(on: bool, logged: bool, cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let look = cx.look;
     let prefs = &cx.layout.prefs;
@@ -329,23 +388,35 @@ fn settings_panel<'a>(on: bool, cx: Ctx<'a>) -> Element<'a, Message> {
             .view(look),
         );
         if each == Switch::EnableLogging {
-            body = body.push(
-                row![
-                    text(tr("Open the Stalking data folder."))
-                        .size(13)
-                        .color(theme.muted)
-                        .width(Length::Fill),
-                    action(
-                        theme,
-                        tr("Open Stalking Folder"),
-                        Kind::Plain,
-                        stalking::folder().map(|_| message(Event::OpenFolder)),
-                    )
-                    .small(),
-                ]
-                .spacing(14)
-                .align_y(Alignment::Center),
-            );
+            if value && stalking::locked() {
+                body = body.push(form::note(
+                    theme,
+                    tr(
+                        "The system's credential store gives no key: nothing is logged now, and the logs kept can't be read.",
+                    ),
+                ));
+            }
+            for (words, name, pressed) in [
+                (
+                    tr("Open the Stalking data folder: its files are encrypted."),
+                    tr("Open Stalking Folder"),
+                    stalking::folder().map(|_| Event::OpenFolder),
+                ),
+                (
+                    tr("Save the logs as readable JSON, not encrypted, where you choose."),
+                    tr("Export Logs"),
+                    logged.then_some(Event::Export),
+                ),
+            ] {
+                body = body.push(
+                    row![
+                        text(words).size(13).color(theme.muted).width(Length::Fill),
+                        action(theme, name, Kind::Plain, pressed.map(message)).small(),
+                    ]
+                    .spacing(14)
+                    .align_y(Alignment::Center),
+                );
+            }
         }
     }
     kit::panel(theme, body)

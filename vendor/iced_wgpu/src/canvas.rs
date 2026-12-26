@@ -98,6 +98,15 @@ impl Pace {
         self.fresh = true;
     }
 
+    /// The next frame comes this long after the last. Frames so far apart
+    /// that a canvas would go between them don't ask for one: it would be
+    /// made for each and used once.
+    fn after(&mut self, wait: Duration) {
+        if wait >= KEPT {
+            self.row = 0;
+        }
+    }
+
     /// The way of a frame that changes `little` of the last one, or not,
     /// with a `canvas` there or without.
     ///
@@ -195,6 +204,8 @@ struct Held {
 #[derive(Default)]
 pub(crate) struct Canvas {
     pace: Pace,
+    /// When the last frame came.
+    last: Option<Instant>,
     held: Arc<Mutex<Held>>,
     /// Wakes the thread; let go of, it ends the thread, which holds the
     /// device: Direct3D 12 makes no new one on a card while a lost one is
@@ -231,6 +242,10 @@ impl Canvas {
         seen: Seen,
         little: bool,
     ) -> Option<(Way, wgpu::Texture, Arc<Ground>)> {
+        let now = Instant::now();
+        if let Some(last) = self.last.replace(now) {
+            self.pace.after(now.saturating_duration_since(last));
+        }
         let mut held = lock(&self.held);
         let fits = |canvas: &wgpu::Texture| {
             (canvas.width(), canvas.height())
@@ -829,17 +844,18 @@ impl Renderer {
                     images += 1;
                 }
 
-                if !layer.text.is_empty() {
+                let words = layer.text.borrow();
+                if !words.is_empty() {
                     texts += match seen {
                         Some(seen) => self.text.render(
                             &self.engine.text_pipeline,
                             &self.text_viewport,
                             texts,
-                            &layer.text,
+                            &words,
                             seen,
                             &mut pass,
                         ),
-                        None => crate::text::groups(&layer.text),
+                        None => crate::text::groups(&words),
                     };
                 }
             }

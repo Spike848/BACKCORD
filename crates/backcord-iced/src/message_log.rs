@@ -209,11 +209,22 @@ fn with_id(text: Option<&str>, id: &str) -> String {
     }
 }
 
-/// Looks for changes to the log while the window is open.
+/// Looks for changes to the log while the window is open: only one has it
+/// built again.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
-    app.message_log
-        .is_some()
-        .then(|| iced::time::every(EVERY).map(|_| message(Event::Tick)))
+    let version = app.message_log.as_ref()?.version;
+    Some(
+        iced::time::every(EVERY)
+            .with(version)
+            .filter_map(|(shown, _)| looked(shown)),
+    )
+}
+
+/// A look at the log, whose version `shown` shows. The main window logs, a
+/// chat window removes and clears: each shows what the other did.
+fn looked(shown: u64) -> Option<Message> {
+    message_log::look_again();
+    (message_log::version() != shown).then(|| message(Event::Tick))
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -235,9 +246,6 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::ctx::cx!(app).request(Request::Focus(Focus::Default));
         }
         Event::Tick => {
-            // The main window logs, a chat window removes and clears: each
-            // shows what the other did.
-            message_log::look_again();
             if let Some(shown) = &mut app.message_log
                 && shown.version != message_log::version()
             {
@@ -583,6 +591,15 @@ fn entry_view<'a>(entry: &'a Entry, twelve_hour: bool, ctx: Ctx<'a>) -> Element<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A look that finds the log as it's shown builds nothing again.
+    #[test]
+    fn only_a_changed_log_is_shown_again() {
+        let version = message_log::version();
+        assert!(looked(version.wrapping_sub(1)).is_some());
+        // Other tests may log meanwhile.
+        assert!((0..100).any(|_| looked(message_log::version()).is_none()));
+    }
 
     #[test]
     fn adds_an_id_to_a_field_once() {

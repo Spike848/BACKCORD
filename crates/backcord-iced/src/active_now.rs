@@ -624,11 +624,12 @@ fn active_row<'a>(ctx: crate::ctx::Ctx<'a>, entry: &'a CardRow) -> Element<'a, M
         && let Some(start) = entry.start
     {
         words = words.push(
-            crate::widgets::live_text(std::time::Duration::from_secs(1), move || {
+            crate::widgets::part_text(std::time::Duration::from_secs(1), move || {
                 backcord_iced_kit::i18n::t(elapsed(
                     (backcord_core::clock::now_ms() / 1000).saturating_sub(start),
                 ))
             })
+            .filling(0.0)
             .size(12)
             .color(theme.muted),
         );

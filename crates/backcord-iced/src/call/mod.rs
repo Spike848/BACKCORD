@@ -228,6 +228,9 @@ pub struct Call {
     /// The call was connected as the window last looked: it unmutes or
     /// deafens on joining once.
     pub ready: bool,
+    /// How Voice Relay was set as the person was told that calls go around
+    /// the proxy (`mr1.rs`): told again only once it's set otherwise.
+    pub direct_said: Option<crate::mr1::RelaySet>,
     /// Whose call it is ([`crate::account::whose`]), and how they were
     /// muted and deafened as last seen in it.
     pub hushed: Option<(String, crate::layout::Hushed)>,
@@ -1240,7 +1243,11 @@ pub fn call_sync(app: &mut App) {
     let ready = voice_ready(voice);
     if ready && !app.call.ready {
         let (unmuted, deafened) = crate::account::joins(app);
-        let (not_sharing, quality) = (voice.sharing.is_none(), voice.quality);
+        // A call back after a restart nobody asked for shares nothing by
+        // itself, whatever was shared before.
+        let back = app.shell.lost_call_back.take();
+        let back = back.is_some() && back == voice.room;
+        let (not_sharing, quality) = (voice.sharing.is_none() && !back, voice.quality);
         app.call.hushed = crate::account::whose(app.client.state())
             .map(|user| (user.to_owned(), crate::layout::Hushed::of(voice)));
         if deafened {
@@ -1304,6 +1311,7 @@ pub fn call_sync(app: &mut App) {
     crate::call::stage::keep_focus(app);
     crate::call::dock::time_call(app);
     microphone_notice::follow(app);
+    crate::mr1::say_direct(app);
     crate::call::dock::time_people(app);
     ring(app);
     crate::call::stage::place_videos(app);

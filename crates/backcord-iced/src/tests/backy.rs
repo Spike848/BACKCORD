@@ -779,6 +779,28 @@ fn stalking_asks_first_then_stalks_from_the_menu_and_tells_without_asking_discor
     assert!(app.client.sent.is_empty(), "nothing asked of Discord");
 }
 
+/// Stalking's logs are sealed on disk: the page offers them in the clear, and
+/// says how that went even once Settings are closed.
+#[test]
+fn stalkings_logs_are_exported_and_the_answer_outlives_the_page() {
+    use crate::backy::StalkingEvent as Stalk;
+
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Stalking);
+    assert!(shows(&app, "Open Stalking Folder"));
+    assert!(shows(&app, "Export Logs"));
+    let said = |app: &App| app.client.state().notice.clone();
+    let before = said(&app);
+    let exported = |words: Option<&str>| Event::Stalking(Stalk::Exported(words.map(Into::into)));
+    backy(&mut app, exported(None));
+    assert_eq!(said(&app), before, "cancelled, it says nothing");
+    backy(&mut app, exported(Some("on the page")));
+    assert_eq!(said(&app).as_deref(), Some("on the page"));
+    let _ = app.update(Message::Settings(SettingsEvent::Close));
+    backy(&mut app, exported(Some("after it")));
+    assert_eq!(said(&app).as_deref(), Some("after it"));
+}
+
 /// Backy Scanner's Export and analyse runs Member Export's export of a
 /// chosen server (its profile requests, then its file) and reads the
 /// export back in; Import an export reads in one made before. Both feed

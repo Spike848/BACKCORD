@@ -712,6 +712,7 @@ fn redraw(app: &App) {
 }
 
 mod account_left;
+mod account_lock;
 mod arrange;
 mod auto_purge;
 mod backy;

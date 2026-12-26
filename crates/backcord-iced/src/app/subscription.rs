@@ -98,6 +98,8 @@ impl App {
         subscriptions.extend(crate::memory_table::subscription());
         // How the account was left muted and deafened in a chat window.
         subscriptions.extend(crate::chatwin::subscription());
+        // App Lock in the main window, for an account's window.
+        subscriptions.extend(crate::account_lock::subscription(self));
         // Message Logger's log, read again as it changes while it shows.
         subscriptions.extend(crate::message_log::subscription(self));
         // Backy Scanner's history, read again as it changes while it shows.
@@ -136,9 +138,9 @@ impl App {
         backcord_core::mq5_mpris::set_on(media);
         backcord_core::local_media::watch(island || media);
         // The title bar's performance readout reads each second while the
-        // window is in front, and seldom while it only shows; it redraws itself (`window_bar.rs`).
-        let perf =
-            self.layout.prefs.perf_bar != Some(false) && shown && backcord_core::perf::SUPPORTED;
+        // window is in front, and seldom while it only shows; what it reads
+        // has it drawn again (`window_bar::follow_readings`).
+        let perf = shown && backcord_core::perf::SUPPORTED && crate::window_bar::has_readout(self);
         backcord_core::perf::set_slow(!self.shell.focused);
         backcord_core::perf::watch(perf);
         // Each looks every second and builds the window again only when
@@ -151,15 +153,6 @@ impl App {
         } else {
             // Shown again, its first look counts as something new.
             PLAYED.store(UNSEEN, Ordering::Relaxed);
-        }
-        // Until the readout's first reading is there: after that it redraws
-        // itself with no message.
-        if perf && backcord_core::perf::now().is_none() {
-            subscriptions.push(iced::time::every(Duration::from_secs(1)).filter_map(|_| {
-                backcord_core::perf::now()
-                    .is_some()
-                    .then_some(Message::Island(crate::island::Event::Tick))
-            }));
         }
         // Fake Typing: "typing…" in the open channel, again and again.
         if self.layout.prefs.fake_typing.unwrap_or(false) {
@@ -393,10 +386,14 @@ impl App {
         }
         // The call full screen's controls, while they show: they go once
         // the pointer has been still a while.
-        if shown && crate::call::stage::controls_resting(self) {
+        if shown && let Some(stirred) = crate::call::stage::controls_resting(self) {
             subscriptions.push(
                 iced::time::every(crate::call::stage::REST_BEAT)
-                    .map(|_| Message::Call(crate::call::Event::Rest)),
+                    .with(stirred)
+                    .filter_map(|(stirred, _)| {
+                        crate::call::stage::rested(stirred)
+                            .then_some(Message::Call(crate::call::Event::Rest))
+                    }),
             );
         }
         subscriptions.extend(crate::arrange::arrange_subscription(self));

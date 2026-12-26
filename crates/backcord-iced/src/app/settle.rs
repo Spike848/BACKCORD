@@ -287,6 +287,8 @@ impl App {
         }
         // App Lock's settings changed: the chat windows lock by them too.
         crate::chatwin::tell_lock_set(self);
+        // And the other accounts' windows.
+        crate::account_lock::tell_set(self);
         // Hidden from a stream here, they hide too.
         crate::chatwin::tell_proof(self);
         // How the account was left muted, for a call begun in one of them.

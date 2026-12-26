@@ -1343,7 +1343,7 @@ fn pause_chip<'a>(theme: &Theme, label: &'static str, until: Option<u64>) -> Ele
     let mut words = row![text(label).size(14).font(MEDIUM).color(theme.text)].spacing(6);
     if let Some(until) = until.filter(|until| *until != u64::MAX) {
         words = words.push(
-            crate::widgets::live_text(Duration::from_secs(1), move || {
+            crate::widgets::part_text(Duration::from_secs(1), move || {
                 time_left(until.saturating_sub(clock::now_ms() / 1000))
             })
             .size(14)
@@ -1479,9 +1479,10 @@ pub(crate) fn invite_row<'a>(
         cell(uses, Font::MONOSPACE, ink(theme.text), INVITE_COLUMNS[2].1),
         // It counts down by itself, each second: no message, no view.
         container(
-            crate::widgets::live_text(std::time::Duration::from_secs(1), move || {
+            crate::widgets::part_text(std::time::Duration::from_secs(1), move || {
                 countdown(expires, clock::now_ms() / 1000)
             })
+            .filling(0.0)
             .size(14)
             .font(Font::MONOSPACE)
             .color(ink(theme.text)),

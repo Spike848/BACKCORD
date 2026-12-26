@@ -2424,11 +2424,23 @@ and stage changes log with logVoiceStateChanges. A target's MESSAGE_CREATE,
 heard from Surveillance's feed (`live_watch::on_event`), logs with
 logMessages, its first 100 characters with logMessagePreview. Notices go
 to BACKCORD's notifications titled Stalking (none in Do Not Disturb). The
-logs are Stalker's: a JSON array a day per target,
-`Stalking/<account id>/@username_userid/stalker-log-YYYY-MM-DD.json`
-beside the account cache, appended in place; **Open Stalking Folder**
-opens it, and the section's **Stalking log** reads the newest 2,000
-entries back, newest first, searched by name, event, channel or server.
+logs hold Stalker's entries, a file a day per target,
+`Stalking/<account id>/@username_userid/stalker-log-YYYY-MM-DD.sealed`
+beside the account cache. Each entry is sealed on its own with the key the
+cache's files are, in the OS credential store (`cache/entry_log.rs`), and
+added after the others, which aren't written again: a write cut short loses
+its entry alone, and the day goes on in `…-1.sealed`. The folders' and
+files' names (whom, and which day) are in the clear. Without the key nothing
+is logged, and the page says so. A plain log, Stalker's JSON array in
+`stalker-log-YYYY-MM-DD.json`, is read too; once the account is known each
+is sealed beside as `….json.sealed`, and deleted once that is on disk and
+reads back the same. One that can't be sealed, or isn't a JSON array, stays
+as it is. **Open Stalking Folder** opens the folder, where the logs can be
+deleted; **Export Logs** asks where, and saves every entry there in the
+clear, as one JSON array in Stalker's shape, the oldest first. Logging out
+of an account leaves its logs. The section's **Stalking log** reads the
+newest 2,000 entries back, newest first, searched by name, event, channel
+or server.
 
 ### Backy Send Trail
 

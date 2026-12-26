@@ -1444,6 +1444,11 @@ Four plug-ins in Plugins → Voice, each off until turned on
   only is on. Go Live's worker is told the proxy, the encrypted DNS and the
   relay as it starts (`net::for_worker`). So is an account's own window,
   which keeps that relay unless it has its own relay, proxy or tunnel on.
+  With a proxy or tunnel on, the first call whose sound and video go straight
+  says so in a notice (`mr1::say_direct`): with the relay off, with no server
+  for it, or once it failed, for a stream too, whose worker reports it
+  (`Report::Traffic`). The call connects meanwhile as ever. It isn't said
+  again until BACKCORD starts again or Voice Relay is set otherwise.
 
 ## Troubleshooting
 

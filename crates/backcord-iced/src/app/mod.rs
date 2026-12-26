@@ -742,12 +742,18 @@ impl App {
         let frames = Task::batch([
             video::follow(app.video.clone(), Message::Frames),
             crate::call::lights::follow(|| Message::Call(crate::call::Event::Speakers)),
+            crate::window_bar::follow_readings(|| Message::Island(crate::island::Event::Tick)),
             Task::run(message::fitted(fitted), Message::Fitted),
         ]);
         crate::colour_theme::start(&mut app);
         // App Lock: with a password, BACKCORD starts locked. Before the first
         // sync, which may open chat windows again: they'd be told it's open.
+        // An account's window may go by the main one's.
+        crate::account_lock::start(&mut app);
         let lock = crate::app_lock::shut(&mut app);
+        if app.lock.locked {
+            crate::account_lock::tell(&app, crate::account_lock::Told::Lock);
+        }
         let sync = app.sync();
         // The sign-in screen's first field takes the keys.
         let focus = if crate::signin::workspace(&app) {

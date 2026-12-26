@@ -1,6 +1,7 @@
 //! Stalking, as Stalker's own tests and its settings say: who tells and
 //! what logs, each switch honoured, those not stalked left out, and the
-//! log files written as Stalker's `native.ts` writes them.
+//! log files sealed, read back and exported as Stalker's `native.ts` writes
+//! them.
 
 use serde_json::json;
 
@@ -367,39 +368,108 @@ fn messages_log_only_while_logged_with_or_without_their_preview() {
     assert!(out.notices.is_empty());
 }
 
+/// A key of the tests' own.
+fn key(byte: u8) -> LogKey {
+    LogKey::from([byte; 32])
+}
+
+/// An entry of the person "1" at `at`.
+fn entry(at: u64, details: &str) -> Entry {
+    let mut entry = Entry::new(at, "1", "a/n:n", "status_change", details.to_owned());
+    entry.metadata.insert("guildId".into(), Value::Null);
+    entry
+}
+
+/// 2025-12-06T05:46:40Z.
+const DAY: u64 = 1_765_000_000_000;
+
+fn details(entries: &[Entry]) -> Vec<&str> {
+    entries.iter().map(|entry| entry.details.as_str()).collect()
+}
+
 #[test]
-fn logs_are_json_arrays_a_day_in_each_target_s_folder() {
+fn logs_are_sealed_a_day_in_each_target_s_folder() {
     let folder = tempfile::tempdir().unwrap();
-    let at = 1_765_000_000_000; // 2025-12-06T05:46:40Z
-    let entry = |details: &str| {
-        let mut entry = Entry::new(at, "1", "a/n:n", "status_change", details.to_owned());
-        entry.metadata.insert("guildId".into(), Value::Null);
-        entry
-    };
-    append(folder.path(), &entry("one")).unwrap();
-    append(folder.path(), &entry("two")).unwrap();
+    append(folder.path(), &key(1), &entry(DAY, "one")).unwrap();
+    append(folder.path(), &key(1), &entry(DAY + 1, "two")).unwrap();
     let file = folder
         .path()
         .join("@a_n_n_1")
-        .join("stalker-log-2025-12-06.json");
-    let written: Vec<Value> =
-        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    assert_eq!(written.len(), 2);
+        .join("stalker-log-2025-12-06.sealed");
+    let written = std::fs::read(&file).unwrap();
+    for words in ["userId", "status_change", "guildId"] {
+        assert!(
+            !written
+                .windows(words.len())
+                .any(|window| window == words.as_bytes()),
+            "{words} in the clear"
+        );
+    }
+    let read = read_logs(folder.path(), Some(&key(1)), 10);
+    assert_eq!(details(&read), ["two", "one"]);
+    assert_eq!(read[1], entry(DAY, "one"));
+    assert!(read.iter().all(|entry| entry.matches("a/n")));
+    // Without their key none reads, and they stay.
+    assert!(read_logs(folder.path(), None, 10).is_empty());
+    assert!(read_logs(folder.path(), Some(&key(2)), 10).is_empty());
+    assert_eq!(std::fs::read(&file).unwrap(), written);
+    // An entry cut short takes no other with it.
+    std::fs::write(&file, &written[..written.len() - 3]).unwrap();
+    append(folder.path(), &key(1), &entry(DAY + 2, "three")).unwrap();
+    let read = read_logs(folder.path(), Some(&key(1)), 10);
+    assert_eq!(details(&read), ["three", "one"]);
+    assert_eq!(sanitize("a\\b?c*d|e<f>g:h\"i'j"), "a_b_c_d_e_f_g_h_i_j");
+}
+
+#[test]
+fn plain_logs_are_read_then_sealed_with_nothing_lost() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("9");
+    let target = folder.join("@a_n_n_1");
+    std::fs::create_dir_all(&target).unwrap();
+    let plain = target.join("stalker-log-2025-12-06.json");
+    let text = serde_json::to_string(&[entry(DAY, "one"), entry(DAY + 1, "two")]).unwrap();
+    std::fs::write(&plain, &text).unwrap();
+    // One that isn't a log stays as it is.
+    let nonsense = target.join("stalker-log-2025-12-05.json");
+    std::fs::write(&nonsense, "nonsense").unwrap();
+    assert_eq!(details(&read_logs(&folder, None, 10)), ["two", "one"]);
+
+    append(&folder, &key(1), &entry(DAY + 2, "three")).unwrap();
+    assert_eq!(seal_plain_logs(root.path(), &key(1)), 1);
+    assert!(!plain.exists());
+    assert_eq!(std::fs::read_to_string(&nonsense).unwrap(), "nonsense");
+    let all = ["three", "two", "one"];
+    assert_eq!(details(&read_logs(&folder, Some(&key(1)), 10)), all);
+
+    // Closed before the plain one went: nothing shows twice.
+    std::fs::write(&plain, &text).unwrap();
+    assert_eq!(details(&read_logs(&folder, Some(&key(1)), 10)), all);
+    assert_eq!(seal_plain_logs(root.path(), &key(1)), 1);
+    assert_eq!(details(&read_logs(&folder, Some(&key(1)), 10)), all);
+}
+
+#[test]
+fn an_export_is_a_plain_json_array_of_every_entry() {
+    let folder = tempfile::tempdir().unwrap();
+    let logs = folder.path().join("9");
+    let day = 24 * 60 * 60 * 1000;
+    append(&logs, &key(1), &entry(DAY + day, "three")).unwrap();
+    append(&logs, &key(1), &entry(DAY, "one")).unwrap();
+    append(&logs, &key(1), &entry(DAY + 1, "two")).unwrap();
+    let to = folder.path().join("out.json");
+    let done = export(&logs, Some(&key(1)), &to).unwrap();
+    assert_eq!((done.entries, done.missed), (3, 0));
+    let text = std::fs::read_to_string(&to).unwrap();
+    let written: Vec<Value> = serde_json::from_str(&text).unwrap();
     assert_eq!(written[0]["userId"], "1");
     assert_eq!(written[0]["timestamp"], "2025-12-06T05:46:40.000Z");
-    assert_eq!(written[1]["details"], "two");
     assert!(written[0].get("channelName").is_none());
-    let read = read_logs(folder.path(), 10);
-    assert_eq!(read.len(), 2);
-    assert!(read.iter().all(|entry| entry.matches("a/n")));
-    assert!(read[0].matches("two") != read[1].matches("two"));
-    // A file that isn't an array is left as it is.
-    std::fs::write(&file, "nonsense").unwrap();
-    assert!(append(folder.path(), &entry("three")).is_err());
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "nonsense");
-    // An empty array takes its first.
-    std::fs::write(&file, "[\n]\n").unwrap();
-    append(folder.path(), &entry("four")).unwrap();
-    assert_eq!(read_logs(folder.path(), 10)[0].details, "four");
-    assert_eq!(sanitize("a\\b?c*d|e<f>g:h\"i'j"), "a_b_c_d_e_f_g_h_i_j");
+    let read: Vec<Entry> = serde_json::from_str(&text).unwrap();
+    assert_eq!(details(&read), ["one", "two", "three"]);
+    // What couldn't be read is told of, and an empty one is an array still.
+    let done = export(&logs, None, &to).unwrap();
+    assert_eq!((done.entries, done.missed), (0, 2));
+    let none: Vec<Value> = serde_json::from_slice(&std::fs::read(&to).unwrap()).unwrap();
+    assert!(none.is_empty());
 }

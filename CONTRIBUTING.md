@@ -31,8 +31,9 @@ scripts/test-fake-discord
 `scripts/check` runs formatting, doc links, Clippy, the tests and a smoke run of
 the default build. It enters the dev shell when Nix is installed, and uses your
 own tools otherwise. Its steps run one after another, as two compiles at once
-can run a machine out of memory. Add `--matrix` when you change code that
-Matrix shares.
+can run a machine out of memory. Without `--fast` it runs the Discord service
+tests too, and `--fast --fake` does as well. Add `--matrix` when you change
+code that Matrix shares.
 
 `scripts/test-fake-discord` runs the Discord service tests against
 `testing/fake_discord.ts`, and needs Bun, Python and curl. Run it when you change

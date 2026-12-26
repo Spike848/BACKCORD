@@ -303,6 +303,11 @@ impl Renderer {
         let text = &self.engine.text_pipeline;
         text.limit(moving.then_some(LETTERS_A_FRAME));
         swap::presented();
+        // New words among them: the letters are prepared, those that stayed
+        // kept.
+        if swap::words_next() {
+            self.prepared = None;
+        }
         let mut changed = self.canvas.is_some().then(Vec::new);
         swap::apply(self.layers.iter(), changed.as_mut());
         let encoder = self.draw(clear_color, frame, viewport, changed);
@@ -593,7 +598,7 @@ impl Renderer {
                 timing::add("pictures", started);
             }
 
-            if !layer.text.is_empty() {
+            if !layer.text.borrow().is_empty() {
                 let started = std::time::Instant::now();
                 let prepare_span = debug::prepare(debug::Primitive::Text);
 
@@ -604,7 +609,7 @@ impl Renderer {
                     &self.text_viewport,
                     encoder,
                     &mut self.staging_belt,
-                    &layer.text,
+                    &layer.text.borrow(),
                     layer.bounds,
                     Transformation::scale(scale_factor),
                     still,
@@ -868,13 +873,13 @@ impl Renderer {
                 image_layer += 1;
             }
 
-            if !layer.text.is_empty() {
+            if !layer.text.borrow().is_empty() {
                 let render_span = debug::render(debug::Primitive::Text);
                 text_layer += self.text.render(
                     &self.engine.text_pipeline,
                     &self.text_viewport,
                     text_layer,
-                    &layer.text,
+                    &layer.text.borrow(),
                     scissor_rect,
                     &mut render_pass,
                 );

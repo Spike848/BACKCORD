@@ -392,12 +392,16 @@ fn a_watched_streams_measures_publish_nothing() {
             .any(|video| video.user == user && video.kbps == 2500),
         "the details read it"
     );
-    let traffic = Report::Traffic {
+    let traffic = |straight| Report::Traffic {
         sent_kbps: 1,
         received_kbps: 2,
         tasks: Vec::new(),
+        straight,
     };
-    assert!(beyond_measures(user, traffic).is_none());
+    assert!(beyond_measures(user, traffic(false)).is_none());
+    // Voice Relay failing is told once.
+    assert!(beyond_measures(user, traffic(true)).is_some());
+    assert!(beyond_measures(user, traffic(true)).is_none());
     assert!(matches!(
         beyond_measures(user, Report::Streaming),
         Some(Report::Streaming)

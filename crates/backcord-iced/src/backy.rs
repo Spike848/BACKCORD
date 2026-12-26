@@ -372,11 +372,16 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
 /// One of Backy's events come after Settings closed, its page gone with
 /// them: Export and analyse done still reads its members in, keeping its
 /// run, and saves its file, rather than losing the profiles it spent
-/// minutes asking for. The rest are the page's own, and go with it.
+/// minutes asking for; and Stalking's export says how it went. The rest are
+/// the page's own, and go with it.
 pub fn closed(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
     match event {
         Event::Mutual(event @ (mutual::Event::Collected(..) | mutual::Event::Exported(..))) => {
             mutual::update(&mut mutual::Mutual::default(), event, cx)
+        }
+        Event::Stalking(stalking::Event::Exported(words)) => {
+            stalking::exported(words, cx);
+            Task::none()
         }
         _ => Task::none(),
     }

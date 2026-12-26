@@ -3854,7 +3854,7 @@ async fn a_server_tags_card_shows_its_servers_profile() {
         .expect("its profile");
     assert_eq!(shown.name, "Server");
     assert!(shown.icon.is_some());
-    assert_eq!(shown.online, Some(1));
+    assert_eq!(shown.online, Some(3), "Dave is offline");
 }
 
 #[tokio::test(flavor = "multi_thread")]

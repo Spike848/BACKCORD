@@ -6,8 +6,10 @@
   `cargo test --profile fast -p backcord-core history`; incremental builds take
   seconds. Run `scripts/check --fast` once, before the last commit of a piece
   of work, not before each commit. It enters the dev shell itself and checks
-  the default build, the window with Discord; `--matrix` adds the builds with
-  Matrix, for changes to code Matrix shares and before a release. It prints
+  the default build, the window with Discord; `--fake` adds the Discord
+  service tests, and `--matrix` the builds with Matrix, for changes to code
+  Matrix shares. Before a release, run `scripts/check --matrix`: without
+  `--fast` it runs the Discord service tests too. It prints
   each step's time. Its steps run one after another: running compiles
   together ran the machine out of memory.
 - In a new worktree, run `scripts/warm-worktree` before building. It copies
@@ -28,8 +30,8 @@
   working, run the tests of the area you changed by name (`forum`,
   `calls_in_dms`), a second or so each. Run the whole suite, about 30 s, once
   before the last commit of work on `crates/backcord-discord`,
-  `discord_text` or `testing/fake_discord.ts`; `scripts/check` doesn't run
-  it. Matrix and LiveKit: `scripts/test-stack up`.
+  `discord_text` or `testing/fake_discord.ts`, by itself or with
+  `scripts/check --fast --fake`. Matrix and LiveKit: `scripts/test-stack up`.
 - Where code lives, and how a UI change flows from the window to
   `application/`: `docs/architecture.md`. Changing the window
   (`crates/backcord-iced`, its kit `crates/backcord-iced-kit`): where an

@@ -150,6 +150,49 @@ fn relay(prefs: &Prefs) -> (mr1_relay::Mode, Option<String>) {
     (mode, Some(server))
 }
 
+/// How Voice Relay is set: its mode and its own server.
+pub type RelaySet = (mr1_relay::Mode, Option<String>);
+
+/// Said in a call with a proxy or VLESS Tunnel on and Voice Relay off.
+const GOES_DIRECT: &str = "Sound and video of calls and streams go straight to Discord, not through your proxy or tunnel. Voice Relay, in Settings → Plugins, can send them through a SOCKS5 proxy or VLESS Tunnel.";
+/// The same with it on, but with no server or one that failed.
+const RELAY_FAILED: &str = "Voice Relay isn't carrying this call or stream: its sound and video go straight to Discord, not through your proxy or tunnel. Check its server in Settings → Plugins.";
+
+/// In a call while Discord goes through a proxy or tunnel, says once that
+/// the call's sound and video, and its streams', don't. The call goes on.
+pub fn say_direct(app: &mut App) {
+    let open = backcord_core::discord::network_closed().is_none();
+    if open && backcord_core::discord::proxied() {
+        say_direct_as(app, mr1_relay::current(), mr1_relay::direct());
+    }
+}
+
+/// [`say_direct`] with the relay `set` so, and calls going `direct` or not.
+fn say_direct_as(app: &mut App, set: RelaySet, direct: bool) {
+    let said = &mut app.call.direct_said;
+    if said.as_ref().is_some_and(|said| *said != set) {
+        *said = None;
+    }
+    let state = app.client.state();
+    let in_call = state.voice.active()
+        && state
+            .voice
+            .room
+            .as_ref()
+            .is_some_and(|room| room.starts_with("discord:"));
+    // Another notice showing is read first.
+    if !direct || !in_call || said.is_some() || state.notice.is_some() {
+        return;
+    }
+    let words = if set.0 == mr1_relay::Mode::Off {
+        GOES_DIRECT
+    } else {
+        RELAY_FAILED
+    };
+    *said = Some(set);
+    app.client.dispatch(CoreAction::Notice(tr(words).into()));
+}
+
 /// What Voice Relay is set to as the window opens; none to leave it. An
 /// account's own window (`account_window`) with its relay off keeps the one
 /// `tunnel::begin` took from the BACKCORD that opened it: turned off here,
@@ -517,6 +560,46 @@ mod tests {
         assert_eq!(kept, "10 C:\\VST\\Reverb Plus.dll\n01 /vst/eq.so");
         assert_eq!(vst_list(&kept), listed);
         assert!(vst_list("garbage\n1 \n").is_empty());
+    }
+
+    /// Told once in a call, not at each join, and again once Voice Relay is
+    /// set otherwise and still doesn't carry it.
+    #[test]
+    fn a_call_around_the_proxy_is_told_once() {
+        use mr1_relay::Mode;
+        let (mut app, _folder) = crate::tests::preview();
+        let notice = |app: &App| app.client.state().notice.clone();
+        let off = || (Mode::Off, None);
+        let state = &mut app.client.app.state;
+        state.notice = None;
+        state.voice = voice::State::default();
+        say_direct_as(&mut app, off(), true);
+        assert_eq!(notice(&app), None, "no call");
+
+        let joined = |app: &mut App| {
+            let voice = &mut app.client.app.state.voice;
+            voice.phase = voice::Phase::Joining;
+            voice.room = Some("discord:10:14".into());
+        };
+        joined(&mut app);
+        say_direct_as(&mut app, off(), false);
+        assert_eq!(notice(&app), None, "relayed");
+        app.client.app.state.notice = Some("Another".into());
+        say_direct_as(&mut app, off(), true);
+        assert_eq!(notice(&app).as_deref(), Some("Another"));
+        app.client.app.state.notice = None;
+        say_direct_as(&mut app, off(), true);
+        assert_eq!(notice(&app).as_deref(), Some(GOES_DIRECT));
+        assert_eq!(app.client.state().voice.phase, voice::Phase::Joining);
+
+        app.client.app.state.notice = None;
+        app.client.app.state.voice = voice::State::default();
+        say_direct_as(&mut app, off(), true);
+        joined(&mut app);
+        say_direct_as(&mut app, off(), true);
+        assert_eq!(notice(&app), None, "said already");
+        say_direct_as(&mut app, (Mode::Fallback, None), true);
+        assert_eq!(notice(&app).as_deref(), Some(RELAY_FAILED));
     }
 
     /// An account's own window turned off, as it opened, the relay of the

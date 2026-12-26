@@ -176,10 +176,12 @@ pub fn date_line<'a>(cx: Ctx<'a>) -> Option<Element<'a, Message>> {
     Some(
         container(
             iced::widget::column![
-                crate::widgets::live_text(every, move || words().0)
+                crate::widgets::part_text(every, move || words().0)
+                    .filling(0.5)
                     .size(14)
                     .color(theme.text),
-                crate::widgets::live_text(every, move || words().1)
+                crate::widgets::part_text(every, move || words().1)
+                    .filling(0.5)
                     .size(12)
                     .color(theme.muted),
             ]

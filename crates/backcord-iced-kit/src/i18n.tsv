@@ -6978,6 +6978,9 @@ CHANGE PASSWORD	CAMBIA PASSWORD
 Set Password	Imposta password
 Set a password: until then BACKCORD doesn't lock.	Imposta una password: finché non c'è, BACKCORD non si blocca.
 Kept only as a salted hash. If you forget it, remove app_lock_password_hash from layout.json to take the lock away.	Viene salvata solo come hash con sale. Se la dimentichi, togli app_lock_password_hash da layout.json per rimuovere il blocco.
+This window locks and opens with BACKCORD's main window, by the same password. Set another below to give it an App Lock of its own.	Questa finestra si blocca e si apre insieme alla finestra principale di BACKCORD, con la stessa password. Impostane un'altra qui sotto per darle un Blocco app tutto suo.
+Write the main window's password to set this window's own.	Scrivi la password della finestra principale per impostare quella di questa finestra.
+Your other accounts' windows lock and open with this one, unless they have an App Lock of their own.	Le finestre degli altri tuoi account si bloccano e si aprono insieme a questa, a meno che non abbiano un Blocco app tutto loro.
 LOCK AFTER	BLOCCA DOPO
 Lock Now	Blocca ora
 BACKCORD is locked	BACKCORD è bloccato
@@ -10646,7 +10649,14 @@ Stalking settings	Impostazioni di Stalking
 What it tells of and logs. Nothing is asked of Discord for it.	Cosa notifica e registra. Non si chiede nulla a Discord.
 Stalk the people chosen	Fai stalking delle persone scelte
 Tells of what the targets do as the gateway already tells BACKCORD: presences, voice states and messages. The first time, it asks first.	Notifica cosa fanno gli obiettivi come il gateway lo dice già a BACKCORD: presenze, stati vocali e messaggi. La prima volta chiede conferma.
-Open the Stalking data folder.	Apri la cartella dei dati di Stalking.
+Open the Stalking data folder: its files are encrypted.	Apri la cartella dei dati di Stalking: i suoi file sono cifrati.
+Save the logs as readable JSON, not encrypted, where you choose.	Salva i registri come JSON leggibile, non cifrato, dove scegli tu.
+Export Logs	Esporta registri
+Export Stalking logs	Esporta i registri di Stalking
+Stalking logs exported to {}	Registri di Stalking esportati in {}
+{} log files couldn't be read whole: what they lack isn't in it.	{} file di registro non letti per intero: ciò che manca non è incluso.
+Could not export the Stalking logs: {}	Impossibile esportare i registri di Stalking: {}
+The system's credential store gives no key: nothing is logged now, and the logs kept can't be read.	L'archivio credenziali del sistema non dà la chiave: ora non si registra nulla e i registri conservati non si possono leggere.
 Open Stalking Folder	Apri cartella Stalking
 Targets	Obiettivi
 List of user IDs to stalk, separate with a comma.	Elenco degli ID utente da seguire, separati da una virgola.
@@ -11713,6 +11723,8 @@ BACKCORD no longer has that account's login	BACKCORD non ha più l'accesso di qu
 Server ownership transfer failed. It looks like the new owner is ineligible for Server Monetization.	Trasferimento della proprietà del server non riuscito. Sembra che il nuovo proprietario non sia idoneo alla monetizzazione del server.
 Voice Relay has no SOCKS5 server and relays only: the call didn't connect.	Voice Relay non ha un server SOCKS5 e usa solo il relay: la chiamata non si è connessa.
 Voice Relay: no SOCKS5 server to relay through	Voice Relay: nessun server SOCKS5 da cui passare
+Sound and video of calls and streams go straight to Discord, not through your proxy or tunnel. Voice Relay, in Settings → Plugins, can send them through a SOCKS5 proxy or VLESS Tunnel.	Audio e video di chiamate e dirette vanno direttamente a Discord, non dal tuo proxy o tunnel. Relay vocale, in Impostazioni → Plugin, può farli passare da un proxy SOCKS5 o da Tunnel VLESS.
+Voice Relay isn't carrying this call or stream: its sound and video go straight to Discord, not through your proxy or tunnel. Check its server in Settings → Plugins.	Relay vocale non sta trasportando questa chiamata o diretta: audio e video vanno direttamente a Discord, non dal tuo proxy o tunnel. Controlla il suo server in Impostazioni → Plugin.
 Voice Relay: the relay didn't answer in time	Voice Relay: il relay non ha risposto in tempo
 HTTPS proxy: no secure connection to it ({})	Proxy HTTPS: nessuna connessione sicura al proxy ({})
 HTTP proxy: it refused the name and password (407)	Proxy HTTP: ha rifiutato nome e password (407)

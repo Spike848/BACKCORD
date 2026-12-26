@@ -49,6 +49,10 @@ Where the worker can't be started (BACKCORD's file moved, renamed or taken
 by an antivirus while it runs, "file not found"), the job runs on a thread
 of BACKCORD itself (`Worker::inside`), its controls through a pipe, so the
 stream starts all the same; a warning in the log says so.
+On Windows a worker that shares holds itself to 12 GB (`confine::share`), past
+the 8.5 GB or so the largest share needs, so a leak ends the share, with the
+message below, and not the call. It is a limit of the worker's process: BACKCORD
+doing the job itself has none, nor does what the worker starts.
 `stream_worker` starts it with one job as a JSON line and reads its reports
 back. On Linux it starts `/proc/self/exe`, the running BACKCORD, since BACKCORD's path
 names a deleted file once a rebuild or update replaces it. Frames reach the UI through `frames`, a triple buffer in a memory-mapped

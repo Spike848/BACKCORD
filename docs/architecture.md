@@ -63,7 +63,7 @@ reads video files, `encode.rs` encodes Go Live and the camera, and
 preview in a child process, `backcord --preview-worker`, which ends after one file
 or 30 s. `confine.rs` holds what workers may use: 2 GB for a preview, with
 low integrity on Windows; there, 4 GB and no other process for a worker that
-plays a video or watches a stream. BACKCORD reads at most 64 MB for one line of
+plays a video or watches a stream, and 12 GB for one that shares. BACKCORD reads at most 64 MB for one line of
 a worker's reports (`LONGEST_REPORT`), past which it takes them for ended.
 `decode_limits.rs` has the size limits of pictures.
 

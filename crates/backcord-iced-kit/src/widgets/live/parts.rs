@@ -1,8 +1,8 @@
 //! Parts of a window that move by themselves (a fire, a glow, the typing
-//! dots): what they draw is theirs alone, so a redraw only they asked for
-//! updates and draws no widget. Each paints its shapes anew, which take the
-//! last ones' places in what the renderer holds of the window
-//! (`iced_wgpu::swap`), and that is presented again.
+//! dots, a clock's words): what they draw is theirs alone, so a redraw only
+//! they asked for updates and draws no widget. Each paints its shapes anew,
+//! which take the last ones' places in what the renderer holds of the
+//! window (`iced_wgpu::swap`), and that is presented again.
 //!
 //! A widget keeps a [`Key`], asks for its next frame through [`asks`] and
 //! draws through [`draw`], with how to paint itself later. The client has
@@ -14,7 +14,7 @@
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -60,6 +60,23 @@ struct Part {
     paint: Paint,
 }
 
+impl Part {
+    /// Painted again at `at`: when it's next due, and its shapes if they
+    /// changed; none if the window must be drawn whole.
+    fn again(&mut self, at: Instant) -> Option<(Instant, Option<New>)> {
+        let painted = (self.paint)(at);
+        let due = painted.due?;
+        if painted.shapes == *self.shapes {
+            return Some((due, None));
+        }
+        if !swap::alike(&self.shapes, &painted.shapes) {
+            return None;
+        }
+        self.shapes = painted.shapes.into();
+        Some((due, Some((self.number, self.shapes.clone()))))
+    }
+}
+
 /// A part's new shapes, by how the renderer knows it.
 type New = (u64, Arc<[Shape]>);
 
@@ -67,7 +84,12 @@ type New = (u64, Arc<[Shape]>);
 struct Window {
     /// The parts that asked for a frame of their own, and when.
     asked: HashMap<usize, Instant>,
-    /// Those of them drawn since.
+    /// Those with no time of their own, painted again at every such redraw
+    /// ([`told`]).
+    told: HashSet<usize>,
+    /// Some that asked move, and don't only tick ([`moves`]).
+    moves: bool,
+    /// Those of both drawn since.
     drawn: Vec<Part>,
 }
 
@@ -84,21 +106,23 @@ impl Window {
                 let at = now.max(*due);
                 let mut after: Option<Instant> = None;
                 while let Some(shown) = part {
-                    let painted = (shown.paint)(at);
-                    let its = painted.due?;
+                    let (its, changed) = shown.again(at)?;
                     after = Some(after.map_or(its, |other| other.min(its)));
-                    if painted.shapes != *shown.shapes {
-                        if !swap::alike(&shown.shapes, &painted.shapes) {
-                            return None;
-                        }
-                        shown.shapes = painted.shapes.into();
-                        new.push((shown.number, shown.shapes.clone()));
-                    }
+                    new.extend(changed);
                     part = drawn.next();
                 }
                 *due = after?;
             }
             next = Some(next.map_or(*due, |other| other.min(*due)));
+        }
+        for key in &self.told {
+            let mut drawn = self.drawn.iter_mut().filter(|part| part.key == *key);
+            let mut part = Some(drawn.next()?);
+            while let Some(shown) = part {
+                let (_, changed) = shown.again(now)?;
+                new.extend(changed);
+                part = drawn.next();
+            }
         }
         Some((new, next))
     }
@@ -112,7 +136,12 @@ thread_local! {
 /// A window begins a `phase`.
 pub fn begins(id: window::Id, phase: Phase) {
     WINDOWS.with_borrow_mut(|windows| match phase {
-        Phase::Update => windows.entry(id).or_default().asked.clear(),
+        Phase::Update => {
+            let window = windows.entry(id).or_default();
+            window.asked.clear();
+            window.told.clear();
+            window.moves = false;
+        }
         Phase::Draw => windows.entry(id).or_default().drawn.clear(),
         Phase::Closed => {
             windows.remove(&id);
@@ -146,8 +175,19 @@ pub fn alone() -> bool {
 /// view, painted again when `request` says; through `shell`, with the whole
 /// window, where it can't be alone.
 pub fn asks<M>(key: &Key, shell: &mut Shell<'_, M>, now: Instant, request: RedrawRequest) {
+    if ticks(key, shell, now, request)
+        && let Some((id, _)) = pictures::window()
+    {
+        WINDOWS.with_borrow_mut(|windows| windows.entry(id).or_default().moves = true);
+    }
+}
+
+/// [`asks`], for a part that shows all it reads each time it's painted, as a
+/// clock's words do: it doesn't have the window drawn whole now and then.
+/// Whether it's painted alone.
+pub fn ticks<M>(key: &Key, shell: &mut Shell<'_, M>, now: Instant, request: RedrawRequest) -> bool {
     let Some(due) = due(now, request) else {
-        return;
+        return false;
     };
     if !alone() {
         shell.request_redraw_at(if due <= now {
@@ -155,7 +195,7 @@ pub fn asks<M>(key: &Key, shell: &mut Shell<'_, M>, now: Instant, request: Redra
         } else {
             request
         });
-        return;
+        return false;
     }
     pictures::at(due);
     if let Some((id, _)) = pictures::window() {
@@ -163,6 +203,27 @@ pub fn asks<M>(key: &Key, shell: &mut Shell<'_, M>, now: Instant, request: Redra
             windows.entry(id).or_default().asked.insert(key.id(), due);
         });
     }
+    true
+}
+
+/// As the window hears of a redraw, has the part of `key`, in view, painted
+/// again whenever the window is redrawn for its parts and pictures alone. It
+/// asks for no redraw: what it reads has the window redrawn as it changes
+/// (`iced_runtime::pictures::ask`).
+pub fn told(key: &Key) {
+    if alone()
+        && let Some((id, _)) = pictures::window()
+    {
+        WINDOWS.with_borrow_mut(|windows| {
+            windows.entry(id).or_default().told.insert(key.id());
+        });
+    }
+}
+
+/// Whether a part of the window moves, and doesn't only tick: such a window
+/// is drawn whole now and then.
+pub fn moves(id: window::Id) -> bool {
+    WINDOWS.with_borrow(|windows| windows.get(&id).is_some_and(|window| window.moves))
 }
 
 /// When `request`, made at `now`, is due.
@@ -180,9 +241,9 @@ pub fn due(now: Instant, request: RedrawRequest) -> Option<Instant> {
 pub fn draw(key: &Key, renderer: &mut Renderer, shapes: Vec<Shape>, paint: impl FnOnce() -> Paint) {
     let window = pictures::window().and_then(|(id, phase)| {
         let asked = WINDOWS.with_borrow(|windows| {
-            windows
-                .get(&id)
-                .is_some_and(|window| window.asked.contains_key(&key.id()))
+            windows.get(&id).is_some_and(|window| {
+                window.asked.contains_key(&key.id()) || window.told.contains(&key.id())
+            })
         });
         (phase == Phase::Draw && asked).then_some(id)
     });
@@ -274,6 +335,23 @@ mod tests {
         one.wide.set(5.0);
         let (new, _) = window.frame(start + MS * 60, MS * 3).expect("alone");
         assert_eq!(new, [given(1, 5.0)]);
+    }
+
+    #[test]
+    fn a_part_that_is_told_asks_for_no_redraw_and_shows_what_changed() {
+        let start = Instant::now();
+        let mut window = Window::default();
+        let told = draws(&mut window, 1, start);
+        window.asked.clear();
+        window.told.insert(1);
+        let (new, next) = window.frame(start, MS * 3).expect("alone");
+        assert!(new.is_empty(), "nothing to present");
+        assert_eq!(next, None, "nothing wakes the window for it");
+        told.wide.set(4.0);
+        let (new, next) = window.frame(start + MS * 9, MS * 3).expect("alone");
+        assert_eq!((new.len(), next), (1, None));
+        told.after.set(None);
+        assert!(window.frame(start + MS * 10, MS * 3).is_none(), "whole");
     }
 
     #[test]

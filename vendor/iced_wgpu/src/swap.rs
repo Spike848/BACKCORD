@@ -6,8 +6,8 @@
 //! place, layer, clip, corners and opacity, as a handle is all that's
 //! changed of it.
 //!
-//! A widget's own quads and pictures that move by themselves (a fire, a
-//! glow) are a part of the window: drawn together through [`draw_part`],
+//! A widget's own quads, pictures and words that move by themselves (a fire,
+//! a glow, a clock) are a part of the window: drawn together through [`draw_part`],
 //! then given anew through [`next_parts`], as many of the same kinds. They
 //! take the last ones' places, in their layer, with the transformation and
 //! the fade they were drawn with.
@@ -16,7 +16,9 @@
 use crate::core::image::{Handle, Id};
 use crate::core::renderer::Quad;
 use crate::core::{self, Background, Rectangle};
+use crate::ghost::Held;
 use crate::graphics::Image;
+use crate::graphics::text::Paragraph;
 use crate::layer::Layer;
 
 use std::cell::{Cell, RefCell};
@@ -36,6 +38,8 @@ pub enum Shape {
     Quad(Quad, Background),
     /// A picture, where it goes, and what it's cut to.
     Image(core::Image, Rectangle, Rectangle),
+    /// Laid out words, where they go, their colour, and what they're cut to.
+    Text(Held, core::Point, core::Color, Rectangle),
 }
 
 /// Whether `new` can take the place of `old`: as many, of the same kinds.
@@ -44,6 +48,7 @@ pub fn alike(old: &[Shape], new: &[Shape]) -> bool {
         Shape::Quad(_, Background::Color(_)) => 0,
         Shape::Quad(_, Background::Gradient(_)) => 1,
         Shape::Image(..) => 2,
+        Shape::Text(..) => 3,
     };
     old.len() == new.len()
         && old.iter().zip(new).all(|(old, new)| kind(old) == kind(new))
@@ -108,7 +113,9 @@ pub(crate) fn within(number: u64, draw: impl FnOnce()) {
 /// Draws `shapes`, one after the other.
 pub fn draw<R>(renderer: &mut R, shapes: &[Shape])
 where
-    R: core::Renderer + core::image::Renderer<Handle = Handle>,
+    R: core::Renderer
+        + core::text::Renderer<Paragraph = Paragraph>
+        + core::image::Renderer<Handle = Handle>,
 {
     for shape in shapes {
         match shape {
@@ -118,6 +125,14 @@ where
             Shape::Image(image, bounds, clip_bounds) => {
                 renderer.draw_image(image.clone(), *bounds, *clip_bounds);
             }
+            Shape::Text(words, position, color, clip_bounds) => {
+                renderer.fill_paragraph(
+                    words.paragraph(),
+                    *position,
+                    *color,
+                    *clip_bounds,
+                );
+            }
         }
     }
 }
@@ -126,7 +141,9 @@ where
 /// [`next_parts`] knows it by, until the window is next drawn whole.
 pub fn draw_part<R>(renderer: &mut R, shapes: &Arc<[Shape]>) -> u64
 where
-    R: core::Renderer + core::image::Renderer<Handle = Handle>,
+    R: core::Renderer
+        + core::text::Renderer<Paragraph = Paragraph>
+        + core::image::Renderer<Handle = Handle>,
 {
     let number = PARTS.get() + 1;
     PARTS.set(number);
@@ -145,6 +162,17 @@ pub fn next_parts(parts: impl IntoIterator<Item = (u64, Arc<[Shape]>)>) {
         }
     });
     NEXT_PARTS.set(parts);
+}
+
+/// Whether [`next_parts`] was given words for the window presented next,
+/// whose letters are to be prepared then.
+pub(crate) fn words_next() -> bool {
+    NEXT_PARTS.with_borrow(|parts| {
+        parts
+            .values()
+            .flat_map(|shapes| shapes.iter())
+            .any(|shape| matches!(shape, Shape::Text(..)))
+    })
 }
 
 /// What the part `number` shows now, if it moved on since it was drawn.
@@ -423,6 +451,84 @@ mod tests {
         begins(Instant::now());
         apply(kept.iter(), None);
         assert_eq!(all(&kept), all(&whole));
+    }
+
+    fn words(content: &str) -> Held {
+        use crate::core::text::{self, Paragraph as _};
+
+        Held::new(&Paragraph::with_text(core::Text {
+            content,
+            bounds: Size::new(200.0, 40.0),
+            size: core::Pixels(14.0),
+            line_height: text::LineHeight::default(),
+            font: core::Font::DEFAULT,
+            align_x: text::Alignment::Default,
+            align_y: core::alignment::Vertical::Top,
+            shaping: text::Shaping::Basic,
+            wrapping: text::Wrapping::None,
+        }))
+    }
+
+    /// New words take the last ones' place among the window's letters, in a
+    /// layer merged into another too, and only where they are is drawn.
+    #[test]
+    fn new_words_take_the_last_ones_place() {
+        let clip = Rectangle::with_size(Size::new(200.0, 40.0));
+        let shapes = |held: &Held| -> Arc<[Shape]> {
+            let at = Point::new(50.0, 4.0);
+            Arc::new([Shape::Text(held.clone(), at, core::Color::WHITE, clip)])
+        };
+        let (still, one, two) = (words("still"), words("1%"), words("2%"));
+        assert!(one == one.clone() && one != two, "told by what they say");
+        let window = |part: &Arc<[Shape]>| {
+            let mut layers = layer::Stack::new();
+            let around = |layers: &mut layer::Stack| {
+                let (layer, at) = layers.current_mut();
+                layer.draw_paragraph(
+                    still.paragraph(),
+                    Point::ORIGIN,
+                    core::Color::WHITE,
+                    clip,
+                    at,
+                );
+            };
+            around(&mut layers);
+            layers.push_clip(clip);
+            around(&mut layers);
+            let (layer, at) = layers.current_mut();
+            within(1, || {
+                for shape in part.iter() {
+                    layer.draw_shape(shape, at);
+                }
+            });
+            around(&mut layers);
+            layers.pop_clip();
+            layers.merge();
+            layers
+        };
+        let said = |layers: &layer::Stack| {
+            let mut said = Vec::new();
+            for layer in layers.iter() {
+                for item in layer.text.borrow().iter() {
+                    if let crate::text::Item::Group { text, .. } = item {
+                        said.extend(text.iter().map(crate::text::words));
+                    }
+                }
+            }
+            said
+        };
+        let (old, new) = (shapes(&one), shapes(&two));
+        let kept = window(&old);
+        assert_eq!(said(&kept).len(), 4);
+        assert_ne!(said(&kept), said(&window(&new)));
+        next_parts([(1, new.clone())]);
+        assert!(words_next());
+        let mut changed = Vec::new();
+        apply(kept.iter(), Some(&mut changed));
+        assert!(!words_next());
+        assert_eq!(said(&kept), said(&window(&new)));
+        assert!(!changed.is_empty());
+        assert!(changed.iter().all(|place| place.x > 40.0), "{changed:?}");
     }
 
     #[test]

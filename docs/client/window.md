@@ -65,7 +65,12 @@ the GPU can't start. A GPU with no memory left for a frame counts as lost
 too: the windows made again hold none of the old one's. The process goes on, so a call, the drafts and
 the place read in the conversation do as well. Lost three times in five
 minutes, BACKCORD starts again on the CPU instead, in Safe Mode if it was,
-and joins the voice channel again as after any restart (Rejoin Voice).
+and joins the call going on again, muted and deafened as it was, with Rejoin
+Voice off too, as nobody asked for that restart. The call, a voice channel's or
+a DM's, waits in `layout.json` (`lost_call`) for up to two minutes
+(`App::lost_call_sync`): a DM's is joined only while someone else is still in
+it, as an empty one would ring them, and not while it rings here. The camera
+and what was shared stay off, Instant Screenshare or not.
 
 Minimized for ten seconds, the window's renderer gives back its pictures'
 textures, the buffers they and everything else drawn went through, the
@@ -202,8 +207,10 @@ stream's frames redraw nothing unless another window of BACKCORD's is open.
 Windows tells of each change; while the window is taken for unseen it's also
 asked every second, so one never told leaves it still a second at most.
 So does what lies under a call over the whole window, while its chat isn't
-beside it. In view but not in front, the readout reads
-and redraws every 5 seconds instead of each.
+beside it. The readout is read each second on a thread of its own, or every 5
+seconds while the window is in view but not in front, and only while the title
+bar has it. A reading that shows as the same words redraws nothing; other
+words are drawn alone, with no message (`window_bar::follow_readings`).
 The window's size while it isn't maximized, and whether it was, are kept
 in `layout.json` (`placement`, in the desktop's own units, so the zoom
 doesn't change them) as either changes, and the next start opens with

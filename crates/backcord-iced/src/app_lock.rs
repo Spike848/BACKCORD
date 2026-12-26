@@ -4,6 +4,7 @@
 //! field and the title bar's own buttons, the other windows show nothing,
 //! and notifications say only that a message came. The password is
 //! kept salted and hashed (`layout.json`'s `app_lock_password_hash`), never itself.
+//! The windows of other accounts go by it too (`account_lock.rs`).
 //!
 //! What reaches BACKCORD without its window (a shortcut, a notification, the
 //! tray, a later start, a keybind) passes [`refuses`], [`heard`] and
@@ -83,6 +84,7 @@ fn right(app: &mut App, typed: &str) -> (bool, Task<Message>) {
     if app.lock.waiting {
         return (false, Task::none());
     }
+    crate::account_lock::read_again(app);
     let prefs = &app.layout.prefs;
     let kept = prefs.app_lock_password_hash.as_deref().unwrap_or_default();
     if backcord_core::security::lock_matches(typed, kept) {
@@ -116,6 +118,8 @@ pub enum Event {
     CurrentPassword(String),
     SetPassword,
     TurnOff,
+    /// An account's window: what the main one tells of its App Lock.
+    Told(crate::account_lock::Told),
 }
 
 pub fn message(event: Event) -> Message {
@@ -192,7 +196,7 @@ pub fn left(app: &mut App) -> Task<Message> {
 }
 
 /// Opens the lock, once its password was written here, or in the window
-/// that opened this one.
+/// this one goes by.
 pub fn open(app: &mut App) -> Task<Message> {
     if !app.lock.locked {
         return Task::none();
@@ -310,8 +314,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let typed = std::mem::take(&mut app.lock.typed);
             let (right, wait) = right(app, &typed);
             if right {
-                // The chat windows open with it.
+                // The chat windows and the other accounts' open with it.
                 crate::chatwin::tell_unlocked();
+                crate::account_lock::tell(app, crate::account_lock::Told::Unlock);
                 return open(app);
             }
             app.lock.wrong = true;
@@ -329,13 +334,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if app.lock.locked || quiet() < after {
                 return Task::none();
             }
-            // A chat window in use locks once it's been quiet itself.
+            // A window in use locks once it's been quiet itself.
             crate::chatwin::tell_locked(&app.layout.prefs, true);
+            crate::account_lock::tell(app, crate::account_lock::Told::Idle);
             shut(app)
         }
         Event::LockNow => {
             if armed(&app.layout.prefs) {
                 crate::chatwin::tell_locked(&app.layout.prefs, false);
+                crate::account_lock::tell(app, crate::account_lock::Told::Lock);
             }
             shut(app)
         }
@@ -372,10 +379,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             };
             settings.lock_password.clear();
-            crate::layout::store(app.client.root(), "app_lock_password_hash", &hash);
+            // At once: another account's window may read it as it starts.
+            crate::layout::store_now(app.client.root(), "app_lock_password_hash", &hash);
             app.layout.prefs.app_lock_password_hash = Some(hash);
+            if crate::account_lock::make_own() {
+                crate::layout::store_now(app.client.root(), "app_lock", true);
+                if let Some(after) = app.layout.prefs.app_lock_after {
+                    crate::layout::store(app.client.root(), "app_lock_after", after);
+                }
+            }
             Task::none()
         }
+        // The main window's is turned off there.
+        Event::TurnOff if crate::account_lock::borrows() => Task::none(),
         Event::TurnOff => {
             let (known, wait) = current(app);
             if known {
@@ -384,6 +400,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             wait
         }
+        Event::Told(told) => crate::account_lock::hear(app, told),
     }
 }
 

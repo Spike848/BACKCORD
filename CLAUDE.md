@@ -13,8 +13,8 @@ Every cargo command runs inside the dev shell: `nix develop path:./nix --command
 - **Format:** `cargo fmt --all`. `scripts/check` fails on unformatted code.
 - **Lint one crate:** `cargo clippy --profile fast -p backcord-core --all-targets`. `scripts/check` denies warnings, including the extra lints in `[workspace.lints]` of `Cargo.toml`. An `#[allow]` needs `reason = "..."`.
 - **Run one test, or every test whose name contains a word:** `cargo test --profile fast -p backcord-core --lib voice_compressor`. Swap the crate with `-p backcord-iced`, `-p backcord-discord` or `-p backcord-iced-kit`.
-- **Full check before the last commit:** `scripts/check --fast`. Add `--matrix` when code shared with Matrix changes.
-- **Discord service tests:** `scripts/test-fake-discord [FILTER]`. They run against `testing/fake_discord.ts`, and `scripts/check` doesn't run them.
+- **Full check before the last commit:** `scripts/check --fast`. Add `--matrix` when code shared with Matrix changes, and `--fake` for the Discord service tests, which `scripts/check` without `--fast` runs by itself.
+- **Discord service tests:** `scripts/test-fake-discord [FILTER]`. They run against `testing/fake_discord.ts`. `scripts/check` runs them all as its `fake-discord` step; with `--fast`, only when `--fake` is given.
 - **Try the UI with no account:** `cargo run --locked --profile fast -- --preview`. The preview has local sample data and makes no network calls.
 - **Windows release exe:** `nix develop path:./nix#windows --command scripts/build-windows discord`, run from Linux or WSL through cargo-xwin. The Windows shell sets `LK_CUSTOM_WEBRTC` to the Windows libwebrtc; the default shell's is Linux's. The exe lands in `target/x86_64-pc-windows-msvc/release/BACKCORD.exe`.
 - **Version bump:** `scripts/set-version X.Y.Z`, before the "BACKCORD X.Y.Z" commit and its `vX.Y.Z` tag.

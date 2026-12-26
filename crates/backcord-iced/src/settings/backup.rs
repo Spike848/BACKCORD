@@ -55,6 +55,7 @@ pub const LEFT_OUT: &[&str] = &[
     "open_folders",
     "collapsed",
     "last_voice",
+    "lost_call",
     "hushed",
     "channel_tabs",
     "placement",

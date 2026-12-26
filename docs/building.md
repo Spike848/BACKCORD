@@ -233,6 +233,13 @@ whole workspace; a build; and the smoke test, which runs
 `target/<profile>/BACKCORD` from that build. These build the default features,
 the release's: the window with Discord (see [Networks](#networks)).
 
+Then, without `--fast`, it runs the Discord service tests,
+`scripts/test-fake-discord` (see [Networks](#networks)), as the step
+`fake-discord`; where Bun, curl or Python isn't installed it says so and leaves
+them out. `--fast` leaves them out too, unless `--fake` is given:
+`scripts/check --fast --fake` always runs them, and fails where it can't. They
+build with the `fast` profile either way.
+
 Clippy checks more than its defaults: the root `Cargo.toml`'s
 `[workspace.lints]` adds lints against clones, copies and collections the
 code doesn't need, against leftovers such as `dbg!` and `todo!`, and asks a
