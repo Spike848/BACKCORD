@@ -999,7 +999,8 @@ impl Application {
         // An original can be a hundred megabytes, too much for a pointer
         // resting on it.
         let too_much = self.state.viewer.is_none() && crate::extras::original_images();
-        if self.state.preview || held || too_much || !image {
+        let saving = crate::data_saver::on();
+        if self.state.preview || held || too_much || saving || !image {
             return vec![];
         }
         let Some(room) = self.state.room_of(&item).cloned() else {

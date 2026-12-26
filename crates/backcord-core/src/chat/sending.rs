@@ -178,6 +178,16 @@ pub fn file_size(bytes: u64) -> String {
 /// nobody knows whether Discord took it.
 pub const UNANSWERED: &str = "BACKCORD closed before Discord answered. It may have been sent.";
 
+/// The same where BACKCORD went on and only its chat stopped and started
+/// again.
+pub const STOPPED_UNANSWERED: &str =
+    "The connection stopped before Discord answered. It may have been sent.";
+
+/// Whether a message that failed for `why` may have been sent all the same.
+pub fn may_have_gone(why: &str) -> bool {
+    why == UNANSWERED || why == STOPPED_UNANSWERED
+}
+
 /// Where a message is in the SDK's persistent send queue.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Delivery {
@@ -206,8 +216,8 @@ pub struct UnsentMessage {
     /// it's encrypted.
     pub body: String,
     pub delivery: Delivery,
-    /// It's still there after BACKCORD closes: the next start shows it, and
-    /// sends one that waited.
+    /// It's still there after BACKCORD closes: the next start shows it as
+    /// not sent.
     pub kept: bool,
     /// Its text can go back in the composer.
     pub editable: bool,

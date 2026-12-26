@@ -1063,12 +1063,15 @@ pub enum DiscordCommand {
     /// Search on This PC: look for the same among the messages kept on disk
     /// of these `rooms` of the place, the ones that may show. It asks
     /// Discord nothing; [`Event::FoundKept`] follows, unless another such
-    /// search started since.
+    /// search started since. `previews`, with Search Inside Files, are the
+    /// texts of the files previewed now, each with its message's item and its
+    /// place among the attachments.
     SearchKept {
         place: String,
         query: String,
         sort: SearchSort,
         rooms: Vec<String>,
+        previews: Vec<(String, usize, Arc<str>)>,
     },
     /// Make a Discord group DM with these users, or with `room`, add them to
     /// that group; [`Event::GroupChanged`] follows.

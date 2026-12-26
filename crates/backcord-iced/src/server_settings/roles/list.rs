@@ -327,10 +327,11 @@ impl<'a> View<'a> {
             .look
             .icon_button(
                 Icon::Ellipsis,
-                // Its tip would cover the menu it opens.
-                if open { "" } else { tr("More") },
+                tr("More"),
                 Some(local(Event::More(Some((role.id.clone(), spot))))),
             )
+            // Its tip would cover the menu it opens.
+            .tipped(!open)
             .size(BUTTON, GLYPH)
             .fill(ground)
             .radius(BUTTON / 2.0);

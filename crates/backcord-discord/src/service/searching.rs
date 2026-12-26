@@ -198,14 +198,14 @@ impl Discord {
     /// Looks for what a search box's `text` asks among the messages kept on
     /// this computer of `channels`, by id, which are all of `guild` (or DMs):
     /// what it found, and the words it looked for. It asks Discord nothing:
-    /// someone it doesn't know wrote none of them. `shows` and `stop` are
-    /// [`cache::search_kept`]'s. It reads the disk, so it's called off the
+    /// someone it doesn't know wrote none of them. `held` is the texts of files
+    /// to look through too; `shows` and `stop` are [`cache::search_kept`]'s. It reads the disk, so it's called off the
     /// async threads.
     pub fn search_kept(
         &self,
         guild: &str,
         channels: &[String],
-        text: &str,
+        (text, held): (&str, cache::Held),
         sort: search::Sort,
         shows: impl Fn(&Message) -> bool,
         stop: impl Fn() -> bool,
@@ -235,7 +235,7 @@ impl Discord {
             .find(|(name, _)| *name == "content")
             .map(|(_, words)| words.clone())
             .unwrap_or_default();
-        let query = cache::KeptQuery::new(params);
+        let query = cache::KeptQuery::new(params).with_files(held);
         let found = cache::search_kept(channels, &query, sort, shows, stop)?;
         Some((found, words))
     }

@@ -328,9 +328,11 @@ impl<M> Hooks<M> for EdgeScroll {
             *state = EdgeState::default();
             return;
         }
-        let Some(now) = redraw(event) else {
+        let now = redraw(event);
+        let moved = matches!(event, iced::Event::Mouse(mouse::Event::CursorMoved { .. }));
+        if now.is_none() && !moved {
             return;
-        };
+        }
         let bounds = at.bounds;
         let wanted = at
             .cursor
@@ -340,6 +342,13 @@ impl<M> Hooks<M> for EdgeScroll {
                 spot.x >= bounds.x - EDGE_SIDE && spot.x <= bounds.x + bounds.width + EDGE_SIDE
             })
             .map_or(0.0, |spot| edge_speed(spot.y - bounds.y, bounds.height));
+        let Some(now) = now else {
+            // The frame that sets it going.
+            if wanted != 0.0 {
+                shell.request_redraw();
+            }
+            return;
+        };
         if wanted == 0.0 {
             *state = EdgeState::default();
             return;
@@ -947,6 +956,20 @@ mod tests {
             Rectangle::new(Point::new(150.0, 3000.0), Size::new(0.0, 700.0)),
             "{boxes:?}"
         );
+    }
+
+    /// What's carried to a list's edge sets it scrolling though nothing
+    /// else is drawn.
+    #[test]
+    fn a_move_to_the_edge_asks_for_the_frame_that_scrolls() {
+        let asks = |on| {
+            let list = Space::new().width(200).height(400);
+            let list: iced::Element<'_, Message> = super::edge_scroll(list, on);
+            let way = [200.0, 398.0, 200.0].map(|y| Some(Point::new(50.0, y)));
+            crate::testing::moves(list, Size::new(200.0, 400.0), &way)
+        };
+        assert_eq!(asks(true), [false, true, false]);
+        assert_eq!(asks(false), [false; 3], "nothing is carried");
     }
 
     #[test]

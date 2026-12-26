@@ -128,6 +128,23 @@ pub const GROUP_INVITE_AGE: u32 = 86_400;
 /// wait, until BACKCORD closed.
 const STALL: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// The most read of an answer: far more than the largest Discord gives, such
+/// as the shop's catalog, some 3 MB.
+#[cfg(not(test))]
+const LARGEST: usize = 64 * 1024 * 1024;
+#[cfg(test)]
+const LARGEST: usize = 4 * 1024 * 1024;
+
+/// The most read of an answer that refuses, which names each field that's
+/// wrong at most.
+const LARGEST_REFUSAL: usize = 1024 * 1024;
+
+/// How long anything but a GET may wait for its answer to begin. Discord may
+/// be doing it still, so it's far longer than any takes, a large picture
+/// over a slow line included: only a connection that died without a word, as
+/// through a proxy without HTTP/2's pings, comes to it.
+const LONGEST: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 /// How long a GET may wait for its answer to begin. The connection's pings
 /// tell a dead one, not a server that takes the request and says nothing:
 /// a channel's messages then loaded until BACKCORD closed. An answer that
@@ -321,7 +338,11 @@ impl Api {
             let Ok(request) = self.request(Method::GET, "/users/@me").build() else {
                 return false;
             };
-            match self.http.now().execute(request).await {
+            let answer = tokio::time::timeout(self.silence, self.http.now().execute(request))
+                .await
+                .map_err(|_| anyhow::Error::new(Silent))
+                .and_then(|sent| sent.map_err(anyhow::Error::from));
+            match answer {
                 Ok(response) => {
                     let status = response.status();
                     tracing::info!(status = status.as_u16(), attempt, "the login checked");
@@ -355,10 +376,12 @@ impl Api {
         &self,
         response: &mut Response,
     ) -> Result<Option<impl std::ops::Deref<Target = [u8]>>> {
-        tokio::time::timeout(self.stall, response.chunk())
+        let chunk = tokio::time::timeout(self.stall, response.chunk())
             .await
             .map_err(|_| Stalled)?
-            .context("the download stopped")
+            .context("the download stopped")?;
+        crate::data_use::came(chunk.as_ref().map_or(0, |chunk| chunk.len() as u64));
+        Ok(chunk)
     }
 
     /// [`Self::json`], never sent again after a 429: a sign-in's request
@@ -378,6 +401,16 @@ impl Api {
             .await
             .context("could not read Discord's answer")?;
         serde_json::from_slice(&body).context("could not understand Discord's answer")
+    }
+
+    /// Sends a request beside the account's own ([`Self::execute`]), such as
+    /// one with an application's token, giving up when its answer doesn't
+    /// begin within [`SILENCE`].
+    async fn send_beside(&self, request: RequestBuilder) -> Result<Response> {
+        tokio::time::timeout(self.silence, request.send())
+            .await
+            .map_err(|_| Silent)?
+            .map_err(|error| error.without_url().into())
     }
 
     async fn empty(&self, request: RequestBuilder) -> Result<()> {
@@ -529,13 +562,12 @@ impl Api {
             });
             let started = std::time::Instant::now();
             let sending = client.execute(request);
-            let response = if method == Method::GET {
-                tokio::time::timeout(self.silence, sending).await
+            let patience = if method == Method::GET {
+                self.silence
             } else {
-                // Discord may be doing it still: its answer is waited for.
-                Ok(sending.await)
+                LONGEST
             };
-            let response = match response {
+            let response = match tokio::time::timeout(patience, sending).await {
                 // Its address may hold a gift's code or a webhook's token.
                 Ok(sent) => sent.map_err(|error| anyhow::Error::new(error.without_url())),
                 Err(_) => Err(Silent.into()),
@@ -688,16 +720,33 @@ async fn checked(response: Response, stall: std::time::Duration) -> Result<Respo
 /// refusals too, which are when the body matters most. One that stops for
 /// `stall` gives up: HTTP/1.1, as through some proxies, has no ping to tell
 /// that its connection died, and a channel then loaded until BACKCORD closed.
+/// One over [`LARGEST`], or [`LARGEST_REFUSAL`], is left there.
 async fn noted_bytes(mut response: Response, stall: std::time::Duration) -> Result<bytes::Bytes> {
     let noted = response
         .extensions()
         .get::<crate::devtools::RequestId>()
         .copied();
+    let limit = if response.status().is_success() {
+        LARGEST
+    } else {
+        LARGEST_REFUSAL
+    };
     let mut parts = Vec::new();
-    while let Some(part) = tokio::time::timeout(stall, response.chunk())
-        .await
-        .map_err(|_| Silent)??
-    {
+    let mut size = 0;
+    loop {
+        let next = crate::file_fetch::part(&mut response, size, limit);
+        let part = match tokio::time::timeout(stall, next)
+            .await
+            .map_err(|_| Silent)?
+        {
+            Ok(Some(part)) => part,
+            Ok(None) => break,
+            // As itself: [`lost`] and [`may_work_later`] know it by that.
+            Err(crate::file_fetch::Unread::Failed(error)) => return Err(error.into()),
+            Err(large) => return Err(large.into()),
+        };
+        size += part.len();
+        crate::data_use::came(part.len() as u64);
         parts.push(part);
     }
     let body = match parts.pop() {
@@ -1031,6 +1080,31 @@ mod tests {
         for method in [super::Method::GET, super::Method::POST] {
             api.json(api.request(method, "/slow")).await.unwrap();
         }
+    }
+
+    /// An answer without end filled the memory. A refusal's status still
+    /// says what it refused.
+    #[tokio::test]
+    async fn an_answer_without_end_is_left_at_the_limit() {
+        use crate::file_fetch::{Unread, endless_at, ends};
+        let mut api = super::Api::anonymous().unwrap();
+        api.base = endless_at("200 OK").await;
+        let error = ends(api.json(api.request(super::Method::POST, "/x")))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error.downcast_ref(), Some(Unread::TooLarge)),
+            "{error:#}"
+        );
+        // Discord took what it answered, and asking again brings the same.
+        assert_eq!(super::lost(&error), Some(super::Lost::Unsure));
+        assert!(!super::may_work_later(&error));
+
+        api.base = endless_at("400 Bad Request").await;
+        let error = ends(api.json(api.request(super::Method::GET, "/x")))
+            .await
+            .unwrap_err();
+        assert!(super::lasting_refusal(&error), "{error:#}");
     }
 
     /// Reading goes once more when its connection breaks before an answer;

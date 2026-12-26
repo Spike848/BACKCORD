@@ -10,7 +10,10 @@ moving picture had asked for.
 - `src/window.rs`: a window remembers whether its next redraw is whole
   (`redraw`, `stale`) and when its pictures ask for theirs (`pictures_at`).
   Whole wins: any other request, a message, an event, an operation, a
-  screenshot, a new size or scale, or a paint the system asks for.
+  screenshot, a new size or scale, or a paint the system asks for. A move of
+  the pointer that no widget asked a redraw for isn't one (`may_show` in
+  `src/lib.rs`): what plays under it goes on alone. A widget that shows such
+  a move must ask for a redraw, as it must when nothing plays.
 - `src/lib.rs` `Action::Run`: what the closure asks for through
   `pictures::ask` redraws that window alone.
 - `src/lib.rs` `Control::ChangeFlow`: the loop sleeps until the earliest time

@@ -37,6 +37,33 @@ static GAME_MODE: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::n
 /// The shortest wait between the timed redraws while Game Mode is on.
 const GAME_FRAME: Duration = Duration::from_millis(250);
 
+/// Battery mode spares the battery now: it's on, and the computer runs on
+/// its battery.
+static SPARING: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
+/// The shortest wait between the frames of what only decorates while
+/// Battery mode spares the battery: thirty a second.
+const SPARED_FRAME: Duration = Duration::from_nanos(1_000_000_000 / 30);
+
+/// Has what only decorates move at fewer frames a second, or at all of them.
+pub fn set_sparing(on: bool) {
+    SPARING.store(on);
+}
+
+/// Whether what only decorates moves at fewer frames a second.
+pub fn sparing() -> bool {
+    SPARING.load()
+}
+
+/// How long a decoration waits for its next frame: `every`, or no less than
+/// [`SPARED_FRAME`] while Battery mode spares the battery.
+pub fn spared(every: Duration) -> Duration {
+    if sparing() {
+        every.max(SPARED_FRAME)
+    } else {
+        every
+    }
+}
+
 /// Turns Game Mode's slower redraws on or off.
 pub fn set_game_mode(on: bool) {
     GAME_MODE.store(on);
@@ -61,13 +88,17 @@ pub fn paced(every: Duration) -> Duration {
 /// Asks, at a redraw, for the next frame of what moves all the while it
 /// shows (a fire, colours that run): the screen's own next one, so it moves
 /// as evenly at 60 as at 240 Hz, where a timer beats against the screen's
-/// pace; or one each [`GAME_FRAME`] while Game Mode is on.
+/// pace; or one each [`GAME_FRAME`] while Game Mode is on, and each
+/// [`SPARED_FRAME`] while Battery mode spares the battery.
 pub fn each_frame<M>(shell: &mut Shell<'_, M>, event: &iced::Event) {
     let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
         return;
     };
     if game_mode() {
         shell.request_redraw_at(*now + GAME_FRAME);
+    } else if sparing() {
+        redraw(event);
+        shell.request_redraw_at(*now + SPARED_FRAME);
     } else {
         go_on(shell, event);
     }
@@ -94,6 +125,10 @@ pub fn part_frame(now: Instant) -> (Instant, Instant) {
         return (draw_time(), now + GAME_FRAME);
     }
     let event = iced::Event::Window(window::Event::RedrawRequested(now));
+    if sparing() {
+        redraw(&event);
+        return (draw_time(), now + SPARED_FRAME);
+    }
     go_on(&mut Shell::new(&mut Vec::<()>::new()), &event);
     (draw_time(), now)
 }
@@ -783,7 +818,10 @@ mod tests {
         swap::{Shape, alike},
     };
 
-    use super::{GAME_FRAME, gauge, live_text, part_text, set_game_mode, told_text};
+    use super::{
+        GAME_FRAME, SPARED_FRAME, gauge, live_text, part_text, set_game_mode, set_sparing, spared,
+        told_text,
+    };
     use crate::{
         testing::Message,
         widgets::{flames, motion::set_reduce_motion},
@@ -846,6 +884,27 @@ mod tests {
         let steady = meter().steady();
         assert_eq!(asks(steady.into(), now), RedrawRequest::NextFrame);
         set_game_mode(false);
+    }
+
+    /// Battery mode has decorations move at thirty frames a second, never
+    /// none; a meter someone watches keeps the screen's.
+    #[test]
+    fn on_battery_decorations_move_at_fewer_frames() {
+        let ms = std::time::Duration::from_millis;
+        let now = std::time::Instant::now();
+        let burning = || {
+            let flame = flames::Flame::new(flames::Tone::Rest, true);
+            flames::flames(iced::widget::Space::new().width(40).height(30), flame)
+        };
+        assert_eq!(spared(ms(1)), ms(1));
+        set_sparing(true);
+        assert_eq!(asks(burning(), now), RedrawRequest::At(now + SPARED_FRAME));
+        let meter = gauge(ms(50), |_, _| {}).height(10);
+        assert_eq!(asks(meter.into(), now), RedrawRequest::NextFrame);
+        assert_eq!(spared(ms(1)), SPARED_FRAME);
+        assert_eq!(spared(ms(100)), ms(100), "a slower one keeps its pace");
+        set_sparing(false);
+        assert_eq!(asks(burning(), now), RedrawRequest::NextFrame);
     }
 
     /// Words that didn't change give a part nothing to present; others take

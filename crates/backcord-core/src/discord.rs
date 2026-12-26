@@ -2570,6 +2570,8 @@ impl Prefetch {
 
     async fn run(&self, discord: &Discord, loads: &PictureLoads) {
         loop {
+            // The queue stays as it is while Data Saver is on.
+            crate::data_saver::off().await;
             let ready = self.ready.notified();
             tokio::pin!(ready);
             // Register the wake before checking the queue, so an enqueue

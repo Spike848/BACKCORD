@@ -52,7 +52,10 @@ impl Api {
         if let Some(etag) = etag {
             request = request.header(header::IF_NONE_MATCH, etag);
         }
-        let mut response = request.send().await.context("Can't reach Discord.")?;
+        let mut response = self
+            .send_beside(request)
+            .await
+            .context("Can't reach Discord.")?;
         if response.status() == StatusCode::NOT_MODIFIED {
             return Ok(GameList::Unchanged);
         }
@@ -66,7 +69,7 @@ impl Api {
             .map(str::to_owned);
         let mut file = tokio::fs::File::from_std(file);
         let mut size = 0;
-        while let Some(chunk) = response.chunk().await? {
+        while let Some(chunk) = self.next_chunk(&mut response).await? {
             size += chunk.len() as u64;
             if size > LIMIT {
                 bail!("game catalogue exceeds 32 MiB");
@@ -92,13 +95,12 @@ impl Api {
     pub(crate) async fn oauth_me(&self, access_token: &str) -> Result<Value> {
         // Sent on its own: a 401 here refuses the application's token,
         // never the account's login, which `execute` would stop on.
-        let response = self
+        let request = self
             .unsigned(Method::GET, "/oauth2/@me")
-            .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
-            .send()
-            .await?;
+            .header(header::AUTHORIZATION, format!("Bearer {access_token}"));
+        let response = self.send_beside(request).await?;
         let status = response.status();
-        let body = crate::file_fetch::read(response, crate::file_fetch::ANSWER).await?;
+        let body = noted_bytes(response, self.stall).await?;
         anyhow::ensure!(status.is_success(), "Discord refused the token: {status}");
         serde_json::from_slice(&body).context("could not understand Discord's answer")
     }
@@ -284,19 +286,15 @@ impl Api {
     /// Activity's token says nothing of the account's login, so it mustn't
     /// stop the account's requests.
     pub async fn activity_token_owner(&self, access_token: &str) -> Result<Value> {
-        let response = self
+        let request = self
             .unsigned(Method::GET, "/oauth2/@me")
-            .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
-            .send()
+            .header(header::AUTHORIZATION, format!("Bearer {access_token}"));
+        let response = self
+            .send_beside(request)
             .await
             .context("Can't reach Discord.")?;
         let status = response.status();
-        let body: Value = response
-            .bytes()
-            .await
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or(Value::Null);
+        let body = body(response, self.stall).await;
         if !status.is_success() {
             bail!(
                 "Discord didn't take the Activity's token ({status}): {}",
@@ -405,8 +403,7 @@ impl Api {
         if response.status() == StatusCode::ACCEPTED {
             return Ok(None);
         }
-        let body = response
-            .bytes()
+        let body = noted_bytes(response, self.stall)
             .await
             .context("could not read Discord's answer")?;
         Ok(Some(

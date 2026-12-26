@@ -360,12 +360,15 @@ pub fn buddy_list(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 .wrap(open);
             let mut line = row![open].spacing(4).align_y(Alignment::Center);
             if let Some(room) = buddy.room.clone().filter(|_| !buddy.user.is_empty()) {
-                line = line.push(action(
-                    theme,
-                    "📳",
-                    Kind::Plain,
-                    Some(Message::FunExtras(Event::Nudge(room))),
-                ));
+                line = line.push(
+                    action(
+                        theme,
+                        "📳",
+                        Kind::Plain,
+                        Some(Message::FunExtras(Event::Nudge(room))),
+                    )
+                    .said(tr("Nudge")),
+                );
             }
             list = list.push(line);
         }

@@ -168,8 +168,10 @@ pub enum Pref {
     ShareTyping(bool),
     ReplyPing(bool),
     StripTracking(bool),
-    /// Chat's Search on This PC, Pin for Me and Bookmark Folders.
+    /// Chat's Search on This PC, Search Inside Files, Pin for Me and
+    /// Bookmark Folders.
     SearchHere(bool),
+    SearchFilesHere(bool),
     PinForMe(bool),
     BookmarkFolders(bool),
     Notifications(bool),
@@ -222,6 +224,8 @@ pub enum Pref {
     GpuRendering(bool),
     GpuLowPower(bool),
     TrimMemory(bool),
+    DataSaver(bool),
+    BatteryMode(bool),
     /// Settings Backup's daily copy.
     SettingsCopies(bool),
     CustomIcon(Option<String>),
@@ -691,6 +695,13 @@ pub enum GameEvent {
     ShowActivity(String, bool),
     /// Only the games and activities turned on show.
     OnlyAllowed(bool),
+    /// Per-game settings: on or off; a game added by name, its choices opened
+    /// or closed, changed, or taken away with the game, by its place.
+    PerGame(bool),
+    AddRule(String),
+    OpenRule(Option<usize>),
+    Rule(usize, crate::game_rules::Change),
+    RemoveRule(usize),
     Executable(String),
     Name(String),
     Edit(usize),
@@ -812,6 +823,11 @@ impl Settings {
                 prefs.search_here = Some(on);
                 backcord_core::extras::set_search_here(on);
                 cx.keep("search_here", on);
+            }
+            Pref::SearchFilesHere(on) => {
+                prefs.search_files_here = Some(on);
+                backcord_core::extras::set_search_files_here(on);
+                cx.keep("search_files_here", on);
             }
             Pref::PinForMe(on) => {
                 prefs.pin_for_me = Some(on);
@@ -964,6 +980,15 @@ impl Settings {
             Pref::CustomIcon(path) => {
                 prefs.custom_icon.clone_from(&path);
                 cx.keep("custom_icon", path);
+            }
+            Pref::DataSaver(on) => {
+                prefs.data_saver = Some(on);
+                backcord_core::data_saver::set(on);
+                cx.keep("data_saver", on);
+            }
+            Pref::BatteryMode(on) => {
+                prefs.battery_mode = Some(on);
+                cx.keep("battery_mode", on);
             }
             Pref::TrimMemory(on) => {
                 prefs.trim_memory = Some(on);

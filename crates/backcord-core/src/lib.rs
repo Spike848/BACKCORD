@@ -52,6 +52,7 @@ pub mod compose_plus;
 #[cfg(feature = "discord")]
 mod confine;
 pub mod data_package;
+pub mod data_saver;
 #[cfg(feature = "discord")]
 mod declick;
 #[cfg(feature = "discord")]

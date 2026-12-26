@@ -90,9 +90,46 @@ impl Rehearsal {
         size: Size,
         press: Option<Point>,
     ) -> Played {
+        self.draws_from(Cache::default(), view, size, press)
+    }
+
+    /// Draws `view` whole in `size` after `first`, whose widgets' states it
+    /// goes on from, as a view built again does.
+    pub fn draws_after<'a, M: 'a>(
+        &mut self,
+        first: impl Into<Element<'a, M>>,
+        view: impl Into<Element<'a, M>>,
+        size: Size,
+    ) -> Played {
         let renderer = &mut self.renderer;
         let mut ui: UserInterface<'_, M, Theme, Renderer> =
-            UserInterface::build(view, size, Cache::default(), renderer);
+            UserInterface::build(first, size, Cache::default(), renderer);
+        let mut messages = Vec::new();
+        let _ = pictures::during(self.id, Phase::Update, || {
+            ui.update(
+                &[Event::Window(
+                    window::Event::RedrawRequested(Instant::now()),
+                )],
+                mouse::Cursor::Unavailable,
+                renderer,
+                &mut clipboard::Null,
+                &mut messages,
+            )
+        });
+        let cache = ui.into_cache();
+        self.draws_from(cache, view, size, None)
+    }
+
+    fn draws_from<'a, M: 'a>(
+        &mut self,
+        cache: Cache,
+        view: impl Into<Element<'a, M>>,
+        size: Size,
+        press: Option<Point>,
+    ) -> Played {
+        let renderer = &mut self.renderer;
+        let mut ui: UserInterface<'_, M, Theme, Renderer> =
+            UserInterface::build(view, size, cache, renderer);
         let cursor = press.map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
         let mut messages = Vec::new();
         if press.is_some() {

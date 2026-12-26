@@ -65,7 +65,8 @@ impl Keybinds {
 /// (either kind) only in push to talk, Voice Activity Priority only in voice
 /// activity, and none unassigned, switched off or without keys.
 pub fn watched(layout: &Layout) -> Vec<Watched> {
-    // Input Mode per Channel's rule for the call comes first.
+    // The running game's own setting comes first, then Input Mode per
+    // Channel's rule for the call.
     let talking = crate::call_rules::push_to_talk(layout.voice.input_mode == InputMode::PushToTalk);
     let talk = layout
         .voice
@@ -311,7 +312,8 @@ fn toggle_go_live(app: &mut App) -> Task<Message> {
         return crate::call::update(app, crate::call::Event::StopSharing);
     }
     if app.call.shared_before {
-        let quality = voice.quality;
+        let quality = crate::game_rules::offered(app);
+        crate::game_rules::going_live(app);
         app.client
             .dispatch(backcord_core::application::Action::Voice(
                 backcord_core::voice::Command::GoLive(quality, app.call.notify_friends),

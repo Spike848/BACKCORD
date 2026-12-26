@@ -240,7 +240,8 @@ impl<'a> View<'a> {
                 let remove = button(self.cx.look.glyph(Icon::X, 16, theme.secondary).boxed(28))
                     .padding(0)
                     .on_press(Message::Reactions(Event::Remove(person.id.clone())))
-                    .style(lit_style(None, theme.hover, 6.0));
+                    .style(lit_style(None, theme.hover, 6.0))
+                    .by_keys(backcord_iced_kit::i18n::tr("Remove Reaction"), theme.text);
                 line = line.push(
                     iced::widget::tooltip(
                         remove,

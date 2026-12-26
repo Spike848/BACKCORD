@@ -7,7 +7,12 @@
 //! in it (`App::message_key`), and Escape goes back to the composer. While it
 //! steps the window's focus is on nobody, so the keys come here.
 
-use backcord_core::{application::Action, chat::Delivery};
+use std::sync::Arc;
+
+use backcord_core::{
+    application::Action,
+    chat::{ChatMessage, Delivery},
+};
 use iced::{
     Task,
     keyboard::{self, Key, key::Named},
@@ -57,6 +62,61 @@ fn tell_message(app: &App, index: usize) {
     if let Some(words) = read_out(app, index) {
         desktop.tell_reader(&words, true);
     }
+}
+
+/// The most new messages read at once; more, as a connection that comes back
+/// brings, are counted, and the last of them read.
+const MOST_READ: usize = 3;
+
+/// Accessibility's "Read new messages to a screen reader": those that came
+/// into the open conversation since it had `old`, after what the reader is
+/// saying. Nothing's looked for while it's off or none listens.
+pub(crate) fn tell_new(app: &App, old: &[Arc<ChatMessage>]) {
+    if !app.layout.prefs.read_new_messages || app.lock.locked || !app.shell.focused {
+        return;
+    }
+    let desktop = crate::desktop::desktop();
+    if !desktop.reader_listens() || crate::call::dm::screen_over(app) {
+        return;
+    }
+    if let Some(words) = new_words(app, old) {
+        desktop.tell_reader(&words, false);
+    }
+}
+
+/// What [`tell_new`] says; none in a muted conversation, or when only this
+/// account's own or blocked people's messages came.
+pub(crate) fn new_words(app: &App, old: &[Arc<ChatMessage>]) -> Option<String> {
+    let state = app.client.state();
+    let open = state.selected.as_deref();
+    if state
+        .rooms
+        .iter()
+        .any(|room| room.muted && Some(room.id.as_str()) == open)
+    {
+        return None;
+    }
+    let messages = &app.timeline.messages;
+    let place = |before: &Arc<ChatMessage>| messages.iter().rposition(|now| now.id == before.id);
+    // After the last one that was there: someone else's if any is, as one of
+    // this account's still being sent stays under those that come.
+    let last = old
+        .iter()
+        .rev()
+        .filter(|message| !message.own)
+        .find_map(place)
+        .or_else(|| old.iter().rev().find_map(place))?;
+    let came: Vec<usize> = (last + 1..messages.len())
+        .filter(|&index| !messages[index].own && !messages[index].blocked)
+        .collect();
+    let mut parts = Vec::new();
+    let count = came.len();
+    if count > MOST_READ {
+        parts.push(backcord_iced_kit::i18n::t(format!("{count} new messages")));
+    }
+    let read = &came[count.saturating_sub(MOST_READ)..];
+    parts.extend(read.iter().filter_map(|&index| read_out(app, index)));
+    (!parts.is_empty()).then(|| parts.join(". "))
 }
 
 /// A message as a screen reader is told it: who wrote it and when, its

@@ -35,6 +35,8 @@ thread_local! {
     static TEST_LOGGER: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     /// A test's own Split Long Messages: off unless the test turns it on.
     static TEST_SPLIT_LONG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A test's own Search Inside Files: off unless the test turns it on.
+    static TEST_SEARCH_FILES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// A test's own Relationship Notifier: off unless the test turns it on,
     /// so the lists the other tests change tell of nothing.
     static TEST_RELATIONSHIPS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -768,13 +770,13 @@ static REVERSE_IMAGE_SEARCH: Shared<bool> = Shared::<bool>::new(false);
 static SAVE_ALL_ATTACHMENTS: Shared<bool> = Shared::<bool>::new(false);
 
 /// Original Images: the viewer fetches a picture as it was sent, not the
-/// smaller copy Discord's proxy makes.
+/// smaller copy Discord's proxy makes; not while Data Saver is on.
 pub fn set_original_images(on: bool) {
     ORIGINAL_IMAGES.store(on);
 }
 
 pub fn original_images() -> bool {
-    ORIGINAL_IMAGES.load()
+    ORIGINAL_IMAGES.load() && !crate::data_saver::on()
 }
 
 /// Reverse Image Search: a picture's menu searches it on the web.
@@ -1063,6 +1065,30 @@ pub fn set_search_here(on: bool) {
 
 pub fn search_here() -> bool {
     SEARCH_HERE.load()
+}
+
+/// Search Inside Files: Search on This PC looks in the text of files BACKCORD
+/// has already too, their previews open now and those Message Logger saved.
+static SEARCH_FILES_HERE: Shared<bool> = Shared::<bool>::new(false);
+
+pub fn set_search_files_here(on: bool) {
+    SEARCH_FILES_HERE.store(on);
+}
+
+/// Whether it looks there: never while Search on This PC is off.
+pub fn search_files_here() -> bool {
+    #[cfg(test)]
+    return TEST_SEARCH_FILES.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    {
+        SEARCH_FILES_HERE.load() && search_here()
+    }
+}
+
+/// Turns this test's Search Inside Files on or off.
+#[cfg(test)]
+pub fn test_search_files_here(on: bool) {
+    TEST_SEARCH_FILES.with(|files| files.set(on));
 }
 
 /// Pin for Me: a message's menu pins it on top of its chat for this

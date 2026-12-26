@@ -165,8 +165,14 @@ fn cells<'a>(
         // Discord marks an animated picture's corner with GIF while it
         // isn't playing (animations off, or the window not in front) and
         // the message isn't pointed at, when the favourite star takes its
-        // place.
-        if !ctx.plays
+        // place. Data Saver's still of one is marked so too, unless it came
+        // whole.
+        let still = backcord_core::data_saver::on()
+            && attachment
+                .preview
+                .as_ref()
+                .is_none_or(|picture| picture.animation.is_none());
+        if (!ctx.plays || still)
             && !pointed
             && !covered
             && !attachment.video

@@ -366,8 +366,7 @@ impl Api {
             .execute(with_json(self.request(Method::POST, &path), body))
             .await?;
         let indexing = response.status() == StatusCode::ACCEPTED;
-        let body = response
-            .bytes()
+        let body = noted_bytes(response, self.stall)
             .await
             .context("could not read Discord's answer")?;
         let body: Value =

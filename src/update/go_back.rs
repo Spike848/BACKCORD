@@ -81,7 +81,7 @@ struct Change {
 
 /// To add one: the first release that writes it, and what a person on an
 /// older one meets. Those older than anyone goes back to can go.
-const CHANGES: [Change; 6] = [
+const CHANGES: [Change; 7] = [
     // `kept_secrets.rs`: 1.9.7 takes the sealed words as they stand, and
     // leaves out a proxy that isn't an address, connecting without it.
     Change {
@@ -107,6 +107,11 @@ const CHANGES: [Change; 6] = [
     Change {
         since: "1.9.9",
         words: "A custom plug-in changed to ask for more isn't held back until you say yes.",
+    },
+    // `discord_text/waiting.rs`.
+    Change {
+        since: "1.9.9",
+        words: "Messages that didn't go out are sent by themselves as it starts, if they're less than an hour old.",
     },
     // `cache/shelf.rs`.
     Change {
@@ -250,9 +255,9 @@ mod tests {
     #[test]
     fn what_an_older_version_doesnt_read_is_told() {
         assert!(CHANGES.iter().all(|c| Version::parse(c.since).is_some()));
-        assert_eq!(unread_by(&version("1.9.7")).len(), 6);
+        assert_eq!(unread_by(&version("1.9.7")).len(), 7);
         let by = unread_by(&version("1.9.8"));
-        assert_eq!(by.len(), 5);
+        assert_eq!(by.len(), 6);
         assert!(by.iter().any(|words| words.contains("Stalking")));
         assert!(by.iter().any(|words| words.contains("App Lock")));
         assert!(unread_by(&version("1.9.9")).is_empty());

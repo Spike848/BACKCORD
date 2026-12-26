@@ -92,6 +92,67 @@ fn flaming_buttons_switch_in_glow_and_motion() {
     assert!(present(&app, "Themes"), "a search finds it");
 }
 
+/// Performance's Data Saver: off as BACKCORD starts, kept as it's switched,
+/// over the person's own choices without changing them. A search finds it.
+#[test]
+fn data_saver_stands_over_the_own_choices_and_gives_them_back() {
+    let (mut app, folder) = preview();
+    backcord_core::extras::set_original_images(true);
+    assert!(!backcord_core::data_saver::on(), "off unless turned on");
+    open(&mut app, Section::Performance);
+    tall(&mut app);
+    let animate = app.layout.prefs.animate;
+    interact(&mut app, |ui| {
+        ui.click("Data Saver").expect("the switch");
+    });
+    assert_eq!(stored(&folder)["data_saver"], true);
+    assert!(backcord_core::data_saver::on());
+    assert!(
+        !backcord_core::extras::original_images(),
+        "the viewer keeps to the proxy's copy"
+    );
+    assert_eq!(app.layout.prefs.animate, animate, "none of theirs changes");
+    interact(&mut app, |ui| {
+        ui.click("Data Saver").expect("the switch");
+    });
+    assert_eq!(stored(&folder)["data_saver"], false);
+    assert!(!backcord_core::data_saver::on());
+    assert!(backcord_core::extras::original_images(), "theirs is back");
+    let _ = app.update(Message::Settings(Event::Search("traffic".into())));
+    assert!(present(&app, "Data Saver"), "a search finds it");
+}
+
+/// Performance's Battery mode: decorations move at fewer frames only with it
+/// on and the computer on its battery, and nothing stops.
+#[test]
+fn battery_mode_spares_the_battery_alone() {
+    use backcord_iced_kit::widgets::sparing;
+    let (mut app, folder) = preview();
+    let on_battery = |app: &mut App, on| {
+        let _ = app.update(Message::Shell(crate::shell::Event::Heard(
+            crate::desktop::Heard::OnBattery(on),
+        )));
+    };
+    on_battery(&mut app, true);
+    assert!(!sparing(), "off unless turned on");
+    open(&mut app, Section::Performance);
+    tall(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Battery mode").expect("the switch");
+    });
+    assert_eq!(stored(&folder)["battery_mode"], true);
+    let _ = app.sync();
+    assert!(crate::pictures::battery_mode(&app));
+    let plays = crate::pictures::plays(&app);
+    on_battery(&mut app, false);
+    assert!(!sparing(), "plugged in, it changes nothing");
+    assert_eq!(crate::pictures::plays(&app), plays);
+    on_battery(&mut app, true);
+    assert!(sparing());
+    assert_eq!(crate::pictures::plays(&app), plays, "nothing stops");
+    backcord_iced_kit::widgets::set_sparing(false);
+}
+
 /// Themes' Phoenix animations, just above the neon rings: on as they
 /// start, every kind of animation on Phoenix's timings; off, each on
 /// BACKCORD's own, kept across a restart; on again, Phoenix's back. A

@@ -7,7 +7,7 @@ use iced::{
     widget::{container, mouse_area, row},
 };
 
-use crate::{app::Message, controls, menus::MenuAct, pictures::Icon};
+use crate::{app::Message, controls, menus::MenuAct, pictures::Icon, widgets::press::ByKeys as _};
 
 use super::BAR_BUTTON;
 
@@ -32,6 +32,17 @@ pub fn quick_keys(
         }
     }
     app.frequent_reactions(most)
+}
+
+/// A quick reaction's button, which shows its emoji alone, as a screen
+/// reader is told it.
+fn react_words(key: &str) -> String {
+    let name = match key.split_once(':') {
+        Some((name, id)) if !name.is_empty() && !id.is_empty() => name.to_owned(),
+        _ => backcord_core::emoji::shortcode(key),
+    };
+    let name = name.trim_matches(':').replace('_', " ");
+    backcord_iced_kit::i18n::t(format!("React with {name}"))
 }
 
 /// Where the picker and the menu of row `index`'s message open, from
@@ -139,14 +150,17 @@ pub fn hover_bar<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Option<Element<'
         if !shift {
             // Husk: its one emoji first.
             if let Some(key) = crate::fun::husk_emoji(&ctx.layout.prefs) {
-                buttons = buttons.push(crate::suggest::emoji_button(
-                    ctx,
-                    &key,
-                    20,
-                    BAR_BUTTON,
-                    (None, theme.wash(0.1)),
-                    Message::Menu(crate::menus::Event::React(item.clone(), key.clone())),
-                ));
+                buttons = buttons.push(
+                    crate::suggest::emoji_button(
+                        ctx,
+                        &key,
+                        20,
+                        BAR_BUTTON,
+                        (None, theme.wash(0.1)),
+                        Message::Menu(crate::menus::Event::React(item.clone(), key.clone())),
+                    )
+                    .by_keys(react_words(&key), theme.text),
+                );
             }
             let quick_reactions = if ctx.layout.prefs.quick_reactions_on.unwrap_or(false) {
                 quick_reactions + quick_reactions
@@ -154,14 +168,17 @@ pub fn hover_bar<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Option<Element<'
                 quick_reactions
             };
             for key in quick_keys(&ctx.layout.prefs, ctx.app, quick_reactions) {
-                buttons = buttons.push(crate::suggest::emoji_button(
-                    ctx,
-                    &key,
-                    20,
-                    BAR_BUTTON,
-                    (None, theme.wash(0.1)),
-                    Message::Menu(crate::menus::Event::React(item.clone(), key.clone())),
-                ));
+                buttons = buttons.push(
+                    crate::suggest::emoji_button(
+                        ctx,
+                        &key,
+                        20,
+                        BAR_BUTTON,
+                        (None, theme.wash(0.1)),
+                        Message::Menu(crate::menus::Event::React(item.clone(), key.clone())),
+                    )
+                    .by_keys(react_words(&key), theme.text),
+                );
             }
             buttons = buttons.push(
                 container(controls::bar(theme.line, 1, 20))

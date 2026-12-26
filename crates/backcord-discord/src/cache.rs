@@ -33,9 +33,9 @@
 //!   messages pinned with Pin for Me, which only this computer knows; see
 //!   [`BookmarkShelf`]. `discord-private-bookmarks.json` has Private
 //!   Bookmarks' messages. Beside each, `.lock` is held while it changes.
-//! - `discord-waiting.json`: the messages waiting to be sent, each at most an
-//!   hour, by the BACKCORD that holds `discord-waiting.lock`: of several on one
-//!   folder only it sends them; see `backcord_core`'s `discord_text/waiting.rs`.
+//! - `discord-waiting.json`: the messages not sent yet, kept by the BACKCORD
+//!   that holds `discord-waiting.lock`: of several on one folder only it shows
+//!   them after a start, and none goes by itself; see `backcord_core`'s `discord_text/waiting.rs`.
 //! - `discord-auto-delete.json`: the messages Auto Delete has yet to
 //!   delete, by channel and message id, with when each goes; see
 //!   `service/auto_delete.rs`.
@@ -124,7 +124,10 @@ mod tool_logs;
 
 pub use account_state::finish_saving;
 pub use counts::{Added as CountsAdded, Counts, CountsOf, joined as joined_counts};
-pub use kept_search::{KEPT_HITS, KeptFound, KeptQuery, change_messages, search_kept};
+pub use kept_search::{
+    FILE_HITS, FileLine, Held, HeldFile, KEPT_HITS, KeptFound, KeptQuery, change_messages,
+    search_kept,
+};
 pub use logins::{forget, let_go};
 pub use media::{
     BUDGETS as MEDIA_BUDGETS, DEFAULT_BUDGET as DEFAULT_MEDIA_BUDGET, Usage as MediaUsage,
@@ -724,6 +727,7 @@ mod tests {
         );
         let query = KeptQuery::new(vec![("content", "plan".to_owned())]);
         assert!(search_kept(&["50".into()], &query, Sort::Newest, |_| true, || true).is_none());
+        a_saved_files_text_is_searched(&said);
         // Deleted, it's gone from the disk, and the channel is no more
         // lately used than it was.
         let file = channel_file("50").unwrap();
@@ -743,6 +747,57 @@ mod tests {
         for channel in ["50", "51"] {
             std::fs::remove_file(channel_file(channel).unwrap()).unwrap();
         }
+    }
+
+    /// Search Inside Files: the text of a file Message Logger saved, sealed,
+    /// and of a preview whose message is older than those kept. Part of the
+    /// test below.
+    fn a_saved_files_text_is_searched(said: &dyn Fn(u64, &str, &str) -> Message) {
+        let with_file = |id: u64, channel: &str| Message {
+            attachment_ids: vec!["1".into()],
+            attachments: vec![crate::message::Attachment {
+                name: "notes.txt".into(),
+                ..Default::default()
+            }],
+            ..said(id, channel, "a file")
+        };
+        save_messages("53", vec![with_file(70, "53"), said(71, "53", "budget")]);
+        assert_eq!(
+            keep_logged_file("70-0", b"one\nThe budget is 5\n").as_deref(),
+            Some("70-0")
+        );
+        let saved = message_log_folder().unwrap().join("70-0");
+        let sealed = std::fs::read(&saved).unwrap();
+        assert!(!sealed.windows(6).any(|window| window == b"budget"));
+        let search = |channel: &str| {
+            let files = std::collections::HashMap::from([
+                ("70".to_owned(), vec![(0, HeldFile::Saved("70-0".into()))]),
+                (
+                    "60".to_owned(),
+                    vec![(0, HeldFile::Shown("old budget".into()))],
+                ),
+            ]);
+            let query = KeptQuery::new(vec![("content", "budget".to_owned())]).with_files(Held {
+                files,
+                messages: vec![with_file(60, "53")],
+            });
+            let sort = crate::search::Sort::Newest;
+            search_kept(&[channel.to_owned()], &query, sort, |_| true, || false).unwrap()
+        };
+        let found = search("53");
+        assert_eq!((found.total, found.in_files), (1, 2));
+        assert_eq!(found.messages[0].id, "71");
+        let lines: Vec<(&str, &str)> = found
+            .files
+            .iter()
+            .map(|(message, file)| (message.id.as_str(), file.line.as_str()))
+            .collect();
+        assert_eq!(lines, [("70", "The budget is 5"), ("60", "old budget")]);
+        // A channel left out has none of its files read either.
+        assert_eq!(search("54").in_files, 0);
+        std::fs::remove_file(saved).unwrap();
+        assert_eq!(search("53").in_files, 1, "gone from the log's folder");
+        std::fs::remove_file(channel_file("53").unwrap()).unwrap();
     }
 
     /// Held by an antivirus or a backup, channel 50's file doesn't change and

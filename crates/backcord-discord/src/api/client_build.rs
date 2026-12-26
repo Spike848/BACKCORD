@@ -75,16 +75,9 @@ impl Api {
             "https://updates.discord.com/distributions/app/manifests/latest?install_id={install}&channel=stable&platform={platform}&arch=x64"
         );
         let read = async {
-            let answer: Value = self
-                .http
-                .now()
-                .get(url)
-                .send()
-                .await?
-                .error_for_status()?
-                .bytes()
-                .await
-                .map(|body| serde_json::from_slice(&body).unwrap_or(Value::Null))?;
+            let answer = self.http.now().get(url).send().await?.error_for_status()?;
+            let answer = crate::file_fetch::read(answer, crate::file_fetch::ANSWER).await?;
+            let answer: Value = serde_json::from_slice(&answer).unwrap_or(Value::Null);
             anyhow::Ok((manifest_version(&answer), manifest_native_build(&answer)))
         };
         match tokio::time::timeout(std::time::Duration::from_secs(10), read).await {

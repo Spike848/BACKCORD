@@ -309,6 +309,25 @@ fn every_plugin_switches_on_and_off_and_is_kept() {
     assert!(lost.is_empty(), "not kept off: {lost:?}");
 }
 
+/// "Reset this page" says the plug-ins on the page stay: no page's takes one
+/// with it, on or off.
+#[test]
+fn no_pages_reset_touches_a_plugin() {
+    let (mut app, _folder) = preview();
+    for on in [true, false] {
+        set_all(&mut app, on);
+        for (page, title, _) in crate::settings::pages() {
+            let _ = app.settings_apply(Event::ResetPage(page));
+            let changed: Vec<String> = switches(&app)
+                .into_values()
+                .filter(|switch| switch.on != on)
+                .map(|switch| switch.name)
+                .collect();
+            assert!(changed.is_empty(), "{title}'s reset changes {changed:?}");
+        }
+    }
+}
+
 /// What the window wakes for at rest, with every plugin off and with every
 /// one on; `cargo test -- --ignored --nocapture wakes_at_rest` prints it,
 /// `BACKCORD_WAKES_SECONDS` long.

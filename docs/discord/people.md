@@ -457,6 +457,21 @@ threads](servers.md#a-channels-list-of-threads).
   what was deleted isn't found meanwhile. One deleted while BACKCORD was
   closed, or the setting off, can be found until its channel is opened.
   Threads not listed aren't looked in.
+- Search Inside Files (`search_files_here`), off until turned on under Search
+  on This PC and doing nothing without it, looks in the text of files that is
+  here already too, and never downloads one: what a file's card previews now
+  in the open chat (text files, and the words Office Preview and the names ZIP
+  Preview show), and the text files Message Logger saved of deleted messages,
+  of those still among a channel's kept messages and with Message Logger on.
+  A message is found so when its files have the words it doesn't say itself.
+  The first 10 are listed under "In files on this PC", over the others, each
+  with the file's name and up to 160 characters of its line; they stay over
+  Discord's first page, but for messages it found too. Of a saved file, sealed
+  on disk, the first 512 KB are read, 32 MB in all for one search, on the same
+  thread, which stops when another search starts. The rooms left out are the
+  same, files marked as spoilers are left out, and under Stream Proof's blur
+  none shows. PDFs aren't looked in: BACKCORD draws their pages and has no text
+  of them.
 - The box reads Discord's filters as its client's tokenizer does
   (`backcord_discord::search`). A key may start anywhere, even inside a
   word, any letter case, and its answer may follow a space: `from:` and
@@ -2032,7 +2047,9 @@ does it: a game or activity whose name (case aside) is listed never shows,
 and the next source's shows instead; with only those turned on showing,
 every one not listed is ignored. The Custom Activity always shows. The
 names seen this run, at most 50, are kept for Settings' list
-(`own_activity::seen`), whether ignored or not.
+(`own_activity::seen`), whether ignored or not. Those running now
+(`own_activity::running`), ignored or not, are what
+[Per-game settings](../client/window.md#the-window-and-the-desktop) follow.
 
 Rich Presence comes first, then the custom games, Discord's list and Steam.
 A custom game is an executable and the name to show after Playing: a file

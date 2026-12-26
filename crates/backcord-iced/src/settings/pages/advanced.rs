@@ -314,6 +314,26 @@ impl<'a> Page<'a> {
                 Pref::TrimMemory,
             ),
             form::rule(theme),
+            form::heading(theme, tr("DATA AND BATTERY")),
+            self.flip(
+                tr("Data Saver"),
+                tr("Pictures in messages come smaller, GIFs as a still until you click them, and videos when you click them, as always. Nothing is fetched before it shows, and cameras in calls are asked for at 360p at most. Streams come as their streamer sends them, and the GIF picker still moves. Your other settings stay as they are, and count again once this is off."),
+                prefs.data_saver.unwrap_or(false),
+                Pref::DataSaver,
+            ),
+            form::note(theme, downloaded(crate::data_use::shown())),
+        ]);
+        // Only Windows tells BACKCORD of the battery so far (`src/power.rs`).
+        if cfg!(any(windows, test)) {
+            parts.push(self.flip(
+                tr("Battery mode"),
+                tr("While your computer runs on its battery, or Windows' Energy saver is on, these show fewer frames a second: flames, snow, confetti, glows, flowing names, typing dots, Audio Scope, Cursor Buddy, games' pictures, what shows while something loads, small moving pictures such as avatars and emoji, and moving backgrounds. Nothing stops moving. Scrolling, menus, larger GIFs, videos, streams, playback bars and a call's ring keep every frame. Plugged in, it changes nothing."),
+                prefs.battery_mode.unwrap_or(false),
+                Pref::BatteryMode,
+            ));
+        }
+        parts.extend([
+            form::rule(theme),
             form::heading(theme, tr("MOVING PICTURES AND EFFECTS")),
             crate::controls::choices(
                 theme,
@@ -454,6 +474,14 @@ fn drawing_with(adapter: &str, backend: &str) -> String {
     backcord_iced_kit::i18n::t(format!("Drawing with {adapter} through {backend}."))
 }
 
+/// What Data Saver's line says was downloaded, this session and this month.
+fn downloaded((session, month): (u64, u64)) -> String {
+    let (session, month) = (size_text(session), size_text(month));
+    backcord_iced_kit::i18n::t(format!(
+        "Downloaded about {session} since BACKCORD started and {month} this month, counted on this computer only."
+    ))
+}
+
 /// `bytes` as Settings shows a size: "512 MB", "1.5 GB".
 pub(super) fn size_text(bytes: u64) -> String {
     const MB: u64 = 1024 * 1024;
@@ -510,6 +538,14 @@ mod tests {
         assert_eq!(super::size_text(512 * 1024 * 1024), "512 MB");
         assert_eq!(super::size_text(1024 * 1024 * 1024), "1 GB");
         assert_eq!(super::size_text(1536 * 1024 * 1024), "1.5 GB");
+    }
+
+    #[test]
+    fn what_was_downloaded_is_said_for_the_session_and_the_month() {
+        assert_eq!(
+            super::downloaded((3 * 1024 * 1024, 1536 * 1024 * 1024)),
+            "Downloaded about 3 MB since BACKCORD started and 1.5 GB this month, counted on this computer only."
+        );
     }
 
     #[test]

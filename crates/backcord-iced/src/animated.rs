@@ -379,7 +379,13 @@ impl Players {
             .values_mut()
             .filter_map(|entry| entry.player.as_mut())
         {
-            player.show_every(if game || player.small() { every } else { 1 });
+            player.show_every(if player.small() {
+                budget::small(every, backcord_iced_kit::widgets::sparing())
+            } else if game {
+                every
+            } else {
+                1
+            });
         }
     }
 
@@ -914,7 +920,10 @@ impl Animated<'_> {
                 player = player.resumed(place);
             }
             if player.small() {
-                player.show_every(self.players.every.get().max(1));
+                player.show_every(budget::small(
+                    self.players.every.get(),
+                    backcord_iced_kit::widgets::sparing(),
+                ));
             }
             entry.player = Some(player);
             let animation = self.picture.animation.as_ref();

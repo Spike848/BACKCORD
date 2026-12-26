@@ -244,7 +244,8 @@ pub fn set_receive_limit(limit: ReceiveLimit) {
     RECEIVE_FPS.store(limit.fps, Relaxed);
 }
 
-/// The limit set last ([`set_receive_limit`]); none at first.
+/// The limit set last ([`set_receive_limit`]); none at first. Data Saver's
+/// own for cameras ([`crate::data_saver`]) isn't in it.
 pub fn receive_limit() -> ReceiveLimit {
     use std::sync::atomic::Ordering::Relaxed;
     ReceiveLimit {
@@ -1281,7 +1282,7 @@ async fn worker(
             // Kept for the next stream, out of a call too.
             Command::StreamQuality(quality) => {
                 state.quality = quality;
-                Chosen::change(remembered.as_deref(), |kept| kept.quality = quality);
+                Chosen::keep_quality(remembered.as_deref(), quality);
             }
             #[cfg(feature = "matrix")]
             Command::LeaveStale => crate::matrix_voice::leave_stale(&calls.session).await,
@@ -1361,7 +1362,37 @@ pub(crate) struct Chosen {
     pub(crate) camera_quality: CameraQuality,
 }
 
+/// A game's preset stands in for the stream quality the person chose
+/// (per-game settings), so none is kept over theirs.
+static QUALITY_LENT: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
+
+/// Per-game settings: from now on the stream's quality is a game's, kept in
+/// no file, or the person's own again. Said before the stream goes live, and
+/// after it's over.
+pub fn lend_quality(lent: bool) {
+    QUALITY_LENT.store(lent);
+}
+
 impl Chosen {
+    /// Keeps the stream quality chosen; of one a game's preset lent, only
+    /// whether the pointer shows, which no preset chooses.
+    pub(crate) fn keep_quality(path: Option<&Path>, quality: StreamQuality) {
+        Self::keep_quality_as(path, quality, QUALITY_LENT.load());
+    }
+
+    fn keep_quality_as(path: Option<&Path>, quality: StreamQuality, lent: bool) {
+        Self::change(path, |kept| {
+            kept.quality = if lent {
+                StreamQuality {
+                    cursor: quality.cursor,
+                    ..kept.quality
+                }
+            } else {
+                quality
+            };
+        });
+    }
+
     pub(crate) fn read(path: &Path) -> Self {
         backcord_discord::kept_file::read(path)
     }
@@ -1406,7 +1437,7 @@ impl Chosen {
             }
             Command::StreamQuality(quality) => {
                 state.quality = quality;
-                Self::change(path, |kept| kept.quality = quality);
+                Self::keep_quality(path, quality);
             }
             _ => {}
         }
@@ -1674,6 +1705,37 @@ mod tests {
         assert!(Chosen::read(&path).quality.cursor);
         std::fs::write(&path, b"not json").unwrap();
         assert!(Chosen::read(&path).speaker.is_none());
+    }
+
+    #[test]
+    fn a_quality_lent_to_a_game_isnt_kept_over_the_persons_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(DEVICES);
+        let own = StreamQuality {
+            resolution: Resolution::Source,
+            fps: 15,
+            high_quality: true,
+            cursor: true,
+        };
+        Chosen::keep_quality_as(Some(&path), own, false);
+        assert_eq!(Chosen::read(&path).quality, own);
+        let lent = StreamQuality {
+            resolution: Resolution::P1080,
+            fps: 60,
+            high_quality: false,
+            cursor: false,
+        };
+        Chosen::keep_quality_as(Some(&path), lent, true);
+        assert_eq!(
+            Chosen::read(&path).quality,
+            StreamQuality {
+                cursor: false,
+                ..own
+            },
+            "only whether the pointer shows"
+        );
+        Chosen::keep_quality_as(Some(&path), lent, false);
+        assert_eq!(Chosen::read(&path).quality, lent);
     }
 
     /// A device chosen while a Matrix call connected was used in that call

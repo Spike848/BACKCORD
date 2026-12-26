@@ -253,6 +253,20 @@ impl<'a> Page<'a> {
                 prefs.search_here.unwrap_or(false),
                 Pref::SearchHere,
             ),
+            {
+                let on = prefs.search_files_here.unwrap_or(false);
+                switch(
+                    backcord_iced_kit::i18n::tr("Search Inside Files"),
+                    on,
+                    prefs
+                        .search_here
+                        .unwrap_or(false)
+                        .then(|| pref(Pref::SearchFilesHere(!on))),
+                )
+                .description(backcord_iced_kit::i18n::tr("Search on This PC also looks in the text of files BACKCORD already has here: the previews open in the chat, and the text files Message Logger saved of deleted messages. Each result shows the file and the line. No file is downloaded for it; PDFs aren't looked in."))
+                .locked(backcord_iced_kit::i18n::tr("Turn on Search on This PC first."))
+                .view(self.cx.look)
+            },
             self.flip(
                 backcord_iced_kit::i18n::tr("Pin for Me"),
                 backcord_iced_kit::i18n::tr("Right-click a message and pick Pin for me: it stays on top of its chat for you alone, kept on this computer. Discord and the others in the chat hear nothing of it."),

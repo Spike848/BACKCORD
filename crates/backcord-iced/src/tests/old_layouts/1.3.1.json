@@ -1,0 +1,183 @@
+{
+  "activity_cards_hidden": true,
+  "adjust_each_sound": true,
+  "animate": "never",
+  "announced_update": "v1.2.2",
+  "aside_width": 420.5,
+  "boost_gems": true,
+  "channels": {
+    "200000000000000001": "200000000000000003"
+  },
+  "check_for_updates": true,
+  "clickable_roles": true,
+  "clock_seconds": true,
+  "close_to_tray": true,
+  "collapse_long": true,
+  "collapsed": {
+    "200000000000000001": [
+      "200000000000000002"
+    ]
+  },
+  "custom_themes": [
+    {
+      "id": "custom:1",
+      "name": "Harbour",
+      "base": "backdoor",
+      "dark": true,
+      "colours": {
+        "chat": "#203040"
+      }
+    }
+  ],
+  "date_format": 1,
+  "deafen_on_join": true,
+  "decorations": true,
+  "developer_mode": true,
+  "dismissed_update": "v1.2.3",
+  "dns": 1,
+  "dns_custom": "https://dns.example/dns-query",
+  "each_sound": {
+    "join": 50,
+    "leave": 60
+  },
+  "echo_reduction": 2,
+  "first_version": "1.2.0",
+  "flash_taskbar": true,
+  "game_executables": [
+    [
+      "harbour.exe",
+      "Harbour"
+    ]
+  ],
+  "gpu_encoding": true,
+  "gpu_rendering": true,
+  "hide_blocked": true,
+  "hide_others_typing": true,
+  "icon_format": 1,
+  "icon_size": 1,
+  "input_mode": "push_to_talk",
+  "input_sensitivity": -50,
+  "keybinds": [
+    {
+      "id": 1,
+      "action": "toggle_mute",
+      "keys": {
+        "scancode": 50,
+        "name": "M"
+      }
+    }
+  ],
+  "link_previews": true,
+  "members_hidden": true,
+  "members_width": 240.5,
+  "message_logger": true,
+  "message_logger_own": true,
+  "microphone_volume": 80,
+  "moving_cosmetics": true,
+  "multiple_windows": true,
+  "muted_people": [
+    "200000000000000007"
+  ],
+  "name_styles": true,
+  "nameplates": true,
+  "no_push_to_talk": true,
+  "noise_strength": "full",
+  "noise_suppression": "rnnoise",
+  "notification_text": true,
+  "notifications": true,
+  "open_folders": [
+    "200000000000000007"
+  ],
+  "picker_width": 500.5,
+  "pinned": [
+    "!dm:100000000000000001"
+  ],
+  "placement": {
+    "width": 1200,
+    "height": 800,
+    "position": [
+      40,
+      60
+    ],
+    "maximized": true
+  },
+  "profile_effects": true,
+  "profile_frames": true,
+  "profile_panel_hidden": true,
+  "proxy": "http://proxy.example:8080",
+  "proxy_on": true,
+  "push_to_talk_key": {
+    "scancode": 30,
+    "name": "A"
+  },
+  "push_to_talk_release_delay": 250,
+  "reactions": {
+    "👍": 3
+  },
+  "reply_ping": true,
+  "search_history": {
+    "200000000000000001": [
+      "ladder"
+    ]
+  },
+  "seen_new": [
+    "encrypted_dns"
+  ],
+  "server_tags": true,
+  "share_typing": true,
+  "show_hidden_channels": true,
+  "show_idle": true,
+  "sidebar_width": 260.5,
+  "skip_call_prompt": true,
+  "skip_switch_prompt": true,
+  "skipped_update": "v1.2.1",
+  "sound_set": "marimba",
+  "sound_volume": 40,
+  "soundboard_muted_people": [
+    "200000000000000007"
+  ],
+  "speaker_volume": 90,
+  "sticker_favorites": [
+    {
+      "id": "300000000000000002",
+      "name": "Nod",
+      "format": 3,
+      "picture": "https://cdn.example/2.json"
+    }
+  ],
+  "sticker_uses": [
+    {
+      "id": "300000000000000001",
+      "name": "Wave",
+      "format": 1,
+      "picture": "https://cdn.example/1.png",
+      "uses": 4
+    }
+  ],
+  "stream_muted_people": [
+    "200000000000000007"
+  ],
+  "stream_proof": true,
+  "stream_proof_auto": true,
+  "stream_proof_blackout": true,
+  "stream_proof_blur": true,
+  "stream_proof_location": 1,
+  "stream_volumes": {
+    "100000000000000001": 0.75
+  },
+  "strip_tracking": true,
+  "studio_voice": true,
+  "sync_discord_reads": true,
+  "system_title_bar": true,
+  "text_size": 18,
+  "theme": "custom:1",
+  "twelve_hour_clock": true,
+  "unmute_on_join": true,
+  "update_nightlies": true,
+  "view_icons": true,
+  "volumes": {
+    "100000000000000001": 0.5
+  },
+  "windows_microphone_effects": true,
+  "zoom": 1.25
+}

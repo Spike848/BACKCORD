@@ -373,8 +373,12 @@ own, which a stream hands to the event loop as messages; nothing polls.
   to, the server, channel, member or button F6 and the arrows go to, the row
   lit in a menu, the picker, the soundboard, the switcher or a list of
   suggestions, the message the
-  keyboard steps to (see [the timeline](timeline.md)), and an in-app
-  notification's words. Nothing is made or sent while no such program listens. The window's controls can't be
+  keyboard steps to (see [the timeline](timeline.md)), an in-app
+  notification's words, and, once Accessibility's "Read new messages to a screen
+  reader" is on, each message that comes into the open conversation.
+  Nothing is made or sent while no such program listens. A button that shows an
+  icon or a sign alone is told by the words given to its wrapper, and
+  `tests/screen_reader.rs` fails for one without. The window's controls can't be
   browsed by one: iced 0.14 has no accessibility tree. That would take
   AccessKit: roles and names in iced's widget operations (`iced_core`), its
   adapter made with each window before it shows (`iced_winit`; that one is
@@ -387,6 +391,23 @@ own, which a stream hands to the event loop as messages; nothing polls.
   popover turn it on and off. Turned on from the popover in Do Not Disturb,
   it asks first, with Phoenix's words, whether to switch to Online: Okay
   does, No thanks stays; either turns it on.
+- Per-game settings (`game_rules.rs`; Settings › Registered Games,
+  `per_game`, off unless turned on): what's chosen for a game
+  (`per_game_rules`) holds while detection, a game's Rich Presence or the
+  Activity open here has it running (`own_activity::running`, told as it
+  changes; nothing more is scanned, and nothing is listened to with no game
+  chosen). Of several running, the first with a rule counts, the one
+  detection found before the others. Notifications: No notifications holds
+  back every alert as Focus Mode does, and a call doesn't ring; Only mentions
+  and calls lets those through, so a direct message without a mention waits.
+  Game Overlay: shown or hidden, whatever its own switch says. People's
+  voices: 0 to 200%, over each one's volume (`volume::set_game`), streams
+  aside. Input mode: before Input Mode per Channel and Voice's own; push to
+  talk only where a key talks, or it would just mute. Stream preset: what Go
+  Live starts with, see [Go Live](../discord/go-live.md). None of them is
+  written over the person's own setting: each is looked at where it acts and
+  kept nowhere but in the rule, so the game's end, turning it off and a crash
+  all leave everything as it was.
 - Game Mode, Phoenix's (Settings › Advanced › Enable Game Mode,
   `game_mode`, on unless turned off): while this account shows a game it
   plays (found running, or set by a game's Rich Presence) and the window
@@ -397,6 +418,21 @@ own, which a stream hands to the event loop as messages; nothing polls.
   four times a second (`widgets::paced`, `widgets::each_frame`). Video tiles, streams and the
   mic test's meter (`Gauge::steady`) keep their frames. A game BACKCORD doesn't show (its activity sharing off)
   doesn't count.
+- Battery mode (Settings › Performance, `battery_mode`, off unless turned
+  on; `pictures::battery_mode`), on Windows: while the computer runs on its
+  battery, or Energy saver is on, what only decorates (flames, those of a
+  call's buttons too, snow, Cursor Buddy, confetti, glows, the Dynamic
+  Island's too, names that flow, the typing dots, Audio Scope's trace, the
+  games' pictures, the bones of what loads, the cubes of a camera on its way,
+  a shader background) asks for at most
+  thirty frames a second (`widgets::spared`, `widgets::each_frame`,
+  `video::next_frame`), a moving background for fifteen, and small moving
+  pictures (avatars, decorations, emoji) show one frame in two
+  (`budget::small`). Nothing stops, and scrolling, menus, larger GIFs,
+  videos, cameras, streams, meters, a DM call's ringing pulse and the bars of
+  what plays (`video::next_unspared_frame`) keep their frames. Windows tells of each change
+  (`src/power.rs`, `Heard::OnBattery`); nothing polls, and a computer that
+  stays plugged in is told nothing. Game Mode goes before it.
 - A later start of BACKCORD on the same data folder hands over to the
   running one and ends: the window comes forward with that start's token,
   and a Discord link it brought (a `LINK` on its command line, or a

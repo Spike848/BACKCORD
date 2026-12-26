@@ -187,12 +187,21 @@ BACKCORD follows the rules Discord documents for every client:
   comes whole again); a refusal isn't asked again. A GET to Discord's API whose
   connection breaks before any answer goes once more, within the rate limits;
   nothing else does, as Discord may have done it already. A GET that Discord
-  doesn't begin to answer within 30 seconds gives up (`SILENCE`); nothing
-  but a GET does. A slow answer that began is waited for as long as its bytes
+  doesn't begin to answer within 30 seconds gives up (`SILENCE`); anything
+  else only after 15 minutes (`LONGEST`), as Discord may be doing it still. A slow answer that began is waited for as long as its bytes
   come, whatever was asked, and given up once they stop for 20 seconds
   (`STALL`). A preview or picture
   that breaks off goes on from its bytes once, after a second, before its own
   tries start it over.
+- **Sizes.** No answer is read without a limit: `file_fetch::read`, or
+  `file_fetch::part` for one kept in the parts it came in, stops at it as
+  unpacked, whatever length the answer says it has. Discord's API gets 64 MiB,
+  a refusal 1 MiB, an encrypted DNS 1 MiB. A request whose answer was too large
+  counts as one Discord took. A test there (`no_answer_is_read_without_a_limit`)
+  fails when code reads an answer whole; what takes the parts itself is named
+  in it with its limit. WebSockets have theirs in `websocket.rs`: 64 MiB
+  compressed and 256 MiB unpacked for a gateway message, 8 MiB for voice and
+  Spotify, 1 MiB for linking by QR code.
 
 ## Why not an existing bridge
 

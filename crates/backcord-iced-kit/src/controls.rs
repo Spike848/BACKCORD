@@ -124,6 +124,7 @@ pub fn action<'a, M: Clone + 'a>(
         },
         accent: theme.accent,
         ink: theme.text,
+        said: None,
         small: false,
         icon: None,
         lead: None,
@@ -140,6 +141,8 @@ pub struct Action<'a, M> {
     accent: Color,
     /// Its ring while the keys are on it.
     ink: Color,
+    /// Its name to the keys, for a label that says little by itself.
+    said: Option<String>,
     small: bool,
     /// An icon before its label, drawn in its ink.
     icon: Option<iced::advanced::image::Handle>,
@@ -176,6 +179,13 @@ impl<'a, M: Clone> Action<'a, M> {
         self
     }
 
+    /// Named `words` to the keys and a screen reader, for a label that's a
+    /// sign ("+") or none at all.
+    pub fn said(mut self, words: impl Into<String>) -> Self {
+        self.said = Some(words.into());
+        self
+    }
+
     /// `lead` before the label, in place of an icon: an app's button's
     /// emoji, as it comes.
     pub fn lead(mut self, lead: impl Into<Element<'a, M>>) -> Self {
@@ -202,7 +212,7 @@ impl<'a, M: Clone + 'a> From<Action<'a, M>> for Element<'a, M> {
         let faces = action.faces;
         let enabled = action.message.is_some();
         let keys = press(
-            action.label.to_string(),
+            action.said.unwrap_or_else(|| action.label.to_string()),
             Role::Button,
             action.ink,
             action.message.clone(),
@@ -982,6 +992,7 @@ pub struct IconButton<'a, M> {
     ground: Ground,
     radius: f32,
     below: bool,
+    tipped: bool,
 }
 
 enum Face {
@@ -1020,6 +1031,7 @@ impl<'a> crate::look::Look<'a> {
             ground: Ground::Clear,
             radius: 6.0,
             below: false,
+            tipped: true,
         }
     }
 
@@ -1075,6 +1087,14 @@ impl<'a, M: Clone + 'a> IconButton<'a, M> {
         self.below = true;
         self
     }
+
+    /// Without its tip unless `tipped`, as while it would cover the menu the
+    /// button opened: its label still names it to the keys and a screen
+    /// reader, which an empty one wouldn't.
+    pub fn tipped(mut self, tipped: bool) -> Self {
+        self.tipped = tipped;
+        self
+    }
 }
 
 impl<'a, M: Clone + 'a> From<IconButton<'a, M>> for Element<'a, M> {
@@ -1090,6 +1110,7 @@ impl<'a, M: Clone + 'a> From<IconButton<'a, M>> for Element<'a, M> {
             ground,
             radius,
             below,
+            tipped,
         } = icon_button;
         let theme = look.theme;
         let enabled = message.is_some();
@@ -1159,7 +1180,7 @@ impl<'a, M: Clone + 'a> From<IconButton<'a, M>> for Element<'a, M> {
         let shown = press(label.to_string(), Role::Button, theme.text, message.clone())
             .round(radius, 1.0)
             .wrap(shown);
-        if label.is_empty() {
+        if label.is_empty() || !tipped {
             return shown;
         }
         let side = if below {

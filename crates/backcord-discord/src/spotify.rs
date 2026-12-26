@@ -829,7 +829,8 @@ async fn open(url: String) -> Result<Socket, Option<StatusCode>> {
         header::ORIGIN,
         HeaderValue::from_static("https://discord.com"),
     );
-    match timeout(REQUEST_TIMEOUT, websocket::connect(request)).await {
+    let opening = websocket::connect(request, websocket::SPOTIFY_MESSAGE);
+    match timeout(REQUEST_TIMEOUT, opening).await {
         Ok(Ok((socket, _))) => Ok(socket),
         Ok(Err(tungstenite::Error::Http(response))) => {
             let status = response.status();

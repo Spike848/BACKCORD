@@ -23,6 +23,27 @@ The call's tests and Settings' are too many for one file: `calls.rs` and
 `settings.rs` hold what their files share (`in_call`, `open`, `stored`), and
 `calls_tiles.rs`, `settings_voice.rs` and the others named so take a theme each.
 
+Four of them hold for what is added later too:
+
+- `every_setting.rs` and `settings/backup/every_setting.rs` go through every
+  key of `layout.json`: each is kept, read back, reset, taken along or left by
+  Settings Backup as its rules say, found by Settings' search and has its
+  Italian. A new preference that misses one of these fails there, and the
+  tables at their top say where it belongs.
+- `old_layouts.rs` reads `old_layouts/VERSION.json`, what released versions
+  wrote with invented values, and fails for a setting that's lost. One that
+  changes its name goes in `RENAMED` (`layout/disk.rs`), and one that goes for
+  good in the test's `GONE` with the reason. A release that changes a shape
+  gets a file of its own.
+- `feature_list.rs` finds every plug-in's card in `docs/FUNZIONI.md` by its name,
+  and the number of features the list and the README give among its rows.
+- `key_screens.rs` draws a few screens at 1000 by 680 and measures them rather
+  than comparing pictures: no words past the window, cut without an ellipsis or
+  over others, in English and in Italian, and in every built-in theme words
+  that contrast with their ground (4.5:1, 3:1 for a page's title, less a tenth
+  for the letters' soft edges). What is dimmed on purpose isn't measured: muted
+  channels, people offline, buttons that are off.
+
 What to know when writing one:
 
 - Tests find widgets by their text or their id, as iced has no accessible
@@ -140,6 +161,12 @@ The report, a row per round, goes in `target/practice-call/DATE.md`, with the
 tests' output beside it; the script exits with 1 when a round goes wrong.
 `BACKCORD_PRACTICE_MINUTES` and `BACKCORD_PRACTICE_REPORT` are what it sets for
 the tests.
+
+`tests/screen_reader.rs` reads the same sources for a button that shows an icon
+or a sign alone with no `.by_keys` or other wrapper, and for one whose name is
+empty: an icon button hides its tip with `tipped`, and an `action` that shows
+"+" has its name from `said`. Those that are right as they are stand in its
+tables with the reason.
 
 `tests/labels.rs` reads the window's and the kit's sources for each literal
 `tr("...")` label and fails for one with no line in

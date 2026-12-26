@@ -81,12 +81,6 @@ pub fn is_new(first_version: Option<&str>, seen: &[String], tag: &Tag) -> bool {
     release(tag.since) > met && !seen.iter().any(|seen| seen == tag.key)
 }
 
-/// Whether the setting `key` is new.
-pub fn key_new(first_version: Option<&str>, seen: &[String], key: &str) -> bool {
-    NEW.iter()
-        .any(|tag| tag.key == key && is_new(first_version, seen, tag))
-}
-
 /// Whether anything on `page` is new.
 pub fn page_new(first_version: Option<&str>, seen: &[String], page: Page) -> bool {
     NEW.iter()

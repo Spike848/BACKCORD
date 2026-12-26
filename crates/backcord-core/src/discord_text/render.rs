@@ -527,12 +527,22 @@ pub(super) async fn with_previews(
             if let Some(picture) = cached(&url) {
                 return (at, index, Some(picture));
             }
-            let picture = preview(discord, &url).await;
+            let (mut picture, mut light) = preview(discord, &url, crate::data_saver::on()).await;
+            // Data Saver went off as its lighter copy came.
+            if light && !crate::data_saver::on() {
+                let whole = preview(discord, &url, false).await.0;
+                light = whole.is_none();
+                picture = whole.or(picture);
+            }
             if let Some(picture) = &picture {
-                previews
+                let mut previews = previews
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .insert(url, picture.clone());
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if light {
+                    previews.insert_light(url, picture.clone());
+                } else {
+                    previews.insert(url, picture.clone());
+                }
             }
             (at, index, picture)
         })
@@ -567,7 +577,13 @@ pub(super) fn wanted_previews(
                 .enumerate()
                 .filter(|(_, (_, attachment))| attachment.image || attachment.video)
                 .filter_map(|(index, (attachment, _))| {
-                    Some((at, index, attachment.preview_url.clone()?))
+                    // With Data Saver a GIF's video isn't fetched: its still is.
+                    let still = attachment
+                        .still_url
+                        .as_ref()
+                        .filter(|_| crate::data_saver::on());
+                    let url = still.or(attachment.preview_url.as_ref())?;
+                    Some((at, index, url.clone()))
                 })
                 .take(crate::chat::FOUND_PICTURES),
         );
@@ -624,9 +640,15 @@ pub(super) fn in_view_first(
 
 /// A picture downloaded and decoded at the timeline's preview size. A
 /// download that may work later goes again after 1, 2 and 4 seconds, its
-/// turn free meanwhile, so a passing failure doesn't leave a hole.
-pub(super) async fn preview(discord: &Discord, url: &str) -> Option<Arc<Picture>> {
-    download_preview(discord, url, &mut |_: &[u8], _: Option<u64>| {}).await
+/// turn free meanwhile, so a passing failure doesn't leave a hole. With
+/// `saving` it comes as Data Saver has it, and whether that's less than the
+/// whole is said beside it.
+pub(super) async fn preview(
+    discord: &Discord,
+    url: &str,
+    saving: bool,
+) -> (Option<Arc<Picture>>, bool) {
+    download_preview(discord, url, saving, &mut |_: &[u8], _: Option<u64>| {}).await
 }
 
 /// [`preview`], giving `show` a moving picture's first frame as soon as
@@ -636,21 +658,27 @@ pub(super) async fn preview(discord: &Discord, url: &str) -> Option<Arc<Picture>
 pub(super) async fn preview_coming(
     discord: &Discord,
     url: &str,
+    saving: bool,
     most_in: &std::sync::atomic::AtomicBool,
     show: impl Fn(Arc<Picture>) + Send + Sync + 'static,
-) -> Option<Arc<Picture>> {
+) -> (Option<Arc<Picture>>, bool) {
     let mut early = EarlyFrame {
         size: preview_size(url),
         next: EARLY_BYTES,
         show: Some(Box::new(show)),
     };
-    download_preview(discord, url, &mut |data: &[u8], told: Option<u64>| {
-        most_in.store(
-            mostly_in(data.len(), told),
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        early.coming(data);
-    })
+    download_preview(
+        discord,
+        url,
+        saving,
+        &mut |data: &[u8], told: Option<u64>| {
+            most_in.store(
+                mostly_in(data.len(), told),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            early.coming(data);
+        },
+    )
     .await
 }
 
@@ -714,16 +742,22 @@ fn preview_size(url: &str) -> (u32, u32) {
 async fn download_preview(
     discord: &Discord,
     url: &str,
+    saving: bool,
     coming: &mut (dyn FnMut(&[u8], Option<u64>) + Send),
-) -> Option<Arc<Picture>> {
+) -> (Option<Arc<Picture>>, bool) {
     let video = super::gifs::names_video(url);
-    // A video on disk needs no turn, nor one whose link ran out another.
+    // A video on disk needs no turn, nor one whose link ran out another;
+    // and with Data Saver the whole one costs nothing if it's there.
     let ran_out = super::link::has_run_out(url);
-    let mut kept = if video || ran_out {
+    let mut kept = if video || ran_out || saving {
         discord.kept_picture(url, MAX_PREVIEW_DOWNLOAD_BYTES).await
     } else {
         None
     };
+    // A GIF's still shows in its place, and the viewer plays it on a click.
+    if saving && video && kept.is_none() {
+        return (None, true);
+    }
     // In a channel left open overnight, say: Discord would answer that the
     // file is gone.
     let renewed = if ran_out && kept.is_none() {
@@ -732,6 +766,11 @@ async fn download_preview(
         None
     };
     let from = renewed.as_deref().unwrap_or(url);
+    let lighter = (saving && kept.is_none())
+        .then(|| crate::data_saver::lighter(from))
+        .flatten();
+    let light = lighter.is_some();
+    let from = lighter.as_deref().unwrap_or(from);
     let mut tries = 1;
     let data = loop {
         if let Some(data) = kept.take() {
@@ -758,13 +797,13 @@ async fn download_preview(
             Err(error) => {
                 let url = backcord_discord::safe_fetch::logged(url);
                 tracing::debug!(%error, url, "could not download a preview");
-                return None;
+                return (None, light);
             }
         }
     };
     let (size, url) = (preview_size(url), url.to_owned());
     let turn = DECODES.clone().acquire_owned().await.ok();
-    tokio::task::spawn_blocking(move || {
+    let picture = tokio::task::spawn_blocking(move || {
         // Held until the decode ends, which giving the preview up doesn't
         // stop.
         let _turn = turn;
@@ -773,7 +812,8 @@ async fn download_preview(
     .await
     .ok()
     .flatten()
-    .map(Arc::new)
+    .map(Arc::new);
+    (picture, light)
 }
 
 /// A picture downloaded from `url`, decoded to fit `width` by `height`: as

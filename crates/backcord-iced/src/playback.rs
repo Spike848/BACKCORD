@@ -249,7 +249,8 @@ impl Hooks<Message> for Track {
             } else if run.step(*now, told, self.playing, f64::from(self.speed))
                 && at.bounds.intersects(&at.viewport)
             {
-                parts::asks(&state.key, shell, *now, crate::video::next_frame(*now));
+                let next = crate::video::next_unspared_frame(*now);
+                parts::asks(&state.key, shell, *now, next);
             }
         }
         child.update(shell);
@@ -277,7 +278,7 @@ impl Hooks<Message> for Track {
                 parts::Painted {
                     shapes: face.shapes(bounds, part_of(run.at, length)),
                     // It rests with the window drawn whole, as it began.
-                    due: parts::due(now, crate::video::next_frame(now)).filter(|_| goes),
+                    due: parts::due(now, crate::video::next_unspared_frame(now)).filter(|_| goes),
                 }
             })
         });
@@ -1206,13 +1207,14 @@ fn mute_button<'a>(ctx: crate::ctx::Ctx<'a>, key: String) -> Element<'a, Message
     // Its tip would cover the slider over it while that's open.
     let mute = ctx.look.icon_button(
         speaker(tuning.muted, tuning.volume),
-        match (open, tuning.muted) {
-            (true, _) => "",
-            (false, true) => backcord_iced_kit::i18n::tr("Unmute"),
-            (false, false) => backcord_iced_kit::i18n::tr("Mute"),
+        if tuning.muted {
+            backcord_iced_kit::i18n::tr("Unmute")
+        } else {
+            backcord_iced_kit::i18n::tr("Mute")
         },
         Message::Voice(Event::Mute(!tuning.muted)),
     );
+    let mute = mute.tipped(!open);
     let slot = container(mute).center_x(MUTE);
     let slot: Element<'a, Message> = if open {
         container(iced::widget::stack![
@@ -1640,25 +1642,18 @@ pub fn clip_controls<'a>(
         let mute = if video.muted {
             button(
                 Icon::VolumeOff,
-                if open {
-                    ""
-                } else {
-                    backcord_iced_kit::i18n::tr("Unmute")
-                },
+                backcord_iced_kit::i18n::tr("Unmute"),
                 Message::Clip(Clip::Mute(false)),
             )
         } else {
             button(
                 speaker(false, video.volume),
-                if open {
-                    ""
-                } else {
-                    backcord_iced_kit::i18n::tr("Mute")
-                },
+                backcord_iced_kit::i18n::tr("Mute"),
                 Message::Clip(Clip::Mute(true)),
             )
         };
-        let mute: Element<'a, Message> = if ctx.playback.clip_volume > 0 {
+        let mute = mute.tipped(!open);
+        let mute: Element<'a, Message> = if open {
             iced::widget::stack![
                 mute,
                 crate::widgets::Corner::new(volume_slider(video), 0.0, -VOLUME_RISE),
@@ -1792,6 +1787,33 @@ mod track_tests {
             }
             assert!(frames > 5, "{frames}");
         }
+    }
+
+    /// Battery mode slows what only decorates, not how far a sound is.
+    #[test]
+    fn battery_mode_leaves_a_track_every_frame() {
+        crate::tests::install_fonts();
+        use crate::widgets::{parts::rehearsal::Rehearsal, set_sparing, spared};
+
+        set_sparing(true);
+        let mut window = Rehearsal::default();
+        let track = Track {
+            told: Rc::new(|| 0),
+            length: Some(1_000),
+            playing: true,
+            speed: 1.0,
+            face: Rc::new(Face::Bar {
+                ink: Color::WHITE,
+                rest: Color::BLACK,
+            }),
+        };
+        let played = window.draws(track.sized(200, 16.0), Size::new(300.0, 100.0), None);
+        let slowed = spared(Duration::ZERO);
+        let due = played.parts.expect("it runs");
+        assert!(due < played.now + slowed, "its first frame");
+        let (_, next) = window.frame(due).expect("no whole frame");
+        assert!(next.expect("it goes on") < due + slowed, "and the next");
+        set_sparing(false);
     }
 
     /// A sound told of four times a second, a little unevenly, runs along

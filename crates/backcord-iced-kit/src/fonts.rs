@@ -54,14 +54,14 @@ pub const TWEMOJI: &str = "BACKCORD Twemoji";
 /// No ink, only room: the placeholders of a field's custom emoji
 /// ([`crate::field_emoji`]), U+F0000 to U+F0FFF, each 1.375 em wide.
 const BLANK: &[u8] = include_bytes!("../fonts/Blank.ttf");
-const DM_SANS: &[u8] = include_bytes!("../fonts/DMSans[opsz,wght].ttf");
+static DM_SANS: &[u8] = include_bytes!("../fonts/DMSans[opsz,wght].ttf");
 
 /// DM Sans, the interface's font, for pictures BACKCORD draws text on.
 pub fn dm_sans() -> &'static [u8] {
     DM_SANS
 }
 /// Its italic, for Markdown's emphasis.
-const DM_SANS_ITALIC: &[u8] = include_bytes!("../fonts/DMSans-Italic[opsz,wght].ttf");
+static DM_SANS_ITALIC: &[u8] = include_bytes!("../fonts/DMSans-Italic[opsz,wght].ttf");
 /// Figtree and its italic, the Discord Phoenix theme's face.
 const FIGTREE: &[u8] = include_bytes!("../fonts/Figtree[wght].ttf");
 const FIGTREE_ITALIC: &[u8] = include_bytes!("../fonts/Figtree-Italic[wght].ttf");

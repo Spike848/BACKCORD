@@ -431,10 +431,11 @@ impl<'a> View<'a> {
         let more = look
             .icon_button(
                 Icon::EllipsisVertical,
-                // Its tip would cover the menu it opens.
-                if open { "" } else { tr("More") },
+                tr("More"),
                 (open || free).then(|| menu.clone()),
             )
+            // Its tip would cover the menu it opens.
+            .tipped(!open)
             .size(MORE_BUTTON, 20);
         let more = Popover::new(
             more,

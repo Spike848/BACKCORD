@@ -7,7 +7,8 @@
 //! The same window hears Windows being locked and the computer going to
 //! sleep, for App Lock, what hides every window (`src/window_unseen.rs`),
 //! and the uninstaller asking BACKCORD to quit
-//! (`src/uninstall.rs`).
+//! (`src/uninstall.rs`). And the computer going on its battery or off it,
+//! for Battery mode (`src/power.rs`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -68,9 +69,10 @@ pub fn ask_to_quit(ids: &[u32]) {
 /// The window's event loop, once there's one to tell.
 static TELL: std::sync::OnceLock<backcord_iced::Tell> = std::sync::OnceLock::new();
 
-/// Tells `tell` of Windows locked, or going to sleep, from now.
+/// Tells `tell` of Windows locked, or going to sleep, from now, and of the
+/// battery, as it is and as it changes.
 pub fn tell(tell: backcord_iced::Tell) {
-    let _ = TELL.set(tell);
+    crate::power::look(TELL.get_or_init(|| tell));
 }
 
 /// Listens for as long as BACKCORD runs.
@@ -126,6 +128,7 @@ fn listen() {
             );
         }
         crate::window_unseen::listen(window);
+        crate::power::listen(window);
         let mut message: MSG = std::mem::zeroed();
         while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
             DispatchMessageW(&message);
@@ -154,6 +157,11 @@ unsafe extern "system" fn procedure(
         return 0;
     }
     crate::window_unseen::heard(message, wparam, lparam);
+    if crate::power::changed(message, wparam)
+        && let Some(tell) = TELL.get()
+    {
+        crate::power::look(tell);
+    }
     let left = message == WM_WTSSESSION_CHANGE && wparam == WTS_SESSION_LOCK as usize
         || message == WM_POWERBROADCAST && wparam == PBT_APMSUSPEND as usize;
     if left && let Some(tell) = TELL.get() {

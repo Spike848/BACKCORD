@@ -98,6 +98,9 @@ pub struct Shell {
     /// The window can't be seen, as the desktop said ([`Heard::Unseen`]):
     /// what moves in it asks for no frames (`widgets::unseen`).
     pub unseen: bool,
+    /// The computer runs on its battery, or saves it, as the desktop said
+    /// ([`Heard::OnBattery`]).
+    pub on_battery: bool,
     pub maximized: bool,
     pub full_screen: bool,
     /// The size the window had while it wasn't maximized, which one made
@@ -955,6 +958,11 @@ impl App {
                 self.shell.unseen = unseen;
                 Task::none()
             }
+            Heard::OnBattery(on_battery) => {
+                self.shell.on_battery = on_battery;
+                backcord_iced_kit::widgets::set_sparing(crate::pictures::battery_mode(self));
+                Task::none()
+            }
             Heard::GpuLost => self.gpu_lost(),
             Heard::SettingsUnsaved(unsaved) => {
                 let notice = Some(crate::layout::Recovered::Unsaved);
@@ -1528,8 +1536,12 @@ impl App {
         crate::inspect_tools::sync(self);
         crate::call_extras::sync(self);
         crate::sound_extras::synced(self);
+        crate::data_use::follow();
         backcord_iced_kit::widgets::set_game_mode(crate::pictures::game_mode(self));
+        backcord_iced_kit::widgets::set_sparing(crate::pictures::battery_mode(self));
         let mut tasks = vec![
+            // Before the alerts, which the game running may hold back.
+            crate::game_rules::follow(self),
             self.follow_alone(),
             crate::chatwin::sync(self),
             crate::outside_services::sync(self),
@@ -1690,7 +1702,10 @@ impl App {
         let streaming = self.stream_proof.active
             && self.layout.prefs.stream_proof.unwrap_or(true)
             && self.layout.prefs.stream_proof_quiet.unwrap_or(true);
-        let quiet = ((self.layout.prefs.focus_mode || streaming) && !alert.call) || hidden;
+        // Per-game settings: what the game running holds back, calls too.
+        let quiet = ((self.layout.prefs.focus_mode || streaming) && !alert.call)
+            || hidden
+            || crate::game_rules::holds(self, &alert);
         // Questify's: the sound chosen for it, and a notification if chosen.
         let quest = crate::questify::told(alert.notice);
         let sound_only =

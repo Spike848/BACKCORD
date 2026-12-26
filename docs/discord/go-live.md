@@ -170,7 +170,10 @@ Discord's client asks for them: 720p, 1080p or the screen's own size (up to
 4K), at 15, 30 or 60 fps. Its "Higher quality" checkbox, which Discord's client
 doesn't have, has x264 work harder on each frame. BACKCORD remembers the choice
 beside the chosen audio devices (`devices.json`), and starts at 1080p30 without
-it. Over the menu's foot, Game (1080p60), Film (1080p30 with "Higher quality")
+it. With a stream preset in Per-game settings, Go Live, Toggle Screen Share and
+Instant Screenshare start with the running game's instead; that stream's
+quality is only lent (`voice::lend_quality`: `devices.json` keeps the person's
+own, but for whether the pointer shows), and the own comes back as it ends. Over the menu's foot, Game (1080p60), Film (1080p30 with "Higher quality")
 and Text (the screen's own size at 15 fps with "Higher quality") each choose
 the three with a click (`share::Preset`); the bitrate's cap stays the size's, or
 Stream Bitrate's. The encoder isn't told what kind of picture comes: "Higher

@@ -1,0 +1,1143 @@
+{
+  "account_windows": true,
+  "activity_cards_hidden": true,
+  "age_restricted_servers": [
+    "200000000000000007"
+  ],
+  "all_message_buttons": true,
+  "allow_camera": true,
+  "allow_microphone": true,
+  "allow_screen": true,
+  "allowed_activities": [
+    "200000000000000007"
+  ],
+  "always_expand_profiles": true,
+  "always_expand_roles": true,
+  "animalese": true,
+  "animate": "never",
+  "announced_update": "v1.2.2",
+  "anonli": true,
+  "anonli_api_key": "invented-key",
+  "anonli_days": 1,
+  "anonymous_names": true,
+  "anti_antilog": true,
+  "anti_disconnect": true,
+  "anti_group_call": true,
+  "anti_mod": true,
+  "anti_ping": true,
+  "anti_ping_servers": "harbour, ladder",
+  "anti_ping_users": "Ann, Ben",
+  "app_lock": true,
+  "app_lock_after": 1,
+  "app_lock_password_hash": "$argon2id$invented",
+  "aside_width": 420.5,
+  "audio_muted": true,
+  "audio_volume": 0.5,
+  "auto_bump": true,
+  "auto_bump_channel": "harbour, ladder",
+  "auto_bump_last": 1760000000,
+  "auto_delete": true,
+  "auto_delete_after": 1,
+  "auto_jump_to_message": true,
+  "auto_purge_on": {
+    "media_only": true
+  },
+  "auto_purge_text": {
+    "own_minutes": "45"
+  },
+  "auto_purges": [
+    {
+      "room": "200000000000000003",
+      "user": "100000000000000009",
+      "name": "general",
+      "mode": "media_only",
+      "every_min": 30,
+      "newest": "400000000000000001"
+    }
+  ],
+  "auto_theme": true,
+  "auto_translate": true,
+  "auto_translate_people": "Ann, Ben",
+  "auto_translate_rooms": [
+    "200000000000000007"
+  ],
+  "auto_unmute": true,
+  "auto_vaporwave": true,
+  "auto_voice_status": true,
+  "auto_voice_status_excluded": "harbour, ladder",
+  "auto_voice_status_learn": true,
+  "auto_voice_status_plain": "harbour, ladder",
+  "auto_voice_status_text": "harbour, ladder",
+  "auto_zip": true,
+  "auto_zip_types": "harbour, ladder",
+  "avatar_glow": true,
+  "avatar_neon": true,
+  "avatar_neon_colour": 3368703,
+  "avatar_neon_glow": 2,
+  "avatar_neon_mono": true,
+  "backdrop": "backdrop.png",
+  "backdrop_blur": 10,
+  "backdrop_opacity": 60,
+  "backdrop_x": 25,
+  "backdrop_y": 75,
+  "backy_activity_button": true,
+  "badge_farmer": true,
+  "badge_spoofer": true,
+  "badge_spoofer_badges": 5,
+  "badge_spoofer_boost": 1,
+  "badge_spoofer_boosts": 2,
+  "badge_spoofer_house": 1,
+  "badge_spoofer_houses": 2,
+  "badge_spoofer_nitro": 1,
+  "badge_spoofer_nitros": 2,
+  "badge_spoofer_real": true,
+  "ban_reasons": "harbour, ladder",
+  "better_ban_reasons": true,
+  "better_invites": true,
+  "better_joined_date": true,
+  "better_role_dot": true,
+  "better_upload": true,
+  "bigger_stream_preview": true,
+  "block_embeds": true,
+  "block_keywords": true,
+  "block_mic_outside_calls": true,
+  "block_unsafe_links": true,
+  "blocked_stickers": "harbour, ladder",
+  "blocked_words": "harbour, ladder",
+  "blur_nsfw": true,
+  "boost_counts": true,
+  "boost_gems": true,
+  "bulk_actions": true,
+  "bypass_dnd": true,
+  "bypass_dnd_channels": "harbour, ladder",
+  "bypass_dnd_servers": "harbour, ladder",
+  "bypass_dnd_users": "Ann, Ben",
+  "call_timer": true,
+  "camera_preview": true,
+  "camera_sounds": true,
+  "channel_badges": true,
+  "channel_gallery": true,
+  "channel_tabs": {
+    "open": [
+      {
+        "room": "200000000000000003",
+        "pinned": true
+      },
+      {
+        "room": "200000000000000005",
+        "pinned": false
+      }
+    ],
+    "active": 1,
+    "closed": [
+      "200000000000000006"
+    ]
+  },
+  "channels": {
+    "200000000000000001": "200000000000000003"
+  },
+  "chat_buttons": true,
+  "chatwin": true,
+  "chatwin_on_top": true,
+  "chatwin_restore": true,
+  "check_for_updates": true,
+  "clean_channel_names": true,
+  "clean_delete": true,
+  "cleaner_channel_groups": true,
+  "click_actions": true,
+  "click_delete": true,
+  "click_double": true,
+  "click_to_unmute": true,
+  "clickable_roles": true,
+  "client_block": true,
+  "client_blocked": "Ann, Ben",
+  "clips": {
+    "enabled": true
+  },
+  "clock_seconds": true,
+  "close_to_tray": true,
+  "code_colours": true,
+  "collapse_card": true,
+  "collapse_channels": true,
+  "collapse_long": true,
+  "collapsed": {
+    "200000000000000001": [
+      "200000000000000002"
+    ]
+  },
+  "collapsible_ui": true,
+  "compact": true,
+  "compact_compose": true,
+  "compose_mode": true,
+  "confirm_mentions": true,
+  "confirm_mentions_always": true,
+  "confirm_mentions_roles": true,
+  "confirm_mentions_roles_over": "harbour, ladder",
+  "content_warned": "harbour, ladder",
+  "content_warning": true,
+  "context_larp": true,
+  "context_menu_select_fix": true,
+  "copy_anything": true,
+  "copy_file_contents": true,
+  "corners": 12,
+  "cursor_buddy": true,
+  "custom_activity": true,
+  "custom_activity_data": {
+    "app_id": "500000000000000001",
+    "name": "Harbour",
+    "kind": 3,
+    "details": "Watching the boats"
+  },
+  "custom_commands": "harbour, ladder",
+  "custom_commands_on": true,
+  "custom_icon": "custom-icon.png",
+  "custom_icons": {
+    "mic": "mic.png"
+  },
+  "custom_stream_preview": "preview.png",
+  "custom_stream_preview_on": true,
+  "custom_themes": [
+    {
+      "id": "custom:1",
+      "name": "Harbour",
+      "base": "backdoor",
+      "dark": true,
+      "colours": {
+        "chat": "#203040"
+      }
+    }
+  ],
+  "custom_user_colors": true,
+  "date_format": 1,
+  "day_from": "07:00",
+  "day_theme": "discord-light",
+  "dead_members": true,
+  "deafen_on_join": true,
+  "decorations": true,
+  "deepl_key": "invented-key",
+  "detailed_logs": true,
+  "developer_mode": true,
+  "disable_all_sounds": true,
+  "disable_cameras": true,
+  "discord_pages": true,
+  "dismissed_update": "v1.2.3",
+  "dm_folders": [
+    {
+      "id": "dm-folder:1",
+      "name": "Friends",
+      "rooms": [
+        "!dm:100000000000000001"
+      ],
+      "collapsed": true
+    }
+  ],
+  "dns": 1,
+  "dns_custom": "https://dns.example/dns-query",
+  "each_sound": {
+    "join": 50,
+    "leave": 60
+  },
+  "echo_reduction": 2,
+  "effects_bypassed_people": [
+    "200000000000000007"
+  ],
+  "embed_domains": "harbour, ladder",
+  "embedded_urls": true,
+  "emoji_whitelist": "harbour, ladder",
+  "emoji_whitelist_on": true,
+  "emulated_platform": 1,
+  "encrypted_archives": true,
+  "encrypted_messages": true,
+  "export_message": true,
+  "fake_mute_detector": true,
+  "fake_nitro": true,
+  "fake_nitro_masked": true,
+  "fake_nitro_received": true,
+  "fake_nitro_size": 1,
+  "fake_typing": true,
+  "fast_delete_channels": true,
+  "fast_pfp": true,
+  "favorite_emoji_first": true,
+  "favorite_media": true,
+  "file_host": 1,
+  "file_host_field": "harbour, ladder",
+  "file_host_link": "harbour, ladder",
+  "file_host_token": "invented-token",
+  "file_host_url": "https://files.example/upload",
+  "file_hosts": true,
+  "find_reply": true,
+  "firewall": true,
+  "firewall_allowed_patterns": "harbour, ladder",
+  "firewall_allowed_urls": "harbour, ladder",
+  "firewall_blocked_patterns": "harbour, ladder",
+  "firewall_blocked_urls": "harbour, ladder",
+  "firewall_log_blocks": true,
+  "firewall_wildcards": "harbour, ladder",
+  "first_version": "1.2.0",
+  "fix_file_extensions": true,
+  "flaming_buttons": true,
+  "floating_notes": true,
+  "floor_relative": true,
+  "focus_mode": true,
+  "focus_view": true,
+  "folded_plugin_groups": [
+    "200000000000000007"
+  ],
+  "folded_settings": [
+    "200000000000000007"
+  ],
+  "follow_voice": true,
+  "force_mono": true,
+  "free_voice_activity": true,
+  "friend_games": true,
+  "friends_in_voice": true,
+  "friends_list": {
+    "grouping": "game",
+    "group_voice": true,
+    "collapsed": [
+      "offline"
+    ],
+    "groups": [
+      {
+        "id": "1",
+        "name": "Crew",
+        "users": [
+          "100000000000000001"
+        ]
+      }
+    ]
+  },
+  "friendship_ranks": true,
+  "full_avatar_tiles": true,
+  "fun_commands": true,
+  "game_activity_toggle": true,
+  "game_executables": [
+    [
+      "harbour.exe",
+      "Harbour"
+    ]
+  ],
+  "game_mode": true,
+  "ghost_ping_alert": true,
+  "ghosted": true,
+  "gif_collections": [
+    [
+      "Boats",
+      [
+        "https://media.example/boat.gif"
+      ]
+    ]
+  ],
+  "gif_collections_on": true,
+  "gif_favorites_first": true,
+  "gif_paste": true,
+  "gif_transfer": true,
+  "glass_blur": 40,
+  "glass_opacity": 70,
+  "google_translate_key": "invented-key",
+  "gpu_encoding": true,
+  "gpu_low_power": true,
+  "gpu_rendering": true,
+  "henchmen_camera": true,
+  "henchmen_live": true,
+  "henchmen_skip": [
+    "200000000000000007"
+  ],
+  "henchmen_stay": true,
+  "henchmen_voice_status": true,
+  "hidden_flags": true,
+  "hidden_media": [
+    "200000000000000007"
+  ],
+  "hidden_servers": [
+    "200000000000000007"
+  ],
+  "hidden_servers_folder": true,
+  "hide_blocked": true,
+  "hide_media": true,
+  "hide_messages": true,
+  "hide_others_typing": true,
+  "hide_servers": true,
+  "hide_tile_names": true,
+  "home_icon": "home-icon.png",
+  "husk": true,
+  "husk_emoji": "harbour, ladder",
+  "icon_format": 1,
+  "icon_pack": "harbour, ladder",
+  "icon_size": 1,
+  "ignore_calls": true,
+  "ignored_activities": [
+    "200000000000000007"
+  ],
+  "ignored_callers": "Ann, Ben",
+  "ignored_devices": [
+    "200000000000000007"
+  ],
+  "image_filename": true,
+  "image_framings": {
+    "100000000000000009:avatar": {
+      "path": "avatar.png",
+      "zoom": 1.5,
+      "center": [
+        0.5,
+        0.25
+      ]
+    }
+  },
+  "image_link": true,
+  "in_app_notifications": true,
+  "input_mode": "push_to_talk",
+  "input_sensitivity": -50,
+  "instant_screenshare": true,
+  "invisible_chars": true,
+  "invite_default_age": 1,
+  "invite_default_uses": 1,
+  "invite_defaults": true,
+  "island": true,
+  "island_border": 2,
+  "island_color": 1122867,
+  "island_glow": 2,
+  "island_ink": 16777215,
+  "island_opacity": 2,
+  "island_radius": 2,
+  "island_speed": 2,
+  "island_style": 2,
+  "keep_nickname": true,
+  "keep_picker_open": true,
+  "keybinds": [
+    {
+      "id": 1,
+      "action": "toggle_mute",
+      "keys": {
+        "scancode": 50,
+        "name": "M"
+      }
+    }
+  ],
+  "keyboard_sounds": true,
+  "keyboard_switch": 1,
+  "keyboard_volume": 2,
+  "keyword_case": true,
+  "keyword_excluded": "harbour, ladder",
+  "keyword_ignore_bots": true,
+  "keyword_ignore_own": true,
+  "keyword_notify": true,
+  "keyword_pattern": "harbou?r",
+  "keywords": "harbour, ladder",
+  "language": "en",
+  "larpcord": true,
+  "larpcord_button": true,
+  "larpcord_profiles": {
+    "100000000000000009": {
+      "on": true,
+      "display_name": "Captain"
+    }
+  },
+  "larpcord_saved": [
+    {
+      "name": "Captain",
+      "at": 1760000000,
+      "larp": {
+        "on": true,
+        "display_name": "Captain"
+      }
+    }
+  ],
+  "last_active": true,
+  "last_online": true,
+  "last_voice": {
+    "user": "100000000000000009",
+    "room": "200000000000000004"
+  },
+  "learned_words": [
+    "harbourmaster"
+  ],
+  "leave_alone_after": 15,
+  "libretranslate_key": "invented-key",
+  "libretranslate_url": "https://translate.example",
+  "link_check": true,
+  "link_previews": true,
+  "links_browser": "firefox",
+  "links_browser_path": "harbour, ladder",
+  "local_decoration": "harbour, ladder",
+  "local_decoration_on": true,
+  "local_edits": true,
+  "local_nicknames": true,
+  "long_as_file": true,
+  "look_on": {
+    "living_accent": true
+  },
+  "look_text": {
+    "font_family": "Harbour Sans"
+  },
+  "magnet_cards": true,
+  "markdown_tables": true,
+  "member_count_voice": true,
+  "members_hidden": true,
+  "members_width": 240.5,
+  "mention_filters": {
+    "everyone": false,
+    "roles": true,
+    "all_servers": false
+  },
+  "menu_blur": 2,
+  "menu_opacity": 2,
+  "message_burst": true,
+  "message_burst_secs": 2,
+  "message_colors": true,
+  "message_link_previews": true,
+  "message_log_channels": "harbour, ladder",
+  "message_log_files": true,
+  "message_log_ignore_bots": true,
+  "message_log_keep": true,
+  "message_log_servers": "harbour, ladder",
+  "message_log_space": 512,
+  "message_log_users": "Ann, Ben",
+  "message_logger": true,
+  "message_logger_own": true,
+  "message_notifier": true,
+  "message_peek": true,
+  "message_preview": true,
+  "mic_bitrate": 256,
+  "mic_bitrate_on": true,
+  "mic_test_button": true,
+  "microphone_bits": 16,
+  "microphone_pan": -20,
+  "microphone_pitch": 3,
+  "microphone_rate": 24000,
+  "microphone_volume": 80,
+  "microphone_width": 2,
+  "modes": [
+    {
+      "label": "Work",
+      "status": "dnd",
+      "focus": true
+    }
+  ],
+  "modes_on": true,
+  "more_commands": true,
+  "more_jumbo": true,
+  "moving_cosmetics": true,
+  "moyai": true,
+  "mp1_on": {
+    "zalgo": true
+  },
+  "mp1_text": {
+    "zalgo_marks": "3"
+  },
+  "mp2_on": {
+    "small_example": true
+  },
+  "mp2_text": {
+    "small_example": "harbour"
+  },
+  "mp3_on": {
+    "small_example": true
+  },
+  "mp3_text": {
+    "small_example": "harbour"
+  },
+  "mp4_on": {
+    "small_example": true
+  },
+  "mp4_text": {
+    "small_example": "harbour"
+  },
+  "mp5_on": {
+    "small_example": true
+  },
+  "mp5_text": {
+    "small_example": "harbour"
+  },
+  "mp6_on": {
+    "small_example": true
+  },
+  "mp6_text": {
+    "small_example": "harbour"
+  },
+  "mq10_on": {
+    "small_example": true
+  },
+  "mq10_text": {
+    "small_example": "harbour"
+  },
+  "mq11_on": {
+    "small_example": true
+  },
+  "mq11_text": {
+    "small_example": "harbour"
+  },
+  "mq1_on": {
+    "small_example": true
+  },
+  "mq1_text": {
+    "small_example": "harbour"
+  },
+  "mq2_on": {
+    "small_example": true
+  },
+  "mq2_places": [
+    [
+      "200000000000000003",
+      "400000000000000001"
+    ]
+  ],
+  "mq2_text": {
+    "small_example": "harbour"
+  },
+  "mq3_on": {
+    "small_example": true
+  },
+  "mq3_text": {
+    "small_example": "harbour"
+  },
+  "mq4_on": {
+    "small_example": true
+  },
+  "mq4_text": {
+    "small_example": "harbour"
+  },
+  "mq5_on": {
+    "small_example": true
+  },
+  "mq5_text": {
+    "small_example": "harbour"
+  },
+  "mq6_on": {
+    "small_example": true
+  },
+  "mq6_text": {
+    "small_example": "harbour"
+  },
+  "mq7_on": {
+    "small_example": true
+  },
+  "mq7_text": {
+    "small_example": "harbour"
+  },
+  "mq8b_on": {
+    "small_example": true
+  },
+  "mq8b_text": {
+    "small_example": "harbour"
+  },
+  "mq9_on": {
+    "small_example": true
+  },
+  "mq9_text": {
+    "small_example": "harbour"
+  },
+  "mr1_on": {
+    "small_example": true
+  },
+  "mr1_text": {
+    "small_example": "harbour"
+  },
+  "mr2_on": {
+    "small_example": true
+  },
+  "mr2_text": {
+    "small_example": "harbour"
+  },
+  "mr3_on": {
+    "small_example": true
+  },
+  "mr3_text": {
+    "small_example": "harbour"
+  },
+  "mr4_on": {
+    "small_example": true
+  },
+  "mr4_text": {
+    "small_example": "harbour"
+  },
+  "mr5_on": {
+    "small_example": true
+  },
+  "mr5_text": {
+    "small_example": "harbour"
+  },
+  "multiple_windows": true,
+  "music_presence": true,
+  "music_presence_data": {
+    "username": "ann"
+  },
+  "mute_all_servers": true,
+  "muted_people": [
+    "200000000000000007"
+  ],
+  "mutual_group_dms": true,
+  "mutual_scanner": true,
+  "mutual_scanner_bots": true,
+  "mutual_scanner_servers": [
+    "200000000000000007"
+  ],
+  "mutual_scanner_skip_friends": true,
+  "mutual_server_members": true,
+  "name_format": 1,
+  "name_history": true,
+  "name_styles": true,
+  "nameplates": true,
+  "neon_glow": 30,
+  "neon_icons": true,
+  "neon_icons_colour": 3368703,
+  "neon_icons_glow": 2,
+  "neon_icons_mono": true,
+  "new_channel_alerts": true,
+  "new_servers": {
+    "mute": true
+  },
+  "new_user_indicator": true,
+  "night_from": "19:00",
+  "night_theme": "backdoor",
+  "no_dm_while_streaming": true,
+  "no_edited": true,
+  "no_mosaic": true,
+  "no_pending_count": true,
+  "no_profile_themes": true,
+  "no_push_to_talk": true,
+  "no_role_headers": true,
+  "no_server_emoji": true,
+  "noise_strength": "full",
+  "noise_suppression": "rnnoise",
+  "notes_by_room": {
+    "200000000000000003": "Bring the ladder"
+  },
+  "notifications": true,
+  "notify_people": "Ann, Ben",
+  "office_preview": true,
+  "official_style": 1,
+  "one_ping": true,
+  "one_ping_excluded": "harbour, ladder",
+  "one_ping_mentions": true,
+  "one_ping_places": 1,
+  "only_allowed_activities": true,
+  "open_folders": [
+    "200000000000000007"
+  ],
+  "open_in_app": true,
+  "opsec": true,
+  "original_images": true,
+  "overlay": {
+    "enabled": true
+  },
+  "panel_blur": 2,
+  "pdf_preview": true,
+  "people_plus": {
+    "streaks": true
+  },
+  "perf_bar": true,
+  "permissions_viewer": true,
+  "phoenix_animations": true,
+  "picker_width": 500.5,
+  "picture_in_picture": true,
+  "pin_icon": true,
+  "pinned": [
+    "!dm:100000000000000001"
+  ],
+  "pinned_servers": [
+    "200000000000000007"
+  ],
+  "pitches": {
+    "100000000000000001": 1.5
+  },
+  "placement": {
+    "width": 1200,
+    "height": 800,
+    "position": [
+      40,
+      60
+    ],
+    "maximized": true
+  },
+  "platform_indicators": true,
+  "playing_status": "idle",
+  "plus_reacts": true,
+  "presence_lab": true,
+  "presence_lab_presence": true,
+  "presence_on": {
+    "dearrow": true
+  },
+  "presence_text": {
+    "statsfm_user": "ann"
+  },
+  "private_bookmarks": true,
+  "profile_blur": 2,
+  "profile_effects": true,
+  "profile_frames": true,
+  "profile_panel_hidden": true,
+  "profile_set_list": [
+    {
+      "label": "Work",
+      "name": "Ann",
+      "bio": "At the harbour"
+    }
+  ],
+  "profile_sets": true,
+  "proxy": "http://proxy.example:8080",
+  "proxy_on": true,
+  "ptt_limit": 60,
+  "ptt_release_on_blur": true,
+  "publish_bump_hidden": true,
+  "punish_prefix": "harbour, ladder",
+  "punishment_commands": true,
+  "push_to_talk_key": {
+    "scancode": 30,
+    "name": "A"
+  },
+  "push_to_talk_release_delay": 250,
+  "questify": true,
+  "questify_settings": {
+    "hide_badge": true
+  },
+  "quick_delete": true,
+  "quick_mention": true,
+  "quick_reactions": "harbour, ladder",
+  "quick_reactions_on": true,
+  "quick_reply": true,
+  "quiet_from": "22:00",
+  "quiet_hours": true,
+  "quiet_popups": true,
+  "quiet_to": "07:30",
+  "quote_image": true,
+  "random_voice": true,
+  "reaction_tracker": true,
+  "reactions": {
+    "👍": 3
+  },
+  "receive_fps": 30,
+  "receive_height": 720,
+  "record_mic": true,
+  "reduce_motion": true,
+  "rejoin_voice": true,
+  "relationship_friends": true,
+  "relationship_groups": true,
+  "relationship_indicators": true,
+  "relationship_notifier": true,
+  "relationship_offline": true,
+  "relationship_requests": true,
+  "relationship_servers": true,
+  "repeat_message": true,
+  "reply_ping": true,
+  "reply_ping_always": "harbour, ladder",
+  "reply_ping_control": true,
+  "reply_ping_mode": 2,
+  "reply_ping_never": "harbour, ladder",
+  "reply_timestamp": true,
+  "request_log": true,
+  "request_log_limit": 1,
+  "request_log_retention": 1,
+  "reveal_links": true,
+  "reverse_image_search": true,
+  "risky_on": {
+    "auto_react": true
+  },
+  "risky_text": {
+    "auto_react_rules": "hello :wave:"
+  },
+  "role_colors_everywhere": true,
+  "roles_in_chat": true,
+  "room_mode": true,
+  "room_places": {
+    "100000000000000001": [
+      0.25,
+      0.75
+    ]
+  },
+  "room_reverb": 2,
+  "round": 40,
+  "save_all_attachments": true,
+  "save_user_gifs": true,
+  "scam_links": true,
+  "scheduled_messages": true,
+  "screen_share_alert": true,
+  "search_history": {
+    "200000000000000001": [
+      "ladder"
+    ]
+  },
+  "secret_guard": true,
+  "secret_guard_blocks": true,
+  "secret_guard_cards": true,
+  "secret_guard_keys": true,
+  "secret_guard_passwords": true,
+  "secret_guard_patterns": "harbour, ladder",
+  "secret_guard_private_keys": true,
+  "secret_guard_tokens": true,
+  "sed_edit": true,
+  "seen_new": [
+    "encrypted_dns"
+  ],
+  "send_queue": true,
+  "send_timestamps": true,
+  "send_trail": true,
+  "send_trail_protect_dms": true,
+  "send_trail_protected_channels": "harbour, ladder",
+  "send_trail_protected_users": "Ann, Ben",
+  "send_trail_target": 1,
+  "sent_from": true,
+  "server_info": true,
+  "server_pinner": true,
+  "server_pruner": true,
+  "server_tags": true,
+  "share_typing": true,
+  "show_badges_in_chat": true,
+  "show_connections": true,
+  "show_hidden_channels": true,
+  "show_idle": true,
+  "show_me_your_name": true,
+  "show_non_video": true,
+  "show_platforms": true,
+  "show_reactions": true,
+  "show_self_video": true,
+  "shrink_files": true,
+  "sidebar_width": 260.5,
+  "signature": "harbour, ladder",
+  "signature_on": true,
+  "silence_users": true,
+  "silenced_people": "Ann, Ben",
+  "silent_calls": true,
+  "silent_edit": true,
+  "silent_toggle": true,
+  "silent_toggle_stays": true,
+  "skin_tone": 1,
+  "skip_call_prompt": true,
+  "skip_switch_prompt": true,
+  "skipped_update": "v1.2.1",
+  "snowfall": true,
+  "solo_audio": true,
+  "solo_people": "Ann, Ben",
+  "song_link": true,
+  "sort_reactions": true,
+  "sound_preset": 1,
+  "sound_presets": [
+    {
+      "name": "Mine",
+      "files": {
+        "join": {
+          "file": "join.ogg",
+          "name": "Bell"
+        }
+      }
+    }
+  ],
+  "sound_trigger_words": "harbour, ladder",
+  "sound_triggers": true,
+  "sound_volume": 40,
+  "soundboard_everywhere": true,
+  "soundboard_muted_people": [
+    "200000000000000007"
+  ],
+  "soundpad": true,
+  "soundpad_sounds": [
+    "bell.ogg"
+  ],
+  "speaker_volume": 90,
+  "spellcheck": true,
+  "spellcheck_languages": [
+    "it",
+    "en"
+  ],
+  "split_files": true,
+  "split_long_messages": true,
+  "spoilers": 1,
+  "staff_admin": true,
+  "staff_moderator": true,
+  "staff_owner": true,
+  "staff_scanner": true,
+  "staff_tags": true,
+  "stage_welcomed": true,
+  "stalking": true,
+  "stalking_switches": {
+    "voice": true
+  },
+  "stalking_targets": "harbour, ladder",
+  "stalking_warned": true,
+  "status_alert_people": {
+    "100000000000000001": [
+      "Ann",
+      1
+    ]
+  },
+  "status_alerts": true,
+  "status_alerts_cooldown": "harbour, ladder",
+  "status_alerts_dnd": true,
+  "status_alerts_friend_events": 2,
+  "status_alerts_friends": true,
+  "status_alerts_sound": true,
+  "status_cycler": true,
+  "status_cycler_minutes": 2,
+  "status_cycler_statuses": [
+    "At sea",
+    "Home"
+  ],
+  "status_presets": [
+    [
+      "⛵",
+      "At sea"
+    ],
+    [
+      null,
+      "Home"
+    ]
+  ],
+  "status_presets_on": true,
+  "status_while_playing": true,
+  "stereo_guard": true,
+  "stereo_widener": true,
+  "sticker_blocker": true,
+  "sticker_favorites": [
+    {
+      "id": "300000000000000002",
+      "name": "Nod",
+      "format": 3,
+      "picture": "https://cdn.example/2.json"
+    }
+  ],
+  "sticker_uses": [
+    {
+      "id": "300000000000000001",
+      "name": "Wave",
+      "format": 1,
+      "picture": "https://cdn.example/1.png",
+      "uses": 4
+    }
+  ],
+  "stream_app": "obs64.exe",
+  "stream_bitrate": 8,
+  "stream_bitrate_on": true,
+  "stream_muted_people": [
+    "200000000000000007"
+  ],
+  "stream_peek": true,
+  "stream_proof": true,
+  "stream_proof_auto": true,
+  "stream_proof_blackout": true,
+  "stream_proof_blur": true,
+  "stream_proof_location": 1,
+  "stream_proof_private": true,
+  "stream_proof_quiet": true,
+  "stream_volumes": {
+    "100000000000000001": 0.75
+  },
+  "stream_without_sound": true,
+  "strip_metadata": true,
+  "strip_tracking": true,
+  "studio_voice": true,
+  "summon_henchmen": true,
+  "suspicious_files": true,
+  "sync_discord_reads": true,
+  "sysplus_awake_display": true,
+  "sysplus_keep_awake": true,
+  "system_title_bar": true,
+  "taskbar_flashing": true,
+  "text_replace": true,
+  "text_replace_rules": [
+    {
+      "find": "brb",
+      "replace": "be right back",
+      "regex": false
+    }
+  ],
+  "text_size": 18,
+  "theme": "custom:1",
+  "time_a_log": true,
+  "timed_after": 1,
+  "timed_messages": true,
+  "timestamp_keys": true,
+  "timezones": true,
+  "tone_indicators": true,
+  "tools_on": {
+    "calendar": true
+  },
+  "tools_text": {
+    "calendar_events": "2026-12-24 Harbour party"
+  },
+  "translate_sent": true,
+  "translate_sent_to": "de",
+  "translate_to": "it",
+  "translator": 1,
+  "trigger_warning": true,
+  "trigger_words": "harbour, ladder",
+  "trim_memory": true,
+  "trusted_domains": [
+    "200000000000000007"
+  ],
+  "tweak_texts": {
+    "window_title": "Harbour"
+  },
+  "tweaks": {
+    "irc_colors": true
+  },
+  "twelve_hour_clock": true,
+  "typing_alert_names": "Ann, Ben",
+  "typing_alerts": true,
+  "typing_friends": true,
+  "ui_card_top": true,
+  "ui_rail_right": true,
+  "ui_sidebar_right": true,
+  "ui_voice_apart": true,
+  "undo_send": true,
+  "undo_send_custom": true,
+  "undo_send_secs": 2,
+  "undo_send_written": "harbour, ladder",
+  "unindent": true,
+  "universal_volume": true,
+  "universal_volume_level": 80,
+  "unlock_embeds": true,
+  "unmute_on_join": true,
+  "unread_badge": true,
+  "unread_count_badge": true,
+  "unread_count_muted": true,
+  "update_nightlies": true,
+  "url_highlighter": true,
+  "url_patterns": "harbour, ladder",
+  "user_colors": "harbour, ladder",
+  "user_flags": true,
+  "user_notes": true,
+  "user_timezones": "harbour, ladder",
+  "user_voice_show": true,
+  "vc_panel_settings": true,
+  "video_download": true,
+  "video_off_people": [
+    "200000000000000007"
+  ],
+  "video_on_people": [
+    "200000000000000007"
+  ],
+  "view_icons": true,
+  "virtual_camera": true,
+  "virtual_camera_file": "camera.gif",
+  "voice_advanced": true,
+  "voice_alert_people": "Ann, Ben",
+  "voice_alerts": true,
+  "voice_alerts_friends": true,
+  "voice_buttons": true,
+  "voice_channel_search": true,
+  "voice_chat_utilities": true,
+  "voice_compressor": true,
+  "voice_compressor_preset": 2,
+  "voice_double_click": true,
+  "voice_download": true,
+  "voice_gate": -45,
+  "voice_high_pass": true,
+  "voice_high_pass_cutoff": 120,
+  "voice_limit": -3,
+  "voice_narrator": true,
+  "voice_stats": true,
+  "voice_watch": true,
+  "volumes": {
+    "100000000000000001": 0.5
+  },
+  "web_videos": true,
+  "who_reacted": true,
+  "window_corners": 2,
+  "word_count": true,
+  "word_guard": true,
+  "word_guard_blocks": true,
+  "word_guard_words": "harbour, ladder",
+  "word_suggestions": true,
+  "xs_overlay": true,
+  "zip_preview": true,
+  "zoom": 1.25
+}

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use backcord_core::{
     application::{Action, AppState, SEARCH_PAGE, SEARCH_PAGES, Search},
     backcord_discord::search,
-    chat::SearchSort,
+    chat::{SearchHit, SearchSort},
     discord,
     search_words::Words,
 };
@@ -313,6 +313,8 @@ struct Result {
     found: Found,
     room: String,
     heading: Option<Heading>,
+    /// What Search Inside Files found it by. Those come first.
+    file: Option<kept::InFile>,
 }
 
 /// A channel's name over its results: its icon and name, and a thread's
@@ -364,6 +366,11 @@ impl Searching {
     #[cfg(test)]
     pub(crate) fn found(&self) -> usize {
         self.results.len()
+    }
+
+    /// How many of them, the first, were found in files here.
+    fn in_files(&self) -> usize {
+        self.results.partition_point(|found| found.file.is_some())
     }
 
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
@@ -873,10 +880,13 @@ pub fn search_sync(app: &mut App) {
         app.searching.keyed = None;
         return;
     };
-    let hits = kept::hits(app, search);
+    let files = kept::in_files(app, search);
+    let mut hits: Vec<&SearchHit> = files.iter().map(|file| &file.hit).collect();
+    hits.extend(kept::hits(app, search));
     let hits = hits.as_slice();
     let said = kept::words(search);
     let same = app.searching.results.len() == hits.len()
+        && app.searching.in_files() == files.len()
         && app
             .searching
             .results
@@ -914,7 +924,7 @@ pub fn search_sync(app: &mut App) {
         .iter()
         .enumerate()
         .map(|(index, hit)| {
-            let starts = index == 0 || hits[index - 1].room != hit.room;
+            let starts = index == 0 || index == files.len() || hits[index - 1].room != hit.room;
             let parent_of = |parent: &String| {
                 let parent = state.rooms.iter().find(|room| room.id == *parent)?;
                 Some((crate::sidebar::room_icon(parent), parent.name.clone()))
@@ -941,6 +951,7 @@ pub fn search_sync(app: &mut App) {
                 found: crate::found::found_marked(app, Arc::new(hit.message.clone()), &words),
                 room: hit.room.clone(),
                 heading,
+                file: files.get(index).map(|file| kept::InFile::of(file, &words)),
             }
         })
         .collect();
@@ -1198,6 +1209,7 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
         tabs(cx, &query),
         bar(theme.line, Length::Fill, 1),
     ];
+    let in_files = searching.in_files();
     let note = match &search.error {
         Some(_) => Some(backcord_iced_kit::i18n::tr(
             "We dropped the magnifying glass. Can you try searching again?",
@@ -1212,9 +1224,11 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
                 "Before searching, we need to index this DM. Give us a bit.",
             )
         }),
-        None if !search.loading && search.results.is_empty() => Some(backcord_iced_kit::i18n::tr(
-            "We searched far and wide. Unfortunately, no results were found.",
-        )),
+        None if !search.loading && search.results.is_empty() && in_files == 0 => {
+            Some(backcord_iced_kit::i18n::tr(
+                "We searched far and wide. Unfortunately, no results were found.",
+            ))
+        }
         None => None,
     };
     let mut list = column![].spacing(8).padding(12);
@@ -1247,13 +1261,29 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
             .style(move |_| card),
         );
     }
-    if search.shows_kept() {
-        list = list.push(kept::heading(cx, search, searching.results.len()));
+    if in_files > 0 {
+        list = list.push(kept::files_heading(cx, search, in_files));
+    }
+    let others = searching.results.len() - in_files;
+    // Over the others: what's kept has its heading, and Discord's a line
+    // that parts them from those in files.
+    let over_others = || -> Option<Element<'a, Message>> {
+        if search.shows_kept() {
+            Some(kept::heading(cx, search, others))
+        } else {
+            (in_files > 0 && others > 0).then(|| bar(theme.line, Length::Fill, 1).into())
+        }
+    };
+    if others == 0 {
+        list = list.push(over_others());
     }
     let (mut blocked, mut ignored) = (0, 0);
     // A channel's heading goes over the first of its results that shows.
     let mut heading = None;
     for (index, result) in searching.results.iter().enumerate() {
+        if index == in_files {
+            list = list.push(over_others());
+        }
         if let Some(new) = &result.heading {
             heading = Some((new, &result.room));
         }
@@ -1285,7 +1315,10 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
             reply,
             searching.keyed == Some(index),
         ));
-        if search.shows_kept() && result.found.message.deleted {
+        if let Some(file) = &result.file {
+            entry = entry.push(file.view(cx));
+        }
+        if (search.shows_kept() || result.file.is_some()) && result.found.message.deleted {
             entry = entry.push(kept::deleted(cx));
         }
         list = list.push(if searching.keyed == Some(index) {

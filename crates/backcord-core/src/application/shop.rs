@@ -966,7 +966,9 @@ impl Application {
     )]
     pub(super) fn precache_shop(&mut self) -> Vec<Effect> {
         let shop = &mut self.state.shop;
+        // With Data Saver it waits: asked again once that's off.
         if self.state.preview
+            || crate::data_saver::on()
             || shop.precached
             || shop.catalog.value.is_some()
             || shop.catalog.loading

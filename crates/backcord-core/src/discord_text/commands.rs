@@ -88,10 +88,12 @@ pub fn command(
         query,
         sort,
         rooms,
+        previews,
     }) = command
     {
         if let Ok(discord) = discord {
-            super::kept_search::search(discord, channels, (place, query, sort), &rooms, events);
+            let asked = (place, query, sort);
+            super::kept_search::search(discord, channels, asked, &rooms, previews, events);
         }
         return;
     }
@@ -721,10 +723,12 @@ fn direction(command: &Command) -> Option<Direction> {
     }
 }
 
-/// Has the messages the last start left waiting wait on, each in its
-/// channel, which shows them once it's open. One that waited too long, or
-/// whose files changed, shows as not sent there, and is told of.
-fn wait_on(
+/// Shows the messages the last start left as not sent, each in its channel,
+/// which shows them once it's open. None goes by itself, but those this
+/// process wrote that never went, which wait on: only the chat started
+/// again. Those not sent that hadn't failed yet are told of, once for each
+/// conversation.
+fn left_unsent(
     left: Vec<super::waiting::Waiting>,
     discord: &Discord,
     channels: &mut Channels,
@@ -732,13 +736,21 @@ fn wait_on(
     events: &UnboundedSender<Event>,
 ) {
     let sends = channels.waiting.sends();
+    let mut told = HashSet::new();
     for message in left {
         let room = message.room.clone();
         let Some(channel) = channels.sending_in(discord, &room) else {
             sends.done(&message.nonce);
             continue;
         };
-        if channel.wait_on(discord, done, &message) {
+        let fails = match message.why_not() {
+            Some(why) => channel.left_unsent(&message, &why),
+            None => {
+                channel.wait_on(discord, done, &message);
+                false
+            }
+        };
+        if fails && told.insert(room.clone()) {
             let _ = events.send(Event::SendFailed {
                 room: room.clone(),
                 body: super::render::said_in(discord, &room, &message.body),
@@ -761,7 +773,7 @@ pub fn finished(
     let finished = match finished {
         Done::Waiting(left) => {
             if let Some(discord) = discord {
-                wait_on(left, discord, channels, done, events);
+                left_unsent(left, discord, channels, done, events);
             }
             return;
         }
@@ -1033,8 +1045,20 @@ pub fn finished(
             channel.source(&id, said);
             changed = true;
         }
-        (Done::Picture { url, picture, .. }, Some(channel)) => {
-            channel.picture(url, picture);
+        (
+            Done::Picture {
+                url,
+                picture,
+                light,
+                ..
+            },
+            Some(channel),
+        ) => {
+            if light {
+                channel.light_picture(url, picture);
+            } else {
+                channel.picture(url, picture);
+            }
             changed = true;
         }
         (Done::FirstFrame { url, frame, .. }, Some(channel)) => {

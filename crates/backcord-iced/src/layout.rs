@@ -120,8 +120,10 @@ impl Default for MentionFilters {
     }
 }
 
-/// What this client reads of `layout.json`.
+/// What this client reads of `layout.json`. The tests write it too, to go
+/// through every key it has (`settings/backup/every_setting.rs`).
 #[derive(Default, serde::Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct Layout {
     /// The core's count of changes to Solo media's and Solo testo's chats
@@ -224,7 +226,7 @@ pub struct Layout {
     pub split_chat_room: Option<String>,
     pub split_chat_width: Option<f32>,
     /// How wide the expression picker's edge was dragged; kept as
-    /// `gif_picker_width` once, which `Layout::kept` still reads.
+    /// `gif_picker_width` once, which `disk::RENAMED` still reads.
     pub picker_width: Option<f32>,
     /// How far the window is zoomed (`zoom::LEVELS`), and whether the
     /// desktop draws its title bar, as Appearance chose; unset, the
@@ -400,6 +402,7 @@ fn blur_level<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<Option<u8>,
 // written, by key (`plugin_batches.rs`).
 plugin_batches! { with_batches maps
 #[derive(Default, serde::Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct Prefs {
     /// What the theme shown has for the settings never set here
@@ -554,6 +557,9 @@ pub struct Prefs {
     pub list_space: Option<u8>,
     pub notice_time: Option<u8>,
     pub speak_notifications: bool,
+    /// Accessibility's Read new messages to a screen reader
+    /// (`timeline/keys.rs`); off unless turned on.
+    pub read_new_messages: bool,
     pub taskbar_places: Option<bool>,
     /// Detailed Logs: BACKCORD's own debug lines in its log.
     pub detailed_logs: Option<bool>,
@@ -745,6 +751,11 @@ pub struct Prefs {
     pub gpu_low_power: Option<bool>,
     /// Trim Memory When Away: after five quiet minutes, memory goes back.
     pub trim_memory: Option<bool>,
+    /// Performance's Data Saver and Battery mode, each off unless turned
+    /// on, and what was downloaded this month (`data_use.rs`).
+    pub data_saver: Option<bool>,
+    pub battery_mode: Option<bool>,
+    pub data_month: Option<crate::data_use::Month>,
     /// Settings Backup's daily copy (`settings/backup/copies.rs`): on
     /// unless turned off.
     pub settings_copies: Option<bool>,
@@ -770,6 +781,10 @@ pub struct Prefs {
     pub show_idle: Option<bool>,
     /// Game Activity's own games: an executable and what to show for it.
     pub game_executables: Vec<(String, String)>,
+    /// Per-game settings, off unless turned on, and what's chosen for each
+    /// game while it runs (`game_rules.rs`).
+    pub per_game: Option<bool>,
+    pub per_game_rules: Vec<crate::game_rules::GameRule>,
     /// Game Activity's status while playing, off unless turned on, and the
     /// status it sets (`application::STATUSES_WHILE_PLAYING`), Do Not
     /// Disturb unless another is chosen.
@@ -822,6 +837,9 @@ pub struct Prefs {
     /// Chat: Search on This PC, Pin for Me and Bookmark Folders (off unless
     /// turned on).
     pub search_here: Option<bool>,
+    /// Chat: Search Inside Files, which adds to Search on This PC (off
+    /// unless turned on).
+    pub search_files_here: Option<bool>,
     pub pin_for_me: Option<bool>,
     pub bookmark_folders: Option<bool>,
     /// Security: OpSec Autocorrect, for what's sent.

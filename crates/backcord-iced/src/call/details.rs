@@ -329,8 +329,9 @@ pub fn incoming_info(app: &App, key: &str) -> Option<(String, bool)> {
     // By its shorter side, which a phone turned round keeps.
     let short = video.height.min(video.width);
     let tallest = details.tallest.get(key).copied().unwrap_or(short);
-    // A quarter shorter than it was, as from 1080p to 720p.
-    let reduced = short * 4 <= tallest * 3;
+    // A quarter shorter than it was, as from 1080p to 720p; not held back
+    // when Data Saver asked for it.
+    let reduced = short * 4 <= tallest * 3 && !backcord_core::data_saver::on();
     Some((words, reduced))
 }
 

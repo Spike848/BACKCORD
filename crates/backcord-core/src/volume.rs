@@ -231,7 +231,8 @@ pub fn stream_muted(person: &str) -> bool {
 /// How loud `person` plays: as chosen, times the speakers' volume, or
 /// silent while muted here. Solo Audio silences the voices of those it
 /// doesn't list, and Universal Volume plays every voice at its own volume
-/// in place of each person's.
+/// in place of each person's. Per-game settings make every voice louder or
+/// quieter over that.
 pub fn heard(kind: Kind, person: &str) -> f32 {
     if (kind == Kind::Voice && (muted(person) || solo_silences(person)))
         || (kind == Kind::Stream && stream_muted(person))
@@ -242,8 +243,31 @@ pub fn heard(kind: Kind, person: &str) -> f32 {
             (Kind::Voice, Some(universal)) => universal,
             _ => get(kind, person),
         };
-        chosen * speakers()
+        let game = match kind {
+            Kind::Voice => game(),
+            Kind::Stream => 1.0,
+        };
+        chosen * game * speakers()
     }
+}
+
+/// The gain of every voice while a game with a rule of its own runs, as f32
+/// bits; 1 without one.
+static GAME: crate::shared::Shared<u32> = crate::shared::Shared::<u32>::new(1f32.to_bits());
+
+/// Per-game settings: every voice `gain` times as loud as chosen while the
+/// game runs. No volume chosen changes.
+pub fn set_game(gain: f32) {
+    let bits = gain.clamp(0.0, MAX).to_bits();
+    if GAME.load() != bits {
+        GAME.store(bits);
+        CHANGED.send_modify(|changes| *changes += 1);
+    }
+}
+
+/// How much louder or quieter the game running makes every voice.
+pub fn game() -> f32 {
+    f32::from_bits(GAME.load())
 }
 
 /// Solo Audio: the only people whose voices play, by id; none while it's off.
@@ -759,6 +783,20 @@ mod tests {
         set_universal(None);
         assert_eq!(heard(Kind::Voice, "solo-test-3"), 0.25 * speakers());
         set(Kind::Voice, "solo-test-3", 1.0);
+    }
+
+    #[test]
+    fn a_games_loudness_goes_over_every_voice_and_changes_no_volume() {
+        let _speakers = SPEAKERS_SET.lock().unwrap();
+        set(Kind::Voice, "game-test-1", 0.5);
+        set(Kind::Stream, "game-test-1", 0.5);
+        set_game(0.5);
+        assert_eq!(heard(Kind::Voice, "game-test-1"), 0.25 * speakers());
+        assert_eq!(heard(Kind::Stream, "game-test-1"), 0.5 * speakers());
+        assert_eq!(get(Kind::Voice, "game-test-1"), 0.5, "as chosen");
+        set_game(1.0);
+        assert_eq!(heard(Kind::Voice, "game-test-1"), 0.5 * speakers());
+        set(Kind::Voice, "game-test-1", 1.0);
     }
 
     #[test]

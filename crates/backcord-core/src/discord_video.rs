@@ -525,11 +525,7 @@ impl Watching {
     /// Asks the call for each camera in sight at the top quality, and for
     /// none out of sight, when that changed.
     pub fn ask(&mut self, call: &mut Call) {
-        let wants = steady(
-            wants(&lock(&self.feeds)),
-            &self.asked,
-            crate::voice::receive_limit().height,
-        );
+        let wants = steady(wants(&lock(&self.feeds)), &self.asked, camera_height());
         if wants != self.asked {
             for (user, (quality, pixels)) in &wants {
                 if self.asked.get(user) != Some(&(*quality, *pixels)) {
@@ -548,19 +544,22 @@ impl Watching {
 /// is never softer than Discord's own client shows it in focus. A larger
 /// tile (in physical pixels, at the window's scale, a turned phone's
 /// picture counted by its whole tile) asks for its own pixels. Only the
-/// receive limit, when set, asks for less.
+/// receive limit, when set, and Data Saver ask for less.
 fn wants(feeds: &HashMap<u64, Feed>) -> HashMap<u64, (u8, u32)> {
     feeds
         .iter()
         .filter_map(|(&user, feed)| {
             let (width, height) = feed.shown_at()?;
             let pixels = (width * height).max(TOP_PIXELS);
-            Some((
-                user,
-                limited(TOP_QUALITY, pixels, crate::voice::receive_limit().height),
-            ))
+            Some((user, limited(TOP_QUALITY, pixels, camera_height())))
         })
         .collect()
+}
+
+/// The most lines cameras are asked for at: the receive limit's, or Data
+/// Saver's when that's lower; 0 for none.
+fn camera_height() -> u32 {
+    crate::data_saver::camera_height(crate::voice::receive_limit().height)
 }
 
 /// What's asked for each camera, never fewer pixels than were asked for it

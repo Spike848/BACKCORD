@@ -232,8 +232,21 @@ pub fn loop_time(now: std::time::Instant) -> Duration {
 /// screen's next frame. The GPU's frames wait for the screen themselves
 /// (its vsync). The CPU's don't, so they're asked for on a beat at the
 /// screen's rate, the same for all that moves. A few times a second in Game
-/// Mode, as `widgets::paced` says.
+/// Mode, as `widgets::paced` says, and thirty times while Battery mode spares
+/// the battery (`widgets::spared`): what Battery mode leaves as it is asks
+/// through [`next_unspared_frame`].
 pub fn next_frame(now: std::time::Instant) -> iced::window::RedrawRequest {
+    use backcord_iced_kit::widgets::{game_mode, spared, sparing};
+    if sparing() && !game_mode() {
+        return iced::window::RedrawRequest::At(now + spared(Duration::ZERO));
+    }
+    next_unspared_frame(now)
+}
+
+/// [`next_frame`] for what tells of a call or of what plays (a ringing
+/// call's pulse, how far a sound or a video is), which Battery mode leaves
+/// at every frame of the screen. Game Mode slows it as the rest.
+pub fn next_unspared_frame(now: std::time::Instant) -> iced::window::RedrawRequest {
     use iced::window::RedrawRequest;
     if backcord_iced_kit::widgets::game_mode() {
         RedrawRequest::At(now + backcord_iced_kit::widgets::paced(Duration::ZERO))
@@ -1095,6 +1108,49 @@ impl crate::swaps::Source for Shown {
     }
 }
 
+/// Has `follower` show the source of `shown` as its frames come, at a redraw
+/// for pictures alone: one drawn at `size`, smoothed if it's asked to be and
+/// was as it was drawn (`smooths`). Else the window is drawn whole.
+fn follows(
+    shown: Shown,
+    follower: crate::upscale::gpu::Follower,
+    size: (u32, u32),
+    smooths: (bool, bool),
+) -> impl Fn(std::time::Instant) -> (crate::swaps::Step, bool) + 'static {
+    use crate::swaps::{Source as _, Step};
+    let (asked, smoothed) = smooths;
+    move |now| {
+        let whole = (Step::Whole, false);
+        let newest = shown
+            .shared
+            .upgrade()
+            .and_then(|shared| shared.stamped(&shown.key));
+        let Some((handle, came, stamp)) = newest else {
+            return whole;
+        };
+        if came != size
+            || crate::upscale::gpu::failed()
+            || smoothed != (asked && crate::smooth::gpu::smooths())
+        {
+            return whole;
+        }
+        let show =
+            smoothed.then(|| crate::smooth::shown(&shown.key, handle.id(), size, stamp, now));
+        let Some(new) = follower.shows(&handle, show) else {
+            return whole;
+        };
+        if new {
+            shown.taken(&handle);
+        }
+        if smoothed {
+            // Presented at every frame of the screen, which paces it.
+            (Step::Next(Some(now)), true)
+        } else {
+            (Step::Next(None), new)
+        }
+    }
+}
+
 thread_local! {
     /// Each corner's picture, by radius, colour and corner, made once.
     static CORNERS: std::cell::RefCell<HashMap<(u32, u32, u8), Handle>> = Default::default();
@@ -1256,9 +1312,10 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         }
         // Smoothed: drawn again at every frame of the screen, so each tick
         // of its 60 a second shows, a frame come late or none come too.
-        if let iced::Event::Window(iced::window::Event::RedrawRequested(_)) = event
+        if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event
             && self.smoothing()
             && crate::smooth::paced(&self.key)
+            && crate::swaps::asks(|| crate::swaps::Name::Video(self.key.clone()), *now).is_some()
         {
             shell.request_redraw();
         }
@@ -1582,12 +1639,26 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 self.upscale == Some(crate::upscale::Kind::Ai),
             )
         {
-            self.shared
-                .drawn(crate::swaps::drawing(), &self.key, handle.id(), false);
             let frame = frame
                 .within(clip)
                 .upscaled(self.upscale.is_some())
                 .smoothed(smoothed);
+            // Its next frames go in what's drawn here; fading in, the
+            // window is drawn whole for its opacity.
+            let drawing = crate::swaps::drawing();
+            let alone = opacity >= 1.0 && {
+                let shown = Shown {
+                    shared: Arc::downgrade(&self.shared),
+                    key: self.key.clone(),
+                    window: drawing,
+                };
+                let smooths = (self.smooth, smoothed.is_some());
+                crate::swaps::drew_video(
+                    crate::swaps::Name::Video(self.key.clone()),
+                    follows(shown, frame.follower(), size, smooths),
+                )
+            };
+            self.shared.drawn(drawing, &self.key, handle.id(), alone);
             use iced_wgpu::primitive::Renderer as _;
             renderer.start_layer(clip);
             renderer.draw_primitive(clip, frame);
@@ -1595,18 +1666,20 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         } else {
             // Upscaled or smoothed, it's drawn so only for now, as the
             // passes are made ready.
-            let alone =
+            let mut alone =
                 self.upscale.is_none() && !self.smooth && crate::renderer::gpu() && opacity >= 1.0;
             let drawing = crate::swaps::drawing();
             if alone {
                 let name = crate::swaps::Name::Video(self.key.clone());
-                crate::swaps::drew(name, &handle, || {
+                crate::swaps::drew(name.clone(), &handle, || {
                     std::rc::Rc::new(Shown {
                         shared: Arc::downgrade(&self.shared),
                         key: self.key.clone(),
                         window: drawing,
                     })
                 });
+                // Beside itself upscaled, one can't follow for both.
+                alone = !crate::swaps::otherwise(&name);
             }
             self.shared.drawn(drawing, &self.key, handle.id(), alone);
             // Zoomed, the picture is cut at its tile; cropped, at its part.
@@ -1958,6 +2031,41 @@ mod frame_tests {
         // Gone, no window is kept for it.
         shared.set(Sources::default());
         assert!(shared.windows.lock().unwrap().is_empty());
+    }
+
+    /// An upscaled video's new frame goes in what its window drew, whose
+    /// picture alone is drawn again; one of another size, or a source that
+    /// went, has it drawn whole.
+    #[test]
+    fn an_upscaled_videos_frames_need_no_whole_frame() {
+        use crate::swaps::Step;
+        let shared = Arc::new(Shared::default());
+        let _ = shared.found(vec![fresh("bob", None)]);
+        let (handle, size) = shared.frame("bob").expect("it came");
+        let tile = Rectangle::with_size(Size::new(8.0, 8.0));
+        let drawn =
+            crate::upscale::gpu::Upscaled::new("bob", &handle, size, tile, (tile, 0.0), 1.0, false)
+                .expect("pixels");
+        let window = Some((window::Id::unique(), 1));
+        let shown = Shown {
+            shared: Arc::downgrade(&shared),
+            key: "bob".into(),
+            window,
+        };
+        shared.drawn(window, "bob", handle.id(), true);
+        let step = follows(shown, drawn.follower(), size, (false, false));
+        let now = std::time::Instant::now();
+        assert_eq!(step(now), (Step::Next(None), false), "nothing new");
+        let _ = shared.found(vec![fresh("bob", None)]);
+        let behind = shared.behind();
+        assert_eq!((behind.len(), behind[0].1), (1, Ask::Pictures));
+        assert_eq!(step(now), (Step::Next(None), true), "alone");
+        assert!(shared.behind().is_empty(), "the window has it");
+        assert_eq!(step(now), (Step::Next(None), false), "once");
+        shared.put("bob", (2, 2));
+        assert_eq!(step(now), (Step::Whole, false), "of another size");
+        shared.set(Sources::default());
+        assert_eq!(step(now), (Step::Whole, false), "gone");
     }
 
     /// A picture's fade and zoom are its source's, not its widget's: a tile

@@ -658,6 +658,7 @@ fn what_this_pc_has_shows_in_a_search_but_never_a_locked_chats() {
             thread: None,
         }],
         words: "plan".into(),
+        files: backcord_core::chat::FilesFound::default(),
     };
     app.client.apply(found());
     let _ = app.sync();
@@ -672,6 +673,78 @@ fn what_this_pc_has_shows_in_a_search_but_never_a_locked_chats() {
     let _ = app.sync();
     assert_eq!(app.searching.found(), 0);
     prefs_off(&mut app);
+}
+
+/// Search Inside Files: a file's name and the line that has the words, over
+/// Discord's results too, but never of a locked chat nor under Stream Proof.
+#[test]
+fn what_files_here_have_shows_over_discords_results() {
+    use crate::search::Event;
+    use backcord_core::chat::{Event as Core, FileHit, FilesFound, SearchSort, Searched};
+    super::install_fonts();
+    let (mut app, _folder) = in_general();
+    // After the start, which sets them as `layout.json` has them.
+    backcord_core::extras::set_search_here(true);
+    backcord_core::extras::set_search_files_here(true);
+    app.searching.text = "plan".into();
+    let _ = app.update(Message::Search(Event::Search));
+    let hit = |item: &str, body: &str| SearchHit {
+        room: "discord:10:11".into(),
+        message: said(item, body),
+        thread: None,
+    };
+    app.client.apply(Core::FoundKept {
+        place: "discord:10".into(),
+        query: "plan".into(),
+        sort: SearchSort::Newest,
+        total: 0,
+        hits: vec![],
+        words: "plan".into(),
+        files: FilesFound {
+            total: 1,
+            hits: vec![FileHit {
+                hit: hit("d:7", "Here it is"),
+                name: "notes.txt".into(),
+                line: format!("the plan is {}", "long".repeat(40)),
+            }],
+        },
+    });
+    let _ = app.sync();
+    assert!(shows(&app, "In files on this PC") && shows(&app, "notes.txt"));
+    assert!(shows(&app, "Nothing in the messages kept on this PC."));
+    app.client.apply(Core::Found {
+        place: "discord:10".into(),
+        query: "plan".into(),
+        sort: SearchSort::Newest,
+        offset: 0,
+        result: Ok(Searched::Page {
+            total: 1,
+            hits: vec![hit("d:9", "The plan")],
+            words: "plan".into(),
+            indexing_older: false,
+        }),
+    });
+    let _ = app.sync();
+    assert_eq!(app.searching.found(), 2);
+    assert!(shows(&app, "In files on this PC") && shows(&app, "notes.txt"));
+
+    app.stream_proof.active = true;
+    let _ = app.sync();
+    assert!(app.stream_hidden());
+    assert_eq!(app.searching.found(), 1, "hidden with the messages");
+    app.stream_proof.active = false;
+    let _ = app.sync();
+    assert_eq!(app.searching.found(), 2);
+
+    let prefs = &mut app.layout.prefs;
+    prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    prefs.look_on.insert("password_protect".into(), true);
+    prefs.look_text.insert("locked_places".into(), "11".into());
+    let _ = app.sync();
+    assert_eq!(app.searching.found(), 1, "Discord's own alone");
+    prefs_off(&mut app);
+    assert!(!backcord_core::extras::search_files_here(), "never alone");
+    backcord_core::extras::set_search_files_here(false);
 }
 
 /// Password Protect and Search on This PC off again.

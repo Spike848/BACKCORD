@@ -138,21 +138,6 @@ pub fn command(text: &str) -> Option<String> {
     })
 }
 
-/// More Commands' names and what each does, for the settings.
-pub const MORE_COMMANDS: [(&str, &str); 8] = [
-    ("google", "/google words: a Google search link for them"),
-    ("ddg", "/ddg words: a DuckDuckGo search link for them"),
-    (
-        "spaceout",
-        "/spaceout text: s p a c e s between the letters",
-    ),
-    ("starify", "/starify text: wrapped in sparkles"),
-    ("reverse", "/reverse text: written backwards"),
-    ("mock", "/mock text: aLtErNaTiNg cAsE"),
-    ("vaporwave", "/vaporwave text: ｆｕｌｌ－ｗｉｄｔｈ"),
-    ("lenny", "/lenny text: adds ( ͡° ͜ʖ ͡°)"),
-];
-
 /// One of More Commands, by its name, on what follows it.
 fn more_command(name: &str, rest: &str) -> Option<String> {
     Some(match name {

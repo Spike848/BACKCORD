@@ -395,7 +395,9 @@ changes stop (reading it, and the window ending, write what waits first;
 a change made meanwhile never waits for the disk),
 through a file beside it renamed over it (`backcord_core::layout_file`).
 A key that doesn't read loses
-only itself, and a file that isn't a layout is kept aside as
+only itself, one that had another name in an earlier version is read by that
+and written at once under the one it has now
+(`RENAMED`), and a file that isn't a layout is kept aside as
 `layout.json.unread` rather than overwritten. One that's there and can't
 be read, as while an antivirus holds it, is tried again a few times; the
 changes then wait, and go into what it holds once it reads. Changes that

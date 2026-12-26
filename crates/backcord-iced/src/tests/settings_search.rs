@@ -10,7 +10,7 @@ use iced::Rectangle;
 use super::{change, interact, present, preview, shows};
 use crate::{
     app::{App, Message},
-    settings::{Event, Section, Settings},
+    settings::{Event, Platform, Section, Settings},
 };
 
 /// The preview with a Discord account linked, whose pages have the most,
@@ -104,6 +104,102 @@ fn every_page_setting_and_plugin_is_found_by_its_italian_name() {
     let (app, _folder) = open();
     let _italian = i18n::italian_here();
     all_are_found(&app);
+}
+
+/// The pages whose settings come with the account's data, once each opens:
+/// the search has them before.
+const AWAITED: &[Section] = &[
+    Section::Account,
+    Section::PasswordSecurity,
+    Section::Devices,
+    Section::FamilyCenter,
+    Section::DataPrivacy,
+    Section::Privacy,
+    Section::ActivityPrivacy,
+    Section::Connections,
+];
+
+/// What a page here hasn't, and one of a BACKCORD that runs has: its
+/// updater's switches, and the emails Discord sends.
+const NOT_HERE: &[&str] = &[
+    "Check for updates automatically",
+    "Update nightlies",
+    "EMAIL NOTIFICATIONS",
+];
+
+/// Every setting the search finds is on the page it leads to.
+#[test]
+fn every_result_is_on_its_page() {
+    let (app, _folder) = open();
+    let platform = Platform {
+        autostart: Some(false),
+    };
+    let index = crate::settings::index(platform, app.ctx());
+    let mut pages = std::collections::HashMap::new();
+    let mut lost = Vec::new();
+    for row in index.rows() {
+        if AWAITED.contains(&row.section) || NOT_HERE.contains(&row.label.as_str()) {
+            continue;
+        }
+        let page = pages
+            .entry(row.section)
+            .or_insert_with(|| crate::settings::laid_out(row.section, platform, app.ctx()));
+        if !page.contains(&row.label) {
+            lost.push(format!("{} on {:?}", row.label, row.section));
+        }
+    }
+    assert!(lost.is_empty(), "found, but not there: {lost:#?}");
+}
+
+/// What a page has only at times is found only then: nothing to go back to
+/// in a BACKCORD built here, no start at sign-in where there's none, no
+/// translation before a translator is chosen and has its key, nothing of the
+/// overlay's while it's off but its switch.
+#[test]
+fn what_a_page_hasnt_now_isnt_found() {
+    let (mut app, _folder) = open();
+    let labels = |app: &App, platform: Platform| -> Vec<String> {
+        crate::settings::index(platform, app.ctx())
+            .rows()
+            .into_iter()
+            .map(|row| row.label)
+            .collect()
+    };
+    let has = |labels: &[String], label: &str| labels.iter().any(|one| one == label);
+    let without = labels(&app, Platform::default());
+    for label in [
+        "Go back one version",
+        "Check for updates",
+        "Start when you sign in",
+        "Translate before sending",
+        "Voice Widget",
+        "Show text chat notifications",
+    ] {
+        assert!(!has(&without, label), "{label}");
+    }
+    let widget = crate::settings::index(Platform::default(), app.ctx()).find("widget");
+    assert!(
+        widget
+            .rows
+            .iter()
+            .any(|(_, row)| row.label == "Enable Overlay"),
+        "what turns it on is found by it"
+    );
+    app.layout.prefs.translator = Some(2);
+    app.layout.prefs.deepl_key = Some("abc:fx".into());
+    app.layout.overlay.enabled = true;
+    let platform = Platform {
+        autostart: Some(true),
+    };
+    let with = labels(&app, platform);
+    for label in [
+        "Start when you sign in",
+        "Translate before sending",
+        "Voice Widget",
+        "Show text chat notifications",
+    ] {
+        assert!(has(&with, label), "{label}");
+    }
 }
 
 /// The words people type, in either language, with accents and slips.

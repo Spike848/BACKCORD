@@ -369,6 +369,11 @@ impl Fx {
             Some(backcord_iced_kit::widgets::paced(
                 self.frame.unwrap_or(screen),
             ))
+        } else if backcord_iced_kit::widgets::sparing() {
+            let times = if level >= FEWER_FRAMES { 2 } else { 1 };
+            Some(backcord_iced_kit::widgets::spared(
+                self.frame.unwrap_or(screen) * times,
+            ))
         } else if level >= FEWER_FRAMES {
             Some(self.frame.unwrap_or(screen) * 2)
         } else {

@@ -25,6 +25,8 @@
 //! or a Reset, are [`copies`]'s; they're listed here, each to be put back.
 
 pub(crate) mod copies;
+#[cfg(test)]
+mod every_setting;
 pub(super) mod rules;
 
 use std::{

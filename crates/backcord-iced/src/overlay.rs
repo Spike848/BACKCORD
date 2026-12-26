@@ -27,6 +27,7 @@ use crate::{
     app::{App, Message},
     controls::{self, Kind},
     pictures::Icon,
+    widgets::press::ByKeys as _,
 };
 
 /// The name the overlay's theme goes by, which gives its window a
@@ -182,6 +183,8 @@ pub struct Overlay {
     pub hidden: bool,
     /// The pointer goes through it to what's under.
     pub locked: bool,
+    /// It was hidden as a game's own setting closed it: it's back hidden.
+    kept_hidden: bool,
     theme: Option<iced::Theme>,
     notes: VecDeque<Note>,
     counted: u64,
@@ -266,17 +269,28 @@ pub fn theme(app: &App) -> iced::Theme {
 }
 
 /// After the call or Settings changed: the overlay opens as a call starts
-/// with it on, and closes as the call ends or it's turned off.
+/// with it on, and closes as the call ends or it's turned off. A game with a
+/// setting of its own for it (`game_rules.rs`) shows it or takes it away
+/// while it runs.
 pub fn sync(app: &mut App) -> Task<Message> {
     // Not while the graphics card is waited for: it opens once it's back.
-    let wanted =
-        app.layout.overlay.enabled && app.client.state().voice.active() && app.shell.lost.is_none();
+    let calling = app.client.state().voice.active();
+    let wanted = crate::game_rules::overlay(app) && calling && app.shell.lost.is_none();
     match (wanted, app.overlay.id) {
         (true, None) => open(app),
         (false, Some(id)) => {
             tracing::info!("the overlay closes");
-            app.overlay = app.overlay.fresh();
+            let kept_hidden =
+                app.overlay.hidden && calling && crate::game_rules::hides_overlay(app);
+            app.overlay = Overlay {
+                kept_hidden,
+                ..app.overlay.fresh()
+            };
             window::close(id)
+        }
+        (false, None) => {
+            app.overlay.kept_hidden &= calling;
+            Task::none()
         }
         _ => Task::none(),
     }
@@ -321,7 +335,7 @@ fn open(app: &mut App) -> Task<Message> {
     let palette = app.theme().palette();
     app.overlay = Overlay {
         id: Some(id),
-        hidden: false,
+        hidden: app.overlay.kept_hidden,
         locked: true,
         theme: Some(iced::Theme::custom(THEME, palette)),
         ..app.overlay.fresh()
@@ -467,7 +481,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 ))
                 .padding(4)
                 .on_press(press)
-                .style(|_, _| iced::widget::button::Style::default()),
+                .style(|_, _| iced::widget::button::Style::default())
+                .by_keys(tr(tip), Color::WHITE),
                 controls::tip(theme, tr(tip).to_owned()),
                 iced::widget::tooltip::Position::Bottom,
             )

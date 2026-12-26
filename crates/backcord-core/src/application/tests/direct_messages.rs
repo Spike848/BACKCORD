@@ -1140,6 +1140,7 @@ fn what_this_computer_has_shows_until_discords_results_come() {
         total: hits.len() as u32,
         hits,
         words: "trip".into(),
+        files: chat::FilesFound::default(),
     };
     let found = |result| Event::Found {
         place: "discord:@me:30".into(),
@@ -1187,6 +1188,84 @@ fn what_this_computer_has_shows_until_discords_results_come() {
     // With no room that may show, nothing is looked through.
     app.dispatch(Action::Search("plans".into()));
     assert!(app.dispatch(Action::SearchKept(vec![])).is_empty());
+}
+
+/// Search Inside Files: the previews open go with the search, and what's in
+/// files stays beside Discord's results, whichever comes first.
+#[test]
+#[cfg(feature = "discord")]
+fn what_files_here_have_stays_beside_discords_results() {
+    use crate::application::FilePreview;
+    let mut app = discord_dms(vec![]);
+    let dm = "discord:@me:30".to_owned();
+    app.dispatch(Action::SelectRoom(dm.clone()));
+    let preview = |text: &str| FilePreview::Shown(text.into(), false);
+    let previews = &mut app.state.file_previews;
+    previews.insert("d:1/2".into(), preview("the trip"));
+    previews.insert("d:3/0".into(), FilePreview::Loading);
+    let asks = |app: &mut Application| {
+        app.dispatch(Action::Search("trip".into()));
+        let effects = app.dispatch(Action::SearchKept(vec![dm.clone()]));
+        let [Effect::Backend(Command::Discord(DiscordCommand::SearchKept { previews, .. }))] =
+            effects.as_slice()
+        else {
+            panic!("it looks here");
+        };
+        previews.clone()
+    };
+    let hit = |n: u32| chat::SearchHit {
+        room: "discord:@me:30".into(),
+        message: message(&format!("d:{n}"), false),
+        thread: None,
+    };
+    let kept = || Event::FoundKept {
+        place: "discord:@me:30".into(),
+        query: "trip".into(),
+        sort: chat::SearchSort::Newest,
+        total: 1,
+        hits: vec![hit(2)],
+        words: "trip".into(),
+        files: chat::FilesFound {
+            total: 1,
+            hits: vec![chat::FileHit {
+                hit: hit(1),
+                name: "notes.txt".into(),
+                line: "the trip".into(),
+            }],
+        },
+    };
+    let page = || Event::Found {
+        place: "discord:@me:30".into(),
+        query: "trip".into(),
+        sort: chat::SearchSort::Newest,
+        offset: 0,
+        result: Ok(chat::Searched::Page {
+            total: 1,
+            hits: vec![hit(9)],
+            words: "trip".into(),
+            indexing_older: false,
+        }),
+    };
+    assert!(asks(&mut app).is_empty(), "off by itself");
+    crate::extras::test_search_files_here(true);
+    let previewed: Vec<(String, usize, Arc<str>)> = vec![("d:1".into(), 2, "the trip".into())];
+    assert_eq!(asks(&mut app), previewed);
+    // This computer's answer first, then Discord's.
+    app.apply(kept());
+    app.apply(page());
+    let counts = |app: &Application| {
+        let search = app.state.search.as_ref().unwrap();
+        let kept = &search.kept;
+        (search.results.len(), kept.hits.len(), kept.files.hits.len())
+    };
+    assert_eq!(counts(&app), (1, 0, 1));
+    // The other way round.
+    asks(&mut app);
+    app.apply(page());
+    assert_eq!(counts(&app), (1, 0, 0));
+    app.apply(kept());
+    assert_eq!(counts(&app), (1, 0, 1));
+    crate::extras::test_search_files_here(false);
 }
 
 #[test]

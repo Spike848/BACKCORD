@@ -359,6 +359,7 @@ pub(super) fn command(
                 else {
                     return;
                 };
+                crate::data_saver::off().await;
                 let favorites = urls.len();
                 let tenor = urls
                     .iter()

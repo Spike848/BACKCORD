@@ -116,7 +116,7 @@ impl Drop for ItalianHere {
     }
 }
 
-const TABLE: &str = include_str!("i18n.tsv");
+static TABLE: &str = include_str!("i18n.tsv");
 
 fn table() -> &'static HashMap<&'static str, &'static str> {
     static TABLE_MAP: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();

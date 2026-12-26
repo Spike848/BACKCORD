@@ -146,6 +146,7 @@ impl<'a> Page<'a> {
             ]
             .spacing(8);
             // Better Blocked Users: a search over them by name or username.
+            form::note_name(backcord_iced_kit::i18n::tr("Search blocked accounts"));
             list = list.push(
                 form::field(
                     theme,

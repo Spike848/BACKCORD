@@ -353,6 +353,7 @@ The call's views and what they do are in `call/`.
   source's 4K down to 144p) and frames a second (60, 30, 15) taken from the
   call's cameras and the streams watched, kept in `layout.json` as
   `receive_height` and `receive_fps` (`voice::set_receive_limit`).
+  Data Saver asks for cameras at 360 lines at most, over it.
   Cameras are asked for (op 15) at the ladder's highest step within it, so
   their senders film smaller; streams come at their streamer's quality and
   are shown no larger and no oftener (`Control::Limit`), every frame
@@ -665,8 +666,8 @@ the process's memory on Mesa's software Vulkan), where fifteen were kept
 whatever the delay (119 MB).
 
 While a source is smoothed and a later frame's time is still to come, it's
-drawn at every frame of the screen (iced's redraw at the next frame, paced
-by the swap chain's vsync), and each draw is taken for the screen's frame
+drawn at every frame of the screen (its picture alone, without the rest of
+the window, paced by the swap chain's vsync), and each draw is taken for the screen's frame
 it's nearest (`smooth::Cadence`: a clock at the screen's rate that follows
 the draws by a sixteenth of how far off each is). While it's smoothed it's drawn at every frame of the screen whether or
 not a frame is still to come (`smooth::paced`), so each tick shows.
@@ -898,6 +899,9 @@ notification shows there only where the desktop's would: Focus Mode, Stream
 Proof's Hold Back Notifications, Quiet Hours, No DM While Streaming and App
 Lock hold it back too, and it comes translated as the desktop's. One of
 Questify's shows only with its notification on, not with its sound alone.
+Per-game settings can show the overlay or take it away while a game runs,
+whatever Enable Overlay says; hidden by Toggle Overlay before, it comes back
+hidden.
 
 With it on, the overlay opens as a call starts and closes as it ends. It
 lists who is in the call, a ring round whoever speaks (read as it's drawn;

@@ -25,8 +25,9 @@ impl App {
                 modifiers,
                 physical_key,
                 text,
+                repeat,
                 ..
-            } => Some(Message::Pressed(
+            } if !(repeat && modifies(&key)) => Some(Message::Pressed(
                 key,
                 modifiers,
                 physical_key,
@@ -204,6 +205,10 @@ impl App {
         // Streamer Mode's look for OBS and XSplit, where asked for.
         if let Some(looks) = crate::stream_proof::subscription(self) {
             subscriptions.push(looks);
+        }
+        // The games running, while one may have settings of its own.
+        if let Some(games) = crate::game_rules::subscription(self) {
+            subscriptions.push(games);
         }
         // The voice plug-ins' clock, while a call needs it.
         if let Some(tick) = crate::call_rules::subscription(self) {
@@ -524,11 +529,36 @@ impl App {
     }
 }
 
+/// Whether a key does nothing but change what others do. Held, as push to
+/// talk on Ctrl is all the while someone speaks, the system repeats it dozens
+/// of times a second, and each would build the window again for nothing.
+fn modifies(key: &keyboard::Key) -> bool {
+    use key::Named;
+    matches!(
+        key,
+        keyboard::Key::Named(
+            Named::Shift | Named::Control | Named::Alt | Named::AltGraph | Named::Super
+        )
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use iced::keyboard::{Key, Modifiers, key};
 
-    use super::{AtomicU64, UNSEEN, is_letter, is_restart, moved};
+    use super::{AtomicU64, UNSEEN, is_letter, is_restart, modifies, moved};
+
+    #[test]
+    fn a_held_key_is_heard_once_only_where_it_does_nothing_by_itself() {
+        use key::Named;
+        for held in [Named::Shift, Named::Control, Named::Alt, Named::Super] {
+            assert!(modifies(&Key::Named(held)), "{held:?}");
+        }
+        for repeats in [Named::ArrowDown, Named::Backspace, Named::PageUp] {
+            assert!(!modifies(&Key::Named(repeats)), "{repeats:?}");
+        }
+        assert!(!modifies(&Key::Character("v".into())));
+    }
 
     #[test]
     fn ctrl_r_alone_starts_backcord_again() {

@@ -582,11 +582,6 @@ impl Feed {
         self.0.kept_small.store(!grow, Ordering::Relaxed);
     }
 
-    /// Whether the UI shows the feed large.
-    pub fn shown_large(&self) -> bool {
-        self.0.large.load(Ordering::Relaxed)
-    }
-
     /// The size the UI shows the feed at, in pixels, while it's on screen.
     pub fn shown_at(&self) -> Option<(u32, u32)> {
         let word = self.0.shown_at.load(Ordering::Relaxed);

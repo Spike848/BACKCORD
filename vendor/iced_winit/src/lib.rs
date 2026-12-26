@@ -1159,7 +1159,14 @@ async fn run_instance<P>(
                                 &mut system_theme,
                             );
                         } else {
-                            window.stale();
+                            // BACKCORD: a move of the pointer changes only
+                            // what a widget says it does, below.
+                            if !matches!(
+                                window_event,
+                                winit::event::WindowEvent::CursorMoved { .. }
+                            ) {
+                                window.stale();
+                            }
                             window.state.update(
                                 &program,
                                 &window.raw,
@@ -1220,7 +1227,9 @@ async fn run_instance<P>(
 
                             // BACKCORD: a widget may show an event only at
                             // the next redraw that comes.
-                            window.stale();
+                            if may_show(&window_events, &ui_state) {
+                                window.stale();
+                            }
 
                             #[cfg(feature = "unconditional-rendering")]
                             window.request_redraw(
@@ -1333,6 +1342,26 @@ async fn run_instance<P>(
     }
 
     let _ = ManuallyDrop::into_inner(user_interfaces);
+}
+
+/// BACKCORD: whether the next redraw may show something of `events`, which
+/// left the window's widgets in `state`. Moves of the pointer show what a
+/// widget asked a redraw for, and nothing when none did: pictures that play
+/// under it go on alone.
+fn may_show(events: &[core::Event], state: &user_interface::State) -> bool {
+    let moved = events.iter().all(|event| {
+        matches!(event, core::Event::Mouse(mouse::Event::CursorMoved { .. }))
+    });
+    let rests = matches!(
+        state,
+        user_interface::State::Updated {
+            redraw_request: core::window::RedrawRequest::Wait,
+            has_layout_changed: false,
+            ..
+        }
+    );
+
+    !(moved && rests)
 }
 
 /// Builds a window's [`UserInterface`] for the [`Program`].
@@ -1979,5 +2008,46 @@ fn system_information(
         memory_used,
         graphics_adapter: graphics.adapter,
         graphics_backend: graphics.backend,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::core::window::RedrawRequest;
+
+    fn left(
+        redraw_request: RedrawRequest,
+        has_layout_changed: bool,
+    ) -> user_interface::State {
+        user_interface::State::Updated {
+            mouse_interaction: mouse::Interaction::None,
+            redraw_request,
+            input_method: core::InputMethod::Disabled,
+            has_layout_changed,
+        }
+    }
+
+    #[test]
+    fn only_a_move_no_widget_answered_leaves_the_window_as_drawn() {
+        let moved = core::Event::Mouse(mouse::Event::CursorMoved {
+            position: Point::ORIGIN,
+        });
+        let gone = core::Event::Mouse(mouse::Event::CursorLeft);
+        let rests = left(RedrawRequest::Wait, false);
+
+        assert!(!may_show(&[moved.clone(), moved.clone()], &rests));
+        assert!(may_show(&[moved.clone(), gone], &rests));
+
+        let answered = [
+            left(RedrawRequest::NextFrame, false),
+            left(RedrawRequest::At(Instant::now()), false),
+            left(RedrawRequest::Wait, true),
+            user_interface::State::Outdated,
+        ];
+        for state in answered {
+            assert!(may_show(slice::from_ref(&moved), &state));
+        }
     }
 }

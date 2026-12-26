@@ -235,6 +235,8 @@ struct Kept {
     wear: RefCell<Option<(WearKey, Option<Handle>)>>,
     blaze: Rc<RefCell<Option<Blaze>>>,
     key: parts::Key,
+    /// Whether the pointer is on it, as last drawn.
+    lit: bool,
 }
 
 /// What a cell of the fire's grid is.
@@ -307,6 +309,13 @@ fn seconds_at(now: Instant) -> f32 {
     (now.saturating_duration_since(epoch()).as_secs_f64() % 3600.0) as f32
 }
 
+impl Flames {
+    /// Whether the pointer has it burn taller.
+    fn lit(&self, at: At) -> bool {
+        self.flame.enabled && at.cursor.is_over(at.bounds)
+    }
+}
+
 impl<M> Hooks<M> for Flames {
     type State = Kept;
 
@@ -321,6 +330,7 @@ impl<M> Hooks<M> for Flames {
         if self.flame.moving && at.viewport.intersects(&at.bounds.expand(2.0 * REACH)) {
             each_part_frame(&kept.key, shell, event);
         }
+        super::told_lit(&mut kept.lit, self.lit(at), event, shell);
         child.update(shell);
     }
 
@@ -332,7 +342,7 @@ impl<M> Hooks<M> for Flames {
         child: &mut dyn FnMut(&mut Renderer),
     ) {
         let flame = self.flame;
-        let lit = flame.enabled && at.cursor.is_over(at.bounds);
+        let lit = self.lit(at);
         let time = flame.moving.then(|| seconds_at(draw_time()));
         let fire = Fire::new(at.bounds, flame, lit);
         fire.ground(renderer);
@@ -1155,6 +1165,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Its ground and its fire are drawn as the pointer comes and goes,
+    /// whatever it's round: its frames alone don't tell.
+    #[test]
+    fn a_fire_asks_to_be_drawn_as_the_pointer_comes_and_goes() {
+        let on = Some(Point::new(20.0, 20.0));
+        let off = Some(Point::new(90.0, 90.0));
+        let asks = |enabled| {
+            let face = iced::widget::Space::new().width(40).height(40);
+            let flame = Flame::new(Tone::Rest, true).enabled(enabled);
+            let burning: Element<'_, ()> = flames(face, flame);
+            crate::testing::moves(burning, Size::new(100.0, 100.0), &[on, off, on, None])
+        };
+        assert_eq!(asks(true), [true; 4]);
+        assert_eq!(asks(false), [false; 4], "it looks the same");
     }
 
     #[test]

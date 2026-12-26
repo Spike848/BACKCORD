@@ -391,6 +391,8 @@ pub fn matter(layout: &Layout) -> Vec<(&'static str, &'static str)> {
         ),
         ("Reduced motion", on(prefs.reduce_motion.unwrap_or(false))),
         ("Trim memory", on(prefs.trim_memory.unwrap_or(false))),
+        ("Data Saver", on(prefs.data_saver.unwrap_or(false))),
+        ("Battery mode", on(prefs.battery_mode.unwrap_or(false))),
         (
             "System title bar",
             on(layout.system_title_bar.unwrap_or(false)),

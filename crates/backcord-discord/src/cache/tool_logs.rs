@@ -425,6 +425,18 @@ pub fn logged_file(name: &str) -> Option<Vec<u8>> {
     Some(data)
 }
 
+/// The first `most` bytes of a file [`keep_logged_file`] kept.
+pub(super) fn logged_file_start(name: &str, most: usize) -> Option<Vec<u8>> {
+    let folder = message_log_folder().filter(|_| logged_name(name))?;
+    let mut data = Vec::new();
+    open_sealed(&folder.join(name))
+        .ok()?
+        .take(most as u64)
+        .read_to_end(&mut data)
+        .ok()?;
+    Some(data)
+}
+
 /// The names of the logged files written less than `within` ago, whoever's:
 /// another BACKCORD on this folder may not have named them in the log yet.
 pub fn new_logged_files(within: Duration) -> Vec<String> {

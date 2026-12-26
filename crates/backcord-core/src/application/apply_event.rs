@@ -580,7 +580,8 @@ impl Application {
                 total,
                 hits,
                 words,
-            } => self.found_kept((place, query, sort), total, hits, words),
+                files,
+            } => self.found_kept((place, query, sort), total, hits, words, files),
             Event::MediaWall {
                 place,
                 query,

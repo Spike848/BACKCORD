@@ -581,7 +581,8 @@ impl Hooks<Message> for Pulse {
             && at.bounds.intersects(&at.viewport)
         {
             state.now = Some(*now);
-            parts::asks(&state.key, shell, *now, crate::video::next_frame(*now));
+            let next = crate::video::next_unspared_frame(*now);
+            parts::asks(&state.key, shell, *now, next);
         }
         child.update(shell);
     }
@@ -617,7 +618,7 @@ impl Hooks<Message> for Pulse {
         parts::draw(&state.key, renderer, ring(opacity), || {
             Rc::new(move |now| parts::Painted {
                 shapes: ring(pulse_opacity(pulsed(now))),
-                due: parts::due(now, crate::video::next_frame(now)),
+                due: parts::due(now, crate::video::next_unspared_frame(now)),
             })
         });
         child(renderer);
@@ -648,6 +649,31 @@ mod tests {
         let (_, next) = drawn(true).expect("it pulses");
         assert!(next.is_some(), "it goes on");
         assert!(drawn(false).is_none(), "it stands still");
+    }
+
+    /// Battery mode slows what only decorates, not a ringing call's pulse.
+    #[test]
+    fn battery_mode_leaves_the_ring_every_frame() {
+        crate::tests::install_fonts();
+        use super::{Color, Pulse, Space};
+        use crate::widgets::{parts::rehearsal::Rehearsal, set_sparing, spared};
+
+        set_sparing(true);
+        let mut window = Rehearsal::default();
+        let ring = Pulse::new(Space::new().width(80).height(80), Color::WHITE, 3.0, true);
+        let played = window.draws(ring, iced::Size::new(100.0, 100.0), None);
+        let slowed = spared(std::time::Duration::ZERO);
+        let due = played.parts.expect("it pulses");
+        assert!(due < played.now + slowed, "its first frame");
+        let (_, next) = window.frame(due).expect("no whole frame");
+        assert!(next.expect("it goes on") < due + slowed, "and the next");
+        let typing = crate::video::next_frame(played.now);
+        assert_eq!(
+            typing,
+            iced::window::RedrawRequest::At(played.now + slowed),
+            "what decorates waits"
+        );
+        set_sparing(false);
     }
 
     /// Everyone's face shows where they fit; else the last place counts the

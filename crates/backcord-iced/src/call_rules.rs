@@ -108,13 +108,14 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Whether calls are in push to talk, global being Voice's Input Mode:
-/// the call's rule first.
+/// the running game's own setting first (`game_rules.rs`), then the call's
+/// rule.
 pub fn push_to_talk(global: bool) -> bool {
-    match MODE.load(Ordering::Relaxed) {
+    crate::game_rules::push_to_talk(match MODE.load(Ordering::Relaxed) {
         1 => false,
         2 => true,
         _ => global,
-    }
+    })
 }
 
 /// How long until Call Sleep Timer leaves the call, while it runs.
@@ -189,7 +190,7 @@ pub fn synced(app: &App) {
     let before = MODE.swap(code, Ordering::Relaxed);
     if code != 0 || before != 0 {
         let global = app.layout.voice.input_mode == InputMode::PushToTalk;
-        backcord_core::push_to_talk::set_on(wanted.unwrap_or(global));
+        backcord_core::push_to_talk::set_on(push_to_talk(global));
         BUSY.store(true, Ordering::Relaxed);
     }
 }

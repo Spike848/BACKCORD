@@ -120,6 +120,7 @@ pub fn part<'a>(theme: &Theme, state: &GoingBack) -> Element<'a, Message> {
     let t = backcord_iced_kit::i18n::t;
     let GoingBack::Asking(earlier) = state else {
         let looking = *state == GoingBack::Looking;
+        form::note_name(tr("Go back one version"));
         let mut words = column![
             text(tr("Go back one version"))
                 .size(16)

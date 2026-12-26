@@ -221,7 +221,8 @@ what costs is kept out of the view:
   writes only for a client that asked to be woken. Nothing looks for
   frames on a timer. A new frame only redraws the windows that show its
   source (`video::Shared::behind`), and with the GPU only its picture there,
-  unless it's upscaled, smoothed or a bar shows its time: `Video` reads
+  upscaled and smoothed too (`video::follows` puts the frame in what's
+  drawn), unless it fades in, changes size or shows twice: `Video` reads
   its source's newest frame as it's drawn (`video::Shared::frame`), and
   only a source's first frame (which brings its tile's face) or, once a
   second, a message's video while its bar or a quest shows its time

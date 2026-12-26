@@ -1,7 +1,10 @@
 //! Audio Scope (`settings/pages/view_extras_page.rs`): an oscilloscope over the
 //! bar of the voice message or sound file that's playing, drawn from what
 //! the speakers are given (`backcord_core::audio_scope`). It takes no room
-//! and no clicks: the bar under it still moves through the sound.
+//! and no clicks: the bar under it still moves through the sound. It's painted
+//! with each frame of the screen, without the rest of the window.
+
+use std::rc::Rc;
 
 use backcord_core::audio_scope::POINTS;
 use iced::{
@@ -12,10 +15,12 @@ use iced::{
     },
     window,
 };
+use iced_wgpu::swap::Shape;
 
 use crate::{
     app::Message,
     settings::view_extras_page::{ViewExtras, is_on},
+    widgets::parts::{self, Painted},
 };
 
 type Renderer = iced::Renderer;
@@ -49,6 +54,30 @@ pub fn trace(wave: &[i16; POINTS], size: Size) -> [Point; POINTS] {
     })
 }
 
+/// `wave` as it's drawn in `bounds`: each point joined to the next by a bar
+/// from one's height to the other's, which reads as a line.
+fn shapes(wave: &[i16; POINTS], bounds: Rectangle, ink: Color) -> Vec<Shape> {
+    let points = trace(wave, bounds.size());
+    points
+        .iter()
+        .enumerate()
+        .map(|(at, point)| {
+            let next = points.get(at + 1).unwrap_or(point);
+            let top = point.y.min(next.y) - THICK / 2.0;
+            let tall = (point.y - next.y).abs() + THICK;
+            let quad = renderer::Quad {
+                bounds: Rectangle::new(
+                    Point::new(bounds.x + point.x - THICK / 2.0, bounds.y + top),
+                    Size::new(THICK, tall),
+                ),
+                border: iced::Border::default().rounded(THICK / 2.0),
+                ..Default::default()
+            };
+            Shape::Quad(quad, ink.into())
+        })
+        .collect()
+}
+
 /// The trace, drawn over the bar without taking its clicks.
 struct Scope {
     ink: Color,
@@ -60,7 +89,11 @@ impl Widget<Message, Theme, Renderer> for Scope {
     }
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::stateless()
+        tree::Tag::of::<parts::Key>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(parts::Key::default())
     }
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
@@ -69,7 +102,7 @@ impl Widget<Message, Theme, Renderer> for Scope {
 
     fn update(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         event: &iced::Event,
         layout: Layout<'_>,
         _cursor: mouse::Cursor,
@@ -83,13 +116,14 @@ impl Widget<Message, Theme, Renderer> for Scope {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
             && layout.bounds().intersects(viewport)
         {
-            shell.request_redraw_at(crate::video::next_frame(*now));
+            let key = tree.state.downcast_ref::<parts::Key>();
+            parts::asks(key, shell, *now, crate::video::next_frame(*now));
         }
     }
 
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut Renderer,
         _theme: &Theme,
         _style: &renderer::Style,
@@ -97,27 +131,15 @@ impl Widget<Message, Theme, Renderer> for Scope {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        use iced::advanced::Renderer as _;
-        let bounds = layout.bounds();
-        let points = trace(&backcord_core::audio_scope::wave(), bounds.size());
-        // Each point joined to the next by a bar from one's height to the
-        // other's, which reads as a line.
-        for (at, point) in points.iter().enumerate() {
-            let next = points.get(at + 1).unwrap_or(point);
-            let top = point.y.min(next.y) - THICK / 2.0;
-            let tall = (point.y - next.y).abs() + THICK;
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle::new(
-                        Point::new(bounds.x + point.x - THICK / 2.0, bounds.y + top),
-                        Size::new(THICK, tall),
-                    ),
-                    border: iced::Border::default().rounded(THICK / 2.0),
-                    ..Default::default()
-                },
-                self.ink,
-            );
-        }
+        let (bounds, ink) = (layout.bounds(), self.ink);
+        let now = move || shapes(&backcord_core::audio_scope::wave(), bounds, ink);
+        let key = tree.state.downcast_ref::<parts::Key>();
+        parts::draw(key, renderer, now(), || {
+            Rc::new(move |at| Painted {
+                shapes: now(),
+                due: parts::due(at, crate::video::next_frame(at)),
+            })
+        });
     }
 }
 
@@ -138,5 +160,28 @@ mod tests {
         let swung = trace(&wave, size);
         assert!(swung[1].y < 8.0 && swung[1].y >= 0.0, "up, inside");
         assert!(swung[2].y > 8.0 && swung[2].y <= 16.0, "down, inside");
+    }
+
+    /// It's drawn again with each frame of the screen, and nothing else of
+    /// the window is.
+    #[test]
+    fn the_trace_goes_on_with_no_whole_frame() {
+        crate::tests::install_fonts();
+        use crate::widgets::parts::rehearsal::Rehearsal;
+
+        let mut window = Rehearsal::default();
+        let scope = Element::<'_, Message>::new(Scope { ink: Color::WHITE });
+        let played = window.draws(scope, Size::new(190.0, 16.0), None);
+        assert_eq!(played.whole, window::RedrawRequest::Wait);
+        let mut due = played.parts.expect("it asks for its own");
+        for _ in 0..5 {
+            let (_, next) = window.frame(due).expect("no whole frame");
+            due = next.expect("it goes on") + std::time::Duration::from_millis(7);
+        }
+        let bounds = Rectangle::with_size(Size::new(190.0, 16.0));
+        let (flat, mut wave) = (shapes(&[0; POINTS], bounds, Color::WHITE), [0; POINTS]);
+        wave[1] = i16::MAX;
+        let swung = shapes(&wave, bounds, Color::WHITE);
+        assert!(flat != swung && iced_wgpu::swap::alike(&flat, &swung));
     }
 }

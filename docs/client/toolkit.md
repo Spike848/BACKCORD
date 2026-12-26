@@ -33,7 +33,9 @@ redraw that only moving pictures asked for updates and draws no widget: with
 the GPU, each picture's new frame takes its last one's place in the layers the
 renderer holds (`swaps.rs`, `iced_wgpu::swap`), which are drawn again. The
 window is drawn whole whenever anything else asked, after any message or
-event, when a picture was drawn in any way but as itself, and each second at
+event (but a move of the pointer no widget asked a redraw for: one that draws
+otherwise under the pointer asks as that changes, which
+`tests/pointer_moves.rs` checks on the main screens), when a picture was drawn in any way but as itself, and each second at
 least while anything moves. A widget that draws a moving picture says so with `swaps::drew`, and
 asks for its next frame through `swaps::asks`; one that holds its child's
 redraws back runs it within `iced_runtime::pictures::without`. A widget whose
@@ -41,10 +43,13 @@ own quads or pictures move (Flaming buttons, the eyes' glow, Backy, a super
 reaction's ring, the typing line, the Dynamic Island's glow, a ringing call's
 pulse, what plays' bar, a song's on a profile, a field's caret, the rings of
 those speaking, the microphone's level in the input menu and in Voice's
-settings, a flowing name's letters, the bones of what loads, a camera's cubes)
+settings, a flowing name's letters, the bones of what loads, a camera's cubes,
+the bar of files being sent, Audio Scope's trace)
 draws them with `widgets::parts` of the kit,
 and they're replaced the same way; Animated Background's shader is given its
-new time (`swaps::drew_shader`). A part must paint as many shapes of the same
+new time (`swaps::drew_shader`), and a video upscaled or smoothed its newest
+frame (`swaps::drew_video`). A moving background or home icon of the person's
+own is a picture like the others (`moving.rs`). A part must paint as many shapes of the same
 kinds each time, what doesn't show transparent, or the window is drawn whole;
 so it is when one that asked wasn't drawn as a part, or stops. A line of text
 that changes by itself is a part too: `widgets::part_text` reads its words on a

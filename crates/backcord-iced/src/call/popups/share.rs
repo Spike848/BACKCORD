@@ -91,6 +91,17 @@ impl Preset {
         }
     }
 
+    /// `quality` as this has it; whether the pointer shows stays.
+    pub fn over(self, quality: StreamQuality) -> StreamQuality {
+        let (resolution, fps, high_quality) = self.choices();
+        StreamQuality {
+            resolution,
+            fps,
+            high_quality,
+            ..quality
+        }
+    }
+
     /// The preset `quality` is, whether chosen here or in the gear.
     fn of(quality: StreamQuality) -> Option<Self> {
         let now = (quality.resolution, quality.fps, quality.high_quality);
@@ -413,6 +424,8 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 .chain(dialog.then_some(Source::Screen))
                 .chain(cameras.iter().map(|listed| listed.source.clone()))
                 .collect();
+            // Per-game settings: at the running game's preset.
+            let quality = crate::game_rules::offered(app);
             let state = app.client.state();
             let voice = &state.voice;
             let in_server = voice.room.as_ref().is_some_and(|room| {
@@ -434,7 +447,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 sources,
                 dialog,
                 pick: 0,
-                quality: voice.quality,
+                quality,
                 switching: voice.sharing.is_some(),
                 tab: ShareTab::Applications,
                 gear: false,
@@ -568,13 +581,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
         }
         ShareEvent::Preset(preset) => {
             if let Some(share) = &mut app.call.share {
-                let (resolution, fps, high_quality) = preset.choices();
-                share.quality = StreamQuality {
-                    resolution,
-                    fps,
-                    high_quality,
-                    ..share.quality
-                };
+                share.quality = preset.over(share.quality);
             }
         }
         ShareEvent::Rehearse => {
@@ -635,6 +642,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 backcord_core::stream_worker::pick(picked.unwrap_or(Source::Screen));
                 app.call.shared_before = true;
                 app.call.notify_friends = share.notify;
+                crate::game_rules::going_live(app);
                 Command::GoLive(share.quality, share.notify && share.in_server)
             };
             crate::call::popups::close_popup(app);

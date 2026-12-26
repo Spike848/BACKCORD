@@ -494,7 +494,13 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   step on from there. In a thread beside the channel messages aren't stepped
   through: what's in them is among the window's buttons F6 goes to. Each one stepped on is told to a screen reader (`read_out`):
   who wrote it and when, its text, files, poll and reactions, and only that
-  it's covered while a spoiler, a block or Stream Proof covers it. A press anywhere but on the list takes the keys from the
+  it's covered while a spoiler, a block or Stream Proof covers it. With
+  "Read new messages to a screen reader" (`read_new_messages`, off) those that
+  come into the open conversation are told so too (`keys::tell_new`), after
+  what the reader is saying: the last three, after how many came when there
+  are more; not this account's own nor a blocked person's, nor any in a muted
+  conversation, under Settings, in a page of older messages, in the thread
+  beside, or while the window is behind or locked. A press anywhere but on the list takes the keys from the
   messages too (`follow_press`, before each update, against the list's
   place as it last said it; while stepping, the window's press spot sends
   a message with each press, so one that sends nothing else is heard).

@@ -375,7 +375,8 @@ places, then "Uploading 3 Files" with a bar and how many percent went
 runs from one to the next, `message/upload_bar.rs`), with
 Cancel, which stops the upload (another channel opened doesn't); "Sending..." before either is known; "Not sent yet" while
 the connection is down, "Goes after the message before it" behind one whose
-files are going, "Not sent" with Retry; and Edit on a text that waits or
+files are going, "Not sent" with Send again and Delete (Retry and Cancel for
+an app's command), as a message the last start left shows too; and Edit on a text that waits or
 failed, which cancels it and puts it back in the composer
 (`Action::TakeBack`); under an answer only this
 account sees, "Only you can see this · Dismiss message".

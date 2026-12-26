@@ -1788,7 +1788,7 @@ fn delivery_line<'a>(
         ),
         chat::Delivery::Failed => match message.refused.as_deref() {
             // Nobody knows that it wasn't sent.
-            Some(why) if why == chat::UNANSWERED => (backcord_iced_kit::i18n::t(why), true, true),
+            Some(why) if chat::may_have_gone(why) => (backcord_iced_kit::i18n::t(why), true, true),
             Some(why) => (
                 format!(
                     "{} {}",
@@ -1831,11 +1831,17 @@ fn delivery_line<'a>(
         }
     }
     let item = &message.item;
+    // An app's command isn't kept: its row goes on saying Retry and Cancel.
+    let (again, drop) = if failed && !item.starts_with("c:") {
+        ("Send again", "Delete")
+    } else {
+        ("Retry", "Cancel")
+    };
     if retry {
         line = line.push(
             controls::action(
                 theme,
-                backcord_iced_kit::i18n::tr("Retry"),
+                backcord_iced_kit::i18n::tr(again),
                 controls::Kind::Ghost,
                 Some(Message::Write(Event::Retry(item.clone()))),
             )
@@ -1862,14 +1868,14 @@ fn delivery_line<'a>(
         line = line.push(
             controls::action(
                 theme,
-                backcord_iced_kit::i18n::tr("Cancel"),
+                backcord_iced_kit::i18n::tr(drop),
                 controls::Kind::Ghost,
                 Some(Message::Write(Event::CancelSend(item.clone()))),
             )
             .small(),
         );
     }
-    // Retry and Cancel on a line of their own where the reason fills the row.
+    // The buttons on a line of their own where the reason fills the row.
     Some(line.wrap().into())
 }
 

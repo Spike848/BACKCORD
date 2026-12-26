@@ -1497,6 +1497,8 @@ struct ToggleState {
     held: bool,
     /// While its knob stretches or goes back: how far it was, since when.
     squeeze: Option<(f32, Instant)>,
+    /// Whether the pointer is on it, as last drawn.
+    lit: bool,
 }
 
 /// How much longer a switch's knob is while it's held down.
@@ -1584,6 +1586,7 @@ impl<M> Hooks<M> for Toggle {
             }
             _ => {}
         }
+        super::told_lit(&mut state.lit, at.cursor.is_over(at.child), event, shell);
         child.update(shell);
     }
 
@@ -2507,6 +2510,24 @@ mod tests {
         state.face = 2;
         assert_eq!(button.color(&state, start), faces[2], "pressed: at once");
         set_phoenix(false);
+    }
+
+    /// A switch's ground under the pointer is drawn as it comes and goes,
+    /// with no button in it to ask.
+    #[test]
+    fn a_switch_asks_to_be_drawn_as_the_pointer_comes_and_goes() {
+        let track = Track {
+            ground: [Color::BLACK, Color::WHITE],
+            edge: Color::BLACK,
+            ink: Color::WHITE,
+            knob: 18.0,
+        };
+        let room = iced::widget::Space::new().width(40).height(24);
+        let switch: Element<'_, ()> = toggle(room, true, true, [track; 2], 1);
+        let (on, off) = (Point::new(20.0, 12.0), Point::new(90.0, 12.0));
+        let way = [Some(on), Some(off), Some(on), None];
+        let size = Size::new(100.0, 40.0);
+        assert_eq!(crate::testing::moves(switch, size, &way), [true; 4]);
     }
 
     #[test]

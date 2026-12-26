@@ -256,7 +256,8 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   the 40 kept in memory, and when BACKCORD closes. The 300 channels used last are
   kept. Opening a channel shows its saved messages, and the latest page fits
   in as it does for a channel kept in memory. Search on This PC looks through
-  them ([search](people.md)).
+  them, and Search Inside Files in the text files Message Logger saved
+  ([search](people.md)).
 - `discord-bookmark-shelf.json` holds the folders of the inbox's Bookmarks and
   Pin for Me's messages (`cache/shelf.rs`), encrypted; it goes with the last
   of them.
@@ -698,7 +699,7 @@ BACKCORD is back, rather than showing an error.
   [the composer](../client/writing.md#voice-messages) records it.
 - A message that finds no connection shows "Not sent yet" and goes by itself
   once there's one again (`Offline` in `discord_text/open_channel.rs`), for up
-  to an hour, after which it shows as not sent, with Retry. It keeps its turn,
+  to an hour, after which it shows as not sent, with Send again and Delete. It keeps its turn,
   so those written after it wait behind it and go in order; Cancel takes any
   of them out. Only a request nothing answered waits (`api::lost`): one Discord
   refused never goes again by itself. When the connection broke with the
@@ -712,7 +713,8 @@ BACKCORD is back, rather than showing an error.
   (`Channels::sending_in`), in its order, and shows there on opening it. The
   application hears of every message not sent yet as that changes
   (`Event::Unsent`), and lists those of other conversations over the composer
-  with Go to, Retry and Cancel (Cancel alone for a server left;
+  with Go to, Send again and Delete, or Cancel for one that still waits
+  (no Send again for a server left;
   `unsent.rs`), each a line of plain text
   that names people, roles and channels as its own server does
   (`render::said_in`), as its notification does. A text behind one whose files
@@ -721,20 +723,30 @@ BACKCORD is back, rather than showing an error.
 - What waits outlives quitting (`discord_text/waiting.rs`): a message with
   no connection, those behind it and one Send Queue holds back are kept in
   `discord-waiting.json`, encrypted for the login as the drafts are, as they
-  start waiting. The next start shows them in their channels as "Not sent
-  yet" and sends them in order once Discord connects, still at most an hour
-  after they were written, or after the slowmode they waited out; one past it
-  shows as not sent, with Retry, and is notified. Those that failed are kept
-  too, with why, until Retry or Cancel. A message is no longer in the file as
-  one to send before it goes to Discord. One that waited, or goes with files,
-  is there as failed, "It may have been sent", while it's on its way, and any
-  other is as BACKCORD closes, so none goes twice by itself, unless the file
-  can't be written. Switching accounts leaves them to the account they're
+  start waiting. The next start shows them
+  in their channels as "Not sent. BACKCORD closed before it went.", with Send
+  again, Edit (a text) and Delete, and notifies once for each conversation.
+  None goes by itself then: it could be hours later. When only the chat
+  starts again in the same process (after a panic, or an account switched
+  back to), those that never went wait on for the time they have left, and
+  those that may have gone say so; each message is kept with a random id of
+  the process that wrote it (`waiting::PROCESS`). Those that failed are
+  kept too, with why, until Send again or Delete. A message is no longer in
+  the file as one that never went before it goes to Discord. One that waited,
+  lost its answer, is sent again, goes with files or has had no answer for half a second
+  (`ANSWERED_WITHIN`) is there as "It may have been sent" while it's on its
+  way, and any other is as BACKCORD closes or Windows signs out
+  (`waiting::flush`), so a crash loses only one sent in the last half
+  second, whose text the draft on disk mostly still has. Send again uses the
+  nonce the message had, which Discord answers with the message it took for
+  a few minutes; later it posts another, so the row says it may have been
+  sent. A message that comes with that nonce takes the row away. Slash
+  commands aren't kept, and scheduled messages are kept by their own list. Switching accounts leaves them to the account they're
   from. Of a message with files, the files' paths, sizes and times are kept,
-  not copies: one changed or gone by then has it show as not sent. A pasted
+  not copies: one changed or gone by then has the row say so. A pasted
   picture among them stays in its temporary folder (`waiting::waits_in`). Of several BACKCORDs on one
   folder, such as chat windows, the one holding `discord-waiting.lock` keeps
-  and sends them; the others' wait in memory.
+  them; the others' wait in memory, and a crash loses those.
 - Markdown shows as Discord's client shows it. Bold, italics, underline,
   strikethrough, inline code, lists and links are runs of styled text
   (`crates/backcord-iced/src/markdown.rs`; a bio has no lists, headings or

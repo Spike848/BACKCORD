@@ -1560,6 +1560,7 @@ fn critical<'a>(
 ) -> Element<'a, Message> {
     let ink = faded(theme.danger_text, if press.is_some() { 1.0 } else { 0.5 });
     action(theme, "", Kind::Plain, press)
+        .said(label)
         .lead(text(label).size(15).font(BOLD).color(ink))
         .into()
 }

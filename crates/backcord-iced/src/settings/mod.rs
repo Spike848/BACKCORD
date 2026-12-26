@@ -26,7 +26,7 @@ pub mod keybinds;
 mod pages;
 mod search;
 #[cfg(test)]
-pub use search::{index, met};
+pub use search::{index, laid_out, met};
 mod theme_parts;
 mod theme_preview;
 mod theme_reads;
@@ -710,6 +710,8 @@ pub struct Settings {
     pub voice: voice::Voice,
     /// Game Activity's draft of a game.
     pub game: pages::GameDraft,
+    /// The game of Per-game settings whose choices are open, by its place.
+    pub game_rule: Option<usize>,
     /// The Clips Gallery's clips, as last read from their folder.
     pub clip_list: Vec<backcord_core::clips::Saved>,
     /// How many times they were asked for, and whether the last is still

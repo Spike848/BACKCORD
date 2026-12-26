@@ -16,7 +16,8 @@ made:
 | What Settings Backup may take, and the names it shows | `settings/backup/rules.rs` |
 
 The other cards (the tools, the look plug-ins, the tweaks and the like) are
-older and each wired by hand; their pages are in `plugin_homes.rs`.
+older and each wired by hand; their pages are in `plugin_homes.rs`. See
+[A plug-in outside the batches](#a-plug-in-outside-the-batches).
 
 ## A plug-in in a batch
 
@@ -37,10 +38,35 @@ In the batch's page:
 5. If two windows running it would do its work twice or write the same file,
    add it to `main_window_only`.
 6. If it starts on, say so in `is_on`; the others start off.
+7. Give it a row in `docs/FUNZIONI.md` with its Italian name and run
+   `scripts/feature-pictures.py`, which writes the number of features too.
 
 Then write its work in the batch's module, with a test. A plug-in that is
 off should cost nothing: no timer, no request, no redraw
 (`tests/plugin_audit.rs` looks at the timers and the redraws).
+
+## A plug-in outside the batches
+
+A new one goes in a batch. What each of the older ones is wired in, and the test
+that fails where one is left out:
+
+| What | Where | Test |
+| --- | --- | --- |
+| Its `Pref` and what the switch does | `settings/pages/mod.rs`, or its family's page | the compiler |
+| What's kept | a field of `layout::Prefs` (`layout.rs`), or its family's map | `tests/every_setting.rs`, `tests/plugin_audit.rs` |
+| Its card | `extras/cards.rs`, or its family's `ALL` | `tests/every_setting.rs` |
+| Its section of Plugins | `PluginGroup::of` in `extras.rs` | `tests/settings_plugins.rs` |
+| Its page, if not Plugins | `plugin_homes.rs` | none: it stays in Plugins |
+| Its dialog | `Extra` in `extras.rs`, `extras/dialogs.rs` | the compiler |
+| Its dialog's settings | `PLUGINS` in `tests/every_setting.rs` | that test |
+| What Settings Backup may take | `settings/backup/rules.rs` | `settings/backup/every_setting.rs` |
+| Its name and text in Italian | `i18n.tsv` | `tests/every_setting.rs`, for the name |
+| Its row in the list of features | `docs/FUNZIONI.md` | `tests/feature_list.rs` |
+
+Plugins' and Settings' search and the command palette list the cards themselves
+(`settings::plugin_switches`), so they need nothing. "Reset this page"
+(`page_reset.rs`) leaves plug-ins as they are: `tests/plugin_audit.rs` fails for
+one it changes.
 
 ## A new batch
 

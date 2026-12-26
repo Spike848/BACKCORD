@@ -11,6 +11,9 @@
 pub const SMALL: u32 = 96;
 /// The most frames left out for one shown is one less than this.
 pub const MOST: usize = 4;
+/// One frame in how many a small picture shows at most while Battery mode
+/// spares the battery (`widgets::sparing`).
+pub const SPARED: usize = 2;
 /// The part of the decoding threads' time, in hundredths, past which they
 /// don't keep up.
 pub const FULL: u64 = 85;
@@ -37,6 +40,13 @@ pub fn every(now: usize, load: u64, over: u32, game: bool) -> usize {
     every.clamp(1, MOST)
 }
 
+/// One frame in how many a small picture shows, of the `every` that
+/// [`every`] found: with Battery mode `sparing` the battery, no more than one
+/// in [`SPARED`].
+pub fn small(every: usize, sparing: bool) -> usize {
+    every.max(if sparing { SPARED } else { 1 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,6 +63,14 @@ mod tests {
         assert_eq!(every(1, 100, PATIENCE, false), 2);
         assert_eq!(every(MOST, 100, PATIENCE, false), MOST);
         assert_eq!(every(1, 0, 0, true), MOST, "Game Mode");
+    }
+
+    #[test]
+    fn on_battery_small_pictures_show_half_their_frames() {
+        assert_eq!(small(1, false), 1);
+        assert_eq!(small(1, true), SPARED);
+        assert_eq!(small(MOST, true), MOST, "fewer already");
+        assert_eq!(small(0, false), 1, "none looked at yet");
     }
 
     #[test]

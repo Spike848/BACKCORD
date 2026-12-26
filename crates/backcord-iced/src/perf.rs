@@ -194,6 +194,17 @@ impl Since {
     }
 }
 
+/// Whether `event`, at which the widgets `asked` for a frame, may have the
+/// next one drawn whole: not a move of the pointer none of them answered
+/// (`vendor/iced_winit`).
+fn tells(event: &iced::Event, asked: RedrawRequest) -> bool {
+    let moved = matches!(
+        event,
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { .. })
+    );
+    !moved || asked != RedrawRequest::Wait
+}
+
 struct Stats {
     since: Instant,
     view: Phase,
@@ -593,7 +604,9 @@ impl<M> Hooks<M> for Timed {
         } else {
             child.update(shell);
             let asked = shell.redraw_request();
-            SINCE.with_borrow_mut(|since| since.hears(Instant::now(), asked));
+            if tells(event, asked) {
+                SINCE.with_borrow_mut(|since| since.hears(Instant::now(), asked));
+            }
         }
     }
 
@@ -645,6 +658,17 @@ mod tests {
         since.cause(start, None);
         since.asks(start, asked);
         since
+    }
+
+    #[test]
+    fn a_move_nothing_answered_has_no_frame_drawn_whole() {
+        let moved = iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+            position: iced::Point::ORIGIN,
+        });
+        let left = iced::Event::Mouse(iced::mouse::Event::CursorLeft);
+        assert!(!tells(&moved, RedrawRequest::Wait));
+        assert!(tells(&moved, RedrawRequest::NextFrame));
+        assert!(tells(&left, RedrawRequest::Wait));
     }
 
     #[test]

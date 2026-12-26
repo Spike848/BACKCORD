@@ -13,6 +13,7 @@ use tokio_tungstenite::{
         client::IntoClientRequest,
         error::TlsError,
         handshake::client::{Request, Response},
+        protocol::WebSocketConfig,
     },
 };
 
@@ -22,10 +23,23 @@ use crate::net::{self, Stream};
 /// Spotify's dealer and linking's.
 pub(crate) type Socket = WebSocketStream<MaybeTlsStream<Stream>>;
 
+/// The most one message of the main gateway may be, compressed: READY, a few
+/// MiB on an account in many servers, is the largest.
+pub(crate) const GATEWAY_MESSAGE: usize = 64 * 1024 * 1024;
+/// The most one of a call's or a stream's signalling may be: the largest
+/// carries the encryption keys of everyone in it.
+pub(crate) const VOICE_MESSAGE: usize = 8 * 1024 * 1024;
+/// The most one of Spotify's may be, which tells the player's whole state.
+pub(crate) const SPOTIFY_MESSAGE: usize = 8 * 1024 * 1024;
+/// The most one of linking's by QR code may be: a key or a few names.
+pub(crate) const LINKING_MESSAGE: usize = 1024 * 1024;
+
 /// Opens a WebSocket to `request`: through the proxy and the encrypted DNS
-/// Security set, when it set either.
+/// Security set, when it set either. A message over `largest` bytes ends it
+/// with an error.
 pub(crate) async fn connect(
     request: impl IntoClientRequest + Unpin,
+    largest: usize,
 ) -> tungstenite::Result<(Socket, Response)> {
     // A proxy or tunnel that is on and can't be used: never straight.
     net::tunnel_opened().await;
@@ -42,15 +56,17 @@ pub(crate) async fn connect(
             crate::firewall::BLOCKED,
         )));
     }
-    open(request, net::proxy().as_deref(), config).await
+    open(request, net::proxy().as_deref(), config, largest).await
 }
 
 /// Opens `request`'s WebSocket through `proxy`, if any, with `config`'s
-/// TLS to an `https://` proxy and to the host.
+/// TLS to an `https://` proxy and to the host, for messages of up to
+/// `largest` bytes.
 async fn open(
     request: Request,
     proxy: Option<&str>,
     config: Arc<ClientConfig>,
+    largest: usize,
 ) -> tungstenite::Result<(Socket, Response)> {
     let host = request
         .uri()
@@ -76,7 +92,22 @@ async fn open(
         None => net::connect_any(&host, port).await.map(Stream::Plain),
     }
     .map_err(tungstenite::Error::Io)?;
-    client_async_tls_with_config(request, stream, None, Some(Connector::Rustls(config))).await
+    // A message may come in frames; none is longer than the message, nor than
+    // tungstenite's own limit of 16 MiB.
+    let limits = WebSocketConfig::default();
+    let frame = limits
+        .max_frame_size
+        .map_or(largest, |most| most.min(largest));
+    let limits = limits
+        .max_message_size(Some(largest))
+        .max_frame_size(Some(frame));
+    client_async_tls_with_config(
+        request,
+        stream,
+        Some(limits),
+        Some(Connector::Rustls(config)),
+    )
+    .await
 }
 
 /// The one TLS setup every socket shares: on Linux, making it reads and parses
@@ -224,7 +255,7 @@ mod tests {
         let request = format!("wss://localhost:{port}/")
             .into_client_request()
             .unwrap();
-        timeout(WAIT, open(request, Some(proxy), client()))
+        timeout(WAIT, open(request, Some(proxy), client(), GATEWAY_MESSAGE))
             .await
             .expect("the WebSocket opens or fails in time")
     }
@@ -256,6 +287,26 @@ mod tests {
             panic!("no TLS to the host");
         };
         assert!(matches!(host.get_ref().0, Stream::Tls(_)));
+    }
+
+    #[tokio::test]
+    async fn a_message_over_the_limit_ends_the_websocket() {
+        for (largest, taken) in [(16, true), (15, false)] {
+            let request = format!("wss://127.0.0.1:{}/", echo().await)
+                .into_client_request()
+                .unwrap();
+            let (mut socket, _) = timeout(WAIT, open(request, None, client(), largest))
+                .await
+                .unwrap()
+                .unwrap();
+            let sent = Message::text("a".repeat(16));
+            socket.send(sent.clone()).await.unwrap();
+            match timeout(WAIT, socket.next()).await.unwrap().unwrap() {
+                Ok(answer) => assert!(taken && answer == sent),
+                Err(tungstenite::Error::Capacity(_)) => assert!(!taken),
+                Err(error) => panic!("{error}"),
+            }
+        }
     }
 
     #[tokio::test]

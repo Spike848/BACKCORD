@@ -1256,7 +1256,7 @@ pub fn call_sync(app: &mut App) {
         // itself, whatever was shared before.
         let back = app.shell.lost_call_back.take();
         let back = back.is_some() && back == voice.room;
-        let (not_sharing, quality) = (voice.sharing.is_none() && !back, voice.quality);
+        let not_sharing = voice.sharing.is_none() && !back;
         app.call.hushed = crate::account::whose(app.client.state())
             .map(|user| (user.to_owned(), crate::layout::Hushed::of(voice)));
         if deafened {
@@ -1278,6 +1278,8 @@ pub fn call_sync(app: &mut App) {
             if !app.call.shared_before {
                 backcord_core::stream_worker::pick(backcord_core::stream_worker::Source::Screen);
             }
+            let quality = crate::game_rules::offered(app);
+            crate::game_rules::going_live(app);
             app.client
                 .dispatch(Action::Voice(backcord_core::voice::Command::GoLive(
                     quality, false,
@@ -1705,12 +1707,14 @@ pub(crate) fn choose_suppressor(app: &mut App, suppressor: backcord_core::noise:
 }
 
 /// A call ringing this account rings until it's answered or stops, in
-/// silence while every sound is off.
+/// silence while every sound is off, or a game whose own setting is no
+/// notifications runs.
 fn ring(app: &mut App) {
     let state = app.client.state();
     if ringing(state).next().is_none()
         || state.do_not_disturb()
         || app.layout.prefs.disable_all_sounds
+        || crate::game_rules::holds_calls(app)
     {
         app.call.ringer = None;
     } else if app.call.ringer.is_none() {

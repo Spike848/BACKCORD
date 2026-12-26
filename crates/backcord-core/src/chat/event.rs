@@ -486,8 +486,8 @@ pub enum Event {
         result: Result<WallFound, String>,
     },
     /// What [`DiscordCommand::SearchKept`] found on this computer: how many
-    /// in all, the first of them, their files by name alone, and the words
-    /// looked for.
+    /// in all, the first of them, their files by name alone, the words
+    /// looked for, and what only the text of files has.
     FoundKept {
         place: String,
         query: String,
@@ -495,6 +495,7 @@ pub enum Event {
         total: u32,
         hits: Vec<SearchHit>,
         words: String,
+        files: FilesFound,
     },
     /// The open Discord channel's topic, when it opens and when it changes;
     /// none when it has none.

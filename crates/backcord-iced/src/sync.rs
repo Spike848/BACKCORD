@@ -724,6 +724,9 @@ impl App {
             let messages = self.client.state().messages.clone();
             let old = std::mem::replace(&mut self.timeline.messages, messages);
             self.measure(&old, edge_changed);
+            if messages_changed && !switched && !windowed && !older {
+                crate::timeline::keys::tell_new(self, &old);
+            }
             if messages_changed {
                 let now = self.timeline.messages.clone();
                 tasks.push(crate::menus::close_deleted(self, &old, &now));
@@ -1701,6 +1704,10 @@ impl App {
     /// The window's focus or its being minimized doesn't count, or they'd
     /// be let go and fetched again each time.
     fn moving_wanted(&self) -> Option<bool> {
+        // Data Saver keeps to the stills.
+        if backcord_core::data_saver::on() {
+            return None;
+        }
         let prefs = &self.layout.prefs;
         crate::when_animated::everywhere(
             prefs.animate,
@@ -1849,6 +1856,7 @@ impl App {
             );
             // The message under the pointer, where it alone plays.
             if prefs.animate == crate::layout::Animate::Pointed
+                && !backcord_core::data_saver::on()
                 && self.pointed.message.as_deref() == Some(message.item.as_str())
             {
                 for still in [decoration, message.avatar.as_deref()] {

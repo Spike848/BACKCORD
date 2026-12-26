@@ -40,15 +40,25 @@ struct Entry {
     words: &'static str,
     /// The page has it only with its advanced settings shown.
     advanced: bool,
+    /// The page has it only at times: found while it does.
+    sometimes: bool,
 }
 
 /// An [`entry`] among its page's advanced settings.
 const fn advanced(section: Section, label: &'static str, words: &'static str) -> Entry {
     Entry {
-        section,
-        label,
-        words,
         advanced: true,
+        ..entry(section, label, words)
+    }
+}
+
+/// An [`entry`] its page has only at times: in a BACKCORD that updates
+/// itself, with a translator chosen. Once the page is laid out without it,
+/// it isn't found.
+const fn sometimes(section: Section, label: &'static str, words: &'static str) -> Entry {
+    Entry {
+        sometimes: true,
+        ..entry(section, label, words)
     }
 }
 
@@ -58,6 +68,7 @@ const fn entry(section: Section, label: &'static str, words: &'static str) -> En
         label,
         words,
         advanced: false,
+        sometimes: false,
     }
 }
 
@@ -447,6 +458,9 @@ struct Making {
     others: Others,
     /// The settings in it: one is there once, whatever lays it out twice.
     met: HashSet<(Section, String)>,
+    /// Those of [`ENTRIES`] their page may not have, by their names as it
+    /// would show them.
+    sometimes: Vec<(Section, &'static str)>,
 }
 
 /// Everything Settings' search finds, in the language that shows: made
@@ -510,11 +524,15 @@ impl Index {
             .iter()
             .flat_map(|&page| [(page, fold(page.title())), (page, fold(tr("Plugins")))])
             .collect();
+        let mut sometimes = Vec::new();
         for entry in ENTRIES
             .iter()
             .filter(|entry| pages.contains(&entry.section))
         {
             let label = tr(entry.label);
+            if entry.sometimes {
+                sometimes.push((entry.section, label));
+            }
             met.insert((entry.section, fold(label)));
             let mut names = named(label, &others);
             let english = fold(entry.label);
@@ -547,7 +565,11 @@ impl Index {
             language: i18n::language(),
             pages,
             left,
-            making: Some(Making { others, met }),
+            making: Some(Making {
+                others,
+                met,
+                sometimes,
+            }),
         }
     }
 
@@ -562,13 +584,36 @@ impl Index {
             return;
         };
         match brought.part {
-            Part::Page(section) => self.take_names(section, brought.names, false, &mut making),
+            Part::Page(section) => {
+                self.leave_out(section, &brought.names, &making.sometimes);
+                self.take_names(section, brought.names, false, &mut making);
+            }
             Part::Advanced(section) => self.take_names(section, brought.names, true, &mut making),
             Part::Cards => self.take_cards(brought.cards, &making.others),
         }
         if !self.left.is_empty() {
             self.making = Some(making);
         }
+    }
+
+    /// Lets go of what the page `section`, laid out as `laid`, hasn't now
+    /// among the settings it has only at `sometimes`: a result always leads
+    /// to something there.
+    fn leave_out(
+        &mut self,
+        section: Section,
+        laid: &[Named],
+        sometimes: &[(Section, &'static str)],
+    ) {
+        let missing: Vec<&str> = sometimes
+            .iter()
+            .filter(|(page, label)| *page == section && laid.iter().all(|one| one.words != *label))
+            .map(|(_, label)| *label)
+            .collect();
+        self.known.retain(|known| {
+            !matches!(&known.thing, Thing::Row(row)
+                if row.section == section && missing.contains(&row.label.as_str()))
+        });
     }
 
     fn take_names(
@@ -817,6 +862,17 @@ fn lay_out(part: Part, platform: Platform, cx: Ctx<'_>) -> Brought {
         }
     };
     Brought { part, names, cards }
+}
+
+/// The names the page `section` has now, its advanced settings' too, for the
+/// tests.
+#[cfg(test)]
+pub fn laid_out(section: Section, platform: Platform, cx: Ctx<'_>) -> Vec<String> {
+    lay_out(Part::Advanced(section), platform, cx)
+        .names
+        .into_iter()
+        .map(|name| name.words)
+        .collect()
 }
 
 /// All of what the search looks among, at once, for the tests.
@@ -1114,9 +1170,15 @@ const ENTRIES: &[Entry] = &[
         "Edit profile",
         "avatar banner bio pronouns name pronomi nome foto",
     ),
-    entry(
+    sometimes(
         Section::Account,
         "Change custom status",
+        "status text emoji stato",
+    ),
+    // Its button while none is set.
+    sometimes(
+        Section::Account,
+        "Set a custom status",
         "status text emoji stato",
     ),
     entry(
@@ -1325,6 +1387,11 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Section::Messages,
+        "Search Inside Files",
+        "text txt attachments content offline cerca nel testo dei file allegati",
+    ),
+    entry(
+        Section::Messages,
         "Pin for Me",
         "private pin message top fissa messaggio per me",
     ),
@@ -1452,6 +1519,11 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Section::Accessibility,
+        "Read new messages to a screen reader",
+        "narrator nvda jaws braille blind speak aloud assistente vocale cieco leggi ad alta voce lettore schermo",
+    ),
+    entry(
+        Section::Accessibility,
         "SPACE BETWEEN MESSAGE GROUPS",
         "density spacing gap compact densità spaziatura",
     ),
@@ -1519,6 +1591,16 @@ const ENTRIES: &[Entry] = &[
         Section::Performance,
         "Use the system title bar",
         "window frame native finestra cornice",
+    ),
+    entry(
+        Section::Performance,
+        "Data Saver",
+        "metered traffic bandwidth megabytes downloaded mobile hotspot dati traffico consumo rete scaricati risparmio",
+    ),
+    entry(
+        Section::Performance,
+        "Battery mode",
+        "laptop power energy saver frames portatile batteria energia risparmio consumo",
     ),
     entry(
         Section::Performance,
@@ -1608,6 +1690,11 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Section::Games,
+        "Per-game settings",
+        "profile while playing notifications overlay volume push to talk stream preset profilo mentre gioco notifiche voci diretta",
+    ),
+    entry(
+        Section::Games,
         "CUSTOM GAMES",
         "add detect program aggiungi rileva programma",
     ),
@@ -1671,7 +1758,7 @@ const ENTRIES: &[Entry] = &[
         "ADD CONNECTION",
         "link spotify steam twitch youtube github account collega",
     ),
-    entry(
+    sometimes(
         Section::Messages,
         "SPELLCHECK LANGUAGES",
         "dictionary spelling dizionario ortografia lingue",
@@ -1684,14 +1771,15 @@ const ENTRIES: &[Entry] = &[
     entry(
         Section::Overlay,
         "Enable Overlay",
-        "in game hud fullscreen in gioco",
+        "in game hud fullscreen voice widget who is speaking names text chat notifications in gioco widget vocale chi parla nomi notifiche chat testuale",
     ),
-    entry(
+    // These two once it's on.
+    sometimes(
         Section::Overlay,
         "Voice Widget",
         "who is speaking names chi parla nomi",
     ),
-    entry(
+    sometimes(
         Section::Overlay,
         "Show text chat notifications",
         "in game messages messaggi in gioco",
@@ -1714,14 +1802,14 @@ const ENTRIES: &[Entry] = &[
     entry(
         Section::Language,
         "TRANSLATE MESSAGES",
-        "translation deepl google libretranslate traduzione traduttore",
+        "translation deepl google libretranslate traduzione traduttore before sending prima di inviare",
     ),
-    entry(
+    sometimes(
         Section::Language,
         "Translate before sending",
         "translation traduzione",
     ),
-    entry(
+    sometimes(
         Section::Advanced,
         "Start when you sign in",
         "autostart startup boot launch open with windows avvio automatico accensione apri con",
@@ -1737,28 +1825,28 @@ const ENTRIES: &[Entry] = &[
         "second instance seconda finestra",
     ),
     entry(
-        Section::Advanced,
+        Section::Performance,
         "Enable Game Mode",
         "fps lag performance prestazioni gioco",
     ),
     entry(
-        Section::Advanced,
+        Section::Performance,
         "Render with the GPU",
         "hardware acceleration graphics card accelerazione scheda video",
     ),
     entry(
-        Section::Advanced,
+        Section::Performance,
         "Encode streams with the GPU",
         "hardware nvenc go live accelerazione diretta",
     ),
     #[cfg(windows)]
     entry(
-        Section::Advanced,
+        Section::Performance,
         "Decode streams with the GPU",
         "hardware video watch cpu accelerazione dirette guardare",
     ),
     entry(
-        Section::Advanced,
+        Section::Performance,
         "Trim memory when away",
         "ram usage memoria consumo",
     ),
@@ -1777,7 +1865,7 @@ const ENTRIES: &[Entry] = &[
         "STORAGE",
         "disk space size clean delete cache clips logs crash spazio disco pulisci elimina occupa registri",
     ),
-    entry(
+    sometimes(
         Section::Advanced,
         "CONNECTION",
         "ping gateway offline reconnect session connessione rete sessione",
@@ -1843,7 +1931,7 @@ const ENTRIES: &[Entry] = &[
         "Image Metadata",
         "exif gps location photo posizione foto",
     ),
-    entry(
+    sometimes(
         Section::About,
         "Check for updates",
         "version upgrade new release versione aggiorna",
@@ -1854,7 +1942,7 @@ const ENTRIES: &[Entry] = &[
         "auto update aggiornamento automatico",
     ),
     entry(Section::About, "Update nightlies", "beta preview anteprima"),
-    entry(
+    sometimes(
         Section::About,
         "Go back one version",
         "downgrade previous older rollback precedente vecchia",
@@ -1865,7 +1953,7 @@ const ENTRIES: &[Entry] = &[
         "Hide messages from people you blocked",
         "ignore blocked bloccati nascondi",
     ),
-    entry(
+    sometimes(
         Section::Discord,
         "Search blocked accounts",
         "unblock sblocca bloccati",
@@ -2002,6 +2090,48 @@ mod tests {
         assert!(index.left.is_empty() && index.making.is_none());
         assert!(index.is_of(&[Section::Voice, Section::About]));
         assert!(!index.is_of(&[Section::Voice]));
+    }
+
+    /// What a page has only at times is found while it's there: once the
+    /// page came without it, no result leads to nothing.
+    #[test]
+    fn a_setting_its_page_hasnt_now_isnt_found() {
+        let back = "Go back one version";
+        let with = |names: &[&str]| {
+            let mut index = Index::new(vec![Section::About]);
+            assert!(index.rows().iter().any(|row| row.label == back));
+            index.take(Brought {
+                part: Part::Page(Section::About),
+                names: names
+                    .iter()
+                    .map(|words| Named {
+                        words: (*words).to_owned(),
+                        button: false,
+                    })
+                    .collect(),
+                cards: Vec::new(),
+            });
+            index
+        };
+        let finds = |index: &Index| {
+            index
+                .find("rollback")
+                .rows
+                .iter()
+                .any(|(_, row)| row.label == back)
+        };
+        let kept = with(&[back, "Copy version"]);
+        assert!(finds(&kept));
+        assert_eq!(
+            kept.rows().iter().filter(|row| row.label == back).count(),
+            1
+        );
+        let gone = with(&["Copy version"]);
+        assert!(!finds(&gone));
+        assert!(
+            gone.rows().iter().any(|row| row.label == "Copy version"),
+            "only what's there at times goes"
+        );
     }
 
     #[test]

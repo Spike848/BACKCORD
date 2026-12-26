@@ -71,12 +71,8 @@ impl Layout {
             bytes,
             plain: !cfg!(test) && kept_secrets::has_plain(&value),
         });
-        // The picker's width under its old name, which nothing takes out of
-        // the file: it stands only until the picker is dragged again.
-        if let Some(keys) = value.as_object_mut()
-            && let Some(old) = keys.remove("gif_picker_width")
-        {
-            keys.entry("picker_width").or_insert(old);
+        if take_old_names(&mut value) {
+            keep_new_names(root);
         }
         // The tests keep theirs in the clear, away from the credential store.
         if !cfg!(test) {
@@ -226,6 +222,54 @@ pub(crate) fn seal_kept(root: &Path) {
     {
         tracing::warn!(%error, "could not copy layout.json again");
     }
+}
+
+/// The settings an earlier BACKCORD kept under another name, and their name
+/// now.
+const RENAMED: [(&str, &str); 2] = [
+    ("gif_picker_width", "picker_width"),
+    // Till 1.3.1; back since 1.7.7.
+    ("flash_taskbar", "taskbar_flashing"),
+];
+
+/// Puts `layout`'s [`RENAMED`] keys under their names now, unless something
+/// is there already; whether it had any.
+fn take_old_names(layout: &mut serde_json::Value) -> bool {
+    let Some(keys) = layout.as_object_mut() else {
+        return false;
+    };
+    let mut any = false;
+    for (old, now) in RENAMED {
+        if let Some(kept) = keys.remove(old) {
+            keys.entry(now).or_insert(kept);
+            any = true;
+        }
+    }
+    // Till 1.8.8 "Show emoji reactions" was kept as `reactions`, which is
+    // also where the reactions' counts are: a switch there is that one.
+    if keys
+        .get("reactions")
+        .is_some_and(serde_json::Value::is_boolean)
+        && let Some(shown) = keys.remove("reactions")
+    {
+        keys.entry("show_reactions").or_insert(shown);
+        any = true;
+    }
+    any
+}
+
+/// Has `root`'s `layout.json` written with the names of now, which [`on_disk`]
+/// gives it, as after a change: left there, an old name would undo a reset,
+/// and the reactions' counts would be written over the switch.
+fn keep_new_names(root: &Path) {
+    // A chat window (Pop Out Chat) leaves the file to the main window.
+    if crate::chatwin::is_child() {
+        return;
+    }
+    pending()
+        .entry(root.to_owned())
+        .or_insert_with(|| Waiting::new(root));
+    writer().send(false).ok();
 }
 
 /// `bytes` as a layout: a JSON object, or none.
@@ -687,7 +731,8 @@ pub(crate) fn snapshot(root: &Path) -> Option<serde_json::Value> {
     now
 }
 
-/// The file as it is: an empty layout for a missing one, one that isn't a
+/// The file as it is, its old names aside ([`take_old_names`]), so every
+/// write has those of now: an empty layout for a missing one, one that isn't a
 /// layout set aside for its last copy, and none for one that's there and can't be read.
 fn on_disk(root: &Path) -> Option<serde_json::Value> {
     let empty = || serde_json::Value::Object(Default::default());
@@ -703,6 +748,7 @@ fn on_disk(root: &Path) -> Option<serde_json::Value> {
         .or_else(|| recover(root))
         .unwrap_or_else(empty);
     put_noted(root, &mut layout);
+    take_old_names(&mut layout);
     Some(layout)
 }
 

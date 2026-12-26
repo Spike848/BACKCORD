@@ -1,6 +1,7 @@
-//! "Reset this page", at the end of Accessibility, Chat and Notifications:
-//! it asks first, says what stays, and puts the page's own settings back as
-//! they are on a new BACKCORD, by taking their keys out of `layout.json`.
+//! "Reset this page", at the end of Accessibility, Chat, Notifications and
+//! Registered Games: it asks first, says what stays, and puts the page's own
+//! settings back as they are on a new BACKCORD, by taking their keys out of
+//! `layout.json`.
 //! What the Discord account keeps, the plug-ins on the page and what was
 //! made there (sounds, presets, learned words) aren't touched.
 
@@ -42,6 +43,9 @@ fn question(section: Section) -> Option<&'static str> {
         Section::Notifications => Some(
             "Put the switches on this page back as they were at first? Your sounds, their volumes, the plug-ins and what your Discord account keeps stay.",
         ),
+        Section::Games => Some(
+            "Turn off the status while playing and the per-game settings, and take out what you chose for each game? The games you named, the activities shown and what your Discord account keeps stay.",
+        ),
         _ => None,
     }
 }
@@ -62,6 +66,7 @@ pub(in crate::settings) fn put_back(section: Section, cx: &mut Cx<'_>) {
                 role_colours = "role_colours",
                 underline_links = "underline_links",
                 switch_marks = "switch_marks",
+                read_new_messages = "read_new_messages",
                 text_size = "text_size",
                 group_space = "group_space",
                 list_space = "list_space",
@@ -91,6 +96,7 @@ pub(in crate::settings) fn put_back(section: Section, cx: &mut Cx<'_>) {
                 sync_discord_reads = "sync_discord_reads",
                 strip_tracking = "strip_tracking",
                 search_here = "search_here",
+                search_files_here = "search_files_here",
                 pin_for_me = "pin_for_me",
                 bookmark_folders = "bookmark_folders",
             );
@@ -99,6 +105,7 @@ pub(in crate::settings) fn put_back(section: Section, cx: &mut Cx<'_>) {
             cx.layout.prefs.apply_clock();
             backcord_core::extras::set_message_preview(true);
             backcord_core::extras::set_search_here(false);
+            backcord_core::extras::set_search_files_here(false);
             backcord_core::extras::set_pin_for_me(false);
             backcord_core::extras::set_bookmark_folders(false);
             crate::highlight::set_on(true);
@@ -125,6 +132,19 @@ pub(in crate::settings) fn put_back(section: Section, cx: &mut Cx<'_>) {
                 new_servers = "new_servers",
             );
             backcord_core::extras::set_new_server_settings(Default::default());
+            &[]
+        }
+        Section::Games => {
+            forget!(
+                cx,
+                status_while_playing = "status_while_playing",
+                playing_status = "playing_status",
+                per_game = "per_game",
+                per_game_rules = "per_game_rules",
+            );
+            cx.dispatch(Action::StatusWhilePlaying(
+                cx.layout.prefs.status_while_playing(),
+            ));
             &[]
         }
         _ => return,

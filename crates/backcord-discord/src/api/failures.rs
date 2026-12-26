@@ -178,7 +178,12 @@ pub fn lost(error: &anyhow::Error) -> Option<Lost> {
     if upload && (error.is::<Stalled>() || error.is::<Silent>() || failed()) {
         return Some(Lost::Upload);
     }
-    if error.is::<Silent>() {
+    // One too large to read was an answer: Discord took the request.
+    let too_large = matches!(
+        error.downcast_ref::<crate::file_fetch::Unread>(),
+        Some(crate::file_fetch::Unread::TooLarge)
+    );
+    if error.is::<Silent>() || too_large {
         return Some(Lost::Unsure);
     }
     let error = error.downcast_ref::<reqwest::Error>()?;

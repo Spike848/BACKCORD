@@ -208,42 +208,67 @@ impl Application {
             return vec![];
         }
         search.kept.loading = true;
+        let mut previews = Vec::new();
+        if crate::extras::search_files_here() {
+            for (key, preview) in &self.state.file_previews {
+                // As `file_preview_key` writes it.
+                if let FilePreview::Shown(text, _) = preview
+                    && let Some((item, index)) = key.rsplit_once('/')
+                    && let Ok(index) = index.parse::<usize>()
+                {
+                    previews.push((item.to_owned(), index, text.clone()));
+                }
+            }
+        }
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::SearchKept {
                 place: search.place.clone(),
                 query: search.query.clone(),
                 sort: search.sort,
                 rooms,
+                previews,
             },
         ))]
     }
 
-    /// Takes what this computer had for the search on screen, unless
-    /// Discord's answer came first. What the timeline hides stays hidden:
-    /// Hide Messages' and Block Keywords' messages, and those of people
-    /// blocked, ignored or hidden.
+    /// Takes what this computer had for the search on screen: once Discord's
+    /// answer came, only what's in files, with Search Inside Files. What the
+    /// timeline hides stays hidden: Hide Messages' and Block Keywords'
+    /// messages, and those of people blocked, ignored or hidden.
     pub(super) fn found_kept(
         &mut self,
         (place, query, sort): (String, String, chat::SearchSort),
         mut total: u32,
         mut hits: Vec<chat::SearchHit>,
         words: String,
+        mut files: chat::FilesFound,
     ) {
         let state = &self.state;
-        hits.retain(|hit| {
-            let message = &hit.message;
+        // `line` is what shows of a file.
+        let hides = |message: &ChatMessage, line: &str| {
             let user = discord::sender_user(&message.sender);
             let own = user.is_some() && user == state.discord_user.as_deref();
-            let hidden = crate::extras::hides_item(&message.item)
+            crate::extras::hides_item(&message.item)
                 || !own
                     && (crate::extras::blocks_text(&message.body)
+                        || crate::extras::blocks_text(line)
                         || crate::extras::hides_person(&message.sender)
                         || user.is_some_and(|user| {
                             state.is_blocked(user)
                                 || state.discord_ignored.iter().any(|ignored| ignored == user)
-                        }));
+                        }))
+        };
+        hits.retain(|hit| {
+            let hidden = hides(&hit.message, "");
             if hidden {
                 total = total.saturating_sub(1);
+            }
+            !hidden
+        });
+        files.hits.retain(|found| {
+            let hidden = hides(&found.hit.message, &found.line);
+            if hidden {
+                files.total = files.total.saturating_sub(1);
             }
             !hidden
         });
@@ -255,12 +280,17 @@ impl Application {
         }) else {
             return;
         };
+        if !search.shows_kept() {
+            total = 0;
+            hits.clear();
+        }
         search.kept = KeptSearch {
             asked: true,
             loading: false,
             total,
             hits,
             words,
+            files,
         };
     }
 
@@ -316,9 +346,14 @@ impl Application {
                 search.total = total;
                 search.words = words;
                 search.results = hits;
-                // This computer's give way to them, and aren't held.
+                // This computer's give way to them, and aren't held, but
+                // for what's in files, which may be still on its way.
+                let kept = std::mem::take(&mut search.kept);
                 search.kept = KeptSearch {
-                    asked: search.kept.asked,
+                    asked: kept.asked,
+                    loading: kept.loading && crate::extras::search_files_here(),
+                    words: kept.words,
+                    files: kept.files,
                     ..KeptSearch::default()
                 };
             }

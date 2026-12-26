@@ -2,7 +2,8 @@
 //! from a notification sends: straight to Discord, shown in no timeline.
 //! The application made its text as the composer makes a message; here it
 //! gets its nonce, waits out a slowmode as Send Queue does, waits for a
-//! connection when there's none, across a restart too, and one Discord
+//! connection when there's none, shows as not sent after a restart that came
+//! first, and one Discord
 //! refuses comes back as a message that failed to send.
 
 use super::{
@@ -61,7 +62,6 @@ pub(super) fn send(
     sends.add(
         Waiting::new(&room, &nonce, &body, reply.as_deref(), options),
         options.report.is_none(),
-        false,
     );
     tokio::spawn(async move {
         // Written during a slowmode: Send Queue holds it until it ends.
@@ -71,13 +71,13 @@ pub(super) fn send(
             sends.waits(&nonce, waiting::LONGEST, Some(until));
             tokio::select! {
                 biased;
-                // The next start sends it.
+                // The next start shows it as not sent.
                 () = sends.kept_over(&nonce) => return,
                 () = tokio::time::sleep(wait) => {}
             }
         }
         let mut tries = 0;
-        let mut offline = open_channel::Offline::new(discord.snapshots(), sends.clone(), None);
+        let mut offline = open_channel::Offline::new(discord.snapshots(), sends.clone());
         let error = loop {
             if !sends.going(&nonce).await {
                 return;
@@ -117,6 +117,7 @@ pub(super) fn send(
             // With no connection it goes once there's one again.
             if let Some(lost) = lost {
                 offline.lost(lost, attempted);
+                sends.lost(&nonce, lost);
                 sends.waits(&nonce, offline.left(), None);
                 match offline.wait().await {
                     After::Again => continue,

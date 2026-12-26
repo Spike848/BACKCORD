@@ -612,9 +612,23 @@ impl Api {
     /// `message_id`, `guild_id`, `saved_at` and `due_at`, set for a
     /// reminder.
     pub async fn saved_messages(&self) -> Result<Vec<Value>> {
-        let mut answer = self
+        let answer = self
             .json(self.request(Method::GET, "/users/@me/saved-messages"))
-            .await?;
+            .await;
+        let mut answer = match answer {
+            // Discord hasn't given them to every account: its 404 is about
+            // the list, not about a message.
+            Err(error)
+                if error
+                    .downcast_ref::<Refused>()
+                    .is_some_and(|refused| refused.0 == StatusCode::NOT_FOUND) =>
+            {
+                bail!(
+                    "Discord doesn't offer Bookmarks to this account. Private Bookmarks, in Security, keeps them on this PC."
+                )
+            }
+            answer => answer?,
+        };
         match answer["results"].take() {
             Value::Array(results) => Ok(results),
             _ => bail!("could not understand Discord's answer"),
@@ -740,8 +754,7 @@ impl Api {
                 });
             return Ok(Searched::Indexing(seconds));
         }
-        let body = response
-            .bytes()
+        let body = noted_bytes(response, self.stall)
             .await
             .context("could not read Discord's answer")?;
         let page =

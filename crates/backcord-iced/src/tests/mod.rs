@@ -410,8 +410,14 @@ fn starting(ui: &mut Simulator<'_, Message>, prefix: &str) -> Option<Point> {
 /// The window as drawn now: its width and height in pixels (twice its
 /// size, as the simulator draws it) and their RGBA.
 pub(crate) fn drawn(ui: &mut Simulator<'_, Message>) -> (u32, u32, Vec<u8>) {
+    drawn_in(ui, &iced::Theme::Dark)
+}
+
+/// [`drawn`] with the window's own theme, whose ink the words without a
+/// colour of their own take.
+fn drawn_in(ui: &mut Simulator<'_, Message>, theme: &iced::Theme) -> (u32, u32, Vec<u8>) {
     let steady = CORNERS_LOCK.steady();
-    let snapshot = ui.snapshot(&iced::Theme::Dark).expect("drawn");
+    let snapshot = ui.snapshot(theme).expect("drawn");
     drop(steady);
     let folder = tempfile::tempdir_in(local()).expect("a folder");
     snapshot
@@ -746,10 +752,13 @@ mod dm_folders;
 mod editor;
 mod emojiplus;
 mod event_batches;
+mod every_setting;
 mod favorites;
+mod feature_list;
 mod first_steps;
 mod frame_cost;
 mod fun_extras;
+mod game_rules;
 mod guard_extras;
 mod hardening;
 mod header;
@@ -757,6 +766,7 @@ mod hench_identity;
 mod idle;
 mod image_extras;
 mod inspect_tools;
+mod key_screens;
 mod keyboard;
 mod labels;
 mod larpcord;
@@ -771,6 +781,7 @@ mod missed;
 mod mod_view;
 mod navigation;
 mod notify_plugins;
+mod old_layouts;
 mod outside_services;
 mod outside_window;
 mod people;
@@ -778,6 +789,7 @@ mod permissions;
 mod pickers;
 mod plugin_audit;
 mod plugin_batches;
+mod pointer_moves;
 mod polls;
 mod predict;
 mod profile_plugins;
@@ -785,6 +797,7 @@ mod quick_tools;
 mod reply_extras;
 mod reporting;
 mod rows;
+mod screen_reader;
 mod search_speed;
 mod sendguard;
 mod server;

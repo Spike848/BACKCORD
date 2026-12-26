@@ -348,6 +348,20 @@ impl<'a, M> Piece<'a, M> {
         }
     }
 
+    /// What the pointer at `cursor` underlines of a piece at `bounds`, but
+    /// for a link that's [`Self::unlined`].
+    fn lined(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> Option<Lined> {
+        let at = cursor.position_over(bounds)? - state.placed(bounds).position();
+        let index = state.paragraph.hit_span(Point::ORIGIN + at)?;
+        match self.spans.get(index).and_then(|span| span.link) {
+            Some(link) => self
+                .unlined
+                .is_none_or(|prefix| !link.starts_with(prefix))
+                .then_some(Lined::Link(index)),
+            None => self.leads.is_some().then_some(Lined::Rest),
+        }
+    }
+
     /// The spans of the link that starts at `from`: those after it that lead
     /// to the same place, as a link with bold words in it is several, or all
     /// the text of a piece that leads somewhere whole.
@@ -472,8 +486,19 @@ struct State {
     reported: Option<Mark>,
     /// The span under the pointer whose link has a title, and the title.
     titled: Option<(usize, String)>,
+    /// What the pointer underlines, as last drawn.
+    lined: Option<Lined>,
     /// The keys' hold on its links, each by its first span's place.
     keys: Parts,
+}
+
+/// What of a piece the pointer underlines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lined {
+    /// The link at this span.
+    Link(usize),
+    /// All its text but its own links: [`Piece::leads`].
+    Rest,
 }
 
 /// Where an elided line is cut.
@@ -706,6 +731,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             regions: Vec::new(),
             reported: None,
             titled: None,
+            lined: None,
             keys: Parts::default(),
         })
     }
@@ -812,6 +838,26 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         let placed = state.placed(bounds);
         if let Event::Mouse(mouse::Event::ButtonPressed(_)) = event {
             state.keys.mouse(shell);
+        }
+        // A redraw draws it as the pointer is; a move asks for one when it
+        // changes, as nothing else would: a dragged selection too.
+        let moved = matches!(
+            event,
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
+        );
+        if moved
+            || matches!(
+                event,
+                Event::Window(iced::window::Event::RedrawRequested(_))
+            )
+        {
+            let lined = self.lined(state, bounds, cursor);
+            if state.lined != lined {
+                state.lined = lined;
+                if moved {
+                    shell.request_redraw();
+                }
+            }
         }
         match event {
             // The window presses the link with the keys where it is, so its
@@ -997,25 +1043,14 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         // Inline code's and spoilers' grounds, struck text's line, and the
         // line under underlined text (Discord's `__text__`) and under the
         // link the pointer is on, as iced's rich text draws them.
-        let over = cursor.position_over(bounds).and_then(|at| {
-            let at = Point::ORIGIN + (at - placed.position());
-            state.paragraph.hit_span(at)
-        });
-        let linked = |index: usize| {
-            self.spans
-                .get(index)
-                .is_some_and(|span| span.link.is_some())
-        };
-        let led = self.leads.is_some() && over.is_some_and(|index| !linked(index));
-        let hovered = over.filter(|&index| {
-            self.spans.get(index).is_some_and(|span| {
-                span.link
-                    .is_some_and(|link| self.unlined.is_none_or(|prefix| !link.starts_with(prefix)))
-            })
-        });
+        let lined = self.lined(state, bounds, cursor);
         let translation = placed.position() - Point::ORIGIN;
         for (index, span) in self.spans.iter().enumerate() {
-            let under = hovered == Some(index) || (led && span.link.is_none());
+            let under = match lined {
+                Some(Lined::Link(link)) => link == index,
+                Some(Lined::Rest) => span.link.is_none(),
+                None => false,
+            };
             if span.highlight.is_none() && !span.strikethrough && !span.underline && !under {
                 continue;
             }
@@ -1302,6 +1337,33 @@ mod tests {
 
     fn piece(size: f32) -> Piece<'static, ()> {
         Piece::new(vec![Span::new("hello")], 0, 0, |_, _| (), |_| ()).size(size, size + 6.0)
+    }
+
+    /// A link's line, and an embed title's, comes and goes with the pointer
+    /// even while what plays has only itself drawn: the move asks for it,
+    /// with a selection dragged too.
+    #[test]
+    fn a_link_under_the_pointer_asks_for_its_line() {
+        use crate::testing::moves;
+        let linked = |link: &'static str| {
+            let span = Span::new("hello").link(link);
+            Piece::new(vec![span], 0, 0, |_, _| (), |_| ()).fill()
+        };
+        let size = Size::new(300.0, 40.0);
+        let on = Some(Point::new(8.0, 10.0));
+        let further = Some(Point::new(14.0, 10.0));
+        let beside = Some(Point::new(290.0, 10.0));
+        let way = [beside, on, further, beside, on, None];
+        let asks = [false, true, false, true, true, true];
+        let page = "https://example.com";
+        assert_eq!(moves(linked(page), size, &way), asks, "a link");
+        let title = piece(16.0).fill().leads(page.to_owned());
+        assert_eq!(moves(title, size, &way), asks, "an embed's title");
+        let dragged = linked(page).selection(Part::None, true, Color::WHITE);
+        assert_eq!(moves(dragged, size, &way), asks, "a selection dragged");
+        let card = linked("card:1").unlined("card:");
+        assert_eq!(moves(card, size, &way), [false; 6], "no line under it");
+        assert_eq!(moves(piece(16.0).fill(), size, &way), [false; 6], "text");
     }
 
     #[test]

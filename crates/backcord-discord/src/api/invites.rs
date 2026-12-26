@@ -76,8 +76,7 @@ impl Api {
             bail!("This server has paused invites.");
         }
         let invite: Value = serde_json::from_slice(
-            &response
-                .bytes()
+            &noted_bytes(response, self.stall)
                 .await
                 .context("could not read Discord's answer")?,
         )

@@ -46,8 +46,7 @@ impl Api {
                 "/collectibles-categories/v2?include_bundles=false",
             ))
             .await?;
-        response
-            .bytes()
+        noted_bytes(response, self.stall)
             .await
             .context("could not read Discord's answer")
     }

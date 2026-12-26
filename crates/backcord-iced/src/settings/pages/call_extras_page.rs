@@ -247,12 +247,23 @@ impl<'a> Page<'a> {
                     form::beside(
                         line(name.to_owned()),
                         form::buttons([
-                            button("−", (level > 0).then(|| level_to(level - 1))),
+                            action(
+                                theme,
+                                "−",
+                                Kind::Plain,
+                                (level > 0).then(|| level_to(level - 1)),
+                            )
+                            .said(t(format!("Lower {name}'s level")))
+                            .into(),
                             line(level.to_string()),
-                            button(
+                            action(
+                                theme,
                                 "+",
+                                Kind::Plain,
                                 (level < priority_ducking::HIGHEST).then(|| level_to(level + 1)),
-                            ),
+                            )
+                            .said(t(format!("Raise {name}'s level")))
+                            .into(),
                         ]),
                     )
                 };

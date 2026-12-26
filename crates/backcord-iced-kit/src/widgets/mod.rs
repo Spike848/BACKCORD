@@ -87,6 +87,21 @@ pub fn moved_to(event: &iced::Event, cursor: mouse::Cursor) -> Option<Point> {
     }
 }
 
+/// Keeps whether the pointer is on what's drawn otherwise under it, as it's
+/// `now`, and has the window drawn when that changed: a move no widget asks
+/// a redraw for shows nothing, while what plays goes on alone. At a redraw
+/// it's drawn as it is.
+fn told_lit<M>(lit: &mut bool, now: bool, event: &iced::Event, shell: &mut Shell<'_, M>) {
+    if std::mem::replace(lit, now) != now
+        && !matches!(
+            event,
+            iced::Event::Window(iced::window::Event::RedrawRequested(_))
+        )
+    {
+        shell.request_redraw();
+    }
+}
+
 mod autoscroll;
 pub mod beside;
 pub mod blend;

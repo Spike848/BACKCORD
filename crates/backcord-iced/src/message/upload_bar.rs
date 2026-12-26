@@ -1,20 +1,28 @@
 //! The bar under a message whose files go. How many percent went is told
-//! four times a second: the bar runs from one to the next on the window's
-//! redraws, and rests in between. With Reduce motion on it goes there at
-//! once.
+//! four times a second: the bar runs from one to the next with each frame of
+//! the screen, painted without the rest of the window, and rests in between.
+//! With Reduce motion on it goes there at once.
 
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use iced::{
     Color, Element, Rectangle,
     advanced::{Shell, renderer},
     widget::Space,
-    window,
+    window::{self, RedrawRequest},
 };
+use iced_wgpu::swap::Shape;
 
 use crate::{
     app::Message,
-    widgets::{At, Hooks, Inner, Wrap, come::arrivals},
+    widgets::{
+        At, Hooks, Inner, Wrap,
+        come::arrivals,
+        parts::{self, Painted},
+    },
 };
 
 /// The bar's size.
@@ -39,10 +47,32 @@ struct Bar {
     rest: Color,
 }
 
-/// Where it runs from and to, since when, and the time of the frame being
-/// drawn. None before its first frame.
+/// The bar in `bounds` with `part` of it done: both its boxes always, as a
+/// part of the window keeps as many.
+fn shapes(bounds: Rectangle, part: f32, done: Color, rest: Color) -> Vec<Shape> {
+    let fill = |width: f32, ink: Color| {
+        let quad = renderer::Quad {
+            bounds: Rectangle { width, ..bounds },
+            border: iced::Border::default().rounded(HEIGHT / 2.0),
+            ..Default::default()
+        };
+        Shape::Quad(quad, ink.into())
+    };
+    let ink = if part > 0.0 { done } else { Color::TRANSPARENT };
+    vec![
+        fill(bounds.width, rest),
+        // At least a round dot, so a start shows.
+        fill((bounds.width * part).max(HEIGHT), ink),
+    ]
+}
+
+/// What has it painted alone, and where it runs from and to, since when, and
+/// the time of the frame being drawn: none before its first frame.
 #[derive(Default)]
-struct Run(Option<Going>);
+struct Run {
+    key: parts::Key,
+    going: Option<Going>,
+}
 
 #[derive(Clone, Copy)]
 struct Going {
@@ -91,7 +121,7 @@ impl Hooks<Message> for Bar {
         child: &mut Inner<'_, '_, Message>,
     ) {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-            let going = match state.0 {
+            let going = match state.going {
                 Some(going) => going.told(self.part, *now),
                 None => Going {
                     from: self.part,
@@ -100,9 +130,9 @@ impl Hooks<Message> for Bar {
                     now: *now,
                 },
             };
-            state.0 = Some(going);
+            state.going = Some(going);
             if arrivals() && going.part() < going.to && at.bounds.intersects(&at.viewport) {
-                shell.request_redraw();
+                parts::asks(&state.key, shell, *now, RedrawRequest::NextFrame);
             }
         }
         child.update(shell);
@@ -115,26 +145,25 @@ impl Hooks<Message> for Bar {
         at: At,
         _child: &mut dyn FnMut(&mut iced::Renderer),
     ) {
-        use iced::advanced::Renderer as _;
-        let part = match state.0 {
-            Some(going) if arrivals() => going.part(),
-            _ => self.part,
-        };
-        let mut fill = |width: f32, ink: Color| {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle { width, ..at.bounds },
-                    border: iced::Border::default().rounded(HEIGHT / 2.0),
-                    ..Default::default()
-                },
-                ink,
-            );
-        };
-        fill(at.bounds.width, self.rest);
-        if part > 0.0 {
-            // At least a round dot, so a start shows.
-            fill((at.bounds.width * part).max(HEIGHT), self.done);
-        }
+        let going = state.going.filter(|_| arrivals());
+        let part = going.map_or(self.part, |going| going.part());
+        let (bounds, done, rest) = (at.bounds, self.done, self.rest);
+        parts::draw(
+            &state.key,
+            renderer,
+            shapes(bounds, part, done, rest),
+            || {
+                let to = self.part;
+                Rc::new(move |now| {
+                    let part = going.map_or(to, |going| Going { now, ..going }.part());
+                    Painted {
+                        shapes: shapes(bounds, part, done, rest),
+                        // There, it rests with the window drawn whole, once.
+                        due: (part < to).then_some(now),
+                    }
+                })
+            },
+        );
     }
 }
 
@@ -156,5 +185,43 @@ mod tests {
         let half = told.told(0.6, start + RUN / 2);
         assert!((half.part() - 0.4).abs() < 0.001, "{}", half.part());
         assert_eq!(half.told(0.6, start + RUN * 2).part(), 0.6);
+    }
+
+    /// From one percent told to the next only the bar is painted; there, the
+    /// window is drawn whole once, and it asks for nothing more.
+    #[test]
+    fn it_runs_with_no_whole_frame() {
+        crate::tests::install_fonts();
+        use crate::widgets::{
+            come::set_arrivals, motion::set_phoenix, parts::rehearsal::Rehearsal,
+        };
+        use iced::Size;
+
+        set_phoenix(true);
+        set_arrivals(true);
+        let size = Size::new(300.0, 50.0);
+        let bar = |percent| upload_bar(percent, Color::WHITE, Color::BLACK);
+        let mut window = Rehearsal::default();
+        let still = window.draws(bar(20), size, None);
+        assert_eq!((still.whole, still.parts), (RedrawRequest::Wait, None));
+
+        let runs = window.draws_after(bar(20), bar(60), size);
+        assert_eq!(runs.whole, RedrawRequest::Wait, "no whole frame");
+        assert!(runs.parts.is_some(), "it asks for its own");
+        let wide = |at: Duration| {
+            let (new, next) = window.frame(runs.now + at)?;
+            assert!(next.is_some(), "it goes on");
+            let Shape::Quad(quad, _) = &new[0][1] else {
+                panic!("a box");
+            };
+            Some(quad.bounds.width)
+        };
+        let quarter = wide(RUN / 4).expect("alone");
+        let half = wide(RUN / 2).expect("alone");
+        assert!((quarter - 60.0).abs() < 0.5, "{quarter}");
+        assert!((half - 80.0).abs() < 0.5, "{half}");
+        assert!(wide(RUN).is_none(), "there: drawn whole, once");
+        set_arrivals(false);
+        set_phoenix(false);
     }
 }

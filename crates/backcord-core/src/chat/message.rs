@@ -170,6 +170,22 @@ pub struct SearchHit {
     pub thread: Option<(String, Option<String>)>,
 }
 
+/// A message found by the text of a file of its own that BACKCORD had here:
+/// the file's name, and the line with the words.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileHit {
+    pub hit: SearchHit,
+    pub name: String,
+    pub line: String,
+}
+
+/// Search Inside Files' answer: how many it found, and the first of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FilesFound {
+    pub total: u32,
+    pub hits: Vec<FileHit>,
+}
+
 /// The order a search's results come in, as its Sort menu offers them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SearchSort {

@@ -10,9 +10,10 @@ use super::{GameDraft, GameEvent};
 use crate::settings::{Event, Page, Settings};
 use crate::{
     app::Message,
-    controls::{Kind, action, choices},
+    controls::{Kind, action, choices, slider},
     ctx::Cx,
     form::{self, switch},
+    game_rules::{self, Change, GameRule, InputRule, Notices, OverlayRule, StreamRule},
 };
 
 /// Status while playing's choices: each label, in the order of
@@ -127,6 +128,47 @@ impl Settings {
                 cx.layout.prefs.only_allowed_activities = on;
                 ignored_activities(&cx.layout.prefs);
                 cx.keep("only_allowed_activities", on);
+            }
+            GameEvent::PerGame(on) => {
+                self.game_rule = None;
+                cx.layout.prefs.per_game = Some(on);
+                cx.keep("per_game", on);
+                cx.touch();
+            }
+            GameEvent::AddRule(name) => {
+                let rules = &mut cx.layout.prefs.per_game_rules;
+                let name = name.trim();
+                let known =
+                    |rule: &GameRule| backcord_core::discord::same_activity(&rule.game, name);
+                if name.is_empty() || rules.iter().any(known) {
+                    return;
+                }
+                rules.push(GameRule {
+                    game: name.to_owned(),
+                    ..GameRule::default()
+                });
+                self.game_rule = Some(rules.len() - 1);
+                cx.keep("per_game_rules", &cx.layout.prefs.per_game_rules);
+                cx.touch();
+            }
+            GameEvent::OpenRule(index) => self.game_rule = index,
+            GameEvent::Rule(index, change) => {
+                let Some(rule) = cx.layout.prefs.per_game_rules.get_mut(index) else {
+                    return;
+                };
+                if rule.change(change) {
+                    cx.keep("per_game_rules", &cx.layout.prefs.per_game_rules);
+                }
+                cx.touch();
+            }
+            GameEvent::RemoveRule(index) => {
+                self.game_rule = None;
+                let rules = &mut cx.layout.prefs.per_game_rules;
+                if index < rules.len() {
+                    rules.remove(index);
+                    cx.keep("per_game_rules", &cx.layout.prefs.per_game_rules);
+                    cx.touch();
+                }
             }
             GameEvent::Executable(text) => draft.executable = text,
             GameEvent::Name(text) => draft.name = text,
@@ -294,7 +336,183 @@ impl<'a> Page<'a> {
             );
         }
         parts.push(form::buttons(buttons));
+        parts.push(self.page_reset(crate::settings::Section::Games));
         form::page(parts)
+    }
+
+    /// Per-game settings: its switch, a row for each game with its choices
+    /// under the one open, and the games found or named that have none yet,
+    /// each to add.
+    fn rule_parts(&self, parts: &mut Vec<Element<'a, Message>>) {
+        let tr = backcord_iced_kit::i18n::tr;
+        let theme = self.cx.look.theme;
+        let prefs = &self.cx.layout.prefs;
+        let on = prefs.per_game == Some(true);
+        parts.push(
+            switch(
+                tr("Per-game settings"),
+                on,
+                Some(game_message(GameEvent::PerGame(!on))),
+            )
+            .description(tr("What you choose for a game holds while it runs, and once it closes everything is as you had it: your own settings never change. It needs Share the game you play, which is what finds games."))
+            .view(self.cx.look),
+        );
+        if !on {
+            return;
+        }
+        let rules = &prefs.per_game_rules;
+        for (index, rule) in rules.iter().enumerate() {
+            let open = self.s.game_rule == Some(index);
+            let (label, next) = if open {
+                (tr("Done"), None)
+            } else {
+                (tr("Edit"), Some(index))
+            };
+            let mut game: Vec<Element<'a, Message>> = vec![
+                row![
+                    iced::widget::container(
+                        crate::elide::elide(rule.game.as_str())
+                            .size(16)
+                            .color(theme.text)
+                    )
+                    .width(Length::Fill),
+                    action(
+                        theme,
+                        label,
+                        Kind::Plain,
+                        Some(game_message(GameEvent::OpenRule(next)))
+                    )
+                    .small(),
+                    action(
+                        theme,
+                        tr("Remove"),
+                        Kind::Plain,
+                        Some(game_message(GameEvent::RemoveRule(index)))
+                    )
+                    .small()
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into(),
+                form::note(theme, rule.summary()),
+            ];
+            if open {
+                self.rule_choices(index, rule, &mut game);
+            }
+            parts.push(form::group(game));
+        }
+        // Those to add: found running since the start, or named by hand.
+        let seen = backcord_core::discord::seen_activities();
+        let named = prefs.game_executables.iter().map(|(_, name)| name);
+        let mut names: Vec<&str> = Vec::new();
+        for name in seen.iter().chain(named).map(|name| name.trim()) {
+            let same = |known: &str| backcord_core::discord::same_activity(known, name);
+            if !name.is_empty()
+                && !names.iter().any(|known| same(known))
+                && !rules.iter().any(|rule| same(&rule.game))
+            {
+                names.push(name);
+            }
+        }
+        parts.push(form::note(
+            theme,
+            if names.is_empty() {
+                tr("Start a game, and it shows here to add. One BACKCORD doesn't know can be named under Custom games.")
+            } else {
+                tr("Games seen since BACKCORD started, and those you named:")
+            },
+        ));
+        for name in names {
+            parts.push(
+                row![
+                    iced::widget::container(
+                        crate::elide::elide(name.to_owned())
+                            .size(16)
+                            .color(theme.text)
+                    )
+                    .width(Length::Fill),
+                    action(
+                        theme,
+                        tr("Add"),
+                        Kind::Plain,
+                        Some(game_message(GameEvent::AddRule(name.to_owned())))
+                    )
+                    .small()
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .into(),
+            );
+        }
+    }
+
+    /// The choices of the game at `index`, each with its name over it.
+    fn rule_choices(&self, index: usize, rule: &GameRule, game: &mut Vec<Element<'a, Message>>) {
+        let tr = backcord_iced_kit::i18n::tr;
+        let theme = self.cx.look.theme;
+        let change = move |change: Change| game_message(GameEvent::Rule(index, change));
+        let name = |label: &'static str| -> Element<'a, Message> {
+            text(tr(label)).size(14).color(theme.text).into()
+        };
+        game.push(name("Notifications"));
+        game.push(choices(
+            theme,
+            &Notices::labels(),
+            rule.notices.index(),
+            move |at| change(Change::Notices(at)),
+        ));
+        if rule.notices == Notices::Nothing {
+            game.push(form::note(
+                theme,
+                tr("Calls don't ring either. They still show in BACKCORD's window."),
+            ));
+        }
+        game.push(name("Game Overlay"));
+        game.push(choices(
+            theme,
+            &OverlayRule::labels(),
+            rule.overlay.index(),
+            move |at| change(Change::Overlay(at)),
+        ));
+        let voices = u32::from(rule.voices);
+        game.push(
+            slider(
+                tr("People's voices"),
+                voices,
+                u32::from(game_rules::MOST_VOICES),
+                move |value| change(Change::Voices(value, false)),
+            )
+            .on_release(change(Change::Voices(voices, true)))
+            .typed(move |value| change(Change::Voices(value, true)))
+            .resets(u32::from(game_rules::USUAL_VOICES))
+            .view(theme),
+        );
+        game.push(name("Input mode"));
+        game.push(choices(
+            theme,
+            &InputRule::labels(),
+            rule.input.index(),
+            move |at| change(Change::Input(at)),
+        ));
+        if rule.input == InputRule::PushToTalk && !game_rules::has_talk_key(self.cx.layout) {
+            game.push(form::note(
+                theme,
+                tr("Push to talk has no key yet, so your input mode stays as it is. Choose a key in Voice & Video."),
+            ));
+        }
+        game.push(name("Stream preset"));
+        game.push(choices(
+            theme,
+            &StreamRule::labels(),
+            rule.stream.index(),
+            move |at| change(Change::Stream(at)),
+        ));
+        if rule.stream != StreamRule::Usual {
+            game.push(form::note(
+                theme,
+                tr("Go Live starts with it. What you change there is for that stream alone, and your own quality comes back after it."),
+            ));
+        }
     }
 
     /// Status while playing, and Ignore Activities' list: each game and
@@ -324,6 +542,7 @@ impl<'a> Page<'a> {
                 game_message(GameEvent::PlayingStatus(at))
             }));
         }
+        self.rule_parts(parts);
         parts.push(form::heading(theme, tr("ACTIVITIES SHOWN")));
         parts.push(form::note(
             theme,

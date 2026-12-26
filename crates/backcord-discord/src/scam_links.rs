@@ -142,6 +142,8 @@ async fn fetch() -> anyhow::Result<String> {
         .user_agent("BACKCORD")
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(60))
+        // Also where a redirect leads, so nobody on the way changes the list.
+        .https_only(true)
         .build()?;
     let mut answer = client
         .get(SOURCE)

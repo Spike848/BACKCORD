@@ -10,7 +10,7 @@
 use std::{
     collections::HashMap,
     sync::{
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -222,11 +222,50 @@ pub(crate) fn caught<T>(
     (made, first)
 }
 
+/// What changes of an upscaled source with each of its frames.
+#[derive(Clone)]
+struct Latest {
+    frame: raster::Id,
+    pixels: bytes::Bytes,
+    /// AI Smoothness: what of the source shows now, a frame or a
+    /// picture between two ([`crate::smooth`]).
+    smooth: Option<crate::smooth::Show>,
+}
+
+/// Puts a source's new frames in the [`Upscaled`] a window holds, which
+/// reads them as the window is presented again.
+pub struct Follower(Arc<Mutex<Latest>>);
+
+impl Follower {
+    /// The source's newest frame is `handle`, of the size of the last, and
+    /// it shows `smooth` if it's smoothed. Whether the frame is a new one;
+    /// none for a handle that isn't pixels.
+    pub fn shows(
+        &self,
+        handle: &raster::Handle,
+        smooth: Option<crate::smooth::Show>,
+    ) -> Option<bool> {
+        let raster::Handle::Rgba { id, pixels, .. } = handle else {
+            return None;
+        };
+        let mut latest = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let new = latest.frame != *id;
+        if new {
+            latest.frame = *id;
+            latest.pixels = pixels.clone();
+        }
+        latest.smooth = smooth;
+        Some(new)
+    }
+}
+
 /// A frame of an upscaled source, as the GPU draws it.
 pub struct Upscaled {
     key: String,
-    frame: raster::Id,
-    pixels: bytes::Bytes,
+    latest: Arc<Mutex<Latest>>,
     size: (u32, u32),
     /// The whole picture, in the app's units: past the area drawn while
     /// it's zoomed or cropped.
@@ -247,9 +286,6 @@ pub struct Upscaled {
     upscale: bool,
     ai: bool,
     pub(super) strength: f32,
-    /// AI Smoothness: what of the source shows now, a frame or a
-    /// picture between two ([`crate::smooth`]).
-    smooth: Option<crate::smooth::Show>,
     /// The picture's size in the window's pixels, as `prepare` found it:
     /// its textures' key.
     target: OnceLock<(u32, u32)>,
@@ -283,8 +319,11 @@ impl Upscaled {
         };
         Some(Self {
             key: key.to_owned(),
-            frame: *id,
-            pixels: pixels.clone(),
+            latest: Arc::new(Mutex::new(Latest {
+                frame: *id,
+                pixels: pixels.clone(),
+                smooth: None,
+            })),
             size,
             picture,
             tile,
@@ -295,7 +334,6 @@ impl Upscaled {
             upscale: true,
             ai,
             strength: f32::from(ai::strength()) / 100.0,
-            smooth: None,
             target: OnceLock::new(),
         })
     }
@@ -314,9 +352,25 @@ impl Upscaled {
     }
 
     /// Smoothed by AI Smoothness, showing `show`.
-    pub fn smoothed(mut self, show: Option<crate::smooth::Show>) -> Self {
-        self.smooth = show;
+    pub fn smoothed(self, show: Option<crate::smooth::Show>) -> Self {
+        self.latest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .smooth = show;
         self
+    }
+
+    /// What has it show the source's next frames.
+    pub fn follower(&self) -> Follower {
+        Follower(self.latest.clone())
+    }
+
+    /// The source's frame now.
+    fn latest(&self) -> Latest {
+        self.latest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -392,6 +446,7 @@ impl shader::Primitive for Upscaled {
             return;
         };
         pipeline.slots.retain(|(key, _), _| *key != self.key);
+        let smoothed = self.latest().smooth.is_some();
         if !lasts(&error) {
             // Out of memory: everything kept goes, and Upscale is tried
             // again after a pause, video drawn without it meanwhile.
@@ -411,13 +466,13 @@ impl shader::Primitive for Upscaled {
                 "Upscale: the GPU reported an error; tried again shortly, video drawn without it meanwhile"
             );
             pipeline.slots.clear();
-            if self.smooth.is_some() && pipeline.smoother.ask(device, queue) {
+            if smoothed && pipeline.smoother.ask(device, queue) {
                 pipeline.smoother.fail(Some(&error));
             }
             *PAUSED
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now() + pause);
-        } else if self.smooth.is_some() && pipeline.smoother.ask(device, queue) {
+        } else if smoothed && pipeline.smoother.ask(device, queue) {
             pipeline.smoother.fail(Some(&error));
         } else if self.ai && pipeline.networks().is_some() {
             tracing::warn!(%error, "AI Upscale: the GPU reported an error; Upscale instead");
@@ -525,7 +580,10 @@ impl Upscaled {
             let slot = Slot::new(device, pipeline, self.size, doubled, grown);
             pipeline.slots.insert(key.clone(), slot);
         }
-        let smooth = self.smooth.filter(|_| pipeline.smoother.ask(device, queue));
+        let latest = self.latest();
+        let smooth = latest
+            .smooth
+            .filter(|_| pipeline.smoother.ask(device, queue));
         let Pipeline {
             slots, smoother, ..
         } = pipeline;
@@ -538,7 +596,7 @@ impl Upscaled {
         let (width, height) = self.size;
         let length = width as usize * height as usize * 4;
         // Smoothed: the frame or picture shown now, from the source's own.
-        let shows = smooth.unwrap_or(crate::smooth::Show::Real(self.frame));
+        let shows = smooth.unwrap_or(crate::smooth::Show::Real(latest.frame));
         // Smoothed, the picture put while it changes; the frame come is
         // kept all the same while it doesn't, for the picture between it
         // and the one before. A picture that couldn't be put (a frame
@@ -551,7 +609,7 @@ impl Upscaled {
                     queue,
                     &self.key,
                     self.size,
-                    (self.frame, &self.pixels),
+                    (latest.frame, &latest.pixels),
                     show,
                 );
                 false
@@ -561,7 +619,7 @@ impl Upscaled {
                     queue,
                     &self.key,
                     self.size,
-                    (self.frame, &self.pixels),
+                    (latest.frame, &latest.pixels),
                     show,
                     &slot.source,
                 )
@@ -572,7 +630,7 @@ impl Upscaled {
             slot.made = false;
         } else if (put.is_none() || slot.shows.is_none())
             && slot.shows != Some(shows)
-            && self.pixels.len() >= length
+            && latest.pixels.len() >= length
         {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -581,7 +639,7 @@ impl Upscaled {
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
                 },
-                &self.pixels[..length],
+                &latest.pixels[..length],
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(width * 4),
@@ -593,7 +651,7 @@ impl Upscaled {
                     depth_or_array_layers: 1,
                 },
             );
-            slot.shows = Some(crate::smooth::Show::Real(self.frame));
+            slot.shows = Some(crate::smooth::Show::Real(latest.frame));
             slot.made = false;
         }
         if let Some(network) = slot

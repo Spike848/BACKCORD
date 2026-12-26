@@ -63,7 +63,7 @@
   <rect x="12" y="389" width="1176" height="78" fill="#171112"/>
   <text x="52" y="422" class="n">Emula piattaforme</text><text x="362" y="422" class="d">Sceglie la piattaforma su cui Discord ti vede online (computer, telefono o web), come</text><text x="362" y="445" class="d">se usassi quel client.</text>
   <rect x="12" y="467" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="500" class="n">Auto-smuta</text><text x="362" y="500" class="d">Quando un server ti silenzia o ti toglie l'audio in un canale vocale dove puoi</text><text x="362" y="523" class="d">silenziare e togliere l'audio ai membri, lo annulla subito.</text>
+  <text x="52" y="500" class="n">Riattivazione automatica</text><text x="362" y="500" class="d">Quando un server ti silenzia o ti toglie l'audio in un canale vocale dove puoi</text><text x="362" y="523" class="d">silenziare e togliere l'audio ai membri, lo annulla subito.</text>
   <rect x="12" y="545" width="1176" height="78" fill="#171112"/>
   <text x="52" y="578" class="n">Anti-disconnessione</text><text x="362" y="578" class="d">Rientra subito nel canale vocale da cui sei stato disconnesso, se esiste ancora e hai</text><text x="362" y="601" class="d">il permesso di entrarci.</text>
   <rect x="12" y="623" width="1176" height="78" fill="#100d0e"/>

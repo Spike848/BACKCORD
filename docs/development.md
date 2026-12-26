@@ -203,13 +203,16 @@ runs that one alone and leaves its data in the temporary folder as `broken-case`
 ## The feature list's pictures
 
 `docs/images/funzioni/*.svg` are drawn from [the feature list](FUNZIONI.md)'s
-tables. After changing a table, draw those that changed again:
+tables, and the number of features in its title and in the README is that of its
+rows. After changing a table, write both again:
 
 ```sh
 python3 scripts/feature-pictures.py
 ```
 
-With `--check` it draws nothing and fails when one is older than its table.
+With `--check` it writes nothing and fails when a picture is older than its table
+or the number isn't the rows'. `tests/feature_list.rs` fails for a plug-in with
+no row in the list, by its card's name, and for a number that isn't the rows'.
 
 ## Measurements
 

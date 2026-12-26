@@ -686,7 +686,8 @@ impl Connection {
         crate::network::watch();
         let route = Route::new();
         let (noted, started) = crate::devtools::websocket(url.as_str());
-        let connected = timeout(HANDSHAKE, websocket::connect(url.as_str()))
+        let connecting = websocket::connect(url.as_str(), websocket::VOICE_MESSAGE);
+        let connected = timeout(HANDSHAKE, connecting)
             .await
             .context("the voice server didn't answer")
             .and_then(|connected| connected.context("couldn't reach the voice server"));
@@ -890,7 +891,7 @@ impl Connection {
         }
         let url = gateway_url(&identity.endpoint)?;
         let resumed = async {
-            let (mut ws, _) = websocket::connect(url.as_str()).await?;
+            let (mut ws, _) = websocket::connect(url.as_str(), websocket::VOICE_MESSAGE).await?;
             send_json(
                 &mut ws,
                 7,

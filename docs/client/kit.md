@@ -146,7 +146,7 @@ and the app uses them with its one `Message`, so nothing is mapped:
   up from an icon, its label and its message: 28 px
   with an 18 px glyph in the secondary ink unless `size` says otherwise,
   lit by the overlay's wash under the pointer, its tip above it or
-  `below`, no tip for an empty label, greyed and faint without a message.
+  `below`, or none unless `tipped` (while its menu is open), greyed and faint without a message.
   `fill` puts it on a ground of its own (a tenth of
   the overlay lighter under the pointer) and `radius` rounds it; `danger`
   makes it red on a red wash under the pointer, on a ground or none;

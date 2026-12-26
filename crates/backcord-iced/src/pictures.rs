@@ -1043,6 +1043,14 @@ pub fn game_mode(app: &App) -> bool {
         && app.client.state().discord_playing.is_some()
 }
 
+/// Whether Battery mode spares the battery: it's on, as it isn't unless
+/// turned on, and the desktop said this computer runs on its battery or
+/// saves it. What only decorates then moves at fewer frames a second
+/// (`widgets::spared`, [`budget::small`]), and never stops.
+pub fn battery_mode(app: &App) -> bool {
+    app.layout.prefs.battery_mode == Some(true) && app.shell.on_battery
+}
+
 /// What [`App::face`] draws.
 pub struct Face<'a> {
     pub url: Option<&'a str>,

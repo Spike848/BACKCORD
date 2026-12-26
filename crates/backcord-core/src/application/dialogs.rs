@@ -307,6 +307,9 @@ pub struct KeptSearch {
     pub hits: Vec<chat::SearchHit>,
     /// The words looked for, which the results highlight.
     pub words: String,
+    /// Search Inside Files: what only the text of files has, which stays
+    /// beside Discord's answer, as Discord doesn't look there.
+    pub files: chat::FilesFound,
 }
 
 /// How many results a page of a search holds, as Discord sends them, and

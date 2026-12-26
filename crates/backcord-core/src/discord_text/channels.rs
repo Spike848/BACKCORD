@@ -9,6 +9,9 @@ use std::{collections::VecDeque, sync::Mutex};
 pub(super) struct PreviewCache {
     pictures: VecDeque<(String, Arc<Picture>)>,
     bytes: usize,
+    /// Data Saver was on as it was last used: those kept are its lighter
+    /// copies, some of them.
+    saving: bool,
 }
 
 /// What the cache takes with previews at one pixel per pixel shown.
@@ -31,7 +34,18 @@ fn preview_cache_bytes(scale: f64) -> usize {
 pub(super) type SharedPreviews = Arc<Mutex<PreviewCache>>;
 
 impl PreviewCache {
+    /// Lets go of Data Saver's lighter copies once it's off, so the whole
+    /// ones come.
+    fn follow_saver(&mut self) {
+        let saving = crate::data_saver::on();
+        if std::mem::replace(&mut self.saving, saving) && !saving {
+            self.pictures.clear();
+            self.bytes = 0;
+        }
+    }
+
     pub(super) fn get(&mut self, url: &str) -> Option<Arc<Picture>> {
+        self.follow_saver();
         let index = self.pictures.iter().position(|(key, _)| key == url)?;
         let kept = self.pictures.remove(index).unwrap();
         // One whose file was cleared would show its first frame alone.
@@ -44,7 +58,22 @@ impl PreviewCache {
         Some(picture)
     }
 
+    /// Keeps the preview at `url`, which came whole.
     pub(super) fn insert(&mut self, url: String, picture: Arc<Picture>) {
+        self.follow_saver();
+        self.keep(url, picture);
+    }
+
+    /// Keeps Data Saver's lighter copy of the preview at `url`, unless it's
+    /// off by now: it would show in the whole one's place from then on.
+    pub(super) fn insert_light(&mut self, url: String, picture: Arc<Picture>) {
+        self.follow_saver();
+        if self.saving {
+            self.keep(url, picture);
+        }
+    }
+
+    fn keep(&mut self, url: String, picture: Arc<Picture>) {
         if let Some(index) = self.pictures.iter().position(|(key, _)| key == &url) {
             self.bytes -= self.pictures.remove(index).unwrap().1.bytes();
         }
@@ -420,6 +449,26 @@ mod tests {
         cache.insert("oversized".into(), picture(PREVIEW_CACHE_BYTES + 1));
         assert!(cache.get("oversized").is_none());
         assert_eq!(cache.bytes, PREVIEW_CACHE_BYTES / 2 + 64);
+    }
+
+    #[test]
+    fn data_savers_lighter_copies_go_as_it_goes_off() {
+        let mut cache = PreviewCache::default();
+        cache.insert("whole".into(), picture(64));
+        crate::data_saver::set(true);
+        assert!(cache.get("whole").is_some(), "one had already still shows");
+        cache.insert_light("light".into(), picture(64));
+        assert!(cache.get("light").is_some());
+        crate::data_saver::set(false);
+        assert!(cache.get("light").is_none());
+        assert_eq!(cache.bytes, 0);
+        cache.insert_light("late".into(), picture(64));
+        assert!(
+            cache.get("late").is_none(),
+            "one that came after isn't kept"
+        );
+        cache.insert("late".into(), picture(64));
+        assert!(cache.get("late").is_some(), "the whole one is");
     }
 
     /// A GIF whose file is in memory, not on the disk, counts with it.

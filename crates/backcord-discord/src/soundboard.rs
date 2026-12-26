@@ -383,10 +383,13 @@ pub fn write_join_sound(
 
 /// How many plays of a sound Discord's client keeps the times of.
 const RECENT_PLAYS: usize = 10;
+/// Discord refuses the settings with more sounds played than this.
+const MOST_PLAYED: usize = 100;
 
 /// Counts a play of the sound `id` at `now_ms` among `played`, as Discord's
 /// client does: one more in all, its time kept with the last
-/// [`RECENT_PLAYS`].
+/// [`RECENT_PLAYS`]. Past [`MOST_PLAYED`] sounds, those not played for the
+/// longest go.
 pub fn count_play(played: &mut Vec<(String, crate::frecency::Uses)>, id: &str, now_ms: u64) {
     let at = match played.iter().position(|(known, _)| known == id) {
         Some(at) => at,
@@ -400,6 +403,13 @@ pub fn count_play(played: &mut Vec<(String, crate::frecency::Uses)>, id: &str, n
     uses.recent.push(now_ms);
     let over = uses.recent.len().saturating_sub(RECENT_PLAYS);
     uses.recent.drain(..over);
+    while played.len() > MOST_PLAYED {
+        let oldest = (0..played.len())
+            .filter(|&index| played[index].0 != id)
+            .min_by_key(|&index| played[index].1.recent.last().copied().unwrap_or(0));
+        let Some(oldest) = oldest else { break };
+        played.remove(oldest);
+    }
 }
 
 /// Base64 `FrecencyUserSettings` holding only `played_sound_frecency`, every
@@ -646,6 +656,21 @@ mod tests {
                 guild: None,
             }]
         );
+    }
+
+    #[test]
+    fn the_sound_not_played_for_the_longest_makes_room() {
+        let mut played = Vec::new();
+        for sound in 0..100_u64 {
+            count_play(&mut played, &sound.to_string(), 1_000 + sound);
+        }
+        count_play(&mut played, "0", 5_000);
+        // An earlier clock than all the others': still the one just played.
+        count_play(&mut played, "new", 10);
+        assert_eq!(played.len(), MOST_PLAYED);
+        let has = |id: &str| played.iter().any(|(known, _)| known == id);
+        assert!(has("0") && has("new") && has("2"));
+        assert!(!has("1"));
     }
 
     #[test]

@@ -1436,13 +1436,13 @@ async fn a_queued_wait_adds_to_the_hour_and_lost_files_go_again_a_few_times() {
     let hour = Duration::from_secs(60 * 60);
     let now = tokio::time::Instant::now();
     let (_states, seen) = watch::channel(Arc::new(Snapshot::default()));
-    let mut offline = Offline::new(seen.clone(), Sends::default(), None);
+    let mut offline = Offline::new(seen.clone(), Sends::default());
     assert!(offline.held(hour));
     assert!(offline.left() > hour);
     offline.lost(Lost::Unsure, now);
     assert!(!offline.held(hour), "it could post it twice");
     assert!(offline.held(Duration::from_secs(5)));
-    let mut offline = Offline::new(seen, Sends::default(), None);
+    let mut offline = Offline::new(seen, Sends::default());
     for _ in 0..5 {
         offline.lost(Lost::Upload, now);
     }
@@ -1460,7 +1460,7 @@ async fn a_message_goes_again_once_the_connection_is_back_and_not_after_the_acco
     let now = tokio::time::Instant::now();
     let (states, seen) = watch::channel(Arc::new(Snapshot::default()));
     let sends = Sends::default();
-    let mut offline = Offline::new(seen.clone(), sends.clone(), None);
+    let mut offline = Offline::new(seen.clone(), sends.clone());
     offline.lost(Lost::Unreached, now);
     let (back, ()) = tokio::join!(offline.wait(), async {
         tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -1472,18 +1472,49 @@ async fn a_message_goes_again_once_the_connection_is_back_and_not_after_the_acco
     assert_eq!(back, After::Again);
     // One Discord may have taken goes again only while its nonce counts.
     if let Some(long_ago) = now.checked_sub(Duration::from_secs(180)) {
-        let mut offline = Offline::new(seen.clone(), sends.clone(), None);
+        let mut offline = Offline::new(seen.clone(), sends.clone());
         offline.lost(Lost::Unsure, long_ago);
         assert_eq!(offline.wait().await, After::TooLate);
     }
-    // Once the account left, the next start sends it.
+    // Once the account left, the next start shows it as not sent.
     let keeper = super::waiting::Keeper::default();
-    let mut offline = Offline::new(seen.clone(), keeper.sends(), None);
+    let mut offline = Offline::new(seen.clone(), keeper.sends());
     drop(keeper);
     assert_eq!(offline.wait().await, After::Left);
     drop(states);
-    let mut offline = Offline::new(seen, sends, None);
+    let mut offline = Offline::new(seen, sends);
     assert_eq!(offline.wait().await, After::TooLate);
+}
+
+/// What the last start left shows as not sent, with why, to be sent again
+/// under its nonce or let go. It used to go by itself, up to an hour later.
+#[tokio::test]
+async fn a_message_left_by_the_last_start_shows_as_not_sent() {
+    use super::waiting::{CLOSED, Waiting};
+    let room = "discord:10:11";
+    let mut open = OpenChannel::new(room).unwrap();
+    let left = Waiting::new(room, "700", "hi", Some("9"), Default::default());
+    let left = left.by_another_run();
+    let why = left.why_not().expect("another process left it");
+    open.sends.add(left.clone(), true);
+    assert!(open.left_unsent(&left, &why), "it's told of");
+    let pending = &open.pending[0];
+    assert_eq!(
+        (pending.nonce.as_str(), pending.body.as_str()),
+        ("700", "hi")
+    );
+    assert_eq!(pending.reply.as_deref(), Some("9"));
+    assert!(pending.failed && !pending.offline);
+    assert_eq!(pending.refused.as_deref(), Some(CLOSED));
+    // Discord had it after all: its row goes, not to be sent twice.
+    let mut taken = message("701", None);
+    taken.nonce = Some("700".into());
+    open.loaded(Load::Latest, shown(vec![taken]));
+    assert!(open.pending.is_empty());
+    // Let go, it's gone.
+    assert!(open.left_unsent(&left, &why));
+    assert!(open.cancel("n:700"));
+    assert!(open.pending.is_empty());
 }
 
 #[test]
@@ -3025,6 +3056,110 @@ fn changing_the_view_drops_old_previews_and_ignores_late_downloads() {
     );
     open.shelve();
     assert_eq!(weak.strong_count(), 1);
+}
+
+/// A channel whose one message has a picture and a GIF, on screen.
+fn with_previews_on_screen(room: &str) -> OpenChannel {
+    let attachment = |preview: &str, still: Option<&str>| backcord_discord::message::Attachment {
+        image: true,
+        preview_url: Some(preview.into()),
+        still_url: still.map(Into::into),
+        shown: Shown::Message,
+        ..Default::default()
+    };
+    let mut open = OpenChannel::new(room).unwrap();
+    open.loaded(
+        Load::Latest,
+        shown(vec![Message {
+            attachments: vec![
+                attachment("photo", None),
+                attachment("video", Some("still")),
+            ],
+            ..message("1", None)
+        }]),
+    );
+    open.visible(vec!["d:1".into()]);
+    open
+}
+
+/// Data Saver's lighter copy still on its way as it goes off shows until the
+/// whole comes, and never takes its place.
+#[test]
+fn a_lighter_preview_that_comes_after_data_saver_is_asked_for_whole() {
+    let kept = |open: &OpenChannel, url: &str| open.previews.lock().unwrap().get(url);
+    let light = || Some(Arc::new(Picture::default()));
+    crate::data_saver::set(true);
+    let mut open = with_previews_on_screen("discord:10:11");
+    assert!(open.saver_went_off().is_empty() && open.saving);
+    for url in ["photo", "video", "still"] {
+        open.requested.insert(url.into());
+    }
+    open.light_picture("still".into(), light());
+    assert!(kept(&open, "still").is_some(), "kept while it's on");
+    crate::data_saver::set(false);
+    open.light_picture("photo".into(), light());
+    open.light_picture("video".into(), None);
+    assert!(open.pictures["photo"].is_some(), "it shows meanwhile");
+    assert!(kept(&open, "photo").is_none() && kept(&open, "still").is_none());
+    assert!(
+        !open.pictures.contains_key("video") && !open.requested.contains("video"),
+        "held back, not failed: publishing asks for it"
+    );
+    let again = open.saver_went_off();
+    assert_eq!(again, HashSet::from(["photo".into(), "still".into()]));
+    assert!(open.requested.is_empty() && open.pictures["photo"].is_some());
+    assert!(open.saver_went_off().is_empty(), "asked for once");
+    // One told of only after the whole was asked for.
+    open.requested.insert("photo".into());
+    let shows = open.pictures["photo"].clone().unwrap();
+    open.light_picture("photo".into(), light());
+    assert!(Arc::ptr_eq(
+        open.pictures["photo"].as_ref().unwrap(),
+        &shows
+    ));
+    assert!(kept(&open, "photo").is_none() && open.requested.contains("photo"));
+    let whole = Arc::new(Picture::default());
+    open.picture("photo".into(), Some(whole.clone()));
+    assert!(Arc::ptr_eq(
+        open.pictures["photo"].as_ref().unwrap(),
+        &whole
+    ));
+    assert!(Arc::ptr_eq(&kept(&open, "photo").unwrap(), &whole));
+}
+
+/// Data Saver going off has the open channel and the thread beside it ask
+/// for whole previews at once, with nothing new in either.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn data_saver_going_off_publishes_the_open_channels() {
+    let discord = fake_discord().await;
+    let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
+    let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
+    crate::data_saver::set(true);
+    let mut channels = Channels {
+        open: Some(with_previews_on_screen("discord:10:11")),
+        aside: Some(with_previews_on_screen("discord:10:12")),
+        ..Channels::default()
+    };
+    follow_saver(&mut channels, &discord, &done, &events);
+    for channel in channels.open.iter_mut().chain(&mut channels.aside) {
+        channel.light_picture("photo".into(), Some(Arc::default()));
+        assert!(!channel.fetching.contains_key("photo"));
+    }
+    while told.try_recv().is_ok() {}
+    crate::data_saver::set(false);
+    follow_saver(&mut channels, &discord, &done, &events);
+    let mut rooms = Vec::new();
+    while let Ok(event) = told.try_recv() {
+        if let Event::Timeline { room, .. } = event {
+            rooms.push(room);
+        }
+    }
+    assert_eq!(rooms, ["discord:10:11", "discord:10:12"]);
+    for channel in channels.open.iter().chain(&channels.aside) {
+        assert!(!channel.saving && channel.fetching.contains_key("photo"));
+        assert!(channel.pictures["photo"].is_some(), "it shows meanwhile");
+    }
 }
 
 /// A preview an outage failed is asked for again once the connection is

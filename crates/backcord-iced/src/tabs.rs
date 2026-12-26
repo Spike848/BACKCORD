@@ -474,6 +474,7 @@ pub fn bar_tabs(app: &App) -> Option<Element<'_, Message>> {
     for (index, tab) in tabs.open.iter().enumerate() {
         let front = index == tabs.active;
         let (name, icon, direct) = name_of(app, &tab.room);
+        let said = name.clone();
         let label = backcord_iced_kit::i18n::t(format!("Close tab, {name}"));
         let ink = if front { theme.text } else { theme.secondary };
         let mut face = row![].spacing(6).align_y(Alignment::Center);
@@ -503,7 +504,8 @@ pub fn bar_tabs(app: &App) -> Option<Element<'_, Message>> {
         .width(16)
         .height(16)
         .on_press(tab_message(Event::Close(index)))
-        .style(lit_style(None, theme.wash(0.12), 4.0));
+        .style(lit_style(None, theme.wash(0.12), 4.0))
+        .by_keys(label.as_str(), theme.text);
         let close = tooltip(
             close,
             controls::tip(theme, label),
@@ -520,7 +522,8 @@ pub fn bar_tabs(app: &App) -> Option<Element<'_, Message>> {
         .width(Length::Shrink)
         .height(TAB_HEIGHT)
         .on_press(tab_message(Event::Select(index)))
-        .style(lit_style(rest, theme.wash(0.08), 6.0));
+        .style(lit_style(rest, theme.wash(0.08), 6.0))
+        .by_keys(said, theme.text);
         let area = mouse_area(container(body).max_width(TAB_WIDTH))
             .on_middle_press(tab_message(Event::Close(index)));
         strip = strip.push(crate::widgets::RightPress::new(area, move |at| {
@@ -539,7 +542,8 @@ pub fn bar_tabs(app: &App) -> Option<Element<'_, Message>> {
         app.tabs_popout.then(|| theme.wash(0.12)),
         theme.wash(0.08),
         6.0,
-    ));
+    ))
+    .by_keys(backcord_iced_kit::i18n::tr("Recently Closed"), theme.text);
     strip = strip.push(
         tooltip(
             plus,

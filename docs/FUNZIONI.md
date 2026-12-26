@@ -1,4 +1,4 @@
-# Tutte le funzioni (658)
+# Tutte le funzioni (691)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa. [Torna alla pagina principale](../README.md).
 
@@ -72,7 +72,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Badge spoofer** | Mostra sul tuo profilo i badge di Discord che scegli, come se li avessi. |
 | **Decorazione locale** | Indossa gratis qualsiasi decorazione avatar del Negozio, visibile solo a te in BACKCORD: apri una decorazione nel Negozio e scegli Indossa solo per me. |
 | **Emula piattaforme** | Sceglie la piattaforma su cui Discord ti vede online (computer, telefono o web), come se usassi quel client. |
-| **Auto-smuta** | Quando un server ti silenzia o ti toglie l'audio in un canale vocale dove puoi silenziare e togliere l'audio ai membri, lo annulla subito. |
+| **Riattivazione automatica** | Quando un server ti silenzia o ti toglie l'audio in un canale vocale dove puoi silenziare e togliere l'audio ai membri, lo annulla subito. |
 | **Anti-disconnessione** | Rientra subito nel canale vocale da cui sei stato disconnesso, se esiste ancora e hai il permesso di entrarci. |
 | **Anti-cambio nickname** | Quando qualcun altro cambia il tuo nickname in un server dove puoi cambiarlo tu, lo rimette subito com'era. |
 | **Anti chiamata di gruppo** | Le chiamate nei gruppi DM non ti squillano. |
@@ -164,6 +164,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Avviso amicizie** | Ti avvisa quando un amico ti rimuove, una richiesta di amicizia finisce o vieni rimosso da un gruppo o da un server, e lo segna negli Avvisi amicizie della posta in arrivo. |
 | **Avviso condivisione schermo** | Una notifica ti avvisa quando qualcuno nella tua chiamata inizia a condividere lo schermo. |
 | **Nickname locali** | Aggiunge "Nickname locale" al menu delle persone: un nome a tua scelta mostrato al posto del loro ovunque in BACKCORD, solo a te. |
+| **Marca utente** | Aggiunge "Marca utente" al menu delle persone: chi marchi appare in rosso acceso in vocale e tiene il nome che aveva in quel momento, nickname locale compreso, anche se lo cambia. Lo vedi solo tu. |
 | **Avvisi nuovi canali** | Ti avvisa quando compare un canale in uno dei tuoi server, testuale o vocale; un clic lo apre. |
 | **Scarica video** | Aggiunge "Scarica video" al menu dei link nei messaggi: YouTube, TikTok, Instagram, X e tutti i siti che yt-dlp conosce, salvati in Download. |
 | **Copia tutto** | Aggiunge Copia nome, Copia username e Copia stato al menu delle persone, per il testo che Discord non lascia selezionare. |
@@ -246,6 +247,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Controllo ortografico** | Segnala gli errori mentre scrivi. |
 | **Segnalibri e promemoria** | Salva messaggi e fatti ricordare di rispondere. |
 | **Cerca su questo PC** | Una ricerca mostra subito, anche senza connessione, i messaggi già conservati cifrati su questo computer, mentre quelli di Discord si caricano. Le chat bloccate non ci sono mai. Spento di default. |
+| **Cerca dentro i file** | Cerca su questo PC guarda anche nel testo dei file che BACKCORD ha già qui: le anteprime aperte nella chat e i file di testo salvati da Registro messaggi. Mostra il nome del file e la riga, e non scarica nulla. Spento di default. |
 | **Fissa per me** | Dal menu di un messaggio: resta in cima alla sua chat solo per te, su questo computer. Spento di default. |
 | **Cartelle dei segnalibri** | Cartelle sopra i Segnalibri della posta in arrivo, per tenerli in ordine, su questo computer. Spento di default. |
 | **Menzioni recenti** | Ritrova chi ti ha menzionato; Segna come non letto e link ai messaggi. |
@@ -292,7 +294,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Dirette anche da silenziato** | Le dirette che guardi si sentono anche quando sei mutato o hai tolto l'audio: seguono solo il loro volume. |
 | **Chi guarda la tua diretta** | Passando sul pulsante della diretta vedi chi la sta guardando. |
 | **Timer di spegnimento chiamata** | Esce da ogni chiamata dopo il tempo che scegli, da 15 a 120 minuti, e ti avvisa un minuto prima. |
-| **Immagine della camera** | Cursori per esposizione e saturazione della tua camera, come la vedi e come viene inviata in chiamata. |
+| **Immagine della videocamera** | Cursori per esposizione e saturazione della tua camera, come la vedi e come viene inviata in chiamata. |
 | **Navigazione con controller** | Sposta tra canali, server e canali non letti con la croce direzionale e i dorsali di un controller, e con i suoi tasti silenzia, disattiva l'audio ed esce da una chiamata. |
 | **Modalità di ingresso per canale** | Passa da solo tra push to talk e attivazione vocale quando entri in un canale vocale, secondo la regola che hai dato a quel canale o al suo server. |
 | **Blocca la sospensione durante le chiamate** | Impedisce al computer di andare in sospensione, e allo schermo di spegnersi, mentre sei in una chiamata vocale o guardi o trasmetti una diretta. |
@@ -438,6 +440,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Tutto da tastiera** | F6 passa tra le parti della finestra, e nelle Impostazioni tra l'elenco e la pagina; le frecce e Tab scelgono, Invio preme: un contorno mostra dove sei. |
 | **Modalità daltonici** | In Accessibilità: stati, codice aggiunto e tolto e livelli prendono colori diversi tra loro per ogni tipo di daltonismo, e i pallini di stato una forma ciascuno. Spenta di base. |
 | **Carattere di facile lettura** | In Accessibilità: il testo della finestra in Open Sans, già dentro BACKCORD. Spento di base. |
+| **Leggi i nuovi messaggi al lettore di schermo** | In Accessibilità: con l'Assistente vocale, NVDA o JAWS attivo, i messaggi che arrivano nella conversazione aperta vengono letti dalla sua voce. Spento di base. |
 | **Scorciatoie da tastiera** | In fondo a Scorciatoie nelle Impostazioni: tutte le scorciatoie della finestra con i loro tasti, anche quelle dei plug-in attivi, con la ricerca. |
 | **Spazio su disco** | In Avanzate: quanto occupano immagini, chat recenti, GIF, clip, registri e il resto, con Pulisci per ciò che torna da solo e una conferma per ciò che non torna. |
 | **Reimposta questa pagina** | In fondo ad Accessibilità, Chat e Notifiche delle Impostazioni: chiede conferma, dice che cosa resta e riporta la pagina com'era all'inizio. |
@@ -653,7 +656,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 
 | Funzione | Descrizione |
 |---|---|
-| **Un solo avviso per messaggio diretto** | Un messaggio diretto invia una notifica una sola volta, poi resta in silenzio finché non lo leggi: niente più suoni né notifiche per i messaggi successivi. |
+| **Un solo avviso per DM** | Un messaggio diretto invia una notifica una sola volta, poi resta in silenzio finché non lo leggi: niente più suoni né notifiche per i messaggi successivi. |
 | **Avviso messaggi** | Ti avvisa ogni volta che le persone che scegli scrivono un messaggio, in qualsiasi canale che ricevi, anche in server, canali e messaggi diretti silenziati. |
 | **Silenzia utenti** | Le persone che scegli non ti avvisano mai: i loro messaggi e le loro menzioni non riproducono suoni, non mostrano notifiche, non contano come menzioni e non segnano i canali come non letti. |
 | **Scavalca Non disturbare** | Le persone, i canali, i messaggi diretti e i server che scegli ti avvisano anche quando il tuo stato è Non disturbare, come dicono le tue impostazioni di notifica. |
@@ -692,9 +695,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Guardia stereo** | Silenzia, solo per te, chi nelle chiamate Discord manda audio stereo, spostato o allargato, come fanno spesso earrape e trucchi da soundboard, per 3 secondi dopo l'ultimo suono del genere. |
 | **Ignora chiamate** | Le chiamate delle persone e dei gruppi che scegli qui non squillano: la chiamata resta visibile nel DM, per entrare se vuoi. |
 | **Suono d'ingresso per amico** | Un suono proprio quando una persona entra nella tua chiamata: un file o uno dei suoni di BACKCORD, dal suo menu (plug-in Suoni per persona e luogo). |
-| **Suoni webcam** | Riproduce un suono quando qualcuno nella chiamata accende o spegne la webcam, come quando una diretta inizia o finisce. |
+| **Suoni della videocamera** | Riproduce un suono quando qualcuno nella chiamata accende o spegne la webcam, come quando una diretta inizia o finisce. |
 | **Rilevatore finto muto** | Segnala, nella chiamata e sotto il canale vocale, chi BACKCORD sente parlare mentre risulta mutato o silenziato: il suo client manda ancora la voce. |
-| **Disattiva webcam** | Le webcam degli altri nelle chiamate restano spente per te, come con Disattiva video, finché non scegli Attiva video nel menu di qualcuno. Non le ricevi, e risparmi banda. |
+| **Disattiva le videocamere** | Le webcam degli altri nelle chiamate restano spente per te, come con Disattiva video, finché non scegli Attiva video nel menu di qualcuno. Non le ricevi, e risparmi banda. |
 | **Doppio clic vocale** | Nella lista canali si entra in un canale vocale solo con un doppio clic, così un clic per sbaglio non ti mette in chiamata. |
 | **Avatar a tutto riquadro** | Il riquadro di chi non ha la webcam è riempito dal suo avatar, con angoli arrotondati, invece di un piccolo cerchio. |
 | **Clic per riattivare** | Chi hai silenziato per te mostra un segno rosso sotto il canale vocale; un clic sopra lo riattiva. |
@@ -702,9 +705,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Vocale a caso** | Aggiunge Entra in un canale vocale a caso alla palette dei comandi (Ctrl+Shift+K): entra in uno dei canali vocali del server aperto in cui puoi entrare, uno con persone dentro quando c'è. |
 | **Pulsante test microfono** | Aggiunge un pulsante al riquadro del tuo account, accanto a Impostazioni, che apre Voce e video e avvia il test del microfono: senti il tuo microfono come lo sentirebbero gli altri. |
 | **Registra il mio microfono** | Aggiunge Registra il mio microfono alla palette dei comandi (Ctrl+Shift+K): registra il tuo microfono, in chiamata o fuori, finché non lo scegli di nuovo, fino a 20 minuti, e lo salva in Download come file .ogg. |
-| **Anteprima stream più grande** | L'anteprima dello stream che Stream Peek mostra sopra LIVE nella lista canali è grande il doppio: 640 per 360. |
+| **Anteprima della diretta più grande** | L'anteprima dello stream che Stream Peek mostra sopra LIVE nella lista canali è grande il doppio: 640 per 360. |
 | **Diagnostica di rete** | Controlla se questa rete permette connessioni dirette, come serve a una diretta tra due persone: il tipo di NAT, se l'UDP è bloccato e il signaling, con un rapporto da copiare in una segnalazione. |
-| **Ritaglio stream** | Ritaglia uno stream che guardi su un'altra forma, come 4:3 o 21:9, o fino a riempire il riquadro, al posto delle bande ai lati. |
+| **Ritaglio diretta** | Ritaglia uno stream che guardi su un'altra forma, come 4:3 o 21:9, o fino a riempire il riquadro, al posto delle bande ai lati. |
 | **Camera non specchiata** | Mostra la tua camera come la vedono gli altri, invece che ribaltata come in uno specchio. |
 | **Doppia chiamata** | Stai in due canali vocali insieme: il menu di un canale vocale offre Entra con il secondo account, che apre il tuo secondo account salvato in una finestra sua e lo fa entrare lì, silenziato se vuoi, mentre questo account resta nella sua chiamata. |
 | **Plugin VST sul microfono** | Applica plugin di effetti VST 2 (.dll) al tuo microfono nelle chiamate, nell'ordine che scegli: ognuno si può saltare, spostare e aprire nel suo editor, e conserva le sue impostazioni. |
@@ -727,6 +730,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 |---|---|
 | **Media preferiti** | Mette la stella dei preferiti su ogni immagine e video in chat, non solo sulle GIF: finiscono tra le GIF preferite, nei Preferiti del selettore GIF. |
 | **Raccolte di GIF** | Divide le tue GIF preferite in raccolte: nei Preferiti del selettore GIF, + Nuova ne crea una col nome scritto nella ricerca, e il + su una GIF la mette nell'ultima raccolta scelta; il − la toglie. |
+| **Selettore GIF migliore** | Il selettore GIF si apre sulle tue GIF preferite. |
 | **Trasferimento GIF** | Salva le tue GIF preferite in un file e aggiunge ai preferiti quelle di un file: per tenerne una copia senza i limiti di Discord o per spostarle su un altro account. |
 | **Salva le GIF di un utente** | Aggiunge Salva le sue GIF al menu delle persone: ogni GIF che ha inviato nel canale aperto va tra le tue GIF preferite. |
 | **Anteprima Office** | I file Word, Excel, PowerPoint e OpenDocument ricevono la freccia dei file di testo: la loro scheda mostra il testo contenuto (paragrafi, celle, diapositive), letto su questo computer senza eseguire nulla. |
@@ -783,6 +787,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Sincronizza stato con Steam** | Quando cambi lo stato su Discord, quello di Steam lo segue: Online, Inattivo come Assente, Non disturbare e Invisibile come Invisibile. Steam deve essere aperto su questo PC. |
 | **Interruttore attività di gioco** | Un gamepad accanto a microfono e cuffie attiva e disattiva la condivisione del gioco a cui giochi, come fa Condividi il gioco a cui giochi in Attività di gioco. |
 | **Stato mentre giochi** | Mentre giochi, il tuo stato passa a quello scelto qui e torna a quello di prima quando il gioco si chiude, se nel frattempo non l'hai cambiato. Invisibile resta invisibile. |
+| **Impostazioni per gioco** | Per ogni gioco scegli notifiche, overlay, volume delle voci, attività vocale o premi per parlare e preset della diretta: valgono mentre il gioco è aperto, poi tutto torna com'era. |
 | **Preset di stato** | Aggiunge Stati salvati alla finestra dello stato personalizzato: tieni lo stato che hai scritto con Salva come preset, poi rimetti quelli salvati con un clic. |
 | **Modalità** | Aggiunge le Modalità al popover del tuo account: Salva come modalità tiene insieme stato, stato personalizzato e Modalità focus, e un clic su una modalità li rimette tutti. |
 | **Inattività personalizzata** | Scegli dopo quanti minuti senza usare BACKCORD risulti inattivo (Discord usa 10). |
@@ -893,6 +898,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Gestione bot** | Esegue i tuoi bot su questo PC da BACKCORD: ognuno con il suo comando, la cartella di lavoro e l'ambiente, avviato a mano o con BACKCORD, riavviato quando va in crash, con l'output salvato in un registro. |
 | **Portale sviluppatori** | Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane il token, crea team e invita membri. |
 | **Pagina Performance** | Una pagina delle Impostazioni con GPU, Game Mode e memoria, le immagini animate, gli effetti ridisegnati a ogni fotogramma e un interruttore che spegne tutte le sfocature. |
+| **Risparmio dati** | Nella pagina Performance: immagini dei messaggi più piccole, GIF ferme e video solo quando ci clicchi, niente scaricato in anticipo e videocamere ricevute al massimo a 360p. Mostra quanto hai scaricato in questa sessione e questo mese, contato solo sul tuo PC. Spegnendolo tornano le tue scelte. Spento di default. |
+| **Modalità batteria** | Nella pagina Performance, su Windows: mentre il PC va a batteria o il Risparmio energia è acceso, decorazioni (fiamme, neve, bagliori, puntini di chi scrive, piccole immagini animate…) e sfondi animati mostrano meno fotogrammi, senza mai fermarsi; video, dirette, barre di riproduzione e lo squillo di una chiamata restano come sono. Spento di default. |
 | **Aggiornamenti nightly** | Propone anche le build nightly, fatte dal codice più recente: hanno per prime le novità e sono meno collaudate. Spento di default. |
 | **Torna alla versione precedente** | In Aggiornamenti: se una versione ti dà problemi, BACKCORD scarica di nuovo quella di prima, ne controlla la firma e la avvia. Prima ti chiede conferma e ti dice cosa cambia finché non aggiorni di nuovo. |
 | **Plug-in nelle loro pagine** | 69 plug-in che sono solo preferenze stanno nella pagina delle Impostazioni dove li cercheresti: Messaggi, Temi, Voce e video, Notifiche, Privacy e sicurezza, Avanzate. La ricerca dei Plug-in li trova ancora. |

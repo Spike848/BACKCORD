@@ -314,7 +314,7 @@ pub enum Action {
     /// A message not sent, by its item, back in its room's composer to be
     /// changed, in place of being sent.
     TakeBack(String),
-    /// Retry (`retry`) or Cancel of one in [`AppState::unsent`], whose room
+    /// Send again (`retry`), or Delete or Cancel, of one in [`AppState::unsent`], whose room
     /// may not show.
     Unsent {
         room: String,

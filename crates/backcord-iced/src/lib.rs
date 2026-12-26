@@ -84,11 +84,13 @@ mod compose_extras;
 mod controller;
 mod conversation;
 mod ctx;
+mod data_use;
 mod desktop;
 mod developer_tools;
 mod devtools;
 mod fun_extras;
 mod game_mentions;
+mod game_rules;
 mod idle_games;
 mod image_compare;
 mod image_extras;
@@ -422,7 +424,10 @@ pub(crate) fn build() -> settings::Build {
 }
 
 /// Twemoji's pictures as a font, which `build.rs` packs.
-pub(crate) const TWEMOJI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/twemoji.ttf"));
+///
+/// A `static`, as the other large files are: a `const` can be stored again
+/// by each part of the program that uses it.
+pub(crate) static TWEMOJI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/twemoji.ttf"));
 
 /// The window's size when the private test display doesn't set one.
 const SIZE: (u32, u32) = (1120, 760);
@@ -567,6 +572,7 @@ pub fn run(
 /// which ends the process without closing its window.
 pub fn save_last() {
     status_plugins::keep_last();
+    data_use::keep();
     layout::flush_all();
     layout::finish_notes();
     system_tools::finish_copy();
@@ -577,6 +583,7 @@ pub fn save_last() {
     // The backend does these as it ends, which it may not get to as Windows
     // signs out.
     backcord_core::discord_text::flush_drafts();
+    backcord_core::discord_text::flush_waiting();
     backcord_core::message_log::flush();
     backcord_core::send_trail::flush();
     backcord_core::mutual_scanner::flush();

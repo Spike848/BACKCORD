@@ -311,6 +311,8 @@ pub enum Message {
     QuickTools(crate::quick_tools::Event),
     /// Stream Proof's button (`stream_proof.rs`).
     StreamProof(crate::stream_proof::Event),
+    /// Per-game settings (`game_rules.rs`).
+    GameRules(crate::game_rules::Event),
     Notes(crate::floating_notes::Event),
     /// Pop Out Chat's windows (`chatwin.rs`).
     ChatWin(crate::chatwin::Event),

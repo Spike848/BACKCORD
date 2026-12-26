@@ -325,7 +325,7 @@ struct Unsent {
     refused: bool,
     /// It's on its way.
     going: bool,
-    /// The next start shows it again, and sends it if it only waited.
+    /// The next start shows it again, as not sent.
     kept: bool,
 }
 

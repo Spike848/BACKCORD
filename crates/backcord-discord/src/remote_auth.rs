@@ -45,6 +45,8 @@ use crate::{
 const URL: &str = "wss://remote-auth-gateway.discord.gg/?v=2";
 /// The key size Discord's web client uses.
 const KEY_BITS: usize = 2048;
+/// How long the connection may take to open.
+const OPENING: Duration = Duration::from_secs(20);
 /// How long past the code's time (`timeout_ms`) the connection may stay
 /// before it's taken as gone, for Discord's own close to come first.
 const CLOSE_SPARE: Duration = Duration::from_secs(10);
@@ -199,8 +201,10 @@ async fn code(
         header::ORIGIN,
         HeaderValue::from_static("https://discord.com"),
     );
-    let (mut socket, _) = websocket::connect(request)
+    let opening = websocket::connect(request, websocket::LINKING_MESSAGE);
+    let (mut socket, _) = tokio::time::timeout(OPENING, opening)
         .await
+        .context("Can't reach Discord's login service.")?
         .context("Can't reach Discord's login service.")?;
     // The code carries the key's fingerprint: one that isn't wasn't made
     // for this key, and the login it would give couldn't be read.

@@ -36,6 +36,7 @@ pub mod connections;
 pub mod cookies;
 pub mod custom_activity;
 pub mod data_privacy;
+pub mod data_use;
 mod dave;
 pub mod dave_keys;
 pub mod developer_portal_paths;

@@ -46,7 +46,8 @@ pub(crate) const FILE: &str = "backdrop";
 /// BACKDOOR's own background, and what stands for its file: no path of a
 /// picture has a colon there.
 const BUILT_IN: &str = "built-in:backdoor";
-const BUILT_IN_PICTURE: &[u8] = include_bytes!("../../../packaging/themes/backdoor-background.png");
+static BUILT_IN_PICTURE: &[u8] =
+    include_bytes!("../../../packaging/themes/backdoor-background.png");
 
 /// The picture as made, and the drag in its preview.
 #[derive(Default)]

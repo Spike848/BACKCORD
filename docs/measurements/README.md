@@ -177,6 +177,42 @@ preview has no network and no call, so their weight isn't in it.
 `testing/usage_report.py --bench NEW BASE` does the same for two tables of
 `scripts/bench-discord`, by their allocations and renders.
 
+How weight went from build to build, on Windows:
+
+```sh
+powershell -ExecutionPolicy Bypass -File scripts/weight-history.ps1 -Id PID -Build 1.9.9 -State idle -Chart weight.html
+```
+
+It samples the one process named by its id, 12 times 5 seconds apart, adds a
+line to `docs/measurements/weight-history.jsonl` (which Git ignores;
+`-History` names another file), and compares the build with the one measured
+before it in the same state. Without `-Id` it only reads the history.
+
+- A line is JSON: `v` (1), `at` (UTC, to the minute), `build`, `state`,
+  `samples`, and for `private_mb`, `working_mb`, `cpu` (one core as 100%),
+  `gpu_mb` (the card's own memory), `handles`, `threads`, `exe_mb` and
+  `start_ms` the median (`mid`) with the quarter points around it (`low`,
+  `high`), or `null` where nothing was told. It keeps no path, process id,
+  account or computer name.
+- `start_ms` is the `first frame` of the last `startup: settings` line in the
+  log given with `-Log`; without it, it's left out.
+- Unlike `compare-clients.ps1` it leaves out what the process started, such as
+  a stream's own process. It starts nothing and joins no call: `-State` only
+  says what a person put BACKCORD in. Wait a minute or two after a start.
+- Worse is more than 8 MB or 3% of private memory (whichever is more), 15 MB or
+  10% of working set, 1 point of processor, 4 MB of graphics memory, 15% of
+  handles, 4 threads, 2% of the file, or 100 ms or 20% of the start. The first
+  guesses of `check-weight.ps1` where it has one, though here all of them fail.
+  `-Margin 'cpu=2,private_mb=12'` sets others.
+- It exits with 1 when a number got worse, and names it; with 2 when it can't
+  tell, because the samples are too uneven or something went wrong; with 0
+  otherwise. Runs under the same `-Build` name count as one build, by their
+  median: measure three of each when it can't tell.
+- Growth under the margin at each build passes each time: look at the chart,
+  or compare with an older build with `-Base NAME`. The chart is one HTML file
+  with nothing from the network, light or dark as the system is.
+- `-SelfTest` checks its rules on made-up numbers.
+
 Where the memory is: DevTools (F12), Stores, the table under Performance
 (`crates/backcord-iced/src/memory_table.rs`). Every cache and large holder
 says its bytes and count (`backcord_core::held`), beside what Windows says of
@@ -303,7 +339,8 @@ The `perf:` line's `whole for` (DevTools' Performance: Drawn whole for) counts
 the main window's whole frames by what had them drawn whole, rather than for
 their pictures and moving parts alone (`swaps.rs`): the view built again,
 something moving, a widget's timer (a meter), the pointer or a
-key a widget answered, a frame that came after one no widget answered, a
+key a widget answered, a frame that came after one no widget answered (but a
+move of the pointer, which leaves pictures and parts to go on alone), a
 picture that couldn't be drawn alone, the frame drawn whole each second while
 something moves, or anything else (who speaks, the system, a menu over the
 window). A frame with several reasons counts once.

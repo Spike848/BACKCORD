@@ -369,10 +369,13 @@ async fn open(url: &str, bot: bool) -> Result<Socket> {
     // hold up for seconds: that isn't Discord not answering.
     websocket::config().context("could not set up TLS")?;
     let (noted, started) = crate::devtools::websocket(url);
-    let opened = timeout(IO_TIMEOUT, websocket::connect(request))
-        .await
-        .context("Discord's gateway didn't answer")
-        .and_then(|opened| opened.context("could not reach Discord's gateway"));
+    let opened = timeout(
+        IO_TIMEOUT,
+        websocket::connect(request, websocket::GATEWAY_MESSAGE),
+    )
+    .await
+    .context("Discord's gateway didn't answer")
+    .and_then(|opened| opened.context("could not reach Discord's gateway"));
     crate::devtools::opened(
         noted,
         started,
@@ -1472,6 +1475,7 @@ impl Connection {
                 }
                 Message::Binary(data) => {
                     self.wire += data.len() as u64;
+                    crate::data_use::came(data.len() as u64);
                     if let Some(payload) = self.inflater.push(&data)? {
                         self.json = self.inflater.last as u64;
                         return Ok(payload);

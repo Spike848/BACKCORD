@@ -177,6 +177,8 @@ pub enum Heard {
     /// a virtual desktop that isn't shown, behind the lock screen, or with
     /// the display off.
     Unseen(bool),
+    /// Whether the computer runs on its battery, or saves it.
+    OnBattery(bool),
     /// The graphics card's driver reset or was updated: nothing is drawn
     /// until the windows are made again (`App::gpu_lost`).
     GpuLost,

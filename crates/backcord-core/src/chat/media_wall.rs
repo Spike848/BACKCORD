@@ -66,6 +66,13 @@ pub fn wall_thumb(url: &str, natural: Option<(u32, u32)>, side: u32) -> Option<S
         .min(f64::from(WALL_PICTURE_SIZE) / wide.max(tall))
         .min(1.0);
     let sized = |length: f64| ((length * scale).round() as u32).max(1);
+    let size = (sized(wide), sized(tall));
+    Some(format!("{}{WALL_PICTURE}", still_webp(url, Some(size))))
+}
+
+/// The picture at `url`, of Discord's media proxy, as a still WebP: scaled
+/// to `size`, or as large as it is.
+pub(crate) fn still_webp(url: &str, size: Option<(u32, u32)>) -> String {
     let (base, query) = url.split_once('?').unwrap_or((url, ""));
     let mut thumb = format!("{base}?");
     for kept in query.split('&').filter(|part| {
@@ -77,11 +84,10 @@ pub fn wall_thumb(url: &str, natural: Option<(u32, u32)>, side: u32) -> Option<S
         thumb.push_str(kept);
         thumb.push('&');
     }
-    Some(format!(
-        "{thumb}format=webp&width={}&height={}{WALL_PICTURE}",
-        sized(wide),
-        sized(tall)
-    ))
+    match size {
+        Some((width, height)) => format!("{thumb}format=webp&width={width}&height={height}"),
+        None => format!("{thumb}format=webp"),
+    }
 }
 
 #[cfg(test)]

@@ -1,8 +1,9 @@
 //! Accessibility, as Discord's page: reduced motion and high contrast
 //! (the system's own choice until one is made), saturation, Color-blind mode,
 //! the easy-reading font, where role colours show, the space between groups of messages and in the lists, the text's size and
-//! the zoom, links always underlined and marks on the switches. What each
-//! does is `crate::access`'s.
+//! the zoom, links always underlined, marks on the switches, and new
+//! messages read to a screen reader. What each does is `crate::access`'s,
+//! the last one `crate::timeline::keys`'s.
 
 use backcord_iced_kit::i18n::tr;
 use iced::{Element, widget::column};
@@ -34,6 +35,7 @@ pub enum Setting {
     SwitchMarks(bool),
     ColourBlind(bool),
     EasyFont(bool),
+    ReadNewMessages(bool),
     /// Notifications' "Read notifications aloud", and "Recent conversations
     /// in the taskbar's menu".
     SpeakNotifications(bool),
@@ -137,6 +139,10 @@ pub(super) fn set(setting: Setting, cx: &mut Cx<'_>) {
             prefs.easy_font = Some(on);
             cx.keep("easy_font", on);
             shown.extend([Shown::Theme, Shown::Rows, Shown::Roster, Shown::Lists]);
+        }
+        Setting::ReadNewMessages(on) => {
+            prefs.read_new_messages = on;
+            cx.keep("read_new_messages", on);
         }
     }
     access::apply(&cx.layout.prefs);
@@ -268,6 +274,12 @@ impl<'a> Page<'a> {
                 tr("The window's text in Open Sans, with open letters that are hard to mix up. It comes with BACKCORD; the Terminal theme keeps its own font."),
                 prefs.easy_font == Some(true),
                 |on| Pref::Access(Setting::EasyFont(on)),
+            ),
+            self.flip(
+                tr("Read new messages to a screen reader"),
+                tr("While Narrator, NVDA or JAWS runs and the window is in front, it says each message that comes into the open conversation, after what it's saying. Your own, muted conversations and people you blocked are left out."),
+                prefs.read_new_messages,
+                |on| Pref::Access(Setting::ReadNewMessages(on)),
             ),
             form::rule(theme),
             form::group([

@@ -2019,7 +2019,7 @@ pub(crate) async fn call(
                         Some(Command::GoLive(quality, notify)) => {
                             if share.is_none() {
                                 state.quality = quality;
-                                Chosen::change(remembered, |kept| kept.quality = quality);
+                                Chosen::keep_quality(remembered, quality);
                                 match Share::start(state, quality, notify, false) {
                                     Ok(started) => {
                                         share = Some(started);
@@ -2053,7 +2053,7 @@ pub(crate) async fn call(
                         }
                         Some(Command::StreamQuality(quality)) => {
                             state.quality = quality;
-                            Chosen::change(remembered, |kept| kept.quality = quality);
+                            Chosen::keep_quality(remembered, quality);
                             if let Some(going) = share.as_mut()
                                 && let Err(error) = going.worker.quality(quality)
                             {

@@ -132,6 +132,40 @@ fn note_seen(activity: &Value) {
     }
 }
 
+static RUNNING: LazyLock<watch::Sender<Arc<[String]>>> =
+    LazyLock::new(|| watch::channel(Arc::default()).0);
+
+/// The games running now, by name, told as they change, for the window's
+/// per-game settings: the one detection found, one a program says over Rich
+/// Presence and the Activity open here, whether Ignore Activities or a Custom
+/// Activity keeps them off the profile or not. They're looked for only while
+/// the account shares the game it plays, and none runs meanwhile.
+pub fn running() -> watch::Receiver<Arc<[String]>> {
+    RUNNING.subscribe()
+}
+
+/// Each activity's name among `games`, once.
+fn names(games: [&Activity; 3]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for game in games.into_iter().flatten() {
+        let name = game["name"].as_str().unwrap_or_default().trim();
+        if !name.is_empty() && !names.iter().any(|known| same_name(known, name)) {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+fn tell_running(names: &[String]) {
+    RUNNING.send_if_modified(|old| {
+        let changed = **old != *names;
+        if changed {
+            *old = names.into();
+        }
+        changed
+    });
+}
+
 /// The game the account shows it plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Playing {
@@ -207,6 +241,7 @@ pub(crate) fn start(
                 activity.send_replace(None);
                 found.send_replace(None);
                 gaming.send_replace(false);
+                tell_running(&[]);
             } else {
                 tokio::select! {
                     () = activity.closed() => return,
@@ -278,6 +313,8 @@ async fn combine(
         for game in games.iter().flatten() {
             note_seen(game);
         }
+        // Not BadgeFarmer's, which doesn't run.
+        tell_running(&names([&games[2], &games[1], &games[0]]));
         let game = {
             let ignored = ignored.borrow_and_update();
             games.into_iter().flatten().find(|game| ignored.shows(game))
@@ -326,6 +363,16 @@ pub(crate) fn merge(presence: &mut Value, game: Option<&Value>, music: Option<&V
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_games_running_are_named_once_detections_first() {
+        let game = |name: &str| Some(Arc::new(json!({"type": 0, "name": name})));
+        assert_eq!(
+            names([&game("Chess"), &game(" chess "), &game("Putt Party")]),
+            ["Chess", "Putt Party"]
+        );
+        assert!(names([&None, &game("  "), &None]).is_empty());
+    }
 
     #[tokio::test]
     async fn rpc_overrides_detection_and_disconnect_restores_it() {

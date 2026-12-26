@@ -199,6 +199,8 @@ pub(crate) fn worker_traffic(
     received_kbps: u32,
     tasks: Vec<impl Into<crate::voice::Timing>>,
 ) {
+    // A second at that rate; the worker's own count is in its process.
+    backcord_discord::data_use::came(u64::from(received_kbps) * 1000 / 8);
     let tasks = tasks.into_iter().map(Into::into).collect();
     WORKERS
         .lock()

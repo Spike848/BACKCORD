@@ -260,7 +260,9 @@ impl Api {
         }
         let version = version(response.headers());
         let mut breaks = 0;
-        let mut data = Vec::with_capacity(told.map_or(0, |size| size as usize));
+        // The length told makes room only so far: it may be wrong.
+        let room = told.map_or(0, |size| size.min(16 * MIB) as usize);
+        let mut data = Vec::with_capacity(room);
         loop {
             let error = match self.next_chunk(&mut response).await {
                 Ok(Some(chunk)) => {
@@ -474,6 +476,7 @@ impl Api {
                     )),
                     Ok(Ok(None)) => None,
                     Ok(Ok(Some(chunk))) => {
+                        crate::data_use::came(chunk.len() as u64);
                         let at = at + chunk.len() as u64;
                         if at > limit {
                             return Some((Err(TooLarge.into()), None));

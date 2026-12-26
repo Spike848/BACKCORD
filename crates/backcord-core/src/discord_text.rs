@@ -99,7 +99,7 @@ mod shop;
 mod stage;
 mod stickers;
 mod waiting;
-pub use waiting::waits_in;
+pub use waiting::{flush as flush_waiting, waits_in};
 mod wipe_dms;
 mod wipe_runs;
 mod wipe_servers;
@@ -183,7 +183,7 @@ pub enum Done {
         nonce: String,
         waiting: bool,
     },
-    /// The messages the last start left waiting to be sent.
+    /// The messages the last start left unsent.
     Waiting(Vec<waiting::Waiting>),
     /// How far a message's files went, while they go.
     Uploading {
@@ -211,6 +211,8 @@ pub enum Done {
         room: String,
         url: String,
         picture: Option<Arc<Picture>>,
+        /// Data Saver fetched less than the whole: a lighter copy, or none.
+        light: bool,
     },
     /// The first frame of a moving preview still downloading.
     FirstFrame {
@@ -265,6 +267,8 @@ pub(crate) enum Wake {
     Save,
     Video(crate::playback::Wake),
     VoiceMessage(Option<crate::voice_message::Report>),
+    /// Data Saver was switched, so many times by now.
+    Saver(u64),
 }
 
 /// The linked Discord account in the chat actor: its connection and the open
@@ -306,6 +310,8 @@ pub(crate) struct Chat {
     henchmen: henchmen::Henchmen,
     /// The messages not sent yet, as the application last heard of them.
     unsent: Vec<crate::chat::UnsentMessage>,
+    /// How many times Data Saver was switched, as the open channels follow.
+    saver: u64,
 }
 
 impl Drop for Chat {
@@ -368,6 +374,7 @@ impl Chat {
             badge_farm: badge_farm::BadgeFarm::default(),
             henchmen: henchmen::Henchmen::default(),
             unsent: Vec::new(),
+            saver: crate::data_saver::switches(),
         }))
     }
 
@@ -817,6 +824,7 @@ impl Chat {
             _ = self.saving.tick(), if unsaved => Wake::Save,
             wake = next_video(&mut self.video) => Wake::Video(wake),
             report = next_voice_message(&mut self.voice_message) => Wake::VoiceMessage(report),
+            switches = crate::data_saver::switched(self.saver) => Wake::Saver(switches),
         }
     }
 
@@ -905,11 +913,20 @@ impl Chat {
                 {
                     match (std::mem::replace(&mut done, next), &done) {
                         (
-                            Done::Picture { room, url, picture },
+                            Done::Picture {
+                                room,
+                                url,
+                                picture,
+                                light,
+                            },
                             Done::Picture { room: next, .. },
                         ) if room == *next => {
                             if let Some(channel) = self.channels.get_mut(&room) {
-                                channel.picture(url, picture);
+                                if light {
+                                    channel.light_picture(url, picture);
+                                } else {
+                                    channel.picture(url, picture);
+                                }
                             }
                         }
                         (last, _) => finished(
@@ -928,6 +945,10 @@ impl Chat {
                     &self.done,
                     events,
                 );
+            }
+            Wake::Saver(switches) => {
+                self.saver = switches;
+                follow_saver(&mut self.channels, &self.discord, &self.done, events);
             }
             Wake::Save => self.channels.save(),
             Wake::Video(wake) => {
@@ -954,6 +975,19 @@ impl Chat {
             }
             Wake::Snapshot(None) | Wake::Live(None) => {}
         }
+    }
+}
+
+/// Data Saver was switched: the open channel and the thread beside it show
+/// so at once, though nothing comes in them. Those kept follow as they open.
+fn follow_saver(
+    channels: &mut Channels,
+    discord: &Discord,
+    done: &UnboundedSender<Done>,
+    events: &UnboundedSender<Event>,
+) {
+    for channel in channels.open.iter_mut().chain(&mut channels.aside) {
+        render::publish(channel, discord, done, events);
     }
 }
 

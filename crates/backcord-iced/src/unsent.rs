@@ -1,6 +1,6 @@
 //! The messages that didn't go, or wait to, in conversations not on screen:
-//! a bar over the composer names each with Go to, Retry and Cancel, so none
-//! is forgotten in a channel left behind. Those of the conversation on
+//! a bar over the composer names each with Go to, Send again and Delete, or
+//! Cancel while it still waits, so none is forgotten in a channel left behind. Those of the conversation on
 //! screen say it on their own rows.
 
 use backcord_core::{application::Action, chat::Delivery, discord};
@@ -120,14 +120,15 @@ pub fn bar<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
             });
         if failed && !left {
             line = line.push(word(
-                tr("Retry"),
+                tr("Send again"),
                 Event::Retry {
                     room: room.clone(),
                     item: item.clone(),
                 },
             ));
         }
-        lines = lines.push(line.push(word(tr("Cancel"), Event::Cancel { room, item })));
+        let drop = if failed { tr("Delete") } else { tr("Cancel") };
+        lines = lines.push(line.push(word(drop, Event::Cancel { room, item })));
     }
     if more > 0 {
         lines = lines.push(

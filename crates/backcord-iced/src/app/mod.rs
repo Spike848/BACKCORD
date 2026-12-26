@@ -310,6 +310,8 @@ pub struct App {
     pub icons_ahead: std::collections::HashSet<String>,
     /// Stream Proof, while on.
     pub stream_proof: crate::stream_proof::StreamProof,
+    /// Per-game settings: the games running, and what one's rule lent.
+    pub game_rules: crate::game_rules::Playing,
     /// Floating Notes' notepad.
     pub notes: crate::floating_notes::Notes,
     /// The fun plug-ins' own (`fun.rs`).
@@ -484,6 +486,9 @@ impl App {
         backcord_core::extras::set_stream_peek(layout.prefs.stream_peek.unwrap_or(false));
         backcord_core::extras::set_quote_image(layout.prefs.quote_image.unwrap_or(false));
         backcord_core::extras::set_search_here(layout.prefs.search_here.unwrap_or(false));
+        backcord_core::extras::set_search_files_here(
+            layout.prefs.search_files_here.unwrap_or(false),
+        );
         backcord_core::extras::set_pin_for_me(layout.prefs.pin_for_me.unwrap_or(false));
         backcord_core::extras::set_bookmark_folders(layout.prefs.bookmark_folders.unwrap_or(false));
         backcord_core::extras::set_role_colors_everywhere(
@@ -500,6 +505,8 @@ impl App {
         );
         backcord_core::extras::set_send_queue(layout.prefs.send_queue.unwrap_or(true));
         backcord_core::extras::set_original_images(layout.prefs.original_images.unwrap_or(true));
+        backcord_core::data_saver::set(layout.prefs.data_saver.unwrap_or(false));
+        crate::data_use::start(client.root(), layout.prefs.data_month.clone());
         backcord_core::extras::set_reverse_image_search(
             layout.prefs.reverse_image_search.unwrap_or(false),
         );
@@ -708,6 +715,7 @@ impl App {
             view_extras: Default::default(),
             text_tool: None,
             stream_proof: Default::default(),
+            game_rules: Default::default(),
             notes: Default::default(),
             fun: Default::default(),
             arranging: false,
@@ -1156,6 +1164,7 @@ impl App {
             Message::Composing(event) => crate::composing::update(self, event),
             Message::QuickTools(event) => crate::quick_tools::update(self, event),
             Message::StreamProof(event) => self.stream_proof_event(event),
+            Message::GameRules(event) => crate::game_rules::update(self, event),
             Message::Notes(event) => self.notes_event(event),
             Message::Fun(event) => crate::fun::update(self, event),
             Message::FreeLayout(event) => crate::free_layout::update(self, event),

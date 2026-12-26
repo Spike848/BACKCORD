@@ -177,7 +177,7 @@ fn quit_waits_for_what_is_on_its_way_and_puts_back_nothing_kept() {
     let (mut app, _folder) = in_general(0);
     app.client.apply(unsent(Delivery::Waiting));
     let _ = app.quit();
-    assert!(app.sendguard.leaving.is_none(), "the next start sends it");
+    assert!(app.sendguard.leaving.is_none(), "the next start shows it");
     app.client.apply(unsent(Delivery::Sending));
     let _ = app.quit();
     assert!(app.sendguard.leaving.is_some());
@@ -212,14 +212,39 @@ fn what_didnt_go_elsewhere_shows_over_the_composer() {
         }])));
     let _ = app.sync();
     // Its server was left: it can't go any more, only be let go.
-    assert!(shows(&app, "left behind") && shows(&app, "Cancel"));
-    assert!(!shows(&app, "Retry") && !shows(&app, "Go to"));
+    assert!(shows(&app, "left behind") && shows(&app, "Delete"));
+    assert!(!shows(&app, "Send again") && !shows(&app, "Go to"));
     // In a server still there, a thread that isn't listed included.
     super::change(&mut app, |state| {
         let server = std::sync::Arc::make_mut(&mut state.servers[0]);
         server.id = backcord_core::discord::server_id("10");
     });
-    assert!(shows(&app, "Retry") && !shows(&app, "Go to"));
+    assert!(shows(&app, "Send again") && !shows(&app, "Go to"));
+}
+
+/// What didn't go before BACKCORD closed says so in its conversation, with
+/// Send again and Delete.
+#[test]
+fn a_message_left_by_the_last_start_offers_send_again_and_delete() {
+    use backcord_core::chat::{ChatMessage, Delivery, Event as Told};
+    use std::sync::Arc;
+    let (mut app, _folder) = in_general(0);
+    app.client.apply(Told::Timeline {
+        room: "discord:10:11".into(),
+        messages: vec![Arc::new(ChatMessage {
+            item: "n:1".into(),
+            id: "1".into(),
+            body: "see you".into(),
+            own: true,
+            delivery: Delivery::Failed,
+            refused: Some("BACKCORD closed before it went.".into()),
+            ..ChatMessage::default()
+        })],
+    });
+    let _ = app.sync();
+    assert!(shows(&app, "Not sent. BACKCORD closed before it went."));
+    assert!(shows(&app, "Send again") && shows(&app, "Delete"));
+    assert!(!shows(&app, "Retry") && !shows(&app, "Cancel"));
 }
 
 #[test]

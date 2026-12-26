@@ -28,6 +28,8 @@ mod keybinds;
 mod notify;
 #[cfg(feature = "desktop")]
 mod paste;
+#[cfg(all(windows, feature = "desktop"))]
+mod power;
 #[cfg(feature = "desktop")]
 mod protocol;
 

@@ -6,6 +6,7 @@ use super::*;
 /// Voice's settings in `layout.json`, which the core is told of as the
 /// window opens ([`Voice::apply`]), and Settings' Voice & video changes.
 #[derive(Default, serde::Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
 pub struct Voice {
     pub noise_suppression: backcord_core::noise::Suppressor,

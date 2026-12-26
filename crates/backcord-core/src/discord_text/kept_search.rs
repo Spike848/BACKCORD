@@ -7,14 +7,25 @@
 //! channel that isn't loaded is noted, and its file changed before the next
 //! look, or as BACKCORD closes. What was deleted while BACKCORD was closed,
 //! or the switch off, is known only once its channel opens.
+//!
+//! Search Inside Files, a switch of its own, adds the text of files that's
+//! here already: the previews open now, and the text files Message Logger
+//! saved of deleted messages. No file is downloaded for it.
 
 use std::sync::{
     Mutex, PoisonError,
     atomic::{AtomicU64, Ordering},
 };
 
-use super::{channels::Channels, open_channel, render::hits_in, *};
-use crate::chat::SearchSort;
+use backcord_discord::cache::{FileLine, Held, HeldFile};
+
+use super::{
+    channels::Channels,
+    open_channel,
+    render::{hits_in, sent_id},
+    *,
+};
+use crate::chat::{FileHit, FilesFound, SearchSort};
 
 /// How many deletions and edits wait before the files are changed without a
 /// search asking for it.
@@ -132,13 +143,51 @@ pub(super) fn observe(event: &Live, discord: &Discord, channels: &mut Channels) 
     }
 }
 
+/// The previews' texts, and their messages: one scrolled back to may be older
+/// than those on disk.
+fn held_previews(channels: &mut Channels, previews: Vec<(String, usize, Arc<str>)>) -> Held {
+    let mut held = Held::default();
+    for (item, index, text) in previews {
+        let Some(id) = sent_id(&item) else {
+            continue;
+        };
+        let message = channels
+            .every_mut()
+            .find_map(|open| open.sent_message(&item).cloned());
+        if let Some(message) = message {
+            let files = held.files.entry(id.to_owned()).or_default();
+            if files.is_empty() {
+                held.messages.push(message);
+            }
+            files.push((index, HeldFile::Shown(text)));
+        }
+    }
+    held
+}
+
+/// `messages` as results.
+fn results(discord: &Discord, guild: &str, messages: &[Message]) -> Vec<SearchHit> {
+    let mut hits = hits_in(discord, guild, messages, &[]);
+    for (hit, message) in hits.iter_mut().zip(messages) {
+        hit.message.deleted = message.deleted;
+        // Their files by name: a picture would have to download.
+        for file in &mut hit.message.attachments {
+            file.image = false;
+            file.video = false;
+        }
+    }
+    hits
+}
+
 /// Looks for `query` in `place`, in `sort`'s order, among the messages kept
-/// of `rooms`; [`Event::FoundKept`] tells what it found.
+/// of `rooms` and, with Search Inside Files, in the text of `previews` and of
+/// the files saved; [`Event::FoundKept`] tells what it found.
 pub(super) fn search(
     discord: &Discord,
     channels: &mut Channels,
     (place, query, sort): (String, String, SearchSort),
     rooms: &[String],
+    previews: Vec<(String, usize, Arc<str>)>,
     events: &UnboundedSender<Event>,
 ) {
     let guild = discord::parse_room(&place)
@@ -164,6 +213,12 @@ pub(super) fn search(
         .filter(|(_, gone)| !gone.is_empty())
         .collect();
     let logger = crate::extras::message_logger();
+    let in_files = crate::extras::search_files_here();
+    let mut held = if in_files {
+        held_previews(channels, previews)
+    } else {
+        Held::default()
+    };
     let (discord, events) = (discord.clone(), events.clone());
     tokio::task::spawn_blocking(move || {
         for (channel, messages) in changes {
@@ -171,6 +226,13 @@ pub(super) fn search(
         }
         kept.settle();
         let still = kept.still_deleted();
+        // A deleted message shows only with Message Logger on.
+        if in_files && logger {
+            for (id, index, saved) in crate::message_log::saved_texts() {
+                let files = held.files.entry(id).or_default();
+                files.push((index, HeldFile::Saved(saved)));
+            }
+        }
         let by = match sort {
             SearchSort::Oldest => backcord_discord::search::Sort::Oldest,
             // How well each fits is Discord's to say.
@@ -185,19 +247,20 @@ pub(super) fn search(
                     .is_some_and(|gone| gone.contains(&message.order()))
         };
         let stop = || kept.latest.load(Ordering::Relaxed) != ticket;
-        let Some((found, words)) = discord.search_kept(&guild, &wanted, &query, by, shows, stop)
+        let asked = (query.as_str(), held);
+        let Some((found, words)) = discord.search_kept(&guild, &wanted, asked, by, shows, stop)
         else {
             return;
         };
-        let mut hits = hits_in(&discord, &guild, &found.messages, &[]);
-        for (hit, message) in hits.iter_mut().zip(&found.messages) {
-            hit.message.deleted = message.deleted;
-            // Their files by name: a picture would have to download.
-            for file in &mut hit.message.attachments {
-                file.image = false;
-                file.video = false;
-            }
-        }
+        let hits = results(&discord, &guild, &found.messages);
+        let (messages, lines): (Vec<Message>, Vec<FileLine>) = found.files.into_iter().unzip();
+        let in_files = results(&discord, &guild, &messages).into_iter().zip(lines);
+        let files = FilesFound {
+            total: found.in_files,
+            hits: in_files
+                .map(|(hit, FileLine { name, line })| FileHit { hit, name, line })
+                .collect(),
+        };
         let _ = events.send(Event::FoundKept {
             place,
             query,
@@ -205,6 +268,7 @@ pub(super) fn search(
             total: found.total,
             hits,
             words,
+            files,
         });
     });
 }

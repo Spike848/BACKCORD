@@ -137,7 +137,7 @@ pub(super) fn waiting_file() -> Option<PathBuf> {
 
 /// Takes the messages waiting to be sent for this process, until the file
 /// it returns is dropped: of several BACKCORDs on one folder, one keeps and
-/// sends them. None while another has them.
+/// shows them. None while another has them.
 pub fn hold_waiting() -> Option<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(false);

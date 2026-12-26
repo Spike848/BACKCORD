@@ -635,6 +635,26 @@ pub fn entries() -> Vec<Entry> {
     store().log.entries.clone()
 }
 
+/// The text files saved of deleted messages, each with its message's id, its
+/// place among its files and its name in the log's folder.
+pub(crate) fn saved_texts() -> Vec<(String, usize, String)> {
+    texts_of(&store().log.entries)
+}
+
+fn texts_of(entries: &[Entry]) -> Vec<(String, usize, String)> {
+    let mut texts = Vec::new();
+    for entry in entries {
+        for (index, file) in entry.files.iter().enumerate() {
+            if let Some(saved) = &file.saved
+                && crate::chat::is_text_file(&file.name)
+            {
+                texts.push((entry.id.clone(), index, saved.clone()));
+            }
+        }
+    }
+    texts
+}
+
 /// Whether the log was read for the account `me`.
 pub fn read_for(me: &str) -> bool {
     store().owner.as_deref() == Some(me)
@@ -1076,6 +1096,23 @@ mod tests {
             ghost_ping: false,
             antilog: None,
         }
+    }
+
+    #[test]
+    fn only_the_text_files_saved_are_there_to_search() {
+        let mut logged = entry("5", 1);
+        let file = |name: &str, saved: Option<&str>| LoggedFile {
+            name: name.into(),
+            saved: saved.map(Into::into),
+            ..logged.files[0].clone()
+        };
+        logged.files = vec![
+            file("cat.png", Some("5-0")),
+            file("notes.txt", Some("5-1")),
+            file("later.csv", None),
+        ];
+        let texts = vec![("5".to_owned(), 1, "5-1".to_owned())];
+        assert_eq!(texts_of(&[logged]), texts);
     }
 
     #[test]

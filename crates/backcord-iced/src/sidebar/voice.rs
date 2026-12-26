@@ -335,7 +335,8 @@ impl<'a> super::View<'a> {
                     tooltip(
                         mouse_area(self.cx.look.glyph(icon, 16, theme.secondary))
                             .interaction(iced::mouse::Interaction::Pointer)
-                            .on_press(message),
+                            .on_press(message)
+                            .by_keys(backcord_iced_kit::i18n::tr(tip), theme.text),
                         controls::tip(theme, backcord_iced_kit::i18n::tr(tip)),
                         tooltip::Position::Top,
                     )

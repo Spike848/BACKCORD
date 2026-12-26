@@ -522,7 +522,7 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   "Sending..." with Cancel while they upload. After a connection problem it
   shows "Not sent yet" and goes out by itself when sync recovers. Sync uses
   the SDK's offline mode, which keeps probing the homeserver. A refused
-  message shows "Not sent" with Retry. Queued messages can be cancelled, and
+  message shows "Not sent" with Send again and Delete. Queued messages can be cancelled, and
   they survive closing BACKCORD.
 - Save each room's draft in the encrypted session store, so drafts survive
   restarts. Sending clears the saved draft.

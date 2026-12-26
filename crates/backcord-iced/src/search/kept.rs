@@ -5,11 +5,17 @@
 //! here, and only those: a locked chat's words never show, whether Password
 //! Protect locks it, Discord does, or it asks first as an age-restricted or
 //! a spoiler channel; nor a message request's.
+//!
+//! Search Inside Files, a switch of its own, adds what's in the text of files
+//! BACKCORD has here already, "In files on this PC", each with the file's name
+//! and the line. It goes over Discord's first page too, which never looks
+//! there, and hides with the messages under Stream Proof.
 
 use backcord_core::{
     application::{Action, Search},
-    chat::{ChatRoom, SearchHit},
+    chat::{ChatRoom, FileHit, SearchHit},
     discord,
+    search_words::Words,
 };
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
@@ -20,6 +26,7 @@ use iced::{
 use crate::{
     app::{App, Message},
     ctx::Ctx,
+    elide::elide,
     fonts::BOLD,
     pictures::Icon,
     settings::look_plugins::locked_places,
@@ -77,19 +84,84 @@ pub(super) fn hits<'a>(app: &'a App, search: &'a Search) -> Vec<&'a SearchHit> {
     if !search.shows_kept() {
         return search.results.iter().collect();
     }
-    let state = app.client.state();
-    search
-        .kept
-        .hits
-        .iter()
-        .filter(|hit| {
-            state
-                .rooms
-                .iter()
-                .find(|room| room.id == hit.room)
-                .is_some_and(|room| may_show(app, room))
-        })
+    let hits = search.kept.hits.iter();
+    hits.filter(|hit| room_shows(app, &hit.room)).collect()
+}
+
+/// Whether what's kept of the room `id` may show now.
+fn room_shows(app: &App, id: &str) -> bool {
+    let mut rooms = app.client.state().rooms.iter();
+    rooms
+        .find(|room| room.id == id)
+        .is_some_and(|room| may_show(app, room))
+}
+
+/// Search Inside Files' results, over the first page: those of rooms that
+/// may show now, but for what Discord found as well.
+pub(super) fn in_files<'a>(app: &'a App, search: &'a Search) -> Vec<&'a FileHit> {
+    if search.page > 0
+        || search.kept.files.hits.is_empty()
+        || !backcord_core::extras::search_files_here()
+        || app.stream_hidden()
+    {
+        return Vec::new();
+    }
+    let found = |item: &str| search.results.iter().any(|hit| hit.message.item == item);
+    let files = search.kept.files.hits.iter();
+    files
+        .filter(|file| room_shows(app, &file.hit.room) && !found(&file.hit.message.item))
         .collect()
+}
+
+/// The file a result was found in, and its line with the words marked.
+pub(super) struct InFile {
+    name: String,
+    line: String,
+    marks: Vec<std::ops::Range<usize>>,
+}
+
+impl InFile {
+    pub(super) fn of(found: &FileHit, words: &Words) -> Self {
+        Self {
+            name: found.name.clone(),
+            line: found.line.clone(),
+            marks: words.marks(&found.line),
+        }
+    }
+
+    /// Under its message's card.
+    pub(super) fn view<'a>(&'a self, cx: Ctx<'a>) -> Element<'a, Message> {
+        let theme = cx.look.theme;
+        let mut spans: Vec<iced::advanced::text::Span<'a, &'a str>> = Vec::new();
+        let mut at = 0;
+        for mark in &self.marks {
+            spans.push(iced::widget::span(&self.line[at..mark.start]));
+            spans.push(
+                iced::widget::span(&self.line[mark.clone()])
+                    .background(theme.search_highlight)
+                    .border(crate::style::round(2)),
+            );
+            at = mark.end;
+        }
+        spans.push(iced::widget::span(&self.line[at..]));
+        column![
+            row![
+                cx.look.glyph(Icon::File, 14, theme.muted),
+                elide(self.name.as_str()).size(12).color(theme.muted),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+            crate::piece::Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
+                .size(13.0, 17.0)
+                .color(theme.secondary)
+                .fill()
+                .starts(false),
+        ]
+        .spacing(2)
+        .padding(iced::Padding::ZERO.left(12).right(12))
+        .width(Length::Fill)
+        .into()
+    }
 }
 
 /// The words the results shown highlight.
@@ -103,7 +175,6 @@ pub(super) fn words(search: &Search) -> &str {
 
 /// "On this PC" over the results kept here, and how many there are.
 pub(super) fn heading<'a>(cx: Ctx<'a>, search: &Search, shown: usize) -> Element<'a, Message> {
-    let theme = cx.look.theme;
     let kept = &search.kept;
     let note = if kept.loading {
         tr("Looking in the messages kept on this PC…").to_owned()
@@ -114,10 +185,33 @@ pub(super) fn heading<'a>(cx: Ctx<'a>, search: &Search, shown: usize) -> Element
     } else {
         tr("From the messages kept on this PC: Discord may have more.").to_owned()
     };
+    titled(cx, tr("On this PC"), note)
+}
+
+/// "In files on this PC" over the results Search Inside Files shows.
+pub(super) fn files_heading<'a>(
+    cx: Ctx<'a>,
+    search: &Search,
+    shown: usize,
+) -> Element<'a, Message> {
+    // Not counting those left out here, as of a room locked since.
+    let files = &search.kept.files;
+    let total = shown + (files.total as usize).saturating_sub(files.hits.len());
+    let note = if total > shown {
+        t(format!("The first {shown} of {total} found."))
+    } else {
+        tr("From the text of files BACKCORD already has here.").to_owned()
+    };
+    titled(cx, tr("In files on this PC"), note)
+}
+
+/// A heading over results kept here, and a note under it.
+fn titled<'a>(cx: Ctx<'a>, title: &'a str, note: String) -> Element<'a, Message> {
+    let theme = cx.look.theme;
     column![
         row![
             cx.look.glyph(Icon::Monitor, 16, theme.muted),
-            text(tr("On this PC"))
+            text(title)
                 .size(14)
                 .font(BOLD)
                 .color(theme.text)

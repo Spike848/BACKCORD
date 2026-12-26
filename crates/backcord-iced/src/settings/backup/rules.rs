@@ -437,6 +437,7 @@ const SAFE: &[&str] = &[
     "list_space",
     "notice_time",
     "speak_notifications",
+    "read_new_messages",
     "taskbar_places",
     "detailed_logs",
     "flaming_buttons",
@@ -512,6 +513,8 @@ const SAFE: &[&str] = &[
     "leave_alone_after",
     "gpu_low_power",
     "trim_memory",
+    "data_saver",
+    "battery_mode",
     "settings_copies",
     "close_to_tray",
     "multiple_windows",
@@ -519,6 +522,8 @@ const SAFE: &[&str] = &[
     "sync_discord_reads",
     "show_idle",
     "game_executables",
+    "per_game",
+    "per_game_rules",
     "status_while_playing",
     "playing_status",
     "ignored_activities",
@@ -532,6 +537,7 @@ const SAFE: &[&str] = &[
     "anonymous_names",
     "private_bookmarks",
     "search_here",
+    "search_files_here",
     "pin_for_me",
     "bookmark_folders",
     "anonli",
@@ -989,7 +995,8 @@ const ASK: &[&str] = &[
 
 /// Those that stay on this computer: what verified a person here, a
 /// picture's place on it, the addresses its own keys are sent to, the
-/// programs let send game invites, and the Activities let use an account.
+/// programs let send game invites, the Activities let use an account, and
+/// what it downloaded this month.
 /// App Lock's too: a file that turned it off or put it further away would do
 /// so without its password.
 const HERE: &[&str] = &[
@@ -1003,6 +1010,7 @@ const HERE: &[&str] = &[
     "image_framings",
     "rpc_inviters",
     "activity_grants",
+    "data_month",
 ];
 
 /// Whether `key` of `layout.json` is a map of plugins, each of its keys
@@ -1063,6 +1071,35 @@ fn named(key: &str, inner: Option<&str>) -> Option<Rule> {
 /// map of plugins `key`: nothing, unless it's named.
 pub fn rule(key: &str, inner: Option<&str>) -> Rule {
     named(key, inner).unwrap_or(Here)
+}
+
+/// Whether `key` of `layout.json` is named here, for the tests.
+#[cfg(test)]
+pub fn is_named(key: &str) -> bool {
+    family(key) || named(key, None).is_some()
+}
+
+/// The plugins of the map `key`, by their own keys, for the tests.
+#[cfg(test)]
+pub fn plugins_in(key: &str) -> Vec<&'static str> {
+    match key {
+        "risky_on" => crate::settings::Risky::ALL
+            .into_iter()
+            .map(|risky| risky.key())
+            .collect(),
+        "risky_text" => crate::settings::Risky::ALL
+            .into_iter()
+            .flat_map(|risky| risky.fields())
+            .map(|(field, ..)| *field)
+            .collect(),
+        _ => FAMILIES
+            .iter()
+            .chain(BATCHES)
+            .filter(|family| family.on == key || family.text == key)
+            .flat_map(|family| family.plugins)
+            .map(|(name, ..)| *name)
+            .collect(),
+    }
 }
 
 /// What a choice is about: the plugin `inner` belongs to, or the setting

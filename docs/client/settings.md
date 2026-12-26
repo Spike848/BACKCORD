@@ -94,7 +94,8 @@ out of its history (`copy_secret`).
   begun anew when the language or the pages listed change; `cargo test
   search_pages_cost -- --ignored --nocapture` prints what each costs. `ENTRIES` only
   adds other words for a setting ("autostart", "hotkey"), and settings a
-  page has at times.
+  page has at times (`sometimes`): once their page is laid out, those it
+  hasn't now, as Go back one version in a BACKCORD built by hand, aren't found.
   Pages come best first (its whole name, its start, a word's start, within
   it, other words, what it does), up to three settings under each, and up
   to six plug-ins under Plugins, each with the page it's on. A click on one
@@ -118,8 +119,9 @@ out of its history (`copy_secret`).
   (`saturation`, percent) over the theme's colours and the roles', never
   over pictures. Role colours (`role_colours`) are in names, on a dot next
   to them, or nowhere. Then Always underline links (`underline_links`),
-  marks on the switches (`switch_marks`), Color-blind mode and the
-  easy-reading font (below), the space between message groups
+  marks on the switches (`switch_marks`), Color-blind mode, the
+  easy-reading font (below), new messages read to a screen reader
+  (`read_new_messages`, off; see [the timeline](timeline.md)), the space between message groups
   (`group_space`), the density of the lists of channels, DMs and members
   (`list_space`: 4 px a row less or more), and, also elsewhere, the text's size, the zoom and which
   pictures move.
@@ -133,12 +135,12 @@ out of its history (`copy_secret`).
 - Easy-reading font (`easy_font`, off): the window's text in Open Sans, which
   BACKCORD has for Frutiger Aero (OFL), so nothing is downloaded. The Terminal
   theme keeps its monospace face, and Font Loader's font goes over it.
-- "Reset this page", at the end of Accessibility, Chat and Notifications
-  (`pages/page_reset.rs`): it asks first and says what stays, then takes the
-  page's own keys out of `layout.json` and applies what's then the first
-  value. The zoom, the sounds with their volumes and presets, the learned
-  words, the plug-ins on the page and what the Discord account keeps aren't
-  touched.
+- "Reset this page", at the end of Accessibility, Chat, Notifications and
+  Registered Games (`pages/page_reset.rs`): it asks first and says what
+  stays, then takes the page's own keys out of `layout.json` and applies
+  what's then the first value. The zoom, the sounds with their volumes and presets, the learned
+  words, the games named by hand, the activities shown, the plug-ins on the
+  page and what the Discord account keeps aren't touched.
 - Password & Security (`pages/account_security.rs`):
   Change Password; Multi-factor Authentication's security keys, each with
   when it was last used, Rename and Remove, and Open Discord for adding
@@ -330,7 +332,8 @@ out of its history (`copy_secret`).
   [the timeline](timeline.md)), boost gems in the member list, sharing that this account types
   (off, the core's typing commands go nowhere), mentioning those replied
   to, tracking taken out of links, and, off until turned on, Search on This PC
-  (`search_here`, see [search](../discord/people.md)), Pin for Me
+  (`search_here`, see [search](../discord/people.md)), Search Inside Files
+  under it (`search_files_here`, greyed while that is off), Pin for Me
   (`pin_for_me`) and Bookmark Folders (`bookmark_folders`, see
   [Bookmarks](../discord/messages.md#bookmarks)).
 - Notifications (desktop notifications on or off, in-app notifications,
@@ -480,7 +483,31 @@ out of its history (`copy_secret`).
   shows the theme from before, and a saved one's Delete asks once more.
   Performance (the same file) has the system title bar's switch, where
   BACKCORD can draw its own, and the profile switches, which the core is
-  told of.
+  told of. Its Data and battery group (`pages/advanced.rs`,
+  `performance_tweaks`) has two switches, each off unless turned on:
+  - Data Saver (`data_saver`, `backcord_core::data_saver`) stands over the
+    person's own choices and changes none, so off they count again. A
+    message's previews come as stills at half their width and height from
+    the media proxy (`data_saver::lighter`), unless the whole one is on disk;
+    a GIF shows its still, with the GIF mark, and plays in the viewer once
+    clicked, videos wait for a click as ever, and moving avatars and
+    decorations not fetched yet stay still. The viewer takes the proxy's
+    copy though Original Images is on. What's fetched ahead (emoji,
+    stickers, server icons, the Shop, favourite GIFs, a picture under the
+    pointer) waits until it's off. Cameras are asked for (op 15) at 360
+    lines at most, or the received quality limit's when lower; streams come
+    at their streamer's quality whatever a viewer asks, so they're left as
+    they are, as are avatars' sizes and the GIF picker. Turned off, the
+    open channel and the thread beside it ask for their previews whole at
+    once (`Wake::Saver`), the lighter ones showing until those come; a
+    lighter one still on its way then isn't kept in the whole one's place. Under it a line says what was
+    downloaded this session and this month: files, Discord's answers, the
+    gateway, calls and the streams watched (`backcord_discord::data_use`),
+    not updates, plug-ins or web pages. It's counted on this computer
+    whether Data Saver is on or not; the month is `data_month`, written
+    each 50 MB and as BACKCORD ends (`data_use.rs`).
+  - Battery mode (`battery_mode`, on Windows): see
+    [the window](window.md).
 - Blocked accounts (`Section::Discord` in the code): linking, as the
   sign-in screen's panel, while none is linked; then Unlink in a build
   with Matrix, blocked people's messages hidden, and those blocked, with
@@ -516,7 +543,10 @@ out of its history (`copy_secret`).
 - Registered Games: sharing the game played (Discord keeps it), Status while
   playing (`status_while_playing`, off unless turned on, and
   `playing_status`: Do Not Disturb, Idle or Invisible, Do Not Disturb
-  unless chosen), ACTIVITIES SHOWN, Ignore Activities' list of the games
+  unless chosen), Per-game settings (`per_game`, off unless turned on, and
+  `per_game_rules`: a row a game, added from those seen this run or named
+  by hand; see [the window](window.md#the-window-and-the-desktop)),
+  ACTIVITIES SHOWN, Ignore Activities' list of the games
   and activities seen this run and those listed, each with a switch
   (`ignored_activities`, or with Show only the ones turned on,
   `only_allowed_activities`, `allowed_activities`), see
@@ -620,12 +650,12 @@ out of its history (`copy_secret`).
     file, or the credential store gives no key), a message, an edit or a
     forward's note in the clear isn't sent to any Discord chat whose
     password isn't known, and says why (`security::unsealed_refusal`); they're
-    read again every 15 seconds. One the last start left waiting doesn't go
-    by itself then either: it shows as not sent, with Retry.
+    read again every 15 seconds. One the last start left never goes by
+    itself: it shows as not sent, with Send again.
     One written before its chat's password was set, and still waiting (Undo
     Send, a slowmode, no connection, its files uploading), isn't sent in the
     clear either (`security::written_clear`, `unless_sealed`): sent again,
-    with Retry too (`Pending::seal`), it's encrypted, or stays unsent and
+    with Send again too (`Pending::seal`), it's encrypted, or stays unsent and
     says so when that makes it too long for Discord. A GIF picked goes as its
     public link, not encrypted.
     IRC Bridge, Folder Mirror's text files, the headless panel, `backcord

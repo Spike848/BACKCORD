@@ -27,6 +27,7 @@ use crate::{
     after,
     app::{App, Message},
     fonts::{BOLD, MEDIUM},
+    widgets::press::ByKeys as _,
 };
 
 /// A card's picture's width, and the tallest its words are: three lines, a
@@ -308,7 +309,8 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
                 },
                 ..button::Style::default()
             })
-            .on_press(message(Event::Dismiss(card.id)));
+            .on_press(message(Event::Dismiss(card.id)))
+            .by_keys(backcord_iced_kit::i18n::tr("Dismiss"), ink);
         let mut face = row![].spacing(8).align_y(Alignment::Start);
         if let Some(picture) = card
             .picture
@@ -344,7 +346,8 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
                     ..button::Style::default()
                 }
             })
-            .on_press(message(Event::Open(card.id)));
+            .on_press(message(Event::Open(card.id)))
+            .by_keys(card.title.as_str(), ink);
         let card = backcord_iced_kit::widgets::motion::arrive(
             crate::web_video::cover(card),
             since,

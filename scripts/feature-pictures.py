@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Draws docs/images/funzioni/*.svg, the pictures of docs/FUNZIONI.md's tables.
+"""Draws docs/images/funzioni/*.svg, the pictures of docs/FUNZIONI.md's tables,
+and writes how many features it lists in its title and in the README.
 
     scripts/feature-pictures.py            draws those that changed
     scripts/feature-pictures.py --check    changes nothing; exits 1 when one
-                                           is older than its table
+                                           is older than its table, or the
+                                           number isn't the rows'
 
 Each picture's file and title are the ones its `<img>` in FUNZIONI.md names,
-and its rows those of the table under it.
+and its rows those of the table under it. A feature is a row whose name is in
+bold, in any table, the news of the version at the top included.
 """
 
 import html
@@ -18,6 +21,7 @@ from pathlib import Path
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 LIST = DOCS / "FUNZIONI.md"
 PICTURES = DOCS / "images" / "funzioni"
+README = DOCS.parent / "README.md"
 
 # How many characters of a name and of what it does fit in a line, and how
 # tall a line is.
@@ -41,6 +45,32 @@ def tables(text):
             if row:
                 rows.append((row[1], row[2].replace("\\|", "|")))
     return found
+
+
+def counted():
+    """The list and the README, each with its bytes and those with the number
+    of features the list has now. Bytes, so the line ends stay as they are."""
+    listed = LIST.read_bytes()
+    count = str(len(re.findall(rb"^\| \*\*", listed, re.M))).encode()
+    readme = README.read_bytes()
+    return [
+        (
+            LIST,
+            listed,
+            re.sub(
+                rb"\A(# Tutte le funzioni \()\d+", rb"\g<1>" + count, listed
+            ),
+        ),
+        (
+            README,
+            readme,
+            re.sub(
+                rb'(docs/FUNZIONI\.md">[^\n\d]*)\d+(?= funzioni)',
+                rb"\g<1>" + count,
+                readme,
+            ),
+        ),
+    ]
 
 
 def esc(text):
@@ -157,6 +187,12 @@ def main():
     if sys.argv[1:] and not check:
         sys.exit(__doc__)
     old = []
+    for path, kept, now in counted():
+        if kept == now:
+            continue
+        old.append(path.name)
+        if not check:
+            path.write_bytes(now)
     for name, (title, rows) in tables(LIST.read_text(encoding="utf-8")).items():
         picture = PICTURES / name
         drawn = render(title, rows).encode()
@@ -168,7 +204,7 @@ def main():
         if not check:
             picture.write_bytes(drawn)
     for name in old:
-        print(f"{name}: {'older than its table' if check else 'drawn'}")
+        print(f"{name}: {'older than its table' if check else 'written'}")
     if check and old:
         sys.exit("Run scripts/feature-pictures.py")
 

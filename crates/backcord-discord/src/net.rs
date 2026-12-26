@@ -814,15 +814,13 @@ async fn lookup(server: &str, host: &str) -> anyhow::Result<Vec<IpAddr>> {
         url.query_pairs_mut()
             .append_pair("name", host)
             .append_pair("type", kind);
-        let answer = doh_client()
+        let answer = doh_client()?
             .get(url)
             .header("accept", "application/dns-json")
             .send()
             .await?
-            .error_for_status()?
-            .bytes()
-            .await?;
-        let answer: serde_json::Value = serde_json::from_slice(&answer)?;
+            .error_for_status()?;
+        let answer = dns_answer(answer).await?;
         // A failed lookup (SERVFAIL and the like) still comes as HTTP 200,
         // with no answer: an error, not "no address".
         if let Some(status) = answer["Status"].as_u64()
@@ -856,20 +854,41 @@ async fn lookup(server: &str, host: &str) -> anyhow::Result<Vec<IpAddr>> {
     Ok(found)
 }
 
+/// What the encrypted DNS answered. A DNS message is at most 64 KiB, and its
+/// JSON a few times that.
+async fn dns_answer(answer: reqwest::Response) -> anyhow::Result<serde_json::Value> {
+    const LARGEST: usize = 1024 * 1024;
+    let answer = crate::file_fetch::read(answer, LARGEST).await?;
+    Ok(serde_json::from_slice(&answer)?)
+}
+
 /// The client that asks the encrypted DNS: through the proxy, if any, and
-/// the system's lookups for a server named rather than numbered.
-fn doh_client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
+/// the system's lookups for a server named rather than numbered. Over HTTPS
+/// alone, also where a redirect leads: the names asked would show otherwise.
+/// Without one no name is asked: a client of another kind would go around the
+/// proxy.
+fn doh_client() -> anyhow::Result<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    let client = CLIENT.get_or_init(|| {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let mut builder = until_opened(reqwest::Client::builder().timeout(Duration::from_secs(8)));
+        let mut builder = until_opened(
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(8))
+                .https_only(true),
+        );
         if blocked() {
             builder = builder.proxy(dead());
         } else if let Some(address) = proxy() {
             builder = builder.proxy(reqwest::Proxy::all(address.trim()).unwrap_or_else(|_| dead()));
         }
-        builder.build().unwrap_or_default()
-    })
+        builder
+            .build()
+            .inspect_err(|error| tracing::error!(%error, "no client for the encrypted DNS"))
+            .ok()
+    });
+    client
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("the encrypted DNS can't be asked"))
 }
 
 /// reqwest's lookups, over the encrypted DNS.
@@ -1054,9 +1073,62 @@ pub(crate) fn percent_decode(part: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// For the tests that read BACKCORD's own code.
+#[cfg(test)]
+pub(crate) use tests::sources;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_dns_answer_without_end_is_left() {
+        use crate::file_fetch::{Unread, endless, ends};
+        let answer = endless("200 OK").await.send().await.unwrap();
+        let error = ends(dns_answer(answer)).await.unwrap_err();
+        assert!(matches!(error.downcast_ref(), Some(Unread::TooLarge)));
+    }
+
+    /// Every source of BACKCORD's, but for the tests': its path, with `/`,
+    /// and its code without any space.
+    pub(crate) fn sources() -> Vec<(String, String)> {
+        fn find(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|name| name != "tests") {
+                        find(&path, found);
+                    }
+                } else if path.extension().is_some_and(|kind| kind == "rs")
+                    && path.file_name().is_some_and(|name| name != "tests.rs")
+                {
+                    found.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = Vec::new();
+        find(&root.join("src"), &mut files);
+        for each in std::fs::read_dir(root.join("crates")).unwrap() {
+            let source = each.unwrap().path().join("src");
+            if source.is_dir() {
+                find(&source, &mut files);
+            }
+        }
+        assert!(files.len() > 100, "the sources are there");
+        files
+            .into_iter()
+            .map(|file| {
+                let text: String = std::fs::read_to_string(&file)
+                    .unwrap()
+                    .split_whitespace()
+                    .collect();
+                // A file's own tests come last.
+                let code = text.split("#[cfg(test)]modtests{").next().unwrap_or("");
+                (file.to_string_lossy().replace('\\', "/"), code.to_owned())
+            })
+            .collect()
+    }
 
     /// The addresses were tried one after the other: a silent one held up
     /// those that worked until the gateway gave up connecting.
@@ -1306,42 +1378,11 @@ mod tests {
             ("backcord-core/src/session/", "Matrix's"),
             ("backcord-core/src/voice_demo.rs", "Matrix's"),
         ];
-        fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(folder).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    if path.file_name().is_some_and(|name| name != "tests") {
-                        sources(&path, found);
-                    }
-                } else if path.extension().is_some_and(|kind| kind == "rs")
-                    && path.file_name().is_some_and(|name| name != "tests.rs")
-                {
-                    found.push(path);
-                }
-            }
-        }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut files = Vec::new();
-        sources(&root.join("src"), &mut files);
-        for each in std::fs::read_dir(root.join("crates")).unwrap() {
-            let source = each.unwrap().path().join("src");
-            if source.is_dir() {
-                sources(&source, &mut files);
-            }
-        }
-        assert!(files.len() > 100, "the sources are there");
         let mut around = Vec::new();
-        for file in files {
-            let name = file.to_string_lossy().replace('\\', "/");
+        for (name, code) in sources() {
             if OTHERS.iter().any(|(other, _)| name.contains(other)) {
                 continue;
             }
-            let text: String = std::fs::read_to_string(&file)
-                .unwrap()
-                .split_whitespace()
-                .collect();
-            // A file's own tests come last.
-            let code = text.split("#[cfg(test)]modtests{").next().unwrap_or("");
             for made in [
                 "Client::builder()",
                 "ClientBuilder::new()",

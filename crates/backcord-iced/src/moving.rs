@@ -3,10 +3,13 @@
 //! in Themes. The core keeps its pictures ([`Boomerang`]); a thread turns
 //! the one due into the renderer's, and the widget draws the newest there
 //! is, so the window never waits for one. It holds still with Reduce Motion,
-//! in Game Mode and while the other moving pictures do, and asks for no frame while it's out of view.
+//! in Game Mode and while the other moving pictures do, and asks for no frame while
+//! it's out of view. With the GPU each picture takes the last one's place without
+//! the rest of the window drawn (`swaps.rs`).
 
 use std::{
     path::PathBuf,
+    rc::Rc,
     sync::{
         Arc, Mutex,
         mpsc::{SyncSender, sync_channel},
@@ -26,12 +29,17 @@ use iced::{
     window,
 };
 
-use crate::widgets::{Renderer, game_mode, motion::reduce_motion};
+use crate::{
+    swaps::{self, Name, Step},
+    widgets::{Renderer, game_mode, motion::reduce_motion, sparing},
+};
 
 /// How often it asks for a frame, and with the processor drawing, which
 /// draws the whole window again for each.
 const EVERY: Duration = Duration::from_millis(33);
 const SLOW: Duration = Duration::from_millis(100);
+/// And while Battery mode spares the battery: half as often.
+const SPARED: Duration = Duration::from_millis(66);
 /// The longest it goes without a look at what's due.
 const LONGEST: Duration = Duration::from_millis(500);
 
@@ -117,6 +125,11 @@ impl Moving {
         })))
     }
 
+    /// How its windows know it.
+    fn name(&self) -> Name {
+        Name::Own(Arc::as_ptr(&self.0) as usize)
+    }
+
     /// Whether one of its pictures was made, which shows from then on, held
     /// still or not: what stood in for it shows no more.
     pub fn begun(&self) -> bool {
@@ -166,6 +179,27 @@ impl Moving {
             still,
             plays,
         })
+    }
+}
+
+/// One drawn in a window by the GPU, for its next pictures to take the place
+/// of `drawn`.
+struct Playback {
+    moving: Moving,
+    /// What showed as the window was drawn: it stays until one is made.
+    drawn: Handle,
+}
+
+impl swaps::Source for Playback {
+    fn step(&self, now: Instant) -> Step {
+        let every = if sparing() { SPARED } else { EVERY };
+        Step::Next(Some(now + self.moving.ask(now, every)))
+    }
+
+    fn shown(&self) -> Option<Handle> {
+        let made = self.moving.0.made.lock().expect("the picture");
+        let made = made.as_ref().map(|(_, handle)| handle.clone());
+        Some(made.unwrap_or_else(|| self.drawn.clone()))
     }
 }
 
@@ -221,13 +255,17 @@ impl<M> Widget<M, Theme, Renderer> for Cover {
             && !game_mode()
             && viewport.intersects(&layout.bounds())
         {
-            let every = if backcord_iced_kit::renderer::gpu() {
-                EVERY
-            } else {
+            let every = if !backcord_iced_kit::renderer::gpu() {
                 SLOW
+            } else if sparing() {
+                SPARED
+            } else {
+                EVERY
             };
-            let wait = self.moving.ask(*now, every);
-            shell.request_redraw_at(*now + wait);
+            let due = *now + self.moving.ask(*now, every);
+            if let Some(due) = swaps::asks(|| self.moving.name(), due) {
+                shell.request_redraw_at(due);
+            }
         }
     }
 
@@ -254,6 +292,12 @@ impl<M> Widget<M, Theme, Renderer> for Cover {
         let Some(handle) = made.or_else(|| self.still.clone()).or_else(first) else {
             return;
         };
+        swaps::drew(self.moving.name(), &handle, || {
+            Rc::new(Playback {
+                moving: self.moving.clone(),
+                drawn: handle.clone(),
+            })
+        });
         let room = layout.bounds();
         renderer.draw_image(
             raster::Image {
@@ -311,5 +355,36 @@ mod tests {
         moving.ask(start + Duration::from_secs(60), EVERY);
         assert!(!first(), "one made shows from now on");
         assert_eq!(moving.0.clock.lock().expect("the clock").1, LONGEST);
+    }
+
+    /// Each picture made takes the last one's place: the window isn't drawn
+    /// whole, but where the still it began with was of another size.
+    #[test]
+    fn it_plays_with_no_whole_frame() {
+        let gif = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testing/fixtures/gifs/hello.gif"
+        );
+        let read = Boomerang::read(std::path::Path::new(gif), 90, 90, |_, _, _| {});
+        let moving = Moving::play(read.expect("it moves")).expect("it plays");
+        let first = moving.0.first.lock().expect("the first picture").clone();
+        let first = first.expect("none was made yet");
+        let start = Instant::now();
+        let frame = |drawn: &Handle| {
+            let source = Rc::new(Playback {
+                moving: moving.clone(),
+                drawn: drawn.clone(),
+            });
+            swaps::rehearsed(moving.name(), drawn, source, start)
+        };
+        assert!(frame(&first).is_some(), "no whole frame");
+        let until = Instant::now() + Duration::from_secs(5);
+        while !moving.begun() {
+            assert!(Instant::now() < until, "none came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(frame(&first), Some(true), "it takes its place");
+        let still = Handle::from_rgba(1, 1, vec![0; 4]);
+        assert_eq!(frame(&still), None, "of another size");
     }
 }

@@ -1,38 +1,51 @@
 //! The messages waiting to be sent: those with no connection, those behind
 //! one, and those Send Queue holds back. They're kept on disk encrypted for
 //! the login (`backcord_discord::cache::waiting`), as the drafts are, so
-//! quitting BACKCORD loses none: the next start shows them waiting and sends
-//! them once Discord connects, up to [`LONGEST`] after they were written, or
-//! after the slowmode they waited out. Those that failed are kept too, and
-//! only go again when the person says so.
+//! quitting BACKCORD loses none. The next start shows them as not sent, as
+//! it does those that failed: it could be hours later, so none goes again
+//! until the person says so. When only the chat starts again, in the same
+//! process, those that never went wait on instead ([`PROCESS`]).
 //!
-//! What's on disk to be sent is never on its way to Discord: a message
+//! What's on disk as not gone is never on its way to Discord: a message
 //! leaves it before it goes, and only comes back when nothing answered. One
-//! that was on disk, or goes with files, is there as failed while it's on its
-//! way, and any other is as BACKCORD closes, since Discord may have it. So
-//! none goes twice by itself, and a crash loses none that takes long.
+//! that was on disk, goes with files or has had no answer for
+//! [`ANSWERED_WITHIN`] is there as one Discord may have while it's on its
+//! way, and any other is as BACKCORD closes or Windows signs out. So a crash
+//! loses none that takes longer than that, and none is written that doesn't.
 
 use std::{
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use backcord_discord::api::Lost;
 use tokio::sync::{mpsc::UnboundedSender, watch};
 
 use super::{Done, open_channel::PendingFile};
-use crate::chat::{SendOptions, UNANSWERED, VoiceClip};
+use crate::chat::{STOPPED_UNANSWERED, SendOptions, UNANSWERED, VoiceClip, may_have_gone};
+
+/// This run of BACKCORD, by a random id kept with what it writes: a process
+/// id may be another program's, or a later BACKCORD's.
+static PROCESS: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
 
 /// The longest a message waits before it fails, so one written long ago
 /// doesn't go unexpectedly.
 pub(super) const LONGEST: Duration = Duration::from_secs(60 * 60);
 
+/// How long Discord has to answer a message before it's kept on disk too:
+/// most are answered sooner and cost no write. The room's draft on disk still
+/// has the text meanwhile, as it's cleared a second after typing rests.
+const ANSWERED_WITHIN: Duration = Duration::from_millis(500);
+
 /// Why one that waited longer wasn't sent.
 pub(super) const TOO_LATE: &str = "It waited too long for a connection.";
 
-/// Why one whose files aren't as they were when BACKCORD closed waits for
-/// Retry.
+/// Why one that was still to go as BACKCORD closed wasn't sent.
+pub(super) const CLOSED: &str = "BACKCORD closed before it went.";
+
+/// Why one whose files aren't as they were when BACKCORD closed wasn't sent.
 const FILES_CHANGED: &str = "Its file changed or is gone, so it wasn't sent by itself.";
 
 /// How long until the file is written once more, when it couldn't be.
@@ -151,13 +164,18 @@ pub struct Waiting {
     /// milliseconds.
     #[serde(default)]
     after: Option<u64>,
-    /// Not sent by itself after then, in Unix milliseconds.
+    /// Not sent by itself after then, in Unix milliseconds, while the
+    /// BACKCORD it was written in runs.
     until: u64,
     /// Why it wasn't sent: it only goes again with Retry.
     #[serde(default)]
     failed: Option<String>,
     #[serde(default)]
     files: Vec<KeptFile>,
+    /// The [`PROCESS`] it was sent in; none in a file an older BACKCORD
+    /// wrote.
+    #[serde(default)]
+    process: Option<String>,
 }
 
 impl Waiting {
@@ -186,6 +204,7 @@ impl Waiting {
             until: unix_ms(from + LONGEST),
             failed: None,
             files: Vec::new(),
+            process: Some(PROCESS.clone()),
         }
     }
 
@@ -202,30 +221,62 @@ impl Waiting {
         self.files.iter().map(KeptFile::pending).collect()
     }
 
-    /// Why it doesn't go by itself after a start: it failed before, waited
-    /// too long, or its files aren't the same.
+    /// Why it shows as not sent once it's read again: it failed before, its
+    /// files aren't the same, BACKCORD closed first or it waited too long.
+    /// None for one this process wrote that never went and has time left:
+    /// only the chat started again, and it waits on.
     pub(super) fn why_not(&self) -> Option<String> {
-        if self.failed.is_some() {
-            return self.failed.clone();
-        }
-        if self.left().is_none() {
-            return Some(TOO_LATE.to_owned());
+        let here = self.process.as_ref() == Some(&*PROCESS);
+        if let Some(why) = &self.failed {
+            // BACKCORD didn't close.
+            let why = if here && why == UNANSWERED {
+                STOPPED_UNANSWERED
+            } else {
+                why
+            };
+            return Some(why.to_owned());
         }
         let changed = self
             .files
             .iter()
             .any(|file| stamp(Path::new(&file.path)) != Some((file.size, file.modified)));
-        changed.then(|| FILES_CHANGED.to_owned())
+        let why = if changed {
+            FILES_CHANGED
+        } else if !here {
+            CLOSED
+        } else if self.left().is_none() {
+            TOO_LATE
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
     }
 
-    /// Whether it had failed already when it was kept.
-    pub(super) fn had_failed(&self) -> bool {
-        self.failed.is_some()
+    /// How long it may still wait: none once that's over.
+    pub(super) fn left(&self) -> Option<Duration> {
+        let now = unix_ms(SystemTime::now());
+        let left = self.until.saturating_sub(now);
+        // A clock set back doesn't make it wait longer.
+        let held = self.after.map_or(0, |after| after.saturating_sub(now));
+        let most = LONGEST.saturating_add(Duration::from_millis(held));
+        (left > 0).then(|| Duration::from_millis(left).min(most))
     }
 
     /// It may wait for `left` alone.
     pub(super) fn wait_only(&mut self, left: Duration) {
         self.until = unix_ms(SystemTime::now() + left);
+    }
+
+    /// As another run of BACKCORD left it.
+    #[cfg(test)]
+    pub(super) fn by_another_run(mut self) -> Self {
+        self.process = Some("another".into());
+        self
+    }
+
+    /// Whether it had failed already when it was kept.
+    pub(super) fn had_failed(&self) -> bool {
+        self.failed.is_some()
     }
 
     pub(super) fn options(&self) -> SendOptions {
@@ -240,16 +291,6 @@ impl Waiting {
             replaces: self.replaces,
             gif: self.gif,
         }
-    }
-
-    /// How long it may still wait: none once that's over.
-    pub(super) fn left(&self) -> Option<Duration> {
-        let now = unix_ms(SystemTime::now());
-        let left = self.until.saturating_sub(now);
-        // A clock set back doesn't make it wait longer.
-        let held = self.after.map_or(0, |after| after.saturating_sub(now));
-        let most = LONGEST.saturating_add(Duration::from_millis(held));
-        (left > 0).then(|| Duration::from_millis(left).min(most))
     }
 }
 
@@ -282,6 +323,11 @@ struct Entry {
     /// It can be kept: one whose sender hears how it ended and keeps it
     /// itself only holds back those behind it.
     keeps: bool,
+    /// It's kept even while it's to go: Discord hasn't answered it for a
+    /// while ([`ANSWERED_WITHIN`]), or it was on disk already.
+    slow: bool,
+    /// An earlier try got no answer: Discord may have it, even as it waits.
+    unsure: bool,
 }
 
 #[derive(Default)]
@@ -309,25 +355,27 @@ impl List {
             message,
             stage,
             keeps,
+            slow,
+            unsure,
         } in &self.entries
         {
             let room = message.room.as_str();
             let waits = match stage {
                 Stage::Waits => true,
-                Stage::Behind => over || rooms.contains(room),
+                Stage::Behind => over || *slow || rooms.contains(room),
                 Stage::Going { .. } | Stage::Failed => false,
             };
             // Files may take long to go, and those behind them wait on.
-            let slow = !*keeps || !message.files.is_empty();
+            let slow = *slow || !*keeps || !message.files.is_empty();
             if waits || matches!(stage, Stage::Going { again } if *again || slow) {
                 rooms.insert(room);
             }
             if !*keeps {
                 continue;
             }
-            if waits || *stage == Stage::Failed {
+            if *stage == Stage::Failed || waits && !*unsure {
                 waiting.push(message.clone());
-            } else if matches!(stage, Stage::Going { again } if over || *again || slow) {
+            } else if waits || matches!(stage, Stage::Going { again } if over || *again || slow) {
                 waiting.push(Waiting {
                     failed: Some(UNANSWERED.to_owned()),
                     ..message.clone()
@@ -343,11 +391,11 @@ impl List {
             .find(|entry| entry.message.nonce == nonce)
     }
 
+    /// Its turn is after those already there, one sent again too.
     fn put(&mut self, new: Entry) {
-        match self.entry(&new.message.nonce) {
-            Some(entry) => *entry = new,
-            None => self.entries.push(new),
-        }
+        self.entries
+            .retain(|entry| entry.message.nonce != new.message.nonce);
+        self.entries.push(new);
     }
 
     /// Whether what waits now isn't what's kept, and can be.
@@ -357,6 +405,53 @@ impl List {
 
     fn keeps(&self, nonce: &str) -> bool {
         self.kept.iter().any(|kept| kept.nonce == nonce)
+    }
+
+    /// Takes in what was `left`, before those written since. What the last
+    /// start left doesn't go by itself, so it holds nothing back.
+    fn take_in(&mut self, left: &[Waiting]) {
+        self.kept = left.to_vec();
+        let since = std::mem::take(&mut self.entries);
+        self.entries = left
+            .iter()
+            .map(|message| Entry {
+                message: message.clone(),
+                stage: if message.why_not().is_some() {
+                    Stage::Failed
+                } else {
+                    Stage::Waits
+                },
+                keeps: true,
+                slow: true,
+                unsure: false,
+            })
+            .chain(since)
+            .collect();
+    }
+}
+
+/// The messages being sent while an account is linked, for [`flush`], with
+/// the login's files they go to.
+static OPEN: Mutex<Vec<(Weak<Mutex<List>>, u64)>> = Mutex::new(Vec::new());
+
+/// Writes every message not answered yet, as BACKCORD ends without closing:
+/// Windows signs out or shuts down.
+pub fn flush() {
+    let open: Vec<Sends> = lock(&OPEN)
+        .iter()
+        .filter_map(|(list, session)| {
+            Some(Sends {
+                list: list.upgrade()?,
+                here: None,
+                session: *session,
+            })
+        })
+        .collect();
+    for sends in open {
+        for entry in &mut lock(&sends.list).entries {
+            entry.slow = true;
+        }
+        sends.save(false);
     }
 }
 
@@ -371,15 +466,55 @@ pub(super) struct Sends {
 }
 
 impl Sends {
-    /// A message starts being sent, or, `waits` said, waits as the last
-    /// start left it. One that doesn't keep only holds back those behind it.
-    pub(super) fn add(&self, message: Waiting, keeps: bool, waits: bool) {
-        lock(&self.list).put(Entry {
-            message,
-            stage: if waits { Stage::Waits } else { Stage::Behind },
-            keeps,
-        });
+    /// A message starts being sent. One that doesn't keep only holds back
+    /// those behind it.
+    pub(super) fn add(&self, message: Waiting, keeps: bool) {
+        let nonce = message.nonce.clone();
+        {
+            let mut list = lock(&self.list);
+            // One sent again stays on disk: it would be nowhere until
+            // Discord answered.
+            let mut slow = list.keeps(&nonce);
+            let mut unsure = false;
+            if let Some(before) = list.entry(&nonce) {
+                slow |= before.stage == Stage::Failed;
+                let failed = before.message.failed.as_deref();
+                unsure = before.unsure || failed.is_some_and(may_have_gone);
+            }
+            list.put(Entry {
+                message,
+                stage: Stage::Behind,
+                keeps,
+                slow,
+                unsure,
+            });
+        }
         self.save_soon();
+        let sends = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(ANSWERED_WITHIN).await;
+            sends.unanswered(&nonce);
+        });
+    }
+
+    /// Discord hasn't answered it for a while: it's kept until it does, so a
+    /// crash doesn't lose it.
+    fn unanswered(&self, nonce: &str) {
+        match lock(&self.list).entry(nonce) {
+            Some(entry) => entry.slow = true,
+            None => return,
+        }
+        self.save_soon();
+    }
+
+    /// A try of it was `lost`: from one that got no answer on, it's kept as
+    /// one Discord may have.
+    pub(super) fn lost(&self, nonce: &str, lost: Lost) {
+        if lost == Lost::Unsure
+            && let Some(entry) = lock(&self.list).entry(nonce)
+        {
+            entry.unsure = true;
+        }
     }
 
     /// It waits, for `left` at most, and with `after` until then at least.
@@ -392,11 +527,11 @@ impl Sends {
         self.save_soon();
     }
 
-    /// It's about to go to Discord: no longer on disk as one to send first.
-    /// False when it must not, as the account left and the next start sends
-    /// it.
+    /// It's about to go to Discord: no longer on disk as one that never
+    /// went first. False when it must not, as the account left and the next
+    /// start shows it as not sent.
     pub(super) async fn going(&self, nonce: &str) -> bool {
-        let goes_by_itself = {
+        let as_not_gone = {
             let mut list = lock(&self.list);
             if list.over {
                 return !list.keeps(nonce);
@@ -412,8 +547,8 @@ impl Sends {
                     .iter()
                     .any(|kept| kept.nonce == nonce && kept.failed.is_none())
         };
-        if !goes_by_itself {
-            // Nothing there would send it again: it needn't wait for that.
+        if !as_not_gone {
+            // Nothing there says it never went: it needn't wait for that.
             self.save_soon();
             return true;
         }
@@ -546,22 +681,7 @@ impl Sends {
             return Some(Vec::new());
         }
         list.hold = Some(hold);
-        list.kept.clone_from(&left);
-        // Before those written since.
-        let since = std::mem::take(&mut list.entries);
-        list.entries = left
-            .iter()
-            .map(|message| Entry {
-                message: message.clone(),
-                stage: if message.had_failed() {
-                    Stage::Failed
-                } else {
-                    Stage::Waits
-                },
-                keeps: true,
-            })
-            .chain(since)
-            .collect();
+        list.take_in(&left);
         Some(left)
     }
 }
@@ -576,14 +696,16 @@ pub(super) struct Keeper {
 impl Default for Keeper {
     fn default() -> Self {
         let (here, seen) = watch::channel(());
-        Self {
-            sends: Sends {
-                list: Arc::default(),
-                here: Some(seen),
-                session: backcord_discord::cache::current_session(),
-            },
-            _here: here,
-        }
+        let sends = Sends {
+            list: Arc::default(),
+            here: Some(seen),
+            session: backcord_discord::cache::current_session(),
+        };
+        let mut open = lock(&OPEN);
+        open.retain(|(list, _)| list.strong_count() > 0);
+        open.push((Arc::downgrade(&sends.list), sends.session));
+        drop(open);
+        Self { sends, _here: here }
     }
 }
 
@@ -592,7 +714,7 @@ impl Keeper {
         self.sends.clone()
     }
 
-    /// Reads the messages the last start left waiting, which come as
+    /// Reads the messages the last start left unsent, which come as
     /// [`Done::Waiting`].
     pub(super) fn load(&self, done: &UnboundedSender<Done>) {
         let (sends, done) = (self.sends(), done.clone());
@@ -636,6 +758,11 @@ mod tests {
         Waiting::new(room, nonce, "hi", None, SendOptions::default())
     }
 
+    /// What the next start says of it.
+    fn why(kept: &Waiting) -> String {
+        kept.clone().by_another_run().why_not().unwrap()
+    }
+
     fn waiting(sends: &Sends) -> Vec<String> {
         lock(&sends.list)
             .waiting(false)
@@ -648,7 +775,7 @@ mod tests {
     async fn what_waits_and_those_behind_it_are_kept_and_never_one_on_its_way() {
         let sends = Sends::default();
         for (room, nonce) in [("a", "1"), ("a", "2"), ("a", "3"), ("b", "4")] {
-            sends.add(message(room, nonce), nonce != "2", false);
+            sends.add(message(room, nonce), nonce != "2");
         }
         assert!(sends.going("1").await && sends.going("4").await);
         assert!(
@@ -660,9 +787,8 @@ mod tests {
         assert!(sends.going("1").await);
         assert_eq!(waiting(&sends), ["1", "3"]);
         let kept = lock(&sends.list).waiting(false);
-        let why = kept[0].why_not();
-        assert_eq!(why.as_deref(), Some(UNANSWERED), "it may be Discord's now");
-        assert_eq!(kept[1].why_not(), None);
+        assert_eq!(why(&kept[0]), UNANSWERED, "it may be Discord's now");
+        assert_eq!(why(&kept[1]), CLOSED);
         sends.done("1");
         assert!(waiting(&sends).is_empty(), "nothing is known to hold it");
     }
@@ -682,12 +808,101 @@ mod tests {
             voice: None,
         }]));
         let sends = Sends::default();
-        sends.add(sent, true, false);
+        sends.add(sent, true);
         assert!(sends.going("1").await);
         let kept = lock(&sends.list).waiting(false);
-        assert_eq!(kept[0].why_not().as_deref(), Some(UNANSWERED));
+        assert_eq!(why(&kept[0]), UNANSWERED);
         sends.done("1");
         assert!(waiting(&sends).is_empty());
+    }
+
+    /// A crash lost a text Discord hadn't answered yet: only as BACKCORD
+    /// closed was it kept.
+    #[tokio::test]
+    async fn one_discord_is_long_to_answer_is_kept_until_it_does() {
+        let sends = Sends::default();
+        for nonce in ["1", "2"] {
+            sends.add(message("a", nonce), true);
+        }
+        assert!(sends.going("1").await);
+        assert!(waiting(&sends).is_empty(), "most cost no write");
+        sends.unanswered("1");
+        assert_eq!(waiting(&sends), ["1", "2"], "and those behind it");
+        let kept = lock(&sends.list).waiting(false);
+        assert_eq!(why(&kept[0]), UNANSWERED);
+        assert_eq!(why(&kept[1]), CLOSED, "it never went");
+        sends.done("1");
+        sends.done("2");
+        sends.unanswered("2");
+        assert!(waiting(&sends).is_empty(), "answered, it's gone for good");
+    }
+
+    /// The next start sent by itself what waited, up to an hour later.
+    #[tokio::test]
+    async fn what_the_last_start_left_goes_only_when_asked_and_holds_nothing_back() {
+        let sends = Sends::default();
+        sends.add(message("a", "2"), true);
+        lock(&sends.list).take_in(&[message("a", "1").by_another_run()]);
+        assert_eq!(waiting(&sends), ["1"], "it stays on disk");
+        assert!(sends.going("2").await);
+        assert_eq!(waiting(&sends), ["1"], "2 went past it");
+        sends.failed("1", CLOSED);
+        let kept = lock(&sends.list).waiting(false);
+        assert!(kept[0].had_failed(), "told once, not at each start");
+        // Sent again under the nonce it had, then answered.
+        sends.add(message("a", "1"), true);
+        assert!(sends.going("1").await);
+        sends.done("1");
+        assert!(waiting(&sends).is_empty());
+    }
+
+    /// Only the chat started again, as after a panic: BACKCORD didn't close,
+    /// yet all of it showed as if it had.
+    #[tokio::test]
+    async fn what_this_process_left_waits_on_unless_it_may_have_gone() {
+        let sends = Sends::default();
+        for (room, nonce) in [("a", "1"), ("a", "2"), ("b", "3")] {
+            sends.add(message(room, nonce), true);
+        }
+        assert!(sends.going("1").await && sends.going("3").await);
+        sends.lost("3", Lost::Unreached);
+        sends.waits("3", LONGEST, None);
+        let left = lock(&sends.list).waiting(true);
+        assert_eq!(left[0].why_not().as_deref(), Some(STOPPED_UNANSWERED));
+        assert_eq!(left[1].why_not(), None);
+        assert_eq!(left[2].why_not(), None, "nothing went");
+        assert_eq!(why(&left[1]), CLOSED, "another process never sends it");
+        // The chat that starts again holds those after one that waits on.
+        let again = Sends::default();
+        again.add(message("b", "4"), true);
+        lock(&again.list).take_in(&left);
+        assert_eq!(waiting(&again), ["1", "2", "3", "4"]);
+        let mut late = message("a", "5");
+        late.until = unix_ms(SystemTime::now()) - 1;
+        assert_eq!(late.why_not().as_deref(), Some(TOO_LATE));
+        // An older BACKCORD's file names no process.
+        late = message("a", "5");
+        late.process = None;
+        assert_eq!(late.why_not().as_deref(), Some(CLOSED));
+    }
+
+    /// One whose connection broke on its way was kept, as it waited to go
+    /// again, as if Discord couldn't have it.
+    #[tokio::test]
+    async fn one_that_may_have_gone_says_so_while_it_waits_to_go_again() {
+        let sends = Sends::default();
+        sends.add(message("a", "1"), true);
+        assert!(sends.going("1").await);
+        sends.lost("1", Lost::Unsure);
+        sends.waits("1", LONGEST, None);
+        let kept = lock(&sends.list).waiting(false);
+        assert_eq!(why(&kept[0]), UNANSWERED);
+        assert_eq!(kept[0].why_not().as_deref(), Some(STOPPED_UNANSWERED));
+        // Sent again by the person, it still may have.
+        sends.failed("1", STOPPED_UNANSWERED);
+        sends.add(message("a", "1"), true);
+        let kept = lock(&sends.list).waiting(false);
+        assert_eq!(why(&kept[0]), UNANSWERED);
     }
 
     #[test]
@@ -719,13 +934,19 @@ mod tests {
     async fn one_that_failed_is_kept_and_holds_nothing_back() {
         let sends = Sends::default();
         for nonce in ["1", "2"] {
-            sends.add(message("a", nonce), true, false);
+            sends.add(message("a", nonce), true);
         }
         assert!(sends.going("1").await);
         sends.failed("1", "No.");
         assert_eq!(waiting(&sends), ["1"], "2 goes on");
-        // Sent again, it's as new.
-        sends.add(message("a", "1"), true, false);
+        // Sent again, it stays on disk until it's answered, its turn after 2.
+        sends.add(message("a", "1"), true);
+        assert_eq!(waiting(&sends), ["1"]);
+        assert!(!lock(&sends.list).waiting(false)[0].had_failed());
+        assert!(sends.going("1").await);
+        let kept = lock(&sends.list).waiting(false);
+        assert_eq!(why(&kept[0]), UNANSWERED);
+        sends.done("1");
         assert!(waiting(&sends).is_empty());
         // Cancelled first, it doesn't come back.
         sends.done("2");
@@ -741,7 +962,7 @@ mod tests {
         let mut open = super::super::open_channel::OpenChannel::new("discord:10:11").unwrap();
         let sends = Sends::default();
         open.sends = sends.clone();
-        sends.add(message("discord:10:11", "1"), true, false);
+        sends.add(message("discord:10:11", "1"), true);
         assert!(sends.going("1").await);
         sends.failed("1", "No answer.");
         assert_eq!(waiting(&sends), ["1"]);
@@ -751,21 +972,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn closing_keeps_what_was_on_its_way_as_failed_and_those_behind_it_waiting() {
+    async fn closing_keeps_what_was_on_its_way_apart_from_those_behind_it() {
         let sends = Sends::default();
         for nonce in ["1", "2"] {
-            sends.add(message("a", nonce), true, false);
+            sends.add(message("a", nonce), true);
         }
         assert!(sends.going("1").await);
         assert!(waiting(&sends).is_empty());
         let over = lock(&sends.list).waiting(true);
         assert_eq!(over.len(), 2);
-        assert_eq!(over[0].why_not().as_deref(), Some(UNANSWERED));
-        assert_eq!(over[1].why_not(), None);
+        assert_eq!(why(&over[0]), UNANSWERED);
+        assert_eq!(why(&over[1]), CLOSED);
     }
 
     #[test]
-    fn a_file_kept_goes_only_as_it_was() {
+    fn a_file_kept_says_whether_its_as_it_was() {
         let path = std::env::temp_dir().join(format!("backcord-kept-{}.txt", std::process::id()));
         std::fs::write(&path, "one").unwrap();
         let file = PendingFile {
@@ -781,6 +1002,7 @@ mod tests {
         let json = serde_json::to_string(&kept).unwrap();
         let kept: Waiting = serde_json::from_str(&json).unwrap();
         assert_eq!(kept.why_not(), None);
+        assert_eq!(why(&kept), CLOSED);
         assert!(kept.files()[0].spoiler);
         std::fs::write(&path, "another").unwrap();
         assert_eq!(kept.why_not().as_deref(), Some(FILES_CHANGED));
@@ -791,27 +1013,29 @@ mod tests {
     #[test]
     fn the_hour_starts_once_a_slowmode_ends() {
         let hours = |count: u64| Duration::from_secs(count * 60 * 60);
+        let ends = SystemTime::now() + hours(6);
         let options = SendOptions {
-            not_before: Some(SystemTime::now() + hours(6)),
+            not_before: Some(ends),
             ..SendOptions::default()
         };
         let held = Waiting::new("a", "1", "hi", None, options);
-        let left = held.left().unwrap();
-        assert!(left > hours(6) && left <= hours(7));
-        assert_eq!(held.why_not(), None);
+        assert_eq!(held.until, unix_ms(ends + LONGEST));
+        // Sent again after a restart, it still waits the slowmode out.
+        assert_eq!(held.options().not_before.map(unix_ms), Some(unix_ms(ends)));
     }
 
     #[tokio::test]
     async fn once_the_account_left_those_kept_dont_go() {
         let keeper = Keeper::default();
         let sends = keeper.sends();
-        sends.add(message("a", "1"), true, true);
-        sends.add(message("a", "2"), false, false);
+        sends.add(message("a", "1"), true);
+        sends.waits("1", LONGEST, None);
+        sends.add(message("a", "2"), false);
         // As if it had been written.
         lock(&sends.list).kept = vec![message("a", "1")];
         drop(keeper);
         sends.over().await;
-        assert!(!sends.going("1").await, "the next start sends it");
+        assert!(!sends.going("1").await, "the next start shows it");
         assert!(sends.going("2").await);
         sends.kept_over("1").await;
     }
@@ -825,13 +1049,11 @@ mod tests {
             ..SendOptions::default()
         };
         let written = Waiting::new("a", "1", "hi", Some("9"), options);
-        let left = written.left().unwrap();
-        assert!(left <= LONGEST && left > LONGEST - Duration::from_secs(60));
+        let hour = unix_ms(SystemTime::now() + LONGEST);
+        assert!(written.until <= hour && written.until > hour - 60_000);
         let json = serde_json::to_string(&written).unwrap();
-        let mut read: Waiting = serde_json::from_str(&json).unwrap();
+        let read: Waiting = serde_json::from_str(&json).unwrap();
         assert_eq!(read, written);
         assert_eq!(read.options(), options);
-        read.until = unix_ms(SystemTime::now()) - 1;
-        assert_eq!(read.left(), None);
     }
 }

@@ -53,6 +53,8 @@ pub enum Name {
     Video(String),
     /// Animated Background's shader, which a window draws once.
     Background,
+    /// A picture of the person's own that plays forth and back, by which.
+    Own(usize),
 }
 
 impl Name {
@@ -88,6 +90,9 @@ pub trait Source {
     fn taken(&self, _frame: &Handle) {}
 }
 
+/// Moves what a shader draws on to a time, and says whether it did.
+type Stepper = dyn Fn(Instant) -> (Step, bool);
+
 /// How a window drew something that moves.
 enum Drawn {
     /// As a picture of its own: the frame, and its size.
@@ -97,8 +102,9 @@ enum Drawn {
         size: (u32, u32),
     },
     /// By a shader that reads how far it's got each time the window is
-    /// presented: this moves it on to a time, and says whether it did.
-    Shader(Rc<dyn Fn(Instant) -> (Step, bool)>),
+    /// presented: this moves it on to a time, and says whether it did. A
+    /// video's is also asked as its frames come, by themselves.
+    Shader(Rc<Stepper>),
     /// In a way a new frame alone can't follow.
     Otherwise,
 }
@@ -184,6 +190,18 @@ impl Window {
         self.drawn.insert(name, Drawn::Otherwise);
     }
 
+    /// Whether `step` alone moves `name` on: not where it's drawn twice.
+    fn drew_video(&mut self, name: Name, step: Rc<Stepper>) -> bool {
+        let alone = !self.drawn.contains_key(&name);
+        let drawn = if alone {
+            Drawn::Shader(step)
+        } else {
+            Drawn::Otherwise
+        };
+        self.drawn.insert(name, drawn);
+        alone
+    }
+
     /// Whether it was never drawn whole, or, while anything in it `moves`,
     /// not for [`WHOLE`].
     fn stale(&self, now: Instant, moves: bool) -> bool {
@@ -212,6 +230,22 @@ impl Window {
                 return None;
             };
             asked.due = due;
+        }
+        for (name, drawn) in &self.drawn {
+            let (Name::Video(_), Drawn::Shader(step)) = (name, drawn) else {
+                continue;
+            };
+            if self.asked.contains_key(name) {
+                continue;
+            }
+            let (Step::Next(due), moved) = step(now) else {
+                return None;
+            };
+            self.moved |= moved;
+            // From then on it asks by itself.
+            if due.is_some() {
+                self.asked.insert(name.clone(), Asked { due, since: None });
+            }
         }
         Some((self.news(now)?, self.due()))
     }
@@ -467,6 +501,36 @@ pub fn drew_shader(name: Name, step: impl Fn(Instant) -> (Step, bool) + 'static)
     });
 }
 
+/// The video `name` was drawn by a shader (Upscale's, AI Smoothness's) that
+/// reads its frame as the window is presented: `step` puts the newest there,
+/// asked at each redraw for pictures alone, whoever asked for it. Whether it's
+/// so; not where the window draws it twice, or with no runtime.
+pub fn drew_video(name: Name, step: impl Fn(Instant) -> (Step, bool) + 'static) -> bool {
+    if !crate::renderer::gpu() {
+        return false;
+    }
+    let Some((id, _)) = drawing() else {
+        return false;
+    };
+    WINDOWS.with_borrow_mut(|windows| {
+        windows
+            .get_mut(&id)
+            .is_some_and(|window| window.drew_video(name, Rc::new(step)))
+    })
+}
+
+/// Whether the window being drawn drew `name` in a way that a new frame of it
+/// alone can't follow.
+pub fn otherwise(name: &Name) -> bool {
+    drawing().is_some_and(|(id, _)| {
+        WINDOWS.with_borrow(|windows| {
+            windows
+                .get(&id)
+                .is_some_and(|window| matches!(window.drawn.get(name), Some(Drawn::Otherwise)))
+        })
+    })
+}
+
 /// `name` was drawn, or something of it read, in a way that a new frame of
 /// it alone can't follow.
 pub fn drew_otherwise(name: Name) {
@@ -478,6 +542,23 @@ pub fn drew_otherwise(name: Name) {
             window.drew_otherwise(name);
         }
     });
+}
+
+/// For tests: a redraw for pictures alone at `now` of a window that drew
+/// `name` as its frame `handle` and was asked for its next. Whether it has a
+/// new frame; none if the window must be drawn whole.
+#[cfg(test)]
+pub(crate) fn rehearsed(
+    name: Name,
+    handle: &Handle,
+    source: Rc<dyn Source>,
+    now: Instant,
+) -> Option<bool> {
+    let mut window = Window::default();
+    window.begins(Phase::Draw, now);
+    window.asked.insert(name.clone(), Asked::default());
+    window.drew(name, handle, || source);
+    window.frame(now).map(|(new, _)| !new.is_empty())
 }
 
 #[cfg(test)]
@@ -703,6 +784,43 @@ mod tests {
         assert!(window.frame(due).is_none());
         window.begins(Phase::Draw, due);
         assert!(!window.moved && window.drawn.is_empty());
+    }
+
+    /// An upscaled video's frames go in its shader as they come, though it
+    /// asks for no redraw; one smoothed goes on by itself from then on.
+    #[test]
+    fn a_video_a_shader_draws_takes_its_frames_with_no_whole_frame() {
+        let start = Instant::now();
+        let name = || Name::Video("stream:1".into());
+        let told = Rc::new(Cell::new((Step::Next(None), false)));
+        let step = || -> Rc<Stepper> {
+            let told = told.clone();
+            Rc::new(move |_| told.get())
+        };
+        let mut window = window(start);
+        assert!(window.drew_video(name(), step()));
+        let (none, next) = window.frame(start + MS).expect("alone");
+        assert!(none.is_empty() && next.is_none() && !window.moved);
+        told.set((Step::Next(None), true));
+        window.frame(start + MS * 2).expect("a frame came: alone");
+        assert!(std::mem::take(&mut window.moved), "presented again");
+        // A clip's picture beside it doesn't have it drawn whole either.
+        draws(&mut window, 1, &picture(1));
+        assert!(window.frame(start + MS * 3).is_some());
+
+        let due = start + MS * 4;
+        told.set((Step::Next(Some(due)), true));
+        let (_, next) = window.frame(due).expect("alone");
+        assert_eq!(next, Some(due), "smoothed: at every frame of the screen");
+        assert!(window.asked.contains_key(&name()));
+        told.set((Step::Whole, false));
+        assert!(window.frame(start + MS * 5).is_none(), "of another size");
+
+        window.begins(Phase::Update, start);
+        window.begins(Phase::Draw, start);
+        assert!(window.drew_video(name(), step()));
+        assert!(!window.drew_video(name(), step()), "drawn twice");
+        assert!(matches!(window.drawn.get(&name()), Some(Drawn::Otherwise)));
     }
 
     /// Nothing presented, nothing waits for the screen: a part due at once
