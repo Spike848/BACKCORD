@@ -61,7 +61,9 @@ back to (`token::link_at_start`), each said in the log. Handed to a
 BACKCORD already running, the start only brings its window forward. Settings → Advanced → "Allow multiple windows"
 (`multiple_windows` in `layout.json`, off unless turned on) starts another
 BACKCORD instead, with its own window and tray icon. Each folder is its own:
-another `--data-dir` always starts. The preview never asks.
+another `--data-dir` always starts. The preview never asks. The setting is read only
+when another BACKCORD has the folder: any other start reads `layout.json`
+once, for its window.
 
 The first start holds a lock on `instance.lock` in the folder, which the
 system lets go of when the process ends, so a crash leaves nothing to clean

@@ -428,7 +428,9 @@ The call's views and what they do are in `call/`.
   ring round the caller pulsing once a second (`call::dm::Pulse`, drawn
   anew 30 times a second only while it rings, and standing still where
   moving pictures do), and
-  switching calls asks first (Escape cancels, Enter confirms). The DM's
+  switching calls asks first (Escape cancels, Enter confirms). The ring, and
+  the ringback of a call made, outlast speakers that are unplugged and move to
+  others chosen meanwhile (`backcord_core::ring`). The DM's
   header starts a call or a video call, its buttons greyed while the call
   can't be joined (Discord offline, another call joining or leaving).
 - While the call isn't on screen, the stream watched, this account's
@@ -901,7 +903,8 @@ Lock hold it back too, and it comes translated as the desktop's. One of
 Questify's shows only with its notification on, not with its sound alone.
 Per-game settings can show the overlay or take it away while a game runs,
 whatever Enable Overlay says; hidden by Toggle Overlay before, it comes back
-hidden.
+hidden, unless the game's rule turned to showing it or Enable Overlay was
+turned off meanwhile.
 
 With it on, the overlay opens as a call starts and closes as it ends. It
 lists who is in the call, a ring round whoever speaks (read as it's drawn;
@@ -985,7 +988,8 @@ the core their switches at the start and after each change.
   pico's built-in `facefinder` cascade on a grey copy at most 320 pixels
   wide, and fills a band over each face's eyes with squares of noise. With
   no face found for eight looks (about half a second), the whole picture
-  is BACKCORD's mark or the picture chosen. Off, a picture passes through
+  is BACKCORD's mark or the picture chosen, which is read from its file as a
+  camera first shows it and kept at the camera's size alone. Off, a picture passes through
   with no copy. A stream worker sharing a camera hears it through
   `BACKCORD_MR2_EYES`.
 - Share to a Browser: `backcord_core::browser_share`. The window sets the

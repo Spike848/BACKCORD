@@ -202,6 +202,63 @@ fn what_a_page_hasnt_now_isnt_found() {
     }
 }
 
+/// With Settings open all along, what a setting shows or hides is found, or
+/// no more, once it changes: its page alone is laid out again, and words
+/// already typed find it too.
+#[test]
+fn a_setting_that_comes_or_goes_is_found_as_it_does() {
+    let (mut app, _folder) = open();
+    gather(&mut app);
+    let finds = |app: &App, label: &str| {
+        let settings = app.win.settings.get().expect("open");
+        settings.found_rows().iter().any(|row| row == label)
+    };
+    let turn = |app: &mut App| {
+        let _ = app.update(Message::Settings(Event::Open(Section::Overlay)));
+        interact(app, |ui| {
+            ui.click("Enable Overlay").expect("the switch");
+        });
+    };
+    let order = |app: &App| app.win.settings.get().expect("open").searched_rows();
+    let before = order(&app);
+    search(&mut app, "voice widget");
+    assert!(!finds(&app, "Voice Widget"), "off");
+    assert_eq!(awaits(&app), None, "nothing changed");
+    search(&mut app, "");
+
+    turn(&mut app);
+    assert!(app.layout.overlay.enabled);
+    assert_eq!(awaits(&app).as_deref(), Some("Page(Overlay)"));
+    search(&mut app, "voice widget");
+    gather(&mut app);
+    assert!(finds(&app, "Voice Widget"), "on");
+    search(&mut app, "avatar size");
+    assert!(finds(&app, "Avatar Size"), "what else the page has now");
+    search(&mut app, "");
+
+    turn(&mut app);
+    gather(&mut app);
+    for label in ["Voice Widget", "Avatar Size"] {
+        search(&mut app, label);
+        assert!(!finds(&app, label), "{label} leads to nothing");
+    }
+    assert_eq!(order(&app), before, "all as it was");
+
+    // A translator counts once its key is there, whoever writes it.
+    let label = "Translate before sending";
+    app.layout.prefs.translator = Some(2);
+    search(&mut app, label);
+    assert_eq!(awaits(&app), None);
+    app.layout.prefs.deepl_key = Some("abc:fx".into());
+    search(&mut app, label);
+    gather(&mut app);
+    assert!(finds(&app, label));
+    app.layout.prefs.translator = None;
+    search(&mut app, label);
+    gather(&mut app);
+    assert!(!finds(&app, label));
+}
+
 /// The words people type, in either language, with accents and slips.
 #[test]
 fn plain_words_find_what_they_mean() {

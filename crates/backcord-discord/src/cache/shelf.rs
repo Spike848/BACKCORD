@@ -37,48 +37,37 @@ pub(super) fn bookmark_shelf_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-bookmark-shelf.json"))
 }
 
-/// How long changing the shelf waits for another BACKCORD that is: the
-/// window's thread changes it.
-const SHELF_WAIT: Duration = Duration::from_millis(300);
+/// The shelf's file, which the window's thread changes. One the system
+/// wouldn't read isn't taken for empty: a change waits for it.
+pub(super) static SHELF: Soon<BookmarkShelf> =
+    Soon::new("the bookmarks' folders", BookmarkShelf::is_empty, false);
 
-/// The folders and pins kept for this login; none when there may be some
-/// that can't be read now, so what's missing isn't taken for removed.
+/// The folders and pins kept for this login, the changes not on disk yet
+/// among them; none when there may be some that can't be read now, so what's
+/// missing isn't taken for removed.
 pub fn read_bookmark_shelf() -> Option<BookmarkShelf> {
-    let file = bookmark_shelf_file().filter(|_| keeps_files())?;
-    let read = read_sealed(&file, "the bookmarks' folders");
-    let place = mine(&file);
-    if unread(&place) || (read.is_none() && place.exists()) {
-        return None;
-    }
-    Some(read.unwrap_or_default())
+    SHELF.read(&bookmark_shelf_file().filter(|_| keeps_files())?)
+}
+
+/// Changes the folders and pins kept for this login soon, off this thread
+/// ([`Soon::change`]): to what the disk has by then, which another BACKCORD
+/// may have changed. Whether a login's are kept.
+pub fn change_bookmark_shelf_soon(
+    change: impl Fn(&mut BookmarkShelf) + Send + Sync + 'static,
+) -> bool {
+    bookmark_shelf_file().is_some_and(|file| SHELF.change(file, change))
 }
 
 /// Changes the folders and pins kept for this login: read, changed and kept
 /// again, encrypted, with no other BACKCORD on this folder doing so in
 /// between. What they are now, or none when they couldn't be kept.
-pub fn change_bookmark_shelf(change: impl FnOnce(&mut BookmarkShelf)) -> Option<BookmarkShelf> {
-    let file = bookmark_shelf_file().filter(|_| keeps_files())?;
-    // Until this returns; without the lock, they're changed all the same.
-    let _held = hold_file(&file.with_extension("lock"), SHELF_WAIT);
-    let read: Option<BookmarkShelf> = read_sealed(&file, "the bookmarks' folders");
-    let place = mine(&file);
-    // One the system wouldn't read isn't taken for empty; one that doesn't
-    // decrypt is kept under another name, not written over.
-    if unread(&place) || (read.is_none() && place.exists() && !set_damaged_aside(&place)) {
-        return None;
-    }
-    let mut kept = read.unwrap_or_default();
-    change(&mut kept);
-    let written = if kept.is_empty() {
-        delete_mine(&file).map_err(anyhow::Error::from)
-    } else {
-        write_sealed(&file, &kept)
-    };
-    if let Err(error) = written {
-        tracing::warn!(%error, "could not keep the bookmarks' folders");
-        return None;
-    }
-    keeps_files().then_some(kept)
+#[cfg(test)]
+pub(super) fn change_bookmark_shelf(
+    change: impl FnOnce(&mut BookmarkShelf),
+) -> Option<BookmarkShelf> {
+    let file = bookmark_shelf_file()?;
+    let (owner, key) = keeping()?;
+    SHELF.change_now(&file, &owner, &key, change).ok()
 }
 
 #[cfg(test)]

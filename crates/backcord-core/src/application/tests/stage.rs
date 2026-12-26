@@ -178,6 +178,26 @@ fn a_moderator_starts_edits_and_ends_the_stage() {
     assert!(app.state.stage.error.is_none());
 }
 
+/// A stage gone live while its topic is written takes it as a change:
+/// Discord refuses a second start.
+#[test]
+fn a_topic_written_as_the_stage_goes_live_changes_it() {
+    let mut app = on_stage(None, true, false, false);
+    app.dispatch(Action::StageChannel(StageInput::EditTopic(true)));
+    app.dispatch(Action::StageChannel(StageInput::WriteTopic("Mine".into())));
+    change_server(&mut app, |server| {
+        server.stages = vec![backcord_discord::ready::StageInstance {
+            id: "90".into(),
+            channel: server.voice_channels[0].id.clone(),
+            topic: "Theirs".into(),
+        }];
+    });
+    assert_eq!(
+        stage(&mut app, StageInput::SaveTopic),
+        Some(StageChange::Topic("Mine".into()))
+    );
+}
+
 #[test]
 fn a_moderator_in_the_audience_steps_up_without_asking() {
     let mut app = on_stage(Some("News"), true, true, false);

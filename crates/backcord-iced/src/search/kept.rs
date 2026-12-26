@@ -13,7 +13,7 @@
 
 use backcord_core::{
     application::{Action, Search},
-    chat::{ChatRoom, FileHit, SearchHit},
+    chat::{ChatMessage, ChatRoom, FileHit, SearchHit},
     discord,
     search_words::Words,
 };
@@ -129,9 +129,41 @@ impl InFile {
         }
     }
 
+    /// What shows in the line's place while a plug-in covers it: Content
+    /// Warning, for its message's words or the line's own, and Mass Mention
+    /// Shield, until the message is `shown` in its chat; Trigger Warning, by
+    /// the file's name or link.
+    fn covered(
+        &self,
+        prefs: &crate::layout::Prefs,
+        message: &ChatMessage,
+        shown: impl Fn(&str) -> bool,
+        warned: impl Fn(&str) -> bool,
+    ) -> Option<&'static str> {
+        if !message.own && (warned(&message.body) || warned(&self.line)) && !shown("cw") {
+            return Some(tr("Line hidden by Content Warning."));
+        }
+        if crate::mention_shield::covers(prefs, message) && !shown("shield") {
+            return Some(tr("Line hidden by Mass Mention Shield."));
+        }
+        let file = message.attachments.iter().find(|a| a.name == self.name);
+        let url = file.and_then(|file| file.url.as_deref());
+        let words = prefs.trigger_words.as_deref().unwrap_or_default();
+        (prefs.trigger_warning.unwrap_or(false)
+            && crate::message::attachments::trigger_matches(words, &self.name, url))
+        .then(|| tr("Line hidden by Trigger Warning."))
+    }
+
     /// Under its message's card.
-    pub(super) fn view<'a>(&'a self, cx: Ctx<'a>) -> Element<'a, Message> {
+    pub(super) fn view<'a>(&'a self, cx: Ctx<'a>, message: &ChatMessage) -> Element<'a, Message> {
         let theme = cx.look.theme;
+        let revealed = &cx.lanes.timeline.revealed;
+        let covered = self.covered(
+            &cx.layout.prefs,
+            message,
+            |cover| revealed.contains(&crate::message::cover_key(&message.item, cover)),
+            backcord_core::extras::content_warned,
+        );
         let mut spans: Vec<iced::advanced::text::Span<'a, &'a str>> = Vec::new();
         let mut at = 0;
         for mark in &self.marks {
@@ -144,6 +176,15 @@ impl InFile {
             at = mark.end;
         }
         spans.push(iced::widget::span(&self.line[at..]));
+        let line: Element<'a, Message> = match covered {
+            Some(why) => text(why).size(13).color(theme.muted).into(),
+            None => crate::piece::Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
+                .size(13.0, 17.0)
+                .color(theme.secondary)
+                .fill()
+                .starts(false)
+                .into(),
+        };
         column![
             row![
                 cx.look.glyph(Icon::File, 14, theme.muted),
@@ -151,11 +192,7 @@ impl InFile {
             ]
             .spacing(6)
             .align_y(Alignment::Center),
-            crate::piece::Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
-                .size(13.0, 17.0)
-                .color(theme.secondary)
-                .fill()
-                .starts(false),
+            line,
         ]
         .spacing(2)
         .padding(iced::Padding::ZERO.left(12).right(12))
@@ -232,4 +269,37 @@ pub(super) fn deleted<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         .size(12)
         .color(cx.look.theme.muted)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The words are given here: Content Warning's own are the whole
+    /// process's, which the tests beside this one would see.
+    #[test]
+    fn content_warning_covers_a_files_line() {
+        let prefs = crate::layout::Prefs::default();
+        let file = |line: &str| InFile {
+            name: "notes.txt".into(),
+            line: line.into(),
+            marks: Vec::new(),
+        };
+        let said = |body: &str, own: bool| ChatMessage {
+            body: body.into(),
+            own,
+            ..ChatMessage::default()
+        };
+        let covers = |line: &str, message: &ChatMessage, shown: bool| {
+            let warned = |text: &str| text.contains("gore");
+            file(line)
+                .covered(&prefs, message, |_| shown, warned)
+                .is_some()
+        };
+        assert!(covers("the plan", &said("gore inside", false), false));
+        assert!(covers("gore, the plan", &said("look", false), false));
+        assert!(!covers("the plan", &said("look", false), false));
+        assert!(!covers("gore", &said("gore", false), true), "shown there");
+        assert!(!covers("gore", &said("gore", true), false), "one's own");
+    }
 }

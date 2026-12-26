@@ -14,6 +14,7 @@ use iced::{
 };
 use std::sync::Arc;
 
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::{Action, AppState},
     chat::{ChatMember, ChatMessage},

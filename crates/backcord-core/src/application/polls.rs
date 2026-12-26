@@ -16,6 +16,10 @@ pub const POLL_ANSWERS: usize = 10;
 pub const QUESTION_LIMIT: usize = 300;
 pub const ANSWER_LIMIT: usize = 55;
 
+/// What a dialog says as closing it is held back once, for what was written
+/// in it: an event's too.
+pub(super) const UNSENT: &str = "What you wrote isn't sent yet. Try again to drop it.";
+
 /// A poll being made in the "Create a Poll" dialog, for the open Discord
 /// conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +65,15 @@ impl PollDraft {
             posting: false,
             error: None,
         }
+    }
+
+    /// Whether closing would lose what was written.
+    fn written(&self) -> bool {
+        !self.question.trim().is_empty()
+            || self
+                .answers
+                .iter()
+                .any(|answer| !answer.text.trim().is_empty() || answer.emoji.is_some())
     }
 
     /// What's too long to post, if anything.
@@ -156,6 +169,22 @@ impl Application {
         vec![]
     }
 
+    /// Close the "Create a Poll" dialog; what was written holds it back
+    /// once, and again after another change. One on its way to Discord
+    /// goes on.
+    pub(super) fn close_poll_draft(&mut self) -> Vec<Effect> {
+        if let Some(draft) = &mut self.state.poll_draft
+            && !draft.posting
+            && draft.written()
+            && draft.error.as_deref() != Some(UNSENT)
+        {
+            draft.error = Some(UNSENT.to_owned());
+            return vec![];
+        }
+        self.state.poll_draft = None;
+        vec![]
+    }
+
     pub(super) fn edit_poll(&mut self, edit: PollEdit) -> Vec<Effect> {
         let Some(draft) = &mut self.state.poll_draft else {
             return vec![];
@@ -212,6 +241,7 @@ impl Application {
             return vec![];
         }
         draft.posting = true;
+        draft.error = None;
         vec![Effect::Backend(Command::SendPoll {
             room: draft.room.clone(),
             poll: draft.poll(),
@@ -219,12 +249,19 @@ impl Application {
     }
 
     pub(super) fn poll_posted(&mut self, room: String, result: Result<(), String>) {
-        let Some(draft) = &mut self.state.poll_draft else {
+        let Some(draft) = self
+            .state
+            .poll_draft
+            .as_mut()
+            .filter(|draft| draft.room == room && draft.posting)
+        else {
+            // Its dialog was closed meanwhile: a refusal has nowhere else
+            // to show.
+            if let Err(error) = result {
+                self.state.notice = Some(error);
+            }
             return;
         };
-        if draft.room != room || !draft.posting {
-            return;
-        }
         match result {
             Ok(()) => self.state.poll_draft = None,
             Err(error) => {
@@ -268,7 +305,12 @@ impl Application {
         let known = answers
             .iter()
             .all(|answer| poll.answers.iter().any(|known| known.id == *answer));
-        if poll.closed(now) || !known || (answers.len() > 1 && !poll.multiselect) {
+        // The card counts in minutes, so it may still offer the vote.
+        if poll.closed(now) {
+            self.state.notice = Some("Poll closed".into());
+            return vec![];
+        }
+        if !known || (answers.len() > 1 && !poll.multiselect) {
             return vec![];
         }
         if self.state.preview {

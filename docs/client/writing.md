@@ -25,7 +25,30 @@ the first time it opens, for its Drafts). Two BACKCORDs on one folder and
 login each write only the drafts they changed, one at a time
 (`cache::change_drafts`), and one takes in what the other changed or sent
 as its window comes in front or the room opens, unless the draft was
-changed here too. The field's outline lightens while
+changed here too. What a Discord room's composer holds beside its text
+outlives a crash or a restart too (`application/unfinished.rs`,
+`discord_text/unfinished.rs`): the message it replies to, the edit under
+way and the files attached, in `discord-unfinished.json`, encrypted for the
+login as the drafts are and written as often. They're back the first time
+the room opens after a start, beside what was chosen there meanwhile (a reply
+chosen since stays, files added since come after), and nothing goes by itself.
+What's on disk is written over only once the composer has it, or the room was
+cleared. The edit opens once its message is among those
+loaded and no other edit is open, without taking the keys; one just opened,
+or whose text the message already has, isn't kept. Leaving the room still
+closes an edit, and what was kept of it. Of a file only its path, size and
+time are kept, never a copy: one moved, changed or deleted meanwhile isn't
+attached again, and the notice says so, as for a picture pasted before
+BACKCORD closed, whose temporary copy goes as it closes (after a crash it's
+still there). Files larger than the room takes by now aren't attached
+either: the notice says so, and they stay kept until the reply or the files
+there change or a message goes. A file Encrypted Archives is still packing isn't kept, as it
+would come back in the clear, nor are a new forum post's. The 50 rooms
+changed last are kept, for 30 days after they last changed, and edits up to
+64 KB. Of several BACKCORDs on one folder and login, the one holding
+`discord-unfinished-<login>.lock` keeps them, and another tries again every
+five seconds while it has something to write. Switching accounts leaves them to
+their account, and unlinking it deletes them. Matrix's aren't kept. The field's outline lightens while
 it has the keys. Enter sends, Shift+Enter breaks the line, Up in an
 empty composer edits the last message of one's own, Ctrl+E opens the
 emoji picker, Ctrl+G the GIFs, Ctrl+Shift+V pastes the clipboard's text
@@ -97,15 +120,18 @@ Plugins' Compress Large Files or Split Large Files on, those larger than the
 room takes are made smaller or cut in parts first, in the thread beside as in
 the channel (`uploads::split_first`); a picture made smaller is a JPEG,
 upright, its clear parts white, and a video is read from the disk as it's
-encoded again, never whole. They wait over the text as
+encoded again, never whole. A file's parts that don't all fit beside the
+files waiting stay out, all of them, and a notice says how many a message
+carries. They wait over the text as
 tiles: a picture's preview (made off the window's thread, two at a time, at 240 px and
-let go with its file) or a file's icon, either under the SPOILER cover
+let go with its file; one over 64 MB isn't read) or a file's icon, either under the SPOILER cover
 once marked, the name and size, the pencil, the spoiler button where the
 room has spoilers, and the X. The pencil opens Modify Attachment
 (`modify_attachment.rs`) over the window: Filename, a picture's
 Description (Alt Text) and Mark as spoiler, then Cancel and Save, which
-hands them to the core (`Action::ModifyStaged`); Escape or a click outside
-closes it. A picture that isn't a GIF also has Crop and Rotate, which opens
+hands them to the core (`Action::ModifyStagedIn`); Escape or a click outside
+closes it. It keeps to its file by room and path, though another
+conversation shows by then or the files before it went. A picture that isn't a GIF also has Crop and Rotate, which opens
 Edit Image (`image_markup.rs`): a drag keeps a part, Rotate and Flip turn it
 with what's marked on it, Undo and Reset take that back, and Save writes a
 PNG that takes the original's place among the files; one that's replaced
@@ -132,8 +158,9 @@ or to send (`Action::SendVoiceMessage`), one message at a time as the
 composer sends: not while another is sending, whose answer it used to take.
 One that can't go yet, as while Discord reconnects, stays there, and a
 notice says why (`AppState::voice_message_refusal`); see
-[messages](../discord/messages.md). A microphone that won't open says so
-there instead. Alt+R, Discord's Record Voice Message keybind, wherever the
+[messages](../discord/messages.md). One made from a sound file is read from the disk as it's decoded
+(`recorder::from_file`), never whole. A microphone that won't open says so
+there instead, and holds up no other conversation's. Alt+R, Discord's Record Voice Message keybind, wherever the
 keys are in the window (not over Settings), starts a recording where the
 button shows, and stops the one going in the open conversation; a field
 types nothing for Alt with a letter alone, outside macOS. Opening another
@@ -196,14 +223,18 @@ until turned off and the rest off until turned on (`settings/pages/composing.rs`
   opens Schedule Message with the draft (which it then clears): the text,
   a delay (5 or 30 minutes, 1 or 3 hours, a day) or a day and a time,
   and Send silently. They're kept, encrypted for the login, in
-  `discord-scheduled-messages.json` (`application/scheduled.rs`), and
+  `discord-scheduled-messages.json` (`application/scheduled.rs`), off the
+  window's thread (`cache::keep_scheduled_soon`), and
   sent one by one as their time comes, checked every ten seconds, every
   second once one is near, only while the plug-in is on, in the room on
   screen or not (straight to Discord, as a notification's reply goes). One
   sent stays listed until Discord itself took it (`Event::SendEnded`, or
   the edit's answer when Message Burst joined it to the last message), on
   screen or not; one refused, or whose answer
-  never came as the backend stopped, waits with those missed. Those whose
+  never came as the backend stopped, waits with those missed. One Discord
+  may have all the same (no answer came, a part of it went, or BACKCORD
+  closed while it was on its way) says there that it may have been sent
+  already (`ScheduledMessage::maybe_sent`, kept as it goes). Those whose
   time passed while BACKCORD was closed aren't sent: on connecting it asks,
   each to Send or Discard, or Send All, Discard All or Later. Editing one
   that went meanwhile says it was already sent rather than queue it
@@ -218,7 +249,10 @@ until turned off and the rest off until turned on (`settings/pages/composing.rs`
   queue (`cache::hold_scheduled`); another says so when asked to schedule or
   edit one, and takes the queue once that one closed. A queue that can't be
   read now isn't taken for empty: it's read again, 5 seconds later at the
-  soonest. A chat window never
+  soonest. One that can't be written, as on a full disk, is said so and
+  written again by a thread of its own, 5 seconds later and then ever less
+  often, and as BACKCORD ends; it goes to its own login's files even after a
+  switch to another account. A chat window never
   does.
 - Message Preview: the draft over the composer as it'll show once sent
   (`Application::preview_text`): it goes through what sending changes
@@ -333,7 +367,15 @@ Down to the grid (`picker::step_key`): Down goes to its first tile, the
 arrows from tile to tile (in the GIFs, down their own column), which is
 ringed, scrolls into sight and is named at the foot, Enter picks it as a
 click does, and Up from the top row, or typing, goes back to the search,
-which has Left and Right while no tile is chosen. An emoji search lists
+which has Left and Right while no tile is chosen. Tab goes among the
+picker's controls, each ringed and told by its name: the tabs, the search,
+the skin tones (open, Up and Down go through them), Super Reactions, the
+rail, which is one stop with Up and Down among its sections (Enter jumps
+there and keeps the keys), and, for the tile the arrows chose alone, its
+star and its section's heading, which folds. A tile stays chosen when the
+grid is laid out anew. Typing with a control held, or pressing its star,
+goes back to the search (`picker::control_key`), and Escape does there what
+it does in the search. An emoji search lists
 the closest names first (the whole name, its start, a word's start, the
 rest), those locked here last. The tabs share
 `picker::kit`; each holds
@@ -565,13 +607,15 @@ before sending) and the limit is checked.
   which puts all three back (before anything written since; with more than
   ten files then, all stay and sending says the limit), and Send
   Now. The time is 3, 5 (as it starts) or 10 seconds, or one written, up
-  to 120. When it ends the window lets it go on its next beat, one message
+  to 120. The window wakes as the bar counts a second less and as the
+  time ends (`sendguard::subscription`), and lets it go then, one message
   at a time; in a slowed channel it waits the slowmode out, or with Send
   Queue goes into the queue. Timed Messages' clock, lit when it was held,
   arms as it goes, however it goes (`Sendguard::went`).
   While it's held, its text is saved with the room's draft, before what's
   written since (`Application::sendguard_keep`), so BACKCORD ending without
-  closing loses neither.
+  closing loses neither; its reply and its files are kept beside the draft
+  (`Application::sendguard_beside`).
   What's held goes at once before another room shows
   (`Application::select_showing`) and as BACKCORD quits, which then waits
   until it has gone (`sendguard::leave`), at least a second and a half and
@@ -581,8 +625,9 @@ before sending) and the limit is checked.
   nothing. One the backend refuses, or can't take
   as it stopped (`Application::backend_failed`), comes back to its room's
   composer under why. Switching accounts or signing out puts what's held
-  back as its room's draft, saved (`sendguard_put_back`); its files can't
-  stay, as no composer's do. The thread's composer holds the same
+  back as its room's draft, saved (`sendguard_put_back`); its reply and
+  files leave the window with the account, and are back with it when it's
+  signed in again. The thread's composer holds the same
   way (`SendguardAct::HoldAside`), its bar in the thread's pane, and what
   it holds goes as the thread closes (`close_aside`) or another takes its
   place (`show_aside`). App commands, Plus

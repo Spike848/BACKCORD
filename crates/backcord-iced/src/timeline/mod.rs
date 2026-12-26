@@ -199,6 +199,9 @@ pub struct Timeline {
     /// The rows are of a window of older messages, as the last sync had it:
     /// its last page and word that it reached the present may come together.
     pub windowed: bool,
+    /// What comes is new, as the last sync had it (`follows_newest`): the
+    /// newest page and word that it came may come together.
+    pub follows: bool,
     /// Where the timeline was read as the window closed to the tray: the
     /// row at the view's top and how far into it. The next window's list
     /// goes back there as it first says where it is.
@@ -381,6 +384,7 @@ impl Timeline {
             delete_held: false,
             latest_due: false,
             windowed: false,
+            follows: false,
             left_at: None,
             places: Default::default(),
             selection: None,

@@ -1361,6 +1361,11 @@ fn on_message(
     {
         let last = state.replied.get(channel).copied();
         if last.is_none_or(|at| now.saturating_sub(at) >= REPLY_COOLDOWN_MS) {
+            // Past its wait an answer says nothing more: it goes, as those of
+            // channels and people never heard again would stay for good.
+            state
+                .replied
+                .retain(|_, at| now.saturating_sub(*at) < REPLY_COOLDOWN_MS);
             state.replied.insert(channel.to_owned(), now);
             acts.push(Act::Reply {
                 guild: guild.map(str::to_owned),
@@ -1378,6 +1383,9 @@ fn on_message(
     {
         let last = state.away.get(author).copied();
         if last.is_none_or(|at| now.saturating_sub(at) >= AWAY_COOLDOWN_MS) {
+            state
+                .away
+                .retain(|_, at| now.saturating_sub(*at) < AWAY_COOLDOWN_MS);
             state.away.insert(author.to_owned(), now);
             acts.push(Act::Reply {
                 guild: None,
@@ -1533,6 +1541,10 @@ fn claim(
     {
         return None;
     }
+    // A temporary channel goes, and its claim with it.
+    state
+        .claimed
+        .retain(|_, at| now.saturating_sub(*at) < CLAIM_COOLDOWN_MS);
     state.claimed.insert(channel.to_owned(), now);
     Some(Act::Reply {
         guild: Some(guild.to_owned()),
@@ -2473,6 +2485,48 @@ mod tests {
             99_000,
         );
         assert_eq!(acts.len(), 1, "only the reaction");
+    }
+
+    /// One is kept for each channel and person answered, which days of
+    /// answering added up.
+    #[test]
+    fn answers_past_their_wait_are_forgotten() {
+        let config = Config {
+            reply: parse_replies("hello => hi there"),
+            away: Some("away".into()),
+            ..Config::default()
+        };
+        let mut state = State::new();
+        for turn in 0..50u64 {
+            for (text, wait) in [("hello", REPLY_COOLDOWN_MS), ("hm", AWAY_COOLDOWN_MS)] {
+                let mut data = message(&format!("u{turn}"), None, text);
+                data["channel_id"] = json!(format!("c{turn}"));
+                let acts = on(
+                    &config,
+                    &mut state,
+                    &Event::MessageCreate,
+                    &data,
+                    turn * wait,
+                );
+                assert_eq!(acts.len(), 1, "{text} {turn}");
+            }
+        }
+        assert_eq!((state.replied.len(), state.away.len()), (1, 1));
+
+        let mut state = State::new();
+        for turn in 0..50u64 {
+            let channel = format!("v{turn}");
+            let world = Fake {
+                voice: Some(channel.clone()),
+                ..fake()
+            };
+            let joined = json!({"guild_id": "g", "user_id": ME, "channel_id": channel});
+            let now = turn * CLAIM_COOLDOWN_MS;
+            let event = &Event::VoiceStateUpdate;
+            let acts = decide(&world, &mut state, &claiming(), event, &joined, now);
+            assert_eq!(acts.len(), 1, "{channel}");
+        }
+        assert_eq!(state.claimed.len(), 1);
     }
 
     #[test]

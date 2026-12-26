@@ -674,7 +674,7 @@ fn launch(
     } else {
         match instance::claim(
             &root,
-            !multiple_windows(&root),
+            || !multiple_windows(&root),
             start.background,
             start.open_link.clone(),
         ) {
@@ -857,7 +857,8 @@ fn again(arguments: &[String], safe: bool) -> Vec<String> {
 }
 
 /// Whether Settings → Advanced allows more than one BACKCORD on a folder, as
-/// `layout.json` keeps it.
+/// `layout.json` keeps it. Asked only while another runs there: any other
+/// start reads the file once, for its window.
 #[cfg(feature = "desktop")]
 fn multiple_windows(root: &std::path::Path) -> bool {
     std::fs::read(root.join("layout.json")).is_ok_and(|bytes| allows_more(&bytes))

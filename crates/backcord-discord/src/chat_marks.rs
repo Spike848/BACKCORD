@@ -107,6 +107,12 @@ pub fn set_reaction_tracker(on: bool) {
     }
 }
 
+/// BACKCORD leaves its account: the reactions counted were to its messages.
+/// Reaction Tracker stays on, and counts the next one's.
+pub fn leave_account() {
+    *lock(&REACTIONS) = None;
+}
+
 /// A MESSAGE_REACTION_ADD: counted when it's someone else's reaction to a
 /// message of this account's (`me`).
 pub fn saw_reaction(data: &Value, me: &str) {
@@ -206,6 +212,13 @@ mod tests {
         assert_eq!(counted[0].1, 2, "the most used first");
         assert_eq!(counted[1].1, 1, "someone else's message isn't counted");
         assert!(reactions_from("1").is_empty(), "nor one's own reactions");
+        leave_account();
+        assert!(
+            reactions_from("906").is_empty(),
+            "the next account's are new"
+        );
+        saw_reaction(&reaction("906", "1", "👍"), "1");
+        assert_eq!(reactions_from("906").len(), 1, "and counted on");
         set_reaction_tracker(false);
         assert!(reactions_from("906").is_empty(), "forgotten once off");
     }

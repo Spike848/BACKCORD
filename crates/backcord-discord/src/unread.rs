@@ -428,7 +428,11 @@ impl Unreads {
                 {
                     return false;
                 }
-                self.quiet.remove(channel);
+                // Read on elsewhere, only messages from people silenced may
+                // still come after it.
+                if data["manual"] == true {
+                    self.quiet.remove(channel);
+                }
                 self.pinged.remove(channel);
                 self.reads.insert(
                     channel.to_owned(),
@@ -541,8 +545,8 @@ impl Unreads {
     /// people's messages and replies, and apps' answers to their commands, but not joins,
     /// pins and the like. A thread's message follows `thread`'s own settings, else
     /// those of `place`, its channel, and only mentions notify from one this account
-    /// isn't in; any other message's `place` is its channel. `category` is the
-    /// channel's. Without `pings` (Anti Ping), a mention in a server
+    /// isn't in, unless its channel is set to nothing; any other message's `place` is
+    /// its channel. `category` is the channel's. Without `pings` (Anti Ping), a mention in a server
     /// notifies only where every message does.
     pub fn notifies(
         &self,
@@ -566,14 +570,15 @@ impl Unreads {
                 .get(PRIVATE)
                 .is_some_and(|settings| settings.channel_muted(channel, now));
         };
-        if thread.is_some_and(|thread| !thread.joined) {
-            return pings && self.mentions_me(guild, message, me, roles.get(guild));
-        }
         let settings = self.settings.get(guild);
         let default = self.default_levels.get(guild).copied().unwrap_or_default();
-        let level = thread.and_then(|thread| thread.level).unwrap_or_else(|| {
-            settings.map_or(default, |settings| settings.level(place, category, default))
-        });
+        let placed = settings.map_or(default, |settings| settings.level(place, category, default));
+        if thread.is_some_and(|thread| !thread.joined) {
+            return placed != Level::Nothing
+                && pings
+                && self.mentions_me(guild, message, me, roles.get(guild));
+        }
+        let level = thread.and_then(|thread| thread.level).unwrap_or(placed);
         let muted = thread.is_some_and(|thread| thread.mute.active(now))
             || settings.is_some_and(|settings| {
                 settings.mute.active(now)
@@ -791,6 +796,13 @@ impl Unreads {
         )
     }
 
+    /// Whether a channel or DM has something to read, muted or not, which
+    /// a muted one shows nowhere: Mark As Read and reading it go by this.
+    pub fn behind(&self, guild: &str, channel: &str) -> bool {
+        let (unread, mentions) = self.state(guild, channel);
+        unread || mentions > 0
+    }
+
     /// Whether a DM is muted and unread, its mentions and the last message
     /// read. A muted DM shows neither unread nor mentions, as in Discord.
     pub fn private_marks(&self, id: &str) -> (bool, bool, u64, u64) {
@@ -867,6 +879,15 @@ mod tests {
         // A large server defaults to mentions.
         assert!(!notifies(&message(Some("20"), "21", json!({})), None));
         assert!(notifies(&message(Some("20"), "21", ping), None));
+        // A thread this account isn't in notifies of mentions, but not where
+        // its channel is set to nothing.
+        let thread = ready::Thread::default();
+        let in_thread = |channel: &str| {
+            let message = message(Some("10"), "90", json!({"mentions": [{"id": "1"}]}));
+            unreads.notifies(&message, "1", &roles, (channel, None, Some(&thread)), true)
+        };
+        assert!(in_thread("11"));
+        assert!(!in_thread("12"));
         // DMs notify unless muted; own messages and joins never do.
         assert!(notifies(&message(None, "40", json!({})), None));
         assert!(!notifies(&message(None, "50", json!({})), None));
@@ -1287,6 +1308,29 @@ mod tests {
             "owner_id": "1", "newly_created": true});
         unreads.apply(&Event::ThreadCreate, &thread, "1", &HashMap::new());
         assert_eq!(unreads.state("10", "11"), (false, 0));
+    }
+
+    /// What someone silenced wrote stays quiet once another device read
+    /// part of it; marked unread there, it's unread.
+    #[test]
+    fn a_silenced_dm_stays_quiet_as_another_device_reads_it() {
+        let mut unreads = Unreads::default();
+        unreads.last_messages.insert("40".into(), 600);
+        unreads.reads.insert(
+            "40".into(),
+            Read {
+                last: 500,
+                mentions: 0,
+            },
+        );
+        unreads.quiet.insert("40".into(), (500, 600));
+        let mut ack = json!({"channel_id": "40", "message_id": "550"});
+        assert!(unreads.apply(&Event::MessageAck, &ack, "1", &HashMap::new()));
+        assert_eq!(unreads.last_read(PRIVATE, "40"), 550);
+        assert_eq!(unreads.state(PRIVATE, "40"), (false, 0));
+        ack["manual"] = json!(true);
+        assert!(unreads.apply(&Event::MessageAck, &ack, "1", &HashMap::new()));
+        assert_eq!(unreads.state(PRIVATE, "40"), (true, 0));
     }
 
     #[test]

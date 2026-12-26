@@ -732,6 +732,13 @@ impl Application {
             if matches!(input, StickerInput::Save | StickerInput::Delete(_)) {
                 settings.error = None;
             }
+            // A file still being read was for the form left.
+            if matches!(
+                input,
+                StickerInput::Upload | StickerInput::Edit(_) | StickerInput::Cancel
+            ) {
+                settings.reading = None;
+            }
         }
         let rules = self.expression_rules(&server);
         let (manage, create, me) = (rules.manage, rules.create, rules.me.map(str::to_owned));
@@ -882,7 +889,7 @@ impl Application {
 
     /// Why Discord refused a change whose page was left meanwhile, as a
     /// notice.
-    fn refused_after_leaving(&mut self, result: Result<(), String>) {
+    pub(super) fn refused_after_leaving(&mut self, result: Result<(), String>) {
         if let Err(why) = result {
             self.state.notice = Some(why);
         }

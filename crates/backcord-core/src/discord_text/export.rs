@@ -229,6 +229,10 @@ async fn save_media(
                     file = name,
                     "could not download an exported chat's file"
                 );
+                // The rest would be downloaded for nothing.
+                if backcord_discord::kept_file::is_full(&error) {
+                    break;
+                }
             }
         }
     }

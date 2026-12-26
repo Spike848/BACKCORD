@@ -4,6 +4,7 @@
 //! can be taken off. A poll's voters show in it too, by answer.
 
 use crate::widgets::scroll_view;
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::{Action, AppState},
     chat::{super_key, super_of},

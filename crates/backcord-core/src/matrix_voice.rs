@@ -90,6 +90,7 @@ async fn joining(
     snapshots: &watch::Sender<State>,
     remembered: Option<&Path>,
 ) -> Result<Option<(Call, PlatformAudio)>> {
+    goes_straight(backcord_discord::net::straight())?;
     let id = OwnedRoomId::try_from(id)?;
     let room = session
         .client
@@ -169,6 +170,17 @@ async fn joining(
             }
         }
     }
+}
+
+/// Refuses a call unless what connects goes `straight`: LiveKit's library
+/// opens its own connections, by the system's lookups, and takes neither
+/// BACKCORD's proxy nor its encrypted DNS.
+fn goes_straight(straight: bool) -> Result<()> {
+    ensure!(
+        straight,
+        "Matrix voice can't go through your proxy, tunnel or encrypted DNS, so BACKCORD didn't join."
+    );
+    Ok(())
 }
 
 /// The library reports join failures as text; keep the cause users can act on.
@@ -1198,6 +1210,13 @@ mod tests {
             controller.stop().await;
             sync.stop().await;
         });
+    }
+
+    #[test]
+    fn a_call_never_goes_around_the_proxy() {
+        assert!(goes_straight(true).is_ok());
+        let refused = goes_straight(false).unwrap_err().to_string();
+        assert!(refused.contains("proxy"), "{refused}");
     }
 
     #[test]

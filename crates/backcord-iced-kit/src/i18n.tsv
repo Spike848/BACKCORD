@@ -1108,6 +1108,12 @@ Secure connection	Connessione sicura
 Security Actions	Azioni di sicurezza
 Select All	Seleziona tutto
 Select emoji skin tone	Seleziona la tonalità della pelle delle emoji
+Default skin tone	Tonalità della pelle predefinita
+Light skin tone	Tonalità della pelle chiara
+Medium-light skin tone	Tonalità della pelle medio-chiara
+Medium skin tone	Tonalità della pelle media
+Medium-dark skin tone	Tonalità della pelle medio-scura
+Dark skin tone	Tonalità della pelle scura
 Select Friends	Seleziona amici
 Select one answer	Seleziona una risposta
 Select one or more answers	Seleziona una o più risposte
@@ -1824,6 +1830,8 @@ Record keybind	Registra scorciatoia
 Regular	Normale
 Remove Vote	Rimuovi voto
 Remove from Favorites	Rimuovi dai preferiti
+Added to Favorites	Aggiunto ai preferiti
+Removed from Favorites	Rimosso dai preferiti
 Remove member	Rimuovi membro
 Requests	Richieste
 Revoking...	Revoca...
@@ -2106,6 +2114,7 @@ SOCKS5, HTTP or HTTPS. A name and password go before the host: socks5://name:pas
 ENCRYPTED DNS	DNS CIFRATO
 System	Sistema
 Discord's servers are looked up over HTTPS, so your network and your provider don't see or change which ones. System uses your computer's own lookups.	I server di Discord vengono cercati via HTTPS, così la tua rete e il tuo provider non vedono né alterano quali. Sistema usa il DNS del tuo computer.
+Activities, captchas and videos shown in a web page, and Video Download, still use your computer's own lookups. With a proxy set here, the web pages go through it instead.	Attività, captcha e video mostrati in una pagina web, e Scarica video, usano ancora le ricerche del tuo computer. Con un proxy impostato qui, le pagine web passano invece da quello.
 A DNS over HTTPS server's address starts with https://.	L'indirizzo di un server DNS over HTTPS inizia con https://.
 Its JSON API, as Cloudflare and Google answer it.	La sua API JSON, come quella di Cloudflare e Google.
 The new settings take effect when BACKCORD restarts. Restarting leaves any call.	Le nuove impostazioni valgono dal riavvio di BACKCORD. Il riavvio chiude la chiamata in corso.
@@ -2611,6 +2620,7 @@ Pick an emoji for your message.	Scegli un'emoji per il tuo messaggio.
 Pick an emoji to react with.	Scegli un'emoji con cui reagire.
 Enable Super Reactions	Abilita le Super reazioni
 Super Reactions enabled	Super reazioni abilitate
+Super Reactions	Super reazioni
 Add Super Reaction	Aggiungi Super reazione
 You've sent this Super Reaction	Hai inviato questa Super reazione
 Want to start the hype train? Get Nitro to add a Super Reaction.	Vuoi far salire l'entusiasmo? Prendi Nitro per aggiungere una Super reazione.
@@ -6439,6 +6449,7 @@ Worst	Peggiore
 Trace route is only available on Windows.	La traccia del percorso è disponibile solo su Windows.
 Couldn't run tracert: {}	Impossibile eseguire tracert: {}
 tracert found no route to {}.	tracert non ha trovato un percorso verso {}.
+The encrypted DNS knows no address for {}.	Il DNS cifrato non conosce nessun indirizzo per {}.
 tracert gave no output	tracert non ha prodotto output
 Debug	Debug
 Measuring…	Misurazione…
@@ -7860,6 +7871,7 @@ Words separated by commas; case doesn't matter.	Parole separate da virgole; maiu
 Words separated by commas; a link whose address has one is highlighted.	Parole separate da virgole; viene evidenziato un link il cui indirizzo ne contiene una.
 Their newest messages are translated in every channel and DM, as those of the channels turned on are. User IDs separated by commas.	I loro messaggi più recenti vengono tradotti in ogni canale e DM, come quelli dei canali attivati. ID utente separati da virgole.
 Hidden by Content Warning. Click to show it.	Nascosto da Avviso contenuti. Clicca per mostrarlo.
+Hidden by Content Warning.	Nascosto da Avviso contenuti.
 Open on song.link	Apri su song.link
 1 word	1 parola
 {n} words	{n} parole
@@ -9291,6 +9303,7 @@ Also cover @everyone and @here	Copri anche @everyone e @here
 Optional: a webhook's address, told of each gift redeemed. Your token never goes to it. A gift that asks for a captcha is left to redeem by hand from its link.	Facoltativo: l'indirizzo di un webhook, avvisato di ogni regalo riscattato. Il tuo token non gli arriva mai. Un regalo che chiede un captcha resta da riscattare a mano dal suo link.
 LAST GIFTS	ULTIMI REGALI
 Hidden by Mass Mention Shield. Click to show it.	Nascosto dallo Scudo menzioni di massa. Clicca per mostrarlo.
+Hidden by Mass Mention Shield.	Nascosto dallo Scudo menzioni di massa.
 Not your friend {name}: only the name is alike	Non è il tuo amico {name}: solo il nome è simile
 Discord Status	Stato di Discord
 World Clock	Orologio mondiale
@@ -12358,9 +12371,13 @@ Waiting to be sent.	In attesa di essere inviato.
 Goes after the message before it.	Parte dopo il messaggio che lo precede.
 BACKCORD closed before Discord answered. It may have been sent.	BACKCORD si è chiuso prima della risposta di Discord. Potrebbe essere stato inviato.
 The connection stopped before Discord answered. It may have been sent.	La connessione si è interrotta prima della risposta di Discord. Potrebbe essere stato inviato.
+It may have been sent already.	Potrebbe essere già stato inviato.
 BACKCORD closed before it went.	BACKCORD si è chiuso prima di inviarlo.
 Send again	Invia di nuovo
 Its file changed or is gone, so it wasn't sent by itself.	Il suo file è cambiato o non c'è più, quindi non è stato inviato da solo.
+Files you had attached here were moved, changed or deleted, so they're no longer attached.	I file che avevi allegato qui sono stati spostati, modificati o eliminati, quindi non sono più allegati.
+Files you had attached here are larger than this conversation takes now, so they weren't attached again.	I file che avevi allegato qui sono più grandi di quanto questa conversazione accetta ora, quindi non sono stati allegati di nuovo.
+Some files you had attached here were moved, changed or deleted, and others are larger than this conversation takes now, so they weren't attached again.	Alcuni file che avevi allegato qui sono stati spostati, modificati o eliminati, e altri sono più grandi di quanto questa conversazione accetta ora, quindi non sono stati allegati di nuovo.
 Streams you watch, calls with several cameras and large videos in messages use the graphics card's video decoder when they're in H264 or H265, from the next one you open. When it can't, BACKCORD decodes on the processor. Until you choose, BACKCORD turns this on by itself once your card has passed a short check.	Le dirette che guardi, le chiamate con più videocamere e i video grandi nei messaggi usano il decodificatore della scheda video quando sono in H264 o H265, dal prossimo che apri. Se non può, BACKCORD decodifica con il processore. Finché non scegli, BACKCORD lo attiva da solo quando la scheda ha superato una breve verifica.
 Your settings couldn't be read, so BACKCORD put back the ones from its last start.	Impossibile leggere le impostazioni: BACKCORD ha ripristinato quelle dell'ultimo avvio.
 Your settings couldn't be read, so BACKCORD started with the defaults.	Impossibile leggere le impostazioni: BACKCORD è partito con quelle predefinite.
@@ -12376,6 +12393,9 @@ The site doesn't let anyone download that file.	Il sito non permette di scaricar
 The site is limiting requests from this network. Try again later.	Il sito sta limitando le richieste da questa rete. Riprova più tardi.
 The site is having problems. Try again later.	Il sito ha dei problemi. Riprova più tardi.
 The disk is full. Free some space, then try again.	Il disco è pieno. Libera spazio e riprova.
+The disk is full, so BACKCORD can't keep what's new, such as drafts and pictures. Free some space.	Il disco è pieno, quindi BACKCORD non può conservare le novità, come bozze e immagini. Libera spazio.
+Scheduled messages couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.	Non è ancora stato possibile salvare i messaggi programmati su questo computer. BACKCORD continua a provare: controlla che ci sia spazio sul disco.
+The last scheduled message left the list, but its copy on this computer couldn't be deleted yet. BACKCORD keeps trying.	L'ultimo messaggio programmato è uscito dall'elenco, ma non è ancora stato possibile eliminarne la copia su questo computer. BACKCORD continua a provare.
 BACKCORD can't write in the clips' folder. Choose another one in Settings.	BACKCORD non può scrivere nella cartella delle clip. Scegline un'altra nelle Impostazioni.
 The file couldn't be written. Try again.	Impossibile scrivere il file. Riprova.
 This site's name has letters that can pass for others. Check that it's the site you expect.	Il nome di questo sito ha lettere che possono sembrare altre. Controlla che sia il sito che ti aspetti.
@@ -13152,6 +13172,9 @@ Search on This PC also looks in the text of files BACKCORD already has here: the
 Turn on Search on This PC first.	Prima attiva Cerca su questo PC.
 In files on this PC	Nei file su questo PC
 From the text of files BACKCORD already has here.	Dal testo dei file che BACKCORD ha già qui.
+Line hidden by Content Warning.	Riga nascosta da Avviso contenuti.
+Line hidden by Mass Mention Shield.	Riga nascosta dallo Scudo menzioni di massa.
+Line hidden by Trigger Warning.	Riga nascosta da Avviso contenuti media.
 Pin for Me	Fissa per me
 Right-click a message and pick Pin for me: it stays on top of its chat for you alone, kept on this computer. Discord and the others in the chat hear nothing of it.	Fai clic destro su un messaggio e scegli Fissa per me: resta in cima alla sua chat solo per te, conservato su questo computer. Discord e gli altri nella chat non ne sanno nulla.
 Bookmark Folders	Cartelle dei segnalibri
@@ -13169,7 +13192,7 @@ No folder	Nessuna cartella
 Put in a folder	Metti in una cartella
 No bookmarks in this folder yet. Put one here with the folder button on its card.	Ancora nessun segnalibro in questa cartella. Mettine uno con il pulsante cartella sulla sua scheda.
 You can pin at most 50 messages for yourself in a chat.	Puoi fissare per te al massimo 50 messaggi in una chat.
-Couldn't keep this on your computer. Try again.	Impossibile conservarlo sul computer. Riprova.
+Your private bookmarks, folders or pins couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.	Non è ancora stato possibile salvare i tuoi segnalibri privati, le cartelle o i messaggi fissati su questo computer. BACKCORD continua a provare: controlla che ci sia spazio sul disco.
 A custom plug-in changed to ask for more isn't held back until you say yes.	Un plugin personale modificato per chiedere di più non resta fermo in attesa del tuo sì.
 Messages that didn't go out are sent by themselves as it starts, if they're less than an hour old.	I messaggi non partiti vengono inviati da soli all'avvio, se hanno meno di un'ora.
 Messages pinned for you and bookmark folders don't show, but stay saved.	I messaggi fissati per te e le cartelle dei segnalibri non si vedono, ma restano salvati.
@@ -13193,3 +13216,32 @@ Push to talk has no key yet, so your input mode stays as it is. Choose a key in 
 Stream preset	Preset della diretta
 Go Live starts with it. What you change there is for that stream alone, and your own quality comes back after it.	Vai in diretta parte con questo. Quello che cambi lì vale solo per quella diretta, e dopo torna la tua qualità.
 Turn off the status while playing and the per-game settings, and take out what you chose for each game? The games you named, the activities shown and what your Discord account keeps stay.	Disattivare lo stato mentre giochi e le impostazioni per gioco, e togliere quello che hai scelto per ogni gioco? I giochi indicati da te, le attività mostrate e quello che tiene il tuo account Discord restano.
+Find a function	Trova una funzione
+What do you want to do?	Cosa vuoi fare?
+Write what you want to do, in your own words. Help says what does it and where it is, and takes you there. It knows every setting, plugin and shortcut.	Scrivi cosa vuoi fare, con parole tue. Aiuto ti dice che cosa lo fa e dov'è, e ti ci porta. Conosce ogni impostazione, plugin e scorciatoia.
+Nothing found. Try a single word, such as noise, theme or overlay.	Nessun risultato. Prova con una parola sola, come rumore, tema o overlay.
+A page of Settings.	Una pagina delle Impostazioni.
+In Settings, {}, under this name.	Nelle Impostazioni, {}, con questo nome.
+In Settings, {}, among its advanced settings: Open shows them.	Nelle Impostazioni, {}, tra le impostazioni avanzate: Apri le mostra.
+A plugin: in Settings, {}, turn on the switch on its card.	Un plugin: nelle Impostazioni, {}, attiva l'interruttore sulla sua scheda.
+COMING FROM DISCORD	SE VIENI DA DISCORD
+BACKCORD uses the same Discord account. These stay with it, so they're here as soon as you sign in:	BACKCORD usa lo stesso account Discord. Queste cose restano con l'account, quindi le trovi qui appena accedi:
+Your servers in their order and folders, your friends, chats and blocked people	I tuoi server nel loro ordine e nelle cartelle, gli amici, le chat e le persone bloccate
+What you muted, and each server's and channel's notifications	Ciò che hai silenziato e le notifiche di ogni server e canale
+Your profile, status and privacy choices, favourite GIFs and sounds	Il tuo profilo, lo stato, le scelte sulla privacy, le GIF e i suoni preferiti
+WHAT TO SET AGAIN HERE	COSA REIMPOSTARE QUI
+BACKCORD keeps these on this PC and doesn't take them from Discord's app. The volume you gave each person is one too: right-click them in a call.	BACKCORD tiene queste scelte su questo PC e non le prende dall'app di Discord. Vale anche per il volume dato a ogni persona: clic destro su di lei in chiamata.
+If you had a mod for Discord on this PC: its plugins and its themes' colours.	Se avevi una mod per Discord su questo PC: i suoi plugin e i colori dei suoi temi.
+WHERE THINGS ARE	DOVE SI TROVANO LE COSE
+The gear by your name opens Settings, in Discord's order. Right-click a server, a channel, a person or a message for its menu.	L'ingranaggio accanto al tuo nome apre le Impostazioni, nell'ordine di Discord. Clic destro su un server, un canale, una persona o un messaggio per il suo menu.
+Discord's own help	L'assistenza di Discord
+About the account and its servers. It opens in your browser.	Per l'account e i suoi server. Si apre nel browser.
+Still in push to talk	Resti in premi per parlare
+Your microphone never opens by itself, so this call stays in push to talk until it ends. Choose Voice activity in Voice & Video to switch now.	Il microfono non si apre mai da solo, quindi questa chiamata resta in premi per parlare fino alla fine. Scegli Attività vocale in Voce e video per cambiare subito.
+This rule was deleted. Saving makes it again.	Questa regola è stata eliminata. Salvando la ricrei.
+What you wrote isn't sent yet. Try again to drop it.	Quello che hai scritto non è ancora stato inviato. Riprova per scartarlo.
+Matrix voice can't go through your proxy, tunnel or encrypted DNS, so BACKCORD didn't join.	La vocale Matrix non può passare dal tuo proxy, dal tunnel o dal DNS cifrato, quindi BACKCORD non è entrato.
+Updated tag	Ha aggiornato il tag
+Stop reconnecting	Smetti di riconnettere
+BACKCORD joins the channel again by itself.	BACKCORD rientra nel canale da solo.
+You were moved to another channel, so your stream ended.	Ti hanno spostato in un altro canale, quindi la tua diretta è terminata.

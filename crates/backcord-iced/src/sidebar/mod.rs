@@ -476,6 +476,9 @@ pub enum Event {
     /// A voice channel's status line, by its room id, where this account
     /// may set it: the dialog that sets it.
     SetStatus(String),
+    /// Enter on the row with the keys of someone in a voice channel: a click
+    /// there, as their card opens where it's pressed.
+    PressKeyed,
     /// A DM's close button, by its room id.
     CloseDm(String),
     /// A voice channel's chat, without joining its call.
@@ -777,6 +780,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::SetStatus(room) => app.client.dispatch(Action::AskChannel(
             backcord_core::application::ChannelAsk::Status(room),
         )),
+        Event::PressKeyed => return crate::app::focus::follow(),
         Event::VoiceChat(chat) => {
             app.client.dispatch(Action::ShowVoiceChat(chat));
             // The stage is narrower or wider by the chat beside it.

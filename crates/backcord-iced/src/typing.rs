@@ -16,6 +16,7 @@ use std::{
 };
 
 use backcord_core::chat::TypingAnimation;
+use backcord_core::emoji::table as emojis;
 use iced::{
     Alignment, Color, Element, Length, Padding, Rectangle, Size, Theme,
     advanced::{

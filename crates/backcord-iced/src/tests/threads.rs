@@ -734,6 +734,11 @@ fn a_joined_threads_menu_offers_its_own_notifications() {
 
 #[test]
 fn a_forum_posts_bar_waits_for_its_first_message_to_react_and_a_channel_has_none() {
+    use backcord_core::backcord_discord::ready::permission;
+    // Without Add Reactions there's nothing to pick.
+    let (app, _folder) = forum_post(permission::READ_MESSAGE_HISTORY, false);
+    assert!(shows(&app, "A dark theme, please"));
+    assert!(!shows(&app, "React to post"));
     let (mut app, _folder) = forum_post_open();
     change(&mut app, |state| {
         state.messages = Arc::new(Vec::new());

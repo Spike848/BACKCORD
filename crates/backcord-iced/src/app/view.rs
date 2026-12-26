@@ -61,6 +61,8 @@ fn veil_in(moves: Duration) -> Task<Message> {
 
 impl App {
     pub fn view(&self) -> Element<'_, Message> {
+        // Custom Icons move while the other pictures do.
+        backcord_iced_kit::icons::set_customs_play(crate::pictures::plays(self));
         // On a desktop that isn't shown, or with the display off, what moves
         // redraws for nobody.
         use backcord_iced_kit::widgets::{unseen::unseen, veil::veiled};
@@ -932,6 +934,7 @@ impl App {
     /// editor shows what's edited.
     pub fn show_theme(&mut self, theme: Theme) {
         let old = self.wear(theme);
+        crate::theme_kits::follow(self);
         // What a drag put off is done with it, from the theme before that.
         if let Some(old) = self.theme_moved.take().map(|moved| moved.from).or(old) {
             self.draw_again(&old);

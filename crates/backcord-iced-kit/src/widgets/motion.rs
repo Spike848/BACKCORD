@@ -210,11 +210,20 @@ pub(super) fn redraw(event: &iced::Event) -> Option<Instant> {
     }
 }
 
+/// Something moving goes on at the next frame, however it asks for it: the
+/// time to that one is the movement's, not a rest.
+pub(super) fn goes_on() {
+    CLOCK.with_borrow_mut(|clock| clock.asked = true);
+}
+
 /// Asks for the next frame, for what moves: asked at a frame, the time to
 /// the next one is the movement's, not a rest.
+#[track_caller]
 pub(super) fn next_frame<M>(shell: &mut Shell<'_, M>, event: &iced::Event) {
+    #[cfg(any(test, feature = "test-fixtures"))]
+    super::live::parts::rehearsal::whole_asked(std::panic::Location::caller());
     if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-        CLOCK.with_borrow_mut(|clock| clock.asked = true);
+        goes_on();
         let period = SCREEN_PERIOD.load(Ordering::Relaxed);
         // The CPU's frames don't wait for the screen: asked for at once,
         // they'd come as fast as they can be drawn, and unevenly.

@@ -274,6 +274,19 @@ impl Application {
         self.sendguard.held.iter().any(|held| held.room == room)
     }
 
+    /// The reply and the files of each message held for a room, oldest
+    /// first, kept on disk beside its draft.
+    pub(super) fn sendguard_beside(
+        &self,
+        room: &str,
+    ) -> impl Iterator<Item = (Option<&Compose>, &[chat::Staged])> {
+        self.sendguard
+            .held
+            .iter()
+            .filter(move |held| held.room == room)
+            .map(|held| (held.compose.as_ref(), held.staged.as_slice()))
+    }
+
     /// Has what's held for a room kept on disk with its draft, before what's
     /// written there since, until it goes: BACKCORD ending meanwhile without
     /// closing loses neither.

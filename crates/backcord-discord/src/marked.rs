@@ -50,6 +50,9 @@ pub struct ChannelMarks {
     pub muted: bool,
     /// Messages this account hasn't read.
     pub unread: bool,
+    /// Muted with something to read, which `unread` doesn't say.
+    #[serde(default)]
+    pub behind: bool,
     /// Unread messages that mention this account.
     pub mentions: u64,
     /// The snowflake of the last message this account read there, or 0.

@@ -154,7 +154,15 @@ fn found_card<'a>(
     ]
     .spacing(4)
     .width(Length::Fill);
-    let texts = crate::found::said(message, &laid.body);
+    // Covered as in the chat: nothing of it but who, when and where.
+    let covered = super::covered_on_card(ctx, message);
+    if let Some(line) = covered {
+        words = words.push(elide(line).size(14).color(theme.muted));
+    }
+    let texts = match covered {
+        Some(_) => vec![],
+        None => crate::found::said(message, &laid.body),
+    };
     if !texts.is_empty() {
         let mut body = column![].width(Length::Fill);
         for text in texts {
@@ -172,9 +180,11 @@ fn found_card<'a>(
         words = words.push(container(body).max_height(LINE * LINES).clip(true));
     }
     // Its first picture, or video's poster.
-    if let Some(at) = message.attachments.iter().position(|attachment| {
-        attachment.placement == Placement::Message && (attachment.image || attachment.video)
-    }) {
+    if covered.is_none()
+        && let Some(at) = message.attachments.iter().position(|attachment| {
+            attachment.placement == Placement::Message && (attachment.image || attachment.video)
+        })
+    {
         let gallery = Gallery::of(&message.attachments[at..=at], Placement::Message, PICTURE);
         if !gallery.is_empty() {
             let attachment = &message.attachments[at];

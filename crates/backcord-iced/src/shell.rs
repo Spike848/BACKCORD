@@ -451,6 +451,14 @@ impl App {
         iced_wgpu::on_device_lost(move || lost(Heard::GpuLost));
         let unsaved = tell.clone();
         crate::layout::on_unsaved(move |are| unsaved(Heard::SettingsUnsaved(are)));
+        let full = tell.clone();
+        backcord_core::backcord_discord::kept_file::on_full(self.client.root(), move || {
+            full(Heard::DiskFull);
+        });
+        let not_kept = tell.clone();
+        backcord_core::application::on_not_kept(move |words| not_kept(Heard::Notice(words)));
+        let export = tell.clone();
+        crate::small_tools::on_voice_failed(move || export(Heard::VoiceExport));
         self.shell.tell = Some(tell);
         // The taskbar's menu asked a BACKCORD that wasn't running: it only
         // opens.
@@ -971,6 +979,21 @@ impl App {
                 } else if self.shell.settings_notice == notice {
                     self.shell.settings_notice = None;
                 }
+                Task::none()
+            }
+            Heard::VoiceExport => {
+                crate::small_tools::voice_sync(self);
+                Task::none()
+            }
+            Heard::Notice(words) => {
+                self.client.dispatch(Action::Notice(words.to_owned()));
+                self.sync()
+            }
+            Heard::DiskFull => {
+                // What it says of the settings matters more.
+                self.shell
+                    .settings_notice
+                    .get_or_insert(crate::layout::Recovered::Full);
                 Task::none()
             }
             Heard::Tray(TrayChoice::Open) => {
@@ -1810,6 +1833,7 @@ impl App {
             if !alert.call
                 && alert.notice.is_none()
                 && alert.friend.is_none()
+                && !alert.event
                 && !alert.room.is_empty()
                 && !self
                     .shell

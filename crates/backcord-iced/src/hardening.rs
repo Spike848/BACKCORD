@@ -642,7 +642,9 @@ fn export(page: &Page) -> Task<Message> {
             let path = file.path().to_owned();
             let written = serde_json::to_vec_pretty(&found)
                 .map_err(|error| error.to_string())
-                .and_then(|bytes| std::fs::write(&path, bytes).map_err(|error| error.to_string()));
+                .and_then(|bytes| {
+                    crate::small_tools::write_whole(&path, bytes).map_err(|error| error.to_string())
+                });
             Some(written.map(|()| path.display().to_string()))
         },
         |outcome| message(Event::Exported(outcome)),
@@ -672,11 +674,9 @@ pub fn subscription(app: &App) -> Vec<Subscription<Message>> {
         );
     }
     // A link refused says why at once.
-    if crate::browser::refusal_waiting() {
-        subscriptions.push(
-            iced::time::every(Duration::from_millis(50)).map(|_| Message::Hardening(Global::Tick)),
-        );
-    }
+    subscriptions.push(
+        Subscription::run(crate::browser::refusals).map(|()| Message::Hardening(Global::Tick)),
+    );
     subscriptions
 }
 
@@ -734,7 +734,8 @@ pub fn stop_device(app: &mut App, device: Device) {
         app.client.dispatch(stop);
     }
     if device == Device::Microphone {
-        app.composer.voice = None;
+        // One made already holds no microphone: it waits on to go.
+        app.composer.voice.take_if(|note| !note.made());
         app.mic_recording = None;
         // The input menu's level.
         app.call.meter = None;

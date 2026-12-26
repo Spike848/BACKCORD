@@ -1253,6 +1253,7 @@ pub(crate) async fn call(
     // The call goes on at full speed with BACKCORD's window minimized or
     // hidden, behind a game or a shared screen.
     let _full_speed = crate::audio_io::FullSpeed::hold();
+    backcord_discord::soundpad::set_calling(true);
     tracing::info!(
         ms = asked.elapsed().as_millis() as u64,
         "the call's voice server is ready"
@@ -1982,6 +1983,8 @@ pub(crate) async fn call(
                             no_speakers_said = false;
                             speakers_opening = open_discord_speakers(state, &played);
                             Watch::speakers(&mut watches, state.speaker.as_deref());
+                            // Started again on the new ones, if it still rings.
+                            ringback = None;
                         }
                         Some(Command::Camera(id)) => {
                             if let Some(filming) = &mut filming {
@@ -2715,6 +2718,15 @@ pub(crate) async fn call(
                     Live::VoiceChannel { guild: moved, channel: to } if moved == guild && to != channel => {
                         channel = to;
                         moved_to(state, &discord_states.borrow(), guild, &channel);
+                        // What was shared was for the people of the channel
+                        // left: it ends here, whether or not Discord says
+                        // so. One still being chosen goes live where this
+                        // account is now.
+                        if let Some(stopped) = share.take_if(|going| going.key.is_some()) {
+                            stopped.stop(discord, state);
+                            starting = None;
+                            state.error = Some(MOVED_WHILE_LIVE.into());
+                        }
                         snapshots.send_replace(state.clone());
                         moving = Moving::to_channel();
                     }
@@ -2908,9 +2920,9 @@ pub(crate) async fn call(
         state.clip = None;
     }
     // Said as it leaves, so its sound tells a lost call from one left.
-    if let Err(error) = &result {
-        state.error = Some(error.to_string());
-    }
+    // One left keeps nothing that went wrong in it (a stream ended, a camera
+    // that didn't open), which would read as why it ended.
+    state.error = result.as_ref().err().map(ToString::to_string);
     state.phase = Phase::Leaving;
     snapshots.send_replace(state.clone());
     drop(ringback);
@@ -2927,6 +2939,7 @@ pub(crate) async fn call(
     // Loquendo, would play into the next call.
     silence_played();
     backcord_discord::soundpad::set_muted(false);
+    backcord_discord::soundpad::set_calling(false);
     discord.leave(guild);
     result
 }
@@ -2935,6 +2948,7 @@ pub(crate) async fn call(
 const SPEAKERS_RETRY: Duration = Duration::from_secs(5);
 const GATEWAY_LOST: &str = "Lost the connection to Discord. Join again when it's back.";
 const VOICE_LOST: &str = "Discord voice disconnected. Join again to reconnect.";
+const MOVED_WHILE_LIVE: &str = "You were moved to another channel, so your stream ended.";
 const NO_SPEAKERS: &str =
     "BACKCORD can't open any speakers, so you can't hear the call yet. It keeps trying.";
 const SPEAKERS_NOT_SWITCHED: &str =

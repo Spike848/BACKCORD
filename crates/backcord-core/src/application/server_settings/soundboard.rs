@@ -166,6 +166,52 @@ impl SoundsPage {
         }
     }
 
+    /// Takes in a sound added or changed, here or elsewhere. What the open
+    /// form changed stays; one nothing was changed in shows the sound anew.
+    pub(super) fn follow(&mut self, sound: ServerSound) {
+        let form = self.form.as_ref().and_then(|form| form.id.as_ref());
+        let anew = form == Some(&sound.id) && !self.busy && !self.edited();
+        match self.sounds.iter_mut().find(|known| known.id == sound.id) {
+            // Discord named who added it only as the page was fetched.
+            Some(known) => {
+                let user = known.user.take();
+                *known = ServerSound { user, ..sound };
+                if anew {
+                    self.form = Some(SoundForm::edit(known.clone()));
+                }
+            }
+            None => self.sounds.push(sound),
+        }
+    }
+
+    /// Takes in every sound the server now has, as [`Self::follow`] and
+    /// [`Self::forget`] take each.
+    pub(super) fn follow_all(&mut self, sounds: Vec<ServerSound>) {
+        let gone: Vec<String> = self
+            .sounds
+            .iter()
+            .filter(|known| sounds.iter().all(|sound| sound.id != known.id))
+            .map(|known| known.id.clone())
+            .collect();
+        for id in &gone {
+            self.forget(id);
+        }
+        for sound in sounds {
+            self.follow(sound);
+        }
+    }
+
+    /// Drops a sound deleted, here or elsewhere, with the form or the
+    /// question open on it, unless Discord is about to answer those.
+    pub(super) fn forget(&mut self, sound: &str) {
+        self.sounds.retain(|known| known.id != sound);
+        if self.busy {
+            return;
+        }
+        self.form.take_if(|form| form.id.as_deref() == Some(sound));
+        self.deleting.take_if(|deleting| *deleting == sound);
+    }
+
     /// Takes in a sound just made, without the list Discord didn't send.
     pub(in crate::application) fn made(&mut self, sound: ServerSound) {
         let mut sounds = std::mem::take(&mut self.sounds);
@@ -287,6 +333,58 @@ mod tests {
             user_id: Some(user.into()),
             user: None,
         }
+    }
+
+    #[test]
+    fn sounds_changed_elsewhere_reach_the_page_but_not_its_draft() {
+        let any = |_: Option<&str>| true;
+        let mut page = SoundsPage::new(vec![sound("1", "me"), sound("2", "bob")]);
+        page.sounds[0].user = Some(crate::chat::RoleMember {
+            id: "me".into(),
+            name: "Me".into(),
+            username: None,
+            avatar: String::new(),
+        });
+        let renamed = |name: &str| ServerSound {
+            name: name.into(),
+            ..sound("1", "me")
+        };
+        page.input(SoundInput::Edit("1".into()), true, any);
+        page.follow(renamed("Gong"));
+        assert_eq!(page.form.as_ref().unwrap().name, "Gong", "nothing written");
+        assert!(page.sounds[0].user.is_some(), "who added it stays named");
+        page.input(SoundInput::Name("Mine".into()), true, any);
+        page.follow(renamed("Theirs"));
+        assert_eq!(page.sounds[0].name, "Theirs");
+        assert_eq!(page.form.as_ref().unwrap().name, "Mine");
+        page.follow(sound("3", "bob"));
+        assert_eq!(page.sounds.len(), 3);
+
+        page.forget("1");
+        assert!(page.form.is_none() && page.sounds.len() == 2);
+        page.input(SoundInput::Delete("2".into()), true, any);
+        page.forget("3");
+        assert!(page.deleting.is_some(), "it asks about another");
+        page.forget("2");
+        assert!(page.deleting.is_none() && page.sounds.is_empty());
+    }
+
+    #[test]
+    fn sounds_changed_at_once_elsewhere_reach_the_page_but_not_its_draft() {
+        let any = |_: Option<&str>| true;
+        let mut page = SoundsPage::new(vec![sound("1", "me"), sound("2", "bob")]);
+        page.input(SoundInput::Edit("1".into()), true, any);
+        page.input(SoundInput::Name("Mine".into()), true, any);
+        let renamed = ServerSound {
+            name: "Theirs".into(),
+            ..sound("1", "me")
+        };
+        page.follow_all(vec![renamed, sound("3", "bob")]);
+        let names: Vec<_> = page.sounds.iter().map(|sound| &sound.name[..]).collect();
+        assert_eq!(names, ["Theirs", "Sound 3"]);
+        assert_eq!(page.form.as_ref().unwrap().name, "Mine");
+        page.follow_all(vec![sound("3", "bob")]);
+        assert!(page.form.is_none(), "its sound was deleted");
     }
 
     #[test]

@@ -330,14 +330,56 @@ pub fn timestamp(seconds: i64, style: Option<&str>) -> String {
     let format = *TIMESTAMP_FORMAT
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let now = chrono::Local::now().timestamp();
+    if let Some(words) = language_words() {
+        return timestamp_worded(seconds, style, now, format, words);
+    }
     let italian = ITALIAN_DATES.load(std::sync::atomic::Ordering::Relaxed);
-    timestamp_in(
-        seconds,
-        style,
-        chrono::Local::now().timestamp(),
-        format,
-        italian,
-    )
+    timestamp_in(seconds, style, now, format, italian)
+}
+
+/// How a language with a table of its own, the window's, says what's
+/// written here: `fixed` for a label, `made` for a text with a date or a
+/// count in it.
+#[derive(Clone, Copy)]
+pub struct LanguageWords {
+    pub fixed: fn(&'static str) -> &'static str,
+    pub made: fn(&str) -> String,
+    /// Between the day of the week and the date: ", " or " ".
+    pub after_weekday: &'static str,
+}
+
+static LANGUAGE_WORDS: std::sync::RwLock<Option<LanguageWords>> = std::sync::RwLock::new(None);
+
+/// Dates and unknown names in `words`' language from now on; none leaves
+/// them in English, or in the Italian [`set_italian_dates`] asks for.
+pub fn set_language_words(words: Option<LanguageWords>) {
+    *LANGUAGE_WORDS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = words;
+}
+
+fn language_words() -> Option<LanguageWords> {
+    *LANGUAGE_WORDS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// [`timestamp_in`], its English said again by `words`: the table has a
+/// line for each month, day and length of time.
+fn timestamp_worded(
+    seconds: i64,
+    style: Option<&str>,
+    now: i64,
+    format: TimestampFormat,
+    words: LanguageWords,
+) -> String {
+    if style != Some("F") {
+        return (words.made)(&timestamp_in(seconds, style, now, format, false));
+    }
+    let weekday = (words.made)(&local(seconds).format("%A").to_string()).to_lowercase();
+    let date = (words.made)(&timestamp_in(seconds, Some("f"), now, format, false));
+    format!("{weekday}{}{date}", words.after_weekday)
 }
 
 /// Dates written in Italian, as Discord's client writes them in its
@@ -350,9 +392,12 @@ pub fn set_italian_dates(on: bool) {
     ITALIAN_DATES.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// `english`, or Discord's own `italian` while dates are in Italian.
+/// `english`, or Discord's own `italian` while dates are in Italian, or
+/// what the window's language has for it.
 pub(super) fn in_language(english: &'static str, italian: &'static str) -> &'static str {
-    if ITALIAN_DATES.load(std::sync::atomic::Ordering::Relaxed) {
+    if let Some(words) = language_words() {
+        (words.fixed)(english)
+    } else if ITALIAN_DATES.load(std::sync::atomic::Ordering::Relaxed) {
         italian
     } else {
         english
@@ -753,6 +798,30 @@ mod tests {
             timestamp_at(at, Some("F"), at, TimestampFormat::DEFAULT)
                 .starts_with(&day.format("%A,").to_string())
         );
+    }
+
+    /// Another language's dates are the English ones, said by its table: the
+    /// day of the week apart, as it's joined in its own way.
+    #[test]
+    fn another_languages_date_is_said_by_its_words() {
+        let words = LanguageWords {
+            fixed: |label| label,
+            made: |text| format!("<{text}>"),
+            after_weekday: " ",
+        };
+        let at = 1_797_249_600;
+        let worded =
+            |style, at| timestamp_worded(at, style, 1_797_249_600, TimestampFormat::DEFAULT, words);
+        let day = local(at);
+        assert_eq!(
+            worded(Some("F"), at),
+            format!(
+                "<{}> <{}>",
+                day.format("%A").to_string().to_lowercase(),
+                day.format("%-d %B %Y %H:%M")
+            )
+        );
+        assert_eq!(worded(Some("R"), at - 300), "<5 minutes ago>");
     }
 
     #[test]

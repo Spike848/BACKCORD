@@ -325,6 +325,8 @@ pub enum Event {
     SendEnded {
         report: u64,
         sent: bool,
+        /// It failed, but Discord may have it: a try of it had no answer.
+        unsure: bool,
     },
     /// A role's name, colour and the members known to have it.
     RoleMembers {
@@ -660,6 +662,13 @@ pub enum Event {
         server: String,
         settings: Box<GuildSettings>,
     },
+    /// What a page of a server's settings lists changed elsewhere, without
+    /// what it now has: an open one asks again
+    /// ([`DiscordCommand::FollowServerSettings`]).
+    ServerSettingsStale {
+        server: String,
+        section: SettingsSection,
+    },
     /// The page Discord took the change to a server's settings on, as it
     /// now stands, or why Discord didn't take it.
     ServerSettingsSaved {
@@ -676,6 +685,27 @@ pub enum Event {
     ServerRoleDeleted {
         server: String,
         role: String,
+    },
+    /// A sound was added to a server or changed, here or elsewhere, for an
+    /// open Soundboard to follow; who added it is known by id alone.
+    ServerSoundChanged {
+        server: String,
+        sound: Box<ServerSound>,
+    },
+    ServerSoundDeleted {
+        server: String,
+        sound: String,
+    },
+    /// Every sound a server has, as several changed at once or a call asked
+    /// for them, for an open Soundboard to follow.
+    ServerSounds {
+        server: String,
+        sounds: Vec<ServerSound>,
+    },
+    /// A thread was deleted, for a list of threads or a forum that holds it
+    /// among the archived ones, which the snapshot may never have had.
+    ThreadDeleted {
+        room: String,
     },
     /// Bans Discord sent for [`BansAction::More`] or [`BansAction::Search`],
     /// or why not.
@@ -1219,6 +1249,14 @@ pub enum Event {
     Draft {
         room: String,
         body: String,
+    },
+    /// What an earlier run left in a room's composer beside its draft, after
+    /// the draft itself; `gone` when files of it aren't there any more, or
+    /// changed.
+    Unfinished {
+        room: String,
+        what: Box<Unfinished>,
+        gone: bool,
     },
     /// Another BACKCORD on this login changed the draft this one knew as
     /// `was`, or with an empty `body` sent or cleared it.

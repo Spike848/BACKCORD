@@ -1188,6 +1188,20 @@ fn the_era_themes_show_their_wallpaper_through_glass() {
     );
     assert!(app.choose_theme("backdoor"));
     assert!(crate::theme_kits::backdrop(&app).is_none());
+    assert!(
+        !crate::theme_kits::keeps("windows-7"),
+        "no wallpaper is kept for a theme not shown"
+    );
+    // Tried in Settings, each stays at hand until it closes.
+    let _ = app.open_settings(crate::settings::Section::Appearance);
+    for id in ["y2k", "windows-xp"] {
+        crate::theme_kits::make_now(app.client.root(), id);
+        assert!(app.choose_theme(id), "{id}");
+    }
+    assert!(crate::theme_kits::keeps("y2k"));
+    let _ = app.close_settings();
+    assert!(!crate::theme_kits::keeps("y2k") && crate::theme_kits::keeps("windows-xp"));
+    assert!(app.choose_theme("backdoor"));
     assert!((app.theme.sidebar.a - 1.0).abs() < f32::EPSILON);
 }
 

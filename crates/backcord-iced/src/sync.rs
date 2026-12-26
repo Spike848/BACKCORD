@@ -612,7 +612,11 @@ impl App {
         let switched = self.selected != state.selected;
         self.layout
             .keep_uses(self.client.root(), &self.client.app, switched);
-        if switched && self.composer.editing.is_some() {
+        // Not the edit an earlier run left in the room just opened.
+        let left = state
+            .edit_come_back()
+            .is_none_or(|edit| Some(&edit.item) == self.composer.editing.as_ref());
+        if switched && left && self.composer.editing.is_some() {
             self.client
                 .dispatch(backcord_core::application::Action::CancelEdit);
         }
@@ -622,6 +626,15 @@ impl App {
         if self.composer.editing.is_some() && state.edit().is_none() {
             self.composer.editing = None;
             self.composer.edit.reset("");
+        }
+        // An edit an earlier run left opened with its message: its field
+        // shows, and the keys stay where they are.
+        if let Some(edit) = state
+            .edit_come_back()
+            .filter(|edit| Some(&edit.item) != self.composer.editing.as_ref())
+        {
+            self.composer.editing = Some(edit.item.clone());
+            self.composer.edit.reset(&edit.text);
         }
         if switched {
             crate::timeline::scroll::moved_room(self);
@@ -702,6 +715,8 @@ impl App {
         let messages_changed = !Arc::ptr_eq(&self.timeline.messages, &self.client.state().messages);
         let older = self.client.state().detached;
         let windowed = std::mem::replace(&mut self.timeline.windowed, older) && !switched;
+        let follows = self.client.state().follows_newest();
+        let followed = std::mem::replace(&mut self.timeline.follows, follows) && follows;
         if messages_changed || edge_changed || marks_moved {
             let state = self.client.state();
             self.timeline.marks_for = (state.first_unread.clone(), state.seen.clone());
@@ -724,7 +739,7 @@ impl App {
             let messages = self.client.state().messages.clone();
             let old = std::mem::replace(&mut self.timeline.messages, messages);
             self.measure(&old, edge_changed);
-            if messages_changed && !switched && !windowed && !older {
+            if messages_changed && !switched && followed && !windowed && !older {
                 crate::timeline::keys::tell_new(self, &old);
             }
             if messages_changed {

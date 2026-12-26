@@ -1435,6 +1435,30 @@ fn modify_attachment_renames_and_describes_a_waiting_picture() {
     );
 }
 
+/// Modify Attachment knew its file by its place in the open room: once the
+/// room changed, or an earlier file went, Save changed another one.
+#[test]
+fn modify_attachment_keeps_to_its_file() {
+    use crate::modify_attachment::Event;
+    use backcord_core::application::Action;
+    let (mut app, folder) =
+        in_general(backcord_core::backcord_discord::ready::permission::ATTACH_FILES);
+    let files = ["a.txt", "b.txt"].map(|name| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, name).expect("written");
+        path
+    });
+    app.client.dispatch(Action::Stage(files.to_vec()));
+    let _ = app.update(Message::ModifyAttachment(Event::Open(false, 1)));
+    let _ = app.update(Message::ModifyAttachment(Event::Name("c.txt".into())));
+    app.client.dispatch(Action::Unstage(0));
+    app.client.app.state.selected = None;
+    let _ = app.update(Message::ModifyAttachment(Event::Save));
+    let waiting = app.client.state().staged_in("discord:10:11");
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].name, "c.txt");
+}
+
 /// `<t:` suggests Discord's timestamp formats for the seconds typed after
 /// it, each shown as it reads; Up goes round to Relative Time, which Enter
 /// writes.
@@ -1632,6 +1656,35 @@ fn a_voice_message_whose_room_is_gone_makes_way_for_another() {
         Some(VoiceNote::Recording { .. })
     ));
     assert!(!path.exists(), "thrown away with its file");
+}
+
+/// A recording that failed in one room took the microphone button from every
+/// other, until dismissed where it failed.
+#[test]
+fn a_voice_message_that_failed_elsewhere_makes_way() {
+    use crate::voice_note::VoiceNote;
+    let (mut app, _folder) = preview();
+    let (mut here, mut elsewhere) = (String::new(), String::new());
+    super::change(&mut app, |state| {
+        here = state.selected.clone().expect("a room open");
+        for room in state.rooms.iter_mut().map(std::sync::Arc::make_mut) {
+            if room.id == here {
+                room.voice_messages = true;
+            } else {
+                elsewhere.clone_from(&room.id);
+            }
+        }
+    });
+    let failed = |room: &String| {
+        Some(VoiceNote::Failed {
+            room: room.clone(),
+            from_file: false,
+        })
+    };
+    app.composer.voice = failed(&elsewhere);
+    assert!(crate::voice_note::offers_file(&app));
+    app.composer.voice = failed(&here);
+    assert!(!crate::voice_note::offers_file(&app), "it says so here");
 }
 
 /// What the channel's permissions turn off is said in Discord's words:

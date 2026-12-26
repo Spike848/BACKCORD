@@ -138,6 +138,9 @@ fn fitted(square: &image::RgbaImage, side: u32) -> iced::advanced::image::Handle
     iced::advanced::image::Handle::from_rgba(side, side, pixels)
 }
 
+/// BACKCORD's logo, a PNG, which the tray's icon is made from too.
+pub static LOGO: &[u8] = include_bytes!("../../../../packaging/backcord-logo.png");
+
 /// BACKCORD's logo, `side` pixels square, as the DM home's face: made
 /// once for each size asked, so each is as sharp as its size.
 pub(crate) fn home_logo(side: u32) -> Option<iced::advanced::image::Handle> {
@@ -153,10 +156,7 @@ pub(crate) fn home_logo(side: u32) -> Option<iced::advanced::image::Handle> {
         return made.clone();
     }
     let made = (|| {
-        let picture =
-            image::load_from_memory(include_bytes!("../../../../packaging/backcord-logo.png"))
-                .ok()?
-                .to_rgba8();
+        let picture = image::load_from_memory(LOGO).ok()?.to_rgba8();
         let fitted =
             image::imageops::resize(&picture, side, side, image::imageops::FilterType::Lanczos3);
         let mut pixels = fitted.into_raw();

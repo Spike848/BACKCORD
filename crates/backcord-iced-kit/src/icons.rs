@@ -5,13 +5,19 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
-    sync::{Arc, LazyLock, Mutex, PoisonError, RwLock},
+    sync::{
+        Arc, LazyLock, Mutex, PoisonError, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-use iced::advanced::image::Handle;
+use iced::advanced::image::{Handle, Id};
 
-use crate::canvas::{self, handle};
+use crate::{
+    canvas::{self, handle},
+    shared::Shared,
+};
 
 /// Icons drawn, by icon, size and colour; [`Look`](crate::look::Look)
 /// draws from it.
@@ -100,7 +106,11 @@ impl Icons {
             | Drawn::Frame(icon, size, _, _)
             | Drawn::Own(icon, size) => {
                 if let Some(custom) = custom(icon) {
-                    return custom.handle(size);
+                    let shown = custom.handle(size);
+                    if custom.animated() {
+                        remember(icon, size, &shown);
+                    }
+                    return shown;
                 }
             }
             Drawn::Halo(icon, ..) => {
@@ -1280,26 +1290,34 @@ impl Custom {
         self.frames.len() > 1
     }
 
-    /// The frame showing now, all custom icons in step.
-    fn frame_now(&self) -> usize {
-        if !self.animated() {
-            return 0;
-        }
+    /// The frame showing at `now`, all custom icons in step, and how long
+    /// until the next.
+    fn frame_at(&self, now: Instant) -> (usize, Duration) {
         static START: LazyLock<Instant> = LazyLock::new(Instant::now);
-        let total = self.total.as_millis().max(1);
-        let mut at = START.elapsed().as_millis() % total;
+        let gone = now.saturating_duration_since(*START).as_nanos();
+        let mut at = gone % self.total.as_nanos().max(1);
         for (index, (_, delay)) in self.frames.iter().enumerate() {
-            if at < delay.as_millis() {
-                return index;
+            if at < delay.as_nanos() {
+                let gone = Duration::from_nanos(u64::try_from(at).unwrap_or(0));
+                return (index, delay.saturating_sub(gone));
             }
-            at -= delay.as_millis();
+            at -= delay.as_nanos();
         }
-        0
+        (0, self.total)
     }
 
     /// The frame showing now, `size` square.
     pub fn handle(&self, size: u32) -> Handle {
-        let frame = self.frame_now();
+        self.shown(size, Instant::now()).0
+    }
+
+    /// The frame showing at `now`, `size` square, and when the next does.
+    fn shown(&self, size: u32, now: Instant) -> (Handle, Instant) {
+        let (frame, left) = self.frame_at(now);
+        (self.frame(size, frame), now + left)
+    }
+
+    fn frame(&self, size: u32, frame: usize) -> Handle {
         let mut drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
         drawn
             .entry((size, frame))
@@ -1362,6 +1380,13 @@ pub fn set_custom(icon: Icon, custom: Option<Custom>) {
         Some(custom) => customs.insert(icon, Arc::new(custom)),
         None => customs.remove(&icon),
     };
+    SOME_MOVE.store(
+        customs.values().any(|custom| custom.animated()),
+        Ordering::Relaxed,
+    );
+    drop(customs);
+    let mut given = GIVEN.write().unwrap_or_else(PoisonError::into_inner);
+    given.retain(|_, (other, _)| *other != icon);
 }
 
 /// The picture in place of `icon`, if one is.
@@ -1373,27 +1398,83 @@ pub fn custom(icon: Icon) -> Option<Arc<Custom>> {
         .cloned()
 }
 
-/// Whether some icon's picture moves, which the window redraws for.
+/// Whether some icon's picture moves: with none, no picture drawn is looked
+/// up among them.
+static SOME_MOVE: AtomicBool = AtomicBool::new(false);
+
+/// The frames of moving icons given out to be drawn: whose, and how large.
+static GIVEN: LazyLock<RwLock<HashMap<Id, (Icon, u32)>>> = LazyLock::new(Default::default);
+
+/// Whether moving icons play, as the window's other moving pictures do.
+static PLAY: Shared<bool> = Shared::<bool>::new(false);
+
+/// Has icons that move play, or show the frame they were given out at.
+pub fn set_customs_play(on: bool) {
+    PLAY.store(on);
+}
+
+pub(crate) fn customs_play() -> bool {
+    PLAY.load()
+}
+
+fn remember(icon: Icon, size: u32, frame: &Handle) {
+    let known = |given: &HashMap<Id, (Icon, u32)>| given.contains_key(&frame.id());
+    if !known(&GIVEN.read().unwrap_or_else(PoisonError::into_inner)) {
+        let mut given = GIVEN.write().unwrap_or_else(PoisonError::into_inner);
+        given.insert(frame.id(), (icon, size));
+    }
+}
+
+/// An icon that moves, at a size: what `widgets::Pic` draws frame after
+/// frame from the one it was given.
+#[derive(Clone)]
+pub(crate) struct Moves {
+    custom: Arc<Custom>,
+    size: u32,
+}
+
+impl Moves {
+    #[cfg(test)]
+    pub(crate) fn new(custom: Custom, size: u32) -> Self {
+        Self {
+            custom: Arc::new(custom),
+            size,
+        }
+    }
+
+    /// The frame it shows at `now`, and when the next does.
+    pub(crate) fn shown(&self, now: Instant) -> (Handle, Instant) {
+        self.custom.shown(self.size, now)
+    }
+}
+
+/// The moving icon `handle` is a frame of, if it's one.
+pub(crate) fn moves(handle: &Handle) -> Option<Moves> {
+    if !SOME_MOVE.load(Ordering::Relaxed) {
+        return None;
+    }
+    let given = GIVEN.read().unwrap_or_else(PoisonError::into_inner);
+    let (icon, size) = given.get(&handle.id()).copied()?;
+    drop(given);
+    let custom = custom(icon).filter(|custom| custom.animated())?;
+    Some(Moves { custom, size })
+}
+
+/// What `handle` shows now, for what draws it in its own way at each frame
+/// of the window: a moving icon's newest frame, else itself.
+pub(crate) fn newest(handle: &Handle) -> Handle {
+    moves(handle)
+        .filter(|_| customs_play())
+        .map_or_else(|| handle.clone(), |moves| moves.shown(Instant::now()).0)
+}
+
+/// Whether some icon's picture moves.
 pub fn customs_move() -> bool {
     CUSTOMS
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .values()
         .any(|custom| custom.animated())
-}
-
-/// Which frames the moving pictures show now, as one number.
-pub fn customs_frames() -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::hash::DefaultHasher::new();
-    for custom in CUSTOMS
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .values()
-    {
-        custom.frame_now().hash(&mut hasher);
-    }
-    hasher.finish()
 }
 
 // ---------------------------------------------------------------------------
@@ -1935,8 +2016,15 @@ mod custom_tests {
         set_custom(Icon::Gem, Some(moving));
         assert!(customs_move());
         assert!(custom(Icon::Gem).is_some());
+        let given = Icons::default().own(Icon::Gem, 20);
+        let moving = moves(&given).expect("known by the frame given out");
+        let start = Instant::now();
+        let (_, next) = moving.shown(start);
+        assert!(next > start && next <= start + Duration::from_millis(20));
+        assert_ne!(moving.shown(next).0.id(), moving.shown(start).0.id());
         set_custom(Icon::Gem, None);
         assert!(custom(Icon::Gem).is_none());
+        assert!(moves(&given).is_none(), "and is let go of");
         assert_eq!(
             Icon::ALL.len(),
             Icon::ALL

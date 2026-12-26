@@ -62,10 +62,20 @@ static COUNTED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
 /// Sets what Surveillance watches; none turns it off and forgets what it saw.
 pub fn set(watch: Option<Watch>) {
-    if watch.is_none() {
-        clear();
-    }
+    let off = watch.is_none();
     *WATCH.write().unwrap_or_else(|p| p.into_inner()) = watch.map(std::sync::Arc::new);
+    if off {
+        leave_account();
+    }
+}
+
+/// Forgets what was seen, and the statuses and typing it goes by, as it's
+/// turned off or BACKCORD leaves its account: what one account saw isn't the
+/// next one's, and a status kept would hide the first one after.
+pub fn leave_account() {
+    clear();
+    *STATUS.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *TYPING.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
 /// What happens with each message this account sends: none stops counting.
@@ -328,6 +338,12 @@ mod tests {
         let first = observe(&watch(), "PRESENCE_UPDATE", &presence, 1);
         assert_eq!(first.map(|seen| seen.detail), Some("idle".to_owned()));
         assert!(observe(&watch(), "PRESENCE_UPDATE", &presence, 2).is_none());
+        // Turned off, it forgets: the same one shows once it's on again.
+        set(None);
+        assert!(observe(&watch(), "PRESENCE_UPDATE", &presence, 3).is_some());
+        // So does leaving the account.
+        leave_account();
+        assert!(observe(&watch(), "PRESENCE_UPDATE", &presence, 4).is_some());
     }
 
     #[test]

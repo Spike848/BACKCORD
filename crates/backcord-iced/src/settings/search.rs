@@ -30,6 +30,7 @@ use crate::{
     app::Message,
     ctx::Ctx,
     form::{self, Named},
+    layout::Layout,
 };
 
 /// A setting: its page, its label or heading as the page has it (in
@@ -186,6 +187,21 @@ struct Known {
     /// Other words for it, and what it does.
     words: String,
     about: String,
+    /// What it does, as its page or its card says it, for Help.
+    says: Option<Box<str>>,
+    from: Source,
+}
+
+/// Where a [`Known`] comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    /// A page as it was laid out, or Plugins' cards.
+    Laid,
+    /// [`ENTRIES`], or the pages' own names.
+    Listed,
+    /// One of [`ENTRIES`] its page has only at times, and whether it has it
+    /// as it was last laid out: found only then.
+    AtTimes(bool),
 }
 
 /// A word typed, and the starts of others for it.
@@ -230,6 +246,11 @@ impl Query {
             whole,
         })
     }
+}
+
+/// `typed` folded and without the [`SMALL`] words, as the search reads it.
+pub fn plain(typed: &str) -> String {
+    Query::new(typed, false).map_or_else(String::new, |query| query.short)
 }
 
 /// The starts of the other words for `word` ([`ALIKE`]); of one `loose`ly
@@ -303,6 +324,11 @@ fn ranked(name: &str, query: &Query) -> u32 {
 }
 
 impl Known {
+    /// Whether it's a setting of the page `section`.
+    fn is_on(&self, section: Section) -> bool {
+        matches!(&self.thing, Thing::Row(row) if row.section == section)
+    }
+
     /// How well it matches `query` as it's written, 0 when it doesn't.
     fn score(&self, query: &Query) -> u32 {
         let names = self.names.iter().map(|name| ranked(name, query)).max();
@@ -448,19 +474,25 @@ pub struct Brought {
     part: Part,
     names: Vec<Named>,
     cards: Vec<PluginSwitch>,
+    /// Whether its page was [`unfolded`].
+    unfolded: bool,
 }
 
 /// A label's words in the other language ([`i18n::others`]).
 type Others = Box<dyn Fn(&str) -> Vec<&'static str> + Send + Sync>;
 
-/// What an [`Index`] needs only until it's whole.
-struct Making {
-    others: Others,
-    /// The settings in it: one is there once, whatever lays it out twice.
-    met: HashSet<(Section, String)>,
-    /// Those of [`ENTRIES`] their page may not have, by their names as it
-    /// would show them.
-    sometimes: Vec<(Section, &'static str)>,
+/// Whether `section` shows now the settings of [`ENTRIES`] it has only at
+/// times, for the pages where that changes while Settings are open: what
+/// tells cheaply that one is to be laid out again. Always false for the others.
+fn unfolded(section: Section, state: &AppState, layout: &Layout) -> bool {
+    match section {
+        Section::Account => state.custom_status.is_some(),
+        Section::Discord => !state.discord_blocked.is_empty(),
+        Section::Messages => crate::spelling::on(&layout.prefs),
+        Section::Overlay => layout.overlay.enabled,
+        Section::Language => crate::translate::service(&layout.prefs).is_some(),
+        _ => false,
+    }
 }
 
 /// Everything Settings' search finds, in the language that shows: made
@@ -472,7 +504,10 @@ pub struct Index {
     pages: Vec<Section>,
     /// What's still to come, the next one last.
     left: Vec<Part>,
-    making: Option<Making>,
+    /// The pages laid out so far, and whether each was [`unfolded`] then.
+    laid: Vec<(Section, bool)>,
+    /// Kept only until it's whole.
+    others: Option<Others>,
 }
 
 /// `shown` and its words in the other language, folded.
@@ -518,22 +553,15 @@ impl Index {
                     .collect(),
                 words: String::new(),
                 about: String::new(),
+                says: None,
+                from: Source::Listed,
             })
             .collect();
-        let mut met: HashSet<(Section, String)> = pages
-            .iter()
-            .flat_map(|&page| [(page, fold(page.title())), (page, fold(tr("Plugins")))])
-            .collect();
-        let mut sometimes = Vec::new();
         for entry in ENTRIES
             .iter()
             .filter(|entry| pages.contains(&entry.section))
         {
             let label = tr(entry.label);
-            if entry.sometimes {
-                sometimes.push((entry.section, label));
-            }
-            met.insert((entry.section, fold(label)));
             let mut names = named(label, &others);
             let english = fold(entry.label);
             if !names.contains(&english) {
@@ -549,6 +577,12 @@ impl Index {
                 also: Vec::new(),
                 words: fold(entry.words),
                 about: String::new(),
+                says: None,
+                from: if entry.sometimes {
+                    Source::AtTimes(true)
+                } else {
+                    Source::Listed
+                },
             });
         }
         let mut left = vec![Part::Cards];
@@ -565,11 +599,8 @@ impl Index {
             language: i18n::language(),
             pages,
             left,
-            making: Some(Making {
-                others,
-                met,
-                sometimes,
-            }),
+            laid: Vec::new(),
+            others: Some(others),
         }
     }
 
@@ -580,59 +611,103 @@ impl Index {
             return;
         }
         self.left.pop();
-        let Some(mut making) = self.making.take() else {
-            return;
-        };
+        // Whole, it let go of them; a page laid out again needs them again.
+        let others = self
+            .others
+            .take()
+            .unwrap_or_else(|| Box::new(i18n::others()));
         match brought.part {
             Part::Page(section) => {
-                self.leave_out(section, &brought.names, &making.sometimes);
-                self.take_names(section, brought.names, false, &mut making);
+                let before = self.laid.len();
+                self.laid.retain(|(page, _)| *page != section);
+                let again = self.laid.len() < before;
+                self.laid.push((section, brought.unfolded));
+                if again {
+                    self.known
+                        .retain(|known| known.from != Source::Laid || !known.is_on(section));
+                }
+                self.mark_missing(section, &brought.names);
+                self.take_names(section, brought.names, false, &others);
+                if again {
+                    self.put_in_order();
+                }
             }
-            Part::Advanced(section) => self.take_names(section, brought.names, true, &mut making),
-            Part::Cards => self.take_cards(brought.cards, &making.others),
+            Part::Advanced(section) => self.take_names(section, brought.names, true, &others),
+            Part::Cards => self.take_cards(brought.cards, &others),
         }
         if !self.left.is_empty() {
-            self.making = Some(making);
+            self.others = Some(others);
         }
     }
 
-    /// Lets go of what the page `section`, laid out as `laid`, hasn't now
-    /// among the settings it has only at `sometimes`: a result always leads
-    /// to something there.
-    fn leave_out(
-        &mut self,
-        section: Section,
-        laid: &[Named],
-        sometimes: &[(Section, &'static str)],
-    ) {
-        let missing: Vec<&str> = sometimes
-            .iter()
-            .filter(|(page, label)| *page == section && laid.iter().all(|one| one.words != *label))
-            .map(|(_, label)| *label)
-            .collect();
-        self.known.retain(|known| {
-            !matches!(&known.thing, Thing::Row(row)
-                if row.section == section && missing.contains(&row.label.as_str()))
-        });
+    /// Has the pages laid out again whose settings there at times came or
+    /// went since: `state` and `layout` are as they are now.
+    fn look_again(&mut self, state: &AppState, layout: &Layout) {
+        for &(section, was) in &self.laid {
+            let part = Part::Page(section);
+            if unfolded(section, state, layout) != was && !self.left.contains(&part) {
+                self.left.push(part);
+            }
+        }
     }
 
-    fn take_names(
-        &mut self,
-        section: Section,
-        laid: Vec<Named>,
-        advanced: bool,
-        making: &mut Making,
-    ) {
+    /// Notes which of the settings the page `section` has only at times are
+    /// there, `laid` out as it is now: a result always leads to something.
+    fn mark_missing(&mut self, section: Section, laid: &[Named]) {
+        for known in &mut self.known {
+            if let (Source::AtTimes(there), Thing::Row(row)) = (&mut known.from, &known.thing)
+                && row.section == section
+            {
+                *there = laid.iter().any(|one| one.words == row.label);
+            }
+        }
+    }
+
+    /// What a page laid out again brought goes back to its place among the
+    /// pages', where [`Self::find`] has those as good stay.
+    fn put_in_order(&mut self) {
+        let pages = &self.pages;
+        self.known
+            .sort_by_key(|known| match (&known.thing, known.from) {
+                (Thing::Page(_), _) => 0,
+                (Thing::Row(row), Source::Laid) => {
+                    let at = pages.iter().position(|page| *page == row.section);
+                    2 + at.unwrap_or(pages.len())
+                }
+                (Thing::Row(_), _) => 1,
+                (Thing::Card(_), _) => usize::MAX,
+            });
+    }
+
+    fn take_names(&mut self, section: Section, laid: Vec<Named>, advanced: bool, others: &Others) {
+        // Each is there once, whatever lays it out twice.
+        let mut met: HashSet<String> = self
+            .known
+            .iter()
+            .filter(|known| known.is_on(section))
+            .filter_map(|known| known.names.first().cloned())
+            .chain([fold(section.title()), fold(tr("Plugins"))])
+            .collect();
         for name in laid {
             let folded = fold(&name.words);
-            if folded.is_empty() || (name.button && !tells(&name.words, &making.others)) {
+            if folded.is_empty() || (name.button && !tells(&name.words, others)) {
                 continue;
             }
-            if !making.met.insert((section, folded)) {
+            if !met.insert(folded) {
+                // One of [`ENTRIES`], there already: the page alone says
+                // what it does.
+                if name.about.is_some()
+                    && let Some(known) = self.known.iter_mut().find(|known| {
+                        matches!(&known.thing, Thing::Row(row)
+                            if row.section == section && row.label == name.words)
+                    })
+                {
+                    known.says = name.about;
+                }
                 continue;
             }
             self.known.push(Known {
-                names: named(&name.words, &making.others),
+                names: named(&name.words, others),
                 thing: Thing::Row(Row {
                     section,
                     label: name.words,
@@ -641,6 +716,8 @@ impl Index {
                 also: Vec::new(),
                 words: String::new(),
                 about: String::new(),
+                says: name.about,
+                from: Source::Laid,
             });
         }
     }
@@ -657,6 +734,8 @@ impl Index {
                 also: Vec::new(),
                 words: coded(&format!("{:?}", card.flip)),
                 about,
+                says: (!card.about.is_empty()).then(|| card.about.into()),
+                from: Source::Laid,
                 thing: Thing::Card(Card {
                     name: card.name,
                     home: card.home,
@@ -678,6 +757,15 @@ impl Index {
             matches!(&known.thing, Thing::Row(row)
                 if row.advanced && row.section == section && row.label == label)
         })
+    }
+
+    /// What `thing` does, as its page or its card says it, where it does.
+    pub fn says(&self, thing: &Thing) -> Option<&str> {
+        self.known
+            .iter()
+            .find(|known| known.thing == *thing)?
+            .says
+            .as_deref()
     }
 
     /// What `query` finds, best first: by its names, by other words for it,
@@ -718,6 +806,7 @@ impl Index {
     fn hits(&self, score: impl Fn(&Known) -> u32) -> Vec<(u32, &Known)> {
         self.known
             .iter()
+            .filter(|known| known.from != Source::AtTimes(false))
             .map(|known| (score(known), known))
             .filter(|(score, _)| *score > 0)
             .collect()
@@ -736,6 +825,7 @@ impl Index {
     pub fn rows(&self) -> Vec<Row> {
         self.known
             .iter()
+            .filter(|known| known.from != Source::AtTimes(false))
             .filter_map(|known| match &known.thing {
                 Thing::Row(row) => Some(row.clone()),
                 _ => None,
@@ -762,7 +852,7 @@ fn tells(words: &str, others: &impl Fn(&str) -> Vec<&'static str>) -> bool {
     let tells = |english: &str| english.contains(' ') && !PLAIN_BUTTONS.contains(&english);
     match i18n::language() {
         Language::English => tells(words),
-        Language::Italian => {
+        _ => {
             let english = others(words);
             if english.is_empty() {
                 tells(words)
@@ -839,6 +929,10 @@ fn listed_pages(state: &AppState) -> Vec<Section> {
 /// Settings know of the desktop.
 fn lay_out(part: Part, platform: Platform, cx: Ctx<'_>) -> Brought {
     let cx = Ctx { plays: false, ..cx };
+    let unfolded = match part {
+        Part::Page(section) => unfolded(section, cx.state, cx.layout),
+        Part::Advanced(_) | Part::Cards => false,
+    };
     let mut cards = Vec::new();
     let names = |section: Section, all: bool| {
         // Themes and Performance are one page that asks which it is.
@@ -861,7 +955,12 @@ fn lay_out(part: Part, platform: Platform, cx: Ctx<'_>) -> Brought {
             Vec::new()
         }
     };
-    Brought { part, names, cards }
+    Brought {
+        part,
+        names,
+        cards,
+        unfolded,
+    }
 }
 
 /// The names the page `section` has now, its advanced settings' too, for the
@@ -907,6 +1006,14 @@ impl Settings {
         self.index.get_or_insert_with(|| Index::new(pages))
     }
 
+    /// Has the search lay out again, one at a time ([`Self::gathers`]), the
+    /// pages whose settings there at times came or went with what changed.
+    pub fn look_again(&mut self, state: &AppState, layout: &Layout) {
+        if let Some(index) = &mut self.index {
+            index.look_again(state, layout);
+        }
+    }
+
     /// Finds what `query` asks for, among what there is so far.
     pub(super) fn search_for(&mut self, query: String, state: &AppState) {
         self.found = if query.trim().is_empty() {
@@ -942,6 +1049,10 @@ impl Settings {
             let query = std::mem::take(&mut self.query);
             self.search_for(query, state);
         }
+        if self.help.asks() {
+            let query = std::mem::take(&mut self.help.query);
+            self.ask(query, state);
+        }
     }
 
     /// Has the next page laid out a moment later ([`super::Event::Gather`]),
@@ -960,6 +1071,19 @@ impl Settings {
         .abortable();
         self.gathering = Some(handle.abort_on_drop());
         task
+    }
+
+    /// The settings found for the words typed, by their names, for the tests.
+    #[cfg(test)]
+    pub fn found_rows(&self) -> Vec<String> {
+        let rows = self.found.rows.iter();
+        rows.map(|(_, row)| row.label.clone()).collect()
+    }
+
+    /// Every setting the search finds now, in its order, for the tests.
+    #[cfg(test)]
+    pub fn searched_rows(&self) -> Vec<Row> {
+        self.index.as_ref().map(Index::rows).unwrap_or_default()
     }
 
     /// The part the search waits for, for the tests; none once it has all.
@@ -1958,6 +2082,11 @@ const ENTRIES: &[Entry] = &[
         "Search blocked accounts",
         "unblock sblocca bloccati",
     ),
+    entry(
+        Section::Help,
+        "COMING FROM DISCORD",
+        "migrate official moving migrare ufficiale passaggio trasferimento",
+    ),
 ];
 
 #[cfg(test)]
@@ -2065,12 +2194,14 @@ mod tests {
     fn it_is_made_part_by_part() {
         let named = |words: &str| Named {
             words: words.to_owned(),
+            about: None,
             button: false,
         };
         let brought = |part: Part, names: &[&str]| Brought {
             part,
             names: names.iter().map(|words| named(words)).collect(),
             cards: Vec::new(),
+            unfolded: false,
         };
         let mut index = Index::new(vec![Section::Voice, Section::About]);
         assert_eq!(index.left.len(), 4);
@@ -2087,7 +2218,7 @@ mod tests {
         assert!(index.is_advanced(Section::Voice, "Wombat"));
         index.take(brought(Part::Page(Section::About), &[]));
         index.take(brought(Part::Cards, &[]));
-        assert!(index.left.is_empty() && index.making.is_none());
+        assert!(index.left.is_empty() && index.others.is_none());
         assert!(index.is_of(&[Section::Voice, Section::About]));
         assert!(!index.is_of(&[Section::Voice]));
     }
@@ -2106,10 +2237,12 @@ mod tests {
                     .iter()
                     .map(|words| Named {
                         words: (*words).to_owned(),
+                        about: None,
                         button: false,
                     })
                     .collect(),
                 cards: Vec::new(),
+                unfolded: false,
             });
             index
         };

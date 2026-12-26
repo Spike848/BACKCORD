@@ -259,9 +259,7 @@ struct Tries {
 
 fn keep_tries(folder: &Path, tries: Tries) -> io::Result<()> {
     let bytes = serde_json::to_vec(&tries).map_err(io::Error::other)?;
-    let beside = folder.join(format!("{TRIES}.tmp"));
-    std::fs::write(&beside, bytes)?;
-    std::fs::rename(&beside, folder.join(TRIES))
+    backcord_discord::kept_file::replace(&folder.join(TRIES), bytes)
 }
 
 fn tries(folder: &Path) -> Tries {

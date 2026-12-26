@@ -85,10 +85,7 @@ fn store(saved: &Saved) {
     let Ok(bytes) = serde_json::to_vec(saved) else {
         return;
     };
-    let partial = path.with_extension("json.part");
-    if let Err(error) =
-        std::fs::write(&partial, bytes).and_then(|()| std::fs::rename(&partial, path))
-    {
+    if let Err(error) = crate::kept_file::replace(path, bytes) {
         tracing::warn!(%error, "could not keep DISBOARD's servers");
     }
 }

@@ -249,10 +249,10 @@ fn record(microphone: Option<&str>, keep: Keep, shared: &Shared) -> Result<()> {
 
 /// A sound file of any format BACKCORD plays made a voice message, as a
 /// recording is: mono at 48 kHz in Ogg Opus, with its waveform. Longer than
-/// [`MAX_MS`], it's refused.
-pub fn from_file(data: &[u8]) -> Result<Recorded> {
-    let mut file = crate::video::Video::open_sound(std::io::Cursor::new(data))
-        .context("not a sound BACKCORD can play")?;
+/// [`MAX_MS`], it's refused. It's read as it's decoded, never whole.
+pub fn from_file<'a>(source: impl crate::video::Source + 'a) -> Result<Recorded> {
+    let mut file =
+        crate::video::Video::open_sound(source).context("not a sound BACKCORD can play")?;
     let (rate, channels) = file.sound.context("the file has no sound")?;
     let mut resampler = crate::video_player::Resampler::new(rate, channels);
     let mut encoder = backcord_discord::opus::Encoder::new(
@@ -471,7 +471,7 @@ mod tests {
 
     #[test]
     fn a_sound_file_becomes_a_voice_message() {
-        let made = from_file(&wav(2)).expect("a voice message");
+        let made = from_file(std::io::Cursor::new(wav(2))).expect("a voice message");
         assert!(
             (1960..=2060).contains(&made.duration_ms),
             "{}",
@@ -484,7 +484,14 @@ mod tests {
         let back =
             crate::video::Video::open_sound(std::io::Cursor::new(made.ogg)).expect("Ogg Opus");
         assert!(back.sound.is_some());
-        assert!(from_file(b"not a sound").is_err());
+        assert!(from_file(std::io::Cursor::new(b"not a sound")).is_err());
+        // From the disk, as the window gives one, the same.
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("tone.wav");
+        std::fs::write(&path, wav(2)).expect("written");
+        let opened = std::fs::File::open(&path).expect("opens");
+        let read = from_file(std::io::BufReader::new(opened)).expect("a voice message");
+        assert_eq!(read.duration_ms, made.duration_ms);
     }
 
     #[test]

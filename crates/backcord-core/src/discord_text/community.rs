@@ -420,6 +420,7 @@ pub(super) async fn template(
     guild: &str,
     action: TemplateAction,
 ) -> anyhow::Result<ServerSettingsPage> {
+    let deleted = matches!(action, TemplateAction::Delete(_));
     let made = discord
         .stepping_up(|| {
             let action = &action;
@@ -451,6 +452,11 @@ pub(super) async fn template(
         .await?
         // Without its code it's nothing to show.
         .filter(|made: &Value| made["code"].is_string());
+    // A server has one at most: none is left, and a refusal of the list
+    // would read as the deletion's.
+    if deleted {
+        return Ok(ServerSettingsPage::Templates(vec![]));
+    }
     let listed = listed_after(made, LIST_AGAIN, || {
         load(discord, guild, SettingsSection::Template)
     });

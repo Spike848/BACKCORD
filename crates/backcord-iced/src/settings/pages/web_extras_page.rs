@@ -191,6 +191,9 @@ pub fn apply(prefs: &mut Prefs) {
         .mr2_text
         .insert(web_extras::EYES_SAID.to_owned(), said);
     youtube_ad_block::set(is_on(prefs, WebExtras::YoutubeAdBlock));
+    if !is_on(prefs, WebExtras::PagePreview) {
+        web_extras::let_go_of_pages();
+    }
     // The server goes with the main window's shares alone.
     let share = is_on(prefs, WebExtras::BrowserShare) && !crate::chatwin::is_child();
     browser_share::set(share.then(|| share_config(prefs)).flatten());

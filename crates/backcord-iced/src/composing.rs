@@ -472,19 +472,28 @@ fn missed_dialog(ctx: Ctx<'_>) -> Element<'_, Message> {
         ),
     ];
     for message in ctx.state.scheduled.missed() {
+        let mut words = column![
+            text(format!("#{}  \u{b7}  {}", message.place, message.when()))
+                .size(12)
+                .color(theme.secondary),
+            text(message.text.as_str())
+                .size(14)
+                .color(theme.text)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        ]
+        .spacing(2)
+        .width(Length::Fill);
+        // Sending it could make it twice.
+        if message.maybe_sent {
+            words = words.push(
+                text(tr("It may have been sent already."))
+                    .size(12)
+                    .color(theme.secondary),
+            );
+        }
         body.push(
             row![
-                column![
-                    text(format!("#{}  \u{b7}  {}", message.place, message.when()))
-                        .size(12)
-                        .color(theme.secondary),
-                    text(message.text.as_str())
-                        .size(14)
-                        .color(theme.text)
-                        .wrapping(text::Wrapping::WordOrGlyph),
-                ]
-                .spacing(2)
-                .width(Length::Fill),
+                words,
                 action(
                     theme,
                     tr("Discard"),

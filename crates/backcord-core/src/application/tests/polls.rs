@@ -145,10 +145,43 @@ fn a_poll_is_made_in_discords_dialog_where_polls_may_go() {
     assert!(!draft(&app).posting);
     app.dispatch(Action::PostPoll);
     app.apply(Event::PollPosted {
-        room: general,
+        room: general.clone(),
         result: Ok(()),
     });
     assert!(app.state.poll_draft.is_none());
+
+    // Nothing written closes at once; what was written is held back once,
+    // and again after another change.
+    app.dispatch(Action::OpenPollDraft);
+    app.dispatch(Action::ClosePollDraft);
+    assert!(app.state.poll_draft.is_none());
+    app.dispatch(Action::OpenPollDraft);
+    edit(&mut app, PollEdit::Question("Dinner?".into()));
+    app.dispatch(Action::ClosePollDraft);
+    let held = "What you wrote isn't sent yet. Try again to drop it.";
+    assert_eq!(draft(&app).error.as_deref(), Some(held));
+    edit(&mut app, PollEdit::Question("Supper?".into()));
+    app.dispatch(Action::ClosePollDraft);
+    assert_eq!(draft(&app).question, "Supper?");
+    app.dispatch(Action::ClosePollDraft);
+    assert!(app.state.poll_draft.is_none());
+
+    // Closed on its way to Discord, a refusal is a notice.
+    app.dispatch(Action::OpenPollDraft);
+    edit(&mut app, PollEdit::Question("Dinner?".into()));
+    let answer = PollEdit::Answer {
+        index: 0,
+        text: "Rice".into(),
+    };
+    edit(&mut app, answer);
+    assert_eq!(app.dispatch(Action::PostPoll).len(), 1);
+    app.dispatch(Action::ClosePollDraft);
+    assert!(app.state.poll_draft.is_none());
+    app.apply(Event::PollPosted {
+        room: general,
+        result: Err("no".into()),
+    });
+    assert_eq!(app.state.notice.as_deref(), Some("no"));
 }
 
 #[test]

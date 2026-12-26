@@ -62,8 +62,14 @@ enum Shown {
 }
 
 thread_local! {
-    /// The pages asked for, by link: the window's, until BACKCORD closes.
+    /// The pages asked for, by link: the window's, until BACKCORD closes or
+    /// Preview Page is turned off.
     static PAGES: RefCell<HashMap<String, Shown>> = RefCell::new(HashMap::new());
+}
+
+/// Lets go of the pages read, as Preview Page is turned off.
+pub fn let_go_of_pages() {
+    PAGES.with_borrow_mut(HashMap::clear);
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -106,6 +112,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             })
         }
         Event::PageCame(link, came) => {
+            if !plugins::is_on(&app.layout.prefs, WebExtras::PagePreview) {
+                return Task::none();
+            }
             PAGES.with_borrow_mut(|pages| {
                 // Its `Reading` entry is still there: none is let go while
                 // it's read.

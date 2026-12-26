@@ -581,12 +581,10 @@ fn put_in_place(plugins: &Path, source: &Path, target: &Path) -> std::io::Result
 /// Not over one that couldn't be read.
 fn replace_file(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     backcord_discord::kept_file::may_write(file)?;
-    let beside = file.with_extension("json.tmp");
-    let mut fresh = std::fs::File::create(&beside)?;
-    std::io::Write::write_all(&mut fresh, bytes)?;
-    fresh.sync_all()?;
-    drop(fresh);
-    std::fs::rename(&beside, file)
+    backcord_discord::kept_file::replace_with(file, |fresh| {
+        std::io::Write::write_all(fresh, bytes)?;
+        fresh.sync_all()
+    })
 }
 
 /// Deletes a plug-in's folder.
@@ -1678,6 +1676,11 @@ fn http_request(
                     .redirect(reqwest::redirect::Policy::custom(move |attempt| {
                         if attempt.previous().len() >= 10 {
                             attempt.error("too many redirects")
+                        } else if backcord_discord::net::leaves_https(
+                            attempt.previous().last(),
+                            attempt.url(),
+                        ) {
+                            attempt.error("a redirect from HTTPS to HTTP")
                         } else if redirects.check(attempt.url().as_str()).is_ok() {
                             attempt.follow()
                         } else {

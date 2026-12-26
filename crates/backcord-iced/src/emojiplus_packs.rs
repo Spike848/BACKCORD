@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use backcord_core::emoji::table as emojis;
 use iced::advanced::graphics::text::cosmic_text;
 
 use crate::{emoji_font_tables as tables, fonts::TWEMOJI};
@@ -35,7 +36,7 @@ pub enum Source {
 fn every_emoji() -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
     for emoji in emojis::iter() {
-        match emoji.skin_tones() {
+        match emojis::skin_tones(emoji) {
             Some(tones) => all.extend(tones.map(|tone| tone.as_str().to_owned())),
             None => all.push(emoji.as_str().to_owned()),
         }

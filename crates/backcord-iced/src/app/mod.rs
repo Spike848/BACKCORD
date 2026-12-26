@@ -404,11 +404,7 @@ impl App {
             &crate::build().version,
         ));
         // Every label after this reads in the language Language chose.
-        let language = crate::settings::language(&layout.prefs);
-        backcord_iced_kit::i18n::set_language(language);
-        backcord_core::clock::set_italian_dates(
-            backcord_iced_kit::i18n::language() == backcord_iced_kit::i18n::Language::Italian,
-        );
+        crate::settings::show_language(crate::settings::language(&layout.prefs));
         // Before the theme's made: its contrast and saturation are here.
         crate::access::apply(&layout.prefs);
         let themes = Themes::read(&layout);

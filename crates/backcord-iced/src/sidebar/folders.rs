@@ -384,7 +384,7 @@ fn open_menu(app: &mut App, at: Point) -> Task<Message> {
     let unread = picked
         .iter()
         .filter_map(listed)
-        .any(|room| room.unread > 0 || room.mentions > 0);
+        .any(|room| room.unread > 0 || room.mentions > 0 || room.behind);
     let pinned = picked
         .iter()
         .filter(|room| state.pinned.contains(room))

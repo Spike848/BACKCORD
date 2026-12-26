@@ -345,7 +345,8 @@ impl<M> Hooks<M> for Autoscroll {
                     Point::new(centre.x - MARKER_ARROW / 2.0, y),
                     Size::new(MARKER_ARROW, MARKER_ARROW),
                 );
-                draw_picture(renderer, handle, at, [0.0; 4], 1.0);
+                let arrow = crate::icons::newest(handle);
+                draw_picture(renderer, &arrow, at, [0.0; 4], 1.0);
             }
         });
     }

@@ -2,6 +2,27 @@
 
 use super::*;
 
+#[test]
+fn a_deleted_thread_moves_where_the_next_archived_page_starts() {
+    let listed = |id: &str| chat::ListedThread {
+        room: id.into(),
+        archived: true,
+        ..Default::default()
+    };
+    let (mut list, _) = ThreadList::open("discord:10:11".into(), true);
+    list.came(None, 0, Ok((vec![listed("40"), listed("41")], true)));
+    assert_eq!(list.next, 25);
+    list.forget("50");
+    assert_eq!(list.next, 25, "it wasn't among those loaded");
+    list.forget("40");
+    assert_eq!((list.next, list.archived.len()), (24, 1));
+    // A page already asked for is still taken when it comes.
+    assert_eq!(list.more().len(), 1);
+    list.forget("41");
+    list.came(None, 24, Ok((vec![listed("42")], false)));
+    assert!(!list.loading && list.archived.len() == 1);
+}
+
 /// A first page of archived threads that failed can be asked for again.
 #[test]
 fn a_failed_first_page_of_threads_is_asked_for_again() {
@@ -364,7 +385,7 @@ fn discord_threads_show_beside_their_channel() {
     let effects = app.dispatch(Action::SendAside);
     assert!(matches!(
         effects.as_slice(),
-        [Effect::Backend(Command::Send { room, body, reply: Some(reply), .. })]
+        [Effect::Backend(Command::Send { room, body, reply: Some(reply), .. }), ..]
             if room == "discord:10:30" && body == "Yes" && reply == "d:5"
     ));
     app.apply(Event::SendResult {
@@ -584,6 +605,15 @@ fn a_channels_threads_list_as_discords_client_lists_them() {
     );
     assert!(app.dispatch(Action::MoreThreads).is_empty(), "none left");
 
+    // One deleted meanwhile goes, though the server never listed it.
+    app.apply(Event::ThreadDeleted {
+        room: "discord:10:42".into(),
+    });
+    assert_eq!(
+        rooms(&app.thread_sections().unwrap().older),
+        ["40", "32", "41"]
+    );
+
     // A search stands in for the list until it's cleared.
     assert!(matches!(
         app.dispatch(Action::SearchThreads(" book ".into())).as_slice(),
@@ -599,6 +629,18 @@ fn a_channels_threads_list_as_discords_client_lists_them() {
     });
     let search = app.state.thread_list().unwrap().search.as_ref().unwrap();
     assert!(matches!(&search.found, Some(Ok(found)) if found.len() == 1));
+    // One renamed elsewhere reads so among what was found.
+    change_server(&mut app, |server| {
+        server.put_thread(&thread("31", "Film club", "11", "310", true, false));
+    });
+    let search = app.state.thread_list().unwrap().search.as_ref().unwrap();
+    assert!(matches!(&search.found, Some(Ok(found))
+        if found.len() == 1 && found[0].name == "Film club" && found[0].archived));
+    app.apply(Event::ThreadDeleted {
+        room: "discord:10:31".into(),
+    });
+    let search = app.state.thread_list().unwrap().search.as_ref().unwrap();
+    assert!(matches!(&search.found, Some(Ok(found)) if found.is_empty()));
     assert!(
         app.dispatch(Action::SearchThreads(String::new()))
             .is_empty()
@@ -1326,6 +1368,13 @@ fn a_forums_header_sorts_filters_and_lays_out_its_posts_and_edits_its_tags() {
     app.dispatch(Action::ForumTags(ForumTagsInput::Save));
     app.apply(saved());
     assert!(app.state.forum().unwrap().editor.is_none());
+    // Closed with something changed, it's held back once.
+    app.dispatch(Action::ForumTags(ForumTagsInput::Open));
+    app.dispatch(Action::ForumTags(ForumTagsInput::Name(0, "Bugs".into())));
+    app.dispatch(Action::ForumTags(ForumTagsInput::Close));
+    assert!(editor(&app).error.is_some());
+    app.dispatch(Action::ForumTags(ForumTagsInput::Close));
+    assert!(app.state.forum().unwrap().editor.is_none());
     // The forum's own settings have it too, and save on their own.
     app.dispatch(Action::OpenChannelSettings("discord:10:15".into()));
     app.dispatch(Action::ForumTags(ForumTagsInput::Open));
@@ -1505,8 +1554,13 @@ fn a_forum_post_needs_a_title_a_message_and_a_tag_the_forum_requires() {
     assert!(!app.state.new_post().unwrap().posting);
     assert!(error(&app).is_some_and(|error| error.contains("Missing Access")));
 
-    // Once made, the form and its files go.
-    assert_eq!(backend(app.dispatch(Action::CreatePost)).len(), 1);
+    // A tag deleted since it was chosen stays out; once made, the form and
+    // its files go.
+    app.state.new_posts[0].tags = vec!["77".into(), "7".into()];
+    assert!(matches!(
+        backend(app.dispatch(Action::CreatePost)).as_slice(),
+        [Command::Discord(DiscordCommand::PostInForum { tags, .. })] if tags == &["7"]
+    ));
     app.apply(Event::ForumPosted {
         room: ideas.clone(),
         result: Ok("discord:10:70".into()),

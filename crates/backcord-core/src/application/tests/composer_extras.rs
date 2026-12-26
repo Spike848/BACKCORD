@@ -5,7 +5,7 @@ use super::*;
 
 /// `connected()` with a Discord channel selected, online, holding Bob's
 /// message "d:5" and Alice's "d:6".
-fn discord_channel() -> Application {
+pub(super) fn discord_channel() -> Application {
     let mut app = connected();
     app.state.rooms = vec![Arc::new(ChatRoom {
         id: crate::discord::room_id("10", "11"),
@@ -260,6 +260,7 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
     app.apply(Event::SendEnded {
         report: options.report.expect("it asks how it ends"),
         sent: true,
+        unsure: false,
     });
     assert!(app.state.scheduled.list.is_empty());
     assert_eq!(app.state.draft(), "", "the composer is as it was");
@@ -275,6 +276,7 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
             wired: None,
             silent: false,
             due_ms: 1,
+            maybe_sent: false,
         });
         app.state.scheduled.missed.push(id);
     }
@@ -297,6 +299,7 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
     app.apply(Event::SendEnded {
         report: 8,
         sent: true,
+        unsure: false,
     });
     assert!(app.state.scheduled.list.is_empty() && app.state.scheduled.missed.is_empty());
 
@@ -311,6 +314,7 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
         wired: None,
         silent: false,
         due_ms: 1,
+        maybe_sent: false,
     });
     let Command::Send { options, .. } =
         send_command(app.dispatch(Action::Schedule(ScheduleAction::Due)))
@@ -362,6 +366,7 @@ fn a_scheduled_message_goes_unopened_and_one_refused_waits_among_the_missed() {
         wired: None,
         silent: false,
         due_ms: 1,
+        maybe_sent: false,
     });
     let effects = app.dispatch(Action::Schedule(ScheduleAction::Due));
     let sent = effects.iter().find_map(|effect| match effect {
@@ -416,9 +421,43 @@ fn a_scheduled_message_goes_unopened_and_one_refused_waits_among_the_missed() {
     app.apply(Event::SendEnded {
         report: 3,
         sent: false,
+        unsure: false,
     });
     assert_eq!(app.state.scheduled.list.len(), 1);
     assert_eq!(app.state.scheduled.missed, [3]);
+    assert!(
+        !app.state.scheduled.list[0].maybe_sent,
+        "Discord refused it"
+    );
+    // On its way, a crash would leave it as one Discord may have.
+    app.dispatch(Action::Schedule(ScheduleAction::SendMissed(None)));
+    assert!(app.state.scheduled.list[0].maybe_sent);
+    // One with no answer waits, and says so before it's sent again.
+    app.apply(Event::SendResult {
+        room: "discord:10:11".into(),
+        body: "three".into(),
+        result: Ok(()),
+    });
+    app.apply(Event::SendEnded {
+        report: 3,
+        sent: false,
+        unsure: true,
+    });
+    assert_eq!(app.state.scheduled.missed, [3]);
+    assert!(app.state.scheduled.list[0].maybe_sent);
+    assert!(
+        app.dispatch(Action::Schedule(ScheduleAction::Due))
+            .is_empty(),
+        "never again by itself"
+    );
+    // Refused the second time, the first may still be there.
+    app.dispatch(Action::Schedule(ScheduleAction::SendMissed(None)));
+    app.apply(Event::SendResult {
+        room: "discord:10:11".into(),
+        body: "three".into(),
+        result: Err("Discord refused it"),
+    });
+    assert!(app.state.scheduled.list[0].maybe_sent);
 }
 
 fn unsent(item: &str, delivery: chat::Delivery, report: Option<u64>) -> Event {
@@ -447,6 +486,7 @@ fn a_scheduled_message_that_waits_to_go_can_still_be_cancelled() {
         wired: None,
         silent: false,
         due_ms: 1,
+        maybe_sent: false,
     });
     app.dispatch(Action::Schedule(ScheduleAction::Due));
     app.apply(Event::SendResult {
@@ -510,6 +550,7 @@ fn a_scheduled_message_burst_joins_leaves_the_queue_once() {
             wired: None,
             silent: false,
             due_ms: 1,
+            maybe_sent: false,
         });
         app.burst_from = Some((room.clone(), std::time::Instant::now()));
         plus(crate::compose_plus::Config {

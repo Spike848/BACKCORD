@@ -392,6 +392,22 @@ impl WelcomePage {
         }
     }
 
+    /// Takes in the screen as it now stands, changed elsewhere: what the
+    /// draft didn't change follows it.
+    pub(super) fn follow(&mut self, now: WelcomeScreen) {
+        let (draft, old) = (&mut self.draft, &self.original);
+        if draft.enabled == old.enabled {
+            draft.enabled = now.enabled;
+        }
+        if draft.description == old.description {
+            draft.description.clone_from(&now.description);
+        }
+        if draft.channels == old.channels {
+            draft.channels.clone_from(&now.channels);
+        }
+        self.original = now;
+    }
+
     pub fn change(&self) -> Option<ServerSettingsChange> {
         (self.draft != self.original)
             .then(|| ServerSettingsChange::WelcomeScreen(self.draft.clone()))
@@ -475,6 +491,31 @@ impl OnboardingPage {
         self.open = was.open.filter(|at| *at < self.draft.prompts.len());
         self.made = was.made;
         self
+    }
+
+    /// Takes in the setup as it now stands, changed elsewhere: what the
+    /// draft didn't change follows it, and the open question stays open
+    /// wherever it now is.
+    pub(super) fn follow(&mut self, now: OnboardingSetup) {
+        let (draft, old) = (&mut self.draft, &self.original);
+        if draft.enabled == old.enabled {
+            draft.enabled = now.enabled;
+        }
+        if draft.mode == old.mode {
+            draft.mode = now.mode;
+        }
+        if draft.default_channels == old.default_channels {
+            draft.default_channels.clone_from(&now.default_channels);
+        }
+        if draft.prompts == old.prompts {
+            let open = self.open.and_then(|at| draft.prompts.get(at));
+            self.open =
+                open.and_then(|open| now.prompts.iter().position(|prompt| prompt.id == open.id));
+            draft.prompts.clone_from(&now.prompts);
+        }
+        // Discord's word on it, which nothing here changes.
+        draft.below_requirements = now.below_requirements;
+        self.original = now;
     }
 
     pub fn change(&self) -> Option<ServerSettingsChange> {
@@ -980,6 +1021,51 @@ mod tests {
         assert_eq!(page.draft.channels[0].emoji_name, None);
         page.input(CommunityInput::WelcomeRemove(4));
         assert_eq!(page.draft.channels.len(), 4);
+    }
+
+    #[test]
+    fn a_welcome_screen_changed_elsewhere_keeps_what_the_draft_changed() {
+        let screen = |description: &str, enabled| WelcomeScreen {
+            enabled,
+            description: description.into(),
+            channels: vec![],
+        };
+        let mut page = WelcomePage::new(screen("Hi", false));
+        page.input(CommunityInput::WelcomeDescription("Mine".into()));
+        page.follow(screen("Theirs", true));
+        assert_eq!(page.draft, screen("Mine", true));
+        assert_eq!(page.original, screen("Theirs", true));
+        let mut page = WelcomePage::new(screen("Hi", false));
+        page.follow(screen("Theirs", true));
+        assert!(page.change().is_none(), "nothing was written");
+    }
+
+    #[test]
+    fn onboarding_changed_elsewhere_keeps_what_the_draft_changed() {
+        let question = |id: &str, title: &str| OnboardingPrompt {
+            id: id.into(),
+            title: title.into(),
+            ..OnboardingPrompt::default()
+        };
+        let setup = |channels: &[&str], prompts| OnboardingSetup {
+            default_channels: channels.iter().map(|id| (*id).to_owned()).collect(),
+            prompts,
+            ..OnboardingSetup::default()
+        };
+        let mut page = OnboardingPage::new(setup(&["11"], vec![question("1", "Games?")]));
+        page.input(CommunityInput::OpenPrompt(0), 0);
+        page.input(CommunityInput::DefaultChannel("12".into()), 0);
+        let theirs = vec![question("2", "Pets?"), question("1", "Which games?")];
+        page.follow(setup(&["11", "13"], theirs.clone()));
+        assert_eq!(page.draft.default_channels, ["11", "12"], "the draft's");
+        assert_eq!(page.draft.prompts, theirs);
+        assert_eq!(page.open, Some(1), "the same question");
+
+        // A question written stays, whatever became of it.
+        page.input(CommunityInput::PromptTitle("Mine".into()), 0);
+        page.follow(setup(&["11"], vec![]));
+        assert_eq!(page.draft.prompts[1].title, "Mine");
+        assert_eq!(page.open, Some(1));
     }
 
     #[test]

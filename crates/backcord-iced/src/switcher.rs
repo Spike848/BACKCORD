@@ -285,7 +285,10 @@ impl Quick {
             Event::Post => cx.dispatch(Action::PostPoll),
             Event::ClosePoll => {
                 cx.dispatch(Action::ClosePollDraft);
-                cx.request(Request::Focus(Focus::Default));
+                // What was written holds it back once.
+                if cx.state().poll_draft.is_none() {
+                    cx.request(Request::Focus(Focus::Default));
+                }
             }
         }
         Task::none()

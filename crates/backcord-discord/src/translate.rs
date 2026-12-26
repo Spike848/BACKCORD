@@ -275,10 +275,8 @@ const MOST: usize = 1024 * 1024;
 
 /// Sends `request`: its answer's status and body.
 async fn send(request: &Request) -> Result<(u16, String), Failure> {
-    let local = reqwest::Url::parse(&request.url)
-        .ok()
-        .and_then(|url| url.host_str().map(local_host))
-        .unwrap_or(false);
+    let local =
+        reqwest::Url::parse(&request.url).is_ok_and(|url| crate::net::on_this_computer(&url));
     let client = client(local).ok_or(Failure::Unreachable)?;
     let mut asked = client
         .post(&request.url)
@@ -305,18 +303,10 @@ async fn send(request: &Request) -> Result<(u16, String), Failure> {
     Ok((status, String::from_utf8_lossy(&body).into_owned()))
 }
 
-/// Whether `host` is this computer.
-fn local_host(host: &str) -> bool {
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    host.eq_ignore_ascii_case("localhost")
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
-}
-
 /// The client translations go through: through the proxy and the encrypted
 /// DNS, or straight for a server on this computer, which a proxy elsewhere
-/// couldn't reach. Made once each.
+/// couldn't reach, and which can't send the text on to another computer
+/// around the proxy. Made once each.
 fn client(local: bool) -> Option<&'static Client> {
     static REMOTE: OnceLock<Option<Client>> = OnceLock::new();
     static LOCAL: OnceLock<Option<Client>> = OnceLock::new();
@@ -331,7 +321,7 @@ fn client(local: bool) -> Option<&'static Client> {
     };
     if local {
         LOCAL
-            .get_or_init(|| make(Client::builder().no_proxy()))
+            .get_or_init(|| make(crate::net::here_client()))
             .as_ref()
     } else {
         REMOTE
@@ -535,6 +525,28 @@ mod tests {
             }
         });
         (format!("http://127.0.0.1:{}", address.port()), seen)
+    }
+
+    /// The client for this computer goes around the proxy, so a server here
+    /// that sends the text on elsewhere isn't followed.
+    #[tokio::test]
+    async fn a_server_here_cant_send_the_text_elsewhere() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}/translate", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut read = [0; 4096];
+            let _ = socket.read(&mut read).await.unwrap();
+            socket
+                .write_all(
+                    b"HTTP/1.1 307 X\r\nLocation: http://elsewhere.invalid/\r\n\
+                      Content-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+        let sent = client(true).unwrap().post(host).body("ciao").send().await;
+        assert!(sent.unwrap_err().is_redirect());
     }
 
     #[tokio::test]

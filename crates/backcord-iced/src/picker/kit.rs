@@ -20,7 +20,10 @@ use crate::{
     pictures::Icon,
     sync::MARGIN,
     theme::Theme,
-    widgets::Rows,
+    widgets::{
+        Rows,
+        press::{Role, key_button, key_row},
+    },
 };
 
 /// The grid's scrollable and the search field, for the app's tasks.
@@ -103,6 +106,10 @@ pub struct Section<S> {
     pub key: String,
     pub folded: bool,
 }
+
+/// A tile known by the key of the section it's in and its own name, to find
+/// it again once the grid is laid out anew.
+pub type Known = (Option<String>, String);
 
 /// The tiles a tab laid out, its sections, and the grid's height.
 pub struct Grid<T, S = ()> {
@@ -238,6 +245,34 @@ impl<T, S> Grid<T, S> {
             .position(|section| scroll.top >= section.top - 1.0 && scroll.top < section.end - 1.0)
     }
 
+    /// The section the tile at `index` is in, by its place on the rail.
+    pub fn section_of(&self, index: usize) -> Option<usize> {
+        let top = self.tiles.get(index)?.at.y;
+        self.sections.iter().rposition(|section| section.top <= top)
+    }
+
+    /// The key of the section the tile at `index` is in.
+    fn section_key(&self, index: usize) -> Option<&str> {
+        let section = self.section_of(index)?;
+        Some(self.sections[section].key.as_str())
+    }
+
+    /// What the tile at `index` is known by, given its own `name`.
+    pub fn known(&self, index: usize, name: String) -> Known {
+        (self.section_key(index).map(str::to_owned), name)
+    }
+
+    /// Where the tile `known` is now, in the same section; `is` says
+    /// whether a tile has its name.
+    pub fn again(&self, known: &Known, is: impl Fn(&T) -> bool) -> Option<usize> {
+        self.tiles
+            .iter()
+            .enumerate()
+            .filter(|(_, tile)| is(&tile.item))
+            .map(|(index, _)| index)
+            .find(|index| self.section_key(*index) == known.0.as_deref())
+    }
+
     /// The tiles in sight as the grid's list, each built by `tile`; `build`
     /// tells this layout's tiles from another's, whose state they don't take.
     pub fn rows<'a>(
@@ -277,6 +312,13 @@ pub fn tabs<'a>(theme: &Theme, chosen: Tab) -> Element<'a, Message> {
                     ..Default::default()
                 }
             });
+        let face = key_button(
+            label,
+            theme.text,
+            6.0,
+            Some(Message::Picker(Event::Tab(tab))),
+            face,
+        );
         let ground = iced::Color {
             a: if on { active.a } else { 0.0 },
             ..active
@@ -353,9 +395,10 @@ pub fn search_input<'a>(
 
 /// The rail: a button per section, its mark in it, the one the grid's top
 /// is in lit; a press jumps there, and the pointer on one tells the picker,
-/// whose foot names it.
+/// whose foot names it. To the keys it's a list of pages: Tab comes to it
+/// once, at the one lit, Up and Down go through it, and each says its name.
 pub fn rail<'a>(
-    marks: impl IntoIterator<Item = Element<'a, Message>>,
+    marks: impl IntoIterator<Item = (&'a str, Element<'a, Message>)>,
     current: Option<usize>,
     theme: &Theme,
 ) -> Element<'a, Message> {
@@ -365,7 +408,7 @@ pub fn rail<'a>(
         .padding(Padding::ZERO.top(4))
         .align_x(Alignment::Center)
         .width(RAIL);
-    for (index, mark) in marks.into_iter().enumerate() {
+    for (index, (name, mark)) in marks.into_iter().enumerate() {
         let section = button(container(mark).center(RAIL_BUTTON))
             .padding(0)
             .width(RAIL_BUTTON)
@@ -376,11 +419,17 @@ pub fn rail<'a>(
                 wash,
                 6.0,
             ));
-        rail = rail.push(
+        rail = rail.push(key_row(
+            name,
+            Role::Page {
+                selected: current == Some(index),
+            },
+            theme.text,
+            Some(Message::Picker(Event::Jump(index))),
             mouse_area(section)
                 .on_enter(Message::Picker(Event::RailHover(index)))
                 .on_exit(Message::Picker(Event::RailLeft(index))),
-        );
+        ));
     }
     // It scrolls when its sections outgrow it, with no bar.
     container(scroll_view(rail))
@@ -404,12 +453,14 @@ pub fn folds(folded: &[String]) -> u64 {
 
 /// A section's heading over its tiles: its mark, if it has one, its name,
 /// and at its end the arrow that says whether `fold`, the section's place
-/// and whether it's folded, is open; a click folds it or opens it.
+/// and whether it's folded, is open; a click folds it or opens it, and so do
+/// the keys where `said` names it to them.
 pub fn heading<'a>(
     look: crate::look::Look<'_>,
     mark: Option<Element<'a, Message>>,
     name: &str,
     fold: Option<(usize, bool)>,
+    said: Option<&str>,
 ) -> Element<'a, Message> {
     let theme = look.theme;
     let mut line = row![].spacing(6).align_y(Alignment::Center);
@@ -439,16 +490,26 @@ pub fn heading<'a>(
         .width(Length::Fill)
         .clip(true)
         .align_y(Alignment::End);
-    let Some((section, _)) = fold else {
+    let Some((section, folded)) = fold else {
         return line.into();
     };
-    button(line)
+    let heading = button(line)
         .padding(0)
         .width(Length::Fill)
         .height(Length::Fill)
         .on_press(Message::Picker(Event::Fold(section)))
-        .style(lit_style(None, theme.wash(0.06), 6.0))
-        .into()
+        .style(lit_style(None, theme.wash(0.06), 6.0));
+    let Some(said) = said else {
+        return heading.into();
+    };
+    let does = if folded { "Expand" } else { "Collapse" };
+    key_button(
+        format!("{}, {said}", backcord_iced_kit::i18n::tr(does)),
+        theme.text,
+        6.0,
+        Some(Message::Picker(Event::Fold(section))),
+        heading,
+    )
 }
 
 /// A small thing at a corner of the tile it's stacked over, `inset` in.
@@ -573,13 +634,30 @@ pub fn frame<'a>(
     .into()
 }
 
+/// What the star of the tile called `name` is to the keys: what it does,
+/// `on` being whether it's a favourite.
+pub fn star_words(on: bool, name: Option<String>) -> String {
+    let does = backcord_iced_kit::i18n::tr(if on {
+        "Remove from Favorites"
+    } else {
+        "Add to Favorites"
+    });
+    match name {
+        Some(name) => format!("{does}, {name}"),
+        None => does.to_owned(),
+    }
+}
+
 /// A favourite's star, `side` across with its `glyph` in it, on the
-/// panel's ground: gold while it's a favourite.
+/// panel's ground: gold while it's a favourite. Tab comes to it where `said`
+/// names it, which the tile the arrows chose does: one for each favourite
+/// would put them all in the way.
 pub fn star<'a>(
     look: crate::look::Look<'_>,
     on: bool,
     side: f32,
     glyph: u32,
+    said: Option<String>,
     message: Message,
 ) -> Element<'a, Message> {
     let theme = look.theme;
@@ -592,17 +670,20 @@ pub fn star<'a>(
         (Icon::Star, theme.text)
     };
     let panel = theme.panel;
-    button(container(look.glyph(icon, glyph, tint)).center(side))
+    let star = button(container(look.glyph(icon, glyph, tint)).center(side))
         .padding(0)
         .width(side)
         .height(side)
-        .on_press(message)
+        .on_press(message.clone())
         .style(move |_, _| button::Style {
             background: Some(panel.into()),
             border: crate::style::round(side / 6.0),
             ..Default::default()
-        })
-        .into()
+        });
+    match said {
+        Some(said) => key_button(said, theme.text, side / 6.0, Some(message), star),
+        None => star.into(),
+    }
 }
 
 /// Places tiles in the shortest of its columns, leftmost on ties, as
@@ -718,6 +799,32 @@ mod tests {
             Some(0.0),
             "with its heading"
         );
+    }
+
+    #[test]
+    fn a_tile_is_found_again_in_its_own_section() {
+        // The same name in two sections, as a favourite's is.
+        let mut names: Grid<&str> = Grid::default();
+        for (top, name) in [(0.0, "joy"), (56.0, "wave"), (112.0, "joy")] {
+            let at = Rectangle::new(iced::Point::new(0.0, top), Size::new(56.0, 56.0));
+            names.place(at, name);
+        }
+        for (key, top, end) in [("favorites", 0.0, 56.0), ("people", 56.0, 168.0)] {
+            names.sections.push(Section {
+                top,
+                end,
+                mark: (),
+                name: key.into(),
+                key: key.into(),
+                folded: false,
+            });
+        }
+        assert_eq!(names.section_of(0), Some(0));
+        assert_eq!(names.section_of(2), Some(1));
+        let known = names.known(2, "joy".into());
+        assert_eq!(names.again(&known, |name| *name == known.1), Some(2));
+        let gone = names.known(1, "smile".into());
+        assert_eq!(names.again(&gone, |name| *name == gone.1), None);
     }
 
     #[test]

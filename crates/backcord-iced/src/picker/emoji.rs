@@ -22,6 +22,7 @@ use std::{
     sync::OnceLock,
 };
 
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::Action,
     application::Application,
@@ -45,7 +46,10 @@ use crate::{
     ctx::{Cx, Request},
     paint, pictures,
     pictures::Icon,
-    widgets::Pic,
+    widgets::{
+        Pic,
+        press::{Role, key_row},
+    },
 };
 
 const CELL: f32 = 56.0;
@@ -154,12 +158,8 @@ fn catalog(system: &mut cosmic_text::FontSystem) -> &'static [Category] {
     let catalog = emojis::Group::iter()
         .map(|group| {
             let (icon, name) = names::category(group);
-            let emoji = group
-                .emojis()
-                .filter(|emoji| {
-                    emoji.unicode_version() <= names::NEWEST
-                        && paint::has_emoji(system, emoji.as_str())
-                })
+            let emoji = emojis::of_group(group)
+                .filter(|&emoji| listed(emoji) && draws(system, emoji))
                 .map(emojis::Emoji::as_str)
                 .collect();
             Category { icon, name, emoji }
@@ -175,18 +175,92 @@ fn shared_catalog() -> &'static [Category] {
     catalog(system.raw())
 }
 
+/// Whether the grid may list `emoji`: in no skin tone but its default, and
+/// not newer than the names BACKCORD has.
+fn listed(emoji: &emojis::Emoji) -> bool {
+    emoji.unicode_version() <= names::NEWEST
+        && matches!(emoji.skin_tone(), None | Some(emojis::SkinTone::Default))
+}
+
+/// Whether Twemoji has a picture for each emoji looked up so far: finding
+/// out shapes it, so it's done once for each.
+fn known() -> std::sync::MutexGuard<'static, HashMap<&'static str, bool>> {
+    static KNOWN: std::sync::LazyLock<std::sync::Mutex<HashMap<&'static str, bool>>> =
+        std::sync::LazyLock::new(Default::default);
+    KNOWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether Twemoji has a picture for `emoji`.
+fn draws(system: &mut cosmic_text::FontSystem, emoji: &'static emojis::Emoji) -> bool {
+    let key = emoji.as_str();
+    let before = known().get(key).copied();
+    before.unwrap_or_else(|| {
+        let draws = paint::has_emoji(system, key);
+        known().insert(key, draws);
+        draws
+    })
+}
+
 /// Whether the client draws this Unicode emoji: one of the catalog's,
-/// which has only those Twemoji has a picture for.
+/// which has only those Twemoji has a picture for. It looks up that one
+/// alone: the first chat shown asks, and all of them together held the
+/// window up. The rest follow on a thread.
 pub fn drawn(key: &str) -> bool {
-    static DRAWN: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    DRAWN
-        .get_or_init(|| {
-            shared_catalog()
-                .iter()
-                .flat_map(|category| category.emoji.iter().copied())
-                .collect()
-        })
-        .contains(key)
+    learn_rest_soon();
+    let Some(emoji) = emojis::get(key).filter(|&emoji| emoji.as_str() == key && listed(emoji))
+    else {
+        return false;
+    };
+    let before = known().get(key).copied();
+    before.unwrap_or_else(|| {
+        let mut system = iced::advanced::graphics::text::font_system()
+            .write()
+            .expect("font system");
+        draws(system.raw(), emoji)
+    })
+}
+
+/// How long after the first emoji is asked about the rest are looked up,
+/// out of the way of the window's first frames.
+const REST_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+/// How many are looked up between two pauses.
+const REST_AT_ONCE: usize = 8;
+
+/// Has the emoji nobody asked about yet looked up once, on a thread of its
+/// own, so the first picker or suggestion finds them known.
+fn learn_rest_soon() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    // The tests look them up themselves.
+    if cfg!(test) {
+        return;
+    }
+    STARTED.call_once(|| {
+        let spawned = std::thread::Builder::new()
+            .name("backcord-emoji".into())
+            .spawn(|| {
+                std::thread::sleep(REST_AFTER);
+                learn_rest(|| std::thread::sleep(std::time::Duration::from_millis(2)));
+            });
+        if let Err(error) = spawned {
+            tracing::debug!(%error, "the emoji are looked up as a picker opens");
+        }
+    });
+}
+
+/// Looks up every emoji the grid may list. The font system is held for one
+/// at a time, and `pause` lets the window have it in between.
+fn learn_rest(pause: impl Fn()) {
+    for (at, emoji) in emojis::iter().filter(|&emoji| listed(emoji)).enumerate() {
+        if at % REST_AT_ONCE == REST_AT_ONCE - 1 {
+            pause();
+        }
+        let mut system = iced::advanced::graphics::text::font_system()
+            .write()
+            .expect("font system");
+        draws(system.raw(), emoji);
+    }
 }
 
 /// An emoji the grid shows.
@@ -335,6 +409,26 @@ impl Emoji {
             crate::app::focus::after(&mut words, backcord_iced_kit::i18n::tr("Not available"));
         }
         Some(words)
+    }
+
+    /// What the tile at `index` is known by in any layout, and where that is
+    /// in this one.
+    pub(super) fn known(&self, index: usize) -> Option<kit::Known> {
+        match &self.grid.tiles.get(index)?.item {
+            Item::Cell { face, .. } => Some(self.grid.known(index, face.key())),
+            Item::Heading(_) => None,
+        }
+    }
+
+    pub(super) fn again(&self, known: &kit::Known) -> Option<usize> {
+        let is = |item: &Item| matches!(item, Item::Cell { face, .. } if face.key() == known.1);
+        self.grid.again(known, is)
+    }
+
+    /// Whether the emoji at `index` is a favourite.
+    pub(super) fn favorite(&self, index: usize) -> bool {
+        let tile = self.grid.tiles.get(index);
+        tile.is_some_and(|tile| matches!(tile.item, Item::Cell { favorite: true, .. }))
     }
 
     /// The servers' icons and first emoji the rail shows, all at once.
@@ -793,13 +887,25 @@ impl Picker {
 
 /// The hand the skin tone button shows, as Discord's.
 const TONE_HAND: &str = "✋";
+/// The tones by their number, as they're said.
+const TONE_NAMES: [&str; 6] = [
+    "Default skin tone",
+    "Light skin tone",
+    "Medium-light skin tone",
+    "Medium skin tone",
+    "Medium-dark skin tone",
+    "Dark skin tone",
+];
 
 impl<'a> View<'a> {
     /// Discord's skin tone button beside the search: the hand in the tone
-    /// chosen, and while open each tone's, the chosen one first.
+    /// chosen, and while open each tone's, the chosen one first. To the keys
+    /// the open ones are a list's, which Up and Down go through too.
     fn tones_view(&self, tab: &Emoji, open: bool) -> Element<'a, Message> {
+        use backcord_iced_kit::i18n::tr;
         let theme = self.cx.look.theme;
         let chosen = self.cx.layout.prefs.skin_tone.min(5);
+        let tip = tr("Select emoji skin tone");
         let hand = |tone: u8| -> Element<'a, Message> {
             let key = names::toned(TONE_HAND, tone).unwrap_or(TONE_HAND);
             let pressed = if open {
@@ -807,11 +913,22 @@ impl<'a> View<'a> {
             } else {
                 Event::Tones
             };
-            button(self.face_view(tab, &Face::Unicode(key), 32.0, 24, 1.0))
-                .padding(0)
-                .on_press(Message::Picker(pressed))
-                .style(lit_style(None, theme.wash(0.12), 6.0))
-                .into()
+            let (words, role) = if open {
+                let chosen = tone == chosen;
+                (tr(TONE_NAMES[usize::from(tone)]), Role::Option { chosen })
+            } else {
+                (tip, Role::Button)
+            };
+            key_row(
+                words,
+                role,
+                theme.text,
+                Some(Message::Picker(pressed.clone())),
+                button(self.face_view(tab, &Face::Unicode(key), 32.0, 24, 1.0))
+                    .padding(0)
+                    .on_press(Message::Picker(pressed))
+                    .style(lit_style(None, theme.wash(0.12), 6.0)),
+            )
         };
         let tones: Vec<Element<'a, Message>> = if open {
             std::iter::once(chosen)
@@ -821,7 +938,6 @@ impl<'a> View<'a> {
         } else {
             vec![hand(chosen)]
         };
-        let tip = backcord_iced_kit::i18n::tr("Select emoji skin tone");
         let tones = iced::widget::tooltip(
             row(tones).spacing(2),
             backcord_iced_kit::controls::tip(theme, tip),
@@ -846,14 +962,22 @@ impl<'a> View<'a> {
         let on = on && nitro;
         let tint = if on { theme.accent } else { theme.secondary };
         let glyph = self.cx.look.glyph(Icon::Gem, 20, tint);
+        let pressed = nitro.then_some(Message::Picker(Event::SuperReactions));
         let toggle = button(container(glyph).center(32.0))
             .padding(0)
-            .on_press_maybe(nitro.then_some(Message::Picker(Event::SuperReactions)))
+            .on_press_maybe(pressed.clone())
             .style(lit_style(
                 on.then_some(theme.accent_soft),
                 theme.wash(0.12),
                 6.0,
             ));
+        let toggle = key_row(
+            tr("Super Reactions"),
+            Role::Switch(on),
+            theme.text,
+            pressed,
+            toggle,
+        );
         let tip = if !nitro {
             tr("Want to start the hype train? Get Nitro to add a Super Reaction.")
         } else if on {
@@ -966,16 +1090,18 @@ impl<'a> View<'a> {
         );
         let searching = !picker.field.text().trim().is_empty();
         let rail = kit::rail(
-            tab.grid
-                .sections
-                .iter()
-                .map(|section| self.section_mark(tab, &section.mark, 36.0, 32)),
+            tab.grid.sections.iter().map(|section| {
+                let mark = self.section_mark(tab, &section.mark, 36.0, 32);
+                (section.name.as_str(), mark)
+            }),
             (!searching)
                 .then(|| tab.grid.current(picker.scroll))
                 .flatten(),
             theme,
         );
         let wash = theme.wash(0.12);
+        // The heading the keys come to: that of the tile they chose.
+        let heading = picker.keyed.and_then(|index| tab.grid.section_of(index));
         let rows = tab
             .grid
             .rows(picker.scroll, picker.built, |index, item, _| match item {
@@ -985,7 +1111,10 @@ impl<'a> View<'a> {
                     let mark =
                         section.map(|section| self.section_mark(tab, &section.mark, 16.0, 16));
                     let fold = place.zip(section.map(|section| section.folded));
-                    kit::heading(self.cx.look, mark, name, fold)
+                    let said = section
+                        .filter(|_| place == heading)
+                        .map(|section| section.name.as_str());
+                    kit::heading(self.cx.look, mark, name, fold, said)
                 }
                 Item::Cell {
                     face,
@@ -1045,6 +1174,8 @@ impl<'a> View<'a> {
                                 *favorite,
                                 18.0,
                                 12,
+                                (picker.keyed == Some(index))
+                                    .then(|| kit::star_words(*favorite, tab.named(index))),
                                 Message::Picker(Event::Star(index)),
                             ),
                             Alignment::End,
@@ -1220,6 +1351,28 @@ mod tests {
         made().lock().unwrap().keep(key, picture);
         let _ = app.close_window();
         assert!(made().lock().unwrap().get(key).is_none());
+    }
+
+    /// The first emoji of the first chat had all of them looked up at once,
+    /// on the window's thread.
+    #[test]
+    fn an_emoji_looked_up_alone_is_drawn_as_the_grid_has_it() {
+        use super::{drawn, emojis, known, learn_rest, listed, shared_catalog};
+        crate::tests::install_fonts();
+        assert!(drawn("😀"));
+        assert!(!drawn("not an emoji"));
+        assert!(!drawn("👋🏽"), "the grid has the default tone alone");
+        assert!(!drawn("\u{2764}"), "not written whole");
+        learn_rest(|| ());
+        let grid: std::collections::HashSet<&str> = shared_catalog()
+            .iter()
+            .flat_map(|category| category.emoji.iter().copied())
+            .collect();
+        for emoji in emojis::iter() {
+            let key = emoji.as_str();
+            assert_eq!(drawn(key), grid.contains(key), "{key}");
+            assert_eq!(known().contains_key(key), listed(emoji), "{key}");
+        }
     }
 
     #[test]

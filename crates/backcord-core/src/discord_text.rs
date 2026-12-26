@@ -98,6 +98,7 @@ mod server_settings;
 mod shop;
 mod stage;
 mod stickers;
+mod unfinished;
 mod waiting;
 pub use waiting::{flush as flush_waiting, waits_in};
 mod wipe_dms;

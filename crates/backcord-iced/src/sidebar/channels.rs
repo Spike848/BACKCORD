@@ -947,10 +947,13 @@ impl<'a> super::View<'a> {
         if !room.sets_status {
             return line.into();
         }
-        iced::widget::mouse_area(line)
-            .on_press(Message::Side(Event::SetStatus(room.id.clone())))
-            .interaction(iced::mouse::Interaction::Pointer)
-            .into()
+        let set = Message::Side(Event::SetStatus(room.id.clone()));
+        let line = iced::widget::mouse_area(line)
+            .on_press(set.clone())
+            .interaction(iced::mouse::Interaction::Pointer);
+        let words = backcord_iced_kit::i18n::tr("Set a channel status");
+        self.keyed(format!("{words}, {}", room.name), false, Some(set))
+            .wrap(line)
     }
 
     /// An Activity going on in a voice channel: its icon, its name once

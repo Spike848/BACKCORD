@@ -198,6 +198,9 @@ impl Application {
                 DiscordCommand::WipeServers(_) | DiscordCommand::CountInServers { .. },
             ) => self.servers_stopped(),
             Command::Discord(DiscordCommand::ExportChat(_)) => self.export_stopped(),
+            Command::Discord(DiscordCommand::KeepUnfinished { room, .. }) => {
+                self.unfinished_unkept(room);
+            }
             Command::Discord(DiscordCommand::AutoPurge { room, mode, .. }) => {
                 self.auto_purged(
                     room,
@@ -652,6 +655,7 @@ impl Application {
         self.visible_messages.clear();
         self.aside_visible.clear();
         // The newest messages come, whatever window showed.
+        self.state.newest_loaded = false;
         self.state.detached = false;
         self.state.history_failed = false;
         self.state.later_failed = false;
@@ -694,6 +698,9 @@ impl Application {
             crate::mutual_scanner::leave_account();
             // An export's profile requests would go on with the login left.
             crate::member_profiles::stop();
+            // What Surveillance saw and Reaction Tracker counted was its own.
+            backcord_discord::live_watch::leave_account();
+            backcord_discord::chat_marks::leave_account();
         }
         let (state, kept) = (&mut self.state, was.state);
         state.selection_version = kept.selection_version.wrapping_add(1);

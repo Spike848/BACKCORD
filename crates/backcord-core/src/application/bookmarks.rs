@@ -69,8 +69,8 @@ pub struct Bookmarks {
     pub private: std::collections::HashSet<String>,
     /// Those kept on disk were read into `list`.
     private_read: bool,
-    /// Those of `private` on disk as this window last read or wrote them: one
-    /// gone from there since was taken away in another window.
+    /// Those of `private` on disk, or soon to be, as this window last read or
+    /// changed them: one gone from there since was taken away in another window.
     private_kept: std::collections::HashSet<String>,
     /// Bookmark Folders' and Pin for Me's, kept on this computer only.
     pub shelf: Shelf,
@@ -473,11 +473,13 @@ impl Application {
                 .map(private_kept)
                 .collect();
             let items: Vec<_> = unkept.iter().map(|kept| kept.item.clone()).collect();
-            let written = backcord_discord::cache::change_private_bookmarks(|kept| {
-                kept.retain(|kept| kept.item != item && !items.contains(&kept.item));
-                kept.extend(unkept);
+            // Written off the window's thread, and tried again until it is.
+            let (gone, written) = (item.to_owned(), items.clone());
+            let keeps = backcord_discord::cache::change_private_bookmarks_soon(move |kept| {
+                kept.retain(|kept| kept.item != gone && !written.contains(&kept.item));
+                kept.extend(unkept.iter().cloned());
             });
-            if written {
+            if keeps {
                 bookmarks.private_kept.remove(item);
                 bookmarks.private_kept.extend(items);
             }

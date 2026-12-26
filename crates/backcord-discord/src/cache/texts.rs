@@ -131,6 +131,50 @@ pub fn keep_drafts(drafts: &std::collections::HashMap<String, String>) -> bool {
     kept.is_ok() && keeps_files()
 }
 
+pub(super) fn unfinished_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-unfinished.json"))
+}
+
+/// Takes what the composers hold beside their drafts for this process, until
+/// the file it returns is dropped, as [`hold_waiting`]. None while another
+/// BACKCORD on this login has them, or without a login.
+pub fn hold_unfinished() -> Option<std::fs::File> {
+    // The login's own, as two windows may be on two accounts.
+    let login = current_login()?;
+    let name = format!("discord-unfinished-{}.lock", login.get(..16)?);
+    hold_file(&unfinished_file()?.with_file_name(name), Duration::ZERO).ok()
+}
+
+/// What each room's composer held beside its draft (the reply, the edit
+/// under way, the paths of the files), for this login, as
+/// [`keep_unfinished`] kept it: nothing when there's none, and none when
+/// there may be some that can't be read now. It reads the disk, so the async
+/// side calls it off its threads.
+pub fn read_unfinished<T: DeserializeOwned + Default>() -> Option<T> {
+    let file = unfinished_file().filter(|_| keeps_files())?;
+    let read = read_sealed(&file, "what was being written");
+    if read.is_none() && unread(&mine(&file)) {
+        return None;
+    }
+    Some(read.unwrap_or_default())
+}
+
+/// Keeps what the composers hold beside their drafts for this login,
+/// encrypted; none deletes the file. Whether what's on disk is now this.
+pub fn keep_unfinished(rooms: Option<&impl Serialize>) -> bool {
+    let Some(file) = unfinished_file().filter(|_| keeps_files()) else {
+        return false;
+    };
+    let kept: anyhow::Result<()> = match rooms {
+        None => delete_mine(&file).map_err(Into::into),
+        Some(rooms) => write_sealed(&file, rooms),
+    };
+    if let Err(error) = &kept {
+        tracing::warn!(%error, "could not keep what is being written");
+    }
+    kept.is_ok()
+}
+
 pub(super) fn waiting_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-waiting.json"))
 }
@@ -194,51 +238,46 @@ pub(super) fn private_bookmarks_file() -> Option<PathBuf> {
 }
 
 /// Private Bookmarks' messages for this login, as
-/// [`change_private_bookmarks`] kept them.
+/// [`change_private_bookmarks_soon`] kept them.
 pub fn private_bookmarks() -> Vec<PrivateBookmark> {
     private_bookmarks_file()
         .and_then(|file| read_sealed(&file, "the private bookmarks"))
         .unwrap_or_default()
 }
 
-/// [`private_bookmarks`], or none when there may be some that can't be read
-/// now, so what's missing isn't taken for removed.
+/// Private Bookmarks' file, which the window's thread changes.
+pub(super) static PRIVATE: Soon<Vec<PrivateBookmark>> =
+    Soon::new("the private bookmarks", Vec::is_empty, true);
+
+/// [`private_bookmarks`], the changes not on disk yet among them, or none
+/// when there may be some that can't be read now, so what's missing isn't
+/// taken for removed.
 pub fn read_private_bookmarks() -> Option<Vec<PrivateBookmark>> {
-    let file = private_bookmarks_file().filter(|_| keeps_files())?;
-    let read = read_sealed(&file, "the private bookmarks");
-    let place = mine(&file);
-    if unread(&place) || (read.is_none() && place.exists()) {
-        return None;
-    }
-    Some(read.unwrap_or_default())
+    PRIVATE.read(&private_bookmarks_file().filter(|_| keeps_files())?)
 }
 
-/// How long changing the private bookmarks waits for another BACKCORD that
-/// is: the window's thread changes them.
-const PRIVATE_BOOKMARKS_WAIT: Duration = Duration::from_millis(300);
+/// Changes the Private Bookmarks kept for this login soon, off this thread
+/// ([`Soon::change`]): to what the disk has by then, which another BACKCORD
+/// may have changed. Whether a login's are kept.
+pub fn change_private_bookmarks_soon(
+    change: impl Fn(&mut Vec<PrivateBookmark>) + Send + Sync + 'static,
+) -> bool {
+    private_bookmarks_file().is_some_and(|file| PRIVATE.change(file, change))
+}
 
-/// Changes the Private Bookmarks kept for this login: read, changed and kept
-/// again with no other BACKCORD on this folder doing so in between, as
-/// [`change_drafts`]. Whether what's on disk is now these.
-pub fn change_private_bookmarks(change: impl FnOnce(&mut Vec<PrivateBookmark>)) -> bool {
-    let Some(file) = private_bookmarks_file().filter(|_| keeps_files()) else {
+/// [`change_private_bookmarks_soon`] at once. Whether what's on disk is now
+/// these.
+#[cfg(test)]
+pub(super) fn change_private_bookmarks(change: impl FnOnce(&mut Vec<PrivateBookmark>)) -> bool {
+    let (Some(file), Some((owner, key))) = (private_bookmarks_file(), keeping()) else {
         return false;
     };
-    // Until this returns; without the lock, they're changed all the same.
-    let _held = hold_file(&file.with_extension("lock"), PRIVATE_BOOKMARKS_WAIT);
-    let read = read_sealed(&file, "the private bookmarks");
-    let place = mine(&file);
-    // One that doesn't decrypt is kept under another name, not written over.
-    if read.is_none() && !unread(&place) && place.exists() && !set_damaged_aside(&place) {
-        return false;
-    }
-    let mut kept = read.unwrap_or_default();
-    change(&mut kept);
-    keep_private_bookmarks(&kept)
+    PRIVATE.change_now(&file, &owner, &key, change).is_ok()
 }
 
 /// Keeps Private Bookmarks' messages for this login, encrypted; none
 /// deletes the file. Whether what's on disk is now these.
+#[cfg(test)]
 pub(super) fn keep_private_bookmarks(bookmarks: &[PrivateBookmark]) -> bool {
     let Some(file) = private_bookmarks_file() else {
         return false;

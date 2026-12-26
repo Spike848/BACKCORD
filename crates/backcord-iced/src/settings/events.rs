@@ -292,6 +292,15 @@ impl Settings {
         shown.chain(search::reveal(PAGE, card.name, true))
     }
 
+    /// Goes to what a search or Help found.
+    fn go(&mut self, thing: search::Thing, cx: &mut Cx<'_>) -> Task<Message> {
+        match thing {
+            search::Thing::Page(section) => self.show(section, cx),
+            search::Thing::Row(row) => self.go_to(row.section, row.label, cx),
+            search::Thing::Card(card) => self.go_to_card(card, cx),
+        }
+    }
+
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         if let Some(glimpse) = self.glimpse_of(&event) {
             self.glimpse = Some((glimpse, std::time::Instant::now()));
@@ -335,13 +344,14 @@ impl Settings {
                     .find(|&section| listed(section, state) && section.named(&query))
                     .map(search::Thing::Page);
                 let goal = named.or_else(|| self.found.best(|section| listed(section, state)));
-                match goal {
-                    Some(search::Thing::Page(section)) => return self.show(section, cx),
-                    Some(search::Thing::Row(row)) => {
-                        return self.go_to(row.section, row.label, cx);
-                    }
-                    Some(search::Thing::Card(card)) => return self.go_to_card(card, cx),
-                    None => {}
+                if let Some(goal) = goal {
+                    return self.go(goal, cx);
+                }
+            }
+            Event::Ask(query) => self.ask(query, cx.state()),
+            Event::AskFirst => {
+                if let Some(thing) = self.help.first() {
+                    return self.go(thing, cx);
                 }
             }
             Event::Landed(spot) => {
@@ -604,9 +614,13 @@ impl Settings {
                         } else {
                             json
                         };
+                        let written = tokio::task::spawn_blocking(move || {
+                            crate::small_tools::write_whole(&path, text)
+                        });
                         Some(
-                            tokio::fs::write(&path, text)
+                            written
                                 .await
+                                .unwrap_or_else(|error| Err(error.into()))
                                 .map_err(|error| error.to_string()),
                         )
                     },
@@ -904,7 +918,9 @@ impl Settings {
                 let count = cx.state().friends.len();
                 let written = async move {
                     let shown = path.display().to_string();
-                    let written = tokio::task::spawn_blocking(move || std::fs::write(path, csv));
+                    let written = tokio::task::spawn_blocking(move || {
+                        crate::small_tools::write_whole(&path, csv)
+                    });
                     match written.await.unwrap_or_else(|error| Err(error.into())) {
                         Ok(()) => format!("Saved {count} friends to {shown}"),
                         Err(error) => format!("Couldn't save the file: {error}"),

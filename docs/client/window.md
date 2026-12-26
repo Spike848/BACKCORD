@@ -134,7 +134,9 @@ doesn't answer, it says to end that one. The log has the whole error.
 A start reads `layout.json` once for the renderer, the app's icon and the
 window (`Layout::hand_over`); one whose GPU failed reads it again, as that
 changed it. Each start keeps a copy of it as it read it
-(`layout.json.last`), from the bytes it parsed (`layout::disk::Found`); only
+(`layout.json.last`), from the bytes it parsed (`layout::disk::Found`), on a
+thread of its own that recovery, App Lock's change and the end wait for
+(`layout::finish_last`); only
 one with a secret in the clear, or put back from a copy, is read again. What a kill straight after mustn't lose, how the account
 was left muted, is noted in `layout.json.now` without waiting for the disk
 (`layout::store_now`), stands over `layout.json` when read, and goes once that has
@@ -145,7 +147,11 @@ dismissed (`banners::settings_banner`). A missing file is a fresh start.
 The same banner says that the settings can't be saved, as on a full disk or
 in a folder that can't be written to, once two writes in a row failed
 (`layout::on_unsaved`); the changes wait, are tried again every ten seconds
-and as BACKCORD ends, and the banner goes once they're written.
+and as BACKCORD ends, and the banner goes once they're written. On Windows, a
+folder whose drive was pulled out counts as unreadable, not as deleted: a
+change waits for the drive and goes into the settings there
+(`kept_file::disk_gone`). Any other file of the data folder that finds no room on
+the disk has the banner say so once in a run (`kept_file::on_full`, `Recovered::Full`).
 A start does side by side what doesn't need the rest (`lib.rs`'s `run`): the
 graphics driver starts, the saved account's files are read while the fonts
 load and the settings apply, and Custom App Icon's picture, a file of any
@@ -162,7 +168,12 @@ The smaller files kept for single features (Word Suggestions, Idle Games,
 Message Statistics, the friend alerts, the plug-ins', the chat windows', the
 call devices, Share Permissions) go through `backcord_discord::kept_file`: a
 broken one is set aside as `<name>.broken`, and one that couldn't be read is
-never written over.
+never written over. A file is written beside its place and then over it
+(`kept_file::replace`), so a write that fails leaves the old one and nothing
+beside it; exports to a file the person picks go the same way
+(`small_tools::write_whole`). What the window's thread keeps there goes through
+`kept_file::write_soon`: a thread writes it, tries again after 5 seconds and
+then ever less often, up to a minute, and BACKCORD's end writes what's left.
 
 The next start (not the preview) tells of the newest report no start has
 told of yet (`crash::unseen`, which notes its name in `crash-told`): a
@@ -217,7 +228,7 @@ the size each window opens at or takes comes as `ResizedIn` with its id,
 so only the main window's sets the layout's. A size of nothing, as Windows
 gives a minimized window, marks it minimized (`Shell::minimized`): what
 only redraws it (the title bar's clock and readout, the Dynamic Island's
-tick, World Clock, Custom Icons' moving pictures) waits while it is, as in
+tick, World Clock) waits while it is, as in
 the tray (`App::window_shows`). Open but not to be seen, on a virtual
 desktop that isn't shown, behind the lock screen or with the display off
 (`Heard::Unseen`, `src/window_unseen.rs`, on Windows), the window is
@@ -396,14 +407,24 @@ own, which a stream hands to the event loop as messages; nothing polls.
   (`per_game_rules`) holds while detection, a game's Rich Presence or the
   Activity open here has it running (`own_activity::running`, told as it
   changes; nothing more is scanned, and nothing is listened to with no game
-  chosen). Of several running, the first with a rule counts, the one
-  detection found before the others. Notifications: No notifications holds
+  chosen). Every game running counts, not the one on the profile alone, and
+  what a session said goes with it. Of several with a rule, the one that
+  holds back more decides notifications (none before mentions) and the input
+  mode (push to talk before voice activity), and for the rest the first that
+  chooses something, the game on the profile before the others.
+  Notifications: No notifications holds
   back every alert as Focus Mode does, and a call doesn't ring; Only mentions
   and calls lets those through, so a direct message without a mention waits.
   Game Overlay: shown or hidden, whatever its own switch says. People's
   voices: 0 to 200%, over each one's volume (`volume::set_game`), streams
   aside. Input mode: before Input Mode per Channel and Voice's own; push to
-  talk only where a key talks, or it would just mute. Stream preset: what Go
+  talk only where a key talks, or it would just mute. The microphone never
+  opens by itself: a push to talk rule that ends in a call stays until the
+  call does, a notice says so once, and Toggle VAD or Voice's Input Mode let
+  it go sooner. With such a rule, calls also start in push to talk until the
+  first look for games, for 10 seconds at most once online or in a call
+  (`LOOKS_WITHIN`), so one joined again after a crash sends nothing before
+  its game is found. Stream preset: what Go
   Live starts with, see [Go Live](../discord/go-live.md). None of them is
   written over the person's own setting: each is looked at where it acts and
   kept nowhere but in the rule, so the game's end, turning it off and a crash

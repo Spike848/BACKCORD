@@ -15,6 +15,7 @@
 
 mod inline;
 
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     blocks::{self, Block, Kind},
     chat::{ChatMessage, Notice, NoticeKind},

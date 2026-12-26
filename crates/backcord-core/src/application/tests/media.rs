@@ -469,6 +469,52 @@ fn the_viewer_steps_through_a_messages_images() {
     assert!(app.state.viewer.is_none(), "another room closes it");
 }
 
+/// The viewer knew its file by its place in the message: an edit that took
+/// an earlier one away left it on another picture, or on nothing.
+#[test]
+fn the_viewer_follows_its_file_as_the_message_is_edited() {
+    let mut app = connected();
+    let edited = |names: &[&str]| Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![ChatMessage {
+            id: "m".into(),
+            item: "e:m".into(),
+            attachments: names
+                .iter()
+                .map(|name| chat::Attachment {
+                    name: (*name).into(),
+                    image: true,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }]),
+    };
+    let view = |index| Action::ViewImage {
+        item: "e:m".into(),
+        index,
+    };
+    app.apply(edited(&["a.png", "b.png", "c.png"]));
+    app.dispatch(view(1));
+    app.apply(Event::Image {
+        room: "dm".into(),
+        item: "e:m".into(),
+        index: 1,
+        picture: Err("b's"),
+    });
+    app.apply(edited(&["b.png", "c.png"]));
+    let viewer = app.state.viewer.as_ref().expect("still open");
+    assert_eq!(viewer.index, 0, "b.png's place now");
+    assert_eq!(viewer.pictures[&0], Some(Err("b's")), "with its picture");
+    app.apply(edited(&["c.png"]));
+    assert!(app.state.viewer.is_none(), "its file was taken away");
+    // One still loading would come to another file's place.
+    app.apply(edited(&["a.png", "b.png", "c.png"]));
+    app.dispatch(view(1));
+    app.apply(edited(&["b.png", "c.png"]));
+    assert!(app.state.viewer.is_none());
+}
+
 /// Fast PFP's download is a file of the cropper's, which reading removes,
 /// and an editor opened while it's on its way doesn't lose it.
 #[test]
@@ -513,6 +559,41 @@ fn a_messages_picture_for_the_profile_is_kept_until_read_and_no_longer() {
         Effect::Backend(Command::Discord(DiscordCommand::ProfilePicture { path: read, .. }))
             if read == path
     )));
+}
+
+/// Save All Attachments: "Saved" for a later file took the place of why an
+/// earlier one wasn't.
+#[test]
+fn a_file_not_saved_is_said_though_later_ones_are() {
+    let mut app = connected();
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![ChatMessage {
+            id: "m".into(),
+            item: "e:m".into(),
+            attachments: vec![chat::Attachment::default(); 2],
+            ..Default::default()
+        }]),
+    });
+    let save = |index| Action::SaveAttachment {
+        item: "e:m".into(),
+        index,
+        path: "a.png".into(),
+    };
+    let saved = |name: &str, result| Event::Saved {
+        room: "dm".into(),
+        name: name.into(),
+        result,
+    };
+    app.dispatch(save(0));
+    app.dispatch(save(1));
+    app.apply(saved("a.png", Err("No room on the disk.")));
+    app.apply(saved("b.png", Ok(())));
+    assert_eq!(app.state.notice.as_deref(), Some("No room on the disk."));
+    // Asked for again, it's said once it's there.
+    app.dispatch(save(0));
+    app.apply(saved("a.png", Ok(())));
+    assert_eq!(app.state.notice.as_deref(), Some("Saved a.png."));
 }
 
 #[test]

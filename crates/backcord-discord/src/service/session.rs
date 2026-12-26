@@ -470,6 +470,8 @@ async fn connected_session(
     crate::startup::servers(merged.partial, merged.servers);
     // Whoever went offline while this was disconnected isn't told of.
     crate::platforms::start_over(&tracker.me);
+    // READY_SUPPLEMENTAL, still to come, names every Activity going on.
+    crate::activity::forget_instances();
     crate::dave_keys::signed_in(&tracker.me, ready["static_client_session_id"].as_str());
     shared
         .spotify

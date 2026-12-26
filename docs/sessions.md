@@ -34,6 +34,11 @@ The CLI reads one secret line from stdin and refuses a terminal as input.
 It does not print passwords, tokens, store passwords or recovery keys. Status
 prints the account ID, device ID and current cross-signing trust result.
 
+The CLI connects as the window does: through the proxy or VLESS Tunnel and by
+the encrypted DNS that the data folder's settings have, and not at all when
+the proxy or tunnel is on and can't be used, unless `--connect-directly` is
+given. See [What each connection obeys](client/settings.md#what-each-connection-obeys).
+
 ## Storage and lifecycle
 
 Without `--data-dir`, BACKCORD uses the platform's local application data directory.

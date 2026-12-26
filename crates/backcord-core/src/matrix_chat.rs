@@ -1261,6 +1261,7 @@ async fn room_index(client: &Client) -> RoomIndex {
             unread_count: None,
             mentions: room.num_unread_mentions(),
             muted: false,
+            behind: false,
             last_read: room
                 .read_receipts()
                 .latest_active

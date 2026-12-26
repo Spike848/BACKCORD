@@ -49,8 +49,6 @@ iced_tiny_skia = "=0.14.1"
 bytes = "1.10"
 # Messages' local dates, as the core works them out.
 chrono.workspace = true
-# The emoji picker's categories and names.
-emojis = "0.9"
 # The theme layout.json names, and the person's own themes there.
 serde.workspace = true
 serde_json.workspace = true

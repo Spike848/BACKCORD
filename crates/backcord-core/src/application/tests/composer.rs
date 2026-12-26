@@ -605,7 +605,7 @@ fn a_file_being_encrypted_never_goes_in_the_clear() {
     };
     let mut app = connected();
     let zip = |job| Action::ZipStaged {
-        aside: false,
+        room: "dm".into(),
         index: 0,
         job,
     };

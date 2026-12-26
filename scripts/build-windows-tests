@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Builds, from Linux, the test programs that hold the tests only Windows
+# compiles, and leaves them with their list in FOLDER, target/windows-tests
+# unless given. Runs none: scripts/windows-tests.ps1 does, on Windows.
+# Usage, in the Windows shell (nix develop path:./nix#windows):
+#   scripts/build-windows-tests [FOLDER]
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+if (($# > 1)) || [[ ${1:-} == -* ]]; then
+  echo "usage: scripts/build-windows-tests [FOLDER]" >&2
+  exit 2
+fi
+folder=${1:-target/windows-tests}
+listed=$(python3 scripts/windows_tests.py packages)
+packages=()
+while read -r package; do
+  packages+=(-p "$package")
+done <<<"$listed"
+rustup target add x86_64-pc-windows-msvc
+mkdir -p "$PWD/.local/windows"
+# As scripts/build-windows builds, so what it compiled of the libraries serves
+# here too.
+source scripts/release-env x86_64-pc-windows-msvc
+export BACKCORD_RELEASE=1
+messages=$(mktemp)
+trap 'rm -f "$messages"' EXIT
+cargo test --locked --release --no-run --target x86_64-pc-windows-msvc \
+  "${packages[@]}" --lib --bin BACKCORD \
+  --message-format=json-render-diagnostics >"$messages"
+python3 scripts/windows_tests.py collect "$messages" "$folder"

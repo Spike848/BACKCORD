@@ -17,13 +17,14 @@ pub(super) fn set_aside_folder(login: &str) -> Option<PathBuf> {
 /// The files that are one login's alone, beside the account's. Switch
 /// Accounts sets them aside, a refreshed login relabels them and unlinking
 /// deletes them, so a file left out of here is lost.
-fn login_files() -> [Option<PathBuf>; 21] {
+fn login_files() -> [Option<PathBuf>; 22] {
     [
         file(),
         account_latest_file(),
         favorite_gifs_file(),
         auto_delete_file(),
         drafts_file(),
+        unfinished_file(),
         waiting_file(),
         message_log_file(),
         message_log_latest_file(),
@@ -146,6 +147,8 @@ pub(super) fn place_of(file: &Path, login: &str) -> PathBuf {
 /// so the async side calls it off its threads. Whether all of them are.
 pub(crate) fn relogin(old: &str, token: &str) -> bool {
     let login = hash(token);
+    // What waits to be written is the replaced login's.
+    write_kept_soon();
     // Only while the files are still the replaced login's: switched to
     // another account meanwhile (its files loaded in their place), its
     // files would be labelled as the refreshed one's and written as them.
@@ -388,6 +391,8 @@ pub(crate) fn linked_login() -> Option<String> {
 /// signed the account out, or its data is to stay on this computer.
 /// [`adopt`] gives them to its next login.
 pub(crate) fn set_aside() {
+    // Nothing of its session is written once its files are aside.
+    write_kept_soon();
     let _swapping = lock(&SWAPPING);
     for file in login_files().into_iter().flatten() {
         if let Ok(owner) = sealed::owner(&file) {
@@ -445,6 +450,8 @@ pub(crate) fn adopt(earlier: &str, token: &str) -> bool {
     if login == earlier {
         return true;
     }
+    // What waits to be written of the earlier login is the new one's too.
+    write_kept_soon();
     let _swapping = lock(&SWAPPING);
     let Some(aside) = set_aside_folder(earlier) else {
         return false;

@@ -361,6 +361,22 @@ fn undo_send_lets_go_when_the_time_comes_and_after_secret_guard() {
     assert!(sent(&app, "pwd=Tr0ub4dor"), "its time came");
 }
 
+/// Undo Send's bar wakes the window as it counts a second less, not five
+/// times a second.
+#[test]
+fn undo_sends_bar_wakes_the_window_once_a_second() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.undo_send = Some(true);
+    app.layout.prefs.undo_send_secs = Some(5);
+    assert!(crate::sendguard::subscription(&app).is_none(), "none held");
+    enter(&mut app, "wait for it");
+    assert_eq!(app.client.app.sendguard_held().len(), 1);
+    let bar = crate::sendguard::subscription(&app).expect("it counts down");
+    let window = std::time::Duration::from_millis(2_500);
+    let ticks = super::plugin_audit::ticks_of(bar, window);
+    assert!((1..=3).contains(&ticks), "{ticks} in 2.5 s");
+}
+
 #[test]
 fn mentioning_everyone_asks_where_it_would_notify() {
     let (mut app, _folder) = in_general(permission::MENTION_EVERYONE);

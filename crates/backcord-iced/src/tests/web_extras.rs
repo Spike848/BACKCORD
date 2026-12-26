@@ -155,6 +155,10 @@ fn page_preview_offers_links_and_shows_their_card() {
         "asked again"
     );
     set(&mut app, Setting::On(WebExtras::PagePreview, false));
+    assert!(
+        !crate::web_extras::reading("https://blog.example.com/post"),
+        "off, no page is kept"
+    );
 }
 
 /// The cards under a message made of what its author wrote: a page's title

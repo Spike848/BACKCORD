@@ -6,7 +6,7 @@
 //! as Discord's text menu has them.
 
 use backcord_core::spelling::{Language, Speller};
-use backcord_iced_kit::i18n::tr;
+use backcord_iced_kit::i18n::{self, tr};
 
 use crate::{
     app::App,
@@ -84,7 +84,9 @@ pub fn languages(prefs: &Prefs) -> Vec<Language> {
             .iter()
             .filter_map(|tag| Language::from_tag(tag))
             .collect(),
-        None if tr("English") != "English" => vec![Language::English, Language::Italian],
+        None if i18n::language() == i18n::Language::Italian => {
+            vec![Language::English, Language::Italian]
+        }
         None => vec![Language::English],
     }
 }

@@ -514,10 +514,13 @@ impl Application {
     }
 
     /// The call is left now: Exit Sounds' own leave is no longer due.
-    pub(super) fn forget_exit_leave(&mut self) {
-        if self.voice_auto.leaving_since.take().is_some() {
+    /// Returns whether one was.
+    pub(super) fn forget_exit_leave(&mut self) -> bool {
+        let due = self.voice_auto.leaving_since.take().is_some();
+        if due {
             LEAVING.store(false, Ordering::Relaxed);
         }
+        due
     }
 
     /// When the voice automations' timers are next to be looked at with
@@ -1084,6 +1087,36 @@ mod tests {
         let _ = app.voice_command_quietly(voice::Command::Leave);
         assert!(!leaving_soon());
         assert!(app.tick_voice_automations(&config, EXIT_WAIT_MS).is_empty());
+    }
+
+    #[test]
+    fn a_call_that_drops_while_its_exit_sound_plays_stays_left() {
+        let mut app = in_voice();
+        app.state.anti_disconnect = true;
+        app.voice_was_connected = true;
+        let dropped = || {
+            Event::Voice(voice::State {
+                error: Some("Discord voice disconnected. Join again to reconnect.".into()),
+                ..Default::default()
+            })
+        };
+        let joins = |effects: &[Effect]| {
+            voice_commands(effects)
+                .iter()
+                .any(|command| matches!(command, voice::Command::Join(_)))
+        };
+        app.voice_auto.leaving_since = Some(0);
+        let effects = app.apply(dropped());
+        assert!(!joins(&effects), "leaving was asked for");
+        assert!(app.state.rejoining.is_none());
+        // Another call joined before the sound's time isn't left for it.
+        app.state.voice = in_voice().state.voice;
+        let config = VoiceAutomations::default();
+        let effects = app.tick_voice_automations(&config, EXIT_WAIT_MS);
+        assert!(voice_commands(&effects).is_empty());
+        // Without a leave waiting, the call is joined again.
+        app.voice_was_connected = true;
+        assert!(joins(&app.apply(dropped())));
     }
 
     #[test]

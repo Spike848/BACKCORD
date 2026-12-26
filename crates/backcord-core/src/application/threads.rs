@@ -172,6 +172,46 @@ impl ThreadList {
         }
     }
 
+    /// Leaves out a thread that was deleted. Discord counts pages from the
+    /// first archived thread: with one fewer before it, the next starts one
+    /// earlier.
+    pub(super) fn forget(&mut self, room: &str) {
+        let before = self.archived.len();
+        self.archived.retain(|thread| thread.room != room);
+        // A page on its way is known by where it was asked to start.
+        if self.archived.len() < before && !self.loading {
+            self.next = self.next.saturating_sub(1).max(1);
+        }
+        if let Some(ThreadSearch {
+            found: Some(Ok(found)),
+            ..
+        }) = &mut self.search
+        {
+            found.retain(|thread| thread.room != room);
+        }
+    }
+
+    /// Puts the threads the server knows in place of those a search found.
+    #[cfg(feature = "discord")]
+    fn follow_found(&mut self, known: Vec<ListedThread>) {
+        let Some(ThreadSearch {
+            found: Some(Ok(found)),
+            ..
+        }) = &mut self.search
+        else {
+            return;
+        };
+        let mut known: HashMap<String, ListedThread> = known
+            .into_iter()
+            .map(|thread| (thread.room.clone(), thread))
+            .collect();
+        for thread in found {
+            if let Some(now) = known.remove(&thread.room) {
+                *thread = now;
+            }
+        }
+    }
+
     /// Takes a page, if it's the one asked for.
     pub(super) fn came(
         &mut self,
@@ -362,6 +402,43 @@ impl Application {
             return vec![];
         }
         self.forum_page_came(room, query, offset, result, starters)
+    }
+
+    /// A thread was deleted: the open list of threads or forum leaves it
+    /// out, archived pages and search alike.
+    pub(super) fn thread_deleted(&mut self, room: &str) {
+        if let Some(list) = &mut self.state.threads {
+            list.forget(room);
+        }
+        if let Some(forum) = &mut self.state.forum {
+            forum.list.forget(room);
+            forum.starters.remove(room);
+        }
+    }
+
+    /// What a search found, in the open list of threads or forum, takes the
+    /// name, tags and state its threads now have, for those the server's
+    /// new snapshot knows; the sections read them there themselves.
+    #[cfg(feature = "discord")]
+    pub(super) fn follow_found_threads(&mut self) {
+        let searched = |list: &&ThreadList| {
+            let search = list.search.as_ref();
+            search
+                .is_some_and(|search| matches!(&search.found, Some(Ok(found)) if !found.is_empty()))
+        };
+        let lists = [
+            self.state.threads.as_ref(),
+            self.state.forum.as_ref().map(|forum| &forum.list),
+        ];
+        let rooms = lists.map(|list| list.filter(searched).map(|list| list.room.clone()));
+        let [threads, forum] =
+            rooms.map(|room| room.map_or_else(Vec::new, |room| self.known_threads(&room)));
+        if let Some(list) = &mut self.state.threads {
+            list.follow_found(threads);
+        }
+        if let Some(open) = &mut self.state.forum {
+            open.list.follow_found(forum);
+        }
     }
 
     /// The list of threads on screen, by section: the active ones from the

@@ -162,7 +162,10 @@ newest message is in view, with the window in front and the "New" divider
 placed, so opening a channel at its divider and leaving it doesn't. A
 channel whose new messages don't show, deleted, of a kind BACKCORD leaves out
 or hidden as blocked, has no divider once its newest page has come, and reads
-then. With the "Mark messages read on Discord" setting, on by default,
+then. A muted channel, forum or DM shows no unread mark, but while it has
+something to read (`ChannelMarks::behind`) opening it, its menu's Mark as read
+and a notification's read it the same way, so it isn't unread once unmuted.
+With the "Mark messages read on Discord" setting, on by default,
 BACKCORD acknowledges it on Discord within a second; reads still waiting
 that second when the connection drops or BACKCORD closes go then
 (`ReadAcks`' `Drop`), so they reach the account's other devices.
@@ -260,7 +263,10 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   ([search](people.md)).
 - `discord-bookmark-shelf.json` holds the folders of the inbox's Bookmarks and
   Pin for Me's messages (`cache/shelf.rs`), encrypted; it goes with the last
-  of them.
+  of them. It, `discord-private-bookmarks.json` and the scheduled messages
+  are written off the window's thread (`cache/soon.rs`), for the login and
+  with the key of when they changed, tried again until they are, and as
+  BACKCORD closes; a notice says so once when one can't be.
 - `discord-media/` holds avatars, server icons, emoji, stickers and banners,
   and the media proxy's previews of attachments and links, up to 8 MiB
   each (`cache/media.rs`), laid out as Discord Phoenix lays out its media
@@ -705,7 +711,9 @@ BACKCORD is back, rather than showing an error.
   refused never goes again by itself. When the connection broke with the
   request on its way, or an answer came cut short, Discord may have it, so it
   goes again only within two minutes, under the same nonce, which
-  `enforce_nonce` has Discord answer with the message it took. When it broke
+  `enforce_nonce` has Discord answer with the message it took; after that,
+  also when the computer slept through the two minutes (`Offline::too_late`), it
+  fails as one that may have been sent (`Sends::why_unanswered`). When it broke
   while files went, or their storage failed (a 5xx or 408), no message was
   posted (`Lost::Upload`): they go again, up to five times.
 - A message to a channel not on screen, as a reply from a notification or a
@@ -1906,7 +1914,9 @@ message added goes after it as one of its own, with the same location, to
 each conversation the forward reached. A slowmode channel this account
 doesn't bypass gets the forward alone, as the dialog warns, since the
 second message would wait out the slowmode. `@silent` at the start of the
-message added notifies nobody of either.
+message added notifies nobody of either. Where only some of several messages
+went, the dialog opens again for the others alone (`ForwardFailure::Partly`),
+so none is posted twice.
 
 Messages forward as Discord's client allows: those written, by a person or
 an app's command, with no poll, call or activity, and none of the flags it
@@ -2087,8 +2097,8 @@ BACKCORD's desktop notifications follow it: a MESSAGE_REACTION_ADD whose
 "Reacted 🎉 to your message", titled with who reacted (their server
 nickname, or the name the reaction's `member` carries) and opening the
 conversation; in a server only with All Messages, in a DM unless Never.
-Nobody blocked, no message request or spam, and nothing in Do Not
-Disturb notifies. Discord's client lists these in its inbox and pushes
+Nobody blocked, no message request or spam, nothing in a muted DM, server,
+category or channel, and nothing in Do Not Disturb notifies. Discord's client lists these in its inbox and pushes
 them to phones; BACKCORD shows only the desktop notification.
 
 ## Polls you can't vote in
@@ -2446,8 +2456,10 @@ again as profiles say more, until the next Refresh from cache.
 
 **Member Export** (Settings › Tools) saves every member of the server whose
 channel is open, not only the member list's loaded rows (a group DM's
-list is saved as loaded). `backcord_core::member_collect` keeps the
-connection, the progress, Stop and the last run stopped; the collecting is
+list is saved as loaded). Turned off as it runs, it asks for no more and
+offers to save what came. `backcord_core::member_collect` keeps the
+connection, the progress, Stop and the last run stopped, which only the
+same account carries on from; the collecting is
 `backcord_discord::member_harvest`, through `Discord::collect_members`:
 
 - The members BACKCORD already knows of (`Names::known_members`: member

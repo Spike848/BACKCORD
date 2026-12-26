@@ -70,14 +70,25 @@ impl Application {
                 // `Leaving`, not straight after `Connected`.
                 if state.phase == voice::Phase::Connected {
                     self.voice_was_connected = true;
+                    // The next call, not the one left saying a last thing.
+                    if !matches!(
+                        self.state.voice.phase,
+                        voice::Phase::Connected | voice::Phase::Reconnecting
+                    ) || self.state.voice.room != state.room
+                    {
+                        self.left_on_purpose = false;
+                    }
                 }
                 let was_connected = self.voice_was_connected;
                 if !state.active() {
                     self.voice_was_connected = false;
                 }
-                let dropped = (was_connected && !state.active() && state.error.is_some())
-                    .then(|| self.state.voice.room.clone())
-                    .flatten();
+                let dropped = (was_connected
+                    && !self.left_on_purpose
+                    && !state.active()
+                    && state.error.is_some())
+                .then(|| self.state.voice.room.clone())
+                .flatten();
                 // Someone moved the call to another channel, as a bot does
                 // from one that makes rooms: its view goes along.
                 if let (Some(from), Some(to)) = (&self.state.voice.room, &state.room)
@@ -115,7 +126,12 @@ impl Application {
                 {
                     self.state.rejoining = None;
                 }
-                if let Some(room) = dropped {
+                // Ended while Exit Sounds' sound played: it was being left, so
+                // it stays left, and the next call isn't left in its place.
+                let was_leaving = !self.state.voice.active() && self.forget_exit_leave();
+                if let Some(room) = dropped
+                    && !was_leaving
+                {
                     effects.extend(self.rejoin_voice(room));
                 }
                 // One the call kept Follow from joining.
@@ -208,7 +224,11 @@ impl Application {
                 return self.release_notices(&avatar);
             }
             Event::AttachmentLink(url, to) => return vec![Effect::AttachmentLink(url, to)],
-            Event::SendEnded { report, sent } => self.scheduled_ended(report, sent),
+            Event::SendEnded {
+                report,
+                sent,
+                unsure,
+            } => self.scheduled_ended(report, sent, unsure),
             Event::Unsent(unsent) => self.state.unsent = unsent,
             // Do Not Disturb holds back a message that failed to send too.
             Event::SendFailed { room, body } => {
@@ -747,7 +767,11 @@ impl Application {
                 self.server_picture_read(kind, path, result);
             }
             Event::ServerSettingsChanged { server, settings } => {
-                self.server_settings_changed(server, *settings);
+                self.server_settings_changed(server.clone(), *settings);
+                return self.welcome_stale(&server);
+            }
+            Event::ServerSettingsStale { server, section } => {
+                return self.server_settings_stale(&server, section);
             }
             Event::ServerSettingsSaved { server, result } => {
                 self.server_settings_saved(server, result);
@@ -758,6 +782,16 @@ impl Application {
             Event::ServerRoleDeleted { server, role } => {
                 self.server_role_changed(server, None, Some(role));
             }
+            Event::ServerSoundChanged { server, sound } => {
+                self.server_sound_changed(&server, *sound);
+            }
+            Event::ServerSoundDeleted { server, sound } => {
+                self.server_sound_deleted(&server, &sound);
+            }
+            Event::ServerSounds { server, sounds } => {
+                self.server_sounds_listed(&server, sounds);
+            }
+            Event::ThreadDeleted { room } => self.thread_deleted(&room),
             Event::BansLoaded {
                 server,
                 searched,
@@ -883,7 +917,7 @@ impl Application {
                 role,
                 result,
                 count,
-            } => self.role_holders(server, role, result, count),
+            } => return self.role_holders(server, role, result, count),
             Event::RoleMembersRefused {
                 server,
                 role,
@@ -1288,6 +1322,7 @@ impl Application {
                     }
                 }
             }
+            Event::Unfinished { room, what, gone } => self.unfinished_back(room, *what, gone),
             Event::DraftElsewhere { room, was, body } => {
                 self.draft_elsewhere(room, &was, body);
             }
@@ -1308,10 +1343,18 @@ impl Application {
                     return self.edit_profile();
                 }
                 if self.state.selected.as_ref() == Some(&room) {
-                    self.state.notice = Some(match result {
-                        Ok(()) => format!("Saved {name}."),
-                        Err(error) => error.into(),
-                    });
+                    match result {
+                        // Another file asked for along with it failed, and
+                        // the notice still says so.
+                        Ok(())
+                            if self.save_error.is_some()
+                                && self.save_error == self.state.notice => {}
+                        Ok(()) => self.state.notice = Some(format!("Saved {name}.")),
+                        Err(error) => {
+                            self.save_error = Some(error.to_owned());
+                            self.state.notice = Some(error.to_owned());
+                        }
+                    }
                 }
             }
             // Asked for just now, from the conversation or the thread beside it.

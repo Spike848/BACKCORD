@@ -243,6 +243,66 @@ fn a_community_servers_checklist_counts_automods_rules() {
 }
 
 #[test]
+fn a_page_changed_elsewhere_is_fetched_anew_once_for_a_run_of_changes() {
+    use crate::chat::Webhook;
+    let mut app = granting(permission::MANAGE_WEBHOOKS);
+    let stale = |section| Event::ServerSettingsStale {
+        server: SERVER.into(),
+        section,
+    };
+    let answer = |names: &[&str]| Event::ServerSettingsLoaded {
+        server: SERVER.into(),
+        section: SettingsSection::Webhooks,
+        result: Ok(ServerSettingsPage::Webhooks(
+            names
+                .iter()
+                .map(|name| Webhook {
+                    id: (*name).into(),
+                    name: (*name).into(),
+                    ..Default::default()
+                })
+                .collect(),
+        )),
+    };
+    let asks = |effects: &[Effect]| {
+        matches!(
+            effects,
+            [Effect::Backend(Command::Discord(
+                DiscordCommand::FollowServerSettings {
+                    section: SettingsSection::Webhooks,
+                    ..
+                }
+            ))]
+        )
+    };
+    let names = |app: &Application| match &settings(app).page {
+        Some(SettingsPage::Webhooks(page)) => page
+            .webhooks
+            .iter()
+            .map(|hook| hook.name.clone())
+            .collect::<Vec<_>>(),
+        _ => panic!("Webhooks isn't open"),
+    };
+    // Nothing is asked while no page shows them.
+    assert!(app.apply(stale(SettingsSection::Webhooks)).is_empty());
+    open(&mut app, SettingsSection::Webhooks);
+    app.apply(answer(&["a"]));
+    assert!(app.apply(stale(SettingsSection::Invites)).is_empty());
+
+    assert!(asks(&app.apply(stale(SettingsSection::Webhooks))));
+    assert!(app.apply(stale(SettingsSection::Webhooks)).is_empty());
+    // It changed since that was asked, so it's asked again.
+    assert!(asks(&app.apply(answer(&["b"]))));
+    assert_eq!(names(&app), ["a"]);
+    assert!(app.apply(answer(&["b", "c"])).is_empty());
+    assert_eq!(names(&app), ["b", "c"]);
+    let Some(SettingsPage::Webhooks(page)) = &settings(&app).page else {
+        panic!("Webhooks isn't open");
+    };
+    assert!(page.open.is_none(), "someone else's doesn't open");
+}
+
+#[test]
 fn bans_page_search_and_revoke_as_discords_client_does() {
     let mut app = granting(permission::BAN_MEMBERS);
     let loading = open(&mut app, SettingsSection::Bans);
@@ -290,6 +350,21 @@ fn bans_page_search_and_revoke_as_discords_client_does() {
     );
     let unban = app.dispatch(Action::Bans(BanInput::Unban));
     assert_eq!(asked(&unban), Some(&BansAction::Unban("5000".into())));
+    // Put away and opened again meanwhile, it isn't sent twice, and still
+    // waits.
+    app.dispatch(Action::Bans(BanInput::Close));
+    assert!(bans(&app).open.is_none());
+    app.dispatch(Action::Bans(BanInput::Open("5000".into())));
+    assert!(bans(&app).unbanning);
+    assert!(app.dispatch(Action::Bans(BanInput::Unban)).is_empty());
+    app.apply(Event::Unbanned {
+        server: SERVER.into(),
+        user: "5000".into(),
+        result: Err("no".into()),
+    });
+    assert_eq!(bans(&app).open_error.as_deref(), Some("no"));
+    let again = app.dispatch(Action::Bans(BanInput::Unban));
+    assert_eq!(asked(&again), Some(&BansAction::Unban("5000".into())));
     app.apply(Event::Unbanned {
         server: SERVER.into(),
         user: "5000".into(),
@@ -305,6 +380,49 @@ fn bans_page_search_and_revoke_as_discords_client_does() {
     });
     assert_eq!(bans(&app).shown().len(), 1);
     assert!(!settings(&app).changed() && !settings(&app).saving);
+}
+
+#[test]
+fn a_ban_not_revoked_after_leaving_bans_says_why() {
+    let mut app = granting(permission::BAN_MEMBERS);
+    app.apply(Event::Unbanned {
+        server: SERVER.into(),
+        user: "5".into(),
+        result: Err("no".into()),
+    });
+    assert_eq!(app.state.notice.as_deref(), Some("no"));
+}
+
+#[test]
+fn a_ban_put_away_while_its_revoked_says_a_refusal_as_a_notice() {
+    let mut app = granting(permission::BAN_MEMBERS);
+    open(&mut app, SettingsSection::Bans);
+    app.apply(Event::ServerSettingsLoaded {
+        server: SERVER.into(),
+        section: SettingsSection::Bans,
+        result: Ok(ServerSettingsPage::Bans(vec![
+            ban("5", "Mallory", None),
+            ban("6", "Trent", None),
+        ])),
+    });
+    app.dispatch(Action::Bans(BanInput::Open("5".into())));
+    app.dispatch(Action::Bans(BanInput::Unban));
+    app.dispatch(Action::Bans(BanInput::Close));
+    // Another ban opens on its own, not waiting.
+    app.dispatch(Action::Bans(BanInput::Open("6".into())));
+    assert!(!bans(&app).unbanning);
+    app.apply(Event::Unbanned {
+        server: SERVER.into(),
+        user: "5".into(),
+        result: Err("no".into()),
+    });
+    assert_eq!(app.state.notice.as_deref(), Some("no"));
+    assert_eq!(bans(&app).open.as_deref(), Some("6"));
+    assert_eq!(bans(&app).open_error, None);
+    // Refused, it may be asked for again.
+    app.dispatch(Action::Bans(BanInput::Open("5".into())));
+    let again = app.dispatch(Action::Bans(BanInput::Unban));
+    assert_eq!(asked(&again), Some(&BansAction::Unban("5".into())));
 }
 
 #[test]

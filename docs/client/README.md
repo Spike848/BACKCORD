@@ -34,5 +34,6 @@ How it's made:
 | [Adding a plug-in](plugins.md) | The batches of plug-ins, the list they are in, and what a new one needs |
 | [The kit](kit.md) | The widgets, styles, fonts and icons screens are built from |
 | [The vendored toolkit](toolkit.md) | The patches to iced's renderers and cosmic-text |
+| [The interface's languages](languages.md) | The tables of translations, plurals and dates, adding a language |
 | [Tests](tests.md) | The headless simulator, where a test goes and what to know writing one |
 | [Not there yet](open.md) | What the window doesn't do yet |

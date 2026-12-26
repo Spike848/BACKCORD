@@ -1,0 +1,28 @@
+<!-- Windows Sandbox for scripts/sandbox-installer/check.ps1; prepare.ps1 fills
+     in this PC's two folders. The sandbox has no network and sees two folders
+     of this PC: the check's, which it can't write to, and an empty one for
+     its report. Closing its window deletes everything else it did. -->
+<Configuration>
+  <Networking>Disable</Networking>
+  <vGPU>Disable</vGPU>
+  <AudioInput>Disable</AudioInput>
+  <VideoInput>Disable</VideoInput>
+  <PrinterRedirection>Disable</PrinterRedirection>
+  <ClipboardRedirection>Disable</ClipboardRedirection>
+  <MemoryInMB>4096</MemoryInMB>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>@CHECK@</HostFolder>
+      <SandboxFolder>C:\check</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>@RESULTS@</HostFolder>
+      <SandboxFolder>C:\results</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>cmd.exe /c start "" powershell.exe -NoExit -ExecutionPolicy Bypass -File C:\check\check.ps1</Command>
+  </LogonCommand>
+</Configuration>

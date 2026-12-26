@@ -47,7 +47,8 @@ pub enum ShelfInput {
 }
 
 /// A change to them, the same here and on disk, which another window may
-/// have changed since.
+/// have changed since. Made twice, it does what it does once.
+#[derive(Clone)]
 enum Change {
     Pin(Box<Bookmark>),
     Unpin(String),
@@ -261,28 +262,18 @@ impl Application {
             .clone_from(&self.state.discord_user);
     }
 
-    /// Makes `change` here and on disk, to what the disk has now.
+    /// Makes `change` here at once, and on disk soon, off the window's thread,
+    /// to what the disk has by then; [`super::on_not_kept`] says when it can't.
     fn change_shelf(&mut self, change: &Change) {
         self.state.bookmarks.shelf.change(change);
         #[cfg(feature = "discord")]
         if !self.state.preview && backcord_discord::cache::keeps_files() {
-            let kept = backcord_discord::cache::change_bookmark_shelf(|kept| {
+            let change = change.clone();
+            backcord_discord::cache::change_bookmark_shelf_soon(move |kept| {
                 let mut shelf = Shelf::from_kept(std::mem::take(kept));
-                shelf.change(change);
+                shelf.change(&change);
                 *kept = shelf.kept();
             });
-            match kept {
-                Some(kept) => {
-                    self.state.bookmarks.shelf = Shelf {
-                        read_for: self.state.discord_user.clone(),
-                        ..Shelf::from_kept(kept)
-                    };
-                }
-                None => {
-                    self.state.notice =
-                        Some("Couldn't keep this on your computer. Try again.".into());
-                }
-            }
         }
     }
 }

@@ -349,7 +349,7 @@ fn broken_data_sounds_play_or_not() {
         let _ = crate::soundboard::decode_up_to(data, 1);
         // Encodes the whole of it again: some of them.
         if came.is_multiple_of(16) {
-            let _ = crate::recorder::from_file(data);
+            let _ = crate::recorder::from_file(std::io::Cursor::new(data));
         }
     });
 }

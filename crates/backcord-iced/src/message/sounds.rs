@@ -2,6 +2,7 @@
 //! with its emoji and name: a click plays it here, on the speakers calls
 //! use, as loud as voice messages play, and nobody else hears it.
 
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::Action,
     backcord_discord::{plugin_fetch, soundboard},

@@ -9,7 +9,10 @@
 use std::{
     collections::HashMap,
     fmt::Write as _,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -244,6 +247,14 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
                 // Turned back on, it looks from then: what fell due while
                 // it was off isn't sent in a burst.
                 *CALENDAR_LOOKED.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            }
+            if tool == Tool::PluginInstaller && !on {
+                // Its download, come or on its way, goes with it.
+                forget_download(&mut cx.layout.prefs);
+            }
+            if tool == Tool::MemberExport && !on && OWN_EXPORT.swap(false, Ordering::Relaxed) {
+                // It asks Discord for no more; what came can still be saved.
+                stop_export();
             }
         }
         Setting::Text(key, written) => {
@@ -721,6 +732,23 @@ pub fn members_found(found: usize, total: Option<u64>) -> String {
 /// Plugin from URL's download, until it's installed or let go.
 static FETCHED: Mutex<Option<plugin_url::Fetched>> = Mutex::new(None);
 
+/// Lets go of Plugin from URL's download, and of one on its way.
+fn forget_download(prefs: &mut Prefs) {
+    *FETCHED.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    for key in ["~plugin_url", "~plugin_fetching", "~plugin_status"] {
+        prefs.tools_text.remove(key);
+    }
+}
+
+/// Whether what [`exporting`] says goes on is Member Export's own: Backy
+/// Scanner asks through the same two, and isn't its to stop.
+static OWN_EXPORT: AtomicBool = AtomicBool::new(false);
+
+fn stop_export() {
+    member_collect::stop();
+    member_profiles::stop();
+}
+
 /// Where Search Utility searches.
 pub const SEARCH_PLACES: [&str; 5] = [
     "Search the Web",
@@ -825,6 +853,7 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                     .map(|server| server.name.clone())
                     .unwrap_or_default();
                 status(app, "~member_export_status", String::new());
+                OWN_EXPORT.store(true, Ordering::Relaxed);
                 return Task::perform(
                     member_collect::collect(guild.clone(), Some(channel)),
                     move |collected| {
@@ -846,6 +875,7 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                 .find(|known| known.id == room)
                 .map(|room| room.name.clone())
                 .unwrap_or_default();
+            OWN_EXPORT.store(true, Ordering::Relaxed);
             export_members(members.to_vec(), place, None, with_profiles)
         }
         Job::MembersCollected(collection) => {
@@ -855,8 +885,9 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                 with_profiles,
                 collected,
             } = *collection;
-            // Stopped, it doesn't go on to ask for every profile.
-            let mut with_profiles = with_profiles;
+            // Stopped, or turned off, it doesn't go on to ask for every
+            // profile.
+            let mut with_profiles = with_profiles && is_on(prefs, Tool::MemberExport);
             let (members, words) = match collected {
                 Ok(collected) => {
                     let words = collected_report(&collected);
@@ -878,7 +909,10 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                             members.to_vec(),
                             t(format!("Couldn't collect every member: {why}")),
                         ),
-                        _ => return notice(t(format!("Couldn't collect every member: {why}"))),
+                        _ => {
+                            OWN_EXPORT.store(false, Ordering::Relaxed);
+                            return notice(t(format!("Couldn't collect every member: {why}")));
+                        }
                     }
                 }
             };
@@ -886,12 +920,12 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             export_members(members, place, Some(guild), with_profiles)
         }
         Job::StopProfiles => {
-            member_collect::stop();
-            member_profiles::stop();
+            stop_export();
             Task::none()
         }
         Job::Progress => Task::none(),
         Job::SaveMembers(out) => {
+            OWN_EXPORT.store(false, Ordering::Relaxed);
             let json = out.json();
             let csv = members_csv(&out.members, out.profiles.as_ref(), out.guild.as_deref());
             let MembersOut { members, place, .. } = *out;
@@ -911,7 +945,10 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                         .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"));
                     Some(
                         tokio::task::spawn_blocking(move || {
-                            std::fs::write(&path, if csv_chosen { csv } else { json })
+                            crate::small_tools::write_whole(
+                                &path,
+                                if csv_chosen { csv } else { json },
+                            )
                         })
                         .await
                         .map_err(|error| error.to_string())
@@ -1013,10 +1050,7 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             Task::done(Message::RiskyNotice(words))
         }
         Job::CancelPlugin => {
-            *FETCHED.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            app.layout.prefs.tools_text.remove("~plugin_url");
-            app.layout.prefs.tools_text.remove("~plugin_fetching");
-            app.layout.prefs.tools_text.remove("~plugin_status");
+            forget_download(&mut app.layout.prefs);
             app.sync()
         }
         Job::Search(place) => {

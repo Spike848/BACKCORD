@@ -163,26 +163,30 @@ impl Badge {
     }
 }
 
-/// BACKCORD's logo (packaging/backcord-logo.png), `size` pixels square, with
-/// its [`Badge`] cut into its corner: a red dot, or a red disc with a white
-/// microphone or headphones struck through.
+/// What the icon is drawn from: Custom App Icon's picture, when one is
+/// chosen, else BACKCORD's logo (packaging/backcord-logo.png). Read again each
+/// time, as each badge's icon is made once: kept, it held 256 KB for good.
+fn source() -> Option<image::RgbaImage> {
+    if let Some(icon) = backcord_iced::custom_icon()
+        && let Some(picture) = image::RgbaImage::from_raw(icon.side, icon.side, icon.pixels.clone())
+    {
+        return Some(picture);
+    }
+    image::load_from_memory(backcord_iced::LOGO)
+        .ok()
+        .map(|picture| picture.to_rgba8())
+}
+
+/// [`logo_of`] the picture there is now.
+#[cfg(any(windows, test))]
 fn logo(size: u32, badge: Badge) -> Option<crate::icon::Rgba> {
-    use std::sync::OnceLock;
-    static SOURCE: OnceLock<Option<image::RgbaImage>> = OnceLock::new();
-    let source = SOURCE
-        .get_or_init(|| {
-            // Custom App Icon's picture, when one is chosen.
-            if let Some(icon) = backcord_iced::custom_icon()
-                && let Some(picture) =
-                    image::RgbaImage::from_raw(icon.side, icon.side, icon.pixels.clone())
-            {
-                return Some(picture);
-            }
-            image::load_from_memory(include_bytes!("../packaging/backcord-logo.png"))
-                .ok()
-                .map(|picture| picture.to_rgba8())
-        })
-        .as_ref()?;
+    logo_of(&source()?, size, badge)
+}
+
+/// `source`, `size` pixels square, with its [`Badge`] cut into its corner: a
+/// red dot, or a red disc with a white microphone or headphones struck
+/// through.
+fn logo_of(source: &image::RgbaImage, size: u32, badge: Badge) -> Option<crate::icon::Rgba> {
     let mut pixels =
         image::imageops::resize(source, size, size, image::imageops::FilterType::Lanczos3)
             .into_raw();
@@ -288,10 +292,11 @@ mod linux {
 
     impl Tray {
         pub fn start(chosen: super::Chosen) -> Option<Self> {
+            let source = super::source();
             let icons = |badge| {
                 SIZES
                     .iter()
-                    .filter_map(|&size| super::logo(size, badge))
+                    .filter_map(|&size| super::logo_of(source.as_ref()?, size, badge))
                     .map(|pixels| ksni::Icon {
                         width: pixels.width as i32,
                         height: pixels.height as i32,

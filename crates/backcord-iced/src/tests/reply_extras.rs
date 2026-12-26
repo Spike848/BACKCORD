@@ -516,6 +516,21 @@ fn saved_groups_are_listed_with_the_plugin_off() {
     assert!(!shows(&app, "No group saved yet."));
 }
 
+/// Copies that can't be read now are tried again after a while, not at each
+/// change in the window.
+#[test]
+fn saved_groups_that_wont_read_arent_asked_for_at_each_change() {
+    let folder = tempfile::tempdir_in(super::local()).expect("test folder");
+    let file = folder.path().join(crate::saved_groups::FILE);
+    // A folder in the file's place is an error, not no file.
+    std::fs::create_dir(&file).expect("in the way");
+    assert!(crate::saved_groups::saved(folder.path()).is_empty());
+    std::fs::remove_dir(&file).expect("out of the way");
+    std::fs::write(&file, b"[{\"account\":").expect("a broken file");
+    assert!(crate::saved_groups::saved(folder.path()).is_empty());
+    assert!(file.exists(), "not read again yet, or it'd be set aside");
+}
+
 /// Saved Groups' file that doesn't read is set aside, not written over.
 #[test]
 fn a_broken_file_of_saved_groups_is_set_aside() {

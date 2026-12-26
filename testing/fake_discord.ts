@@ -144,6 +144,13 @@
 // GET /channels/{id}/messages takes `before`, `after` or `around` a snowflake,
 // with `limit`; GET /_control/history lists each such request's query, oldest
 // first, and POST clears the list.
+// POST /_control/send-break?count=N, with a message's text as its body, takes
+// the next N sends of that text (all of them with ?count=all) and posts them,
+// but answers none and lets the connection drop, as one that breaks on its
+// way does; ?count=0 breaks none. POST /_control/sends, with the same body,
+// tells how often the text came since and how many messages have it. A send
+// with `enforce_nonce` whose nonce Alice used in the last two minutes gets the
+// message it made then, as on Discord.
 // POST /attachments/refresh-urls gives each of attachment_urls back as it is.
 // GET /_control/acks lists Alice's read acknowledgements, oldest first: each
 // request's channels, several for POST /read-states/ack-bulk.
@@ -2772,6 +2779,11 @@ let sessions = 0;
 const parked = new Map<string, { sequence: number; missed: { name: string; data: unknown }[] }>();
 /** How long history and media take to answer, set by POST /_control/slow. */
 let slowMs = 0;
+/** The texts of POST /_control/send-break: how many more sends of each
+ *  break, and how many came. */
+const sendBreaks = new Map<string, { left: number; tries: number }>();
+/** How long Discord knows a message by its nonce. */
+const NONCE_KEPT_MS = 2 * 60_000;
 /** #general's topic, which POST /_control/topic changes; an empty body
  *  takes it away. */
 let generalTopic: string | null =
@@ -10423,6 +10435,11 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       if (!privates.has(m[1]!) && !aliceMay(11)) return json({ message: "Missing Permissions", code: 50013 }, 403);
       const thread = threads.get(m[1]!);
       if (thread?.locked) return json({ message: "Thread is locked", code: 50083 }, 400);
+      if (body.enforce_nonce && body.nonce) {
+        const made = list.find((message) => message.author.id === ALICE && message.nonce === String(body.nonce)
+          && Date.now() - timeOf(message.id) < NONCE_KEPT_MS);
+        if (made) return json(wireMessage(made, origin));
+      }
       if (thread) {
         joinThread(thread);
         // Writing opens an archived thread again.
@@ -13773,6 +13790,18 @@ const server = Bun.serve<SocketData>({
       }
       return new Response("upgrade failed", { status: 400 });
     }
+    if (sendBreaks.size && req.method === "POST" && /^\/api\/v9\/channels\/\d+\/messages$/.test(path)) {
+      const sent: any = await req.clone().json();
+      const breaks = sendBreaks.get(String(sent.content));
+      if (breaks) breaks.tries++;
+      if (breaks && breaks.left > 0) {
+        breaks.left--;
+        await api(req, path.slice("/api/v9".length), origin);
+        // Never answered: Bun closes the connection once it's idle this long.
+        server.timeout(req, 1);
+        await new Promise<never>(() => {});
+      }
+    }
     if (path.startsWith("/api/v9/")) {
       const response = await api(req, path.slice("/api/v9".length), origin);
       return withDeviceCookie(req, response);
@@ -14353,6 +14382,16 @@ const server = Bun.serve<SocketData>({
     if (req.method === "POST" && path === "/_control/slow") {
       slowMs = Number(await req.text()) || 0;
       return new Response(`history and media take ${slowMs} ms\n`);
+    }
+    if (req.method === "POST" && path === "/_control/send-break") {
+      const count = url.searchParams.get("count") ?? "1";
+      sendBreaks.set(await req.text(), { left: count === "all" ? Infinity : Number(count), tries: 0 });
+      return new Response(`the next ${count} send(s) of it break\n`);
+    }
+    if (req.method === "POST" && path === "/_control/sends") {
+      const text = await req.text();
+      const posted = [...messages.values()].flat().filter((message) => message.content === text).length;
+      return Response.json({ tries: sendBreaks.get(text)?.tries ?? 0, posted });
     }
     if (req.method === "POST" && path === "/_control/gateway-close") {
       const code = Number(url.searchParams.get("code") ?? 4004);

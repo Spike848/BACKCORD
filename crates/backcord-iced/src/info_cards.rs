@@ -7,6 +7,7 @@
 //! click outside; what they show is the core's.
 
 use crate::widgets::scroll_view;
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::{Action, Application, Navigation, PermissionsOf},
     emoji::card::{self as expression, Target},

@@ -160,6 +160,37 @@ fn voice_state_export_writes_its_file() {
     std::fs::write(&other, br#"{"connected":true}"#).expect("as in a call");
     crate::small_tools::voice_ended();
     assert_eq!(read(&other)["connected"], false, "closed");
+    // Turned off just before BACKCORD closed: what the thread hadn't written
+    // yet is, though no file is exported any more.
+    std::fs::write(&other, br#"{"connected":true}"#).expect("as in a call");
+    crate::small_tools::voice_waits(&other, r#"{"connected":false}"#);
+    crate::small_tools::voice_ended();
+    assert_eq!(read(&other)["connected"], false, "turned off, then closed");
+}
+
+/// A place Voice State Export can't write to is said on its card, and what
+/// was there stays.
+#[test]
+fn voice_state_export_says_why_it_cant_write() {
+    let (mut app, folder) = preview();
+    // A folder with something in it can't be replaced by a file.
+    let taken = folder.path().join("taken");
+    std::fs::create_dir(&taken).expect("a folder");
+    std::fs::write(taken.join("in it"), b"").expect("something in it");
+    set(
+        &mut app,
+        Setting::Text(small_tools_page::VOICE_PATH, taken.display().to_string()),
+    );
+    set(&mut app, Setting::On(SmallTools::VoiceExport, true));
+    let _ = app.shell_sync();
+    let _ = app.shell_sync();
+    let said = small_tools_page::text_of(&app.layout.prefs, crate::small_tools::VOICE_WRITTEN);
+    assert!(
+        said.starts_with(&format!("{}: ", taken.display())),
+        "{said}"
+    );
+    assert!(taken.join("in it").is_file());
+    assert!(!folder.path().join("taken.tmp").exists());
 }
 
 /// A Spotify song's card offers its copies only with the plugin on.
@@ -229,6 +260,18 @@ fn the_viewer_picks_a_colour_at_a_click() {
     assert_eq!(app.viewer.small_tools_pick.picked, Some([128, 128, 128]));
     assert_eq!(app.viewer.zoom().0, 1.0, "the click didn't zoom");
     assert!(shows(&app, "#808080 copied"));
+    // Dragged further than it's drawn, as before the window grew: the
+    // colour is the one on screen under the pointer.
+    app.viewer.small_tools_pick.picked = None;
+    let _ = app.update(Message::Image(crate::image_viewer::Event::ZoomIn));
+    let _ = app.update(Message::Image(crate::image_viewer::Event::Pan(
+        iced::Vector::new(9000.0, 0.0),
+    )));
+    let _ = app.update(Message::Image(crate::image_viewer::Event::ZoomClick(
+        iced::Vector::ZERO,
+    )));
+    assert_eq!(app.viewer.small_tools_pick.picked, Some([128, 128, 128]));
+    let _ = app.update(Message::Image(crate::image_viewer::Event::ZoomFit));
     // Outside the picture, nothing is picked anew.
     let _ = app.update(Message::Image(crate::image_viewer::Event::ZoomClick(
         iced::Vector::new(9000.0, 0.0),

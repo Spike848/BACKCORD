@@ -52,7 +52,11 @@ pub struct BansPage {
     pub search: Option<String>,
     /// The ban shown, by the user's id.
     pub open: Option<String>,
+    /// Discord is lifting the ban shown.
     pub unbanning: bool,
+    /// The bans Discord is lifting, by user id, the one shown among them or
+    /// put away meanwhile, so none is asked for twice.
+    lifting: Vec<String>,
     /// Why Discord didn't lift it.
     pub open_error: Option<String>,
     /// A search asked for while Discord was sending bans, which goes once
@@ -208,16 +212,19 @@ impl BansPage {
     }
 
     /// No answer can come any more: a ban being lifted stays, saying why.
-    /// The list says why the bans being fetched didn't come.
-    pub(super) fn stopped(&mut self) {
+    /// The list says why the bans being fetched didn't come. True if one
+    /// being lifted isn't shown, so the page has to say why.
+    pub(super) fn stopped(&mut self) -> bool {
         if self.fetching {
             let searched = self.search.is_some();
             self.waiting = None;
             self.refused(searched, STOPPED.to_owned());
         }
-        if std::mem::take(&mut self.unbanning) {
+        let shown = std::mem::take(&mut self.unbanning);
+        if shown {
             self.open_error = Some(STOPPED.to_owned());
         }
+        std::mem::take(&mut self.lifting).len() > usize::from(shown)
     }
 
     /// Takes the search box's text; emptying it shows every ban again, as
@@ -272,6 +279,46 @@ impl BansPage {
     pub fn open_ban(&self) -> Option<&Ban> {
         let open = self.open.as_ref()?;
         self.bans.iter().find(|ban| ban.user.id == *open)
+    }
+
+    /// Shows a ban, by the user's id; one Discord is lifting says so.
+    pub(super) fn show(&mut self, user: String) {
+        if self.bans.iter().any(|ban| ban.user.id == user) {
+            self.close();
+            self.unbanning = self.lifting.contains(&user);
+            self.open = Some(user);
+        }
+    }
+
+    /// Starts lifting the ban shown, giving its user's id, unless Discord
+    /// is lifting it already.
+    pub(super) fn lift(&mut self) -> Option<String> {
+        let user = self.open.clone().filter(|_| !self.unbanning)?;
+        self.unbanning = true;
+        self.open_error = None;
+        self.lifting.push(user.clone());
+        Some(user)
+    }
+
+    /// Takes Discord's answer to lifting a ban, giving back a refusal whose
+    /// ban isn't shown any more.
+    pub(super) fn lifted(&mut self, user: &str, result: Result<(), String>) -> Result<(), String> {
+        self.lifting.retain(|known| known != user);
+        match result {
+            Ok(()) => {
+                let ban = self.bans.iter().find(|ban| ban.user.id == user).cloned();
+                if let Some(ban) = ban {
+                    self.follow(ban, false);
+                }
+                Ok(())
+            }
+            Err(error) if self.open.as_deref() == Some(user) => {
+                self.unbanning = false;
+                self.open_error = Some(error);
+                Ok(())
+            }
+            refused => refused,
+        }
     }
 
     pub(super) fn close(&mut self) {

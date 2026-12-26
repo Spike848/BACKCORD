@@ -150,6 +150,48 @@ fn forwarding_sends_a_message_to_the_conversations_chosen() {
     assert!(app.state.forwarding.is_none());
 }
 
+/// Of several messages only some went: the dialog opens again for the rest
+/// alone, so none is posted twice, and a notice tells of a place with
+/// others left.
+#[test]
+fn a_forward_that_went_in_part_goes_again_without_what_went() {
+    let mut app = connected();
+    let sent = ["e:$one", "e:$two"].map(|item| ChatMessage {
+        can_forward: true,
+        ..message(item, false)
+    });
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(sent.into()),
+    });
+    app.dispatch(Action::StartForwardMany(vec![
+        "e:$one".into(),
+        "e:$two".into(),
+    ]));
+    for id in ["general", "games"] {
+        app.dispatch(Action::ChooseForward(id.into()));
+    }
+    app.dispatch(Action::Forward(String::new()));
+    app.apply(Event::Forwarded {
+        room: "general".into(),
+        result: Err(ForwardFailure::Partly {
+            left: vec!["e:$two".into()],
+            why: "refused".into(),
+        }),
+    });
+    app.apply(Event::Forwarded {
+        room: "games".into(),
+        result: Err(ForwardFailure::Forward("closed".into())),
+    });
+    let open = app.state.forwarding.as_ref().unwrap();
+    assert_eq!(open.items, ["e:$two"]);
+    assert_eq!(open.chosen, ["general"]);
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("The message couldn't be forwarded to #games: closed")
+    );
+}
+
 #[test]
 fn a_forward_that_fails_behind_another_dialog_says_so() {
     let mut app = connected();

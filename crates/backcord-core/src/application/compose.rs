@@ -196,12 +196,13 @@ impl Application {
         if !message.can_edit || !self.state.can_write_in(&room) {
             return vec![];
         }
-        let text = self.state.as_typed(message);
+        let (text, own_files) = (self.state.as_typed(message), message.own_files);
         self.state.edit = Some(Editing {
             room,
             item,
             original: text.clone(),
             text,
+            own_files,
             removed: Vec::new(),
             added: Vec::new(),
             silent: false,
@@ -1550,6 +1551,7 @@ impl AppState {
         edit.original = sent.text;
         // Their places were among the files it had.
         edit.removed.clear();
+        edit.own_files = sent.own_files.saturating_sub(sent.removed.len()) + sent.added.len();
         edit.added.retain(|file| !sent.added.contains(file));
     }
 

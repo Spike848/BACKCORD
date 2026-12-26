@@ -576,7 +576,7 @@ impl App {
         let unread = state
             .rooms
             .iter()
-            .any(|each| each.id == room && (each.unread > 0 || each.mentions > 0));
+            .any(|each| each.id == room && (each.unread > 0 || each.mentions > 0 || each.behind));
         if !unread {
             return Task::none();
         }
@@ -857,6 +857,16 @@ pub(crate) fn every() -> Vec<(&'static str, Vec<Row>)> {
     }
     sections.push(("MORE SHORTCUTS", more));
     sections
+}
+
+/// The rows of Keyboard Combos named `names`, in its order, for Help.
+pub(crate) fn combos_named(names: &[&str]) -> Vec<Row> {
+    combos()
+        .into_iter()
+        .flat_map(|(_, rows)| rows)
+        .filter(|(what, _)| names.contains(what))
+        .map(|(what, keys)| (what, keys.to_vec()))
+        .collect()
 }
 
 /// The shortcuts `query` finds, by what they do, in English or as shown, or

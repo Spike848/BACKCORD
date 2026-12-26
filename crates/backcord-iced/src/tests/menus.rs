@@ -754,6 +754,60 @@ fn a_recurring_events_card_offers_its_series_calendar_and_ids() {
     }
 }
 
+/// In Italian, whose words are longer, each occurrence's date keeps one whole
+/// line in a small window, and its buttons stay inside the dialog.
+#[test]
+fn a_series_dates_stay_whole_beside_italian_buttons() {
+    use backcord_core::{application::EventsAction, backcord_discord::ready::permission};
+    super::install_fonts();
+    let _italian = backcord_iced_kit::i18n::italian_here();
+    let (mut app, _folder) = discord_server(
+        permission::MANAGE_EVENTS | permission::CREATE_EVENTS,
+        |server, _| {
+            server.events = std::sync::Arc::new(ready::scheduled_events(&serde_json::json!([
+                {"id": "1", "name": "Movie night", "status": 1,
+                 "scheduled_start_time": "2030-11-14T20:00:00+00:00",
+                 "entity_type": 3, "entity_metadata": {"location": "Lounge"},
+                 "recurrence_rule": {"frequency": 2, "interval": 1, "by_weekday": [3]}},
+            ])));
+        },
+    );
+    app.shell.frame = iced::Size::new(1000.0, 680.0);
+    app.window = app.shell.frame;
+    app.layout.developer_mode = true;
+    app.client
+        .dispatch(Action::Events(EventsAction::Open(SERVER.into())));
+    app.client
+        .dispatch(Action::Events(EventsAction::Series("1".into())));
+    let _ = app.sync();
+    let event = app.client.app.server_events(SERVER)[0].clone();
+    let first = &backcord_core::application::occurrences(&event, 1)[0];
+    let date = backcord_iced_kit::i18n::t(backcord_core::clock::event(
+        u64::try_from(first.start).unwrap(),
+        first.end.and_then(|end| u64::try_from(end).ok()),
+        backcord_core::clock::now_ms() / 1000,
+        app.layout.prefs.twelve_hour_clock,
+    ));
+    interact(&mut app, |ui| {
+        let line = ui.find(date.as_str()).expect("the date");
+        let line = line.visible_bounds().expect("in view");
+        assert!(line.width > 100.0 && line.height < 30.0, "{line:?}");
+        for words in [
+            "Modifica questo evento",
+            "Annulla questo evento",
+            "Copia ID ricorrenza",
+        ] {
+            let button = ui.find(words).unwrap_or_else(|_| panic!("{words}"));
+            let button = button.visible_bounds().expect("in view");
+            // The dialog is 520 wide, in the window's middle.
+            assert!(
+                button.x >= 240.0 && button.x + button.width <= 760.0 && button.height < 30.0,
+                "{words}: {button:?}"
+            );
+        }
+    });
+}
+
 #[test]
 fn a_community_without_events_says_so_and_a_server_without_a_bar_shows_none() {
     // Only a member who may create events is offered the row.

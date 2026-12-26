@@ -36,7 +36,7 @@ use crate::{
     style::{corners, rounded},
 };
 
-/// How often the bar counts down and what's due goes.
+/// How often what's leaving is looked at, and what was due and stayed.
 const BEAT: Duration = Duration::from_millis(200);
 /// How long BACKCORD stays after Quit, at least, for what was held to leave,
 /// and for a draft put back to be saved.
@@ -570,10 +570,36 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     }
 }
 
-/// The beat, while something is held.
+/// While something is held, a tick as the bar counts a second less and as
+/// what's due goes.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
-    (!app.client.app.sendguard_held().is_empty())
-        .then(|| iced::time::every(BEAT).map(|_| Message::Sendguard(Event::Tick)))
+    let held = app.client.app.sendguard_held();
+    let until: Vec<SystemTime> = held.iter().map(|held| held.until).collect();
+    (!until.is_empty()).then(|| {
+        Subscription::run_with(until, |until| {
+            iced::futures::stream::unfold(until.clone(), |until| async move {
+                tokio::time::sleep(next_change(&until, SystemTime::now())).await;
+                Some(((), until))
+            })
+        })
+        .map(|()| Message::Sendguard(Event::Tick))
+    })
+}
+
+/// How long from `now` until the bar says another number for one of those
+/// held `until` then, or one is due.
+fn next_change(until: &[SystemTime], now: SystemTime) -> Duration {
+    const SECOND: Duration = Duration::from_secs(1);
+    let waits = until.iter().map(|until| match until.duration_since(now) {
+        Ok(left) if !left.is_zero() => {
+            let part = Duration::from_nanos(u64::from(left.subsec_nanos()));
+            // Just past it, or the number would be the same still.
+            Duration::from_millis(1) + if part.is_zero() { SECOND } else { part }
+        }
+        // Due, and it stayed: looked at again soon.
+        _ => BEAT,
+    });
+    waits.min().unwrap_or(SECOND)
 }
 
 /// Undo Send's bar over a composer, the channel's or the thread's: a line

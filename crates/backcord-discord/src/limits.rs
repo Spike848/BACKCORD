@@ -216,6 +216,29 @@ const SAME_RESET: Duration = Duration::from_millis(500);
 /// How long the others wait for the first answer after a bucket refilled.
 const PROBE: Duration = Duration::from_millis(300);
 
+/// The routes whose buckets are kept: past it, those of buckets that
+/// refilled [`IDLE`] ago or longer go. Each channel read, written in or
+/// opened has several of its own, which days of use added up.
+const ROUTES: usize = 1000;
+/// How long after a bucket refilled it may be forgotten: a route unknown
+/// goes at once, as the first of a refilled bucket does.
+const IDLE: Duration = Duration::from_secs(10 * 60);
+
+impl Inner {
+    /// Forgets the buckets long refilled, and the routes that counted
+    /// against them, once there are [`ROUTES`] routes or more.
+    fn forget(&mut self, now: Instant) {
+        if self.buckets_by_route.len() < ROUTES {
+            return;
+        }
+        self.buckets
+            .retain(|_, bucket| now.saturating_duration_since(bucket.reset) < IDLE);
+        let buckets = &self.buckets;
+        self.buckets_by_route
+            .retain(|_, key| buckets.contains_key(key));
+    }
+}
+
 impl Limits {
     /// Waits until a request on `route` may go, and counts it against its
     /// bucket. Errors when that would take longer than [`MAX_WAIT`].
@@ -320,6 +343,7 @@ impl Limits {
                 inner.buckets.remove(&key);
             }
             if text("x-ratelimit-bucket").is_some() {
+                inner.forget(now);
                 inner.buckets_by_route.insert(route.to_owned(), key);
             }
             return;
@@ -339,6 +363,7 @@ impl Limits {
             inner.global_until = Some(now + wait);
             return;
         }
+        inner.forget(now);
         inner.buckets.insert(
             key.clone(),
             Bucket {
@@ -499,6 +524,43 @@ mod tests {
             assert_eq!(limits.reserve(route, next), Duration::ZERO);
         }
         assert!(!limits.reserve(route, next).is_zero());
+    }
+
+    /// Each channel has routes and buckets of its own, which were kept for
+    /// as long as BACKCORD ran.
+    #[test]
+    fn buckets_long_refilled_are_forgotten_and_those_in_use_stay() {
+        let limits = Limits::default();
+        let start = Instant::now();
+        let answer = |route: &str, reset: &str, now| {
+            limits.update_at(
+                route,
+                StatusCode::OK,
+                &headers(&[
+                    ("x-ratelimit-bucket", "abc"),
+                    ("x-ratelimit-remaining", "0"),
+                    ("x-ratelimit-reset-after", reset),
+                ]),
+                &Value::Null,
+                now,
+            );
+        };
+        let held = "GET /channels/held/messages";
+        answer(held, "7200", start);
+        for channel in 0..ROUTES * 3 {
+            let now = start + Duration::from_secs(channel as u64);
+            answer(&format!("GET /channels/{channel}/messages"), "1", now);
+        }
+        let now = start + Duration::from_secs(ROUTES as u64 * 3);
+        {
+            let inner = limits.lock();
+            assert!(inner.buckets_by_route.len() <= ROUTES);
+            assert!(inner.buckets.len() <= ROUTES);
+        }
+        assert!(!limits.reserve(held, now).is_zero(), "still empty");
+        let last = format!("GET /channels/{}/messages", ROUTES * 3 - 1);
+        assert_eq!(limits.reserve(&last, now), Duration::ZERO, "it refilled");
+        assert!(!limits.reserve(&last, now).is_zero(), "and one went to see");
     }
 
     #[test]

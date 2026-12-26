@@ -120,6 +120,10 @@ fn items_of(message: &Message, hit: SearchHit, own: bool) -> Vec<WallItem> {
         author: shown.author,
         timestamp: shown.timestamp,
         attachments: shown.attachments,
+        // What Content Warning and Mass Mention Shield cover it by, which
+        // they never do one's own.
+        body: if own { String::new() } else { shown.body },
+        mentions: if own { vec![] } else { shown.mentions },
         own,
         ..ChatMessage::default()
     });
@@ -173,6 +177,8 @@ mod tests {
             },
             thread: None,
         };
+        let others = items_of(&message, hit.clone(), false);
+        assert_eq!(others[0].message.body, "a long text", "to cover it by");
         let items = items_of(&message, hit, true);
         assert_eq!(items.len(), 3);
         assert!(

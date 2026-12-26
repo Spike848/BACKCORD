@@ -1029,7 +1029,21 @@ fn a_role_takes_any_colour_and_an_emoji_in_its_pictures_place() {
     // Only an emoji, which takes the picture's place.
     app.dispatch(Action::Roles(RoleInput::Emoji("abc".into())));
     assert!(role(&app).is_none());
+    // A picture still being read when it's picked is let go.
+    let pick = app.dispatch(Action::PickServerPicture {
+        kind: ServerPicture::RoleIcon,
+        path: "icon.png".into(),
+    });
+    assert_eq!(pick.len(), 1);
     app.dispatch(Action::Roles(RoleInput::Emoji(" 🔥 ".into())));
+    assert!(
+        app.state
+            .server_settings
+            .as_ref()
+            .unwrap()
+            .reading
+            .is_none()
+    );
     let change = role(&app).unwrap();
     assert_eq!(change.unicode_emoji.as_deref(), Some("🔥"));
     assert!(matches!(change.icon, Some(None)), "the picture goes");
@@ -1456,6 +1470,86 @@ fn a_roles_member_search_reaches_those_not_listed() {
         .collect();
     assert_eq!(shown, ["3", "8"], "each once");
     assert_eq!(roles_of(&app).searching(), None);
+}
+
+/// A category's channels stay together, whatever their positions.
+#[test]
+fn channels_to_pick_are_in_the_sidebars_order() {
+    let mut app = discord_server();
+    change_server(&mut app, |server| {
+        server.put_channel(&serde_json::json!(
+            {"id": "5", "type": 4, "name": "Later", "position": 1}));
+        server.put_channel(&serde_json::json!(
+            {"id": "21", "type": 0, "name": "first", "position": 0, "parent_id": "5"}));
+    });
+    let names: Vec<String> = app
+        .settings_channels("discord:10", false)
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    assert_eq!(names, ["general", "news", "memes", "first"]);
+}
+
+/// What was typed while the members were on their way is searched as they
+/// come, and those listed whom Discord found by their id show.
+#[test]
+fn a_roles_member_search_written_early_is_sent_as_the_members_come() {
+    let mut app = roles_page();
+    app.dispatch(Action::Roles(RoleInput::Open(Some("30".into()))));
+    app.dispatch(Action::Roles(RoleInput::Tab(RoleTab::Members)));
+    assert!(
+        app.dispatch(Action::Roles(RoleInput::MemberSearch("1002".into())))
+            .is_empty(),
+        "nothing listed yet"
+    );
+    let member = |id: &str, name: &str| RoleMember {
+        id: id.into(),
+        name: name.into(),
+        username: None,
+        avatar: String::new(),
+    };
+    let holders = || Event::RoleHolders {
+        server: "discord:10".into(),
+        role: "30".into(),
+        result: Ok(vec![member("1002", "Bob"), member("3", "Zoe")]),
+        count: Some(250),
+    };
+    assert!(matches!(
+        role_action(app.apply(holders())),
+        RoleAction::FindHolders { role, query } if role == "30" && query == "1002"
+    ));
+    assert!(app.apply(holders()).is_empty(), "asked once");
+    app.apply(Event::RoleSearched {
+        server: "discord:10".into(),
+        role: "30".into(),
+        query: "1002".into(),
+        result: Ok(vec![member("1002", "Bob")]),
+    });
+    let shown: Vec<&str> = roles_of(&app)
+        .shown_members()
+        .iter()
+        .map(|member| member.id.as_str())
+        .collect();
+    assert_eq!(shown, ["1002"]);
+}
+
+/// An icon still being read holds a new role back, as an unsaved change
+/// does: it was for the role open.
+#[test]
+fn a_role_isnt_made_while_an_icon_is_read() {
+    let mut app = roles_page();
+    app.dispatch(Action::Roles(RoleInput::Open(Some("30".into()))));
+    let settings = app.state.server_settings.as_mut().unwrap();
+    settings.reading = Some((ServerPicture::RoleIcon, "icon.png".into()));
+    let nudge = settings.nudge;
+    assert!(
+        app.dispatch(Action::Roles(RoleInput::Create)).is_empty()
+            && app
+                .dispatch(Action::Roles(RoleInput::Duplicate("30".into())))
+                .is_empty()
+    );
+    let settings = app.state.server_settings.as_ref().unwrap();
+    assert!(!settings.saving && settings.nudge == nudge + 2);
 }
 
 #[test]

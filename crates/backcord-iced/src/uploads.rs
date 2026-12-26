@@ -217,6 +217,15 @@ fn split_first(
     if !files.iter().any(large) {
         return None;
     }
+    // Those waiting there already, beside which a file's parts must all fit.
+    let state = app.client.state();
+    let waiting = if state.selected.as_ref() == Some(&room) {
+        state.staged().len()
+    } else if room_of(app, true).as_ref() == Some(&room) {
+        state.aside_staged().len()
+    } else {
+        0
+    };
     app.client.app.state.notice = Some(
         if shrink {
             backcord_iced_kit::i18n::tr("Compressing the large files…")
@@ -236,6 +245,7 @@ fn split_first(
                     tidy(&folder);
                     tidy(&smaller);
                     let mut out = Vec::new();
+                    let mut parted = false;
                     for path in files {
                         if !large(&path) {
                             out.push(path);
@@ -245,10 +255,17 @@ fn split_first(
                             out.push(made);
                         } else if split {
                             out.extend(backcord_core::chat::split_file(&path, limit, &folder)?);
+                            parted = true;
                         } else {
                             // Too large still: the room refuses it as before.
                             out.push(path);
                         }
+                    }
+                    if parted && !parts_fit(waiting, out.len()) {
+                        return Err(format!(
+                            "A message carries up to {} files.",
+                            backcord_core::chat::MAX_FILES
+                        ));
                     }
                     Ok::<_, String>(out)
                 })
@@ -258,6 +275,12 @@ fn split_first(
             move |split| Message::Write(Write::Uploads(Event::Split(room, direct, split))),
         ),
     ]))
+}
+
+/// Whether `chosen` files, some of them a file's parts, all go beside the
+/// `waiting` ones: some of the parts alone make no file again.
+fn parts_fit(waiting: usize, chosen: usize) -> bool {
+    waiting + chosen <= backcord_core::chat::MAX_FILES
 }
 
 /// How long the copies made to upload stay in the temporary folder.
@@ -633,6 +656,23 @@ pub fn attach(app: &App) -> Task<Message> {
 /// together would each be held whole, file and pixels.
 static PREVIEWING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
+/// The largest picture's file read for its preview; one larger shows its
+/// icon, as it's held whole while it's decoded.
+const PREVIEWED: u64 = 64 * 1024 * 1024;
+
+/// The file at `path`, unless it's larger than `most`, even should it grow
+/// as it's read.
+fn read_up_to(path: &std::path::Path, most: u64) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > most {
+        return None;
+    }
+    let mut data = Vec::new();
+    file.take(most + 1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 <= most).then_some(data)
+}
+
 /// Makes the previews of staged pictures that have none yet, off the
 /// window's thread, a few at a time, and lets go of those of files no longer
 /// staged.
@@ -655,8 +695,7 @@ pub fn previews(app: &mut App) -> Task<Message> {
                 async move {
                     let _turn = PREVIEWING.acquire().await;
                     tokio::task::spawn_blocking(move || {
-                        std::fs::read(&path)
-                            .ok()
+                        read_up_to(&path, PREVIEWED)
                             .and_then(|data| chat::decode_picture(&data, 240, 240))
                             .map(Arc::new)
                     })
@@ -1021,6 +1060,24 @@ pub fn drop_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
 
 #[cfg(test)]
 mod tests {
+    /// Split Large Files staged the first of a file's parts and left the
+    /// others out when they didn't all fit beside what waited.
+    #[test]
+    fn a_files_parts_go_all_or_none() {
+        assert!(super::parts_fit(4, 6));
+        assert!(!super::parts_fit(5, 6));
+    }
+
+    #[test]
+    fn a_preview_reads_no_file_past_its_most() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("large.png");
+        std::fs::write(&path, [7u8; 100]).unwrap();
+        assert_eq!(super::read_up_to(&path, 100), Some(vec![7; 100]));
+        assert_eq!(super::read_up_to(&path, 99), None);
+        assert_eq!(super::read_up_to(&folder.path().join("none"), 99), None);
+    }
+
     /// The copies made to upload go after two days, not before.
     #[test]
     fn only_old_copies_are_tidied_away() {

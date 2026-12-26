@@ -31,24 +31,26 @@ pub fn draw_picture(
     opacity: f32,
 ) {
     use iced::advanced::image::Renderer as _;
+    let opacity = opacity * rail_motion::bright();
+    renderer.draw_image(one_to_one(handle.clone(), radius, opacity), bounds, bounds);
+}
+
+/// How [`draw_picture`] draws `handle`, `opacity` all there is of it.
+fn one_to_one(handle: Handle, radius: [f32; 4], opacity: f32) -> raster::Image {
     let [top_left, top_right, bottom_right, bottom_left] = radius;
-    renderer.draw_image(
-        raster::Image {
-            handle: handle.clone(),
-            filter_method: raster::FilterMethod::Linear,
-            rotation: iced::Radians(0.0),
-            border_radius: iced::border::Radius {
-                top_left,
-                top_right,
-                bottom_right,
-                bottom_left,
-            },
-            opacity: opacity * rail_motion::bright(),
-            snap: true,
+    raster::Image {
+        handle,
+        filter_method: raster::FilterMethod::Linear,
+        rotation: iced::Radians(0.0),
+        border_radius: iced::border::Radius {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
         },
-        bounds,
-        bounds,
-    );
+        opacity,
+        snap: true,
+    }
 }
 
 /// A quad filled with a gradient at `angle` through `stops`, each offset

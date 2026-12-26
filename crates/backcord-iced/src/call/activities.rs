@@ -353,11 +353,7 @@ fn found(app: &App, application: &str, name: &str, since: std::time::Instant) ->
         me,
         people,
         players: instance.users,
-        locale: match backcord_iced_kit::i18n::language() {
-            backcord_iced_kit::i18n::Language::Italian => "it",
-            backcord_iced_kit::i18n::Language::English => "en-US",
-        }
-        .to_owned(),
+        locale: backcord_iced_kit::i18n::language().code().to_owned(),
     })
 }
 

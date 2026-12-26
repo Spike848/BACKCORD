@@ -221,6 +221,7 @@ fn append_to(part: &Path, key: &LogKey, entry: &[u8]) -> std::io::Result<bool> {
     if let Err(error) = log.write_all(&data) {
         // A full disk: without the piece written, the next goes on here.
         let _ = log.set_len(size);
+        crate::kept_file::note(part, &error);
         return Err(error);
     }
     let mut ends = lock(&ENDS);

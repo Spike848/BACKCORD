@@ -32,6 +32,10 @@ during a call opens a dialog that asks before leaving the current one, and
 confirming joins it the same way. Coming back to a server that had a voice
 channel selected shows it without joining.
 
+A Matrix call isn't joined while BACKCORD goes through a proxy or tunnel or
+looks names up over the encrypted DNS, as LiveKit's library takes neither
+([What each connection obeys](client/settings.md#what-each-connection-obeys)).
+
 The native LiveKit audio engine captures and plays audio through system
 devices. Settings › Voice & Video selects the microphone and speakers too.
 BACKCORD remembers the choice in `devices.json` in its data folder; it never

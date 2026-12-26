@@ -116,8 +116,15 @@ pub async fn google_font(
     // Kept once all came: some alone would be taken for the whole family
     // from then on.
     let _ = std::fs::create_dir_all(&folder);
-    for (weight, bytes) in &fonts {
-        let _ = std::fs::write(folder.join(format!("{weight}.ttf")), bytes);
+    let file = |weight: &u16| folder.join(format!("{weight}.ttf"));
+    let kept = fonts
+        .iter()
+        .try_for_each(|(weight, bytes)| backcord_discord::kept_file::replace(&file(weight), bytes));
+    if let Err(error) = kept {
+        tracing::warn!(%error, "could not keep a font; it's downloaded again next time");
+        for (weight, _) in &fonts {
+            let _ = std::fs::remove_file(file(weight));
+        }
     }
     Ok(fonts.into_iter().map(|(_, bytes)| bytes).collect())
 }

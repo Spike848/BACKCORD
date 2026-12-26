@@ -505,7 +505,8 @@ fn unpack(root: &Path, text: &[u8]) -> Result<Vec<(String, String)>, String> {
             })
             .unwrap_or_else(|| "mp3".to_owned());
         let file = format!("mq7-{stamp}-{index}.{extension}");
-        std::fs::write(folder.join(&file), &data).map_err(|error| error.to_string())?;
+        crate::small_tools::write_whole(&folder.join(&file), &data)
+            .map_err(|error| error.to_string())?;
         read.push((id.to_owned(), format!("{file}|{name}")));
     }
     Ok(read)
@@ -861,7 +862,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                             )
                             .to_owned());
                         }
-                        std::fs::write(&path, text).map_err(|error| error.to_string())
+                        crate::small_tools::write_whole(&path, text)
+                            .map_err(|error| error.to_string())
                     })
                     .await
                     .unwrap_or_else(|error| Err(error.to_string()));

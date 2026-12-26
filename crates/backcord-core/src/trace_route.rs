@@ -219,17 +219,44 @@ pub fn report(trace: &Trace) -> String {
 
 /// Traces the route to `host`, telling `progress` the trace each time it
 /// learns more, the last time done. It takes a minute or so: run it off the
-/// UI's thread.
+/// UI's thread. Not while a proxy or tunnel is on: `tracert` and `ping` go
+/// around it.
 pub fn run(host: &str, mut progress: impl FnMut(&Trace)) {
     let mut trace = Trace {
         host: host.to_owned(),
         ..Trace::default()
     };
-    if let Err(error) = trace_with(&mut trace, &mut progress) {
+    let traced = around_proxy(crate::discord::proxied())
+        .and_then(|()| target(host, crate::discord::encrypted_dns()))
+        .and_then(|target| trace_with(&mut trace, &target, &mut progress));
+    if let Err(error) = traced {
         trace.error = Some(error);
     }
     trace.done = true;
     progress(&trace);
+}
+
+/// Why the route isn't traced, if so.
+fn around_proxy(proxied: bool) -> Result<(), String> {
+    if proxied {
+        return Err(
+            "This check goes straight to the network, not through your proxy or tunnel, so it wasn't run."
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
+/// What `tracert` is given for `host`: with the encrypted DNS its address,
+/// as `tracert` would ask the network's DNS for a name.
+fn target(host: &str, encrypted_dns: bool) -> Result<String, String> {
+    if !encrypted_dns {
+        return Ok(host.to_owned());
+    }
+    crate::discord::addresses(host)
+        .ok()
+        .and_then(|found| found.first().map(|address| address.to_string()))
+        .ok_or_else(|| format!("The encrypted DNS knows no address for {host}."))
 }
 
 /// One of Windows' own programs, such as `ping.exe`, to run quietly.
@@ -247,18 +274,15 @@ fn command(program: &str) -> std::process::Command {
 }
 
 #[cfg(windows)]
-fn trace_with(trace: &mut Trace, progress: &mut impl FnMut(&Trace)) -> Result<(), String> {
+fn trace_with(
+    trace: &mut Trace,
+    target: &str,
+    progress: &mut impl FnMut(&Trace),
+) -> Result<(), String> {
     use std::io::{BufRead, BufReader};
     let (hops, wait) = (HOPS.to_string(), WAIT_MS.to_string());
     let mut tracert = command("tracert.exe")
-        .args([
-            "-d",
-            "-h",
-            hops.as_str(),
-            "-w",
-            wait.as_str(),
-            trace.host.as_str(),
-        ])
+        .args(["-d", "-h", hops.as_str(), "-w", wait.as_str(), target])
         .stdout(std::process::Stdio::piped())
         .spawn()
         .map_err(|error| format!("Couldn't run tracert: {error}"))?;
@@ -313,7 +337,11 @@ fn trace_with(trace: &mut Trace, progress: &mut impl FnMut(&Trace)) -> Result<()
 }
 
 #[cfg(not(windows))]
-fn trace_with(_trace: &mut Trace, _progress: &mut impl FnMut(&Trace)) -> Result<(), String> {
+fn trace_with(
+    _trace: &mut Trace,
+    _target: &str,
+    _progress: &mut impl FnMut(&Trace),
+) -> Result<(), String> {
     Err("Trace route is only available on Windows.".to_owned())
 }
 
@@ -425,6 +453,15 @@ Tempo approssimativo percorsi andata/ritorno in millisecondi:
             (hop.last, hop.best, hop.worst),
             (Some(20), Some(10), Some(30))
         );
+    }
+
+    #[test]
+    fn a_trace_keeps_to_the_proxy_and_the_encrypted_dns() {
+        assert!(around_proxy(true).is_err());
+        assert!(around_proxy(false).is_ok());
+        // The system's program looks a name up only without an encrypted DNS.
+        assert_eq!(target("voice.example", false).unwrap(), "voice.example");
+        assert_eq!(target("127.0.0.1", true).unwrap(), "127.0.0.1");
     }
 
     #[test]

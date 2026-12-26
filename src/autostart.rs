@@ -410,6 +410,7 @@ mod windows {
         #[test]
         #[ignore = "writes the current user's Run key"]
         fn turns_on_and_off_as_task_manager_sees_it() {
+            assert!(crate::autostart::under_wine(), "not on a Windows account");
             remove().unwrap();
             assert!(!enabled());
             write(&[
@@ -467,6 +468,20 @@ mod none {
 
     pub fn remove() -> std::io::Result<()> {
         Ok(())
+    }
+}
+
+/// Whether Wine runs this, for the tests that write the current user's
+/// registry: on Windows they'd undo what the person set.
+#[cfg(all(test, windows))]
+pub(crate) fn under_wine() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    let library: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+    // SAFETY: both names end with a zero and outlive the calls, and ntdll is
+    // in every process from its start to its end.
+    unsafe {
+        let library = GetModuleHandleW(library.as_ptr());
+        GetProcAddress(library, c"wine_get_version".as_ptr().cast()).is_some()
     }
 }
 

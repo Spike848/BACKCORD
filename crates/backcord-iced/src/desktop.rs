@@ -184,6 +184,12 @@ pub enum Heard {
     GpuLost,
     /// The settings can't be saved, as on a full disk, or are again.
     SettingsUnsaved(bool),
+    /// A file of BACKCORD's found no room on the disk: said once in a run.
+    DiskFull,
+    /// Voice State Export's file couldn't be written, or is again.
+    VoiceExport,
+    /// Something the thread that writes files has to say, in English.
+    Notice(&'static str),
 }
 
 /// What Taskbar Call Buttons' buttons show, in a call: whether Mute and

@@ -560,6 +560,9 @@ pub struct Editing {
     pub text: String,
     /// The text the field started with, to tell an edit that changed nothing.
     pub original: String,
+    /// How many files of its own the message had as the edit opened, which
+    /// `removed` counts among.
+    pub own_files: usize,
     /// The message's own files taken off, by their place among its
     /// attachments, in the order taken.
     pub removed: Vec<usize>,

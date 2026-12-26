@@ -686,6 +686,15 @@ pub fn choose_voice(
     }
 }
 
+/// How many places Tab goes among in [`volumes_view`]: each slider, and the
+/// number typed beside a volume's.
+pub(crate) fn volume_controls(volumes: &Volumes) -> usize {
+    let voice = if volumes.only_stream { 0 } else { 3 };
+    let stream = if volumes.live { 2 } else { 0 };
+    let upscale = [volumes.sharpness, volumes.ai_strength];
+    voice + stream + upscale.iter().flatten().count()
+}
+
 /// Someone's volumes: their name, then their voice's slider, and their
 /// stream's while they share.
 pub fn volumes_view<'a>(ctx: crate::ctx::Ctx<'a>, volumes: &'a Volumes) -> Element<'a, Message> {

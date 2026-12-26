@@ -2,7 +2,8 @@
 //! thread starts from. Its author's avatar, name in their role colour and
 //! when it was sent, its text (eight lines at most; a bot's card's, for one
 //! with none of its own), its first pictures smaller, its poll's card (not
-//! to be voted in) and its other files' names. A click on it, or on Jump under the pointer, shows the message;
+//! to be voted in) and its other files' names; one line instead while Content
+//! Warning or Mass Mention Shield covers it in the chat. A click on it, or on Jump under the pointer, shows the message;
 //! a pin's card has the X beside Jump that unpins it.
 
 use std::sync::Arc;
@@ -176,7 +177,19 @@ fn found_card_with<'a>(
     ]
     .spacing(2)
     .width(Length::Fill);
-    let texts = said(message, &found.body);
+    // Covered as in the chat: nothing of it but who and when.
+    let covered = crate::message::covered_on_card(ctx, message);
+    if let Some(line) = covered {
+        words = words.push(elide(line).size(14).color(theme.muted));
+    }
+    let texts = match covered {
+        Some(_) => vec![],
+        None => said(message, &found.body),
+    };
+    let attachments: &[backcord_core::chat::Attachment] = match covered {
+        Some(_) => &[],
+        None => &message.attachments[..],
+    };
     if !texts.is_empty() {
         let mut body = column![].width(Length::Fill);
         for text in texts {
@@ -194,7 +207,7 @@ fn found_card_with<'a>(
         words = words.push(container(body).max_height(LINE_HEIGHT * LINES).clip(true));
     }
     let gallery = Gallery::of(
-        &message.attachments[..message.attachments.len().min(FOUND_PICTURES + 4)],
+        &attachments[..attachments.len().min(FOUND_PICTURES + 4)],
         Placement::Message,
         GALLERY,
     );
@@ -228,15 +241,16 @@ fn found_card_with<'a>(
         words = words.push(container(cells).padding(Padding::ZERO.top(4)));
     }
     // Nothing is done in it: a click on it goes to the card.
-    if let Some(poll) = &message.poll {
+    if covered.is_none()
+        && let Some(poll) = &message.poll
+    {
         words = words.push(crate::polls::found_view(ctx, message, poll));
     }
     if let Some(NoticeKind::PollClosed(closed)) = message.notice.as_ref().map(|notice| &notice.kind)
     {
         words = words.push(crate::polls::closed_view(ctx, message, closed, false));
     }
-    let files: Vec<&str> = message
-        .attachments
+    let files: Vec<&str> = attachments
         .iter()
         .enumerate()
         .filter(|(index, attachment)| {

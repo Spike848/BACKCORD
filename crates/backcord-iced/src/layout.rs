@@ -34,8 +34,8 @@ mod disk;
 mod voice;
 
 pub use disk::{
-    Recovered, finish_notes, flush, flush_all, forget, keep_lock, on_unsaved, store, store_in,
-    store_now, sysplus_hold, sysplus_unheld, take_recovered,
+    Recovered, finish_last, finish_notes, flush, flush_all, forget, keep_lock, on_unsaved, store,
+    store_in, store_now, sysplus_hold, sysplus_unheld, take_recovered,
 };
 pub(crate) use disk::{seal_kept, snapshot};
 pub use voice::{ChosenSound, InputMode, InputProfile, RankedDevice, SoundPreset, Voice};

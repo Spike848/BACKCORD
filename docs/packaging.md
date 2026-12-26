@@ -208,7 +208,7 @@ About's "Install updates automatically" switch stays greyed out and off.
   `%TEMP%\backcord-update` and checked the same way. BACKCORD quits, and a
   hidden `cmd` runs the installer with `/SILENT /SUPPRESSMSGBOXES /NORESTART
   /CLOSEAPPLICATIONS`, waits for it, starts BACKCORD again and deletes the
-  installer; the installer's log stays beside it. A silent run of the
+  installer; the installer's log stays beside it for three days. A silent run of the
   installer starts nothing itself, so that `cmd` does, and leaves starting at
   sign-in as Settings has it. A path that holds a `%`
   or `"` is refused, as `cmd` would read it as more than a name. If `cmd`
@@ -228,6 +228,31 @@ About's "Install updates automatically" switch stays greyed out and off.
   program named for another version renames itself as it opens its window and
   starts again from the new name (`name_for_version`), so an update by a
   version that kept the old name ends up named right too.
+
+  A release also carries that program alone, compressed with zstd:
+  `BACKCORD-VERSION-windows-x64.exe.zst`, about a fifth smaller than the
+  ZIP. A copy from 1.9.9 on downloads it instead (About and Go back one version
+  show its size); earlier versions don't know its name and go on with the ZIP. It
+  is checked as the ZIP is, by its line in the signed `SHA256SUMS.txt`, and
+  `src/update/packed.rs` unpacks it: one frame alone, with the program's size
+  (1 GiB at most, and exactly that many bytes) and a checksum, looking back 8 MiB
+  at most, so that unpacking takes that much memory and two small buffers. When
+  the release has no such file, GitHub answers with an error for it, its sum is
+  missing or differs, or it doesn't unpack, the ZIP is downloaded instead, with
+  its own checks; the log says why. A connection that drops, a full disk, GitHub
+  limiting this network and Cancel end the update instead of starting a larger
+  download. A download cut off starts again from its beginning, whichever file
+  it is. The program is the only file an update of a portable copy replaces,
+  from either: the licenses and `README.txt` beside it stay the older ones.
+
+An update cut off halfway, by a crash or the power, is done again from About:
+until its last step the old program is untouched. What it left is removed by a
+start more than three days later (`remove_leftovers`): downloads, installers
+and logs in `%TEMP%\backcord-update`, and a `.backcord-update.exe` never put in
+place. A Setup cut off halfway leaves the old program or the new one; running it again
+finishes, and removes the `is-*.tmp` file the first left. One gap stays: the
+power going between a portable update's two renames leaves the old program
+under `.backcord-old.exe` alone, to be renamed by hand.
 
 Everything else is left alone, with the reason on the page: a package manager's
 or Flatpak's copy (it updates it), a build of one's own elsewhere than on
@@ -339,6 +364,16 @@ keys in `packaging/keys`. Built elsewhere, say by a workflow that leaves a
 draft release, the release is signed the same way: download its
 `SHA256SUMS.txt`, sign it, upload the signature and publish.
 
+Before signing a release whose files were put together by hand, run
+`python3 scripts/pack-update.py DIR/BACKCORD-VERSION-windows-x64.exe` in the
+Windows dev shell, which has `zstd`. It writes the smaller update file beside
+the program (under a minute for the program of 1.9.8), unpacks it again within
+the app's limits, and adds its line to `SHA256SUMS.txt`; it refuses sums already
+signed. Publish the `.exe.zst` with the other files, and keep the ZIP: every
+version before 1.9.9 updates from it, and later ones fall back to it.
+`scripts/package-windows.py` makes the file by itself.
+`testing/test_update_file.py` tests both steps.
+
 A new key is made with `minisign -G -p packaging/keys/NAME.pub -s
 ~/.minisign/backcord-NAME.key`. A build trusts the keys it was built with, so
 a key added now signs releases only once the builds that carry it are what
@@ -348,6 +383,48 @@ installing in builds made after.
 The tests sign with their own keys in `src/update/testdata`, without a
 password; `src/update/testdata/sign` remakes their signatures after a test
 changes what it serves.
+
+## Checking the Windows installer
+
+`scripts/sandbox-installer` checks the installer in
+[Windows Sandbox](https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/),
+away from the installed BACKCORD and its data. On Windows Pro or Enterprise,
+with the feature turned on:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/sandbox-installer/prepare.ps1 -New BACKCORD-NEW-windows-x64-setup.exe -Old BACKCORD-OLD-windows-x64-setup.exe
+```
+
+`prepare.ps1` copies both installers and the check into a new folder and fills
+in `installer.wsb.in`; it runs neither. Opening the `installer.wsb` it names
+starts the sandbox, without network, which runs `check.ps1` and writes
+`results\report.txt`. `check.ps1` refuses to run anywhere else. It covers:
+
+- a clean install, and uninstalling with the data kept;
+- uninstalling while BACKCORD runs (its preview), with the data deleted;
+- an install whose program is missing or broken, or whose uninstaller is
+  missing: installed again, and uninstalled as it is;
+- an update over the older version: the data, starting at sign-in and a
+  deleted desktop shortcut stay as they were, the older version's notices go;
+- an update ended after 0.3, 1, 2, 4 and 8 seconds, then run again.
+
+Without `-Old` the last two are skipped. Setup's and the uninstaller's pages,
+SmartScreen and an update through BACKCORD itself are checked by hand.
+
+## WinGet manifest
+
+`packaging/winget/make-manifest.py FOLDER [--date YYYY-MM-DD]` writes a stable
+release's [WinGet](https://learn.microsoft.com/windows/package-manager/package/manifest)
+manifest from the files of its page: the installer, `SHA256SUMS.txt` and
+`SHA256SUMS.txt.minisig`. It refuses a nightly, the full preview, an installer
+that doesn't match the sums, and a signature made for another version (it reads
+the signature's comment; `scripts/sign-release` checks the signature). The
+version, installer and English and Italian texts go to
+`target/winget/manifests/s/Spike848/BACKCORD/VERSION`, for
+`winget validate --manifest`. It sends nothing: submitting it to winget-pkgs is
+a person's decision. An install by WinGet is the installer's own silent one, so
+it doesn't start BACKCORD at sign-in, and Update and restart goes on working.
+`testing/test_winget_manifest.py` tests it.
 
 ## The app icon
 

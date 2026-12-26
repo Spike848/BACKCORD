@@ -313,6 +313,8 @@ impl Application {
                 } else {
                     PictureEdit::Keep
                 };
+                // A picture still being read would take the emoji's place.
+                settings.reading = None;
             }
             RoleInput::Move { role, to } => {
                 if !saving {
@@ -328,7 +330,8 @@ impl Application {
             // Done before the page is borrowed.
             RoleInput::ViewAs(_) => {}
             RoleInput::Create => {
-                if changed || saving {
+                // An icon being read is a change to come.
+                if changed || saving || settings.reading.is_some() {
                     settings.nudge = settings.nudge.wrapping_add(1);
                     return vec![];
                 }
@@ -337,7 +340,7 @@ impl Application {
                 return action(RoleAction::Create);
             }
             RoleInput::Duplicate(id) => {
-                if changed || saving {
+                if changed || saving || settings.reading.is_some() {
                     settings.nudge = settings.nudge.wrapping_add(1);
                     return vec![];
                 }
@@ -519,7 +522,7 @@ impl Application {
         role: String,
         result: Result<Vec<RoleMember>, String>,
         count: Option<u64>,
-    ) {
+    ) -> Vec<Effect> {
         let Some(Page::Roles(page)) = self
             .state
             .server_settings
@@ -527,7 +530,7 @@ impl Application {
             .filter(|settings| settings.server == server)
             .and_then(|settings| settings.page.as_mut())
         else {
-            return;
+            return vec![];
         };
         // What Discord says stands: a refusal after it has nothing to undo.
         if result.is_ok() || count.is_some() {
@@ -543,9 +546,28 @@ impl Application {
         {
             known.members = count.unwrap_or(known.members.max(least));
         }
+        let mut first = false;
         if let Some(draft) = page.open.as_mut().filter(|draft| draft.id == role) {
+            first = !matches!(draft.members, Some(Ok(_)));
             draft.members = Some(result);
         }
+        // A search written while they were on their way.
+        let held = page.open_role().map_or(0, |role| role.members);
+        let Some(draft) = page.open.as_ref().filter(|draft| draft.id == role) else {
+            return vec![];
+        };
+        let Some(query) = draft
+            .search_all(held)
+            .filter(|_| first && draft.searched.is_none())
+        else {
+            return vec![];
+        };
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::RoleAction {
+                server,
+                action: RoleAction::FindHolders { role, query },
+            },
+        ))]
     }
 
     /// Discord refused to give a role to members (`added`), or to take it

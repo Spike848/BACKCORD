@@ -114,10 +114,8 @@ pub fn seen() -> Arc<[String]> {
     SEEN.read().map(|seen| seen.clone()).unwrap_or_default()
 }
 
-fn note_seen(activity: &Value) {
-    let Some(name) = activity["name"].as_str().map(str::trim) else {
-        return;
-    };
+fn note_seen(name: &str) {
+    let name = name.trim();
     let known = |seen: &[String]| name.is_empty() || seen.iter().any(|one| same_name(one, name));
     if SEEN.read().is_ok_and(|seen| known(&seen)) {
         return;
@@ -132,38 +130,85 @@ fn note_seen(activity: &Value) {
     }
 }
 
-static RUNNING: LazyLock<watch::Sender<Arc<[String]>>> =
-    LazyLock::new(|| watch::channel(Arc::default()).0);
+/// The games running, as one session of the account knows them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Running {
+    /// The session's number, from 1 up; 0 before any.
+    pub session: u64,
+    /// By name, the one detection shows first.
+    pub games: Arc<[String]>,
+    /// This session looked for games already, or won't: until then none
+    /// named says nothing.
+    pub looked: bool,
+}
 
-/// The games running now, by name, told as they change, for the window's
-/// per-game settings: the one detection found, one a program says over Rich
+static RUNNING: LazyLock<watch::Sender<Running>> =
+    LazyLock::new(|| watch::channel(Running::default()).0);
+
+/// The games running now, told as they change, for the window's per-game
+/// settings: every one detection found, one a program says over Rich
 /// Presence and the Activity open here, whether Ignore Activities or a Custom
 /// Activity keeps them off the profile or not. They're looked for only while
-/// the account shares the game it plays, and none runs meanwhile.
-pub fn running() -> watch::Receiver<Arc<[String]>> {
+/// the account shares the game it plays, and none runs meanwhile, nor once
+/// its session is gone.
+pub fn running() -> watch::Receiver<Running> {
     RUNNING.subscribe()
 }
 
-/// Each activity's name among `games`, once.
-fn names(games: [&Activity; 3]) -> Vec<String> {
+/// One session's say in the games running. The next session's silences it,
+/// and with it goes what it said, however the session ended.
+struct Teller {
+    to: watch::Sender<Running>,
+    session: u64,
+}
+
+impl Teller {
+    /// The say goes to a new session, for which none runs yet.
+    fn new(to: watch::Sender<Running>) -> Self {
+        let mut session = 0;
+        to.send_modify(|running| {
+            session = running.session + 1;
+            *running = Running {
+                session,
+                ..Running::default()
+            };
+        });
+        Self { to, session }
+    }
+
+    fn tell(&self, games: &[String], looked: bool) {
+        self.to.send_if_modified(|running| {
+            let changed = running.session == self.session
+                && (*running.games != *games || running.looked != looked);
+            if changed {
+                running.games = games.into();
+                running.looked = looked;
+            }
+            changed
+        });
+    }
+}
+
+impl Drop for Teller {
+    fn drop(&mut self) {
+        self.tell(&[], false);
+    }
+}
+
+/// The names `found` by detection, then those of what's `said`, each once.
+fn names(found: &[String], said: [&Activity; 2]) -> Vec<String> {
+    let said = said
+        .into_iter()
+        .flatten()
+        .map(|game| game["name"].as_str().unwrap_or_default());
     let mut names: Vec<String> = Vec::new();
-    for game in games.into_iter().flatten() {
-        let name = game["name"].as_str().unwrap_or_default().trim();
+    for name in found.iter().map(String::as_str).chain(said) {
+        let name = name.trim();
         if !name.is_empty() && !names.iter().any(|known| same_name(known, name)) {
             names.push(name.to_owned());
         }
     }
     names
-}
-
-fn tell_running(names: &[String]) {
-    RUNNING.send_if_modified(|old| {
-        let changed = **old != *names;
-        if changed {
-            *old = names.into();
-        }
-        changed
-    });
 }
 
 /// The game the account shows it plays.
@@ -210,7 +255,7 @@ pub(crate) fn local_rpc_off() -> bool {
 pub(crate) fn start(
     api: Arc<Api>,
     snapshots: watch::Receiver<Arc<Snapshot>>,
-    mut shown: watch::Receiver<bool>,
+    shown: watch::Receiver<bool>,
     bridge: Arc<crate::service::RpcBridge>,
     found: watch::Sender<Activity>,
     gaming: watch::Sender<bool>,
@@ -218,39 +263,57 @@ pub(crate) fn start(
     #[cfg(not(any(target_os = "linux", windows)))]
     let _ = (snapshots, bridge);
     let (activity, receiver) = watch::channel(None);
+    // Here, not in the task: sessions count in the order they start.
+    let teller = Teller::new(RUNNING.clone());
     tokio::spawn(async move {
         #[cfg(any(target_os = "linux", windows))]
         let rpc = crate::rpc::start(api.clone(), snapshots, bridge);
         #[cfg(not(any(target_os = "linux", windows)))]
         let (_rpc, rpc) = watch::channel(None);
-        loop {
-            if *shown.borrow_and_update() {
-                let detected = crate::game_detection::start(api.clone());
-                let custom = crate::custom_activity::start(api.clone());
-                let embedded = EMBEDDED.subscribe();
-                let farmed = crate::badge_farm::shown();
-                tokio::select! {
-                    () = combine(
-                        Sources { custom, embedded, rpc: rpc.clone(), detected, farmed, ignored: IGNORED.subscribe() },
-                        activity.clone(),
-                        &found,
-                        &gaming,
-                    ) => return,
-                    () = hidden(&mut shown) => {}
-                }
-                activity.send_replace(None);
-                found.send_replace(None);
-                gaming.send_replace(false);
-                tell_running(&[]);
-            } else {
-                tokio::select! {
-                    () = activity.closed() => return,
-                    result = shown.changed() => if result.is_err() { return; },
-                }
+        let sources = || {
+            let (detected, scans) = crate::game_detection::start(api.clone());
+            Sources {
+                custom: crate::custom_activity::start(api.clone()),
+                embedded: EMBEDDED.subscribe(),
+                rpc: rpc.clone(),
+                detected,
+                scans,
+                farmed: crate::badge_farm::shown(),
+                ignored: IGNORED.subscribe(),
             }
-        }
+        };
+        share(teller, shown, activity, &found, &gaming, sources).await;
     });
     receiver
+}
+
+/// Shares what `sources` make while `shown` holds, until `activity`'s
+/// receiver goes, and `teller` with it.
+async fn share(
+    teller: Teller,
+    mut shown: watch::Receiver<bool>,
+    activity: watch::Sender<Activity>,
+    found: &watch::Sender<Activity>,
+    gaming: &watch::Sender<bool>,
+    mut sources: impl FnMut() -> Sources,
+) {
+    loop {
+        if *shown.borrow_and_update() {
+            tokio::select! {
+                () = combine(sources(), activity.clone(), found, gaming, &teller) => return,
+                () = hidden(&mut shown) => {}
+            }
+            activity.send_replace(None);
+            found.send_replace(None);
+            gaming.send_replace(false);
+            teller.tell(&[], false);
+        } else {
+            tokio::select! {
+                () = activity.closed() => return,
+                result = shown.changed() => if result.is_err() { return; },
+            }
+        }
+    }
 }
 
 /// Waits for sharing to stop. Once the session is gone, the activity's
@@ -270,6 +333,8 @@ struct Sources {
     embedded: watch::Receiver<Activity>,
     rpc: watch::Receiver<Activity>,
     detected: watch::Receiver<Activity>,
+    /// Every game detection finds running, `detected` among them.
+    scans: watch::Receiver<crate::game_detection::Scan>,
     /// BadgeFarmer's game, shown as detection's would be.
     farmed: watch::Receiver<Activity>,
     ignored: watch::Receiver<Ignored>,
@@ -280,12 +345,14 @@ async fn combine(
     shown: watch::Sender<Activity>,
     found: &watch::Sender<Activity>,
     gaming: &watch::Sender<bool>,
+    teller: &Teller,
 ) {
     let Sources {
         mut custom,
         mut embedded,
         mut rpc,
         mut detected,
+        mut scans,
         mut farmed,
         mut ignored,
     } = sources;
@@ -294,6 +361,7 @@ async fn combine(
     let mut embedded_open = true;
     let mut rpc_open = true;
     let mut detection_open = true;
+    let mut scans_open = true;
     let mut ignored_open = true;
     loop {
         let running = detection_open.then(|| detected.borrow().clone()).flatten();
@@ -311,10 +379,17 @@ async fn combine(
             farmed_open.then(|| farmed.borrow().clone()).flatten(),
         ];
         for game in games.iter().flatten() {
-            note_seen(game);
+            note_seen(game["name"].as_str().unwrap_or_default());
         }
-        // Not BadgeFarmer's, which doesn't run.
-        tell_running(&names([&games[2], &games[1], &games[0]]));
+        {
+            // Not BadgeFarmer's, which doesn't run.
+            let scan = scans.borrow().clone();
+            let names = names(&scan.games, [&games[1], &games[0]]);
+            for name in &names {
+                note_seen(name);
+            }
+            teller.tell(&names, scan.looked);
+        }
         let game = {
             let ignored = ignored.borrow_and_update();
             games.into_iter().flatten().find(|game| ignored.shows(game))
@@ -343,6 +418,7 @@ async fn combine(
             result = embedded.changed(), if embedded_open => embedded_open = result.is_ok(),
             result = rpc.changed(), if rpc_open => rpc_open = result.is_ok(),
             result = detected.changed(), if detection_open => detection_open = result.is_ok(),
+            result = scans.changed(), if scans_open => scans_open = result.is_ok(),
             result = farmed.changed(), if farmed_open => farmed_open = result.is_ok(),
             result = ignored.changed(), if ignored_open => ignored_open = result.is_ok(),
         }
@@ -367,11 +443,72 @@ mod tests {
     #[test]
     fn the_games_running_are_named_once_detections_first() {
         let game = |name: &str| Some(Arc::new(json!({"type": 0, "name": name})));
+        let found = ["Chess".to_owned(), "Go".to_owned()];
         assert_eq!(
-            names([&game("Chess"), &game(" chess "), &game("Putt Party")]),
-            ["Chess", "Putt Party"]
+            names(&found, [&game(" chess "), &game("Putt Party")]),
+            ["Chess", "Go", "Putt Party"]
         );
-        assert!(names([&None, &game("  "), &None]).is_empty());
+        assert!(names(&[], [&None, &game("  ")]).is_empty());
+    }
+
+    /// Real processes found by the detection itself, through what a session
+    /// shares: every one runs, not the shown one alone, and none does
+    /// once the session is gone, sharing stops, or the next session starts
+    /// with it off.
+    #[tokio::test]
+    async fn every_game_runs_until_its_session_ends_or_stops_sharing() {
+        let mut games = crate::game_detection::tests::Games::start(&["First", "Second"]);
+        let scan = games.scan();
+        let (told, mut running) = watch::channel(Running::default());
+        let session = |shares: bool| {
+            let teller = Teller::new(told.clone());
+            let (shown, share_it) = watch::channel(shares);
+            let (activity, receiver) = watch::channel(None);
+            let scan = scan.clone();
+            let work = tokio::spawn(async move {
+                let sources = move || Sources {
+                    custom: watch::channel(None).1,
+                    embedded: watch::channel(None).1,
+                    rpc: watch::channel(None).1,
+                    detected: watch::channel(None).1,
+                    scans: watch::channel(scan.clone()).1,
+                    farmed: watch::channel(None).1,
+                    ignored: watch::channel(Ignored::default()).1,
+                };
+                let (found, gaming) = (watch::channel(None).0, watch::channel(false).0);
+                share(teller, share_it, activity, &found, &gaming, sources).await;
+            });
+            (shown, receiver, work)
+        };
+        let (shown, receiver, work) = session(true);
+        let both = running.wait_for(|now| now.looked).await.unwrap().clone();
+        assert_eq!(both.games, scan.games);
+        assert_eq!(both.games.len(), 2);
+        // Sharing turned off, then on again.
+        shown.send_replace(false);
+        running.wait_for(|now| now.games.is_empty()).await.unwrap();
+        shown.send_replace(true);
+        running.wait_for(|now| now.looked).await.unwrap();
+        // Signed out: its receiver goes.
+        drop(receiver);
+        work.await.unwrap();
+        assert!(running.borrow_and_update().games.is_empty());
+        // Another account, sharing nothing, before the old session ends: it
+        // clears at once, and the old one's end changes nothing of its own.
+        let (_shown, receiver, work) = session(true);
+        running.wait_for(|now| now.looked).await.unwrap();
+        let (_off, _off_receiver, _off_work) = session(false);
+        let cleared = running.borrow_and_update().clone();
+        assert!(cleared.games.is_empty() && !cleared.looked);
+        let (_next, _next_receiver, _next_work) = session(true);
+        let next = running.wait_for(|now| now.looked).await.unwrap().clone();
+        drop(receiver);
+        work.await.unwrap();
+        assert_eq!(
+            *running.borrow(),
+            next,
+            "an old session's end is not the new one's"
+        );
     }
 
     #[tokio::test]
@@ -389,12 +526,14 @@ mod tests {
                     embedded: watch::channel(None).1,
                     rpc: rpc_rx,
                     detected: detected_rx,
+                    scans: watch::channel(Default::default()).1,
                     farmed: watch::channel(None).1,
                     ignored: watch::channel(Ignored::default()).1,
                 },
                 shown,
                 &found,
                 &gaming,
+                &Teller::new(watch::channel(Running::default()).0),
             )
             .await;
         });
@@ -446,12 +585,14 @@ mod tests {
                     embedded: watch::channel(None).1,
                     rpc: rpc_rx,
                     detected: detected_rx,
+                    scans: watch::channel(Default::default()).1,
                     farmed: watch::channel(None).1,
                     ignored,
                 },
                 shown,
                 &found,
                 &gaming,
+                &Teller::new(watch::channel(Running::default()).0),
             )
             .await;
         });

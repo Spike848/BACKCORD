@@ -542,6 +542,7 @@ dependencies = [
  "x11rb",
  "zbus",
  "zip 9.9.0",
+ "zstd-safe",
 ]
 
 [[package]]

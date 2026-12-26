@@ -229,6 +229,7 @@ fn scheduled_messages_missed_while_closed_are_asked_about() {
             wired: None,
             silent: false,
             due_ms: 1,
+            maybe_sent: true,
         }];
         state.scheduled.missed = vec![1];
         state.scheduled.asking = true;
@@ -240,6 +241,7 @@ fn scheduled_messages_missed_while_closed_are_asked_about() {
     app.layout.prefs.scheduled_messages = Some(true);
     assert!(shows(&app, "Scheduled messages not sent"));
     assert!(shows(&app, "Good morning"));
+    assert!(shows(&app, "It may have been sent already."));
     let _ = app.update(Message::Key(
         keyboard::Key::Named(key::Named::Escape),
         keyboard::Modifiers::default(),
@@ -378,4 +380,58 @@ fn files_chosen_for_an_edit_dont_join_another_messages() {
     assert_eq!(added(&app), 0, "chosen for the other message");
     let _ = app.update(chosen("d:101"));
     assert_eq!(added(&app), 1);
+}
+
+/// An edit an earlier run left opens in its message's row, with what was
+/// written, and closes as any other.
+#[test]
+fn an_edit_left_by_an_earlier_run_opens_its_field() {
+    use backcord_core::{
+        application::Action,
+        chat::{ChatMessage, Event as Told, Unfinished, UnfinishedEdit},
+    };
+    use std::sync::Arc;
+    const ROOM: &str = "discord:10:11";
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    app.client.dispatch(Action::Navigate(
+        backcord_core::application::Navigation::Server("discord:10".into()),
+    ));
+    app.client.dispatch(Action::SelectRoom(ROOM.into()));
+    let _ = app.sync();
+    app.client.apply(Told::Unfinished {
+        room: ROOM.into(),
+        what: Box::new(Unfinished {
+            edit: Some(UnfinishedEdit {
+                item: "d:101".into(),
+                text: "Notes, half wri".into(),
+                own_files: 0,
+                removed: Vec::new(),
+                added: Vec::new(),
+                silent: false,
+            }),
+            ..Unfinished::default()
+        }),
+        gone: false,
+    });
+    let _ = app.sync();
+    assert!(app.composer.editing.is_none(), "its message isn't there");
+    app.client.apply(Told::Timeline {
+        room: ROOM.into(),
+        messages: vec![Arc::new(ChatMessage {
+            id: "d:101".into(),
+            item: "d:101".into(),
+            author: "Alice".into(),
+            body: "Notes".into(),
+            timestamp: 1,
+            own: true,
+            can_edit: true,
+            ..Default::default()
+        })],
+    });
+    let _ = app.sync();
+    assert_eq!(app.composer.editing.as_deref(), Some("d:101"));
+    assert_eq!(app.composer.edit.text(), "Notes, half wri");
+    let _ = app.update(Message::Write(crate::composer::Event::CancelEdit));
+    let _ = app.sync();
+    assert!(app.composer.editing.is_none() && app.client.state().edit().is_none());
 }

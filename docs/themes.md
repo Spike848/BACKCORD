@@ -728,9 +728,13 @@ Y2K, Frutiger Aero, Windows XP and Windows 7 each bring more than colours
   when it's first shown. A picture of one's own named for the theme in the
   data folder's `wallpapers` (Themes → Background → Wallpapers folder)
   goes over the built-in one. A veil of the theme's chat colour lies over
-  it, thicker over a picture than over the painted ones and thickest over
-  Y2K's collage, and the lists are glass over that. A background picture
-  chosen in Themes goes in its place.
+  it, thicker over a picture than over the painted ones, and the lists are
+  glass over that. The muted ink (a message's time, a list's heading) is as
+  much nearer the text's as it needs to read where the picture is white. A background picture
+  chosen in Themes goes in its place. Only the one in use is kept in memory
+  once Settings closes; while Settings is open, those tried stay at hand.
+  Until a new one is made, off the window's thread, the one before it shows
+  on (`theme_kits::Wallpapers`).
 - a face of their own (`backcord-iced-kit/fonts/README.md`): Pixelify Sans,
   Open Sans, PT Sans and Selawik.
 - emoji of their own, made once of Twemoji's and kept beside the emoji

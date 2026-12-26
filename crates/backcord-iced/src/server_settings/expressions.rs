@@ -6,6 +6,7 @@
 //! this account may change ([`ExpressionRules`]), is the core's.
 
 use crate::widgets::scroll_view;
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::{
         Action, EmojiInput, EmojiPage, ExpressionRules, LEVEL_BOOSTS, ServerSettings, SettingsPage,

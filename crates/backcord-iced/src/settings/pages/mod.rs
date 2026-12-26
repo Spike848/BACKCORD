@@ -72,10 +72,14 @@ pub use clips::ClipsEvent;
 pub use data_privacy::DataEvent;
 mod games;
 pub use games::ignored_activities;
+mod help;
+pub(super) use help::Help;
+#[cfg(test)]
+pub use help::places as help_places;
 mod inventory;
 pub(super) use inventory::{BOOST_SEARCH, gift_link, typed_code};
 mod language;
-pub use language::{Translation, language};
+pub use language::{Translation, language, show_language};
 mod overlay;
 pub use overlay::OverlayEvent;
 mod linked;
@@ -2789,7 +2793,7 @@ pub fn copy_sound(
     let file = format!("{CHOSEN}{stamp}.{extension}");
     let folder = root.join(backcord_core::sounds::FOLDER);
     std::fs::create_dir_all(&folder)
-        .and_then(|()| std::fs::write(folder.join(&file), &data))
+        .and_then(|()| crate::small_tools::write_whole(&folder.join(&file), &data))
         .map_err(|error| error.to_string())?;
     let name = path
         .file_name()

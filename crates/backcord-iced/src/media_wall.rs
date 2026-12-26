@@ -25,7 +25,7 @@ use crate::{
     elide::elide,
     fonts::SEMIBOLD,
     icon_viewer::{OnWall, Shown},
-    media::{Fit, Shot},
+    media::{Cover, Fit, Shot},
     message::attachments,
     widgets::press::ByKeys as _,
 };
@@ -287,10 +287,18 @@ fn built(app: &App, laid: &Laid) -> Range<usize> {
     )
 }
 
-/// Whether the item's picture is covered, or never shown: it isn't
+/// Whether the item's picture is covered, itself or with its whole
+/// message, until it's shown in the chat, or never shown: it isn't
 /// downloaded either.
-fn covered(ctx: Ctx<'_>, item: &WallItem) -> Option<crate::media::Cover> {
-    attachments::cover_in_list(ctx, Some(&item.room), &item.message, item.attachment()?)
+fn covered(ctx: Ctx<'_>, item: &WallItem) -> Option<Cover> {
+    let file = item.attachment()?;
+    let whole = crate::message::covered_on_card(ctx, &item.message).map(|_| Cover::Spoiler);
+    whole.or_else(|| {
+        let shown = crate::message::reveal_key(&item.message.item, item.index);
+        attachments::cover_in_list(ctx, Some(&item.room), &item.message, file).filter(|cover| {
+            *cover == Cover::Blocked || !ctx.lanes.timeline.revealed.contains(&shown)
+        })
+    })
 }
 
 /// The pictures near the view: the one the viewer shows, then the tiles'.
@@ -629,7 +637,11 @@ fn tile_view<'a>(
     let Some(file) = item.attachment() else {
         return Space::new().width(size.width).into();
     };
-    let name = backcord_core::security::shown_name(&file.name).into_owned();
+    // Its message covered in the chat, not even its name says what it is.
+    let name = match crate::message::covered_on_card(ctx, &item.message) {
+        Some(line) => line.to_owned(),
+        None => backcord_core::security::shown_name(&file.name).into_owned(),
+    };
     let covers = covered(ctx, item).is_some();
     // A picture Discord makes no preview of is shown as a file, by its name.
     let media =

@@ -275,10 +275,11 @@ fn dead_while(shut: impl Fn() -> bool + Send + Sync + 'static) -> reqwest::Proxy
 
 /// [`configure`] with `address` as the proxy, or with the network closed.
 fn configure_as(
-    mut builder: reqwest::ClientBuilder,
+    builder: reqwest::ClientBuilder,
     address: Option<&str>,
     closed: bool,
 ) -> reqwest::ClientBuilder {
+    let mut builder = builder.redirect(never_to_http());
     if closed {
         return builder.proxy(dead());
     }
@@ -295,6 +296,25 @@ fn configure_as(
         builder = builder.dns_resolver(Arc::new(Doh));
     }
     builder
+}
+
+/// Whether a redirect on from `from`, the last of the addresses asked, to
+/// `to` leaves HTTPS for HTTP, where the network reads what is asked and can
+/// answer in the site's place.
+pub fn leaves_https(from: Option<&reqwest::Url>, to: &reqwest::Url) -> bool {
+    from.is_some_and(|from| from.scheme() == "https") && to.scheme() != "https"
+}
+
+/// The redirects every client follows unless it sets its own after
+/// [`configure`]: as many as reqwest's own, and never from HTTPS to HTTP.
+fn never_to_http() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if leaves_https(attempt.previous().last(), attempt.url()) {
+            attempt.error("a redirect from HTTPS to HTTP")
+        } else {
+            reqwest::redirect::Policy::default().redirect(attempt)
+        }
+    })
 }
 
 /// The proxy nothing answers at, so a request fails instead of going
@@ -323,6 +343,120 @@ pub fn plugin_client(listed: bool) -> reqwest::ClientBuilder {
     } else {
         configure(reqwest::Client::builder())
     }
+}
+
+/// Whether `url` is a server's on this computer, by `localhost` or a loopback
+/// address: a proxy elsewhere couldn't reach it, and nothing sent to it
+/// leaves this computer.
+pub(crate) fn on_this_computer(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+/// A client's builder for a server on this computer alone: never through a
+/// proxy, the system's either, nor on to another computer by a redirect,
+/// which would go around the proxy.
+pub(crate) fn here_client() -> reqwest::ClientBuilder {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if on_this_computer(attempt.url()) {
+                reqwest::redirect::Policy::default().redirect(attempt)
+            } else {
+                attempt.error("a redirect away from this computer")
+            }
+        }))
+}
+
+/// `builder` with Hardening's request firewall while it or the request log
+/// is on, for a client [`configure`] doesn't make.
+pub(crate) fn with_firewall(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    if crate::firewall::hooked() {
+        builder.proxy(crate::firewall::proxy())
+    } else {
+        builder
+    }
+}
+
+/// Whether what connects goes straight and by the system's lookups: what
+/// can take neither a proxy nor the encrypted DNS, as LiveKit's calls, runs
+/// only then.
+pub fn straight() -> bool {
+    !proxied() && !encrypted_dns()
+}
+
+/// A client's builder for the Matrix homeserver at `homeserver`, with what
+/// [`configure`] sets; one on this computer is asked straight. Only builds
+/// with Matrix use it.
+pub fn matrix_client(homeserver: &url::Url) -> reqwest::ClientBuilder {
+    // It can be made before any other request has chosen rustls' provider.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    matrix_client_with(homeserver, configure)
+}
+
+/// [`matrix_client`], with `configured` in place of [`configure`].
+fn matrix_client_with(
+    homeserver: &url::Url,
+    configured: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+) -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder();
+    let builder = if on_this_computer(homeserver) {
+        with_firewall(builder.no_proxy())
+    } else {
+        configured(builder)
+    };
+    builder.redirect(reqwest::redirect::Policy::custom(
+        |attempt| match refused_by_matrix(attempt.previous(), attempt.url()) {
+            Some(why) => attempt.error(why),
+            None => reqwest::redirect::Policy::default().redirect(attempt),
+        },
+    ))
+}
+
+/// Why a Matrix request that asked the addresses `asked` isn't sent on to
+/// `to`; none when it may be. A homeserver may move a request within itself,
+/// and hand a file's download or the lookup of its address to another server
+/// on the internet, over HTTPS, which reqwest gives no access token. Nothing
+/// else leaves it: a sign-in sent on would take the password along.
+fn refused_by_matrix(asked: &[url::Url], to: &url::Url) -> Option<&'static str> {
+    let first = asked.first()?;
+    if leaves_https(asked.last(), to) {
+        return Some("a redirect from HTTPS to HTTP");
+    }
+    if first.origin() == to.origin() {
+        return None;
+    }
+    if on_this_computer(first) && !on_this_computer(to) {
+        return Some("a redirect away from this computer");
+    }
+    if crate::safe_fetch::public_url(first) && !crate::safe_fetch::public_url(to) {
+        return Some(crate::safe_fetch::LOCAL);
+    }
+    (!matrix_leads_elsewhere(first)).then_some("a Matrix request sent on to another server")
+}
+
+/// Whether `url` is one of Matrix's that may be answered from another server:
+/// a file or its thumbnail, or a server's `.well-known`.
+fn matrix_leads_elsewhere(url: &url::Url) -> bool {
+    let parts: Vec<&str> = url.path_segments().into_iter().flatten().collect();
+    if matches!(parts[..], [".well-known", "matrix", ..]) {
+        return true;
+    }
+    parts
+        .iter()
+        .position(|part| *part == "_matrix")
+        .is_some_and(|at| {
+            matches!(
+                parts[at + 1..],
+                ["client", _, "media", "download" | "thumbnail", ..]
+                    | ["media", _, "download" | "thumbnail", ..]
+            )
+        })
 }
 
 /// How a web view connects ([`web_way`]); kept for as long as the view lives.
@@ -355,7 +489,10 @@ impl WebWay {
 /// The way a web view opened now connects: straight, or through the proxy,
 /// at a door on this computer, as Chromium signs in to no SOCKS5 proxy. An
 /// error while the network is closed, or when the door can't open; the view
-/// then mustn't.
+/// then mustn't. The encrypted DNS alone changes nothing here: a door that
+/// looked names up and connected straight would go around the proxy Windows
+/// has set, which a view follows, and could keep an Activity's own voice from
+/// its servers.
 pub fn web_way() -> io::Result<WebWay> {
     static OPEN: Mutex<Weak<Door>> = Mutex::new(Weak::new());
     /// The door's port, the same for the whole run where it can be: WebView2
@@ -772,6 +909,43 @@ pub(crate) async fn resolve(host: &str) -> io::Result<Vec<IpAddr>> {
     }
     Ok(tokio::net::lookup_host((host, 0))
         .await?
+        .map(|address| address.ip())
+        .collect())
+}
+
+/// Whether names are looked up over the encrypted DNS: a program of the
+/// system's, given a name, would ask the network's instead.
+pub fn encrypted_dns() -> bool {
+    doh().is_some()
+}
+
+/// The runtime that looks names up for what has none that lasts. It's made at
+/// the first and stays: the client of the encrypted DNS keeps its connection
+/// between lookups, which would break under others' if the runtime it was
+/// opened on ended.
+fn lookups() -> io::Result<&'static tokio::runtime::Runtime> {
+    static RUNTIME: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("backcord-lookups")
+                .enable_all()
+                .build()
+                .ok()
+        })
+        .as_ref()
+        .ok_or_else(|| io::Error::other("BACKCORD couldn't start its lookups"))
+}
+
+/// [`resolve`] for a thread that may wait, never one that runs async code.
+pub fn addresses(host: &str) -> io::Result<Vec<IpAddr>> {
+    use std::net::ToSocketAddrs;
+    if encrypted_dns() {
+        return lookups()?.block_on(resolve(host));
+    }
+    Ok((host, 0)
+        .to_socket_addrs()?
         .map(|address| address.ip())
         .collect())
 }
@@ -1248,6 +1422,180 @@ mod tests {
         assert!(reached.is_err(), "nothing connected to it");
     }
 
+    /// A server that gives every request `answer`: its address, and the
+    /// heads of the requests it had.
+    async fn answering(answer: String) -> (String, Arc<Mutex<Vec<String>>>) {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let had = Arc::new(Mutex::new(Vec::new()));
+        let keeps = had.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                let mut part = [0u8; 4096];
+                while !head.windows(4).any(|end| end == b"\r\n\r\n") {
+                    match stream.read(&mut part).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => head.extend_from_slice(&part[..read]),
+                    }
+                }
+                keeps
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&head).to_lowercase());
+                let _ = stream.write_all(answer.as_bytes()).await;
+                let _ = stream.shutdown().await;
+                // What's left of a body, so closing doesn't cut the answer.
+                while matches!(stream.read(&mut part).await, Ok(1..)) {}
+            }
+        });
+        (address, had)
+    }
+
+    const FINE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+
+    fn sent_on_to(address: &str) -> String {
+        format!(
+            "HTTP/1.1 307 X\r\nLocation: {address}\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n"
+        )
+    }
+
+    fn url(address: &str) -> url::Url {
+        url::Url::parse(address).unwrap()
+    }
+
+    #[tokio::test]
+    async fn matrix_goes_through_the_proxy_unless_its_here() {
+        let (proxy, proxied) = answering(FINE.into()).await;
+        let (here, asked) = answering(FINE.into()).await;
+        let client = |homeserver: &str| {
+            matrix_client_with(&url(homeserver), |builder| {
+                configure_as(builder, Some(&proxy), false)
+            })
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap()
+        };
+        // `matrix.invalid` has no address: only the proxy can answer.
+        let away = "http://matrix.invalid/_matrix/client/versions";
+        let answer = client(away).get(away).send().await.unwrap();
+        assert_eq!(answer.status(), 200);
+        assert!(proxied.lock().unwrap()[0].starts_with(&format!("get {away} ")));
+
+        let answer = client(&here).get(&here).send().await.unwrap();
+        assert_eq!(answer.status(), 200);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert_eq!(proxied.lock().unwrap().len(), 1, "not by the proxy");
+    }
+
+    #[tokio::test]
+    async fn matrix_reaches_nothing_on_a_closed_network() {
+        let (server, asked) = answering(FINE.into()).await;
+        let client = matrix_client_with(&url("https://matrix.example"), |builder| {
+            configure_as(builder, None, true)
+        })
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+        assert!(client.get(&server).send().await.is_err());
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    /// A file may come from another server, which never sees the token; a
+    /// sign-in, with its password, goes to no other.
+    #[tokio::test]
+    async fn matrix_sends_on_downloads_alone_and_without_the_token() {
+        let (elsewhere, asked) = answering(FINE.into()).await;
+        let (homeserver, _) = answering(sent_on_to(&elsewhere)).await;
+        let client = matrix_client_with(&url(&homeserver), |builder| builder)
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap();
+        let file = format!("{homeserver}/_matrix/client/v1/media/download/a.example/b");
+        let answer = client.get(file).bearer_auth("secret").send().await;
+        assert_eq!(answer.unwrap().status(), 200);
+        {
+            let asked = asked.lock().unwrap();
+            assert_eq!(asked.len(), 1);
+            assert!(!asked[0].contains("authorization"), "{}", asked[0]);
+        }
+        let login = format!("{homeserver}/_matrix/client/v3/login");
+        let refused = client.post(login).body("password").send().await;
+        assert!(refused.unwrap_err().is_redirect());
+        assert_eq!(asked.lock().unwrap().len(), 1, "the password stayed");
+    }
+
+    #[test]
+    fn where_a_matrix_request_may_be_sent_on() {
+        let may = |from: &str, to: &str| refused_by_matrix(&[url(from)], &url(to)).is_none();
+        let login = "https://matrix.example/_matrix/client/v3/login";
+        let file = "https://matrix.example/_matrix/media/v3/download/a.example/b";
+        assert!(may(login, "https://matrix.example/other"));
+        assert!(!may(login, "https://other.example/_matrix/client/v3/login"));
+        assert!(!may(login, "https://matrix.example:8448/"));
+        assert!(may(file, "https://cdn.example/b"));
+        assert!(may(
+            "https://matrix.example/_matrix/client/v1/media/thumbnail/a.example/b",
+            "https://cdn.example/b"
+        ));
+        assert!(may(
+            "https://example.org/.well-known/matrix/client",
+            "https://www.example.org/.well-known/matrix/client"
+        ));
+        assert!(!may(
+            "https://matrix.example/_matrix/media/v3/upload",
+            "https://cdn.example/b"
+        ));
+        for to in [
+            "http://cdn.example/b",
+            "http://matrix.example/b",
+            "https://127.0.0.1/b",
+            "https://192.168.1.1/b",
+            "https://localhost/b",
+        ] {
+            assert!(!may(file, to), "{to}");
+        }
+        assert!(!may(
+            "http://127.0.0.1:18008/_matrix/media/v3/download/a.example/b",
+            "https://cdn.example/b"
+        ));
+    }
+
+    /// Matrix's library makes itself a client that knows none of Security's
+    /// settings, unless it's given one.
+    #[test]
+    fn matrixs_library_is_given_its_client() {
+        let (_, code) = sources()
+            .into_iter()
+            .find(|(name, _)| name.ends_with("backcord-core/src/session/mod.rs"))
+            .expect("Matrix's session");
+        assert!(code.contains("backcord_discord::net::matrix_client(&url)"));
+        assert_eq!(
+            code.matches("Client::builder()").count(),
+            code.matches("Client::builder().http_client(http)").count()
+        );
+    }
+
+    #[test]
+    fn a_server_here_is_known_by_its_address() {
+        for here in [
+            "http://127.0.0.1:24050/json",
+            "http://LOCALHOST:1",
+            "http://[::1]:1",
+        ] {
+            assert!(on_this_computer(&url(here)), "{here}");
+        }
+        for away in [
+            "http://192.168.1.2",
+            "https://localhost.example",
+            "https://matrix.example",
+        ] {
+            assert!(!on_this_computer(&url(away)), "{away}");
+        }
+    }
+
     /// A client made while VLESS Tunnel's door opens asks nothing at the
     /// door's port until it's open, and goes through it from then on.
     #[tokio::test]
@@ -1367,16 +1715,12 @@ mod tests {
     /// or tunnel; the others are named here with why.
     #[test]
     fn no_http_client_goes_around_the_proxy() {
-        const OTHERS: [(&str, &str); 6] = [
+        const OTHERS: [(&str, &str); 5] = [
             ("backcord-discord/src/net.rs", "this module"),
-            (
-                "backcord-discord/src/translate.rs",
-                "a translation server on this computer",
-            ),
-            ("backcord-core/src/experiment.rs", "Matrix's"),
-            ("backcord-core/src/matrix_", "Matrix's"),
-            ("backcord-core/src/session/", "Matrix's"),
-            ("backcord-core/src/voice_demo.rs", "Matrix's"),
+            ("backcord-core/src/experiment.rs", "Matrix's, on localhost"),
+            ("backcord-core/src/matrix_", "Matrix's tests, on localhost"),
+            ("backcord-core/src/session/", "Matrix's, by matrix_client"),
+            ("backcord-core/src/voice_demo.rs", "Matrix's, on localhost"),
         ];
         let mut around = Vec::new();
         for (name, code) in sources() {
@@ -1385,9 +1729,12 @@ mod tests {
             }
             for made in [
                 "Client::builder()",
+                "Client::new()",
+                "Client::default()",
                 "ClientBuilder::new()",
-                "reqwest::Client::new()",
+                "ClientBuilder::default()",
                 "reqwest::get(",
+                "reqwest::blocking",
                 // The system's DNS, around the encrypted one.
                 "tokio::net::lookup_host(",
             ] {
@@ -1405,6 +1752,236 @@ mod tests {
             "make these with net::configure or net::https_client, and look names up with \
              net::resolve: {around:#?}"
         );
+    }
+
+    /// Whatever else opens a connection is named here with how it keeps to the
+    /// proxy, the closed network and the encrypted DNS: a new one goes through
+    /// `net::configure`, `websocket::connect` or `net::web_way`, or is added
+    /// once it does as much.
+    #[test]
+    fn nothing_connects_on_its_own() {
+        const MAKERS: [(&str, &[(&str, &str)]); 8] = [
+            (
+                "TcpStream::connect",
+                &[
+                    ("backcord-discord/src/net.rs", "this module"),
+                    ("backcord-discord/src/obs.rs", "OBS on 127.0.0.1"),
+                    ("backcord-core/src/vless_tunnel.rs", "Xray on 127.0.0.1"),
+                    ("backcord-core/src/nat_check.rs", "not run with a proxy"),
+                    (
+                        "backcord-iced/src/outside_services.rs",
+                        "Aurora on 127.0.0.1",
+                    ),
+                ],
+            ),
+            ("TcpSocket::new", &[]),
+            (
+                "UdpSocket::bind(",
+                &[
+                    ("backcord-discord/src/voice_relay.rs", "a call's packets"),
+                    (
+                        "backcord-discord/src/voice_connection.rs",
+                        "a call's packets",
+                    ),
+                    ("backcord-core/src/nat_check.rs", "not run with a proxy"),
+                    (
+                        "backcord-core/src/browser_share.rs",
+                        "this computer's address, sending nothing",
+                    ),
+                    ("backcord-iced/src/xs_overlay.rs", "XSOverlay on 127.0.0.1"),
+                ],
+            ),
+            ("connect_async(", &[]),
+            (
+                "client_async",
+                &[
+                    ("backcord-discord/src/websocket.rs", "Discord's sockets"),
+                    ("backcord-discord/src/obs.rs", "OBS on 127.0.0.1"),
+                ],
+            ),
+            (
+                "to_socket_addrs(",
+                &[
+                    ("backcord-discord/src/net.rs", "this module"),
+                    ("backcord-core/src/discord.rs", "a build without Discord"),
+                ],
+            ),
+            (
+                "WebViewBuilder::new",
+                &[
+                    ("src/activity_window.rs", "net::web_way"),
+                    ("src/captcha_window.rs", "net::web_way"),
+                    ("src/web_video.rs", "net::web_way"),
+                ],
+            ),
+            // Redirects followed by a rule of its own.
+            (
+                ".redirect(",
+                &[
+                    ("backcord-discord/src/net.rs", "this module"),
+                    ("backcord-discord/src/api.rs", "never to HTTP"),
+                    ("backcord-discord/src/safe_fetch.rs", "never to HTTP"),
+                    ("backcord-core/src/plugins.rs", "never to HTTP"),
+                ],
+            ),
+        ];
+        let mut alone = Vec::new();
+        for (name, code) in sources() {
+            for (made, places) in MAKERS {
+                let known = places.iter().any(|(place, _)| name.ends_with(place));
+                let others = code.match_indices(made).any(|(at, _)| {
+                    !code[at..].starts_with(".redirect(reqwest::redirect::Policy::none())")
+                });
+                if others && !known {
+                    alone.push(format!("{name}: {made}"));
+                }
+            }
+            // Each web view asks for its way, and takes what it says.
+            let count = |part: &str| code.matches(part).count();
+            let views = count("WebViewBuilder::new");
+            if count("net::web_way()") < views
+                || count(".with_additional_browser_args(way.browser_arguments(") != views
+                || count(".with_additional_browser_args(") != views
+            {
+                alone.push(format!("{name}: a web view not by net::web_way"));
+            }
+        }
+        assert!(
+            alone.is_empty(),
+            "these connect around net.rs, or aren't named here with why: {alone:#?}"
+        );
+    }
+
+    /// No other HTTP library comes in beside reqwest, whose clients the tests
+    /// above follow.
+    #[test]
+    fn reqwest_is_the_only_http_library() {
+        const OTHERS: [&str; 11] = [
+            "attohttpc",
+            "awc",
+            "curl",
+            "hickory-resolver",
+            "hyper",
+            "hyper-util",
+            "isahc",
+            "minreq",
+            "self_update",
+            "surf",
+            "ureq",
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut manifests = vec![root.join("Cargo.toml")];
+        for each in std::fs::read_dir(root.join("crates")).unwrap() {
+            manifests.push(each.unwrap().path().join("Cargo.toml"));
+        }
+        for manifest in manifests.into_iter().filter(|path| path.is_file()) {
+            for line in std::fs::read_to_string(&manifest).unwrap().lines() {
+                let named = line.split([' ', '=', '.']).next().unwrap_or_default();
+                assert!(
+                    !OTHERS.contains(&named),
+                    "{}: {line}: its connections would go around net.rs",
+                    manifest.display()
+                );
+            }
+        }
+    }
+
+    /// A site asked over HTTPS can't send a request on in the clear: DISBOARD,
+    /// Spotify, the music services, the voice regions and Gift Auto Redeem's
+    /// webhook followed one there before.
+    #[tokio::test]
+    async fn no_client_is_sent_from_https_to_http() {
+        let acceptor = crate::websocket::test_server();
+        let clear = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let secure = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("https://{}/", secure.local_addr().unwrap());
+        let onward = format!("http://{}/", clear.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (stream, _) = secure.accept().await.unwrap();
+            let mut stream = acceptor.accept(stream).await.unwrap();
+            read_head(&mut stream).await;
+            stream.write_all(&sent_on(&onward)).await.unwrap();
+            stream.shutdown().await.ok();
+        });
+        let client = configure_as(
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .tls_danger_accept_invalid_certs(true),
+            None,
+            false,
+        )
+        .build()
+        .unwrap();
+        let refused = client.get(host).send().await.unwrap_err();
+        assert!(refused.is_redirect(), "{refused:?}");
+        let reached = tokio::time::timeout(Duration::from_millis(200), clear.accept()).await;
+        assert!(reached.is_err(), "nothing went in the clear");
+    }
+
+    /// A media server on the local network, asked over HTTP, may still send a
+    /// request on.
+    #[tokio::test]
+    async fn a_redirect_from_http_is_followed() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}/", listener.local_addr().unwrap());
+        let onward = format!("{host}there");
+        tokio::spawn(async move {
+            for answer in [
+                sent_on(&onward),
+                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+            ] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                read_head(&mut stream).await;
+                stream.write_all(&answer).await.unwrap();
+                stream.shutdown().await.ok();
+            }
+        });
+        let client = configure_as(
+            reqwest::Client::builder().timeout(Duration::from_secs(10)),
+            None,
+            false,
+        )
+        .build()
+        .unwrap();
+        let answer = client.get(host).send().await.unwrap();
+        assert_eq!(answer.status().as_u16(), 200);
+        assert_eq!(answer.url().path(), "/there");
+    }
+
+    /// Reads a request up to the end of its head.
+    async fn read_head(stream: &mut (impl AsyncRead + Unpin)) {
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).await.unwrap();
+            head.push(byte[0]);
+        }
+    }
+
+    /// The answer that sends a request on to `address`.
+    fn sent_on(address: &str) -> Vec<u8> {
+        format!(
+            "HTTP/1.1 302 Found\r\nLocation: {address}\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n"
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn only_https_to_http_is_leaving_https() {
+        let url = |address: &str| reqwest::Url::parse(address).unwrap();
+        let (secure, clear) = (url("https://a.example/"), url("http://a.example/"));
+        assert!(leaves_https(Some(&secure), &clear));
+        assert!(!leaves_https(Some(&secure), &secure));
+        assert!(!leaves_https(Some(&clear), &clear));
+        assert!(!leaves_https(Some(&clear), &secure));
+        assert!(!leaves_https(None, &clear));
+    }
+
+    #[test]
+    fn a_thread_that_waits_looks_names_up_too() {
+        assert_eq!(addresses("127.0.0.1").unwrap(), [Ipv4Addr::LOCALHOST]);
     }
 
     /// Released only, as dropping it held closes every test's network.

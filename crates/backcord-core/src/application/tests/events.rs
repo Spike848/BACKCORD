@@ -254,6 +254,22 @@ fn a_host_is_told_their_event_is_coming_and_starts_it_from_there() {
             status: 2
         }
     );
+    // Pressed again before it starts, it asks nothing more; refused, it says
+    // why and can be pressed again.
+    let press = |app: &mut Application| {
+        app.dispatch(Action::Events(EventsAction::StartFromPrompt {
+            server: "discord:10".into(),
+            event: "50".into(),
+        }))
+    };
+    assert!(press(&mut app).is_empty());
+    app.apply(Event::Events(EventsAnswer::Changed {
+        guild: "10".into(),
+        event: Some("50".into()),
+        result: Err("no".into()),
+    }));
+    assert_eq!(app.state.notice.as_deref(), Some("no"));
+    assert_eq!(press(&mut app).len(), 1);
     app.dispatch(Action::Events(EventsAction::DismissPrompt("50".into())));
     assert_eq!(prompt(&app, start + 60), None);
     // Only this start's: the next of a recurring one asks again.
@@ -262,6 +278,29 @@ fn a_host_is_told_their_event_is_coming_and_starts_it_from_there() {
     // Without Manage Events there's none.
     let app = with_events();
     assert_eq!(prompt(&app, start + 60), None);
+}
+
+#[test]
+fn nothing_else_changes_while_an_event_is_being_changed() {
+    let mut app = hosting(false);
+    app.dispatch(Action::Events(EventsAction::Open("discord:10".into())));
+    let start = || Action::Events(EventsAction::Start("50".into()));
+    assert_eq!(app.dispatch(start()).len(), 1);
+    assert!(app.dispatch(start()).is_empty(), "sent once");
+    // The answer puts the list back: a form opened now would go with it.
+    app.dispatch(Action::Events(EventsAction::Edit("50".into())));
+    let page = |app: &Application| app.state.events_dialog.as_ref().unwrap().page.clone();
+    assert_eq!(page(&app), EventsPage::List);
+    app.apply(Event::Events(EventsAnswer::Changed {
+        guild: "10".into(),
+        event: Some("50".into()),
+        result: Err("no".into()),
+    }));
+    let dialog = app.state.events_dialog.as_ref().unwrap();
+    assert_eq!(dialog.error.as_deref(), Some("no"));
+    assert_eq!(app.state.notice, None, "the dialog says it");
+    app.dispatch(Action::Events(EventsAction::Edit("50".into())));
+    assert!(matches!(page(&app), EventsPage::Form(_)));
 }
 
 #[test]
@@ -625,6 +664,38 @@ fn a_new_event_goes_through_location_info_and_review() {
     assert_eq!(step(&app), 2);
     app.dispatch(Action::Events(EventsAction::Back));
     assert_eq!(step(&app), 1, "Back goes a step back");
+}
+
+#[test]
+fn an_event_being_written_is_held_back_once_as_its_dialog_closes() {
+    let mut app = hosting(false);
+    let act = |app: &mut Application, action| {
+        app.dispatch(Action::Events(action));
+    };
+    let form = |app: &Application| {
+        let dialog = app.state.events_dialog.as_ref();
+        dialog.is_some_and(|dialog| matches!(dialog.page, EventsPage::Form(_)))
+    };
+    let name = |name: &str| EventsAction::Field(EventField::Name(name.into()));
+    act(&mut app, EventsAction::Open("discord:10".into()));
+    act(&mut app, EventsAction::Edit("50".into()));
+    assert!(form(&app));
+    act(&mut app, EventsAction::Back);
+    assert!(!form(&app), "nothing was written");
+
+    act(&mut app, EventsAction::Edit("50".into()));
+    act(&mut app, name("Quiz"));
+    act(&mut app, EventsAction::Back);
+    assert!(form(&app));
+    assert_eq!(
+        app.state.events_dialog.as_ref().unwrap().error.as_deref(),
+        Some("What you wrote isn't sent yet. Try again to drop it.")
+    );
+    act(&mut app, name("Quiz night"));
+    act(&mut app, EventsAction::Close);
+    assert!(form(&app), "held again after another change");
+    act(&mut app, EventsAction::Close);
+    assert!(app.state.events_dialog.is_none());
 }
 
 #[test]

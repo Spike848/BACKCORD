@@ -93,9 +93,30 @@ impl Timer {
 }
 
 static TIMER: Mutex<Timer> = Mutex::new(Timer::new());
-/// Input Mode per Channel's rule for the call: 0 none, 1 voice activity,
-/// 2 push to talk.
-static MODE: AtomicU8 = AtomicU8::new(0);
+/// The clock's copy of [`MODE`]: it looks from another thread.
+static CLOCK_MODE: AtomicU8 = AtomicU8::new(0);
+thread_local! {
+    /// Input Mode per Channel's rule for the call: 0 none, 1 voice activity,
+    /// 2 push to talk. The window's thread's, the only one that asks which
+    /// mode is in force.
+    static MODE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    /// What Toggle VAD put in the channel rule's place, on the window's
+    /// thread, until the call leaves the channel or the rule changes.
+    static TOGGLED: std::cell::RefCell<Option<Toggled>> = const { std::cell::RefCell::new(None) };
+}
+
+fn put_mode(mode: u8) {
+    MODE.set(mode);
+    CLOCK_MODE.store(mode, Ordering::Relaxed);
+}
+
+struct Toggled {
+    room: String,
+    /// The rule's own mode, and the one in its place, as [`MODE`]'s.
+    rule: u8,
+    mode: u8,
+}
+
 /// The MODE the keybinds were last watched for.
 static WATCHED: AtomicU8 = AtomicU8::new(0);
 /// Something above is under way, so the clock ticks once more to end it.
@@ -111,11 +132,38 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// the running game's own setting first (`game_rules.rs`), then the call's
 /// rule.
 pub fn push_to_talk(global: bool) -> bool {
-    crate::game_rules::push_to_talk(match MODE.load(Ordering::Relaxed) {
+    crate::game_rules::push_to_talk(match MODE.get() {
         1 => false,
         2 => true,
         _ => global,
     })
+}
+
+/// Toggle VAD while a game or the channel decides: the mode in force is the
+/// other one until the game closes or the call leaves the channel, and no
+/// setting changes. False where Voice's Input Mode decides, for it to change.
+pub fn toggle(app: &App) -> bool {
+    let talks = !push_to_talk(app.layout.voice.input_mode == InputMode::PushToTalk);
+    // What was under a game's may be push to talk too.
+    if crate::game_rules::toggle(talks)
+        && push_to_talk(app.layout.voice.input_mode == InputMode::PushToTalk) == talks
+    {
+        return true;
+    }
+    let before = MODE.get();
+    let Some(room) = call_room(app.client.state())
+        .cloned()
+        .filter(|_| before != 0)
+    else {
+        return false;
+    };
+    let mode = if talks { 2 } else { 1 };
+    TOGGLED.with_borrow_mut(|toggled| {
+        let rule = toggled.as_ref().map_or(before, |toggled| toggled.rule);
+        *toggled = Some(Toggled { room, rule, mode });
+    });
+    put_mode(mode);
+    true
 }
 
 /// How long until Call Sleep Timer leaves the call, while it runs.
@@ -168,17 +216,24 @@ fn rule(prefs: &crate::layout::Prefs, state: &AppState, room: &str) -> Option<bo
         .or_else(|| server_of(state, room).and_then(|server| page::input_rule(prefs, server)))
 }
 
+/// The room of the call going on, or of the one Anti-Disconnect is about to
+/// join again, which is the same call to whoever is in it.
+fn call_room(state: &AppState) -> Option<&String> {
+    if state.voice.active() {
+        state.voice.room.as_ref()
+    } else {
+        state.rejoining.as_ref()
+    }
+}
+
 /// After each sync: Input Mode per Channel puts the call in its rule's
 /// mode, and gives Voice's back once the call or the rule is gone.
 pub fn synced(app: &App) {
     let prefs = &app.layout.prefs;
     let state = app.client.state();
-    let wanted = if page::is_on(prefs, CallRules::InputModePerChannel) && state.voice.active() {
-        state
-            .voice
-            .room
-            .as_deref()
-            .and_then(|room| rule(prefs, state, room))
+    let room = call_room(state);
+    let wanted = if page::is_on(prefs, CallRules::InputModePerChannel) {
+        room.and_then(|room| rule(prefs, state, room))
     } else {
         None
     };
@@ -187,7 +242,15 @@ pub fn synced(app: &App) {
         Some(false) => 1,
         Some(true) => 2,
     };
-    let before = MODE.swap(code, Ordering::Relaxed);
+    let code = TOGGLED.with_borrow_mut(|toggled| match toggled {
+        Some(own) if own.rule == code && room == Some(&own.room) => own.mode,
+        _ => {
+            *toggled = None;
+            code
+        }
+    });
+    let before = MODE.get();
+    put_mode(code);
     if code != 0 || before != 0 {
         let global = app.layout.voice.input_mode == InputMode::PushToTalk;
         backcord_core::push_to_talk::set_on(push_to_talk(global));
@@ -225,7 +288,7 @@ fn timed_room(app: &App) -> Option<String> {
 
 /// Whether a tick has something to do, in the timed call room if any.
 fn due(room: Option<&str>) -> bool {
-    let mode = MODE.load(Ordering::Relaxed);
+    let mode = CLOCK_MODE.load(Ordering::Relaxed);
     let timer = lock(&TIMER);
     timer.wants(room, Instant::now())
         || mode != WATCHED.load(Ordering::Relaxed)
@@ -251,7 +314,7 @@ fn tick(app: &mut App) -> Task<Message> {
     };
 
     let busy = lock(&TIMER).room.is_some();
-    let mode = MODE.load(Ordering::Relaxed);
+    let mode = MODE.get();
     BUSY.store(busy || mode != 0, Ordering::Relaxed);
     WATCHED.store(mode, Ordering::Relaxed);
 

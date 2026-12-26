@@ -68,6 +68,8 @@ pub use pages::batches;
 #[cfg(test)]
 pub use pages::blocked_matching;
 pub use pages::chat_extras_page;
+#[cfg(test)]
+pub use pages::help_places;
 pub use pages::localedit;
 pub use pages::look_plugins;
 pub use pages::message_size;
@@ -92,7 +94,7 @@ pub(crate) use pages::{People, listed_person, mark_person, notify_menus, notify_
 pub(crate) use pages::{Tweak, auto_theme, auto_theme_due, clean_name, within_minutes};
 pub use pages::{
     app_pictures, auto_bump, auto_delete, auto_voice_status, blocked_pictures, custom_activity,
-    emulate_platform, fake_nitro, language, network, relationship_notifier,
+    emulate_platform, fake_nitro, language, network, relationship_notifier, show_language,
 };
 pub use pages::{
     apply_compose_plus, apply_composing, apply_profile_plugins, apply_quick_tools, scheduled_list,
@@ -281,6 +283,9 @@ pub enum Section {
     /// The interface's language.
     Language,
     About,
+    /// Help: what does what's asked, where it is, and what one coming from
+    /// Discord finds changed (`pages/help.rs`).
+    Help,
     Extras,
     /// Tools: the plugins that are tools of their own (`plugin_homes.rs`).
     Tools,
@@ -344,6 +349,7 @@ impl Section {
             Section::Keybinds => "keybinds",
             Section::Language => "language",
             Section::About => "updates",
+            Section::Help => "help",
             Section::Extras => "plugins",
             Section::Tools => "tools",
             Section::BackyScanner => "backy-scanner",
@@ -388,6 +394,7 @@ impl Section {
             Section::Keybinds => backcord_iced_kit::i18n::tr("Keybinds"),
             Section::Language => backcord_iced_kit::i18n::tr("Language"),
             Section::About => backcord_iced_kit::i18n::tr("Updates"),
+            Section::Help => backcord_iced_kit::i18n::tr("Help"),
             Section::Extras => backcord_iced_kit::i18n::tr("Plugins"),
             Section::Tools => backcord_iced_kit::i18n::tr("Tools"),
             Section::BackyScanner => backcord_iced_kit::i18n::tr("Backy Scanner"),
@@ -431,6 +438,7 @@ impl Section {
             Section::Keybinds => Icon::Keyboard,
             Section::Language => Icon::Globe,
             Section::About => Icon::Refresh,
+            Section::Help => Icon::Help,
             Section::Extras => Icon::CirclePlus,
             Section::Tools => Icon::Gavel,
             Section::BackyScanner
@@ -476,6 +484,7 @@ impl Section {
             Section::Games => &["Game Activity"],
             Section::StreamerMode => &["Stream Proof"],
             Section::About => &["What's New"],
+            Section::Help => &["Find a function"],
             Section::Services => &["Copy report", "Plugin permissions"],
             Section::ActivityPrivacy => &["Activity joining", "Allow friends to join my game"],
             Section::Language => &["Select a Language", "Translate Messages"],
@@ -614,6 +623,7 @@ const GROUPS: [(&str, &[Section]); 6] = [
             Section::Services,
             Section::Discord,
             Section::About,
+            Section::Help,
         ],
     ),
     (
@@ -668,6 +678,8 @@ pub struct Settings {
     index: Option<search::Index>,
     gathering: Option<iced::task::Handle>,
     found: search::Found,
+    /// Help's question and what answers it.
+    help: pages::Help,
     /// Where on the page the setting the search went to is, and since when
     /// it's lit.
     lit: Option<(iced::Rectangle, std::time::Instant)>,
@@ -954,6 +966,9 @@ pub enum Event {
     Landed(iced::Rectangle),
     Dim(std::time::Instant),
     FindPlugins,
+    /// What's written in Help's field, and Enter there: its first answer.
+    Ask(String),
+    AskFirst,
     /// The plug-in of this name in English, on its card in Plugins.
     ToPlugin(&'static str),
     /// Services & Privacy's problem report.

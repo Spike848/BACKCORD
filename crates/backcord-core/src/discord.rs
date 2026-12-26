@@ -53,7 +53,7 @@ const _: () = assert!(AGED_MESSAGES == backcord_discord::cache::CHANNEL_MESSAGES
 /// The proxy and the encrypted DNS server (DNS over HTTPS) connections to
 /// Discord go through from now on, as Settings' Security sets them.
 pub fn set_network(proxy: Option<String>, dns: Option<String>) {
-    #[cfg(feature = "discord")]
+    #[cfg(any(feature = "discord", feature = "matrix"))]
     {
         backcord_discord::net::set(proxy.clone(), dns.clone());
     }
@@ -120,6 +120,36 @@ pub fn proxied() -> bool {
     }
 }
 
+/// Whether names are looked up over Security's encrypted DNS: a program of the
+/// system's, given a name, would ask the network's instead.
+pub fn encrypted_dns() -> bool {
+    #[cfg(feature = "discord")]
+    {
+        backcord_discord::net::encrypted_dns()
+    }
+    #[cfg(not(feature = "discord"))]
+    {
+        false
+    }
+}
+
+/// `host`'s addresses, looked up as the rest of BACKCORD does, for a thread
+/// that may wait.
+pub fn addresses(host: &str) -> std::io::Result<Vec<std::net::IpAddr>> {
+    #[cfg(feature = "discord")]
+    {
+        backcord_discord::net::addresses(host)
+    }
+    #[cfg(not(feature = "discord"))]
+    {
+        use std::net::ToSocketAddrs;
+        Ok((host, 0)
+            .to_socket_addrs()?
+            .map(|address| address.ip())
+            .collect())
+    }
+}
+
 /// How this run connects, for the environment of a window or worker of its
 /// own; none while it goes straight.
 pub fn network_env() -> Option<(&'static str, String)> {
@@ -163,11 +193,11 @@ pub fn network() -> (Option<String>, Option<String>) {
 
 /// Whether `address` is a proxy BACKCORD can use.
 pub fn valid_proxy(address: &str) -> bool {
-    #[cfg(feature = "discord")]
+    #[cfg(any(feature = "discord", feature = "matrix"))]
     {
         backcord_discord::net::valid_proxy(address)
     }
-    #[cfg(not(feature = "discord"))]
+    #[cfg(not(any(feature = "discord", feature = "matrix")))]
     {
         let _ = address;
         false
@@ -347,6 +377,9 @@ const PICTURE_TRIES: u32 = 8;
 const FIRST_WAIT: Duration = Duration::from_secs(2);
 #[cfg(feature = "discord")]
 const LAST_WAIT: Duration = Duration::from_secs(5 * 60);
+/// The most pictures remembered as failed for good, about 1 MB of addresses.
+#[cfg(feature = "discord")]
+const FAILED: usize = 4000;
 
 /// The server part of a DM's room id.
 pub const DM_GUILD: &str = "@me";
@@ -1467,6 +1500,7 @@ fn dm_room(snapshot: &Snapshot, dm: &Conversation, premium: u8, me: &str) -> Cha
         unread_count: None,
         mentions: dm.mentions,
         muted: dm.muted,
+        behind: dm.behind,
         last_read: read_item(dm.last_read),
         locked: false,
         join_locked: false,
@@ -1650,6 +1684,7 @@ fn server_rooms(
                 unread_count: unread_count(&marks),
                 mentions: marks.mentions,
                 muted: marks.muted,
+                behind: marks.behind,
                 last_read: read_item(marks.last_read),
                 locked: marks.access == Access::Hidden,
                 join_locked: marks.access != Access::Join,
@@ -1718,6 +1753,7 @@ fn server_rooms(
                 mentions: marks.mentions,
                 // Muted itself or through its category.
                 muted: marks.muted,
+                behind: marks.behind,
                 last_read: read_item(marks.last_read),
                 locked: marks.access == Access::Hidden,
                 join_locked: false,
@@ -1926,6 +1962,7 @@ fn thread_room(
         unread_count: unread_count(&thread.marks),
         mentions: thread.marks.mentions,
         muted: thread.marks.muted,
+        behind: thread.marks.behind,
         last_read: read_item(thread.marks.last_read),
         locked: false,
         join_locked: false,
@@ -1994,6 +2031,7 @@ struct PictureLoads {
     /// The pictures that failed for good, which aren't tried again: Discord
     /// said there is none, or what came doesn't decode. One that failed only
     /// while Discord or the network was down is tried again when asked for.
+    /// At most [`FAILED`] are remembered.
     failed: Mutex<HashSet<String>>,
     /// The pictures shown that used up their tries, though they may work
     /// later, and when: they go again by themselves, as nothing asks for
@@ -2349,6 +2387,16 @@ impl PictureLoads {
         })
     }
 
+    /// Remembers that the picture at `url` failed for good. Once [`FAILED`]
+    /// have, the others are forgotten: each is tried once more if asked for.
+    fn failed_for_good(&self, url: String) {
+        let mut failed = locked(&self.failed);
+        if failed.len() >= FAILED {
+            failed.clear();
+        }
+        failed.insert(url);
+    }
+
     /// Takes the pictures given up: at `now`, those [`LAST_WAIT`] ago or
     /// longer, or without it, all of them.
     fn given_up(&self, now: Option<Instant>) -> Vec<String> {
@@ -2454,7 +2502,7 @@ impl PictureLoads {
                         // before the foreground has ever tried to show it.
                         if pending.events().is_some() {
                             if for_good {
-                                locked(&self.failed).insert(pending.url.clone());
+                                self.failed_for_good(pending.url.clone());
                             } else {
                                 locked(&self.gave_up).insert(pending.url.clone(), Instant::now());
                             }
@@ -2521,7 +2569,7 @@ impl PictureLoads {
             Ok(Some(picture)) => pending.show(picture),
             _ => {
                 tracing::info!(url = %logged(&pending.url), bytes = data_len, "could not decode a Discord picture");
-                locked(&self.failed).insert(pending.url.clone());
+                self.failed_for_good(pending.url.clone());
             }
         }
     }
@@ -2932,6 +2980,19 @@ mod tests {
             .await
             .expect("it goes at once");
         assert!(turn.is_some());
+    }
+
+    /// Their addresses added up for as long as BACKCORD ran.
+    #[test]
+    fn pictures_failed_for_good_are_remembered_up_to_a_number() {
+        let loads = PictureLoads::new();
+        for picture in 0..=FAILED * 2 {
+            loads.failed_for_good(picture.to_string());
+            assert!(locked(&loads.failed).len() <= FAILED);
+        }
+        let last = (FAILED * 2).to_string();
+        assert!(loads.register(last, 1, None).is_none(), "not tried again");
+        assert!(loads.register("0".into(), 1, None).is_some(), "once more");
     }
 
     #[test]

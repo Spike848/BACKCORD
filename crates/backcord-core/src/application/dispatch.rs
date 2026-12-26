@@ -277,10 +277,7 @@ impl Application {
             Action::OpenPollDraft => self.open_poll_draft(),
             Action::EditPoll(edit) => self.edit_poll(edit),
             Action::PostPoll => self.post_poll(),
-            Action::ClosePollDraft => {
-                self.state.poll_draft = None;
-                vec![]
-            }
+            Action::ClosePollDraft => self.close_poll_draft(),
             Action::AskEndPoll(item) => self.ask_end_poll(item),
             Action::CancelEndPoll => {
                 self.state.confirm_end_poll = None;
@@ -393,11 +390,18 @@ impl Application {
                     None => vec![],
                 }
             }
-            Action::ZipStaged { aside, index, job } => {
+            Action::ModifyStagedIn {
+                room,
+                index,
+                name,
+                description,
+                spoiler,
+            } => self.modify_staged_in(room, index, &name, description, spoiler),
+            Action::ZipStaged { room, index, job } => {
                 if let Some(file) = self
                     .state
-                    .composer_room(aside)
-                    .and_then(|room| self.state.staged.get_mut(&room))
+                    .staged
+                    .get_mut(&room)
                     .and_then(|staged| staged.get_mut(index))
                 {
                     file.packing = Some(job);
@@ -1590,6 +1594,11 @@ impl Application {
             Action::ShowVoicePerson { room, user } => self.show_voice_person(room, user),
             Action::DismissVoiceError => {
                 self.state.voice.error = None;
+                // Dismissed while Anti-Disconnect waits to join again, it
+                // stops, and so does a join just asked for.
+                if self.stop_rejoining() {
+                    return self.voice_command_quietly(voice::Command::Leave);
+                }
                 vec![]
             }
             Action::ReplyPing(ping) => {

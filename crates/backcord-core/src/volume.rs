@@ -259,8 +259,10 @@ static GAME: crate::shared::Shared<u32> = crate::shared::Shared::<u32>::new(1f32
 /// game runs. No volume chosen changes.
 pub fn set_game(gain: f32) {
     let bits = gain.clamp(0.0, MAX).to_bits();
-    if GAME.load() != bits {
-        GAME.store(bits);
+    let changed = GAME.load() != bits;
+    // Also as it is: a test's own from here on, whatever runs beside it.
+    GAME.store(bits);
+    if changed {
         CHANGED.send_modify(|changes| *changes += 1);
     }
 }

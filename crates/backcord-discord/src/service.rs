@@ -357,6 +357,9 @@ pub struct Conversation {
     /// Muted in this account's notification settings, for now or for good.
     #[serde(default)]
     pub muted: bool,
+    /// Muted with something to read, which `unread` doesn't say.
+    #[serde(default)]
+    pub behind: bool,
     /// A call is going on here. Who is in it is in [`Snapshot::voice`].
     pub call: bool,
     /// Whom Discord is ringing for the call, this account perhaps among them.
@@ -1013,6 +1016,12 @@ pub enum Live {
         guild: String,
         settings: Box<server_settings::GuildSettings>,
     },
+    /// A list on a page of a server's settings changed, which the page
+    /// fetches again while it's open.
+    SettingsListStale {
+        guild: String,
+        list: SettingsList,
+    },
     /// A role was made or changed, as GUILD_ROLE_CREATE and
     /// GUILD_ROLE_UPDATE give it, for Roles while it's open.
     ServerRole {
@@ -1023,6 +1032,12 @@ pub enum Live {
     ServerRoleDeleted {
         guild: String,
         role: String,
+    },
+    /// A thread was deleted, by id, as THREAD_DELETE says, for a list of
+    /// threads that holds an archived one the snapshot doesn't.
+    ThreadDeleted {
+        guild: String,
+        thread: String,
     },
     /// Someone was banned, as GUILD_BAN_ADD gives them, without a reason,
     /// or unbanned, for Bans while it's open.
@@ -1079,6 +1094,16 @@ pub enum Live {
     /// Someone sent an emoji in a call this account is in, or their join
     /// sound's animation played.
     VoiceEffect(soundboard::Reacted),
+}
+
+/// A list the gateway says changed without saying what it now has:
+/// webhooks by WEBHOOKS_UPDATE, invites and AutoMod's rules by the audit
+/// log's new entries, as their own events go to bots alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsList {
+    Webhooks,
+    Invites,
+    AutoMod,
 }
 
 /// What a call needs to open the voice connection Discord assigned.

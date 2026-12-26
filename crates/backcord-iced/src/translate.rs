@@ -121,7 +121,8 @@ pub enum Shown {
     Failed(Failure),
 }
 
-/// The messages translated, by item, while BACKCORD runs.
+/// The messages translated, by item, while BACKCORD runs; with Auto Translate,
+/// the last [`KEPT`] or so of those no longer loaded.
 #[derive(Default)]
 pub struct Translations {
     /// Each with the [`digest`] of the text it's of: an edited message
@@ -153,6 +154,25 @@ impl Translations {
         }
     }
 }
+
+impl Translations {
+    /// Lets go of what's kept of messages that aren't `loaded` any more, once
+    /// there's [`KEPT`] more than the `now` loaded: a room left open for days
+    /// with Auto Translate on kept the text of each message that passed.
+    fn let_go(&mut self, now: usize, loaded: impl Fn(&str) -> bool) {
+        if self.auto_asked.len().max(self.shown.len()) <= KEPT + now {
+            return;
+        }
+        self.shown
+            .retain(|item, (_, shown)| matches!(shown, Shown::Translating) || loaded(item));
+        self.auto_asked.retain(|item, _| loaded(item));
+        self.auto_tries.retain(|item, _| loaded(item));
+    }
+}
+
+/// How many messages no longer loaded keep their translations, so a room
+/// come back to shows them at once.
+const KEPT: usize = 500;
 
 /// A text's digest, to tell whether a message still reads as it did without
 /// keeping the text a second time.
@@ -340,6 +360,9 @@ pub fn auto(app: &mut App) -> Task<Message> {
         return Task::none();
     };
     let target = target(prefs);
+    app.timeline
+        .translations
+        .let_go(state.messages.len(), |item| state.message(item).is_some());
     let Translations {
         auto_asked: asked,
         auto_waiting: waiting,
@@ -573,6 +596,30 @@ pub fn bar<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_room_open_for_days_keeps_the_translations_of_what_is_loaded() {
+        let mut translations = Translations::default();
+        let loaded = |item: &str| item.parse::<usize>().is_ok_and(|item| item >= KEPT);
+        for item in 0..KEPT + 10 {
+            translations.auto_asked.insert(item.to_string(), 1);
+            translations.auto_tries.insert(item.to_string(), 1);
+            let failed = Shown::Failed(Failure::Busy);
+            translations.shown.insert(item.to_string(), (1, failed));
+        }
+        translations
+            .shown
+            .insert("0".into(), (1, Shown::Translating));
+        translations.let_go(10, loaded);
+        assert_eq!(translations.shown.len(), KEPT + 10, "not too many yet");
+
+        translations.auto_asked.insert("more".into(), 1);
+        translations.let_go(10, loaded);
+        assert_eq!(translations.auto_asked.len(), 10);
+        assert_eq!(translations.auto_tries.len(), 10);
+        assert_eq!(translations.shown.len(), 11, "and the one on its way");
+        assert!(translations.shown.contains_key("0"));
+    }
 
     #[test]
     fn a_retry_of_an_edited_messages_old_text_doesnt_ask_for_the_new_one_twice() {

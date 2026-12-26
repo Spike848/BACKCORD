@@ -213,6 +213,43 @@ before it in the same state. Without `-Id` it only reads the history.
   with nothing from the network, light or dark as the system is.
 - `-SelfTest` checks its rules on made-up numbers.
 
+Whether it grows over many hours, on Windows:
+
+```sh
+powershell -ExecutionPolicy Bypass -File scripts/long-run.ps1 -Id PID -Hours 8
+```
+
+It samples the one process named by its id every 30 seconds (`-Every`) and
+says in the end what grew: private memory, working set, graphics memory,
+handles, threads, GDI and USER objects, the processor's use, and the bytes
+written a second. It starts nothing and only reads Windows' counters.
+
+- The first 15 minutes (`-Settle`) are left out. The rest is cut into twelve
+  windows, each with the middle of its samples. The rise is the middle of the
+  slopes between every two windows, over the time watched: a spike, or the
+  first and last samples, decide nothing.
+- A number grew when that rise is over its margin, most pairs of windows go
+  up, and the second half still rises by a quarter of the whole; or when the
+  second half does it alone. One that rose and stopped "levelled off", as a
+  cache does while it fills.
+- The margins are for the whole watch, however long: 8 MB or 3% of private
+  memory (whichever is more), 15 MB or 10% of working set, 4 MB or 5% of
+  graphics memory, 30 or 5% of handles, 4 threads, 10 or 10% of GDI and of
+  USER objects, half a point or a quarter of the processor's use, 5 KB a
+  second or half of what's written. First guesses; `-Margin
+  'private_mb=20,handles=60'` sets others.
+- It exits with 1 when something grew, 2 when it can't tell, 0 otherwise. A
+  driver that doesn't tell its memory has that line say so, and no more.
+- Each sample is added at once to a file, whose place it prints (`-Out` names
+  it): `-Read FILE` judges a watch cut short. It holds numbers alone.
+- Leave BACKCORD in one state all along: opening more channels takes more
+  memory, which isn't a leak. Bytes written are those Windows counts for the
+  process, pipes and devices too, not the disk alone.
+- What BACKCORD started, such as a stream's own process, isn't in it: watch
+  that one by its own id.
+- `-SelfTest` checks its rules on made-up numbers. When something grew, the
+  `memory:` lines below say which part.
+
 Where the memory is: DevTools (F12), Stores, the table under Performance
 (`crates/backcord-iced/src/memory_table.rs`). Every cache and large holder
 says its bytes and count (`backcord_core::held`), beside what Windows says of
@@ -257,6 +294,20 @@ Alternate the builds over several runs and give the spread between runs of
 one build. Keep the hardware, workload, warm-up, window state and memory
 metric with every result. Dated records of past measurements are in the
 private `records.md` beside this file.
+
+## Playing video files
+
+```sh
+nix shell nixpkgs#ffmpeg -c nix develop path:./nix --command cargo test \
+  --profile measure -p backcord-core --lib measure_video_files -- --ignored --nocapture
+```
+
+It has ffmpeg make 1080p files of AV1 (in one tile and in four), H264 and VP9,
+at 30 and 60 pictures a second, plays each through `native/video.c` and prints
+the pictures a second, processor time and memory: decoded only, drawn too, and
+at the file's own pace. On Windows H264 plays on the graphics card as well.
+`BACKCORD_FFMPEG` names another ffmpeg, and `BACKCORD_VIDEO_BENCH` a folder
+that keeps the files, so another build or Windows plays the same ones.
 
 ## The Discord tracker's hot paths
 

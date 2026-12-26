@@ -24,9 +24,13 @@ static SERVICE: Mutex<Option<Discord>> = Mutex::new(None);
 static STOP: AtomicBool = AtomicBool::new(false);
 /// How many were found, of about how many, while it runs.
 static PROGRESS: Mutex<Option<(usize, Option<u64>)>> = Mutex::new(None);
-/// The last run stopped before the end, by server, which the next run of
-/// that server carries on from.
-static KEPT: Mutex<Option<(String, Harvest)>> = Mutex::new(None);
+/// The last run stopped before the end, by server and the account it was
+/// for, which that account's next run of the server carries on from: another
+/// one may not see the same members.
+static KEPT: Mutex<Option<(Run, Harvest)>> = Mutex::new(None);
+
+/// A run's server, and its account's id once it's known.
+type Run = (String, Option<String>);
 
 /// Discord started: collections ask through `discord`.
 pub(crate) fn serve(discord: Discord) {
@@ -88,10 +92,8 @@ pub async fn collect(guild: String, channel: Option<String>) -> Result<Collected
     STOP.store(false, Ordering::Relaxed);
     let total = discord.member_count(&guild);
     *PROGRESS.lock().unwrap_or_else(|p| p.into_inner()) = Some((0, total));
-    let mut harvest = match KEPT.lock().unwrap_or_else(|p| p.into_inner()).take() {
-        Some((kept, harvest)) if kept == guild => harvest,
-        _ => Harvest::new(),
-    };
+    let run: Run = (guild.clone(), discord.snapshots().borrow().user_id.clone());
+    let mut harvest = carried_on(KEPT.lock().unwrap_or_else(|p| p.into_inner()).take(), &run);
     let collected = on_runtime(async move {
         let progress = move |harvest: &Harvest| {
             *PROGRESS.lock().unwrap_or_else(|p| p.into_inner()) = Some((harvest.len(), total));
@@ -112,13 +114,21 @@ pub async fn collect(guild: String, channel: Option<String>) -> Result<Collected
             missed: harvest.missed,
         };
         if !collected.finished {
-            *KEPT.lock().unwrap_or_else(|p| p.into_inner()) = Some((guild, harvest));
+            *KEPT.lock().unwrap_or_else(|p| p.into_inner()) = Some((run, harvest));
         }
         Ok(collected)
     })
     .await;
     *PROGRESS.lock().unwrap_or_else(|p| p.into_inner()) = None;
     collected
+}
+
+/// What `run` starts with: what's `kept` of its own, else nothing.
+fn carried_on(kept: Option<(Run, Harvest)>, run: &Run) -> Harvest {
+    match kept {
+        Some((of, harvest)) if of == *run => harvest,
+        _ => Harvest::new(),
+    }
 }
 
 /// A member found, as Member Export saves a member list's.
@@ -144,5 +154,25 @@ fn chat_member(discord: &Discord, guild: &str, found: Found) -> ChatMember {
         timed_out_until: None,
         tag: None,
         boosting_since: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// By server alone, another account's findings went in this one's export.
+    #[test]
+    fn a_run_carries_on_only_its_own_accounts() {
+        let run = |server: &str, account: &str| (server.to_owned(), Some(account.to_owned()));
+        let kept = || {
+            let mut harvest = Harvest::new();
+            harvest.asked = 7;
+            Some((run("10", "1"), harvest))
+        };
+        assert_eq!(carried_on(kept(), &run("10", "1")).asked, 7);
+        assert_eq!(carried_on(kept(), &run("10", "2")).asked, 0);
+        assert_eq!(carried_on(kept(), &run("11", "1")).asked, 0);
+        assert_eq!(carried_on(None, &run("10", "1")).asked, 0);
     }
 }

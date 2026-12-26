@@ -90,7 +90,9 @@ impl<'a> Look<'a> {
     /// Phoenix animations are on.
     pub fn lively<M: 'a>(self, icon: Icon, size: u32, color: Color) -> Element<'a, M> {
         let glyph = self.glyph(icon, size, color);
-        if !crate::widgets::motion::phoenix() || color.a < 1.0 {
+        // A picture of one's own in its place has no move but its own.
+        let own = crate::icons::custom(icon).is_some();
+        if !crate::widgets::motion::phoenix() || color.a < 1.0 || own {
             return glyph.into();
         }
         match self.icons.frames(icon, size, crate::theme::rgb(color)) {

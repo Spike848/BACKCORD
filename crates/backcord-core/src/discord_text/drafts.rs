@@ -1,6 +1,7 @@
 //! Each Discord room's draft, kept on disk encrypted for the login
 //! (`backcord_discord::cache::drafts`), so what was written and not sent
-//! is there again after a restart, as Discord's client keeps it.
+//! is there again after a restart, as Discord's client keeps it. What the
+//! composer holds beside its text goes with it (`unfinished.rs`).
 
 use std::{
     collections::HashMap,
@@ -10,7 +11,8 @@ use std::{
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::chat::Event;
+use super::unfinished;
+use crate::chat::{Event, Unfinished};
 
 /// How long typing rests before the drafts are written: one write for a
 /// burst of keys.
@@ -31,6 +33,7 @@ pub fn flush() {
     for pending in open {
         write(&pending, None, false);
     }
+    unfinished::flush();
 }
 
 /// One write of the file at a time, so a later one never reads it before
@@ -47,6 +50,8 @@ pub(super) struct Drafts {
     known: Arc<Pending>,
     /// When a key last changed one, so the write waits for typing to rest.
     typed: Arc<Mutex<Option<std::time::Instant>>>,
+    /// The reply, the edit and the files beside each.
+    beside: unfinished::Keeper,
 }
 
 /// What a write leaves.
@@ -159,6 +164,11 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Drafts {
+    /// Keeps what `room`'s composer holds beside its draft.
+    pub(super) fn save_beside(&self, room: String, what: Unfinished) {
+        self.beside.save(room, what);
+    }
+
     /// Keeps `room`'s draft, written a moment after typing rests; empty
     /// text forgets it.
     pub(super) fn save(&self, room: String, body: String) {
@@ -230,22 +240,29 @@ impl Drafts {
 
     /// Says `room`'s kept draft, if it has one, as [`Event::Draft`], or that
     /// another BACKCORD changed or sent it since; one changed here since it
-    /// was last written is the core's already.
+    /// was last written is the core's already. The first time, what its
+    /// composer held beside it follows: a reply there first would keep the
+    /// draft out.
     pub(super) fn load(&self, room: &str, events: &UnboundedSender<Event>) {
-        if lock(&self.pending).contains_key(room) {
+        let beside = self.beside.first(room, events);
+        if beside.is_none() && lock(&self.pending).contains_key(room) {
             return;
         }
         let (room, events) = (room.to_owned(), events.clone());
         let (pending, known) = (self.pending.clone(), self.known.clone());
         tokio::task::spawn_blocking(move || {
-            let _writing = lock(&WRITING);
-            // Typed over since, while an earlier write went.
-            if lock(&pending).contains_key(&room) {
-                return;
+            {
+                let _writing = lock(&WRITING);
+                // Not one typed over since, while an earlier write went.
+                if !lock(&pending).contains_key(&room)
+                    && let Some(mut kept) = backcord_discord::cache::read_drafts()
+                {
+                    let body = kept.remove(&room).unwrap_or_default();
+                    tell(&mut lock(&known), room.clone(), body, &events);
+                }
             }
-            if let Some(mut kept) = backcord_discord::cache::read_drafts() {
-                let body = kept.remove(&room).unwrap_or_default();
-                tell(&mut lock(&known), room, body, &events);
+            if let Some(beside) = beside {
+                beside.load(&room);
             }
         });
     }

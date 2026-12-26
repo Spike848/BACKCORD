@@ -137,7 +137,7 @@ impl KeptFile {
 }
 
 /// A file's size and when it last changed; none for one that's gone.
-fn stamp(path: &Path) -> Option<(u64, u64)> {
+pub(super) fn stamp(path: &Path) -> Option<(u64, u64)> {
     let metadata = std::fs::metadata(path).ok()?;
     Some((metadata.len(), unix_ms(metadata.modified().ok()?)))
 }
@@ -294,7 +294,7 @@ impl Waiting {
     }
 }
 
-fn unix_ms(at: SystemTime) -> u64 {
+pub(super) fn unix_ms(at: SystemTime) -> u64 {
     let since = at.duration_since(UNIX_EPOCH).unwrap_or_default();
     u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
 }
@@ -517,6 +517,15 @@ impl Sends {
         }
     }
 
+    /// Why it fails when no try of it was answered, where the last ended in
+    /// `error`: one Discord may have from an earlier try says so.
+    pub(super) fn why_unanswered(&self, nonce: &str, error: String) -> String {
+        match lock(&self.list).entry(nonce) {
+            Some(entry) if entry.unsure => STOPPED_UNANSWERED.to_owned(),
+            _ => error,
+        }
+    }
+
     /// It waits, for `left` at most, and with `after` until then at least.
     pub(super) fn waits(&self, nonce: &str, left: Duration, after: Option<SystemTime>) {
         if let Some(entry) = lock(&self.list).entry(nonce) {
@@ -714,6 +723,13 @@ impl Keeper {
         self.sends.clone()
     }
 
+    /// What the next chat reads once this one stopped, as if the disk had
+    /// it: a test has no login's files.
+    #[cfg(test)]
+    pub(super) fn hand_over(self) -> Vec<Waiting> {
+        lock(&self.sends.list).waiting(true)
+    }
+
     /// Reads the messages the last start left unsent, which come as
     /// [`Done::Waiting`].
     pub(super) fn load(&self, done: &UnboundedSender<Done>) {
@@ -903,6 +919,33 @@ mod tests {
         sends.add(message("a", "1"), true);
         let kept = lock(&sends.list).waiting(false);
         assert_eq!(why(&kept[0]), UNANSWERED);
+    }
+
+    /// Its wait over, it failed with the connection's own error: a plain
+    /// "Not sent", at the next start too, though Discord may have it.
+    #[tokio::test]
+    async fn one_that_may_have_gone_says_so_once_its_wait_is_over() {
+        let sends = Sends::default();
+        let fail = |nonce: &str| {
+            let why = sends.why_unanswered(nonce, "No answer.".into());
+            sends.failed(nonce, &why);
+            why
+        };
+        sends.add(message("a", "1"), true);
+        sends.lost("1", Lost::Unreached);
+        assert_eq!(fail("1"), "No answer.", "nothing went");
+        sends.add(message("a", "1"), true);
+        sends.lost("1", Lost::Unsure);
+        sends.lost("1", Lost::Unreached);
+        assert_eq!(fail("1"), STOPPED_UNANSWERED);
+        let kept = lock(&sends.list).waiting(false);
+        assert_eq!(why(&kept[0]), STOPPED_UNANSWERED, "at the next start");
+        // Sent again with no connection at all, the first try still counts.
+        sends.add(message("a", "1"), true);
+        sends.lost("1", Lost::Unreached);
+        assert_eq!(fail("1"), STOPPED_UNANSWERED);
+        sends.done("1");
+        assert_eq!(fail("1"), "No answer.", "cancelled");
     }
 
     #[test]

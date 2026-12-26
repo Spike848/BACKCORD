@@ -6,6 +6,7 @@
 //! "Show results" was clicked) is kept among `revealed`, as
 //! `{item}/pick{id}` and `{item}/results`.
 
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::Action,
     chat::{ChatMessage, Poll, PollClosed},
@@ -165,9 +166,14 @@ pub fn open_poll(messages: &[std::sync::Arc<ChatMessage>], now: u64) -> bool {
     })
 }
 
-/// A poll's height, for estimates.
-pub fn estimate(poll: &Poll) -> f32 {
-    16.0 * 2.0 + 24.0 + 20.0 + poll.answers.len() as f32 * (ANSWER + 8.0) + 40.0
+/// The least room across a poll's votes, time left and buttons take one
+/// line in, in either language.
+const FOOT: f32 = 400.0;
+
+/// A poll's height with `across` to lay it out in, for estimates.
+pub fn estimate(poll: &Poll, across: f32) -> f32 {
+    let foot = if across < FOOT { 80.0 } else { 40.0 };
+    16.0 * 2.0 + 24.0 + 20.0 + poll.answers.len() as f32 * (ANSWER + 8.0) + foot
 }
 
 /// A closed poll's card's height, for estimates.
@@ -256,13 +262,14 @@ pub fn closed_view<'a>(
     .into()
 }
 
-/// A message's poll's card.
+/// A message's poll's card, with `across` to lay it out in.
 pub fn view<'a>(
     ctx: crate::ctx::Ctx<'a>,
     message: &'a ChatMessage,
     poll: &'a Poll,
+    across: f32,
 ) -> Element<'a, Message> {
-    card(ctx, message, poll, true)
+    card(ctx, message, poll, true, across)
 }
 
 /// A found message's poll's card (a pinned message's, a search's result's,
@@ -274,7 +281,7 @@ pub fn found_view<'a>(
     message: &'a ChatMessage,
     poll: &'a Poll,
 ) -> Element<'a, Message> {
-    card(ctx, message, poll, false)
+    card(ctx, message, poll, false, f32::INFINITY)
 }
 
 /// A poll's card, `interactive` in the timeline.
@@ -283,6 +290,7 @@ fn card<'a>(
     message: &'a ChatMessage,
     poll: &'a Poll,
     interactive: bool,
+    across: f32,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let item = &message.item;
@@ -431,6 +439,7 @@ fn card<'a>(
             poll,
             (closed, voted, shown, results, unverified),
             total,
+            across < FOOT,
         )
     } else {
         found_footer(ctx, closed, total)
@@ -477,6 +486,7 @@ fn poll_footer<'a>(
     poll: &Poll,
     (closed, voted, shown, results, unverified): (bool, bool, bool, bool, bool),
     total: usize,
+    narrow: bool,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let left = if closed {
@@ -503,6 +513,12 @@ fn poll_footer<'a>(
                 .size(14)
                 .color(theme.muted),
         );
+    }
+    // In a narrow column the buttons go under the votes.
+    let mut votes = None;
+    if narrow {
+        votes = Some(footer);
+        footer = row![].spacing(8).align_y(Alignment::Center);
     }
     footer = footer.push(Space::new().width(Length::Fill));
     if !results {
@@ -553,10 +569,14 @@ fn poll_footer<'a>(
         footer = footer
             .push(action(theme, label, kind, enabled.then_some(Message::Poll(event))).small());
     }
+    let footer: Element<'a, Message> = match votes {
+        Some(votes) => column![votes, footer].spacing(8).into(),
+        None => footer.into(),
+    };
     // Closing it before its time, once made sure of from the message's
     // menu.
     if ctx.state.confirm_end_poll.as_deref() != Some(item) {
-        return footer.into();
+        return footer;
     }
     let ask = column![
         crate::controls::bar(theme.line, Length::Fill, 1),

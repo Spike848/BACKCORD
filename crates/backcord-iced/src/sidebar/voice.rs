@@ -415,6 +415,8 @@ impl<'a> super::View<'a> {
         // toward another voice channel, where their menu's Move to offers
         // one.
         // With Ctrl held a press starts the list's selection box instead.
+        // The keys step onto it as onto the list's rows.
+        let name = person.name.clone();
         let mut drags = Drags::new(menu)
             .click(Message::Call(crate::call::Event::Click(
                 room.clone(),
@@ -426,8 +428,12 @@ impl<'a> super::View<'a> {
                 Message::Arrange(crate::arrange::Event::Take(room.clone(), user.clone()))
             });
         }
+        let drags = self
+            .keyed(name, false, Some(Message::Side(Event::PressKeyed)))
+            .round(4.0, -1.0)
+            .wrap(drags);
         if !person.elsewhere {
-            return drags.into();
+            return drags;
         }
         // This account, in the call from another client.
         tooltip(

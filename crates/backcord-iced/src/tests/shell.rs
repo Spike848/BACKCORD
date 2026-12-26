@@ -51,6 +51,17 @@ fn heard(app: &mut App, heard: Heard) {
     let _ = app.update(Message::Shell(Event::Heard(heard)));
 }
 
+/// What the thread that writes files says is a notice of the window's.
+#[test]
+fn what_couldnt_be_kept_is_told_as_a_notice() {
+    let (mut app, _folder) = preview();
+    heard(&mut app, Heard::Notice("It couldn't be saved yet."));
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("It couldn't be saved yet.")
+    );
+}
+
 /// The window draws its own title bar.
 fn own_bar(app: &mut App) {
     app.shell.own_title_bar = true;

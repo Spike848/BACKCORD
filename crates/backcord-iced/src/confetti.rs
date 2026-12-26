@@ -3,7 +3,10 @@
 //! words chosen. Drawn over everything without taking a click, for a few
 //! seconds, and not while moving pictures are still.
 
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use iced::{
     Color, Element, Length, Point, Rectangle, Size, Theme,
@@ -13,11 +16,13 @@ use iced::{
     },
     window,
 };
+use iced_wgpu::swap::Shape;
 
 use crate::{
     app::{App, Message},
     layout::Prefs,
     settings::view_extras_page::{self, ViewExtras, is_on},
+    widgets::parts::{self, Painted},
 };
 
 type Renderer = iced::Renderer;
@@ -106,9 +111,56 @@ pub fn piece(n: usize, seconds: f32, size: Size) -> (Point, Size, u32) {
     (Point::new(x, y), Size::new(width, height), colour)
 }
 
-/// The burst, drawn over the window without taking its clicks.
+/// The burst, drawn over the window without taking its clicks, each frame of
+/// it with nothing else drawn ([`parts`]).
+#[derive(Clone, Copy)]
 struct Confetti {
     start: Instant,
+}
+
+/// When it was last drawn, and its part.
+#[derive(Default)]
+struct Falls {
+    now: Option<Instant>,
+    key: parts::Key,
+}
+
+impl Confetti {
+    /// Whether it still falls at `now`.
+    fn falls(self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start) < LASTS
+    }
+
+    /// The pieces over `bounds` at `now`; those out of it, and all once it's
+    /// over, clear.
+    fn shapes(self, bounds: Rectangle, now: Instant) -> Vec<Shape> {
+        let seconds = now.saturating_duration_since(self.start).as_secs_f32();
+        // They fade over the last half second.
+        let left = (LASTS.as_secs_f32() - seconds).clamp(0.0, 0.5) * 2.0;
+        let shown = |n: usize| {
+            let (at, size, colour) = piece(n, seconds, bounds.size());
+            let quad = renderer::Quad {
+                bounds: Rectangle::new(
+                    Point::new(
+                        bounds.x + at.x - size.width / 2.0,
+                        bounds.y + at.y - size.height / 2.0,
+                    ),
+                    size,
+                ),
+                border: iced::Border::default().rounded(1.0),
+                // As wide as it flutters, not a whole pixel more or less.
+                snap: false,
+                ..Default::default()
+            };
+            let out = at.y < -size.height || at.y > bounds.height + size.height;
+            let ink = Color {
+                a: if out { 0.0 } else { left },
+                ..crate::style::hex(colour)
+            };
+            Shape::Quad(quad, ink.into())
+        };
+        (0..PIECES).map(shown).collect()
+    }
 }
 
 impl Widget<Message, Theme, Renderer> for Confetti {
@@ -117,7 +169,11 @@ impl Widget<Message, Theme, Renderer> for Confetti {
     }
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::stateless()
+        tree::Tag::of::<Falls>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Falls::default())
     }
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
@@ -126,7 +182,7 @@ impl Widget<Message, Theme, Renderer> for Confetti {
 
     fn update(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         event: &iced::Event,
         _layout: Layout<'_>,
         _cursor: mouse::Cursor,
@@ -135,16 +191,18 @@ impl Widget<Message, Theme, Renderer> for Confetti {
         shell: &mut iced::advanced::Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-            && self.start.elapsed() < LASTS
-        {
-            shell.request_redraw_at(crate::video::next_frame(*now));
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+            let falls = tree.state.downcast_mut::<Falls>();
+            falls.now = Some(*now);
+            if self.falls(*now) {
+                parts::asks(&falls.key, shell, *now, crate::video::next_frame(*now));
+            }
         }
     }
 
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut Renderer,
         _theme: &Theme,
         _style: &renderer::Style,
@@ -152,38 +210,22 @@ impl Widget<Message, Theme, Renderer> for Confetti {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        use iced::advanced::Renderer as _;
-        let elapsed = self.start.elapsed();
-        if elapsed >= LASTS {
+        let falls = tree.state.downcast_ref::<Falls>();
+        let now = falls.now.unwrap_or_else(Instant::now);
+        if !self.falls(now) {
             return;
         }
-        let seconds = elapsed.as_secs_f32();
-        // They fade over the last half second.
-        let left = (LASTS.as_secs_f32() - seconds).min(0.5) * 2.0;
-        let bounds = layout.bounds();
-        for n in 0..PIECES {
-            let (at, size, colour) = piece(n, seconds, bounds.size());
-            if at.y < -size.height || at.y > bounds.height + size.height {
-                continue;
-            }
-            let ink = crate::style::hex(colour);
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle::new(
-                        Point::new(
-                            bounds.x + at.x - size.width / 2.0,
-                            bounds.y + at.y - size.height / 2.0,
-                        ),
-                        size,
-                    ),
-                    border: iced::Border::default().rounded(1.0),
-                    // As wide as it flutters, not a whole pixel more or less.
-                    snap: false,
-                    ..Default::default()
-                },
-                Color { a: left, ..ink },
-            );
-        }
+        let (burst, bounds) = (*self, layout.bounds());
+        parts::draw(&falls.key, renderer, burst.shapes(bounds, now), || {
+            Rc::new(move |now| Painted {
+                shapes: burst.shapes(bounds, now),
+                // Over, the window is drawn once without it.
+                due: burst
+                    .falls(now)
+                    .then(|| parts::due(now, crate::video::next_frame(now)))
+                    .flatten(),
+            })
+        });
     }
 }
 
@@ -206,6 +248,24 @@ mod tests {
         );
         assert!(says("GG wp", words(&prefs)));
         assert!(!says("congrats", words(&prefs)));
+    }
+
+    #[test]
+    fn a_burst_falls_with_no_whole_frame_until_its_over() {
+        use crate::widgets::parts::rehearsal::Rehearsal;
+        let start = Instant::now();
+        let burst: Element<'_, Message> = Element::new(Confetti { start });
+        let mut window = Rehearsal::default();
+        let drawn = window.draws(burst, Size::new(800.0, 600.0), None);
+        assert_eq!(drawn.whole, window::RedrawRequest::Wait);
+        assert!(drawn.parts.is_some(), "it falls");
+        for frame in 1..=3 {
+            let now = drawn.now + Duration::from_secs(1) * frame;
+            let (new, next) = window.frame(now).expect("no whole frame");
+            assert_eq!(new[0].len(), PIECES);
+            assert!(next.is_some(), "it goes on");
+        }
+        assert!(window.frame(start + LASTS).is_none(), "drawn once without");
     }
 
     #[test]

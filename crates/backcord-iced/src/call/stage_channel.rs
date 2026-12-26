@@ -34,6 +34,12 @@ use crate::{
 /// The bar over the tiles, and the audience's row under them.
 pub const BAR: f32 = 56.0;
 pub const AUDIENCE: f32 = 156.0;
+/// What each line more over the audience adds to it, in a narrow call.
+const HEAD_LINE: f32 = 30.0;
+/// Under these widths of the call its words don't fit in Italian: some
+/// buttons are icons, then all but those an invitation asks for.
+const NARROW: f32 = 700.0;
+const TIGHT: f32 = 480.0;
 /// What an error under the bar's line adds to it.
 const ERROR: f32 = 32.0;
 /// How wide each of the audience is, their name cut to it.
@@ -149,15 +155,64 @@ fn bar_height(app: &App) -> f32 {
 
 /// How much of the call's height the stage's bar and audience take.
 pub fn height(app: &App) -> f32 {
-    if shown(app).is_none() {
+    let Some(shown) = shown(app) else {
         return 0.0;
-    }
+    };
     bar_height(app)
-        + if audience(app).is_empty() && !welcome(app) {
+        + if welcome(app) {
+            AUDIENCE
+        } else if audience(app).is_empty() {
             0.0
         } else {
-            AUDIENCE
+            audience_height(app, shown.moderator)
         }
+}
+
+/// How wide the call is: the conversation's column, less its chat.
+fn width(app: &App) -> f32 {
+    let column = crate::conversation::column_width(app.window.width, &app.layout);
+    if app.client.state().voice_chat {
+        column - crate::call::stage::voice_chat_beside(column)
+    } else {
+        column
+    }
+}
+
+/// How many lines the audience's count, requests, tick and search take.
+fn head_lines(app: &App, moderator: bool) -> u8 {
+    match (width(app), moderator) {
+        (width, true) if width < TIGHT => 3,
+        (width, _) if width < TIGHT => 2,
+        (width, true) if width < NARROW => 2,
+        _ => 1,
+    }
+}
+
+fn audience_height(app: &App, moderator: bool) -> f32 {
+    AUDIENCE + f32::from(head_lines(app, moderator) - 1) * HEAD_LINE
+}
+
+/// One of the bar's buttons: `label` in words, or under the pointer on its
+/// `icon`.
+fn choice<'a>(
+    app: &'a App,
+    icon: Option<Icon>,
+    label: &'static str,
+    kind: Kind,
+    press: Option<Message>,
+) -> Element<'a, Message> {
+    match icon {
+        Some(icon) => {
+            let danger = matches!(kind, Kind::Danger);
+            let button = app.ctx().look.icon_button(icon, label, press);
+            if danger {
+                button.danger(None).into()
+            } else {
+                button.into()
+            }
+        }
+        None => action(&app.theme, label, kind, press).into(),
+    }
 }
 
 /// Welcome to Stages! shows: this account is in a stage's audience for the
@@ -302,7 +357,9 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
             .size(12)
             .color(theme.muted),
         );
-        if editor.starting && shown.may_notify {
+        // Gone live meanwhile, it's the topic that changes.
+        let starting = editor.starting && shown.topic.is_none();
+        if starting && shown.may_notify {
             line = line.push(tick(
                 app,
                 editor.notify,
@@ -318,7 +375,7 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
         ));
         line = line.push(action(
             theme,
-            if editor.starting {
+            if starting {
                 tr("Start Stage")
             } else {
                 tr("Save")
@@ -327,7 +384,21 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
             editor.ready().then(|| stage(StageEvent::SaveTopic)),
         ));
     } else {
+        let width = width(app);
+        let tight = width < TIGHT;
+        let invited = shown.role == StageRole::Invited;
+        // Even as icons the rest would leave its answers no width: it comes
+        // back once the invitation is answered.
+        let alone = tight && invited;
+        // An invitation's words and answers need the room.
+        let small = |icon: Icon| (invited || width < NARROW).then_some(icon);
+        let least = |icon: Icon| tight.then_some(icon);
         let words: Element<'_, Message> = match &shown.topic {
+            _ if alone => backcord_iced_kit::elide::elide(tr("You're invited to speak."))
+                .size(14)
+                .font(BOLD)
+                .color(ink)
+                .into(),
             Some(topic) => column![
                 backcord_iced_kit::elide::elide(topic.clone())
                     .size(16)
@@ -353,32 +424,35 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
             .into(),
         };
         line = line.push(container(words).width(Length::Fill).clip(true));
-        if shown.topic.is_some() {
+        if shown.topic.is_some() && !alone {
             line = line.push(app.ctx().look.icon_button(
                 Icon::UserPlus,
                 tr("Invite friends to Stage"),
                 stage(StageEvent::InviteFriends),
             ));
         }
-        if shown.moderator {
+        if shown.moderator && !alone {
             match shown.topic {
                 Some(_) => {
-                    line = line.push(action(
-                        theme,
+                    line = line.push(choice(
+                        app,
+                        small(Icon::Pencil),
                         tr("Edit Topic"),
                         Kind::Plain,
                         Some(stage(StageEvent::EditTopic(true))),
                     ));
-                    line = line.push(action(
-                        theme,
+                    line = line.push(choice(
+                        app,
+                        small(Icon::X),
                         tr("End Stage"),
                         Kind::Danger,
                         Some(stage(StageEvent::End)),
                     ));
                 }
                 None => {
-                    line = line.push(action(
-                        theme,
+                    line = line.push(choice(
+                        app,
+                        least(Icon::Stage),
                         tr("Start Stage"),
                         Kind::Primary,
                         Some(stage(StageEvent::EditTopic(true))),
@@ -388,12 +462,14 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
         }
         match shown.role {
             StageRole::Invited => {
-                line = line.push(
-                    text(tr("You're invited to speak."))
-                        .size(14)
-                        .font(BOLD)
-                        .color(ink),
-                );
+                if !tight {
+                    line = line.push(
+                        text(tr("You're invited to speak."))
+                            .size(14)
+                            .font(BOLD)
+                            .color(ink),
+                    );
+                }
                 line = line.push(action(
                     theme,
                     tr("Decline"),
@@ -408,32 +484,36 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
                 ));
             }
             StageRole::Audience { .. } if shown.moderator => {
-                line = line.push(action(
-                    theme,
+                line = line.push(choice(
+                    app,
+                    least(Icon::Mic),
                     tr("Become a Speaker"),
                     Kind::Primary,
                     Some(stage(StageEvent::Speak)),
                 ));
             }
             StageRole::Audience { hand: true } => {
-                line = line.push(action(
-                    theme,
+                line = line.push(choice(
+                    app,
+                    least(Icon::X),
                     tr("Lower Hand"),
                     Kind::Plain,
                     Some(stage(StageEvent::Hand(false))),
                 ));
             }
             StageRole::Audience { hand: false } => {
-                line = line.push(action(
-                    theme,
+                line = line.push(choice(
+                    app,
+                    least(Icon::Hand),
                     tr("Request to Speak"),
                     Kind::Primary,
                     shown.may_request.then(|| stage(StageEvent::Hand(true))),
                 ));
             }
             StageRole::Speaker => {
-                line = line.push(action(
-                    theme,
+                line = line.push(choice(
+                    app,
+                    least(Icon::Headphones),
                     tr("Move to Audience"),
                     Kind::Plain,
                     Some(stage(StageEvent::ToAudience)),
@@ -518,7 +598,16 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
             .color(theme.live),
         );
     }
-    head = head.push(Space::new().width(Length::Fill));
+    // The tick and the search each go on a line of their own as the call
+    // leaves no room beside the count.
+    let lines = head_lines(app, shown.moderator);
+    let mut heads = column![].spacing(6);
+    if lines > 1 {
+        heads = heads.push(head);
+        head = row![].spacing(12).align_y(Alignment::Center);
+    } else {
+        head = head.push(Space::new().width(Length::Fill));
+    }
     if shown.moderator {
         head = head.push(tick(
             app,
@@ -528,6 +617,12 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
                 !shown.everyone_requests,
             ))),
         ));
+    }
+    if lines > 2 {
+        heads = heads.push(head);
+        head = row![].spacing(12).align_y(Alignment::Center);
+    } else if lines > 1 {
+        head = head.push(Space::new().width(Length::Fill));
     }
     head = head.push(
         field(
@@ -543,6 +638,7 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
         .width(180)
         .on_input(|typed| stage(StageEvent::Search(typed))),
     );
+    heads = heads.push(head);
     let mut list = row![].spacing(12).align_y(Alignment::Start);
     if people.is_empty() {
         list = list.push(
@@ -627,7 +723,9 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
                         tr("Move to Audience"),
                         Kind::Ghost,
                         Some(stage(StageEvent::MoveToAudience(person.id.clone()))),
-                    ),
+                    )
+                    .small()
+                    .height(44.0),
                 ]
                 .spacing(4)
                 .width(FACE + 24.0)
@@ -638,14 +736,14 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
     Some(
         container(
             column![
-                head,
+                heads,
                 scrollable(list)
                     .direction(scrollable::Direction::Horizontal(crate::widgets::no_bar(),)),
             ]
             .spacing(6),
         )
         .padding([8, 16])
-        .height(AUDIENCE)
+        .height(audience_height(app, shown.moderator))
         .width(Length::Fill)
         .clip(true)
         .into(),

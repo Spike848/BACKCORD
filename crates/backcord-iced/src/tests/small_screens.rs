@@ -172,6 +172,7 @@ fn settings_words_stay_in_the_smallest_window() {
         Section::Accessibility,
         Section::Messages,
         Section::About,
+        Section::Help,
     ] {
         let _ = app.update(Message::Settings(Event::Open(section)));
         let _ = app.sync();
@@ -569,6 +570,26 @@ fn a_dialogs_foot_stays_in_a_short_window() {
         foot.height > 10.0 && foot.y + foot.height <= 180.5,
         "{foot:?}"
     );
+}
+
+/// The chat beside a server's member list, in a window 1000 wide.
+#[test]
+fn a_polls_vote_keeps_its_words_in_a_narrow_chat() {
+    let (app, _folder) = super::polls::with_poll(false);
+    let _italian = i18n::italian_here();
+    let message = app.client.state().messages.last().expect("the poll");
+    let mut poll = message.poll.clone().expect("the poll");
+    poll.expiry = Some(app.ctx().minute + 23 * 3600);
+    for across in [239.0, 600.0] {
+        let view = crate::polls::view(app.ctx(), message, &poll, across);
+        let shown = within(view, across);
+        for label in ["Mostra risultati", "Vota"] {
+            assert!(
+                shown.iter().any(|(content, _)| content == label),
+                "{label} in {across}: {shown:?}"
+            );
+        }
+    }
 }
 
 #[test]

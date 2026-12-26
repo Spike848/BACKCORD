@@ -51,8 +51,14 @@ pub struct Instance {
 }
 
 /// Starts BACKCORD on `root`. With another running there and `alone`, hands
-/// this start to it, which shows its window unless `background`.
-pub fn claim(root: &Path, alone: bool, background: bool, link: Option<String>) -> Start {
+/// this start to it, which shows its window unless `background`. `alone` is
+/// asked only then: the settings it reads are the window's to read, once.
+pub fn claim(
+    root: &Path,
+    alone: impl FnOnce() -> bool,
+    background: bool,
+    link: Option<String>,
+) -> Start {
     claim_with(
         root,
         alone,
@@ -78,7 +84,12 @@ pub fn set_restarted(restarted: bool) {
     WAITS.store(restarted, Ordering::Relaxed);
 }
 
-fn claim_with(root: &Path, alone: bool, background: bool, launch: Launch) -> Start {
+fn claim_with(
+    root: &Path,
+    alone: impl FnOnce() -> bool,
+    background: bool,
+    launch: Launch,
+) -> Start {
     let lock = std::fs::create_dir_all(root).and_then(|()| {
         File::options()
             .create(true)
@@ -104,6 +115,7 @@ fn claim_with(root: &Path, alone: bool, background: bool, launch: Launch) -> Sta
             held = lock.try_lock();
         }
     }
+    let alone = matches!(held, Err(std::fs::TryLockError::WouldBlock)) && alone();
     match held {
         Ok(()) => {
             let listener = Listener::bind(root);
@@ -719,13 +731,14 @@ mod tests {
     #[test]
     fn a_start_the_first_does_not_answer_ends() {
         let root = tempfile::tempdir().unwrap();
-        let Start::Run(_first) = claim_with(root.path(), true, false, Launch::default()) else {
+        let unasked = || -> bool { unreachable!("nobody else runs there") };
+        let Start::Run(_first) = claim_with(root.path(), unasked, false, Launch::default()) else {
             panic!("the first start runs");
         };
         // As when the first is stuck, or its socket was deleted.
         std::fs::remove_file(socket(root.path())).unwrap();
         assert!(matches!(
-            claim_with(root.path(), true, false, Launch::default()),
+            claim_with(root.path(), || true, false, Launch::default()),
             Start::Unreachable
         ));
     }
@@ -733,14 +746,15 @@ mod tests {
     #[test]
     fn a_later_start_shows_the_first_window() {
         let root = tempfile::tempdir().unwrap();
-        let Start::Run(mut first) = claim_with(root.path(), true, false, Launch::default()) else {
+        let Start::Run(mut first) = claim_with(root.path(), || true, false, Launch::default())
+        else {
             panic!("the first start runs");
         };
         let requests = opened(&mut first);
         assert!(matches!(
             claim_with(
                 root.path(),
-                true,
+                || true,
                 false,
                 launch(Some("token-1"), Some("https://discord.com/channels/10/11"))
             ),
@@ -752,17 +766,18 @@ mod tests {
             launch(Some("token-1"), Some("https://discord.com/channels/10/11"))
         );
         assert!(matches!(
-            claim_with(root.path(), true, false, Launch::default()),
+            claim_with(root.path(), || true, false, Launch::default()),
             Start::Handed
         ));
         assert_eq!(requests.recv_timeout(wait).unwrap(), Launch::default());
         // Starting at sign-in leaves the running one as it is.
         assert!(matches!(
-            claim_with(root.path(), true, true, Launch::default()),
+            claim_with(root.path(), || true, true, Launch::default()),
             Start::Handed
         ));
         // Allowed, another runs beside the first, without listening.
-        let Start::Run(another) = claim_with(root.path(), false, false, Launch::default()) else {
+        let Start::Run(another) = claim_with(root.path(), || false, false, Launch::default())
+        else {
             panic!("allowed, a later start runs");
         };
         assert!(another._lock.is_none() && another.listener.is_none());
@@ -774,7 +789,7 @@ mod tests {
             "the first lets go of its socket"
         );
         assert!(matches!(
-            claim_with(root.path(), true, false, Launch::default()),
+            claim_with(root.path(), || true, false, Launch::default()),
             Start::Run(Instance {
                 _lock: Some(_),
                 listener: Some(_)

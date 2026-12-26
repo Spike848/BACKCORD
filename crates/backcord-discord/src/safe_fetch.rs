@@ -212,6 +212,8 @@ pub fn builder(redirects: usize) -> ClientBuilder {
         .redirect(Policy::custom(move |attempt| {
             if attempt.previous().len() > redirects {
                 attempt.error("too many redirects")
+            } else if crate::net::leaves_https(attempt.previous().last(), attempt.url()) {
+                attempt.error("a redirect from HTTPS to HTTP")
             } else if public_url(attempt.url()) {
                 attempt.follow()
             } else {

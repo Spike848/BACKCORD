@@ -407,4 +407,6 @@ mod slash_commands;
 mod stage;
 mod threads;
 mod timeline;
+#[cfg(feature = "discord")]
+mod unfinished;
 mod unread;

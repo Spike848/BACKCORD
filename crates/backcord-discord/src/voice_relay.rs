@@ -259,6 +259,8 @@ async fn connect_with(
     port: u16,
     ssrc: u32,
 ) -> Result<(UdpSocket, Option<Relay>, (IpAddr, u16))> {
+    // UDP asks no client that would refuse: never with the network closed.
+    crate::net::open_network()?;
     if let Some((mode, server)) = wanted {
         let voice = SocketAddr::new(ip, port);
         let relayed = async {

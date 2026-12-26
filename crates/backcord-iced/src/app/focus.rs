@@ -101,10 +101,15 @@ pub fn menu() -> Task<Message> {
     iced::advanced::widget::operate(Where::default()).map(Message::MenuKey)
 }
 
-/// Space or Enter on the link with the keys: a press of the mouse on it,
-/// whose place in the window it finds first.
+/// Space or Enter on the link with the keys, or on a row whose card opens
+/// where it's pressed: a press of the mouse on it, whose place in the window
+/// it finds first.
 pub fn follow() -> Task<Message> {
-    iced::advanced::widget::operate(Where::default()).map(Message::LinkKey)
+    let start = Where {
+        start: true,
+        ..Where::default()
+    };
+    iced::advanced::widget::operate(start).map(Message::LinkKey)
 }
 
 /// Tells a screen reader what opened over the window: `name`, or the
@@ -537,7 +542,8 @@ impl Operation for Find {
             return;
         };
         let popup = *id == Id::new(POPUP);
-        // A context menu has the keys to itself, with none to go among.
+        // A context menu has the keys to itself: its rows are lit by them,
+        // and only its quick reactions and sliders are gone among.
         if popup
             || [DIMMED, START, MENU]
                 .iter()
@@ -723,6 +729,8 @@ struct Where {
     /// The scrollables met: what shows of each, what's in it, how far it's
     /// scrolled.
     views: Vec<(Rectangle, Rectangle, Vector)>,
+    /// By its start, as a link's: what's at a row's end has its own press.
+    start: bool,
     /// Past the window's content: the title bar's, which open no menu.
     past: bool,
     /// The control about to be met.
@@ -736,7 +744,7 @@ impl Where {
     /// isn't on it there.
     fn seen(&self, bounds: Rectangle, role: Role) -> Option<Point> {
         let half = bounds.width / 2.0;
-        let along = if role == Role::Link {
+        let along = if self.start || role == Role::Link {
             half.min(LINK_IN)
         } else {
             half

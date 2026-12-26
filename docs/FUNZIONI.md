@@ -1,4 +1,4 @@
-# Tutte le funzioni (691)
+# Tutte le funzioni (692)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa. [Torna alla pagina principale](../README.md).
 
@@ -436,8 +436,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Tray e notifiche** | Resta nell'area di notifica, con Modalità concentrazione e notifiche desktop. |
 | **Impostazioni comprimibili** | I gruppi del menu e le sezioni di ogni pagina delle Impostazioni si chiudono e si riaprono con un clic sul titolo; lo stato resta salvato. |
 | **Ricerca nelle impostazioni** | Trova ogni riga e ogni plug-in per nome, in italiano e in inglese, anche scritto male, e ti porta sul punto giusto. |
+| **Aiuto** | Nelle Impostazioni: scrivi cosa vuoi fare e ti dice quale impostazione, plug-in o scorciatoia lo fa, che cos'è e dov'è, con un pulsante che ti ci porta. Per chi viene da Discord: cosa arriva con l'account, cosa reimpostare e dove si trovano le cose. |
 | **Guida al primo avvio** | Quattro passi per scegliere l'aspetto, cosa vedono gli altri e come parli in chiamata. |
-| **Tutto da tastiera** | F6 passa tra le parti della finestra, e nelle Impostazioni tra l'elenco e la pagina; le frecce e Tab scelgono, Invio preme: un contorno mostra dove sei. |
+| **Tutto da tastiera** | F6 passa tra le parti della finestra, e nelle Impostazioni tra l'elenco e la pagina; le frecce e Tab scelgono, Invio preme: un contorno mostra dove sei. Anche nel selettore di emoji, GIF e adesivi, e nelle reazioni rapide e nei volumi dei menu. |
 | **Modalità daltonici** | In Accessibilità: stati, codice aggiunto e tolto e livelli prendono colori diversi tra loro per ogni tipo di daltonismo, e i pallini di stato una forma ciascuno. Spenta di base. |
 | **Carattere di facile lettura** | In Accessibilità: il testo della finestra in Open Sans, già dentro BACKCORD. Spento di base. |
 | **Leggi i nuovi messaggi al lettore di schermo** | In Accessibilità: con l'Assistente vocale, NVDA o JAWS attivo, i messaggi che arrivano nella conversazione aperta vengono letti dalla sua voce. Spento di base. |

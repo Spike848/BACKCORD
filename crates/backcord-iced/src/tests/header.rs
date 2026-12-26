@@ -57,6 +57,42 @@ fn pinned_messages_show_under_their_button_and_a_click_jumps_and_closes_them() {
     assert!(!shows(&app, "Pinned Messages"));
 }
 
+/// A pin Mass Mention Shield covers in the chat is covered on its card,
+/// until it's shown there or the shield is off.
+#[test]
+fn a_pin_covered_in_the_chat_is_covered_on_its_card() {
+    use backcord_core::mention::{Mentioned, Target};
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        let room = state.selected.clone().expect("an open room");
+        state.pins = Some(Pins {
+            room,
+            messages: Some(Ok(vec![ChatMessage {
+                mentions: vec![Mentioned {
+                    text: "@everyone".into(),
+                    target: Target::Everyone,
+                    color: None,
+                    at: vec![],
+                }],
+                ..said("p0", "Pinned rules of the place")
+            }])),
+            ..Default::default()
+        });
+    });
+    let (line, words) = (
+        "Hidden by Mass Mention Shield.",
+        "Pinned rules of the place",
+    );
+    assert!(shows(&app, line) && !shows(&app, words));
+    let key = crate::message::cover_key("p0", "shield");
+    app.timeline.revealed.insert(key.clone());
+    assert!(!shows(&app, line) && shows(&app, words));
+    app.timeline.revealed.remove(&key);
+    let on = &mut app.layout.prefs.mp5_on;
+    on.insert("mention_shield".into(), false);
+    assert!(!shows(&app, line) && shows(&app, words));
+}
+
 /// Pins past the first fifty wait behind Show more, and pins that couldn't
 /// load can be asked for again.
 #[test]
@@ -712,6 +748,10 @@ fn what_files_here_have_shows_over_discords_results() {
     let _ = app.sync();
     assert!(shows(&app, "In files on this PC") && shows(&app, "notes.txt"));
     assert!(shows(&app, "Nothing in the messages kept on this PC."));
+    assert!(
+        top(&app, "notes.txt") < top(&app, "On this PC"),
+        "the file's card isn't under the heading that says nothing's there"
+    );
     app.client.apply(Core::Found {
         place: "discord:10".into(),
         query: "plan".into(),
@@ -744,6 +784,94 @@ fn what_files_here_have_shows_over_discords_results() {
     assert_eq!(app.searching.found(), 1, "Discord's own alone");
     prefs_off(&mut app);
     assert!(!backcord_core::extras::search_files_here(), "never alone");
+    backcord_core::extras::set_search_files_here(false);
+}
+
+/// Where the text reading `text` starts, from the window's top.
+fn top(app: &crate::app::App, text: &str) -> f32 {
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let found = ui.find(text).expect("the text is there");
+    found.visible_bounds().expect("in view").y
+}
+
+/// Search Inside Files, when Discord found nothing: the title counts the
+/// file, and its line is covered as its message is in the chat.
+#[test]
+fn a_files_result_is_counted_and_its_line_covered() {
+    use crate::search::Event;
+    use backcord_core::{
+        chat::{Event as Core, FileHit, FilesFound, SearchSort, Searched},
+        mention::{Mentioned, Target},
+    };
+    super::install_fonts();
+    let (mut app, _folder) = in_general();
+    // After the start, which sets them as `layout.json` has them.
+    backcord_core::extras::set_search_here(true);
+    backcord_core::extras::set_search_files_here(true);
+    app.searching.text = "plan".into();
+    let _ = app.update(Message::Search(Event::Search));
+    app.client.apply(Core::FoundKept {
+        place: "discord:10".into(),
+        query: "plan".into(),
+        sort: SearchSort::Newest,
+        total: 0,
+        hits: vec![],
+        words: "plan".into(),
+        files: FilesFound {
+            total: 1,
+            hits: vec![FileHit {
+                hit: SearchHit {
+                    room: "discord:10:11".into(),
+                    message: ChatMessage {
+                        mentions: vec![Mentioned {
+                            text: "@everyone".into(),
+                            target: Target::Everyone,
+                            color: None,
+                            at: vec![0],
+                        }],
+                        ..said("d:7", "@everyone here it is")
+                    },
+                    thread: None,
+                },
+                name: "spider.txt".into(),
+                line: "the plan".into(),
+            }],
+        },
+    });
+    app.client.apply(Core::Found {
+        place: "discord:10".into(),
+        query: "plan".into(),
+        sort: SearchSort::Newest,
+        offset: 0,
+        result: Ok(Searched::Page {
+            total: 0,
+            hits: vec![],
+            words: "plan".into(),
+            indexing_older: false,
+        }),
+    });
+    let _ = app.sync();
+    assert!(shows(&app, "1 Result") && !shows(&app, "No Results"));
+
+    // Mass Mention Shield, on until turned off; shown in the chat, or off,
+    // the line shows here too.
+    let shield = "Line hidden by Mass Mention Shield.";
+    assert!(shows(&app, shield));
+    let key = crate::message::cover_key("d:7", "shield");
+    app.timeline.revealed.insert(key.clone());
+    assert!(!shows(&app, shield));
+    app.timeline.revealed.remove(&key);
+    let on = &mut app.layout.prefs.mp5_on;
+    on.insert("mention_shield".into(), false);
+    assert!(!shows(&app, shield));
+
+    let trigger = "Line hidden by Trigger Warning.";
+    app.layout.prefs.trigger_words = Some("spider".into());
+    assert!(!shows(&app, trigger), "off");
+    app.layout.prefs.trigger_warning = Some(true);
+    assert!(shows(&app, trigger));
+    prefs_off(&mut app);
     backcord_core::extras::set_search_files_here(false);
 }
 

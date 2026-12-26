@@ -251,6 +251,7 @@ impl Tracker {
     fn conversation_inputs(&self, private: &Private, marks: Marks, names: &Names) -> u64 {
         let mut hasher = DefaultHasher::new();
         (private, marks).hash(&mut hasher);
+        self.unreads.behind(PRIVATE, &private.id).hash(&mut hasher);
         // Local avatars (User PFP, Edit Users) change only these counters.
         (crate::people_plus::generation(), crate::larp::generation()).hash(&mut hasher);
         for user in &private.recipients {
@@ -399,6 +400,7 @@ impl Tracker {
             last_read,
             last_message: self.unreads.last_message(&private.id),
             muted,
+            behind: muted && !private.spam && self.unreads.behind(PRIVATE, &private.id),
             call,
             ringing,
             presence: known.map(|known| known.presence),
@@ -926,6 +928,45 @@ mod tests {
         );
         assert_eq!(tracker.snapshot().conversations.len(), 1);
         assert_eq!(tracker.kept.conversations.len(), 1);
+    }
+
+    /// Muted, a channel and a DM show nothing unread but say there is
+    /// something to read, until it's read.
+    #[test]
+    fn a_muted_place_says_it_has_something_to_read() {
+        let ready = json!({
+            "user": {"id": "1"},
+            "users": [{"id": "2", "username": "ann"}],
+            "guilds": [{"id": "10", "properties": {"name": "One"},
+                "channels": [{"id": "11", "name": "general", "type": 0, "position": 0,
+                              "last_message_id": "800"}]}],
+            "private_channels": [
+                {"id": "20", "type": 1, "recipient_ids": ["2"], "last_message_id": "800"},
+            ],
+            "read_state": {"entries": [
+                {"id": "11", "last_message_id": "700", "mention_count": 0},
+                {"id": "20", "last_message_id": "700", "mention_count": 1},
+            ]},
+            "user_guild_settings": {"entries": [
+                {"guild_id": "10", "channel_overrides": [{"channel_id": "11", "muted": true}]},
+                {"guild_id": null, "channel_overrides": [{"channel_id": "20", "muted": true}]},
+            ]},
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let marks = |tracker: &mut Tracker| {
+            let snapshot = tracker.snapshot();
+            let channel = snapshot.servers[0].text_channels().next().unwrap().marks;
+            let dm = &snapshot.conversations[0];
+            [(channel.unread, channel.behind), (dm.unread, dm.behind)]
+        };
+        assert_eq!(marks(&mut tracker), [(false, true); 2]);
+        for channel in ["11", "20"] {
+            tracker.apply(
+                &Event::MessageAck,
+                &json!({"channel_id": channel, "message_id": "800", "mention_count": 0}),
+            );
+        }
+        assert_eq!(marks(&mut tracker), [(false, false); 2]);
     }
 
     #[test]

@@ -1647,12 +1647,15 @@ pub(crate) fn put_as(
     bytes: &[u8],
 ) -> Result<String, String> {
     let fresh = root.join(format!("new-{name}.{extension}"));
-    if let Err(error) = std::fs::write(&fresh, bytes) {
+    let target = root.join(format!("{name}.{extension}"));
+    // In its place before the one before goes: one that can't be leaves it.
+    let written = std::fs::write(&fresh, bytes).and_then(|()| std::fs::rename(&fresh, &target));
+    if let Err(error) = written {
         std::fs::remove_file(&fresh).ok();
+        backcord_core::backcord_discord::kept_file::note(&target, &error);
         return Err(error.to_string());
     }
-    let target = clear_as(root, name, extension);
-    std::fs::rename(&fresh, &target).map_err(|error| error.to_string())?;
+    clear_others(root, name, &target);
     Ok(target.to_string_lossy().into_owned())
 }
 
@@ -1682,21 +1685,21 @@ pub(crate) fn picture_extension(path: &Path) -> Result<String, String> {
         .ok_or_else(|| "not a picture BACKCORD reads".to_owned())
 }
 
-/// Removes the data folder's `name.*` and says where `name.extension` goes.
-fn clear_as(root: &Path, name: &str, extension: &str) -> PathBuf {
+/// Removes the data folder's `name.*` but `kept`.
+fn clear_others(root: &Path, name: &str, kept: &Path) {
     if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.flatten() {
             if entry
                 .file_name()
                 .to_str()
                 .is_some_and(|file| file.starts_with(&format!("{name}.")))
+                && entry.path() != kept
                 && let Err(error) = std::fs::remove_file(entry.path())
             {
                 tracing::debug!(%error, "could not remove the old background");
             }
         }
     }
-    root.join(format!("{name}.{extension}"))
 }
 
 /// The look beside a theme's colours, as Export writes it: neon, on the
@@ -2322,6 +2325,11 @@ mod tests {
         std::fs::create_dir(root.join("new-backdrop.gif")).expect("in the way");
         assert!(put_as(root, FILE, "gif", b"new").is_err());
         assert_eq!(std::fs::read(&put).expect("still there"), b"cat");
+        // A folder where it goes: the one before went with it.
+        std::fs::create_dir_all(root.join("backdrop.png").join("full")).expect("in the way");
+        assert!(put_as(root, FILE, "png", b"new").is_err());
+        assert_eq!(std::fs::read(&put).expect("still there"), b"cat");
+        assert!(!root.join("new-backdrop.png").exists());
     }
 
     /// BACKDOOR's own background reads as the picture it is, and goes in

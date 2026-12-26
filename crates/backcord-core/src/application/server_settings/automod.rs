@@ -185,6 +185,9 @@ pub struct AutomodForm {
     pub error: Option<String>,
 }
 
+/// What a written form says once its rule was deleted elsewhere.
+const RULE_GONE: &str = "This rule was deleted. Saving makes it again.";
+
 /// How many rules are on, and how many there are, a kind without any
 /// counted as one that's off, as Discord's checklist counts them.
 pub(super) fn enabled(rules: &[AutomodRule]) -> (usize, usize) {
@@ -254,6 +257,51 @@ impl AutomodPage {
         };
         was.error.clone_from(&form.error);
         was != *form
+    }
+
+    /// Whether Discord has nothing to answer: a list fetched anew before it
+    /// does could undo what it then takes.
+    pub(super) fn settled(&self) -> bool {
+        self.sending.is_none() && self.form.as_ref().is_none_or(|form| !form.saving)
+    }
+
+    /// Takes in the rules as they now stand, changed elsewhere. A form
+    /// nothing was written in shows its rule anew, or closes with it; a
+    /// written one stays, to make the rule again if it was deleted.
+    pub(super) fn follow(&mut self, rules: Vec<AutomodRule>) {
+        let written = self.edited();
+        let gone = |id: &str| rules.iter().all(|rule| rule.id != id);
+        self.menu.take_if(|id| gone(id));
+        self.picking = self.menu.is_some();
+        self.deleting.take_if(|id| gone(id));
+        self.rules = rules;
+        let Some(form) = self.form.as_deref() else {
+            return;
+        };
+        let now = match &form.editing {
+            Some(id) => self.rule(id).map(AutomodForm::edit),
+            None => Some(AutomodForm {
+                name: self.new_name(form.kind),
+                ..AutomodForm::new(form.kind)
+            }),
+        };
+        let Some(form) = self.form.as_deref_mut() else {
+            return;
+        };
+        match now {
+            Some(now) if !written => *form = now,
+            // Its switch, and what the form can't show, aren't written.
+            Some(now) if form.editing.is_some() => {
+                form.enabled = now.enabled;
+                form.others = now.others;
+            }
+            Some(_) => {}
+            None if written => {
+                form.editing = None;
+                form.error = Some(RULE_GONE.to_owned());
+            }
+            None => self.form = None,
+        }
     }
 
     /// Takes what was done, giving what to ask Discord.
@@ -808,6 +856,46 @@ mod tests {
 
     fn write(page: &mut AutomodPage, field: AutomodText, text: &str) {
         assert_eq!(page.input(AutomodInput::Write(field, text.into())), None);
+    }
+
+    #[test]
+    fn rules_changed_elsewhere_keep_what_was_written() {
+        let form = |page: &AutomodPage| page.form.as_deref().cloned().unwrap();
+        let mut page = AutomodPage::new(vec![rule("1", AutomodKind::Keyword)]);
+        page.input(AutomodInput::Edit("1".into()));
+        let mut renamed = rule("1", AutomodKind::Keyword);
+        renamed.name = "Theirs".into();
+        renamed.keywords = vec!["spam".into()];
+        page.follow(vec![renamed.clone()]);
+        assert_eq!(form(&page).name, "Theirs", "nothing was written");
+
+        write(&mut page, AutomodText::Name, "Mine");
+        renamed.enabled = false;
+        page.follow(vec![renamed]);
+        let kept = form(&page);
+        assert_eq!(kept.name, "Mine");
+        assert!(!kept.rule().enabled, "its switch follows");
+
+        // Deleted elsewhere, what was written may make it again.
+        page.follow(vec![]);
+        let kept = form(&page);
+        assert_eq!((kept.name.as_str(), kept.editing.as_ref()), ("Mine", None));
+        assert_eq!(kept.error.as_deref(), Some(RULE_GONE));
+        assert!(matches!(
+            page.input(AutomodInput::Save),
+            Some(AutomodAsk::Create(_))
+        ));
+        assert!(!page.settled(), "Discord is taking it");
+
+        // Without anything written, the form and the question go with it.
+        let mut page = AutomodPage::new(vec![rule("1", AutomodKind::Keyword)]);
+        page.input(AutomodInput::Edit("1".into()));
+        page.follow(vec![]);
+        assert!(page.form.is_none());
+        let mut page = AutomodPage::new(vec![rule("1", AutomodKind::Keyword)]);
+        page.input(AutomodInput::Delete("1".into()));
+        page.follow(vec![]);
+        assert_eq!(page.input(AutomodInput::ConfirmDelete), None);
     }
 
     #[test]

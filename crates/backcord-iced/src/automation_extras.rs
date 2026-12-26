@@ -512,7 +512,7 @@ fn share_file(root: &Path, pictures: bool) -> Result<PathBuf, String> {
     let path = folder.join(SHARE_FILE);
     let value = share_value(root, pictures).map_err(|error| error.to_string())?;
     let bytes = serde_json::to_vec_pretty(&value).map_err(|error| error.to_string())?;
-    std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    crate::small_tools::write_whole(&path, bytes).map_err(|error| error.to_string())?;
     Ok(path)
 }
 

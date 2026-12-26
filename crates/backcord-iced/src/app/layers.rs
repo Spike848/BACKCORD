@@ -515,8 +515,9 @@ impl Layer {
     /// Whether it's a dialog or a screen whose fields and controls Tab goes
     /// among, a popover of buttons (the account's, a profile card, the inbox)
     /// or a call, a video or a picture full screen; the switcher's moves its
-    /// rows instead, a menu and the picker have their own keys, and Delete's
-    /// confirmation has its own two buttons.
+    /// rows instead, a menu has its own keys, the picker's go by what it's
+    /// over ([`App::picker_has_keys`]), and Delete's confirmation has its own
+    /// two buttons.
     fn tabs_fields(self) -> bool {
         matches!(
             self,
@@ -1045,19 +1046,38 @@ impl App {
 
     /// Whether Tab goes from field to field ([`super::focus`]): on the
     /// sign-in screen, and while the topmost thing open is a dialog or a
-    /// screen of settings with fields; not under a menu or the picker, nor
-    /// while a keybind is recorded, which may be Tab.
+    /// screen of settings with fields, or the picker, over whatever it was
+    /// opened from; not under a menu, which has its own keys, nor while a
+    /// keybind is recorded, which may be Tab.
     fn tabs_fields(&self) -> bool {
         if !crate::signin::workspace(self) {
             return true;
         }
         !self.recording_keybind()
             && !self.is_open(Layer::Menu)
-            && !self.is_open(Layer::Picker)
-            && self
-                .layers()
-                .find(|layer| layer.floats())
-                .is_some_and(Layer::tabs_fields)
+            && (self.picker_has_keys()
+                || self
+                    .layers()
+                    .find(|layer| layer.floats())
+                    .is_some_and(Layer::tabs_fields))
+    }
+
+    /// Whether the picker is open and the keys are its own: nothing that
+    /// takes them is, but what it was opened from, under it.
+    fn picker_has_keys(&self) -> bool {
+        let Some(picker) = self.win.picker.get() else {
+            return false;
+        };
+        let taker = self.layers().find(|layer| layer.takes_keys());
+        taker.is_none_or(|layer| match layer {
+            Layer::ProfileEditor
+            | Layer::Settings
+            | Layer::ServerSettings
+            | Layer::ChannelSettings
+            | Layer::StatusEditor => !self.is_open(Layer::Menu),
+            Layer::Poll => matches!(picker.target, picker::Target::Poll(..)),
+            _ => false,
+        })
     }
 
     /// Keys no field took: Tab goes among a dialog's fields; the first open
@@ -1135,20 +1155,16 @@ impl App {
             return super::focus::step_rows(named == Some(key::Named::ArrowDown));
         }
         // The arrows the picker's search left go among its tiles, over what
-        // it was opened from: the chat, or a screen of settings.
+        // it was opened from: the chat, or a screen of settings. Typing with
+        // one of its controls held goes back to the search.
         let taker = self.layers().find(|layer| layer.takes_keys());
-        let under = taker.is_none_or(|layer| {
-            matches!(
-                layer,
-                Layer::ProfileEditor
-                    | Layer::Settings
-                    | Layer::ServerSettings
-                    | Layer::ChannelSettings
-                    | Layer::StatusEditor
-            )
-        });
-        if under && let Some(task) = crate::picker::step_key(self, named, modifiers) {
-            return task;
+        if self.picker_has_keys() {
+            if let Some(task) = crate::picker::step_key(self, named, modifiers) {
+                return task;
+            }
+            if let Some(task) = crate::picker::control_key(self, &key, modifiers, text) {
+                return task;
+            }
         }
         // The arrows the soundboard's search left go among its sounds.
         if taker.is_none()

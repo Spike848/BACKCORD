@@ -6,6 +6,7 @@
 //! account isn't in shows its Join instead.
 
 use crate::widgets::scroll_view;
+use backcord_core::emoji::table as emojis;
 use backcord_core::voice::{self, SharePhase};
 use backcord_iced_kit::widgets::tile_motion::{self, Way};
 use iced::{

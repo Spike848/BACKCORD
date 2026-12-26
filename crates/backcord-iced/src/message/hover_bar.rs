@@ -36,7 +36,7 @@ pub fn quick_keys(
 
 /// A quick reaction's button, which shows its emoji alone, as a screen
 /// reader is told it.
-fn react_words(key: &str) -> String {
+pub(crate) fn react_words(key: &str) -> String {
     let name = match key.split_once(':') {
         Some((name, id)) if !name.is_empty() && !id.is_empty() => name.to_owned(),
         _ => backcord_core::emoji::shortcode(key),

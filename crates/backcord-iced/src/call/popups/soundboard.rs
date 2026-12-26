@@ -3,6 +3,7 @@
 //! sounds to choose from.
 
 use crate::widgets::scroll_view;
+use backcord_core::emoji::table as emojis;
 use backcord_core::voice::{self};
 use iced::{
     Alignment, Color, Element, Length, Padding, Rectangle, Task, Vector,

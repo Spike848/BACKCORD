@@ -246,6 +246,24 @@ fn the_microphone_can_be_blocked_outside_calls() {
     set(&mut app, Setting::MicOutsideCalls(false));
 }
 
+/// A voice message recorded already, waiting to go, was thrown away as the
+/// microphone's permission ended.
+#[test]
+fn a_voice_message_made_already_outlives_the_microphones_permission() {
+    use crate::voice_note::VoiceNote;
+    let (mut app, folder) = preview();
+    app.composer.voice = Some(VoiceNote::Recorded {
+        room: "lounge".into(),
+        path: folder.path().join("voice-message.ogg"),
+        clip: backcord_core::chat::VoiceClip {
+            duration_ms: 3_000,
+            waveform: vec![100; 150],
+        },
+    });
+    crate::hardening::stop_device(&mut app, Device::Microphone);
+    assert!(app.composer.voice.is_some(), "it waits on");
+}
+
 /// Voice's sensitivity bar and mic test, open as a call ends, kept the
 /// microphone open though it's blocked outside calls.
 #[test]

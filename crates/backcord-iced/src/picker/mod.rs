@@ -32,6 +32,7 @@ use crate::{
     ctx::{Ctx, Cx, Focus, Request, Screen, cx},
     field::{self, Draft},
     slot::{Closes, Why},
+    widgets::press,
 };
 use kit::{FIELD, GRID, Scroll};
 
@@ -259,7 +260,12 @@ impl Picker {
         self.show(tab, &query);
         crate::control_file::trim();
         cx.touch();
-        Task::batch([self.scroll_grid(0.0), operation::focus(FIELD)])
+        let top = self.scroll_grid(0.0);
+        // A tab pressed with a key keeps the keys.
+        if press::held().is_some() {
+            return top;
+        }
+        Task::batch([top, operation::focus(FIELD)])
     }
 
     /// Asks the root to close the picker.
@@ -282,6 +288,8 @@ impl Picker {
     /// The tab's layout follows the core, and the pictures in sight are
     /// asked for; called as the window syncs.
     pub fn sync(&mut self, cx: &mut Cx<'_>) {
+        let built = self.built;
+        let chosen = self.keyed.and_then(|index| self.known(index));
         match self.tab {
             Tab::Emoji => {
                 self.build_emoji(cx);
@@ -295,6 +303,41 @@ impl Picker {
                 self.build_stickers(cx);
                 self.ask_stickers(cx);
             }
+        }
+        // Laid out anew, as its star does, the tile the arrows chose is
+        // found where it is now.
+        if self.built != built
+            && let Some(chosen) = chosen
+        {
+            self.keyed = self.again(&chosen);
+        }
+    }
+
+    /// What the tile at `index` is known by in any layout; none for one
+    /// that's only the way to others.
+    fn known(&self, index: usize) -> Option<kit::Known> {
+        match self.tab {
+            Tab::Emoji => self.emoji.as_ref()?.known(index),
+            Tab::Gifs => self.gifs.as_ref()?.known(index),
+            Tab::Stickers => self.stickers.as_ref()?.known(index),
+        }
+    }
+
+    /// Where the tile `known` is in the layout now.
+    fn again(&self, known: &kit::Known) -> Option<usize> {
+        match self.tab {
+            Tab::Emoji => self.emoji.as_ref()?.again(known),
+            Tab::Gifs => self.gifs.as_ref()?.again(known),
+            Tab::Stickers => self.stickers.as_ref()?.again(known),
+        }
+    }
+
+    /// The tile at `index` as a screen reader says it.
+    fn named(&self, index: usize) -> Option<String> {
+        match self.tab {
+            Tab::Emoji => self.emoji.as_ref()?.named(index),
+            Tab::Gifs => self.gifs.as_ref()?.named(index),
+            Tab::Stickers => self.stickers.as_ref()?.named(index),
         }
     }
 
@@ -315,17 +358,22 @@ impl Picker {
         let tab = self.tab;
         // A click anywhere in the picker leaves the keys with its search,
         // so typing goes on searching; a pick that closes it gives them
-        // back after.
-        if matches!(
-            event,
+        // back after. Pressed with a key, a section of the rail keeps them;
+        // what goes with its press, or with the grid laid out anew, gives
+        // them to the search, as the arrows do that go on to the tiles.
+        let by_key = press::held().is_some();
+        let to_search = match event {
             Event::Pick(_)
-                | Event::Star(_)
-                | Event::Jump(_)
-                | Event::Fold(_)
-                | Event::Back
-                | Event::Term(_)
-                | Event::Pressed
-        ) {
+            | Event::Star(_)
+            | Event::Fold(_)
+            | Event::Back
+            | Event::Term(_)
+            | Event::Pressed => true,
+            Event::Jump(_) => !by_key,
+            Event::Step(_) | Event::Collect(_) => by_key,
+            _ => false,
+        };
+        if to_search {
             cx.request(Request::Focus(Focus::Id(FIELD)));
         }
         match event {
@@ -358,10 +406,15 @@ impl Picker {
                 }
                 Task::none()
             }
+            // From one of its controls any arrow goes to the first tile in
+            // view while none is chosen.
+            Event::Step(_) if by_key && self.keyed.is_none() => self.step(kit::Way::Down, cx),
             Event::Step(way) => self.step(way, cx),
             Event::Hover(index) => {
                 self.hover = Some(index);
-                if self.keyed_at.is_none_or(|at| at.elapsed() > KEYS_HOLD) {
+                // Nor while the keys are on its star or its heading, which
+                // Tab may have scrolled to.
+                if !by_key && self.keyed_at.is_none_or(|at| at.elapsed() > KEYS_HOLD) {
                     self.keyed = None;
                 }
                 Task::none()
@@ -416,6 +469,22 @@ impl Picker {
                 Tab::Stickers => self.sticker_pick(index, cx),
             },
             Event::Star(index) => {
+                if by_key {
+                    // Its star goes with the layout: what it did is said.
+                    let was = match tab {
+                        Tab::Emoji => self.emoji.as_ref().map(|tab| tab.favorite(index)),
+                        Tab::Gifs => self.gifs.as_ref().map(|tab| tab.favorite(index)),
+                        Tab::Stickers => self.stickers.as_ref().map(|tab| tab.favorite(index)),
+                    };
+                    crate::app::focus::tell_lit(|| {
+                        backcord_iced_kit::i18n::tr(if was == Some(true) {
+                            "Removed from Favorites"
+                        } else {
+                            "Added to Favorites"
+                        })
+                        .to_owned()
+                    });
+                }
                 match tab {
                     Tab::Emoji => self.emoji_star(index, cx),
                     Tab::Gifs => self.gif_star(index, cx),
@@ -534,14 +603,7 @@ impl Picker {
         }
         self.keyed = to;
         self.keyed_at = Some(Instant::now());
-        crate::app::focus::tell_lit(|| {
-            to.and_then(|to| match self.tab {
-                Tab::Emoji => self.emoji.as_ref()?.named(to),
-                Tab::Gifs => self.gifs.as_ref()?.named(to),
-                Tab::Stickers => self.stickers.as_ref()?.named(to),
-            })
-            .unwrap_or_default()
-        });
+        crate::app::focus::tell_lit(|| to.and_then(|to| self.named(to)).unwrap_or_default());
         let Some(top) = top else {
             return Task::none();
         };
@@ -848,6 +910,27 @@ pub fn step_key(
 ) -> Option<Task<Message>> {
     let way = kit::Way::of(named?)?;
     (modifiers.is_empty() && app.win.picker.is_open()).then(|| picker_event(app, Event::Step(way)))
+}
+
+/// A key while one of the picker's controls has the keys, that the control
+/// left: what it writes goes on in the search, which has the keys again, and
+/// Escape does what it does from there. None for any other key.
+pub fn control_key(
+    app: &mut App,
+    key: &iced::keyboard::Key,
+    modifiers: iced::keyboard::Modifiers,
+    text: Option<&str>,
+) -> Option<Task<Message>> {
+    press::held()?;
+    if *key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape) {
+        return Some(picker_event(app, Event::Field(field::Event::Escape)));
+    }
+    let typed = field::Typed::of(key, modifiers, text)?;
+    let picker = app.win.picker.get_mut()?;
+    picker.field.type_at_end(&typed);
+    let (text, caret) = (picker.field.text(), picker.field.caret());
+    let edited = picker_event(app, Event::Field(field::Event::Edited(text, caret)));
+    Some(Task::batch([edited, operation::focus(FIELD)]))
 }
 
 /// The picker's: its edge dragged widens it in the room it has.

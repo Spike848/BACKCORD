@@ -254,10 +254,10 @@ impl<'a> View<'a> {
                         ..Padding::ZERO
                     })
                     .height(TAB),
-                container(controls::bar(
-                    if open { accent } else { Color::TRANSPARENT },
-                    Length::Fill,
-                    UNDERLINE
+                container(crate::widgets::motion::underline::<Message>(
+                    Space::new().width(Length::Fill).height(UNDERLINE),
+                    open,
+                    accent,
                 ))
                 .height(Length::Fill)
                 .align_bottom(Length::Fill),
@@ -388,10 +388,9 @@ impl<'a> View<'a> {
                 self.sample_avatar(20.0, fade),
                 column![
                     styled_name("Wumpus", 12.0, colours),
-                    text(tr("rocks are really old"))
+                    elide(tr("rocks are really old"))
                         .size(10)
-                        .color(faded(theme.text, fade))
-                        .wrapping(text::Wrapping::None),
+                        .color(faded(theme.text, fade)),
                 ]
                 .spacing(1),
             ]

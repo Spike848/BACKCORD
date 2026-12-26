@@ -60,30 +60,50 @@ pub(crate) async fn windows_games(api: &Api) -> Result<Vec<crate::badge_farm::Fa
         .collect())
 }
 
-pub(crate) fn start(api: Arc<Api>) -> watch::Receiver<Option<Arc<Value>>> {
+/// What the last look at the running processes found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Scan {
+    /// Every game running, by name, the one that shows first.
+    pub games: Arc<[String]>,
+    /// A look was had, or none is to come: until then no game found says
+    /// nothing.
+    pub looked: bool,
+}
+
+/// Looks for games until the receivers go: the one that shows on the
+/// profile, and every one running.
+pub(crate) fn start(api: Arc<Api>) -> (watch::Receiver<Option<Arc<Value>>>, watch::Receiver<Scan>) {
     let (shown, receiver) = watch::channel(None);
+    let (scans, scanned) = watch::channel(Scan::default());
     tokio::spawn(async move {
         let custom = std::env::var_os("BACKCORD_DISCORD_GAMES_FILE").map(PathBuf::from);
         let isolated_cache = std::env::var_os("BACKCORD_DISCORD_GAMES_CACHE").is_some();
         let disabled = std::env::var_os("BACKCORD_DISCORD_GAME_DETECTION")
             .is_some_and(|v| v == "0")
             || (crate::client::test_server().is_some() && custom.is_none() && !isolated_cache);
+        let none = Scan {
+            looked: true,
+            ..Scan::default()
+        };
         if disabled || !sysinfo::IS_SUPPORTED_SYSTEM {
+            scans.send_replace(none);
             shown.closed().await;
             return;
         }
-        if let Err(error) = run(api, custom, &shown, custom_games::subscribe()).await {
+        if let Err(error) = run(api, custom, &shown, &scans, custom_games::subscribe()).await {
             tracing::warn!(%error, "automatic game detection stopped");
         }
+        scans.send_replace(none);
         shown.send_replace(None);
     });
-    receiver
+    (receiver, scanned)
 }
 
 async fn run(
     api: Arc<Api>,
     custom: Option<PathBuf>,
     shown: &watch::Sender<Option<Arc<Value>>>,
+    scans: &watch::Sender<Scan>,
     mut custom_games: watch::Receiver<Vec<custom_games::CustomGame>>,
 ) -> Result<()> {
     let cache = std::env::var_os("BACKCORD_DISCORD_GAMES_CACHE")
@@ -146,6 +166,13 @@ async fn run(
                     (detector, activity)
                 }).await?;
                 detector = scanned.0;
+                scans.send_if_modified(|last| {
+                    let changed = !last.looked || last.games != detector.running;
+                    if changed {
+                        *last = Scan { games: detector.running.clone(), looked: true };
+                    }
+                    changed
+                });
                 shown.send_if_modified(|previous| {
                     if *previous == scanned.1 { false } else { *previous = scanned.1; true }
                 });
@@ -167,6 +194,7 @@ struct Known {
     generation: u64,
 }
 
+#[derive(Clone)]
 struct Found {
     identity: Identity,
     game: Arc<GameInfo>,
@@ -229,6 +257,50 @@ impl Selection {
     }
 }
 
+/// Every game running, each kept through one scan that misses it as
+/// [`Selection`] keeps the one that shows.
+#[derive(Default)]
+struct Present {
+    /// Each, and whether the last scan missed it.
+    games: Vec<(Found, bool)>,
+}
+
+impl Present {
+    fn update(&mut self, seen: &[Found]) {
+        let same = |a: &Found, b: &Found| a.identity == b.identity && a.game == b.game;
+        self.games.retain_mut(|(found, missed)| {
+            let gone = !seen.iter().any(|now| same(now, found));
+            let kept = !(gone && *missed);
+            *missed = gone;
+            kept
+        });
+        for now in seen {
+            if !self.games.iter().any(|(found, _)| same(found, now)) {
+                self.games.push((now.clone(), false));
+            }
+        }
+        // The one started last first, as the one that shows is chosen.
+        self.games.sort_by_key(|(found, _)| {
+            std::cmp::Reverse((found.identity.started, found.identity.pid))
+        });
+    }
+
+    /// Their names, each once, `shown` before the others.
+    fn names(&self, shown: Option<&str>) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        let all = self.games.iter().map(|(found, _)| &*found.game.name);
+        for name in shown.into_iter().chain(all) {
+            if !names
+                .iter()
+                .any(|known| crate::own_activity::same_name(known, name))
+            {
+                names.push(name.to_owned());
+            }
+        }
+        names
+    }
+}
+
 struct Detector {
     /// How many processes the last scan saw.
     seen: usize,
@@ -238,6 +310,9 @@ struct Detector {
     next_steam: Instant,
     known: HashMap<u32, Known>,
     selection: Selection,
+    present: Present,
+    /// The names of every game running, as the last scan left them.
+    running: Arc<[String]>,
     generation: u64,
     executables: Vec<(String, Arc<GameInfo>)>,
 }
@@ -374,6 +449,8 @@ impl Detector {
             next_steam: Instant::now(),
             known: HashMap::new(),
             selection: Selection::default(),
+            present: Present::default(),
+            running: Arc::default(),
             generation: 0,
             executables: Vec::new(),
         }
@@ -403,6 +480,7 @@ impl Detector {
             .collect();
         self.generation = self.generation.wrapping_add(1);
         self.selection = Selection::default();
+        self.present = Present::default();
     }
 
     fn scan(&mut self, now_ms: u64) -> Option<Arc<Value>> {
@@ -548,8 +626,10 @@ impl Detector {
                 },
             );
         }
-        self.selection.update(
-            self.known.iter().filter_map(|(&pid, known)| {
+        let found: Vec<Found> = self
+            .known
+            .iter()
+            .filter_map(|(&pid, known)| {
                 known.game.as_ref().map(|game| Found {
                     identity: Identity {
                         pid,
@@ -557,9 +637,17 @@ impl Detector {
                     },
                     game: game.clone(),
                 })
-            }),
-            now_ms,
-        )
+            })
+            .collect();
+        self.present.update(&found);
+        let shown = self.selection.update(found, now_ms);
+        let names = self
+            .present
+            .names(shown.as_ref().and_then(|shown| shown["name"].as_str()));
+        if *self.running != *names {
+            self.running = names.into();
+        }
+        shown
     }
 }
 
@@ -624,7 +712,7 @@ pub fn measure(path: &Path, samples: usize) -> Result<Measurement> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -739,6 +827,78 @@ mod tests {
             executable: executable.into(),
             name: name.into(),
         }
+    }
+
+    /// Real processes under a game's name each, and the detection that
+    /// finds them.
+    pub(crate) struct Games {
+        detector: Detector,
+        children: Vec<Child>,
+        _folder: tempfile::TempDir,
+    }
+
+    impl Games {
+        /// Starts one process for each of `titles`.
+        pub(crate) fn start(titles: &[&str]) -> Self {
+            let executable = std::env::current_exe().unwrap();
+            let folder = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
+            let mut detector = Detector::new(Catalog::default(), Vec::new());
+            let (mut children, mut named) = (Vec::new(), Vec::new());
+            for (at, title) in titles.iter().enumerate() {
+                let file = format!("backcord_game_{at}{}", std::env::consts::EXE_SUFFIX);
+                let game = folder.path().join(file);
+                std::fs::hard_link(&executable, &game).unwrap();
+                children.push(Child(
+                    std::process::Command::new(&game)
+                        .args(["--exact", "game_detection::tests::fixture_process"])
+                        .env("BACKCORD_TEST_GAME_FIXTURE", "1")
+                        .stdin(std::process::Stdio::piped())
+                        .stdout(std::process::Stdio::null())
+                        .spawn()
+                        .unwrap(),
+                ));
+                named.push(custom(&game.to_string_lossy(), title));
+            }
+            detector.set_executables(&named);
+            Self {
+                detector,
+                children,
+                _folder: folder,
+            }
+        }
+
+        /// A look at the processes, as detection has it.
+        pub(crate) fn scan(&mut self) -> Scan {
+            self.detector.scan(crate::service::now_ms());
+            Scan {
+                games: self.detector.running.clone(),
+                looked: true,
+            }
+        }
+
+        /// Ends the process of the title at `at`.
+        pub(crate) fn end(&mut self, at: usize) {
+            self.children[at].0.kill().unwrap();
+            self.children[at].0.wait().unwrap();
+        }
+    }
+
+    #[test]
+    fn every_game_running_is_named_while_one_shows() {
+        let mut games = Games::start(&["First", "Second"]);
+        let scan = games.scan();
+        let shown = games.detector.scan(crate::service::now_ms()).unwrap();
+        assert_eq!(scan.games.len(), 2, "{scan:?}");
+        assert_eq!(shown["name"], scan.games[0].as_str(), "the one shown first");
+        let second = usize::from(scan.games[0] == "First");
+        // The one that doesn't show closes: gone after two scans.
+        games.end(second);
+        assert_eq!(games.scan().games.len(), 2, "one scan may miss it");
+        let left = games.scan();
+        assert_eq!(*left.games, [scan.games[0].clone()]);
+        games.end(1 - second);
+        games.scan();
+        assert!(games.scan().games.is_empty());
     }
 
     #[test]

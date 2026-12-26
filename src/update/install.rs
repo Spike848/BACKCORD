@@ -19,7 +19,10 @@
 //!   they can write to. The release's ZIP is downloaded to the temporary folder
 //!   and checked, its program unpacked beside the running one, and, once
 //!   BACKCORD has quit, the running file renamed aside (Windows allows that of
-//!   a running program) and the new one put in its place, then started.
+//!   a running program) and the new one put in its place, then started. A
+//!   release that carries the program alone in zstd as well ([`super::packed`])
+//!   is updated to from that smaller file, and from the ZIP when it can't be
+//!   used.
 //!
 //! Every other copy (a package manager's, Flatpak, a build from source) is
 //! left alone, with the reason. A release file is streamed to disk in
@@ -50,8 +53,14 @@ pub enum Target {
     AppImage { asset: Asset, current: PathBuf },
     /// The installed program at this path.
     Installer { asset: Asset, program: PathBuf },
-    /// The unpacked program at this path, which the ZIP's replaces.
-    Portable { asset: Asset, program: PathBuf },
+    /// The unpacked program at this path, which the release's replaces:
+    /// `asset` is the ZIP, or the smaller packed program where the release
+    /// has one, with the ZIP in `zip` for when that one can't be used.
+    Portable {
+        asset: Asset,
+        zip: Option<Asset>,
+        program: PathBuf,
+    },
 }
 
 impl Target {
@@ -75,7 +84,7 @@ impl Target {
             }
             Target::Installer { asset, .. } | Target::Portable { asset, .. } => {
                 std::env::temp_dir()
-                    .join("backcord-update")
+                    .join(DOWNLOADS)
                     .join(format!("{}.{attempt}.part", asset.name))
             }
         }
@@ -107,6 +116,15 @@ fn of_flavour(name: &str, platform: &str, flavour: &str) -> bool {
         .find(|known| stem.ends_with(known))
         .unwrap_or("");
     named == flavour
+}
+
+/// The release's packed Windows program of `flavour`, smaller than its ZIP.
+/// Releases before 1.9.9 have none.
+fn packed_of<'a>(release: &'a Release, flavour: &str) -> Option<&'a Asset> {
+    release
+        .assets
+        .iter()
+        .find(|asset| of_flavour(&asset.name, "-windows-x64.exe.zst", flavour))
 }
 
 /// The release's file for this install, of this build's `flavour`. The
@@ -182,8 +200,13 @@ pub fn target_for(
             if !writable(folder) {
                 return Err("BACKCORD can't write to its own folder.".into());
             }
+            let (asset, zip) = match packed_of(release, flavour) {
+                Some(packed) => (packed.clone(), Some(asset)),
+                None => (asset, None),
+            };
             Ok(Target::Portable {
                 asset,
+                zip,
                 program: program.to_path_buf(),
             })
         }
@@ -372,6 +395,41 @@ async fn fetch_small(client: &reqwest::Client, url: &str, limit: u64) -> Result<
     String::from_utf8(bytes).map_err(|_| "The release's sums aren't text.".to_owned())
 }
 
+/// Why a file of the release's wasn't brought here.
+#[derive(Debug)]
+pub enum Failed {
+    /// This file is at fault: another of the release's may do.
+    File(String),
+    /// Nothing else would do either: no network, a full disk, a cancel.
+    Update(String),
+}
+
+impl Failed {
+    pub fn words(self) -> String {
+        match self {
+            Failed::File(why) | Failed::Update(why) => why,
+        }
+    }
+
+    /// GitHub answered with something else than the file, or didn't answer.
+    /// One that limits this network isn't asked for a larger file.
+    fn asked(error: reqwest::Error) -> Self {
+        let this_file = error
+            .status()
+            .is_some_and(|status| !matches!(status.as_u16(), 403 | 429));
+        let words = super::plain(error);
+        if this_file {
+            Failed::File(words)
+        } else {
+            Failed::Update(words)
+        }
+    }
+
+    fn disk(error: std::io::Error) -> Self {
+        Failed::Update(error.to_string())
+    }
+}
+
 /// Downloads `url` to `to` a chunk at a time, hashing as it goes; returns the
 /// SHA-256 as lower-case hex.
 async fn download(
@@ -380,40 +438,68 @@ async fn download(
     to: &Path,
     expected_size: u64,
     progress: &Progress,
-) -> Result<String, String> {
+) -> Result<String, Failed> {
     let mut response = client
         .get(url)
         .send()
         .await
         .and_then(|response| response.error_for_status())
-        .map_err(super::plain)?;
+        .map_err(Failed::asked)?;
     progress.total.store(
         response.content_length().unwrap_or(expected_size),
         Ordering::Relaxed,
     );
     progress.done.store(0, Ordering::Relaxed);
     if let Some(folder) = to.parent() {
-        std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(folder).map_err(Failed::disk)?;
     }
-    let mut file = std::fs::File::create(to).map_err(|error| error.to_string())?;
+    let mut file = std::fs::File::create(to).map_err(Failed::disk)?;
     let mut hasher = Sha256::new();
     // No release of BACKCORD comes near this: a download that runs on is
     // stopped rather than filling the disk.
     const MOST: u64 = 512 << 20;
     let mut written = 0u64;
-    while let Some(chunk) = response.chunk().await.map_err(super::plain)? {
+    while let Some(chunk) = response.chunk().await.map_err(Failed::asked)? {
         written += chunk.len() as u64;
         if written > MOST {
-            return Err("The download is far bigger than a release, so it was stopped.".into());
+            return Err(Failed::File(
+                "The download is far bigger than a release, so it was stopped.".into(),
+            ));
         }
         hasher.update(&chunk);
-        file.write_all(&chunk).map_err(|error| error.to_string())?;
+        file.write_all(&chunk).map_err(Failed::disk)?;
         progress
             .done
             .fetch_add(chunk.len() as u64, Ordering::Relaxed);
     }
-    file.sync_all().map_err(|error| error.to_string())?;
+    file.sync_all().map_err(Failed::disk)?;
     Ok(hex(&hasher.finalize()))
+}
+
+/// Downloads `asset` to `part` and checks it against `sums`, the release's
+/// signed ones.
+async fn fetch(
+    client: &reqwest::Client,
+    sums: &HashMap<String, String>,
+    asset: &Asset,
+    part: &Path,
+    progress: &Progress,
+) -> Result<(), Failed> {
+    let expected = sums.get(&asset.name).ok_or_else(|| {
+        Failed::File(format!(
+            "The download of {} couldn't be verified, so it wasn't installed.",
+            asset.name
+        ))
+    })?;
+    progress.stage(Stage::Downloading).map_err(Failed::Update)?;
+    let actual = download(client, &asset.url, part, asset.size, progress).await?;
+    if &actual != expected {
+        return Err(Failed::File(format!(
+            "{} doesn't match the sum the release published.",
+            asset.name
+        )));
+    }
+    Ok(())
 }
 
 /// Bytes as lower-case hexadecimal.
@@ -505,7 +591,6 @@ async fn prepare_in(
     part: &Path,
     progress: &Arc<Progress>,
 ) -> Result<Prepared, String> {
-    let asset = target.asset();
     progress.stage(Stage::Starting)?;
     let sums = sums_of(release).ok_or("This release doesn't publish SHA256SUMS.txt.")?;
     let signed = signature_of(release).ok_or(UNSIGNED)?;
@@ -513,20 +598,45 @@ async fn prepare_in(
     let signed = fetch_small(client, &signed.url, signature::LIMIT).await?;
     signature::verify(&signature::KEYS, sums.as_bytes(), &signed, release)?;
     let sums = parse_sums(&sums);
-    let expected = sums.get(&asset.name).ok_or_else(|| {
-        format!(
-            "The download of {} couldn't be verified, so it wasn't installed.",
-            asset.name
-        )
-    })?;
-    progress.stage(Stage::Downloading)?;
-    let actual = download(client, &asset.url, part, asset.size, progress).await?;
-    if &actual != expected {
-        return Err(format!(
-            "{} doesn't match the sum the release published.",
-            asset.name
-        ));
+    bring(runtime, client, release, target, &sums, part, progress).await
+}
+
+/// Downloads the release's file to `part`, checks it against `sums`, which
+/// are signed, and gets it ready.
+async fn bring(
+    runtime: &BackgroundRuntime,
+    client: &reqwest::Client,
+    release: &Release,
+    target: &Target,
+    sums: &HashMap<String, String>,
+    part: &Path,
+    progress: &Arc<Progress>,
+) -> Result<Prepared, String> {
+    let mut asset = target.asset();
+    if let Target::Portable {
+        zip: Some(zip),
+        program,
+        ..
+    } = target
+    {
+        let packed = match fetch(client, sums, asset, part, progress).await {
+            Ok(()) => unpack_aside(runtime, part, program, progress, super::packed::unpack).await,
+            Err(failed) => Err(failed),
+        };
+        match packed {
+            Ok(new) => return portable(new, program, release, progress),
+            Err(Failed::Update(why)) => return Err(why),
+            Err(Failed::File(why)) => {
+                tracing::warn!(%why, "the smaller update can't be used; the ZIP is downloaded");
+                // How much of the ZIP is done isn't known until it's asked for.
+                progress.total.store(0, Ordering::Relaxed);
+                asset = zip;
+            }
+        }
     }
+    fetch(client, sums, asset, part, progress)
+        .await
+        .map_err(Failed::words)?;
     match target {
         Target::AppImage { current, .. } => {
             // Past this, Cancel does nothing: the rename below is never begun
@@ -554,24 +664,12 @@ async fn prepare_in(
             }
         }
         Target::Portable { program, .. } => {
-            progress.stage(Stage::Testing)?;
-            let (archive, program) = (part.to_path_buf(), program.clone());
-            let new = runtime
-                .spawn_blocking(move || {
-                    let new = program.with_file_name(NEW_PROGRAM);
-                    let unpacked = unpack_program(&archive, &new);
-                    let _ = std::fs::remove_file(&archive);
-                    unpacked.map(|()| (new, program))
-                })
-                .await
-                .map_err(|_| "The update stopped partway.".to_owned())??;
-            progress.stage(Stage::Installing)?;
-            let named = versioned_name(&new.1, release.tag.trim_start_matches('v'));
-            Ok(Prepared::Portable {
-                new: new.0,
-                program: new.1,
-                named,
+            let new = unpack_aside(runtime, part, program, progress, |archive, new| {
+                unpack_program(archive, new).map_err(Failed::File)
             })
+            .await
+            .map_err(Failed::words)?;
+            portable(new, program, release, progress)
         }
         Target::Installer { asset, program } => {
             progress.stage(Stage::Installing)?;
@@ -585,12 +683,48 @@ async fn prepare_in(
     }
 }
 
+/// Unpacks the checked download `part` with `unpack` to where the new program
+/// waits beside `program`, which it returns, and removes `part`.
+async fn unpack_aside(
+    runtime: &BackgroundRuntime,
+    part: &Path,
+    program: &Path,
+    progress: &Progress,
+    unpack: fn(&Path, &Path) -> Result<(), Failed>,
+) -> Result<PathBuf, Failed> {
+    progress.stage(Stage::Testing).map_err(Failed::Update)?;
+    let (download, new) = (part.to_path_buf(), program.with_file_name(NEW_PROGRAM));
+    runtime
+        .spawn_blocking(move || {
+            let unpacked = unpack(&download, &new);
+            let _ = std::fs::remove_file(&download);
+            unpacked.map(|()| new)
+        })
+        .await
+        .map_err(|_| Failed::Update("The update stopped partway.".to_owned()))?
+}
+
+/// The portable update whose program waits at `new`, ready to be swapped in.
+fn portable(
+    new: PathBuf,
+    program: &Path,
+    release: &Release,
+    progress: &Progress,
+) -> Result<Prepared, String> {
+    progress.stage(Stage::Installing)?;
+    Ok(Prepared::Portable {
+        new,
+        program: program.to_path_buf(),
+        named: versioned_name(program, release.tag.trim_start_matches('v')),
+    })
+}
+
 /// Where a portable update's program waits beside the running one, and
 /// where the running one goes aside for it.
 const NEW_PROGRAM: &str = ".backcord-update.exe";
 const OLD_PROGRAM: &str = ".backcord-old.exe";
-/// The most a program in the ZIP may unpack to.
-const LARGEST_PROGRAM: u64 = 1 << 30;
+/// The most a program in the ZIP, or packed alone, may unpack to.
+pub const LARGEST_PROGRAM: u64 = 1 << 30;
 
 /// Unpacks the ZIP's program, `BACKCORD.exe` or else its one program, to
 /// `to`: at the top, or in the one folder the release's ZIP keeps all in,
@@ -765,7 +899,8 @@ fn old_programs(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// Removes the program a portable update put aside, once the old BACKCORD
-/// that ran from it has ended: tried for a few seconds, in the background.
+/// that ran from it has ended: tried for a few seconds, in the background,
+/// as what older updates left ([`remove_leftovers`]) is.
 pub fn remove_old_program() {
     let Some(folder) = std::env::current_exe()
         .ok()
@@ -776,6 +911,11 @@ pub fn remove_old_program() {
     let _ = std::thread::Builder::new()
         .name("backcord-old-program".into())
         .spawn(move || {
+            remove_leftovers(
+                &std::env::temp_dir().join(DOWNLOADS),
+                &folder,
+                std::time::SystemTime::now(),
+            );
             // The start doesn't wait for the look: a portable program is
             // often in a downloads folder of thousands of files.
             for old in old_programs(&folder) {
@@ -787,6 +927,48 @@ pub fn remove_old_program() {
                     }
                 }
             }
+        });
+}
+
+/// The folder in the temporary one that holds Windows' downloads.
+const DOWNLOADS: &str = "backcord-update";
+
+/// How long what an update left may stay: far longer than a running one
+/// takes, or one that's ready waits for a call to end.
+const LEFT_FOR: std::time::Duration = std::time::Duration::from_secs(3 * 24 * 60 * 60);
+
+/// Removes what updates cut off halfway (a crash, the power) left for good:
+/// in `downloads` a release's part, its installer and the installer's log,
+/// and in `folder` the program unpacked but never put in place.
+fn remove_leftovers(downloads: &Path, folder: &Path, now: std::time::SystemTime) {
+    let of_an_update = |path: &PathBuf| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name.starts_with("BACKCORD-")
+                    && [".part", ".exe", ".log"]
+                        .iter()
+                        .any(|end| name.ends_with(end))
+            })
+    };
+    let old = |path: &PathBuf| {
+        std::fs::symlink_metadata(path)
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > LEFT_FOR)
+    };
+    std::fs::read_dir(downloads)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(of_an_update)
+        .chain([folder.join(NEW_PROGRAM)])
+        .filter(old)
+        .for_each(|path| {
+            let _ = std::fs::remove_file(path);
         });
 }
 
@@ -1166,6 +1348,56 @@ mod tests {
     }
 
     #[test]
+    fn what_an_update_cut_off_halfway_left_goes_once_it_is_old() {
+        let downloads = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let now = std::time::SystemTime::now();
+        let made = |folder: &Path, name: &str, age: std::time::Duration| {
+            let path = folder.join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_modified(now - age).unwrap();
+            path
+        };
+        let long = LEFT_FOR * 2;
+        let short = LEFT_FOR / 2;
+        let gone = [
+            made(
+                downloads.path(),
+                "BACKCORD-0.4.1-windows-x64.zip.7-0.part",
+                long,
+            ),
+            made(
+                downloads.path(),
+                "BACKCORD-0.4.1-windows-x64-setup.exe",
+                long,
+            ),
+            made(
+                downloads.path(),
+                "BACKCORD-0.4.1-windows-x64-setup.log",
+                long,
+            ),
+            made(program.path(), NEW_PROGRAM, long),
+        ];
+        let kept = [
+            // One that may still wait for a call to end.
+            made(
+                downloads.path(),
+                "BACKCORD-0.4.2-windows-x64-setup.exe",
+                short,
+            ),
+            // Neither is an update's.
+            made(downloads.path(), "notes.log", long),
+            made(program.path(), "BACKCORD.exe", long),
+        ];
+        remove_leftovers(downloads.path(), program.path(), now);
+        assert!(gone.iter().all(|path| !path.exists()));
+        assert!(kept.iter().all(|path| path.exists()));
+        // Neither folder there: nothing to do.
+        remove_leftovers(&downloads.path().join("none"), &kept[0], now);
+        assert!(kept[0].exists());
+    }
+
+    #[test]
     fn sums_are_read_as_sha256sum_writes_them() {
         let hash = "a".repeat(64);
         let text = format!(
@@ -1449,6 +1681,175 @@ mod tests {
         .await
         .unwrap_err();
         assert!(error.contains("couldn't be verified"), "{error}");
+    }
+
+    #[test]
+    fn a_release_offers_its_packed_program_only_to_its_own_flavour() {
+        let mut release = release();
+        assert_eq!(packed_of(&release, ""), None);
+        for name in [
+            "BACKCORD-0.4.1-full-preview-windows-x64.exe.zst",
+            "BACKCORD-0.4.1-windows-x64.exe.zst",
+        ] {
+            release.assets.insert(0, asset(name));
+        }
+        let name = |flavour| packed_of(&release, flavour).unwrap().name.clone();
+        assert_eq!(name(""), "BACKCORD-0.4.1-windows-x64.exe.zst");
+        assert_eq!(
+            name("-full-preview"),
+            "BACKCORD-0.4.1-full-preview-windows-x64.exe.zst"
+        );
+        // Versions that don't know it look for these ends, and find the ZIP.
+        for end in ["-windows-x64.zip", "-windows-x64-setup.exe"] {
+            assert!(!of_flavour("BACKCORD-0.4.1-windows-x64.exe.zst", end, ""));
+        }
+        if !cfg!(all(windows, target_arch = "x86_64")) {
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("backcord.exe");
+        let Target::Portable { asset, zip, .. } =
+            target_for(&release, Source::Other, &program, None, "").unwrap()
+        else {
+            panic!("a portable copy was expected");
+        };
+        assert_eq!(asset.name, "BACKCORD-0.4.1-windows-x64.exe.zst");
+        assert_eq!(zip.unwrap().name, "BACKCORD-0.4.1-windows-x64.zip");
+    }
+
+    const PACKED: &str = "BACKCORD-0.4.1-windows-x64.exe.zst";
+    const ZIP: &str = "BACKCORD-0.4.1-windows-x64.zip";
+
+    /// Updates a portable copy from a release that serves `files` and signed
+    /// `sums`: what the new program holds, or why there's none.
+    fn portable_update(
+        files: Vec<(&'static str, Vec<u8>)>,
+        sums: &[(&str, String)],
+        progress: &Arc<Progress>,
+    ) -> Result<Vec<u8>, String> {
+        let _turn = INSTALLER_FOLDER.lock().unwrap_or_else(|e| e.into_inner());
+        let release = release();
+        let base = serve(files);
+        let served = |name: &str| Asset {
+            url: format!("{base}/{name}"),
+            ..asset(name)
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("BACKCORD.exe");
+        std::fs::write(&program, b"old program").unwrap();
+        let target = Target::Portable {
+            asset: served(PACKED),
+            zip: Some(served(ZIP)),
+            program: program.clone(),
+        };
+        let sums: HashMap<String, String> = sums
+            .iter()
+            .map(|(name, sum)| ((*name).to_owned(), sum.clone()))
+            .collect();
+        let part = target.part(progress);
+        let runtime = BackgroundRuntime::new().unwrap();
+        let client = client();
+        let result = runtime.block_on(bring(
+            &runtime, &client, &release, &target, &sums, &part, progress,
+        ));
+        let _ = std::fs::remove_file(&part);
+        assert_eq!(std::fs::read(&program).unwrap(), b"old program");
+        let new = program.with_file_name(NEW_PROGRAM);
+        match result {
+            Ok(prepared) => {
+                assert_eq!(
+                    prepared,
+                    Prepared::Portable {
+                        new: new.clone(),
+                        program: program.clone(),
+                        named: program,
+                    }
+                );
+                Ok(std::fs::read(new).unwrap())
+            }
+            Err(why) => {
+                assert!(!new.exists(), "nothing half unpacked stays");
+                Err(why)
+            }
+        }
+    }
+
+    /// A release's ZIP with `program` in it.
+    fn zip_of(program: &[u8]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("BACKCORD-0.4.1-windows-x64/backcord.exe", options)
+            .unwrap();
+        zip.write_all(program).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_portable_copy_takes_the_packed_program_and_falls_back_to_the_zip() {
+        let packed = crate::update::packed::pack(b"from the packed file", 20, true);
+        let zip = zip_of(b"from the ZIP");
+        let odd = b"signed, but not zstd".to_vec();
+        let both = [(PACKED, sha(&packed)), (ZIP, sha(&zip))];
+        let update = |files, sums: &[(&str, String)]| {
+            portable_update(files, sums, &Arc::new(Progress::default()))
+        };
+        // The packed one alone is enough: the ZIP isn't asked for.
+        assert_eq!(
+            update(vec![(PACKED, packed.clone())], &both).unwrap(),
+            b"from the packed file"
+        );
+        let to_the_zip = [
+            ("not there", vec![(ZIP, zip.clone())], both.to_vec()),
+            (
+                "not the file signed",
+                vec![(PACKED, odd.clone()), (ZIP, zip.clone())],
+                both.to_vec(),
+            ),
+            (
+                "not among the signed sums",
+                vec![(PACKED, packed), (ZIP, zip.clone())],
+                vec![(ZIP, sha(&zip))],
+            ),
+            (
+                "signed, but it doesn't unpack",
+                vec![(PACKED, odd.clone()), (ZIP, zip.clone())],
+                vec![(PACKED, sha(&odd)), (ZIP, sha(&zip))],
+            ),
+        ];
+        for (why, files, sums) in to_the_zip {
+            assert_eq!(update(files, &sums).unwrap(), b"from the ZIP", "{why}");
+        }
+        // The ZIP it falls back to is checked as strictly.
+        let error = update(vec![(PACKED, odd), (ZIP, zip_of(b"another"))], &both).unwrap_err();
+        assert!(error.contains("doesn't match"), "{error}");
+        let error = update(vec![(ZIP, zip)], &[]).unwrap_err();
+        assert!(error.contains("couldn't be verified"), "{error}");
+    }
+
+    #[test]
+    fn a_cancelled_or_cut_off_packed_download_does_not_go_on_to_the_zip() {
+        let packed = crate::update::packed::pack(b"from the packed file", 20, true);
+        let zip = zip_of(b"from the ZIP");
+        let sums = [(PACKED, sha(&packed)), (ZIP, sha(&zip))];
+        let progress = Arc::new(Progress::default());
+        assert!(progress.cancel());
+        let files = vec![(PACKED, packed), (ZIP, zip)];
+        let error = portable_update(files, &sums, &progress).unwrap_err();
+        assert!(error.contains("cancelled"), "{error}");
+
+        // A server that stops after three bytes of a hundred.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _asked = stream.read(&mut [0u8; 2048]).unwrap_or(0);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc");
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = BackgroundRuntime::new().unwrap();
+        let (client, to) = (client(), folder.path().join("part"));
+        let cut = runtime.block_on(download(&client, &url, &to, 100, &Progress::default()));
+        assert!(matches!(cut, Err(Failed::Update(_))), "{cut:?}");
     }
 
     #[cfg(unix)]

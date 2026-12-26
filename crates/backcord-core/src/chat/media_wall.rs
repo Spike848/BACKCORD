@@ -16,8 +16,9 @@ pub const WALL_TILE: u32 = 136;
 pub struct WallItem {
     /// The conversation it's in.
     pub room: String,
-    /// Its message, with no more of it than who sent it, when, and its
-    /// files.
+    /// Its message, with no more of it than who sent it, when, its files,
+    /// and, for someone else's, its text and whom it mentions, which may
+    /// cover it.
     pub message: Arc<ChatMessage>,
     /// Which of the message's files it is.
     pub index: usize,

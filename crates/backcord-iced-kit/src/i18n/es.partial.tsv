@@ -1,0 +1,588 @@
+# PARTIAL: Spanish, not offered in Settings and in no build a person gets.
+# Only the lines seen first are here; the rest show in English.
+# English<TAB>Spanish, the English exactly as in ../i18n.tsv. A line with no tab is a comment.
+# How to go on, plurals and dates: docs/client/languages.md. What's missing: scripts/translation-coverage --missing
+# Sign-in
+Welcome back!	¡Te damos la bienvenida de nuevo!
+We're so excited to see you again!	¡Nos alegramos mucho de volver a verte!
+Email or phone number	Correo electrónico o número de teléfono
+Email or Phone Number	Correo electrónico o número de teléfono
+Email	Correo electrónico
+Password	Contraseña
+Hide Password	Ocultar contraseña
+View Password	Mostrar contraseña
+Forgot your password?	¿Has olvidado tu contraseña?
+Log In	Iniciar sesión
+Connecting...	Conectando...
+Logging in...	Iniciando sesión...
+Sign in with a passkey	Iniciar sesión con una clave de acceso
+I have a link from Discord's email	Tengo un enlace del correo de Discord
+Need an account?	¿Necesitas una cuenta?
+Already have an account?	¿Ya tienes una cuenta?
+or	o
+Discord token	Token de Discord
+Token	Token
+Anyone with your token can use your account. Paste it only here, and never share it.	Cualquiera que tenga tu token puede usar tu cuenta. Pégalo solo aquí y no lo compartas nunca.
+Log in with token	Iniciar sesión con token
+Log in with QR Code	Iniciar sesión con código QR
+Scan this with the Discord mobile app to log in instantly.	Escanéalo con la aplicación móvil de Discord para iniciar sesión al instante.
+Getting a code...	Obteniendo un código...
+Solve the captcha in your browser	Resuelve el captcha en tu navegador
+Open it again	Abrirlo de nuevo
+Start over	Empezar de nuevo
+Try again	Reintentar
+Try Again	Reintentar
+Retry	Reintentar
+Confirm on your phone	Confírmalo en tu teléfono
+Linking {}. Tap Log In on your phone to finish.	Vinculando {}. Pulsa Iniciar sesión en tu teléfono para terminar.
+Not you? Start over	¿No eres tú? Empieza de nuevo
+SAVED ACCOUNTS	CUENTAS GUARDADAS
+Signed out · type your password	Sesión cerrada · escribe tu contraseña
+Signing in again brings back what this computer keeps of the account: drafts, bookmarks, scheduled messages.	Al volver a iniciar sesión se recupera lo que este ordenador guarda de la cuenta: borradores, marcadores y mensajes programados.
+We sent a message to {}. Enter the code from it.	Hemos enviado un mensaje a {}. Introduce el código que contiene.
+We sent a message to your phone. Enter the code from it.	Hemos enviado un mensaje a tu teléfono. Introduce el código que contiene.
+Enter one of your 8-character backup codes.	Introduce uno de tus códigos de respaldo de 8 caracteres.
+Enter the 6-digit code from your authenticator app (or a backup code).	Introduce el código de 6 dígitos de tu aplicación de autenticación (o un código de respaldo).
+Verification Code	Código de verificación
+Confirm	Confirmar
+Confirming...	Confirmando...
+Use your authenticator app or a backup code	Usar tu aplicación de autenticación o un código de respaldo
+Use a backup code	Usar un código de respaldo
+Send the code again	Enviar el código de nuevo
+Resend Code	Reenviar código
+Receive auth code via SMS	Recibir el código por SMS
+Use a passkey or security key	Usar una clave de acceso o una llave de seguridad
+Multi-Factor Authentication	Autenticación de múltiples factores
+Verify with something else	Verificar de otra forma
+Account Scheduled for Deletion	Cuenta programada para eliminarse
+Account Disabled	Cuenta desactivada
+Restore Account	Restaurar cuenta
+Create an account	Crear una cuenta
+Display Name	Nombre para mostrar
+Username	Nombre de usuario
+Date of Birth	Fecha de nacimiento
+Day	Día
+Month	Mes
+Year	Año
+Checking...	Comprobando...
+Check your email	Revisa tu correo
+Verify	Verificar
+Code	Código
+Continue	Continuar
+Submit	Enviar
+Learn more	Más información
+# Used everywhere
+Cancel	Cancelar
+Close	Cerrar
+Save	Guardar
+Saving...	Guardando...
+Send	Enviar
+Sending...	Enviando...
+Remove	Quitar
+Delete	Eliminar
+Edit	Editar
+Undo	Deshacer
+Add	Añadir
+Open	Abrir
+Done	Hecho
+Yes	Sí
+No	No
+Okay	Vale
+No thanks	No, gracias
+Back	Atrás
+Create	Crear
+Search	Buscar
+More	Más
+More options	Más opciones
+More Options	Más opciones
+Loading...	Cargando...
+Loading…	Cargando…
+Never	Nunca
+Don't show again	No volver a mostrar
+Don't ask again	No volver a preguntar
+# The main window
+Minimize	Minimizar
+Maximize	Maximizar
+Help	Ayuda
+Inbox	Bandeja de entrada
+For You	Para ti
+Unreads	No leídos
+Mentions	Menciones
+Bookmarks	Marcadores
+Reminders	Recordatorios
+You're all caught up!	¡Estás al día!
+Mark everything as read	Marcar todo como leído
+Mark all as read?	¿Marcar todo como leído?
+Mark as read	Marcar como leído
+Mark As Read	Marcar como leído
+Direct Messages	Mensajes directos
+Direct messages	Mensajes directos
+Friends	Amigos
+Requests	Solicitudes
+Shop	Tienda
+Quests	Misiones
+App Directory	Directorio de aplicaciones
+Favorites	Favoritos
+Add a server	Añadir un servidor
+Explore servers	Explorar servidores
+Hidden servers	Servidores ocultos
+{} servers picked	{0} {0#servidor seleccionado|servidores seleccionados}
+{} online	{} en línea
+{} members	{0} {0#miembro|miembros}
+1 member	1 miembro
+Find a conversation	Buscar una conversación
+Find DMs	Buscar mensajes directos
+Add a friend	Añadir un amigo
+New message	Nuevo mensaje
+Server Guide	Guía del servidor
+Channels & Roles	Canales y roles
+Browse channels	Explorar canales
+PINNED CHANNELS	CANALES FIJADOS
+SUGGESTED	SUGERIDOS
+TEXT CHANNELS	CANALES DE TEXTO
+VOICE CHANNELS	CANALES DE VOZ
+Hidden channel	Canal oculto
+Hidden category	Categoría oculta
+Events	Eventos
+1 Event	1 evento
+{} Events	{0} {0#evento|eventos}
+Members	Miembros
+Members: {}	Miembros: {}
+Create Channel	Crear canal
+Create channel	Crear canal
+Create invite	Crear invitación
+Invite people	Invitar a gente
+Close DM	Cerrar mensaje directo
+Leave Group	Salir del grupo
+Last online just now	En línea hace un momento
+Last online {} ago	En línea hace {}
+Sent a file	Ha enviado un archivo
+You: {}	Tú: {}
+Settings	Ajustes
+User Settings	Ajustes de usuario
+Online	En línea
+Idle	Ausente
+Do Not Disturb	No molestar
+You won't get message notifications.	No recibirás notificaciones de mensajes.
+Invisible	Invisible
+You'll appear offline.	Aparecerás sin conexión.
+Offline	Sin conexión
+Set a custom status	Establecer un estado personalizado
+Change custom status	Cambiar el estado personalizado
+Clear status	Borrar estado
+What's happening?	¿Qué está pasando?
+CLEAR AFTER	BORRAR DESPUÉS DE
+Edit Profile	Editar perfil
+Switch Accounts	Cambiar de cuenta
+Add an Account	Añadir una cuenta
+Log Out	Cerrar sesión
+Log out	Cerrar sesión
+Copy User ID	Copiar ID de usuario
+Search {}	Buscar en {}
+Channel topic	Tema del canal
+Hide member list	Ocultar lista de miembros
+Show member list	Mostrar lista de miembros
+Join Voice Call	Unirse a la llamada de voz
+Start Voice Call	Iniciar llamada de voz
+Start Video Call	Iniciar videollamada
+Threads	Hilos
+Thread	Hilo
+Notification settings	Ajustes de notificaciones
+Pinned messages	Mensajes fijados
+Add friends to DM	Añadir amigos al mensaje directo
+View Full Profile	Ver perfil completo
+Hide profile	Ocultar perfil
+Show profile	Mostrar perfil
+Members — {}	Miembros — {}
+Members — {} · Online — {}	Miembros — {} · En línea — {}
+Loading members...	Cargando miembros...
+All	Todos
+Pending	Pendientes
+Active Now	Activos ahora
+No friends yet	Aún no tienes amigos
+Send Friend Request	Enviar solicitud de amistad
+Where would you like to go?	¿Adónde quieres ir?
+# Messages
+New	Nuevo
+NEW	NUEVO
+{} new messages	{0} {0#mensaje nuevo|mensajes nuevos}
+1 new message	1 mensaje nuevo
+Newer messages	Mensajes más recientes
+Earlier messages	Mensajes anteriores
+Welcome to #{}!	¡Te damos la bienvenida a #{}!
+This is the start of the #{} channel.	Este es el principio del canal #{}.
+This is the start of #{}.	Este es el principio de #{}.
+This is the start of the {} thread.	Este es el principio del hilo {}.
+This is the beginning of your messages with {}.	Este es el principio de tus mensajes con {}.
+This is the beginning of this server.	Este es el principio de este servidor.
+Loading conversation...	Cargando la conversación...
+You're viewing older messages	Estás viendo mensajes antiguos
+Jump to present	Ir al presente
+Back to reply	Volver a la respuesta
+Edited	Editado
+Forwarded	Reenviado
+Message deleted	Mensaje eliminado
+Voice message	Mensaje de voz
+Spoiler	Spoiler
+Poll	Encuesta
+Reactions	Reacciones
+Attachment: {}	Archivo adjunto: {}
+{} messages picked	{0} {0#mensaje seleccionado|mensajes seleccionados}
+{} is typing...	{} está escribiendo...
+{} and {} are typing...	{} y {} están escribiendo...
+{}, {} and {} are typing...	{}, {} y {} están escribiendo...
+Several people are typing...	Varias personas están escribiendo...
+# The composer
+Message @{}	Enviar un mensaje a @{}
+Message #{}	Enviar un mensaje a #{}
+Message {}	Enviar un mensaje a {}
+Write a reply	Escribe una respuesta
+Replying to 	Respondiendo a 
+Cancel reply	Cancelar respuesta
+Mention the person you reply to	Mencionar a la persona a la que respondes
+@ On	@ Activado
+@ Off	@ Desactivado
+Attach files	Adjuntar archivos
+Upload a File	Subir un archivo
+Create Thread	Crear hilo
+Create Poll	Crear encuesta
+Apps	Aplicaciones
+Add an emoji	Añadir un emoji
+Open GIF picker	Abrir el selector de GIF
+Open sticker picker	Abrir el selector de pegatinas
+Open GIF and sticker picker	Abrir el selector de GIF y pegatinas
+GIFs	GIF
+Stickers	Pegatinas
+Emoji	Emojis
+Remove attachment	Quitar archivo adjunto
+Cut	Cortar
+Copy	Copiar
+Paste	Pegar
+Paste as Plain Text	Pegar como texto sin formato
+Select All	Seleccionar todo
+Message is too long	El mensaje es demasiado largo
+{} characters remaining	{0#Queda|Quedan} {0} {0#carácter|caracteres}
+Discord is disconnected. BACKCORD is reconnecting.	Discord está desconectado. BACKCORD se está volviendo a conectar.
+You do not have permission to send messages in this channel.	No tienes permiso para enviar mensajes en este canal.
+You cannot send messages to a user you have blocked.	No puedes enviar mensajes a un usuario que has bloqueado.
+Slowmode is enabled.	El modo pausado está activado.
+Slowmode is enabled. Members can send one message every {}.	El modo pausado está activado. Los miembros pueden enviar un mensaje cada {}.
+Follow	Seguir
+Unblock	Desbloquear
+Accept	Aceptar
+Ignore	Ignorar
+Schedule message	Programar mensaje
+Send silently	Enviar sin notificación
+# A message's menu
+Add reaction	Añadir reacción
+View Reactions	Ver reacciones
+Edit message	Editar mensaje
+Reply	Responder
+Forward	Reenviar
+View Thread	Ver hilo
+Copy text	Copiar texto
+Copy selection	Copiar selección
+Translate	Traducir
+Pin message	Fijar mensaje
+Unpin message	Desfijar mensaje
+Mark Unread	Marcar como no leído
+Bookmark Message	Guardar mensaje en marcadores
+Copy Message Link	Copiar enlace del mensaje
+Copy Message ID	Copiar ID del mensaje
+Remove All Reactions	Quitar todas las reacciones
+Delete message	Eliminar mensaje
+Delete Message	Eliminar mensaje
+Are you sure you want to delete this message?	¿Seguro que quieres eliminar este mensaje?
+Report Message	Denunciar mensaje
+End Poll Now	Finalizar la encuesta ahora
+Publish	Publicar
+Copy Link	Copiar enlace
+Copy link	Copiar enlace
+Open Link	Abrir enlace
+# A person's menu
+Profile	Perfil
+Message	Mensaje
+Mention	Mencionar
+Call	Llamar
+Start call	Iniciar llamada
+Join call	Unirse a la llamada
+Add friend	Añadir amigo
+Add Friend	Añadir amigo
+Accept friend request	Aceptar solicitud de amistad
+Cancel friend request	Cancelar solicitud de amistad
+Remove friend	Eliminar amigo
+Remove Friend	Eliminar amigo
+Remove {} as a friend?	¿Eliminar a {} de tus amigos?
+Add friend nickname	Añadir apodo de amigo
+Change friend nickname	Cambiar apodo de amigo
+Add note	Añadir nota
+Note	Nota
+Block	Bloquear
+Block {}?	¿Bloquear a {}?
+Report User	Denunciar usuario
+Report User Profile	Denunciar el perfil del usuario
+Change nickname	Cambiar apodo
+Nickname	Apodo
+Roles	Roles
+Permissions	Permisos
+Time out {}	Aislar a {} temporalmente
+Remove timeout	Quitar aislamiento
+Kick {}	Expulsar a {}
+Kick {}?	¿Expulsar a {}?
+Kick	Expulsar
+Ban {}	Banear a {}
+Ban {}?	¿Banear a {}?
+Ban	Banear
+Reason (optional)	Motivo (opcional)
+Move to	Mover a
+Server mute	Silenciar en el servidor
+Server deafen	Ensordecer en el servidor
+Disconnect	Desconectar
+Remove From Group	Expulsar del grupo
+Make Group Owner	Hacer propietario del grupo
+Copy ID	Copiar ID
+Copy Username	Copiar nombre de usuario
+# A server's, a channel's and a folder's menu
+Invite to server	Invitar al servidor
+Invite to channel	Invitar al canal
+Server settings	Ajustes del servidor
+Privacy Settings	Ajustes de privacidad
+Edit server profile	Editar perfil del servidor
+Leave server	Salir del servidor
+Mute server	Silenciar servidor
+Unmute server	Dejar de silenciar servidor
+Mute channel	Silenciar canal
+Unmute channel	Dejar de silenciar canal
+Mute category	Silenciar categoría
+Unmute category	Dejar de silenciar categoría
+Mute thread	Silenciar hilo
+Unmute thread	Dejar de silenciar hilo
+Muted until {}	Silenciado hasta {}
+Until {}	Hasta {}
+For 15 minutes	Durante 15 minutos
+For 1 hour	Durante 1 hora
+For {} hours	Durante {0} {0#hora|horas}
+For {} minutes	Durante {0} {0#minuto|minutos}
+Until I turn it back on	Hasta que lo vuelva a activar
+All messages	Todos los mensajes
+Only @mentions	Solo @menciones
+Nothing	Nada
+Use category default	Usar el valor de la categoría
+Use server default	Usar el valor del servidor
+Suppress @everyone and @here	Suprimir @everyone y @here
+Suppress all role @mentions	Suprimir todas las @menciones de roles
+Mobile Push Notifications	Notificaciones push en el móvil
+Show all channels	Mostrar todos los canales
+Hide muted channels	Ocultar canales silenciados
+Edit channel	Editar canal
+Duplicate channel	Duplicar canal
+Delete channel	Eliminar canal
+Create text channel	Crear canal de texto
+Create voice channel	Crear canal de voz
+Create category	Crear categoría
+Edit category	Editar categoría
+Delete category	Eliminar categoría
+Collapse All Categories	Contraer todas las categorías
+Add to Favorites	Añadir a favoritos
+Remove from Favorites	Quitar de favoritos
+Open in New Tab	Abrir en una pestaña nueva
+Open in New Window	Abrir en una ventana nueva
+Pin	Fijar
+Unpin	Desfijar
+Folder name	Nombre de la carpeta
+New folder	Nueva carpeta
+Rename folder	Cambiar nombre de la carpeta
+Delete folder	Eliminar carpeta
+Remove from folder	Quitar de la carpeta
+Join thread	Unirse al hilo
+Leave thread	Salir del hilo
+Edit Group	Editar grupo
+Leave group	Salir del grupo
+# Calls
+Join voice	Unirse a la voz
+Joining voice...	Uniéndose a la voz...
+Voice connected	Voz conectada
+Video connected	Vídeo conectado
+Voice disconnected	Voz desconectada
+Reconnecting voice...	Reconectando la voz...
+Leaving voice...	Saliendo de la voz...
+Leave voice	Salir de la voz
+Mute	Silenciar
+Unmute	Dejar de silenciar
+Deafen	Ensordecer
+Undeafen	Dejar de ensordecer
+Muted	Silenciado
+Deafened	Ensordecido
+Server Muted	Silenciado por el servidor
+Server Deafened	Ensordecido por el servidor
+Speaking while muted	Estás hablando con el micrófono silenciado
+Turn on camera	Activar cámara
+Turn off camera	Desactivar cámara
+Starting camera...	Activando la cámara...
+Share your screen	Compartir pantalla
+Stop streaming	Detener la transmisión
+Stop sharing	Dejar de compartir
+Watch Stream	Ver transmisión
+Stop watching	Dejar de ver
+Stop Watching	Dejar de ver
+{}'s screen	Pantalla de {}
+Your screen	Tu pantalla
+Activities	Actividades
+Open Soundboard	Abrir la mesa de sonidos
+Turn on noise suppression	Activar supresión de ruido
+Turn off noise suppression	Desactivar supresión de ruido
+End-to-end encrypted	Cifrado de extremo a extremo
+Input options	Opciones de entrada
+Output options	Opciones de salida
+System default	Predeterminado del sistema
+Input	Entrada
+Output	Salida
+Voice Settings	Ajustes de voz
+Incoming call	Llamada entrante
+{} is calling	{} está llamando
+{} is calling you.	{} te está llamando.
+{} are calling you.	{} te están llamando.
+{} is in the call.	{} está en la llamada.
+{} are in the call.	{} están en la llamada.
+Join the call	Unirse a la llamada
+Decline	Rechazar
+Join	Unirse
+Switch voice channel?	¿Cambiar de canal de voz?
+Switch channel	Cambiar de canal
+Full screen	Pantalla completa
+Exit full screen	Salir de pantalla completa
+Show chat	Mostrar chat
+LIVE	EN DIRECTO
+This voice channel is full.	Este canal de voz está lleno.
+Calling {}...	Llamando a {}...
+Connection lost	Conexión perdida
+# Dates and lengths of time
+Today	Hoy
+Yesterday	Ayer
+Today at {}	Hoy a las {}
+Yesterday at {}	Ayer a las {}
+Tomorrow at {}	Mañana a las {}
+{} second	{} segundo
+{} seconds	{0} {0#segundo|segundos}
+{} minute	{} minuto
+{} minutes	{0} {0#minuto|minutos}
+{} hour	{} hora
+{} hours	{0} {0#hora|horas}
+{} days	{0} {0#día|días}
+{} months	{0} {0#mes|meses}
+{} years	{0} {0#año|años}
+a few seconds	unos segundos
+a minute	un minuto
+an hour	una hora
+a day	un día
+a month	un mes
+a year	un año
+in a few seconds	en unos segundos
+in a minute	en un minuto
+in {} minutes	en {0} {0#minuto|minutos}
+in an hour	en una hora
+in {} hours	en {0} {0#hora|horas}
+in a day	en un día
+in {} days	en {0} {0#día|días}
+in a month	en un mes
+in {} months	en {0} {0#mes|meses}
+in a year	en un año
+in {} years	en {0} {0#año|años}
+{} ago	hace {}
+{} minutes ago	hace {0} {0#minuto|minutos}
+{} hours ago	hace {0} {0#hora|horas}
+{} days ago	hace {0} {0#día|días}
+{} months ago	hace {0} {0#mes|meses}
+{} years ago	hace {0} {0#año|años}
+Monday	Lunes
+Monday at {}	Lunes a las {}
+Last Monday at {}	El lunes pasado a las {}
+Tuesday	Martes
+Tuesday at {}	Martes a las {}
+Last Tuesday at {}	El martes pasado a las {}
+Wednesday	Miércoles
+Wednesday at {}	Miércoles a las {}
+Last Wednesday at {}	El miércoles pasado a las {}
+Thursday	Jueves
+Thursday at {}	Jueves a las {}
+Last Thursday at {}	El jueves pasado a las {}
+Friday	Viernes
+Friday at {}	Viernes a las {}
+Last Friday at {}	El viernes pasado a las {}
+Saturday	Sábado
+Saturday at {}	Sábado a las {}
+Last Saturday at {}	El sábado pasado a las {}
+Sunday	Domingo
+Sunday at {}	Domingo a las {}
+Last Sunday at {}	El domingo pasado a las {}
+January	Enero
+{} January {}	{} de enero de {}
+{} January {} at {}	{} de enero de {} a las {}
+January {}, {}	{0} de enero de {1}
+January {}, {} at {}	{0} de enero de {1} a las {2}
+Jan {}, {}	{0} ene {1}
+February	Febrero
+{} February {}	{} de febrero de {}
+{} February {} at {}	{} de febrero de {} a las {}
+February {}, {}	{0} de febrero de {1}
+February {}, {} at {}	{0} de febrero de {1} a las {2}
+Feb {}, {}	{0} feb {1}
+March	Marzo
+{} March {}	{} de marzo de {}
+{} March {} at {}	{} de marzo de {} a las {}
+March {}, {}	{0} de marzo de {1}
+March {}, {} at {}	{0} de marzo de {1} a las {2}
+Mar {}, {}	{0} mar {1}
+April	Abril
+{} April {}	{} de abril de {}
+{} April {} at {}	{} de abril de {} a las {}
+April {}, {}	{0} de abril de {1}
+April {}, {} at {}	{0} de abril de {1} a las {2}
+Apr {}, {}	{0} abr {1}
+May	Mayo
+{} May {}	{} de mayo de {}
+{} May {} at {}	{} de mayo de {} a las {}
+May {}, {}	{0} de mayo de {1}
+May {}, {} at {}	{0} de mayo de {1} a las {2}
+June	Junio
+{} June {}	{} de junio de {}
+{} June {} at {}	{} de junio de {} a las {}
+June {}, {}	{0} de junio de {1}
+June {}, {} at {}	{0} de junio de {1} a las {2}
+Jun {}, {}	{0} jun {1}
+July	Julio
+{} July {}	{} de julio de {}
+{} July {} at {}	{} de julio de {} a las {}
+July {}, {}	{0} de julio de {1}
+July {}, {} at {}	{0} de julio de {1} a las {2}
+Jul {}, {}	{0} jul {1}
+August	Agosto
+{} August {}	{} de agosto de {}
+{} August {} at {}	{} de agosto de {} a las {}
+August {}, {}	{0} de agosto de {1}
+August {}, {} at {}	{0} de agosto de {1} a las {2}
+Aug {}, {}	{0} ago {1}
+September	Septiembre
+{} September {}	{} de septiembre de {}
+{} September {} at {}	{} de septiembre de {} a las {}
+September {}, {}	{0} de septiembre de {1}
+September {}, {} at {}	{0} de septiembre de {1} a las {2}
+Sep {}, {}	{0} sep {1}
+October	Octubre
+{} October {}	{} de octubre de {}
+{} October {} at {}	{} de octubre de {} a las {}
+October {}, {}	{0} de octubre de {1}
+October {}, {} at {}	{0} de octubre de {1} a las {2}
+Oct {}, {}	{0} oct {1}
+November	Noviembre
+{} November {}	{} de noviembre de {}
+{} November {} at {}	{} de noviembre de {} a las {}
+November {}, {}	{0} de noviembre de {1}
+November {}, {} at {}	{0} de noviembre de {1} a las {2}
+Nov {}, {}	{0} nov {1}
+December	Diciembre
+{} December {}	{} de diciembre de {}
+{} December {} at {}	{} de diciembre de {} a las {}
+December {}, {}	{0} de diciembre de {1}
+December {}, {} at {}	{0} de diciembre de {1} a las {2}
+Dec {}, {}	{0} dic {1}

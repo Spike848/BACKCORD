@@ -10,12 +10,13 @@ mod welcome;
 
 use std::collections::HashMap;
 
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::{
         Action, AppState, CommunityInput, CommunityPage, EnableForm, EnableTick, LOCALES,
         NEW_CHANNEL, ServerSettings, SettingsPage, TemplatePage,
     },
-    chat::{ChatRoom, GuildSettings, SettingsSection},
+    chat::{ChatRoom, GuildSettings, Permission, SettingsSection},
     clock,
 };
 use backcord_iced_kit::i18n::{t, tr};
@@ -687,6 +688,8 @@ impl<'a> View<'a> {
         }
         let theme = self.cx.look.theme;
         let ready = !core.saving;
+        // As turning Community on, turning it off takes Administrator.
+        let administers = self.cx.app.may(&core.server, Permission::Administrator);
         let channels = self.places(
             &core.server,
             self.cx.app.settings_channels(&core.server, false),
@@ -799,7 +802,8 @@ impl<'a> View<'a> {
                     theme,
                     tr("Disable Community"),
                     Kind::Danger,
-                    (ready && !core.changed()).then(|| community(CommunityInput::Disable)),
+                    (ready && administers && !core.changed())
+                        .then(|| community(CommunityInput::Disable)),
                 )
                 .small(),
             ),

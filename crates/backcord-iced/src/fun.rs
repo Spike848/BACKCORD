@@ -5,7 +5,7 @@
 //! Buddy over the window. All of it happens here, on what the user does or
 //! sees: nothing goes to Discord by itself.
 
-use std::time::Instant;
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 use backcord_core::fun_sounds;
 use iced::{
@@ -16,10 +16,12 @@ use iced::{
     },
     window,
 };
+use iced_wgpu::swap::Shape;
 
 use crate::{
     app::{App, Message},
     layout::Prefs,
+    widgets::parts::{self, Painted},
 };
 
 type Renderer = iced::Renderer;
@@ -359,7 +361,10 @@ pub fn heard(app: &mut App) {
 /// How many snowflakes fall.
 const FLAKES: usize = 70;
 
-/// Snowfall's flakes, drawn over the window without taking its clicks.
+/// Snowfall's flakes, drawn over the window without taking its clicks, each
+/// frame of theirs with nothing else of it updated or drawn
+/// ([`parts`]).
+#[derive(Clone, Copy)]
 struct Snow {
     /// White, or a cold blue on a light theme, where white wouldn't show.
     ink: Color,
@@ -369,7 +374,36 @@ struct Snow {
 /// clock (`video::loop_time`), so it doesn't start over as another layer
 /// comes over the window or goes.
 #[derive(Default)]
-struct Falls(Option<Instant>);
+struct Falls {
+    now: Option<Instant>,
+    key: parts::Key,
+}
+
+impl Snow {
+    /// The flakes over `bounds` at `now`.
+    fn shapes(self, bounds: Rectangle, now: Instant) -> Vec<Shape> {
+        let seconds = crate::video::loop_time(now).as_secs_f64();
+        let shown = |n: usize| {
+            let (at, radius) = flake(n, seconds, bounds.size());
+            let quad = renderer::Quad {
+                bounds: Rectangle::new(
+                    Point::new(bounds.x + at.x - radius, bounds.y + at.y - radius),
+                    Size::new(radius * 2.0, radius * 2.0),
+                ),
+                border: iced::Border::default().rounded(radius),
+                // Between the pixels too, or a slow flake goes in steps.
+                snap: false,
+                ..Default::default()
+            };
+            let ink = Color {
+                a: 0.55 + unit(n, 6) * 0.35,
+                ..self.ink
+            };
+            Shape::Quad(quad, ink.into())
+        };
+        (0..FLAKES).map(shown).collect()
+    }
+}
 
 /// A number from 0 to 1, the same each time for `n` and `salt`.
 fn unit(n: usize, salt: u32) -> f32 {
@@ -425,8 +459,9 @@ impl Widget<Message, Theme, Renderer> for Snow {
         _viewport: &Rectangle,
     ) {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-            tree.state.downcast_mut::<Falls>().0 = Some(*now);
-            shell.request_redraw_at(crate::video::next_frame(*now));
+            let falls = tree.state.downcast_mut::<Falls>();
+            falls.now = Some(*now);
+            parts::asks(&falls.key, shell, *now, crate::video::next_frame(*now));
         }
     }
 
@@ -440,29 +475,15 @@ impl Widget<Message, Theme, Renderer> for Snow {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        use iced::advanced::Renderer as _;
-        let now = tree.state.downcast_ref::<Falls>().0;
-        let seconds = crate::video::loop_time(now.unwrap_or_else(Instant::now)).as_secs_f64();
-        let bounds = layout.bounds();
-        for n in 0..FLAKES {
-            let (at, radius) = flake(n, seconds, bounds.size());
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle::new(
-                        Point::new(bounds.x + at.x - radius, bounds.y + at.y - radius),
-                        Size::new(radius * 2.0, radius * 2.0),
-                    ),
-                    border: iced::Border::default().rounded(radius),
-                    // Between the pixels too, or a slow flake goes in steps.
-                    snap: false,
-                    ..Default::default()
-                },
-                Color {
-                    a: 0.55 + unit(n, 6) * 0.35,
-                    ..self.ink
-                },
-            );
-        }
+        let falls = tree.state.downcast_ref::<Falls>();
+        let (snow, bounds) = (*self, layout.bounds());
+        let shapes = snow.shapes(bounds, falls.now.unwrap_or_else(Instant::now));
+        parts::draw(&falls.key, renderer, shapes, || {
+            Rc::new(move |now| Painted {
+                shapes: snow.shapes(bounds, now),
+                due: parts::due(now, crate::video::next_frame(now)),
+            })
+        });
     }
 }
 
@@ -474,13 +495,83 @@ struct Buddy {
     still: bool,
 }
 
-/// Where the buddy is, and where it heads.
+/// The buddy's way, and his part of the window, which moves him on by itself.
 struct Follows {
+    way: Rc<Cell<Way>>,
+    key: parts::Key,
+}
+
+/// Where the buddy is, and where he heads.
+#[derive(Clone, Copy)]
+struct Way {
     at: Option<Point>,
     to: Option<Point>,
     last: Instant,
     /// He was on his way at the last frame.
     moving: bool,
+}
+
+impl Way {
+    /// His step at `now`, if he has some way to go.
+    fn step(&mut self, now: Instant, still: bool) {
+        // Setting off, his first step is one frame's: the last was before he
+        // rested.
+        let since = if self.moving {
+            now.saturating_duration_since(self.last)
+        } else {
+            crate::video::screen_period()
+        };
+        self.last = now;
+        self.moving = false;
+        if let Some(to) = self.to {
+            let at = self.at.unwrap_or(to);
+            let next = buddy_step(at, to, stride(since.as_secs_f32(), still));
+            self.at = Some(next);
+            // By how far he has to go, not by the step: at 240 Hz the last
+            // steps are small and he'd stop short.
+            self.moving = on_his_way(next, to);
+        }
+    }
+
+    /// Him where he is, in `body`'s colour: none before the pointer came.
+    fn shapes(self, body: Color) -> Vec<Shape> {
+        let (Some(at), Some(to)) = (self.at, self.to) else {
+            return Vec::new();
+        };
+        let round = |x: f32, y: f32, radius: f32, colour: Color| {
+            let quad = renderer::Quad {
+                bounds: Rectangle::new(
+                    Point::new(x - radius, y - radius),
+                    Size::new(radius * 2.0, radius * 2.0),
+                ),
+                border: iced::Border::default().rounded(radius),
+                snap: false,
+                ..Default::default()
+            };
+            Shape::Quad(quad, colour.into())
+        };
+        // His body, with his shadow under it.
+        let shadow = Color::from_rgba(0.0, 0.0, 0.0, 0.18);
+        let mut shapes = vec![
+            round(at.x, at.y + BUDDY * 0.45, BUDDY * 0.4, shadow),
+            round(at.x, at.y, BUDDY / 2.0, body),
+        ];
+        // His eyes, looking at the pointer.
+        let (dx, dy) = (to.x - at.x, to.y - at.y);
+        let distance = (dx * dx + dy * dy).sqrt().max(1.0);
+        let (look_x, look_y) = (dx / distance * 2.0, dy / distance * 2.0);
+        for side in [-1.0, 1.0] {
+            let (x, y) = (at.x + side * 4.5, at.y - 2.0);
+            shapes.push(round(x, y, 3.6, Color::WHITE));
+            shapes.push(round(x + look_x, y + look_y, 1.8, Color::BLACK));
+        }
+        // Rosy cheeks.
+        let rosy = Color::from_rgba(1.0, 0.45, 0.55, 0.6);
+        for side in [-1.0, 1.0] {
+            shapes.push(round(at.x + side * 7.0, at.y + 4.0, 2.0, rosy));
+        }
+        shapes
+    }
 }
 
 /// The buddy's size, and how far behind the pointer it stays.
@@ -533,10 +624,13 @@ impl Widget<Message, Theme, Renderer> for Buddy {
 
     fn state(&self) -> tree::State {
         tree::State::new(Follows {
-            at: None,
-            to: None,
-            last: Instant::now(),
-            moving: false,
+            way: Rc::new(Cell::new(Way {
+                at: None,
+                to: None,
+                last: Instant::now(),
+                moving: false,
+            })),
+            key: parts::Key::default(),
         })
     }
 
@@ -555,36 +649,25 @@ impl Widget<Message, Theme, Renderer> for Buddy {
         shell: &mut iced::advanced::Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
-        let follows = tree.state.downcast_mut::<Follows>();
+        let follows = tree.state.downcast_ref::<Follows>();
+        let mut way = follows.way.get();
         if let Some(position) = cursor.position() {
-            follows.to = Some(position);
+            way.to = Some(position);
         }
         match event {
-            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => shell.request_redraw(),
+            // On his way he sees where to at his next frame.
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) if !way.moving => {
+                shell.request_redraw();
+            }
             iced::Event::Window(window::Event::RedrawRequested(now)) => {
-                // Setting off, his first step is one frame's: the last was
-                // before he rested.
-                let since = if follows.moving {
-                    now.saturating_duration_since(follows.last)
-                } else {
-                    crate::video::screen_period()
-                };
-                follows.last = *now;
-                follows.moving = false;
-                if let Some(to) = follows.to {
-                    let at = follows.at.unwrap_or(to);
-                    let next = buddy_step(at, to, stride(since.as_secs_f32(), self.still));
-                    follows.at = Some(next);
-                    // By how far he has to go, not by the step: at 240 Hz the
-                    // last steps are small and he'd stop short.
-                    if on_his_way(next, to) {
-                        follows.moving = true;
-                        shell.request_redraw_at(crate::video::next_frame(*now));
-                    }
+                way.step(*now, self.still);
+                if way.moving {
+                    parts::asks(&follows.key, shell, *now, crate::video::next_frame(*now));
                 }
             }
             _ => {}
         }
+        follows.way.set(way);
     }
 
     fn draw(
@@ -597,57 +680,25 @@ impl Widget<Message, Theme, Renderer> for Buddy {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        use iced::advanced::Renderer as _;
         let follows = tree.state.downcast_ref::<Follows>();
-        let (Some(at), Some(to)) = (follows.at, follows.to) else {
-            return;
-        };
-        let round = |renderer: &mut Renderer, centre: Point, radius: f32, colour: Color| {
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle::new(
-                        Point::new(centre.x - radius, centre.y - radius),
-                        Size::new(radius * 2.0, radius * 2.0),
-                    ),
-                    border: iced::Border::default().rounded(radius),
-                    snap: false,
-                    ..Default::default()
-                },
-                colour,
-            );
-        };
-        // Its body, with its shadow under it.
-        let centre = at;
-        round(
-            renderer,
-            Point::new(centre.x, centre.y + BUDDY * 0.45),
-            BUDDY * 0.4,
-            Color::from_rgba(0.0, 0.0, 0.0, 0.18),
-        );
-        round(renderer, centre, BUDDY / 2.0, self.body);
-        // Its eyes, looking at the pointer.
-        let (dx, dy) = (to.x - at.x, to.y - at.y);
-        let distance = (dx * dx + dy * dy).sqrt().max(1.0);
-        let look = Point::new(dx / distance * 2.0, dy / distance * 2.0);
-        for side in [-1.0, 1.0] {
-            let eye = Point::new(centre.x + side * 4.5, centre.y - 2.0);
-            round(renderer, eye, 3.6, Color::WHITE);
-            round(
-                renderer,
-                Point::new(eye.x + look.x, eye.y + look.y),
-                1.8,
-                Color::BLACK,
-            );
-        }
-        // Rosy cheeks.
-        for side in [-1.0, 1.0] {
-            round(
-                renderer,
-                Point::new(centre.x + side * 7.0, centre.y + 4.0),
-                2.0,
-                Color::from_rgba(1.0, 0.45, 0.55, 0.6),
-            );
-        }
+        let (body, still) = (self.body, self.still);
+        let shapes = follows.way.get().shapes(body);
+        parts::draw(&follows.key, renderer, shapes, || {
+            let way = follows.way.clone();
+            Rc::new(move |now| {
+                let mut next = way.get();
+                next.step(now, still);
+                way.set(next);
+                Painted {
+                    shapes: next.shapes(body),
+                    // There, the window is drawn once more and he rests.
+                    due: next
+                        .moving
+                        .then(|| parts::due(now, crate::video::next_frame(now)))
+                        .flatten(),
+                }
+            })
+        });
     }
 }
 
@@ -771,6 +822,55 @@ mod tests {
             let fell = f64::from(after.y - before.y);
             assert!(fell < 0.0 || (fell - speed * frame).abs() < 0.01, "{fell}");
         }
+    }
+
+    /// The snow falls at every frame with nothing else of the window drawn.
+    #[test]
+    fn the_snow_falls_with_no_whole_frame() {
+        use crate::widgets::parts::rehearsal::Rehearsal;
+        let snow: Element<'_, Message> = Element::new(Snow { ink: Color::WHITE });
+        let mut window = Rehearsal::default();
+        let drawn = window.draws(snow, Size::new(800.0, 600.0), None);
+        assert_eq!(drawn.whole, window::RedrawRequest::Wait);
+        assert!(drawn.parts.is_some(), "it falls");
+        for frame in 1..=3 {
+            let now = drawn.now + std::time::Duration::from_millis(17) * frame;
+            let (new, next) = window.frame(now).expect("no whole frame");
+            assert_eq!(new.len(), 1);
+            assert_eq!(new[0].len(), FLAKES);
+            assert!(next.is_some(), "it goes on");
+        }
+    }
+
+    /// He goes all his way to the pointer, and to where it moved meanwhile,
+    /// with nothing else drawn, then rests.
+    #[test]
+    fn buddy_goes_his_way_with_no_whole_frame() {
+        let start = Instant::now();
+        let mut way = Way {
+            at: Some(Point::ORIGIN),
+            to: Some(Point::new(300.0, 0.0)),
+            last: start,
+            moving: false,
+        };
+        way.step(start, false);
+        assert!(way.moving, "he sets off");
+        let drawn = way.shapes(Color::WHITE);
+        let mut now = start;
+        let mut steps = 0;
+        while way.moving {
+            now += std::time::Duration::from_millis(16);
+            if steps == 5 {
+                way.to = Some(Point::new(300.0, 200.0));
+            }
+            way.step(now, false);
+            let shapes = way.shapes(Color::WHITE);
+            assert!(iced_wgpu::swap::alike(&drawn, &shapes), "in his own place");
+            steps += 1;
+            assert!(steps < 1000, "he gets there");
+        }
+        let at = way.at.expect("him");
+        assert!(at.distance(Point::new(300.0, 200.0)) <= BEHIND + NEAR);
     }
 
     #[test]

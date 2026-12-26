@@ -11,6 +11,8 @@ use std::{path::PathBuf, sync::Mutex};
 static CHOSEN: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
 /// Why the last link wasn't opened, until the window shows it.
 static REFUSED: Mutex<Option<String>> = Mutex::new(None);
+/// Told as one isn't.
+static REFUSES: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// `text` fit to go in a web address: each byte but letters, digits and
 /// `-._~` (RFC 3986's unreserved) as `%XX`.
@@ -40,6 +42,10 @@ pub(crate) fn refuse(why: String) {
     *REFUSED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(why);
+    // The tests side by side have one REFUSED: each takes its own.
+    if !cfg!(test) {
+        REFUSES.notify_one();
+    }
 }
 
 /// Whether a refused link's notice waits to be shown.
@@ -48,6 +54,18 @@ pub fn refusal_waiting() -> bool {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .is_some()
+}
+
+/// Each time a link was refused and its notice waits to be shown.
+pub fn refusals() -> impl iced::futures::Stream<Item = ()> {
+    iced::futures::stream::unfold((), |()| async {
+        loop {
+            REFUSES.notified().await;
+            if refusal_waiting() {
+                return Some(((), ()));
+            }
+        }
+    })
 }
 
 /// Why the last link wasn't opened, once.

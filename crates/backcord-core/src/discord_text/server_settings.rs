@@ -23,6 +23,10 @@ use crate::chat::{
     ServerTrait, SettingsSection, TagChange, TagSettings,
 };
 
+/// How long an open page whose list changed elsewhere waits to ask for it,
+/// so a run of changes costs one request.
+const FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// A server icon as Discord's client crops it, and its preview at the
 /// size Server Profile shows it.
 const ICON: (u32, u32) = (1024, 1024);
@@ -49,6 +53,7 @@ pub(super) fn command(
         return Some(command);
     };
     let events = events.clone();
+    let following = matches!(command, DiscordCommand::FollowServerSettings { .. });
     match command {
         DiscordCommand::FinishMfa { id, method, code } => {
             let discord = match discord {
@@ -99,7 +104,8 @@ pub(super) fn command(
                 discord.cancel_mfa(id);
             }
         }
-        DiscordCommand::ServerSettings { server, section } => {
+        DiscordCommand::ServerSettings { server, section }
+        | DiscordCommand::FollowServerSettings { server, section } => {
             let (Ok(discord), Some(guild)) = (discord, discord::parse_server(&server)) else {
                 let why = discord.err().unwrap_or(NOT_DISCORD);
                 let _ = events.send(Event::ServerSettingsLoaded {
@@ -111,6 +117,9 @@ pub(super) fn command(
             };
             let (discord, guild) = (discord.clone(), guild.to_owned());
             tokio::spawn(async move {
+                if following {
+                    tokio::time::sleep(FOLLOW_WAIT).await;
+                }
                 let result = match section {
                     SettingsSection::Profile => discord
                         .guild_profile(&guild)

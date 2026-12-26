@@ -470,7 +470,10 @@ threads](servers.md#a-channels-list-of-threads).
   on disk, the first 512 KB are read, 32 MB in all for one search, on the same
   thread, which stops when another search starts. The rooms left out are the
   same, files marked as spoilers are left out, and under Stream Proof's blur
-  none shows. PDFs aren't looked in: BACKCORD draws their pages and has no text
+  none shows. A line is covered while Content Warning (its words in the
+  message or the line) or Mass Mention Shield covers its message in the chat,
+  and while Trigger Warning has a word of the file's name or link. PDFs aren't
+  looked in: BACKCORD draws their pages and has no text
   of them.
 - The box reads Discord's filters as its client's tokenizer does
   (`backcord_discord::search`). A key may start anywhere, even inside a
@@ -2047,9 +2050,9 @@ does it: a game or activity whose name (case aside) is listed never shows,
 and the next source's shows instead; with only those turned on showing,
 every one not listed is ignored. The Custom Activity always shows. The
 names seen this run, at most 50, are kept for Settings' list
-(`own_activity::seen`), whether ignored or not. Those running now
-(`own_activity::running`), ignored or not, are what
-[Per-game settings](../client/window.md#the-window-and-the-desktop) follow.
+(`own_activity::seen`), whether ignored or not. All those running now
+(`own_activity::running`), not the one that shows alone, ignored or not, are
+what [Per-game settings](../client/window.md#the-window-and-the-desktop) follow.
 
 Rich Presence comes first, then the custom games, Discord's list and Steam.
 A custom game is an executable and the name to show after Playing: a file

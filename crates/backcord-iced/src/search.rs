@@ -1058,7 +1058,12 @@ pub fn page_buttons(selected: u32, count: u32, visible: u32) -> Vec<PageButton> 
 
 /// The heading over the results: how many, while searching or indexing
 /// what it says instead.
-fn count(search: &Search) -> String {
+/// Those `in_files` count while Discord found none.
+fn count(search: &Search, in_files: usize) -> String {
+    let total = match search.total as usize {
+        0 => in_files,
+        total => total,
+    };
     match search {
         search if search.loading && search.total == 0 => {
             backcord_iced_kit::i18n::tr("Searching…").to_owned()
@@ -1067,9 +1072,9 @@ fn count(search: &Search) -> String {
         search if search.total == 0 && search.error.is_some() => {
             backcord_iced_kit::i18n::tr("Search").to_owned()
         }
-        search if search.total == 0 => backcord_iced_kit::i18n::tr("No Results").to_owned(),
-        search if search.total == 1 => backcord_iced_kit::i18n::tr("1 Result").to_owned(),
-        search => backcord_iced_kit::i18n::t(format!("{} Results", search.total)),
+        _ if total == 0 => backcord_iced_kit::i18n::tr("No Results").to_owned(),
+        _ if total == 1 => backcord_iced_kit::i18n::tr("1 Result").to_owned(),
+        _ => backcord_iced_kit::i18n::t(format!("{total} Results")),
     }
 }
 
@@ -1139,9 +1144,15 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
     let search = state.search_shown()?;
     let theme = cx.look.theme;
     let server = discord::parse_server(&search.place).is_some();
-    let mut title = row![elide(count(search)).size(16).font(BOLD).color(theme.text)]
-        .spacing(8)
-        .align_y(Alignment::Center);
+    let in_files = searching.in_files();
+    let mut title = row![
+        elide(count(search, in_files))
+            .size(16)
+            .font(BOLD)
+            .color(theme.text)
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
     if search.indexing_older && !search.loading {
         // Discord links its help on indexing; this says what it says.
         let indexing = elide(backcord_iced_kit::i18n::tr("Indexing"))
@@ -1209,7 +1220,6 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
         tabs(cx, &query),
         bar(theme.line, Length::Fill, 1),
     ];
-    let in_files = searching.in_files();
     let note = match &search.error {
         Some(_) => Some(backcord_iced_kit::i18n::tr(
             "We dropped the magnifying glass. Can you try searching again?",
@@ -1274,9 +1284,6 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
             (in_files > 0 && others > 0).then(|| bar(theme.line, Length::Fill, 1).into())
         }
     };
-    if others == 0 {
-        list = list.push(over_others());
-    }
     let (mut blocked, mut ignored) = (0, 0);
     // A channel's heading goes over the first of its results that shows.
     let mut heading = None;
@@ -1316,7 +1323,7 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
             searching.keyed == Some(index),
         ));
         if let Some(file) = &result.file {
-            entry = entry.push(file.view(cx));
+            entry = entry.push(file.view(cx, &result.found.message));
         }
         if (search.shows_kept() || result.file.is_some()) && result.found.message.deleted {
             entry = entry.push(kept::deleted(cx));
@@ -1326,6 +1333,10 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
         } else {
             container(entry)
         });
+    }
+    // With none of them it's under those in files, not over them.
+    if others == 0 {
+        list = list.push(over_others());
     }
     if blocked + ignored > 0 {
         let hidden = blocked + ignored;

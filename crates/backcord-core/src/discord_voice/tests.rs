@@ -1269,3 +1269,151 @@ async fn practice_round(discord: &Discord, round: u32) {
     ended.expect("another device took it over, which is no error");
     control("/_control/elsewhere?leave").await;
 }
+
+/// Goes through `steps` with a call to the fake's Lounge, which must last
+/// until they're over, then waits for it to end.
+async fn call_through(
+    discord: &Discord,
+    received: &mut mpsc::UnboundedReceiver<Command>,
+    (state, snapshots): (&mut State, &watch::Sender<State>),
+    steps: impl Future<Output = ()>,
+) -> Result<()> {
+    let call = call(
+        discord,
+        "1400000000000000100",
+        "1400000000000000103",
+        state,
+        received,
+        snapshots,
+        None,
+    );
+    tokio::pin!(call);
+    tokio::select! {
+        ended = &mut call => panic!("the call ended: {ended:?}"),
+        () = steps => {}
+    }
+    tokio::time::timeout(Duration::from_secs(20), call)
+        .await
+        .expect("the call ends")
+}
+
+/// Something went wrong in the call, then the person left it: it doesn't end
+/// with that error, which would read as a drop and join again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_call_left_after_an_error_isnt_a_drop() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    let (commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, mut states) = watch::channel(State::default());
+    let mut state = State::default();
+    let steps = async {
+        reaches(&mut states, "connected", |state| {
+            state.phase == Phase::Connected
+        })
+        .await;
+        commands.send(Command::Join("another".into())).unwrap();
+        reaches(&mut states, "refused", |state| state.error.is_some()).await;
+        commands.send(Command::Leave).unwrap();
+    };
+    call_through(&discord, &mut received, (&mut state, &snapshots), steps)
+        .await
+        .unwrap();
+    assert_eq!((state.phase, state.error), (Phase::Leaving, None));
+}
+
+/// A drop the call comes back from leaves the microphone as it was, muted or
+/// not, and push to talk on.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_drop_keeps_the_mute_and_push_to_talk() {
+    /// Puts voice activation back, however the test ends.
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            crate::push_to_talk::set_on(self.0);
+        }
+    }
+    let _alone = CALLS.lock().await;
+    let _before = Before(crate::push_to_talk::on());
+    crate::push_to_talk::set_on(true);
+    let discord = online().await;
+    for muted in [true, false] {
+        let (commands, mut received) = mpsc::unbounded_channel();
+        let (snapshots, mut states) = watch::channel(State::default());
+        let mut state = State::default();
+        commands.send(Command::Mute(muted)).unwrap();
+        let steps = async {
+            reaches(&mut states, "connected", |state| {
+                state.phase == Phase::Connected && state.muted == muted
+            })
+            .await;
+            control("/_control/voice-drop?code=4006").await;
+            reaches(&mut states, "dropped", |state| {
+                state.phase == Phase::Reconnecting
+            })
+            .await;
+            reaches(&mut states, "back", |state| state.phase == Phase::Connected).await;
+            assert_eq!(states.borrow().muted, muted, "as before the drop");
+            assert!(crate::push_to_talk::on());
+            commands.send(Command::Leave).unwrap();
+        };
+        call_through(&discord, &mut received, (&mut state, &snapshots), steps)
+            .await
+            .unwrap();
+        assert_eq!(state.muted, muted);
+        assert!(crate::push_to_talk::on(), "the call's end leaves it on");
+    }
+}
+
+/// Moved to another channel while live, the share ends by itself: the fake
+/// says nothing of the stream, and the call goes on where the account is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_call_moved_while_live_ends_the_share() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    let (commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, mut states) = watch::channel(State::default());
+    let mut state = State::default();
+    // This thread runs the call too, whose share takes it.
+    let worker = stream_worker::play_share();
+    let steps = async {
+        reaches(&mut states, "connected", |state| {
+            state.phase == Phase::Connected
+        })
+        .await;
+        commands
+            .send(Command::GoLive(StreamQuality::default(), false))
+            .unwrap();
+        reaches(&mut states, "sharing", |state| state.sharing.is_some()).await;
+        worker
+            .send(Report::Sharing {
+                width: 1280,
+                height: 720,
+            })
+            .expect("the share listens");
+        worker.send(Report::Streaming).expect("the share listens");
+        reaches(&mut states, "live", |state| {
+            state
+                .sharing
+                .as_ref()
+                .is_some_and(|sharing| sharing.phase == SharePhase::Live)
+        })
+        .await;
+        control("/_control/voice-move?channel=1400000000000000104").await;
+        reaches(&mut states, "ended", |state| {
+            state.sharing.is_none() && state.error.as_deref() == Some(MOVED_WHILE_LIVE)
+        })
+        .await;
+        reaches(&mut states, "on in the other channel", |state| {
+            state.phase == Phase::Connected
+        })
+        .await;
+        commands.send(Command::Leave).unwrap();
+    };
+    call_through(&discord, &mut received, (&mut state, &snapshots), steps)
+        .await
+        .unwrap();
+    assert_eq!(state.error, None);
+}

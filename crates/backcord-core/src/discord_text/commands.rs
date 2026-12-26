@@ -40,6 +40,10 @@ pub fn command(
         }
         return;
     }
+    if let Command::Discord(DiscordCommand::KeepUnfinished { room, what }) = command {
+        channels.drafts.save_beside(room, *what);
+        return;
+    }
     if let Command::Discord(DiscordCommand::Drafts) = command {
         channels.drafts.load_all(events);
         return;
@@ -789,6 +793,9 @@ pub fn finished(
         let _ = events.send(Event::SendEnded {
             report: *report,
             sent: result.is_ok(),
+            unsure: result
+                .as_ref()
+                .is_err_and(|why| crate::chat::may_have_gone(why)),
         });
     }
     let room = match &finished {
@@ -1181,6 +1188,29 @@ pub fn live(
         });
         return;
     }
+    if let Ok(Live::SettingsListStale { guild, list }) = &event {
+        use backcord_discord::service::SettingsList;
+        let _ = events.send(Event::ServerSettingsStale {
+            server: discord::server_id(guild),
+            section: match list {
+                SettingsList::Webhooks => crate::chat::SettingsSection::Webhooks,
+                SettingsList::Invites => crate::chat::SettingsSection::Invites,
+                SettingsList::AutoMod => crate::chat::SettingsSection::AutoMod,
+            },
+        });
+        return;
+    }
+    if let Ok(Live::SoundboardSounds { guild, sounds }) = &event {
+        let _ = events.send(Event::ServerSounds {
+            server: discord::server_id(guild),
+            sounds: sounds
+                .iter()
+                .cloned()
+                .map(super::expressions::live_sound)
+                .collect(),
+        });
+        return;
+    }
     if let Ok(Live::ServerRole { guild, role }) = &event {
         let _ = events.send(Event::ServerRoleChanged {
             server: discord::server_id(guild),
@@ -1232,6 +1262,28 @@ pub fn live(
                 .cloned()
                 .map(super::expressions::server_sticker)
                 .collect(),
+        });
+        return;
+    }
+    if let Ok(Live::ThreadDeleted { guild, thread }) = &event {
+        let _ = events.send(Event::ThreadDeleted {
+            room: discord::room_id(guild, thread),
+        });
+        return;
+    }
+    if let Ok(Live::SoundboardSound(sound)) = &event {
+        if let Some(guild) = &sound.guild {
+            let _ = events.send(Event::ServerSoundChanged {
+                server: discord::server_id(guild),
+                sound: Box::new(super::expressions::live_sound(sound.clone())),
+            });
+        }
+        return;
+    }
+    if let Ok(Live::SoundboardSoundDeleted { guild, sound }) = &event {
+        let _ = events.send(Event::ServerSoundDeleted {
+            server: discord::server_id(guild),
+            sound: sound.clone(),
         });
         return;
     }
@@ -1563,7 +1615,7 @@ fn forward(
         [guild, channel].map(str::to_owned),
         [target_guild, target_channel].map(str::to_owned),
     );
-    let (room, note) = (target.to_owned(), note.clone());
+    let (room, note, items) = (target.to_owned(), note.clone(), items.to_vec());
     tokio::spawn(async move {
         let [guild, channel] = &source;
         let [target_guild, target] = &place;
@@ -1590,6 +1642,7 @@ fn forward(
         // out and tried again, and one refused doesn't hold back the rest.
         let pace = super::paced::Pace::FORWARD;
         let mut failures = Vec::new();
+        let mut left = Vec::new();
         for (index, id) in ids.iter().enumerate() {
             if index > 0 {
                 tokio::time::sleep(pace.wait()).await;
@@ -1607,16 +1660,24 @@ fn forward(
                 let why = why.unwrap_or_default();
                 tracing::warn!(error = %why, "could not forward a message");
                 failures.push(why);
+                left.push(items[index].clone());
             }
         }
         let mut result = match failures.first() {
             None => Ok(()),
             Some(why) if ids.len() == 1 => Err(ForwardFailure::Forward(why.clone())),
-            Some(why) => Err(ForwardFailure::Forward(format!(
-                "{} of {} messages forwarded. {why}",
-                ids.len() - failures.len(),
-                ids.len()
-            ))),
+            Some(why) => {
+                let why = format!(
+                    "{} of {} messages forwarded. {why}",
+                    ids.len() - failures.len(),
+                    ids.len()
+                );
+                Err(if left.len() == ids.len() {
+                    ForwardFailure::Forward(why)
+                } else {
+                    ForwardFailure::Partly { left, why }
+                })
+            }
         };
         if let (Ok(()), Some(note)) = (&result, note) {
             let sending = discord.send_forward_note((target_guild, target), &note, silent);

@@ -32,12 +32,41 @@ pub struct Worker {
     pub(super) saving: Arc<AtomicUsize>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The reports of the next share this thread starts, which then has no
+    /// process: a test plays its worker.
+    static PLAYED: std::cell::RefCell<Option<mpsc::UnboundedReceiver<Report>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Plays the worker of the next share this thread starts: what's sent here
+/// is what it reports.
+#[cfg(test)]
+pub(crate) fn play_share() -> mpsc::UnboundedSender<Report> {
+    let (reports, received) = mpsc::unbounded_channel();
+    PLAYED.set(Some(received));
+    reports
+}
+
 impl Worker {
     /// Starts sharing `source`, with frames for the UI in a new [`Frames`].
     pub fn share(
         source: Source,
         quality: StreamQuality,
     ) -> Result<(Self, Frames, mpsc::UnboundedReceiver<Report>)> {
+        #[cfg(test)]
+        if let Some(reports) = PLAYED.take() {
+            let worker = Self {
+                child: None,
+                stdin: Some(Box::new(std::io::sink())),
+                _media: None,
+                _recorded: None,
+                saving: Arc::default(),
+            };
+            let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT)?;
+            return Ok((worker, frames, reports));
+        }
         let source = picked(source);
         let blank = source == Source::Blank;
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT)?;

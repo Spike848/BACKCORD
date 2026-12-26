@@ -23,7 +23,7 @@ The call's tests and Settings' are too many for one file: `calls.rs` and
 `settings.rs` hold what their files share (`in_call`, `open`, `stored`), and
 `calls_tiles.rs`, `settings_voice.rs` and the others named so take a theme each.
 
-Four of them hold for what is added later too:
+Five of them hold for what is added later too:
 
 - `every_setting.rs` and `settings/backup/every_setting.rs` go through every
   key of `layout.json`: each is kept, read back, reset, taken along or left by
@@ -43,6 +43,18 @@ Four of them hold for what is added later too:
   that contrast with their ground (4.5:1, 3:1 for a page's title, less a tenth
   for the letters' soft edges). What is dimmed on purpose isn't measured: muted
   channels, people offline, buttons that are off.
+- `frame_guard.rs` runs the main screens' animations frame by frame as the GPU
+  shows them, with no GPU (a channel with GIFs, in front and behind other
+  windows, a DM, Friends, three pages of Settings, the preview's call, a
+  profile card). It fails when what moves has the window drawn whole or laid
+  out again, sends a message at a frame, stands still, or does more in a frame
+  than the limits at its top, counted in parts, shapes, layout nodes and lines
+  shaped rather than in time. A failure names the file and line that asked for
+  the whole window, for what asks through the kit, and the pictures that
+  couldn't be shown alone. `-- --nocapture` prints what each screen came to.
+  Only layout nodes are counted for the whole window's words, not how often they
+  are shaped; a call's network and sound are the practice call's (below). A
+  timer quicker than 250 ms needs its reason in `TIMERS`.
 
 What to know when writing one:
 
@@ -171,4 +183,5 @@ tables with the reason.
 `tests/labels.rs` reads the window's and the kit's sources for each literal
 `tr("...")` label and fails for one with no line in
 `crates/backcord-iced-kit/src/i18n.tsv`, which would show in English in the
-Italian window.
+Italian window. The other languages' tables are checked in the kit's
+`i18n.rs` ([languages](languages.md)).

@@ -44,7 +44,8 @@ It differs from the main window in what `chatwin.rs` changes at its start:
   window's. The pin in its header is Stay on Top or Remove From Top.
 - It never writes `layout.json` (`layout::store` and `forget` do nothing
   in it): what's changed in its Settings lasts until it closes.
-- It has no tray icon, notifications, sounds, taskbar badge, keybinds or
+- It has no tray icon, notifications, sounds, taskbar badge, keybinds (but
+  push to talk's, for a call held in it) or
   update check, and doesn't claim the folder or take links handed to
   BACKCORD (`src/main.rs`). The risky plug-ins, the tools, the presence
   plug-ins, Custom Activity, Music Rich Presence, the status cycler, Auto
@@ -63,8 +64,8 @@ folders and Pin for Me's messages can change
 in either window. Each writes only the entry changed: it reads the file
 again and writes it holding a lock (`own-files.lock`,
 `discord-private-bookmarks.lock`) in the data folder
-(`cache::change_own`, `cache::change_private_bookmarks`,
-`cache::change_bookmark_shelf`). A file that can't
+(`cache::change_own`, `cache::change_private_bookmarks_soon`,
+`cache::change_bookmark_shelf_soon`), off the window's thread. A file that can't
 be read isn't written over; the change waits and is tried again. The other
 window shows it within a few seconds as the account next updates, a private
 bookmark or a folder as the inbox's Bookmarks opens, and a pin as either
@@ -184,6 +185,9 @@ as after `ended`, and the main window alone signs out and shows the sign-in.
 ## Limits
 
 - Each chat window is a gateway session and a client's worth of memory.
+- Per-game settings hold in a chat window's own call too: its session looks
+  for games as the main one's does. The rules are those of when it opened, as
+  every setting is.
 - A call answered or started in a chat window lives in that process and ends
   with the window, but for a graphics card lost (above). An incoming call
   shows in the main window and in each chat window. Rejoin Voice is the main window's: a chat window opened during

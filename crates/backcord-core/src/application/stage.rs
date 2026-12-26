@@ -354,6 +354,9 @@ impl Application {
                 };
                 editor.busy = true;
                 let topic = editor.topic.trim().to_owned();
+                // Someone else, or a first try refused halfway, may have
+                // started it meanwhile: a channel takes one stage.
+                editor.starting = stage.topic.is_none();
                 if editor.starting {
                     StageChange::Start {
                         topic,

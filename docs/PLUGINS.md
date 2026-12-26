@@ -149,7 +149,8 @@ siti (`*.example.com` vale per quelli sotto `example.com`, non per
 `example.com` stesso). La scheda del plugin mostra i siti prima che tu lo
 accenda. Tutto il resto è bloccato: indirizzi scritti come numeri, questo
 computer (`localhost`) e la rete locale, anche quando un nome della lista
-porta lì o un rinvio (redirect) porta altrove.
+porta lì o un rinvio (redirect) porta altrove, e così un rinvio da https a
+http.
 
 Con un proxy o Tunnel VLESS acceso in BACKCORD le richieste dei plugin sono
 rifiutate, anche con `full_access`, perché ci passerebbero accanto:

@@ -13,6 +13,9 @@ use crate::chat::{CustomEmoji, EmojiSet};
 
 pub mod card;
 pub mod names;
+pub mod table;
+
+use table as emojis;
 
 /// Windows 11 and the Noto Color Emoji builds BACKCORD is tested with draw Unicode
 /// 15.0; newer emoji would show as empty boxes.
@@ -272,11 +275,11 @@ pub fn discord_key(name: &str, custom: &HashMap<&str, &CustomEmoji>) -> Option<(
         .or_else(|| emojis::get_by_shortcode(&base))?;
     let emoji = match tone {
         "" => emoji,
-        "1" => emoji.with_skin_tone(emojis::SkinTone::Light)?,
-        "2" => emoji.with_skin_tone(emojis::SkinTone::MediumLight)?,
-        "3" => emoji.with_skin_tone(emojis::SkinTone::Medium)?,
-        "4" => emoji.with_skin_tone(emojis::SkinTone::MediumDark)?,
-        "5" => emoji.with_skin_tone(emojis::SkinTone::Dark)?,
+        "1" => emojis::with_skin_tone(emoji, emojis::SkinTone::Light)?,
+        "2" => emojis::with_skin_tone(emoji, emojis::SkinTone::MediumLight)?,
+        "3" => emojis::with_skin_tone(emoji, emojis::SkinTone::Medium)?,
+        "4" => emojis::with_skin_tone(emoji, emojis::SkinTone::MediumDark)?,
+        "5" => emojis::with_skin_tone(emoji, emojis::SkinTone::Dark)?,
         _ => return None,
     };
     (emoji.unicode_version() <= NEWEST).then(|| (emoji.as_str().to_owned(), true))
@@ -293,7 +296,7 @@ pub fn toned(key: &str, tone: u8) -> Option<&'static str> {
         5 => emojis::SkinTone::Dark,
         _ => return None,
     };
-    let toned = emojis::get(key)?.with_skin_tone(tone)?;
+    let toned = emojis::with_skin_tone(emojis::get(key)?, tone)?;
     (toned.unicode_version() <= NEWEST).then(|| toned.as_str())
 }
 
@@ -306,9 +309,7 @@ pub fn discord_name(key: &str) -> Option<String> {
         return Some(id.to_owned());
     }
     let emoji = emojis::get(key)?;
-    let base = emoji
-        .with_skin_tone(emojis::SkinTone::Default)
-        .unwrap_or(emoji);
+    let base = emojis::with_skin_tone(emoji, emojis::SkinTone::Default).unwrap_or(emoji);
     let flag = || {
         let letters: Option<String> = base
             .as_str()

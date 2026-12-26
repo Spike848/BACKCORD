@@ -26,7 +26,7 @@ use iced_wgpu::{ghost::Held, swap::Shape};
 
 use super::{
     Renderer,
-    motion::{draw_time, next_frame, redraw, reduce_motion},
+    motion::{draw_time, goes_on, next_frame, redraw, reduce_motion},
 };
 use crate::fonts::REGULAR;
 
@@ -90,6 +90,7 @@ pub fn paced(every: Duration) -> Duration {
 /// as evenly at 60 as at 240 Hz, where a timer beats against the screen's
 /// pace; or one each [`GAME_FRAME`] while Game Mode is on, and each
 /// [`SPARED_FRAME`] while Battery mode spares the battery.
+#[track_caller]
 pub fn each_frame<M>(shell: &mut Shell<'_, M>, event: &iced::Event) {
     let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
         return;
@@ -106,6 +107,7 @@ pub fn each_frame<M>(shell: &mut Shell<'_, M>, event: &iced::Event) {
 
 /// [`each_frame`], for the part of the window of `key` alone where it can
 /// be ([`parts`]).
+#[track_caller]
 pub fn each_part_frame<M>(key: &parts::Key, shell: &mut Shell<'_, M>, event: &iced::Event) {
     if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
         && parts::alone()
@@ -129,13 +131,16 @@ pub fn part_frame(now: Instant) -> (Instant, Instant) {
         redraw(&event);
         return (draw_time(), now + SPARED_FRAME);
     }
-    go_on(&mut Shell::new(&mut Vec::<()>::new()), &event);
+    // The clock hears of this frame before the next is asked for.
+    redraw(&event);
+    goes_on();
     (draw_time(), now)
 }
 
 /// Asks, at a redraw, for the screen's next frame, for what moves outside
 /// the widgets here: on the animations' own clock
 /// ([`super::motion::frame_time`]).
+#[track_caller]
 pub(crate) fn go_on<M>(shell: &mut Shell<'_, M>, event: &iced::Event) {
     // The clock hears of this frame before it's asked for the next.
     redraw(event);
@@ -186,6 +191,18 @@ pub fn part_gauge<'a>(
     paint: impl Fn(Rectangle) -> parts::Paint + 'a,
 ) -> Gauge<'a> {
     gauge_of(every, Paint::Part(Box::new(paint)))
+}
+
+/// When a [`part_gauge`] painted at `now` is due again: with the screen's next
+/// frame for one that moves, as a [`gauge`] of the same `every` is, else
+/// after it.
+pub fn gauge_due(now: Instant, every: Duration) -> Instant {
+    let every = paced(every);
+    if every < MOVES && !reduce_motion() {
+        now
+    } else {
+        now + every
+    }
 }
 
 fn gauge_of(every: Duration, paint: Paint<'_>) -> Gauge<'_> {
@@ -605,6 +622,8 @@ fn place(share: f32, bounds: Rectangle, width: f32) -> Point {
 
 /// `content` in one line.
 fn shaped(content: &str, size: f32, line_height: LineHeight, font: Font) -> Paragraph {
+    #[cfg(any(test, feature = "test-fixtures"))]
+    parts::rehearsal::shaped();
     Paragraph::with_text(text::Text {
         content,
         bounds: Size::new(f32::INFINITY, f32::INFINITY),

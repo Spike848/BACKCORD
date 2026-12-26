@@ -222,6 +222,28 @@ impl WebhooksPage {
         }
     }
 
+    /// Takes in the list as it now stands, changed elsewhere: nothing opens
+    /// or closes, but a webhook deleted. The draft keeps what was written
+    /// in it, and takes the rest anew.
+    pub(in crate::application) fn follow(&mut self, webhooks: Vec<Webhook>) {
+        let was = self.opened().cloned();
+        self.webhooks = webhooks;
+        let now = self.opened().cloned();
+        let Some(now) = now else {
+            self.open = None;
+            self.deleting = false;
+            return;
+        };
+        if let Some((draft, was)) = self.open.as_mut().zip(was) {
+            if draft.name == was.name {
+                draft.name = now.name;
+            }
+            if draft.channel == was.channel {
+                draft.channel = now.channel;
+            }
+        }
+    }
+
     /// Takes in a webhook just made, without the list Discord didn't send.
     pub(in crate::application) fn made(&mut self, hook: Webhook) {
         let mut webhooks = self.webhooks.clone();
@@ -366,6 +388,33 @@ mod tests {
             Some(WebhooksAction::Delete("2".into()))
         );
         page.loaded(Ok(vec![hook("1", "Captain Hook")]));
+        assert!(page.open.is_none() && !page.deleting);
+    }
+
+    #[test]
+    fn webhooks_changed_elsewhere_keep_the_draft_written() {
+        let mut page = WebhooksPage::new(vec![hook("1", "Captain Hook")]);
+        page.input(WebhookInput::Open("1".into()), None);
+        page.input(WebhookInput::Name("Deploys".into()), None);
+        let moved = Webhook {
+            channel: "13".into(),
+            ..hook("1", "Spidey Bot")
+        };
+        page.follow(vec![moved, hook("2", "Someone's")]);
+        let open = page.open.as_ref().unwrap();
+        assert_eq!((open.id.as_str(), open.name.as_str()), ("1", "Deploys"));
+        assert_eq!(open.channel, "13", "not written here");
+        assert_eq!(
+            page.change(),
+            Some(WebhooksAction::Edit {
+                id: "1".into(),
+                name: Some("Deploys".into()),
+                channel: None,
+                avatar: None,
+            })
+        );
+        page.input(WebhookInput::Delete, None);
+        page.follow(vec![hook("2", "Someone's")]);
         assert!(page.open.is_none() && !page.deleting);
     }
 

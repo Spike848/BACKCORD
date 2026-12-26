@@ -264,13 +264,15 @@ and the app uses them with its one `Message`, so nothing is mapped:
   `flames::ground` its icon's and its ground's colours.
 - `widgets::parts`: a widget's own moving shapes, painted again with nothing
   else of the window updated or drawn (a `Key` in its state, `asks` at a
-  redraw, `draw`); `widgets::part_gauge` is a `gauge` that is one. One that
+  redraw, `draw`); `widgets::part_gauge` is a `gauge` that is one
+  (`gauge_due` says when it's next painted). One that
   changes with something read elsewhere (who speaks) is `told` instead: it
   asks for no frame, reads it each time it's painted, and whoever changes it
   asks the window for its pictures; `drawn_alone` says whether it is painted
   so, or with the whole window. The field's caret is one, that ticks.
   `parts::rehearsal` has the tests see what such a window asks for, with no
-  GPU.
+  GPU: `take_work` counts what the parts did, `take_whole_asked` says which
+  widgets asked for the whole window.
 - `widgets::gauge` and `widgets::live_text`: a box painted from what it
   reads as it's drawn (a meter) and a line of text read so (a clock),
   each drawn again every so often while it's in view, with no message; a
@@ -309,7 +311,9 @@ and the app uses them with its one `Message`, so nothing is mapped:
 - `picker::kit`: what a picker is built of: the tabs, the search field,
   the rail of sections, `Grid` (tiles placed at their own boxes, which
   `Rows::place` builds only near the viewport, with the sections the rail
-  jumps to), a section's heading, `Look::star` (a favourite's star),
+  jumps to; `known` and `again` find a tile once laid out anew), a section's
+  heading, `star` (a favourite's star), both for the keys where they're
+  given words,
   `pinned` (a small thing at a tile's corner), the foot and the frame,
   and `Masonry`, the GIFs' columns.
 - `tile::Tile`: a video tile, the one piece of the stage, the corner

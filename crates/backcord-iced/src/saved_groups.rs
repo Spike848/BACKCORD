@@ -7,9 +7,15 @@
 //! The copies are kept in the data folder's [`FILE`], the last [`KEPT`],
 //! and shown from the card's settings.
 
-use std::{cell::RefCell, collections::BTreeMap, path::Path, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use backcord_core::{chat::ChatMessage, network::Network};
+use backcord_core::{backcord_discord::kept_file, chat::ChatMessage, network::Network};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Element, Task,
@@ -32,6 +38,9 @@ pub const FILE: &str = "mq3-saved-groups.json";
 const KEPT: usize = 50;
 const MESSAGES: usize = 200;
 const WIDTH: f32 = 640.0;
+/// How long until a file that couldn't be read is tried again: each change in
+/// the window asks for it.
+const READ_AGAIN: Duration = Duration::from_secs(5);
 
 /// A message of a saved group, as its copy shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +87,8 @@ struct Groups {
     seen: BTreeMap<String, Seen>,
     /// The copies, newest first, once read from the file.
     saved: Option<Vec<Saved>>,
+    /// When the file was last tried, while it can't be read.
+    tried: Option<Instant>,
     /// What the list was last looked through for: its rooms, the open one
     /// and the messages loaded.
     looked: Option<(
@@ -107,14 +118,26 @@ fn message(event: Event) -> Message {
     Message::ReplyExtras(crate::reply_extras::Event::Group(event))
 }
 
+impl Groups {
+    /// Reads the copies, if they weren't yet.
+    fn read(&mut self, root: &Path) {
+        if self.saved.is_some() || self.tried.is_some_and(|at| at.elapsed() < READ_AGAIN) {
+            return;
+        }
+        self.saved = read(root);
+        self.tried = self.saved.is_none().then(Instant::now);
+    }
+}
+
 /// The copies in the file, none without one. Nothing when the file is
 /// there but couldn't be read now: saved over, its copies would be lost. One
 /// that doesn't read as copies is set aside.
 fn read(root: &Path) -> Option<Vec<Saved>> {
     let file = root.join(FILE);
-    let bytes = match std::fs::read(&file) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+    // A disk pulled out is an error there, not no file.
+    let bytes = match kept_file::bytes(&file) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Some(Vec::new()),
         Err(error) => {
             tracing::warn!(%error, "Saved Groups couldn't read its copies");
             return None;
@@ -131,15 +154,18 @@ fn read(root: &Path) -> Option<Vec<Saved>> {
     }
 }
 
+/// Off the window's thread, and tried again until the disk has room: a group's
+/// messages are nowhere else once it's gone. The tests' are written at once.
 fn keep(root: &Path, saved: &[Saved]) {
-    // Beside first, so a write cut off leaves the copies there were.
-    let beside = root.join(FILE).with_extension("json.part");
+    let file = root.join(FILE);
     let written = serde_json::to_vec(saved)
-        .map_err(|error| error.to_string())
+        .map_err(std::io::Error::from)
         .and_then(|bytes| {
-            std::fs::write(&beside, bytes)
-                .and_then(|()| std::fs::rename(&beside, root.join(FILE)))
-                .map_err(|error| error.to_string())
+            if cfg!(test) {
+                kept_file::write(&file, bytes)
+            } else {
+                kept_file::write_soon(&file, bytes)
+            }
         });
     if let Err(error) = written {
         tracing::warn!(%error, "Saved Groups couldn't keep its copies");
@@ -167,11 +193,7 @@ pub fn sync(app: &App) {
     let root = app.client.root();
     // The copies kept, read once for the card's settings, which show them
     // with the plug-in off or offline as well.
-    GROUPS.with_borrow_mut(|groups| {
-        if groups.saved.is_none() {
-            groups.saved = read(root);
-        }
-    });
+    GROUPS.with_borrow_mut(|groups| groups.read(root));
     if !plugins::is_on(&app.layout.prefs, ReplyExtras::SavedGroups) {
         GROUPS.with_borrow_mut(|groups| {
             groups.account = None;
@@ -284,9 +306,7 @@ pub fn sync(app: &App) {
 /// The copies kept, read from the file if they haven't been.
 fn listed<R>(root: &Path, with: impl FnOnce(&[Saved]) -> R) -> R {
     GROUPS.with_borrow_mut(|groups| {
-        if groups.saved.is_none() {
-            groups.saved = read(root);
-        }
+        groups.read(root);
         with(groups.saved.as_deref().unwrap_or_default())
     })
 }
@@ -463,4 +483,22 @@ pub fn view<'a>(key: &Key, ctx: Ctx<'a>) -> Element<'a, Message> {
 #[cfg(test)]
 pub fn saved(root: &Path) -> Vec<Saved> {
     listed(root, <[Saved]>::to_vec)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    /// Copies on a disk pulled out aren't taken for none: the next one saved
+    /// would replace them once it's back.
+    #[test]
+    fn copies_on_a_disk_pulled_out_arent_taken_for_none() {
+        let Some(gone) = ('D'..='Z')
+            .map(|letter| std::path::PathBuf::from(format!("{letter}:\\")))
+            .find(|disk| !disk.is_dir())
+        else {
+            return;
+        };
+        assert_eq!(super::read(&gone.join("BACKCORD-test")), None);
+        let here = tempfile::tempdir().expect("a folder");
+        assert_eq!(super::read(here.path()), Some(Vec::new()));
+    }
 }

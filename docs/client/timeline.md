@@ -59,7 +59,10 @@ the wall nears its end (`application/media_wall.rs`), one page on its way at
 once. Only the rows near the view are built, and only their pictures, small
 copies told apart by `WALL_PICTURE`, are downloaded and kept. A picture opens
 in the icons' viewer (`icon_viewer.rs`), whose arrows step through the wall;
-its Jump, a video or a file goes to the message.
+its Jump, a video or a file goes to the message. What Content Warning, Mass
+Mention Shield, Trigger Warning or a spoiler covers in the chat is covered
+here too, and not downloaded, until it's shown there; a click on it goes to
+its message.
 
 What did I miss, in Plugins (`missed.rs`, off at first), adds a button to the
 bar over unread messages when 20 or more are loaded, or more are unread than
@@ -309,7 +312,8 @@ uncover it, by the filters of the conversation it's from
 picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note while the full one loads or why it
   can't; beside the one shown the two a step away stay, and others while
   they take no more than 48 MiB (`Viewer::keep`); Escape, Close or a click outside closes it, and the core lets go
-  of it. It zooms as Discord's does: + and - (and the buttons) by a
+  of it. An edit that takes an attachment away leaves it on its picture, or
+  closes it with the one it shows (`gone.rs`'s `follow_viewed`). It zooms as Discord's does: + and - (and the buttons) by a
   quarter about the middle, the wheel at the pointer, a click on the
   fitted picture to twice at that point and a click on a zoomed one back
   to fitting, 0 back to fitting, up to eight times; zoomed, it takes the
@@ -323,7 +327,8 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   made again, and a moving one goes on from the frame it was at. Stepping to another picture fits it again. A right click on a
   picture or video, there or in the timeline, offers Copy Image, Save
   Image or Video, Copy Link and Open Link, after the message's own rows
-  (alone when the message has none).
+  (alone when the message has none). Of several files saved together, why
+  one couldn't be stays said, whichever come after it.
   Saving, from there or a file's card, asks where with the system's
   dialog, offering only the file's own name.
 - A video (`playback.rs`) shows its poster with a play mark; clicked, it
@@ -499,7 +504,9 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   come into the open conversation are told so too (`keys::tell_new`), after
   what the reader is saying: the last three, after how many came when there
   are more; not this account's own nor a blocked person's, nor any in a muted
-  conversation, under Settings, in a page of older messages, in the thread
+  conversation or server, behind Password Protect's lock or the age or spoiler
+  gate, of what was there as the channel opened (until Discord's newest page
+  came, `AppState::follows_newest`), under Settings, in a page of older messages, in the thread
   beside, or while the window is behind or locked. A press anywhere but on the list takes the keys from the
   messages too (`follow_press`, before each update, against the list's
   place as it last said it; while stepping, the window's press spot sends
@@ -619,7 +626,8 @@ key in a header (DeepL's `Authorization: DeepL-Auth-Key`, Google's
 `X-goog-api-key`) or in LibreTranslate's body, never in its address, and a
 service's error message has the key taken out before it shows. Requests go
 through Security's proxy and encrypted DNS, except to a LibreTranslate on
-this computer (`localhost`, a loopback address).
+this computer (`localhost`, a loopback address), whose redirects are followed
+on this computer alone.
 
 With a service, a message's menu offers Translate (Discord's word) on a
 message with text. Its text goes to the service, the language it's in left
@@ -631,7 +639,8 @@ which the menu offers too and which takes it away. Translations are the
 window's own (`Timeline::translations`, by message) while BACKCORD runs,
 each of the text it was asked for: once the message is edited the old one
 goes, the menu offers Translate again, and Auto Translate asks once for the
-new text. A failure says why under the message, with Dismiss: a key refused (DeepL's
+new text. While Auto Translate runs, once 500 more are kept than there are
+messages loaded, those of messages no longer loaded go. A failure says why under the message, with Dismiss: a key refused (DeepL's
 403, Google's "API key not valid"), a quota used up (DeepL's 456), too many
 requests (429), no answer, or what the service said.
 

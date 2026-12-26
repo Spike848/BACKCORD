@@ -484,7 +484,7 @@ impl AppState {
             return vec![];
         };
         let mut choices = vec![];
-        if !self.preview && unread(room) {
+        if !self.preview && to_read(room) {
             choices.push(MenuChoice::MarkRead);
         }
         let connected = self.voice.active() && self.voice.room.as_deref() == Some(id);
@@ -685,6 +685,13 @@ impl AppState {
 
 pub(super) fn unread(room: &ChatRoom) -> bool {
     room.unread > 0 || room.mentions > 0
+}
+
+/// Whether reading `room` has something to tell its network: it's unread,
+/// or muted with something to read, which shows no mark. Untold, that came
+/// back as unread once the mute ended, and stayed so on other devices.
+pub(super) fn to_read(room: &ChatRoom) -> bool {
+    unread(room) || room.behind
 }
 
 /// A link to a room or server that its network's apps open: Discord's own,
@@ -1442,6 +1449,7 @@ impl Application {
         self.state.voice_message = None;
         self.state.profile = None;
         self.state.room_ready = self.state.preview || voice_room;
+        self.state.newest_loaded = false;
         self.state.loading_history = false;
         // The preview's samples are all there is.
         self.state.history_start = self.state.preview;
@@ -1660,6 +1668,7 @@ impl Application {
         self.state.video = None;
         self.state.voice_message = None;
         self.state.room_ready = false;
+        self.state.newest_loaded = false;
         self.state.loading_history = false;
         self.state.history_start = false;
         self.state.history_failed = false;

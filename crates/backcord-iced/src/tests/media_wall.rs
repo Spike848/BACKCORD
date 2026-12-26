@@ -97,6 +97,36 @@ fn a_picture_opens_over_it_and_the_arrows_step_past_files() {
     );
 }
 
+/// What Mass Mention Shield or a spoiler covers in the chat is covered here,
+/// and not asked for, until it's shown there.
+#[test]
+fn what_the_chat_covers_is_covered_until_its_shown() {
+    use backcord_core::mention::{Mentioned, Target};
+    let (mut app, _folder) = preview();
+    open(&mut app);
+    change(&mut app, |state| {
+        let wall = state.media_wall.as_mut().expect("open");
+        for at in [0, 1] {
+            Arc::make_mut(&mut wall.items[at].message).mentions = vec![Mentioned {
+                text: "@everyone".into(),
+                target: Target::Everyone,
+                color: None,
+                at: vec![],
+            }];
+        }
+        Arc::make_mut(&mut wall.items[2].message).attachments[0].spoiler = true;
+    });
+    assert!(app.media_wall.near.is_empty());
+    assert!(!shows(&app, "b.zip"));
+    let revealed = &mut app.timeline.revealed;
+    revealed.insert(crate::message::cover_key("item-a.png", "shield"));
+    revealed.insert(crate::message::cover_key("item-b.zip", "shield"));
+    revealed.insert(crate::message::reveal_key("item-c.png", 0));
+    let _ = app.sync();
+    assert_eq!(app.media_wall.near.len(), 2);
+    assert!(shows(&app, "b.zip"));
+}
+
 #[test]
 fn a_file_or_the_viewers_jump_closes_it() {
     let (mut app, _folder) = preview();

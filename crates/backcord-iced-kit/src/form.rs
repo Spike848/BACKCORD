@@ -54,6 +54,8 @@ const LIST: f32 = 320.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
     pub words: String,
+    /// What a switch says of itself under its label, for Settings' Help.
+    pub about: Option<Box<str>>,
     pub button: bool,
 }
 
@@ -95,11 +97,12 @@ pub fn listing_all() -> bool {
     NAMES.with_borrow(|names| names.as_ref().is_some_and(|listing| listing.all))
 }
 
-fn gather(words: &str, button: bool) {
+fn gather(words: &str, about: Option<&str>, button: bool) {
     NAMES.with_borrow_mut(|names| {
         if let Some(listing) = names {
             listing.names.push(Named {
                 words: words.to_owned(),
+                about: about.map(Into::into),
                 button,
             });
         }
@@ -109,12 +112,12 @@ fn gather(words: &str, button: bool) {
 /// Gathers a setting's or a heading's name for [`listing`]: the kit's own
 /// do it themselves, a control drawn by hand says its own.
 pub fn note_name(words: &str) {
-    gather(words, false);
+    gather(words, None, false);
 }
 
 /// [`note_name`] for a button's.
 pub fn note_button(words: &str) {
-    gather(words, true);
+    gather(words, None, true);
 }
 
 /// A page's title: 24 px bold.
@@ -331,7 +334,7 @@ impl<'a, M: Clone + 'a> Switch<'a, M> {
     }
 
     pub fn view(self, look: Look<'_>) -> Element<'a, M> {
-        note_name(&self.label);
+        gather(&self.label, self.description.as_deref(), false);
         let theme = look.theme;
         let enabled = self.message.is_some();
         let key = {

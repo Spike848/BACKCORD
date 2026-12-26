@@ -59,6 +59,23 @@ pub fn set_muted(muted: bool) {
     MUTED.store(muted, Ordering::Relaxed);
 }
 
+/// A call is connected, whose microphone takes what plays.
+static CALLING: AtomicBool = AtomicBool::new(false);
+
+/// Says whether a call that takes what plays is connected.
+pub fn set_calling(calling: bool) {
+    CALLING.store(calling, Ordering::Relaxed);
+}
+
+/// The sound of `turn` was played here to its end: outside a call nothing
+/// takes it, so its tens of MB aren't kept until the next sound.
+pub fn played_here(turn: u64) {
+    let mut queue = queue();
+    if !CALLING.load(Ordering::Relaxed) && !over(turn) {
+        *queue = VecDeque::new();
+    }
+}
+
 /// Whether the call's account is muted or deafened.
 pub fn muted() -> bool {
     MUTED.load(Ordering::Relaxed)
@@ -207,6 +224,21 @@ mod tests {
         // Stopped while it was still being decoded, it never plays.
         stop();
         assert!(over(second) && !play(second, &[16384; 2], 1.0));
+        assert!(!playing());
+    }
+
+    #[test]
+    fn a_sound_played_outside_a_call_is_let_go_of() {
+        let _testing = testing();
+        set_calling(true);
+        let turn = begin();
+        assert!(play(turn, &[16384; 4], 1.0));
+        played_here(turn);
+        assert!(playing(), "the call takes the rest");
+        set_calling(false);
+        played_here(turn - 1);
+        assert!(playing(), "an earlier sound's end");
+        played_here(turn);
         assert!(!playing());
     }
 

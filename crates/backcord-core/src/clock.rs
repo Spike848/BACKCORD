@@ -289,6 +289,13 @@ pub fn set_italian_dates(on: bool) {
     backcord_discord::message::set_italian_dates(on);
 }
 
+/// The same in any other language, whose words come from the window's
+/// table; none for English and Italian. Voice Narrator keeps to English.
+#[cfg(feature = "discord")]
+pub fn set_language_words(words: Option<backcord_discord::message::LanguageWords>) {
+    backcord_discord::message::set_language_words(words);
+}
+
 /// The clock time of a Unix time, such as `14:05`.
 pub fn time(seconds: u64) -> String {
     time_on(seconds, false)

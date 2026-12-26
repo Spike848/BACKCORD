@@ -104,6 +104,12 @@ impl<'a> Page<'a> {
                     "Discord's servers are looked up over HTTPS, so your network and your provider don't see or change which ones. System uses your computer's own lookups.",
                 ),
             ),
+            form::note(
+                theme,
+                tr(
+                    "Activities, captchas and videos shown in a web page, and Video Download, still use your computer's own lookups. With a proxy set here, the web pages go through it instead.",
+                ),
+            ),
         ];
         if dns == CUSTOM {
             let custom = prefs.dns_custom.as_deref().unwrap_or_default();

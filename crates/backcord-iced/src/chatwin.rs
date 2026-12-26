@@ -917,7 +917,8 @@ pub fn layout(mut layout: Layout) -> Layout {
 
 /// A chat window's layout: the conversation alone (Focus View with
 /// Collapsible UI's channel list and account card hidden), and nothing
-/// that acts by itself, which stays the main window's: keybinds, the
+/// that acts by itself, which stays the main window's: keybinds (but push
+/// to talk's), the
 /// automations, the presence and status plug-ins, the tools that listen,
 /// scheduled messages, Message Logger's log, the update check, sounds,
 /// Gift Auto Redeem and Auto-Save Files, Channel Bridge and Giveaway
@@ -928,7 +929,9 @@ pub fn layout(mut layout: Layout) -> Layout {
 /// Guard, Undo Send and Confirm Mass Mentions among it.
 fn chat_layout(layout: &mut Layout) {
     layout.focus_view = true;
-    layout.keybinds.clear();
+    // Push to talk's stay: a call held here has only this window to hear
+    // them, and without one it would send, or stay muted, all along.
+    layout.keybinds.retain(|binding| binding.action.talks());
     layout.channel_tabs = Default::default();
     layout.split_chat_room = None;
     layout.placement = None;
@@ -1011,6 +1014,8 @@ fn update_kept(root: &Path, change: impl FnOnce(&mut Kept)) {
         .and_then(|bytes| std::fs::write(&beside, bytes))
         .and_then(|()| std::fs::rename(&beside, root.join(FILE)));
     if let Err(error) = written {
+        std::fs::remove_file(&beside).ok();
+        kept_file::note(&beside, &error);
         tracing::warn!(%error, "could not keep the chat windows");
     }
 }

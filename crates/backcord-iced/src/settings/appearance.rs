@@ -887,7 +887,7 @@ fn export_theme(cx: &Cx<'_>) -> iced::Task<Message> {
                 .add_filter("BACKCORD", &["json"])
                 .save_file()
                 .await?;
-            Some(match std::fs::write(file.path(), json) {
+            Some(match crate::small_tools::write_whole(file.path(), json) {
                 Ok(()) => format!(
                     "{} {}",
                     backcord_iced_kit::i18n::tr("Theme exported to"),

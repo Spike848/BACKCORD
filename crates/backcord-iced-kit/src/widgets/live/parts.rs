@@ -68,6 +68,8 @@ impl Part {
     /// changed; none if the window must be drawn whole.
     fn again(&mut self, at: Instant) -> Option<(Instant, Option<New>)> {
         let painted = (self.paint)(at);
+        #[cfg(any(test, feature = "test-fixtures"))]
+        rehearsal::painted();
         let due = painted.due?;
         if painted.shapes == *self.shapes {
             return Some((due, None));
@@ -160,6 +162,8 @@ pub fn frame(id: window::Id, now: Instant, early: Duration) -> Option<(bool, Opt
         None => Some((Vec::new(), None)),
     })?;
     let changed = !new.is_empty();
+    #[cfg(any(test, feature = "test-fixtures"))]
+    rehearsal::given(&new);
     if changed {
         swap::next_parts(new);
     }

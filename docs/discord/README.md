@@ -201,7 +201,8 @@ BACKCORD follows the rules Discord documents for every client:
   fails when code reads an answer whole; what takes the parts itself is named
   in it with its limit. WebSockets have theirs in `websocket.rs`: 64 MiB
   compressed and 256 MiB unpacked for a gateway message, 8 MiB for voice and
-  Spotify, 1 MiB for linking by QR code.
+  Spotify, 1 MiB for linking by QR code. OBS Remote Control's (`obs.rs`) takes
+  1 MiB.
 
 ## Why not an existing bridge
 

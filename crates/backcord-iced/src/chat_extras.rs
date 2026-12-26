@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::Action,
     chat::{self, ChatMessage},

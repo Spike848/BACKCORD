@@ -1512,7 +1512,9 @@ impl OpenChannel {
             .not_before
             .filter(|until| *until > std::time::SystemTime::now());
         pending.queued = held;
-        pending.refused = None;
+        // Sent again after a try with no answer, Discord may still have it.
+        let refused = pending.refused.take();
+        let unsure = refused.as_deref().is_some_and(crate::chat::may_have_gone);
         pending.upload = None;
         let (discord, done) = (discord.clone(), done.clone());
         let (room, guild, channel) = (self.room.clone(), self.guild.clone(), self.channel.clone());
@@ -1562,6 +1564,9 @@ impl OpenChannel {
         let queue = crate::extras::send_queue();
         let sends = self.sends.clone();
         sends.add(message, keeps);
+        if unsure {
+            sends.lost(&nonce, Lost::Unsure);
+        }
         let until = left.map(|left| tokio::time::Instant::now() + left);
         tokio::spawn(async move {
             let next = || turn.send_modify(|now| *now = (*now).max(ticket + 1));
@@ -1639,7 +1644,7 @@ impl OpenChannel {
                     match after {
                         After::Again => {}
                         // Cancelled, it's gone from the channel already.
-                        After::TooLate => break Err(error),
+                        After::TooLate => break Err(sends.why_unanswered(&nonce, error)),
                         After::Left => {
                             next();
                             return;
@@ -1654,6 +1659,9 @@ impl OpenChannel {
                 if options.report.is_some() && sends.is_over() || !sends.going(&nonce).await {
                     next();
                     return;
+                }
+                if offline.too_late() {
+                    break Err(sends.why_unanswered(&nonce, waiting::TOO_LATE.to_owned()));
                 }
                 let attempted = tokio::time::Instant::now();
                 let sending = send_once(
@@ -1686,7 +1694,11 @@ impl OpenChannel {
                 }
                 let Some(wait) = queue_wait(queue, tries, asked).filter(|wait| offline.held(*wait))
                 else {
-                    break Err(error);
+                    // Told only to wait, an earlier try may still be there.
+                    break Err(match asked {
+                        Some(_) => sends.why_unanswered(&nonce, error),
+                        None => error,
+                    });
                 };
                 tries += 1;
                 tracing::info!(
@@ -2506,8 +2518,9 @@ impl OpenChannel {
         }
     }
 
-    /// The previews on screen to ask for whole, once as Data Saver goes off.
-    /// What it still fetches is called off: publishing asks for it anew.
+    /// The previews on screen to ask for whole, once as Data Saver goes off,
+    /// each showing as it is until then. What it still fetches is called off,
+    /// and the rows are made anew: publishing asks for what they lack.
     pub(super) fn saver_went_off(&mut self) -> HashSet<String> {
         let saving = crate::data_saver::on();
         if !std::mem::replace(&mut self.saving, saving) || saving {
@@ -2517,23 +2530,49 @@ impl OpenChannel {
             fetch.task.abort();
             self.requested.remove(&url);
         }
-        let again: HashSet<String> = self
-            .shown
-            .messages
-            .iter()
-            .filter(|(order, _)| self.visible.contains(order))
-            .flat_map(|(_, message)| &message.attachments)
-            .flat_map(|attachment| attachment.preview_url.iter().chain(&attachment.still_url))
-            .filter(|url| self.pictures.contains_key(*url))
-            .cloned()
-            .collect();
-        for url in &again {
-            // A GIF's video that wasn't fetched isn't one that failed.
-            if matches!(self.pictures.get(url), Some(None)) {
-                self.pictures.remove(url);
-                self.render_with(url);
+        let mut again = HashSet::new();
+        for (order, message) in &self.shown.messages {
+            if !self.visible.contains(order) {
+                continue;
             }
-            self.requested.remove(url);
+            // The message as its row was made from it ([`Self::render`]).
+            let (opened, _) = crate::security::opened_message(message, &self.channel);
+            let message = opened.as_ref().unwrap_or(message);
+            let fake = crate::fake_nitro::shown_message(message);
+            let message = fake.as_ref().unwrap_or(message);
+            // Made anew, it asks for what it shows nothing of yet.
+            let row = self.rendered.remove(order);
+            for (index, attachment) in message.attachments.iter().enumerate() {
+                let (preview, still) = (&attachment.preview_url, &attachment.still_url);
+                // One the row took from the shared previews, which let go of
+                // it now, shows on as the channel's own.
+                let shows = row
+                    .as_ref()
+                    .and_then(|row| row.attachments.get(index)?.preview.clone());
+                if let Some(picture) = shows {
+                    let moves = picture.animation.is_some();
+                    let of = still.as_ref().filter(|_| !moves).or(preview.as_ref());
+                    if let Some(url) = of
+                        && !matches!(self.pictures.get(url), Some(Some(_)))
+                    {
+                        self.pictures.insert(url.clone(), Some(picture));
+                    }
+                }
+                for url in preview.iter().chain(still) {
+                    self.requested.remove(url);
+                    match self.pictures.get(url) {
+                        Some(Some(_)) => {
+                            again.insert(url.clone());
+                        }
+                        // A GIF's video that wasn't fetched isn't one that
+                        // failed.
+                        Some(None) => {
+                            self.pictures.remove(url);
+                        }
+                        None => {}
+                    }
+                }
+            }
         }
         again
     }
@@ -3905,6 +3944,23 @@ pub(super) fn queue_wait(
 /// it could post it twice.
 const NONCE_KEPT: std::time::Duration = std::time::Duration::from_secs(2 * 60);
 
+/// A shorter [`NONCE_KEPT`] for the test that waits it out, in milliseconds;
+/// 0 for the real one.
+#[cfg(test)]
+pub(super) static NONCE_KEPT_HERE: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+fn nonce_kept() -> std::time::Duration {
+    #[cfg(test)]
+    {
+        let here = NONCE_KEPT_HERE.load(std::sync::atomic::Ordering::Relaxed);
+        if here > 0 {
+            return std::time::Duration::from_millis(here);
+        }
+    }
+    NONCE_KEPT
+}
+
 /// How long a message waits, after `tries` waits, before it tries the
 /// connection again: a second, then twice as long each time, to half a
 /// minute.
@@ -3960,7 +4016,7 @@ impl Offline {
             Lost::Unreached => {}
             Lost::Unsure => {
                 self.unsure = true;
-                self.until = self.until.min(attempted + NONCE_KEPT);
+                self.until = self.until.min(attempted + nonce_kept());
             }
             Lost::Upload => {
                 self.uploads += 1;
@@ -3986,6 +4042,13 @@ impl Offline {
     pub(super) fn left(&self) -> Duration {
         self.until
             .saturating_duration_since(tokio::time::Instant::now())
+    }
+
+    /// Whether Discord may have it and its nonce no longer counts: going
+    /// now, it could post it twice. A wait the computer slept through ends
+    /// with both its pause and its time over, and the pause is seen first.
+    pub(super) fn too_late(&self) -> bool {
+        self.unsure && self.left().is_zero()
     }
 
     /// Waits until the message may go again, or shouldn't any more.
@@ -4164,8 +4227,14 @@ pub(super) async fn download_to(
     url: &str,
     path: &std::path::Path,
 ) -> Result<(), &'static str> {
-    const UNWRITTEN: &str = "Could not write the file. Choose another folder.";
     const UNREAD: &str = "Could not download the file from Discord. Try again.";
+    let unwritten = |error: &anyhow::Error| {
+        if backcord_discord::kept_file::is_full(error) {
+            "The disk is full. Free some space, then try again."
+        } else {
+            "Could not write the file. Choose another folder."
+        }
+    };
     let data = if url.contains("/attachments/") {
         discord.kept_picture(url, MAX_SAVE_BYTES).await
     } else {
@@ -4173,7 +4242,9 @@ pub(super) async fn download_to(
         Some(data.map_err(|_| UNREAD)?)
     };
     if let Some(data) = data {
-        return link::write_whole(path, data).await.map_err(|_| UNWRITTEN);
+        return link::write_whole(path, data)
+            .await
+            .map_err(|error| unwritten(&error.into()));
     }
     let partial = link::partial(path);
     let saved = match link::download_into(discord, url, &partial, MAX_ATTACHMENT_BYTES).await {
@@ -4181,9 +4252,9 @@ pub(super) async fn download_to(
             crate::saved_files::mark(&partial);
             tokio::fs::rename(&partial, path)
                 .await
-                .map_err(|_| UNWRITTEN)
+                .map_err(|error| unwritten(&error.into()))
         }
-        Err(error) if error.is::<std::io::Error>() => Err(UNWRITTEN),
+        Err(error) if error.is::<std::io::Error>() => Err(unwritten(&error)),
         Err(_) => Err(UNREAD),
     };
     if saved.is_err() {

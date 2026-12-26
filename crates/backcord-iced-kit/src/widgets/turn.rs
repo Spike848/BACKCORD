@@ -141,7 +141,7 @@ impl<M> Hooks<M> for Turn {
         };
         renderer.draw_image(
             raster::Image {
-                handle: self.right.clone(),
+                handle: crate::icons::newest(&self.right),
                 filter_method: raster::FilterMethod::Linear,
                 rotation: Radians(turned * std::f32::consts::FRAC_PI_2),
                 border_radius: iced::border::Radius::default(),

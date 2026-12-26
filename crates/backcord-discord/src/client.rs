@@ -633,8 +633,13 @@ mod tests {
         assert_eq!(identify_properties()["browser"], "Discord Client");
     }
 
+    /// Held by a test that changes the build number, which is the process's,
+    /// and by one that reads it twice.
+    static BUILD_TURN: Mutex<()> = Mutex::new(());
+
     #[test]
     fn reads_the_build_number_from_the_web_page() {
+        let _turn = BUILD_TURN.lock().unwrap_or_else(PoisonError::into_inner);
         // One kept from the last start is sent until the page is read.
         recall_build_number(600000);
         assert!(has_build_number() && !knows_build_number());
@@ -659,6 +664,7 @@ mod tests {
 
     #[test]
     fn the_header_and_the_identify_say_the_same() {
+        let _turn = BUILD_TURN.lock().unwrap_or_else(PoisonError::into_inner);
         set_emulation(None);
         // The desktop version is the process's, read once and kept: the
         // version test beside this one learns the same, so neither of the

@@ -12,14 +12,19 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
-    client_async,
-    tungstenite::{Message, client::IntoClientRequest, http::HeaderValue},
+    client_async_with_config,
+    tungstenite::{
+        Message, client::IntoClientRequest, http::HeaderValue, protocol::WebSocketConfig,
+    },
 };
 
 /// obs-websocket's port unless set otherwise.
 pub const DEFAULT_PORT: u16 = 4455;
 /// How long an ask may take, from connecting to the answer.
 const TIMEOUT: Duration = Duration::from_secs(6);
+/// The most one message of OBS's may be: each answer to what's asked is a few
+/// names and numbers. Another program could be at its port.
+const LARGEST: usize = 1024 * 1024;
 
 /// What OBS is asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,7 +83,10 @@ async fn talk(port: u16, password: &str, ask: &Ask) -> Result<String, String> {
         "Sec-WebSocket-Protocol",
         HeaderValue::from_static("obswebsocket.json"),
     );
-    let (mut socket, _) = client_async(request, stream)
+    let limits = WebSocketConfig::default()
+        .max_message_size(Some(LARGEST))
+        .max_frame_size(Some(LARGEST));
+    let (mut socket, _) = client_async_with_config(request, stream, Some(limits))
         .await
         .map_err(|error| error.to_string())?;
     let hello = next(&mut socket, 0).await?;
@@ -186,6 +194,65 @@ mod tests {
             ),
             "1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4="
         );
+    }
+
+    /// OBS at a free port, which greets with `hello` and answers what's asked
+    /// with the scene "Game".
+    #[expect(
+        clippy::result_large_err,
+        reason = "the size of tungstenite's callback"
+    )]
+    async fn fake_obs(hello: String) -> u16 {
+        use tokio_tungstenite::{
+            accept_hdr_async,
+            tungstenite::handshake::server::{Request, Response},
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = accept_hdr_async(stream, |_: &Request, mut answer: Response| {
+                answer.headers_mut().insert(
+                    "Sec-WebSocket-Protocol",
+                    HeaderValue::from_static("obswebsocket.json"),
+                );
+                Ok(answer)
+            })
+            .await
+            .unwrap();
+            let scene = json!({"op": 7, "d": {
+                "requestStatus": {"result": true},
+                "responseData": {"currentProgramSceneName": "Game"},
+            }});
+            for answer in [
+                hello,
+                json!({"op": 2, "d": {}}).to_string(),
+                scene.to_string(),
+            ] {
+                // Whoever asked goes when it takes no more.
+                if socket.send(Message::text(answer)).await.is_err() {
+                    return;
+                }
+                if !matches!(socket.next().await, Some(Ok(_))) {
+                    return;
+                }
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn obs_answers_and_one_without_end_is_left() {
+        let hello = json!({"op": 0, "d": {"rpcVersion": 1}}).to_string();
+        let port = fake_obs(hello).await;
+        assert_eq!(
+            ask(port, String::new(), Ask::Status).await,
+            Ok("Connected. OBS shows the scene Game.".to_owned())
+        );
+
+        let port = fake_obs("x".repeat(LARGEST + 1)).await;
+        let error = ask(port, String::new(), Ask::Status).await.unwrap_err();
+        assert!(error.contains("too long"), "{error}");
     }
 
     #[test]

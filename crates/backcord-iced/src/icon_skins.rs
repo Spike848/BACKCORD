@@ -2,8 +2,8 @@
 //! window's icons, one by one. PNG, JPEG, WebP or GIF, still or animated
 //! (GIF, animated PNG or WebP): copied into BACKCORD's folder, fitted into a
 //! square without stretching and drawn at whatever size the icon shows at
-//! (`backcord_iced_kit::icons::Custom`). Animated ones move while shown;
-//! with none, nothing ticks. A preset draws every icon at once
+//! (`backcord_iced_kit::icons::Custom`). Animated ones move while shown, each
+//! frame drawn alone (`widgets::Pic`), with no timer. A preset draws every icon at once
 //! (`icons::Pack`): the default ones or 8-bit pixel art; one's own pictures
 //! go over it, and Reset all takes only them away, back to the preset.
 
@@ -18,7 +18,7 @@ use std::{
 
 use backcord_iced_kit::icons::{CUSTOM_SIDE, Custom, Icon, Pack};
 use iced::{
-    Alignment, Element, Length, Subscription, Task,
+    Alignment, Element, Length, Task,
     widget::{column, row, text},
 };
 
@@ -34,8 +34,6 @@ const LARGEST: u64 = 16 * 1024 * 1024;
 const MOST_FRAMES: usize = 240;
 /// How many icons the list shows before Show more or a search.
 const LISTED: usize = 24;
-/// How often the window redraws while some icon moves.
-const TICK: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -50,7 +48,7 @@ pub enum Event {
     Pack(String),
     /// Listing every icon, or only the first.
     ShowAll(bool),
-    /// A moving icon's next frame.
+    /// The pictures kept were read, and show.
     Tick,
 }
 
@@ -285,9 +283,7 @@ fn copy_in(root: &Path, icon: &str, path: &Path) -> Result<String, String> {
     let file = format!("{icon}.{extension}");
     // Written beside first, so one that can't be leaves the picture the icon
     // had; then that one goes.
-    let beside = folder.join(format!("{icon}.{extension}.part"));
-    std::fs::write(&beside, data)
-        .and_then(|()| std::fs::rename(&beside, folder.join(&file)))
+    crate::small_tools::write_whole(&folder.join(&file), data)
         .map_err(|error| error.to_string())?;
     forget_files(&folder, icon, &file);
     *PICKED
@@ -403,21 +399,6 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
     }
     reading
-}
-
-/// A tick while some icon's picture moves and pictures play (the window
-/// shown, Animate letting them, not away or in Game Mode), so it plays;
-/// none otherwise.
-pub fn subscription(app: &App) -> Option<Subscription<Message>> {
-    (app.window_shows() && crate::pictures::plays(app) && backcord_iced_kit::icons::customs_move())
-        .then(|| {
-            iced::time::every(TICK).filter_map(|_| {
-                static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let now = backcord_iced_kit::icons::customs_frames();
-                (SHOWN.swap(now, std::sync::atomic::Ordering::Relaxed) != now)
-                    .then(|| message(Event::Tick))
-            })
-        })
 }
 
 /// Themes' Icons: a search, then each icon found with its own drawing, its

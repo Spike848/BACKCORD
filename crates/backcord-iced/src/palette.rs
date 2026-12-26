@@ -669,7 +669,7 @@ fn save_mic_recording(recording: backcord_core::recorder::Recording) -> String {
         "Microphone {}.ogg",
         chrono::Local::now().format("%Y-%m-%d %H-%M-%S")
     );
-    match std::fs::write(folder.join(&name), &recorded.ogg) {
+    match crate::small_tools::write_whole(&folder.join(&name), &recorded.ogg) {
         Ok(()) => format!("Your microphone's recording is saved in Downloads: {name}"),
         Err(error) => format!("Couldn't save the recording: {error}"),
     }

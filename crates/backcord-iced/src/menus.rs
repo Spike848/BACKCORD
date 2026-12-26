@@ -23,7 +23,7 @@ use crate::{
     picker::{Tab, Target},
     pictures::Icon,
     style::blend,
-    widgets::{Anchor, Hooks, Place, Stateless, Wrap, ghost, motion},
+    widgets::{Anchor, Hooks, Place, Stateless, Wrap, ghost, motion, press::ByKeys as _},
 };
 
 /// How far a menu stays in from the window's edges.
@@ -67,6 +67,9 @@ pub struct Menu {
     /// The row whose submenu shows, and the submenu's row the keys light.
     pub sub: Option<usize>,
     pub sub_lit: Option<usize>,
+    /// The quick reaction or the slider the keys are on in place of a row,
+    /// by its place among them as they're drawn ([`controls`]).
+    pub part: Option<usize>,
     /// How far down its rows are scrolled, when it's taller than the
     /// window: a submenu opens beside its row where it shows.
     pub scrolled: f32,
@@ -107,6 +110,7 @@ impl Menu {
             volumes: None,
             sub: None,
             sub_lit: None,
+            part: None,
             scrolled: 0.0,
             sub_scrolled: 0.0,
             volumes_tall: std::cell::Cell::new(0.0),
@@ -1270,6 +1274,13 @@ pub fn menu_light(app: &mut App, index: usize) -> Task<Message> {
     if let Some(menu) = &mut app.win.menu
         && !std::mem::take(&mut menu.key_scrolled)
     {
+        // A control past the rows lets the keys go: they're the lit row's.
+        let let_go = if menu.part.take().is_some() {
+            backcord_iced_kit::field::take_keys();
+            operation::focus(NOBODY)
+        } else {
+            Task::none()
+        };
         menu.lit = Some(index);
         let opens = menu
             .rows
@@ -1280,9 +1291,10 @@ pub fn menu_light(app: &mut App, index: usize) -> Task<Message> {
             menu.sub_lit = None;
             // One scrolled down doesn't leave the next so.
             if std::mem::take(&mut menu.sub_scrolled) > 0.0 {
-                return scrolled_to(SUB_ROWS, 0.0);
+                return Task::batch([let_go, scrolled_to(SUB_ROWS, 0.0)]);
             }
         }
+        return let_go;
     }
     Task::none()
 }
@@ -1869,7 +1881,8 @@ pub fn act(
             let written = async move {
                 let (path, text) = export?;
                 tokio::task::spawn_blocking(move || {
-                    std::fs::write(&path, text).map_err(|error| error.to_string())?;
+                    crate::small_tools::write_whole(&path, text)
+                        .map_err(|error| error.to_string())?;
                     Ok::<_, String>(path)
                 })
                 .await
@@ -2069,8 +2082,12 @@ pub fn act(
 /// The open menu's keys: the arrows, Tab, Home and End light a row
 /// (Shift+Tab the one before, as Up), Enter or Space chooses it, Right
 /// opens its submenu and Left leaves it, Escape closes the submenu, then
-/// the menu.
+/// the menu. Past the last row Tab goes on to its quick reactions or
+/// someone's sliders ([`control_key`]).
 pub fn menu_key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
+    if let Some(task) = control_key(app, named) {
+        return task;
+    }
     let named = match named {
         Some(key::Named::Tab) if app.modifiers.shift() => Some(key::Named::ArrowUp),
         named => named,
@@ -2170,6 +2187,80 @@ pub fn menu_key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
         _ => {}
     }
     show_lit(app)
+}
+
+/// How many of a menu's quick reactions it shows, for the keys.
+fn reactions(menu: &Menu) -> usize {
+    if menu.item.is_some() {
+        menu.reactions.len()
+    } else {
+        0
+    }
+}
+
+/// What the keys reach in a menu besides its rows: its quick reactions, or
+/// someone's sliders.
+fn controls(menu: &Menu) -> usize {
+    let sliders = menu.volumes.as_ref();
+    reactions(menu) + sliders.map_or(0, crate::call::popups::person::volume_controls)
+}
+
+/// A key for a menu's controls: Tab past its last row goes on to them, and
+/// Shift+Tab from its first one, each to the next and past the last back to
+/// the rows; Left and Right go among the quick reactions, Up and Down back to
+/// the rows (a slider keeps the arrows for itself). None for a key that's the
+/// rows' or a submenu's.
+fn control_key(app: &mut App, named: Option<key::Named>) -> Option<Task<Message>> {
+    let back = app.modifiers.shift();
+    let menu = app.win.menu.as_mut()?;
+    let count = menu.rows.len();
+    let (all, quick) = (controls(menu), reactions(menu));
+    if count == 0 || all == 0 || menu.sub_lit.is_some() {
+        return None;
+    }
+    let first = step(&menu.rows, 0, 1);
+    let last = step(&menu.rows, count - 1, count - 1);
+    let forward = match named? {
+        key::Named::Tab => !back,
+        key::Named::ArrowRight | key::Named::ArrowDown => true,
+        key::Named::ArrowLeft | key::Named::ArrowUp => false,
+        key::Named::Escape => return None,
+        _ => return menu.part.map(|_| Task::none()),
+    };
+    let to = match (menu.part, named?) {
+        (None, key::Named::Tab) => {
+            let edge = if forward { last } else { first };
+            // From no row yet, Tab goes to the first one.
+            if edge.is_some() && menu.lit != edge {
+                return None;
+            }
+            Some(if forward { 0 } else { all - 1 })
+        }
+        (None, _) => return None,
+        (Some(_), key::Named::ArrowDown | key::Named::ArrowUp) => None,
+        (Some(at), pressed) => {
+            let tab = pressed == key::Named::Tab;
+            let next = if forward {
+                Some(at + 1)
+            } else {
+                at.checked_sub(1)
+            };
+            let next = next.filter(|next| *next < if tab { all } else { quick });
+            if next.is_none() && !tab {
+                return Some(Task::none());
+            }
+            next
+        }
+    };
+    menu.part = to;
+    menu.sub = None;
+    if to.is_some() {
+        menu.lit = None;
+        return Some(crate::app::focus::step(forward));
+    }
+    menu.lit = if forward { first } else { last };
+    backcord_iced_kit::field::take_keys();
+    Some(Task::batch([operation::focus(NOBODY), show_lit(app)]))
 }
 
 /// A row as a screen reader says it: its label, what it's set to, its second
@@ -2335,14 +2426,17 @@ impl<'a> View<'a> {
             // pointer.
             let (ground, lifted) = (theme.field, blend(theme.field, theme.wash(0.12)));
             for key in &menu.reactions {
-                quick = quick.push(crate::suggest::emoji_button(
-                    self.cx,
-                    key,
-                    24,
-                    44.0,
-                    (Some(ground), lifted),
-                    Message::Menu(Event::React(item.clone(), key.clone())),
-                ));
+                quick = quick.push(
+                    crate::suggest::emoji_button(
+                        self.cx,
+                        key,
+                        24,
+                        44.0,
+                        (Some(ground), lifted),
+                        Message::Menu(Event::React(item.clone(), key.clone())),
+                    )
+                    .by_keys(crate::message::hover_bar::react_words(key), theme.text),
+                );
             }
             rows = rows.push(quick);
         }

@@ -6,8 +6,9 @@
 //! Colour Picker reads a point of the viewer's picture.
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, OnceLock, PoisonError, mpsc},
     time::Duration,
 };
 
@@ -361,13 +362,77 @@ pub fn voice_path(prefs: &Prefs, root: &Path) -> PathBuf {
 }
 
 /// Writes `bytes` whole: beside the file, then in its place, so a reader
-/// never finds half of it.
+/// never finds half of it, and a full disk leaves the one that was there.
 pub(crate) fn write_whole(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
-    let mut beside = path.as_os_str().to_owned();
-    beside.push(".tmp");
-    let beside = PathBuf::from(beside);
-    std::fs::write(&beside, bytes)?;
-    std::fs::rename(&beside, path)
+    backcord_core::backcord_discord::kept_file::replace(path, bytes)
+}
+
+/// What Voice State Export's files are to say, by file: only the last of
+/// each, however far behind a slow disk is.
+static VOICE_WAITING: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
+/// The last file that couldn't be written, and why, for its card.
+static VOICE_FAILED: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Told when a file couldn't be written, or is again: the thread that writes
+/// them finds out after the window last looked ([`voice_sync`]).
+static VOICE_TELL: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
+
+/// Has `tell` hear when what [`voice_sync`] says of the file changed.
+pub fn on_voice_failed(tell: impl Fn() + Send + 'static) {
+    *lock(&VOICE_TELL) = Some(Box::new(tell));
+}
+
+/// Writes what waits, one thread at a time, so an older one never lands last.
+fn write_voice() {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = lock(&WRITING);
+    let waiting = std::mem::take(&mut *lock(&VOICE_WAITING));
+    let before = lock(&VOICE_FAILED).clone();
+    for (path, json) in waiting {
+        let written = write_whole(&path, json);
+        let mut failed = lock(&VOICE_FAILED);
+        match written {
+            Err(error) => *failed = Some((path, error.to_string())),
+            Ok(()) if failed.as_ref().is_some_and(|(at, _)| *at == path) => *failed = None,
+            Ok(()) => {}
+        }
+    }
+    let changed = *lock(&VOICE_FAILED) != before;
+    if changed && let Some(tell) = &*lock(&VOICE_TELL) {
+        tell();
+    }
+}
+
+/// Has `json` written to `path` on a thread of its own: it changes each time
+/// someone in the call speaks, and the folder chosen may be a slow disk's or a
+/// network's. The tests' are written at once.
+fn write_voice_soon(path: &Path, json: String) {
+    static WRITER: OnceLock<Option<mpsc::Sender<()>>> = OnceLock::new();
+    lock(&VOICE_WAITING).insert(path.to_owned(), json);
+    if cfg!(test) {
+        return write_voice();
+    }
+    let writer = WRITER.get_or_init(|| {
+        let (sender, asked) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("backcord-voice-export".into())
+            .spawn(move || {
+                while asked.recv().is_ok() {
+                    write_voice();
+                }
+            });
+        spawned.is_ok().then_some(sender)
+    });
+    if !writer
+        .as_ref()
+        .is_some_and(|writer| writer.send(()).is_ok())
+    {
+        write_voice();
+    }
 }
 
 /// The files Voice State Export has written, for [`voice_ended`].
@@ -375,7 +440,7 @@ static EXPORTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Leaves the file at `path` saying no call is on.
 fn no_call(path: &Path) {
-    write_whole(path, voice_json(&Default::default())).ok();
+    write_voice_soon(path, voice_json(&Default::default()));
 }
 
 /// The file at `path` isn't written any more: it's left saying so.
@@ -392,8 +457,17 @@ fn left(path: &Path) {
 pub fn voice_ended() {
     let exported = std::mem::take(&mut *EXPORTED.lock().unwrap_or_else(PoisonError::into_inner));
     for path in exported {
-        no_call(&path);
+        lock(&VOICE_WAITING).insert(path, voice_json(&Default::default()));
     }
+    // Here, as nothing waits for the thread once BACKCORD ends: with none
+    // exported now too, as one just turned off may still be waiting.
+    write_voice();
+}
+
+/// Has `json` wait for `path` as while the thread is behind, for the tests.
+#[cfg(test)]
+pub fn voice_waits(path: &Path, json: &str) {
+    lock(&VOICE_WAITING).insert(path.to_owned(), json.to_owned());
 }
 
 /// After each change: writes the call again when what the file says of it
@@ -410,6 +484,17 @@ pub fn voice_sync(app: &mut App) {
         return;
     }
     let path = voice_path(&app.layout.prefs, app.client.root());
+    // Where it's written, or why it couldn't be the last time.
+    let shown = match &*lock(&VOICE_FAILED) {
+        Some((at, error)) if *at == path => format!("{}: {error}", path.display()),
+        _ => path.display().to_string(),
+    };
+    if plugins::text_of(&app.layout.prefs, VOICE_WRITTEN) != shown {
+        app.layout
+            .prefs
+            .mp6_text
+            .insert(VOICE_WRITTEN.to_owned(), shown);
+    }
     let json = voice_json(&app.client.state().voice);
     if app
         .small_tools
@@ -430,14 +515,7 @@ pub fn voice_sync(app: &mut App) {
             exported.push(path.clone());
         }
     }
-    let shown = match write_whole(&path, &json) {
-        Ok(()) => path.display().to_string(),
-        Err(error) => format!("{}: {error}", path.display()),
-    };
-    app.layout
-        .prefs
-        .mp6_text
-        .insert(VOICE_WRITTEN.to_owned(), shown);
+    write_voice_soon(&path, json.clone());
     app.small_tools.voice = Some((path, json));
 }
 

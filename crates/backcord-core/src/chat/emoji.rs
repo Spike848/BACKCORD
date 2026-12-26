@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 /// A Discord custom emoji, which shows as `text` until its picture arrives.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct CustomEmoji {
     /// Its name between colons, such as `:pog:`, as message bodies and
     /// reaction keys show it.

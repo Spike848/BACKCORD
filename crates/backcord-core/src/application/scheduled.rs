@@ -30,6 +30,11 @@ pub struct ScheduledMessage {
     pub silent: bool,
     /// When it goes, in Unix milliseconds.
     pub due_ms: u64,
+    /// It was handed over once and Discord may have it, or a part of it:
+    /// kept as it goes, so a crash meanwhile doesn't ask to send it as if it
+    /// never went.
+    #[serde(default)]
+    pub maybe_sent: bool,
 }
 
 /// Schedule Message's dialog: a new message, or one waiting, edited.
@@ -80,6 +85,9 @@ struct InFlight {
     /// Split Long Messages split it, and whether it refused one.
     parts: usize,
     refused: bool,
+    /// Discord may have it, or a part of it: an earlier try of the message
+    /// had no answer, a part had none, or a part went.
+    maybe: bool,
     /// The backend took it: its [`Event::SendResult`] came.
     taken: bool,
     /// The message Message Burst added it to, by an edit, in place of
@@ -129,6 +137,32 @@ pub(super) fn chat_window() -> bool {
 
 /// Why nothing can be scheduled here.
 const ELSEWHERE: &str = "Scheduled messages are open in another BACKCORD window.";
+
+/// Said when the queue couldn't be written: what's here is only in memory,
+/// and written again until it's on disk (`cache::keep_scheduled_soon`).
+#[cfg(feature = "discord")]
+const UNKEPT: &str = "Scheduled messages couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.";
+/// The same of a queue left empty, whose file couldn't be deleted.
+#[cfg(feature = "discord")]
+const UNDELETED: &str = "The last scheduled message left the list, but its copy on this computer couldn't be deleted yet. BACKCORD keeps trying.";
+/// The same of Private Bookmarks, the bookmarks' folders and Pin for Me.
+#[cfg(feature = "discord")]
+const BOOKMARKS_UNKEPT: &str = "Your private bookmarks, folders or pins couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.";
+
+/// Has `tell` hear, from the thread that writes them, what to say when the
+/// scheduled messages or the bookmarks kept on this computer couldn't be
+/// written, in English; they're tried again until they are.
+#[cfg(feature = "discord")]
+pub fn on_not_kept(tell: impl Fn(&'static str) + Send + 'static) {
+    use backcord_discord::cache::NotKept;
+    backcord_discord::cache::on_not_kept(move |what| {
+        tell(match what {
+            NotKept::Scheduled => UNKEPT,
+            NotKept::Unscheduled => UNDELETED,
+            NotKept::Bookmarks => BOOKMARKS_UNKEPT,
+        });
+    });
+}
 
 /// What's done to scheduled messages.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -283,7 +317,8 @@ impl Application {
         here
     }
 
-    /// Keeps the queue on disk, encrypted for the login; none deletes it.
+    /// Keeps the queue on disk, encrypted for the login; none deletes it. A
+    /// thread of its own writes it, and [`on_not_kept`] says when it can't.
     /// Not before it was read, which would write over it.
     fn keep_scheduled(&self) {
         if self.state.preview || !self.state.scheduled.loaded {
@@ -292,7 +327,7 @@ impl Application {
         #[cfg(feature = "discord")]
         {
             let list = &self.state.scheduled.list;
-            backcord_discord::cache::keep_scheduled_messages((!list.is_empty()).then_some(list));
+            backcord_discord::cache::keep_scheduled_soon((!list.is_empty()).then_some(list));
         }
     }
 
@@ -565,6 +600,7 @@ impl Application {
             wired,
             silent: dialog.silent,
             due_ms,
+            maybe_sent: false,
             place: dialog.place,
             room: dialog.room.clone(),
         });
@@ -640,9 +676,12 @@ impl Application {
                 room: message.room,
                 parts,
                 refused: false,
+                maybe: message.maybe_sent,
                 taken: false,
                 edits,
             });
+            self.scheduled_maybe(message.id, true);
+            self.keep_scheduled();
         } else if effects.is_empty() && !self.state.preview {
             // It couldn't go, as one too long for Discord without Split
             // Long Messages: the notice says why, and it waits among those
@@ -672,28 +711,43 @@ impl Application {
         if taken {
             in_flight[at].taken = true;
         } else {
-            let id = in_flight.remove(at).id;
-            self.scheduled_done(id, false);
+            let going = in_flight.remove(at);
+            self.scheduled_maybe(going.id, going.maybe);
+            self.scheduled_done(going.id, false);
         }
     }
 
-    /// Discord took a part of the scheduled message `id`, or didn't
-    /// ([`Event::SendEnded`]).
-    pub(super) fn scheduled_ended(&mut self, id: u64, sent: bool) {
+    /// Notes whether Discord may have the scheduled message `id`, which
+    /// didn't go.
+    fn scheduled_maybe(&mut self, id: u64, maybe: bool) {
+        let list = &mut self.state.scheduled.list;
+        if let Some(message) = list.iter_mut().find(|message| message.id == id) {
+            message.maybe_sent = maybe;
+        }
+    }
+
+    /// Discord took a part of the scheduled message `id`, or didn't, and may
+    /// have it all the same where that's `unsure` ([`Event::SendEnded`]).
+    pub(super) fn scheduled_ended(&mut self, id: u64, sent: bool, unsure: bool) {
         let scheduled = &mut self.state.scheduled;
         let Some(at) = scheduled.in_flight.iter().position(|going| going.id == id) else {
             // One refused, sent again since from its row in the channel.
             if sent && scheduled.missed.contains(&id) {
                 self.scheduled_done(id, true);
+            } else if unsure {
+                self.scheduled_maybe(id, true);
+                self.keep_scheduled();
             }
             return;
         };
         let going = &mut scheduled.in_flight[at];
         going.parts = going.parts.saturating_sub(1);
         going.refused |= !sent;
+        going.maybe |= sent || unsure;
         if going.parts == 0 {
-            let refused = scheduled.in_flight.remove(at).refused;
-            self.scheduled_done(id, !refused);
+            let going = scheduled.in_flight.remove(at);
+            self.scheduled_maybe(id, going.maybe);
+            self.scheduled_done(id, !going.refused);
         }
     }
 
@@ -760,6 +814,7 @@ mod tests {
             wired: None,
             silent: false,
             due_ms,
+            maybe_sent: false,
         }
     }
 

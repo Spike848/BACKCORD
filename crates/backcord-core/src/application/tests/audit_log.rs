@@ -266,6 +266,66 @@ fn a_blocked_harmful_link_has_words() {
 }
 
 #[test]
+fn a_full_page_without_rows_still_leads_to_the_older_ones() {
+    let mut app = open();
+    let nameless = |from: u64| -> Vec<AuditEntry> {
+        (0..AUDIT_PAGE as u64)
+            .rev()
+            .map(|n| entry(from + n * 60, 22, None, "1"))
+            .collect()
+    };
+    app.apply(Event::ServerSettingsLoaded {
+        server: SERVER.into(),
+        section: SettingsSection::AuditLog,
+        result: Ok(ServerSettingsPage::AuditLog(log(nameless(100_000)))),
+    });
+    assert!(page(&app).rows.is_empty() && page(&app).older);
+    let more = app.dispatch(Action::AuditLog(AuditInput::More));
+    let query = asked(&more).cloned().unwrap();
+    assert_eq!(query.before.as_deref(), Some(at(100_000).as_str()));
+    app.apply(Event::AuditLogLoaded {
+        server: SERVER.into(),
+        query,
+        result: Ok(log(nameless(0))),
+    });
+    let more = app.dispatch(Action::AuditLog(AuditInput::More));
+    let query = asked(&more).cloned().unwrap();
+    assert_eq!(query.before.as_deref(), Some(at(0).as_str()));
+}
+
+#[test]
+fn lines_name_what_was_deleted_and_keep_the_logs_own_words_apart() {
+    let mut app = open();
+    let mut gone = entry(9, 12, Some("77"), "1");
+    gone.changes = vec![
+        changed("name", json!("old-chat"), Value::Null),
+        changed("type", json!(0), Value::Null),
+    ];
+    let mut widget = entry(5, 1, Some("10"), "1");
+    widget.changes = vec![changed("widget_channel_id", Value::Null, json!("77"))];
+    let mut rule = entry(1, 141, Some("90"), "1");
+    rule.changes = vec![
+        changed("name", json!("Words"), json!("Words 2")),
+        changed("exempt_channels", json!(["77"]), json!([])),
+        changed("exempt_roles", json!([]), json!(["20"])),
+    ];
+    app.apply(Event::ServerSettingsLoaded {
+        server: SERVER.into(),
+        section: SettingsSection::AuditLog,
+        result: Ok(ServerSettingsPage::AuditLog(log(vec![gone, widget, rule]))),
+    });
+    let rows = &page(&app).rows;
+    assert_eq!(lines(&rows[1]), ["Set the widget channel to **#old-chat**"]);
+    let spans: Vec<_> = rows[2]
+        .lines
+        .iter()
+        .flat_map(|line| line.words.spans())
+        .collect();
+    assert!(spans.contains(&AuditSpan::Own("None")));
+    assert!(spans.contains(&AuditSpan::Bold("Mods")));
+}
+
+#[test]
 fn filters_and_older_pages_ask_discord_and_drop_what_came_too_late() {
     let mut app = open();
     let full: Vec<AuditEntry> = (0..AUDIT_PAGE as u64)

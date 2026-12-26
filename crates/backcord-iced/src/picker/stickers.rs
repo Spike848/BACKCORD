@@ -112,6 +112,26 @@ impl Stickers {
         Some(words)
     }
 
+    /// What the tile at `index` is known by in any layout, and where that is
+    /// in this one.
+    pub(super) fn known(&self, index: usize) -> Option<kit::Known> {
+        match &self.grid.tiles.get(index)?.item {
+            Item::Sticker { id, .. } => Some(self.grid.known(index, id.clone())),
+            Item::Heading(_) => None,
+        }
+    }
+
+    pub(super) fn again(&self, known: &kit::Known) -> Option<usize> {
+        let is = |item: &Item| matches!(item, Item::Sticker { id, .. } if *id == known.1);
+        self.grid.again(known, is)
+    }
+
+    /// Whether the sticker at `index` is a favourite.
+    pub(super) fn favorite(&self, index: usize) -> bool {
+        let tile = self.grid.tiles.get(index);
+        tile.is_some_and(|tile| matches!(tile.item, Item::Sticker { favorite: true, .. }))
+    }
+
     /// The collection id of the rail's section at `index`.
     pub fn section_id(&self, index: usize) -> Option<&str> {
         self.ids.get(index).map(String::as_str)
@@ -402,14 +422,16 @@ impl<'a> View<'a> {
             theme,
         );
         let rail = kit::rail(
-            tab.grid
-                .sections
-                .iter()
-                .map(|section| self.sticker_mark(&section.mark, 32.0)),
+            tab.grid.sections.iter().map(|section| {
+                let mark = self.sticker_mark(&section.mark, 32.0);
+                (section.name.as_str(), mark)
+            }),
             tab.grid.current(picker.scroll),
             theme,
         );
         let hover = theme.hover;
+        // The heading the keys come to: that of the tile they chose.
+        let heading = picker.keyed.and_then(|index| tab.grid.section_of(index));
         let rows = tab
             .grid
             .rows(picker.scroll, picker.built, |index, item, _| match item {
@@ -418,7 +440,10 @@ impl<'a> View<'a> {
                     let section = place.and_then(|place| tab.grid.sections.get(place));
                     let mark = section.map(|section| self.sticker_mark(&section.mark, 16.0));
                     let fold = place.zip(section.map(|section| section.folded));
-                    container(kit::heading(self.cx.look, mark, name, fold))
+                    let said = section
+                        .filter(|_| place == heading)
+                        .map(|section| section.name.as_str());
+                    container(kit::heading(self.cx.look, mark, name, fold, said))
                         .padding(iced::Padding::ZERO.left(4))
                         .into()
                 }
@@ -473,6 +498,8 @@ impl<'a> View<'a> {
                                 *favorite,
                                 24.0,
                                 16,
+                                (picker.keyed == Some(index))
+                                    .then(|| kit::star_words(*favorite, tab.named(index))),
                                 Message::Picker(Event::Star(index)),
                             ),
                             Alignment::End,

@@ -18,7 +18,22 @@ on and off later ([the tray](tray.md#starting-at-sign-in)). Uninstalling,
 from Settings → Apps, removes the program and the sign-in entry and keeps the
 data folder. If that BACKCORD is running, it's quit first, as from the tray
 (`backcord.exe --close-installed`, `src/uninstall.rs`), and ended by force
-only if it's still there after 35 seconds; a portable copy goes on running. Neither is signed, so SmartScreen warns before either runs.
+only if it's still there after 35 seconds; a portable copy goes on running.
+
+The uninstaller asks whether to delete the data too, and keeps it unless told
+yes. Yes empties the data folder as "Reset everything" on the sign-in screen
+does, which also forgets the Discord logins in Credential Manager, then removes
+`%LOCALAPPDATA%\Spike848\BACKCORD`, which a portable copy without a folder of
+its own shares, and a `BACKCORD-data` folder beside the program. A silent
+uninstall keeps the data unless given `/DELETEDATA=1`. If the program is missing
+or broken the uninstaller still finishes and gives `discord://` links back, but
+can't forget the logins; with the program missing, its question says so and how
+to delete them. The full preview's Matrix logins stay in Credential
+Manager either way. Folders given with `--data-dir` are never touched.
+[Checking the installer](packaging.md#checking-the-windows-installer) is done
+in Windows Sandbox.
+
+Neither package is signed, so SmartScreen warns before either runs.
 
 For the ZIP:
 
@@ -331,7 +346,7 @@ them, tag `vVERSION` or `vVERSION-full-preview`: `SOURCE.txt` in each package
 names that page and `BUILD.json` the snapshot's SHA-256, which the AGPL
 dependencies' source offer rests on, so a release's snapshot stays up as long
 as its packages do. `SHA256SUMS.txt` in each folder covers the snapshot, the
-ZIP and the installer. The notices and `THIRD-PARTY.json` list only the crates
+ZIP, the update file (`.exe.zst`) and the installer. The notices and `THIRD-PARTY.json` list only the crates
 the flavour builds. The snapshot holds only what git tracks; the full
 preview's adds the exact upstream source of the AGPL MatrixRTC crates, which
 the Discord release doesn't build. It excludes `.local`, ignored private material, account credentials, sessions,
@@ -404,6 +419,38 @@ for:
 Wine: Wine has no `VAD\Process_Loopback` device, so the capture fails with
 "File not found" and sharing goes on without sound. AMF can't open either,
 since Wine has no `amfrt64.dll`, so streams encode with x264 there.
+
+## Test on Windows
+
+Some tests are compiled for Windows alone, so `scripts/check` never sees them:
+the workers' limits, the registry's readers, decoding on the graphics card,
+Windows' reader of text, the keyboard hook, the battery and the uninstaller's.
+One command, in PowerShell on Windows, builds them in WSL, in the checkout
+named there, and runs them:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows-tests.ps1 -Build '~/src/backcord'
+```
+
+That checkout must have the sources to test: nothing copies them there. The
+build alone is `scripts/build-windows-tests`, in the Windows Nix shell. It
+leaves the test programs and `tests.tsv`, their list, in
+`target/windows-tests`, or in the folder given, and without `-Build` the
+script runs those that are there. `-Only WORD` picks tests by name and
+`-Quick` leaves out those that need a graphics card or the reader of text.
+The list comes from the sources (`scripts/windows_tests.py list` prints it), so
+a new Windows test needs no line anywhere.
+
+Each test runs in a process and a temporary folder of its own, with no
+`BACKCORD_` variable set. One that fails, takes over five minutes, or leaves a
+file or a program behind makes the script exit with 1; `results.log`, beside
+the programs, has what each said. The tests read the registry, copy Windows'
+command prompt to a temporary folder to end it, and use the graphics card.
+
+The ignored tests that change the account they run on stay out: those that
+write the registry, which also refuse to run outside Wine, and those that type
+or click. Of ignored tests the script runs only those that say they need a
+graphics card or a Windows with a language to read.
 
 ## Run the app under Wine
 

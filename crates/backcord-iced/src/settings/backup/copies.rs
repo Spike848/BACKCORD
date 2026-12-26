@@ -446,13 +446,20 @@ fn keep_file(folder: &Path, source: Source) -> io::Result<()> {
     };
     std::fs::create_dir_all(folder)?;
     let beside = folder.join(format!("{}.tmp", source.kept));
-    let mut to = File::create(&beside)?;
-    io::copy(&mut from, &mut to)?;
-    // By which it's known again once restored.
-    to.set_modified(source.modified)?;
-    to.sync_all()?;
-    drop(to);
-    std::fs::rename(&beside, target)
+    let kept = File::create(&beside)
+        .and_then(|mut to| {
+            io::copy(&mut from, &mut to)?;
+            // By which it's known again once restored.
+            to.set_modified(source.modified)?;
+            to.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&beside, target));
+    if let Err(error) = &kept {
+        // Up to a background's size, on a disk that may be full.
+        std::fs::remove_file(&beside).ok();
+        backcord_core::backcord_discord::kept_file::note(&beside, error);
+    }
+    kept
 }
 
 /// Keeps a copy of `layout`, of `root`, and lets go the oldest but `spare`. A
@@ -704,7 +711,10 @@ fn put_back(from: &Path, folder: &Path, name: &str) -> Result<(), String> {
     std::fs::create_dir_all(folder)
         .and_then(|()| std::fs::copy(from, &beside))
         .and_then(|_| std::fs::rename(&beside, &target))
-        .map_err(|error| error.to_string())
+        .map_err(|error| {
+            std::fs::remove_file(&beside).ok();
+            error.to_string()
+        })
 }
 
 /// The threads making a copy before a reset, until they're done.

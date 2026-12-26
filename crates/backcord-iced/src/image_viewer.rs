@@ -136,7 +136,13 @@ impl Zoom {
             return Self::default();
         }
         let scale = level / self.level;
-        let pan = at - (at - self.pan) * scale;
+        // From where it's drawn: a window made larger since holds it nearer.
+        let from = held_pan(
+            self.pan,
+            Size::new(fitted.width * self.level, fitted.height * self.level),
+            room,
+        );
+        let pan = at - (at - from) * scale;
         Self {
             level,
             pan: held_pan(
@@ -246,13 +252,19 @@ impl Viewed {
             let fitted = fitted(self.natural(viewer, attachment), cx.window);
             let picture = full_picture(viewer).or(attachment.preview.as_ref())?;
             // The picture is drawn the zoom's times its fitted size, its
-            // middle the pan from the box's.
+            // middle the pan from the box's, held as it's drawn: the window
+            // may have another size since it was dragged there.
             let across = fitted.width * self.zoom.level;
             let down = fitted.height * self.zoom.level;
+            let pan = held_pan(
+                self.zoom.pan,
+                Size::new(across, down),
+                backcord_iced_kit::viewer::room(cx.window),
+            );
             crate::small_tools::colour_at(
                 picture,
-                0.5 + (at.x - self.zoom.pan.x) / across,
-                0.5 + (at.y - self.zoom.pan.y) / down,
+                0.5 + (at.x - pan.x) / across,
+                0.5 + (at.y - pan.y) / down,
             )
         });
         let Some(colour) = picked else {
@@ -502,9 +514,10 @@ fn spread_names(names: &[String], taken: impl Fn(&str) -> bool) -> Vec<String> {
         };
         let mut candidate = name.clone();
         let mut number = 2;
+        // Windows takes `È.png` and `è.png` for one file.
         while used
             .iter()
-            .any(|seen| seen.eq_ignore_ascii_case(&candidate))
+            .any(|seen| seen.to_lowercase() == candidate.to_lowercase())
             || taken(&candidate)
         {
             candidate = format!("{stem} ({number}){extension}");
@@ -1233,6 +1246,11 @@ mod tests {
                 "notes (2)",
                 "taken (2).txt"
             ]
+        );
+        let accents = ["È.png", "è.png"].map(String::from);
+        assert_eq!(
+            super::spread_names(&accents, |_| false),
+            ["È.png", "è (2).png"]
         );
         assert_eq!(
             super::image_search(3, "https://cdn.x/a b.png?ex=1&hm=2").as_deref(),

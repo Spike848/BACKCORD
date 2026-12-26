@@ -40,11 +40,20 @@ pub fn back_up(root: &Path, name: &str) -> Result<String, String> {
         return Err(format!("{name} isn't readable; the copy is left as it was"));
     }
     let sum = sha256_hex(&bytes);
-    let copy = copy_of(root, name);
-    let fresh = copy.with_extension("copy.new");
-    std::fs::write(&fresh, &bytes).map_err(|error| error.to_string())?;
-    std::fs::rename(&fresh, &copy).map_err(|error| error.to_string())?;
-    std::fs::write(sum_of(root, name), &sum).map_err(|error| error.to_string())?;
+    let (copy, copy_sum) = (copy_of(root, name), sum_of(root, name));
+    // Both written before either takes its place: a copy whose sum found no
+    // room wouldn't check out, and the good one before it would be gone.
+    let fresh = root.join(format!("{name}.copy.new"));
+    let fresh_sum = root.join(format!("{name}.copy.sha256.new"));
+    let written = std::fs::write(&fresh, &bytes)
+        .and_then(|()| std::fs::write(&fresh_sum, &sum))
+        .and_then(|()| std::fs::rename(&fresh, &copy))
+        .and_then(|()| std::fs::rename(&fresh_sum, &copy_sum));
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&fresh);
+        let _ = std::fs::remove_file(&fresh_sum);
+        return Err(error.to_string());
+    }
     Ok(sum)
 }
 
@@ -90,7 +99,7 @@ pub fn restore_if_broken(root: &Path, name: &str) -> Option<Vec<u8>> {
         tracing::warn!(name, "the file is broken and its copy doesn't check out");
         return None;
     };
-    match std::fs::write(&path, &copy) {
+    match crate::layout_file::write_as(root, name, &copy) {
         Ok(()) => {
             tracing::warn!(
                 name,
@@ -126,7 +135,7 @@ pub fn repair(root: &Path, name: &str, stay: &[&str], else_in: &[&str]) -> Resul
     {
         let _ = std::fs::write(root.join(format!("{name}.broken")), bytes);
     }
-    std::fs::write(&path, copy).map_err(|error| error.to_string())
+    crate::layout_file::write_as(root, name, &copy).map_err(|error| error.to_string())
 }
 
 type Settings = serde_json::Map<String, serde_json::Value>;
@@ -154,6 +163,23 @@ fn keeping(copy: Vec<u8>, now: &Settings, stay: &[&str]) -> Result<Vec<u8>, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_whose_sum_cant_be_written_leaves_the_good_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        std::fs::write(root.join("layout.json"), br#"{"zoom":1}"#).unwrap();
+        back_up(root, "layout.json").unwrap();
+        std::fs::write(root.join("layout.json"), br#"{"zoom":2}"#).unwrap();
+        // A folder where the sum is written first.
+        std::fs::create_dir(root.join("layout.json.copy.sha256.new")).unwrap();
+        assert!(back_up(root, "layout.json").is_err());
+        assert_eq!(
+            verified_copy(root, "layout.json").as_deref(),
+            Some(&br#"{"zoom":1}"#[..])
+        );
+        assert!(!root.join("layout.json.copy.new").exists());
+    }
 
     #[test]
     fn a_broken_file_comes_back_from_its_checked_copy() {

@@ -476,6 +476,37 @@ fn anti_disconnect_joins_a_call_slept_through_again_muted() {
     }
 }
 
+/// While Anti-Disconnect waits to join again the dock says so, and its button
+/// or the keybind that disconnects ends the wait.
+#[test]
+fn the_dock_says_a_call_is_joined_again_and_stops_it() {
+    use crate::keybinds::Told;
+    use backcord_core::keybinds::Action as Bind;
+    let stops: [fn(&mut App); 2] = [
+        |app| {
+            let _ = crate::call::update(app, Event::DismissError);
+        },
+        |app| {
+            let told = Told::Toggled(Bind::DisconnectVoice);
+            let count = app.keybinds.count;
+            let _ = app.update(crate::app::Message::Keybinds(count, told));
+        },
+    ];
+    for stop in stops {
+        let (mut app, _folder) = lounge_to_join();
+        change(&mut app, |state| {
+            state.voice = voice::State::default();
+            state.rejoining = Some("discord:10:14".into());
+        });
+        assert!(super::present(&app, "Reconnecting voice..."));
+        assert!(super::present(&app, "Stop reconnecting"));
+        stop(&mut app);
+        let _ = app.sync();
+        assert!(app.client.state().rejoining.is_none());
+        assert!(!super::present(&app, "Stop reconnecting"));
+    }
+}
+
 /// BACKCORD ending as the computer wakes, as when the graphics card is lost,
 /// keeps the mute: Rejoin Voice and the start on the CPU join muted.
 #[test]

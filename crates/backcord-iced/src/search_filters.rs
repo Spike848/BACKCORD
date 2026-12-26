@@ -334,7 +334,7 @@ fn face_label(face: &Face, value: &str) -> String {
 fn word_label(word: &str) -> String {
     use backcord_iced_kit::i18n::{Language, language, t, tr};
     // The table's "Forward" is the button's.
-    if word == "forward" && language() == Language::Italian {
+    if word == "forward" && language() != Language::English {
         return tr("Forwarded").to_owned();
     }
     t(capitalized(word))

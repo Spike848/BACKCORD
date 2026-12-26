@@ -28,7 +28,8 @@ const UNWRAPPED: &[(&str, usize, &str)] = &[
     (
         "backcord-iced/src/picker/kit.rs",
         1,
-        "the picker lights its own tiles by key, and tells them (tell_lit)",
+        "the picker lights its own tiles by key, and tells them (tell_lit), \
+         and wraps the star of the one lit",
     ),
     ("backcord-iced/src/picker/gifs.rs", 1, "as the picker's"),
     ("backcord-iced/src/picker/emoji.rs", 1, "as the picker's"),
@@ -645,6 +646,144 @@ fn a_muted_conversation_and_a_blocked_person_are_not_read() {
         }
     });
     assert_eq!(new_words(&app, &old), None, "muted");
+}
+
+#[test]
+fn a_muted_servers_conversation_is_not_read() {
+    let (mut app, _folder) = preview();
+    let _ = put(&mut app, &[("1", false, "first")]);
+    let old = put(&mut app, &[("1", false, "first"), ("2", false, "second")]);
+    let mute = |app: &mut App, id: &str| {
+        change(app, |state| {
+            for server in state.servers.iter_mut().map(Arc::make_mut) {
+                server.muted = server.id == id;
+            }
+        });
+    };
+    mute(&mut app, "coop");
+    assert!(new_words(&app, &old).is_some(), "another server is muted");
+    mute(&mut app, "friends");
+    assert_eq!(new_words(&app, &old), None, "its server is muted");
+
+    // A Discord channel goes by its own server, from the Favorites too.
+    let (mut app, _folder) = super::writing::in_general(0);
+    let _ = put(&mut app, &[("1", false, "first")]);
+    let old = put(&mut app, &[("1", false, "first"), ("2", false, "second")]);
+    app.client.app.state.navigation = backcord_core::application::Navigation::Favorites;
+    assert!(new_words(&app, &old).is_some());
+    mute(&mut app, "discord:10");
+    assert_eq!(new_words(&app, &old), None, "muted, from the Favorites");
+}
+
+/// Password Protect's lock shows in place of the messages: none is read.
+#[test]
+fn a_locked_places_new_messages_are_not_read() {
+    let (mut app, _folder) = preview();
+    let _ = put(&mut app, &[("1", false, "first")]);
+    let old = put(&mut app, &[("1", false, "first"), ("2", false, "second")]);
+    let prefs = &mut app.layout.prefs;
+    prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    prefs.look_on.insert("password_protect".into(), true);
+    prefs
+        .look_text
+        .insert("locked_places".into(), "elsewhere".into());
+    assert!(new_words(&app, &old).is_some(), "another place is locked");
+    let prefs = &mut app.layout.prefs;
+    prefs
+        .look_text
+        .insert("locked_places".into(), "general".into());
+    assert_eq!(new_words(&app, &old), None, "locked");
+}
+
+/// Nor while a channel asks first, for its age restriction or its spoiler.
+#[test]
+fn a_gated_channels_new_messages_are_not_read() {
+    use backcord_core::application::{Action, Navigation};
+    for spoiler in [false, true] {
+        let (mut app, _folder) = super::server::discord_server(0, |server, _| {
+            server.text_channels[0].nsfw = !spoiler;
+            server.text_channels[0].spoiler = spoiler;
+        });
+        app.client
+            .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+        app.client
+            .dispatch(Action::SelectRoom("discord:10:11".into()));
+        let _ = app.sync();
+        let _ = put(&mut app, &[("1", false, "first")]);
+        let old = put(&mut app, &[("1", false, "first"), ("2", false, "second")]);
+        assert_eq!(new_words(&app, &old), None, "spoiler: {spoiler}");
+        let _ = crate::age_gate::update(&mut app, crate::age_gate::Event::Continue);
+        assert!(new_words(&app, &old).is_some(), "let show: {spoiler}");
+    }
+}
+
+/// A channel opens on the page kept on disk, and Discord's newest follows:
+/// what that brings was there already. What comes after it is read, and so
+/// is what a connection that comes back brings.
+#[test]
+fn what_was_there_as_a_channel_opened_is_not_read() {
+    use crate::timeline::keys::TOLD;
+    use backcord_core::chat::{Direction, Event, History};
+    const ROOM: &str = "discord:10:11";
+    fn page(app: &mut App, ids: std::ops::RangeInclusive<u64>) {
+        app.client.apply(Event::Timeline {
+            room: ROOM.into(),
+            messages: ids
+                .map(|id| {
+                    Arc::new(ChatMessage {
+                        id: format!("d:{id}"),
+                        item: format!("d:{id}"),
+                        author: "Riley".into(),
+                        body: format!("words {id}"),
+                        timestamp: 1,
+                        ..Default::default()
+                    })
+                })
+                .collect(),
+        });
+    }
+    fn newest(app: &mut App, history: History) {
+        app.client.apply(Event::HistoryLoaded {
+            room: ROOM.into(),
+            direction: Direction::Latest,
+            history,
+        });
+    }
+    let loaded = History::Loaded {
+        start: false,
+        present: true,
+    };
+    // The newest page and word of it in one sync, or in two.
+    for together in [true, false] {
+        let (mut app, _folder) = super::writing::in_general(0);
+        app.layout.prefs.read_new_messages = true;
+        TOLD.take();
+        page(&mut app, 101..=103);
+        let _ = app.sync();
+        newest(&mut app, History::Failed);
+        let _ = app.sync();
+        page(&mut app, 101..=110);
+        if !together {
+            let _ = app.sync();
+        }
+        newest(&mut app, loaded);
+        let _ = app.sync();
+        assert!(TOLD.take().is_empty(), "the backlog, together: {together}");
+
+        page(&mut app, 101..=111);
+        let _ = app.sync();
+        let told = TOLD.take();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("words 111"), "{told:?}");
+
+        // Back after a while offline.
+        page(&mut app, 101..=116);
+        newest(&mut app, loaded);
+        let _ = app.sync();
+        let told = TOLD.take();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].starts_with("5 new messages. "), "{told:?}");
+    }
 }
 
 /// Off until turned on, and kept.

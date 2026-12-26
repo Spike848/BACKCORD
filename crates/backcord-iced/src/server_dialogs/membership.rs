@@ -5,6 +5,7 @@
 //! question that has one, with the channels and roles the choices picked
 //! give.
 
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::{MembershipStep, Navigation},
     chat::{MemberAnswer, MemberField, MemberFieldKind, MemberOption, MemberQuestion},

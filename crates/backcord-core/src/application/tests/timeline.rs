@@ -326,6 +326,7 @@ fn an_edit_ends_with_the_thread_beside() {
             item: "e:$mine".into(),
             text: "Hi".into(),
             original: "Hi".into(),
+            own_files: 0,
             removed: Vec::new(),
             added: Vec::new(),
             silent: false,

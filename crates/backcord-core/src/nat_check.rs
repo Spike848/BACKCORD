@@ -9,7 +9,7 @@
 
 use std::{
     fmt::Write,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket},
     time::{Duration, Instant},
 };
 
@@ -222,7 +222,13 @@ fn getrandom(id: &mut [u8; 12]) {
 /// name and port: it blocks while it waits, a few seconds at most.
 pub fn check(servers: &[&str], signalling: &str, wait: Duration) -> Report {
     let resolve = |host: &str| -> Option<SocketAddr> {
-        host.to_socket_addrs().ok()?.find(SocketAddr::is_ipv4)
+        let (name, port) = host.rsplit_once(':')?;
+        let port = port.parse().ok()?;
+        // Over Security's encrypted DNS, when set.
+        let mut found = crate::discord::addresses(name).ok()?.into_iter();
+        found
+            .find(IpAddr::is_ipv4)
+            .map(|ip| SocketAddr::new(ip, port))
     };
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok();
     let mut local = None;

@@ -70,9 +70,11 @@ pub async fn download(pack: Pack, folder: PathBuf) -> Result<PathBuf, String> {
     }
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
     // Whole or not at all: a download cut short isn't taken for the pack.
-    let part = folder.join(format!("{}.part", pack.file()));
-    std::fs::write(&part, &bytes).map_err(|error| error.to_string())?;
-    std::fs::rename(&part, &file).map_err(|error| error.to_string())?;
+    let to = file.clone();
+    tokio::task::spawn_blocking(move || backcord_discord::kept_file::replace(&to, bytes))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
     Ok(file)
 }
 

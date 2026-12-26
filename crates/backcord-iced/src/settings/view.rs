@@ -30,39 +30,8 @@ impl<'a> Page<'a> {
 
     /// A light on since `since`, going out over [`LIT`].
     fn glow(self, since: std::time::Instant) -> crate::widgets::Gauge<'a> {
-        use iced::advanced::{Renderer as _, renderer::Quad};
-        let accent = self.cx.look.theme.accent;
         let still = crate::access::still(&self.cx.layout.prefs);
-        let every = if still {
-            LIT
-        } else {
-            std::time::Duration::from_millis(33)
-        };
-        crate::widgets::gauge(every, move |renderer, bounds| {
-            let gone = backcord_iced_kit::widgets::motion::draw_time()
-                .saturating_duration_since(since)
-                .as_secs_f32()
-                / LIT.as_secs_f32();
-            let (edge, ground) = if still {
-                (1.0, 0.0)
-            } else {
-                let left = (1.0 - gone).clamp(0.0, 1.0);
-                (left, 0.18 * left)
-            };
-            renderer.fill_quad(
-                Quad {
-                    bounds,
-                    border: iced::border::rounded(8)
-                        .width(2)
-                        .color(Color { a: edge, ..accent }),
-                    ..Default::default()
-                },
-                Color {
-                    a: ground,
-                    ..accent
-                },
-            );
-        })
+        light(since, self.cx.look.theme.accent, still)
     }
 
     /// The page of `section`.
@@ -96,6 +65,7 @@ impl<'a> Page<'a> {
             Section::Keybinds => self.keybinds_page(),
             Section::Language => self.language_page(),
             Section::About => self.about_page(),
+            Section::Help => self.help_page(),
             Section::Extras => self.extras_page(),
             Section::Tools => self.tools_page(),
             Section::BackyScanner
@@ -737,5 +707,68 @@ impl<'a> Page<'a> {
             })
             .height(62)
             .into()
+    }
+}
+
+/// The light the search leaves on what it found, on since `since` and going
+/// out over [`LIT`], each frame with nothing else drawn; `still`, an outline
+/// that stays.
+fn light<'a>(since: std::time::Instant, accent: Color, still: bool) -> crate::widgets::Gauge<'a> {
+    use crate::widgets::{gauge_due, part_gauge, parts};
+    let every = if still {
+        LIT
+    } else {
+        std::time::Duration::from_millis(33)
+    };
+    part_gauge(every, move |bounds| -> parts::Paint {
+        std::rc::Rc::new(move |now: std::time::Instant| {
+            let gone = now.saturating_duration_since(since).as_secs_f32() / LIT.as_secs_f32();
+            let (edge, ground) = if still {
+                (1.0, 0.0)
+            } else {
+                let left = (1.0 - gone).clamp(0.0, 1.0);
+                (left, 0.18 * left)
+            };
+            let band = iced::advanced::renderer::Quad {
+                bounds,
+                border: iced::border::rounded(8)
+                    .width(2)
+                    .color(Color { a: edge, ..accent }),
+                ..Default::default()
+            };
+            let ground = Color {
+                a: ground,
+                ..accent
+            };
+            parts::Painted {
+                shapes: vec![iced_wgpu::swap::Shape::Quad(band, ground.into())],
+                due: Some(gauge_due(now, every)),
+            }
+        })
+    })
+}
+
+#[cfg(test)]
+mod light_tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::widgets::parts::rehearsal::Rehearsal;
+
+    #[test]
+    fn the_searchs_light_goes_out_with_no_whole_frame() {
+        let mut window = Rehearsal::default();
+        let mut draws = |still| {
+            let light = light(std::time::Instant::now(), Color::WHITE, still).height(40);
+            let light: Element<'_, Message> = light.into();
+            let drawn = window.draws(light, iced::Size::new(300.0, 40.0), None);
+            assert_eq!(drawn.whole, iced::window::RedrawRequest::Wait);
+            let later = drawn.now + LIT / 2;
+            let (new, next) = window.frame(later).expect("no whole frame");
+            let rests = next.expect("it goes on") > later + Duration::from_millis(33);
+            (new.len(), rests)
+        };
+        assert_eq!(draws(false), (1, false), "fainter, at every frame");
+        assert_eq!(draws(true), (0, true), "as it was");
     }
 }

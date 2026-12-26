@@ -86,6 +86,8 @@ mod questify_auto;
 mod quests;
 mod scheduled;
 mod sendguard_hold;
+#[cfg(feature = "discord")]
+pub use scheduled::on_not_kept;
 pub use scheduled::{SCHEDULE_DELAYS, ScheduleAction, ScheduleDialog, Scheduled, ScheduledMessage};
 pub use sendguard_hold::{HeldSend, MassMentions, MassRole, SendguardAct};
 mod app_directory;
@@ -128,6 +130,7 @@ mod staff;
 mod stage;
 mod stickers;
 mod threads;
+mod unfinished;
 mod wipe_dms;
 mod wipe_servers;
 
@@ -375,6 +378,8 @@ struct ForwardSent {
     waiting: Vec<String>,
     /// Where it wasn't forwarded, and why.
     failed: Vec<(String, String)>,
+    /// The messages still to forward where only some of several went.
+    left: HashMap<String, Vec<String>>,
     /// Where the message added to it wasn't sent, and why.
     notes_unsent: Vec<(String, String)>,
 }
@@ -564,6 +569,9 @@ pub struct AppState {
     pub end_event: Option<EndEventAsk>,
     /// The events whose host's prompt in the channel list was put away.
     pub event_prompts_dismissed: Vec<(String, i64)>,
+    /// The event, and which start of it, that a prompt asked Discord to
+    /// start, until Discord refuses.
+    pub event_starting: Option<(String, i64)>,
     /// The Discord server viewed as some of its roles, from a role's menu
     /// on Roles, until the bar's Back to Roles Settings.
     pub view_as: Option<ViewAs>,
@@ -893,6 +901,10 @@ pub struct AppState {
     /// The word a mention is suggested for is in the composer beside.
     pub mention_beside: bool,
     pub room_ready: bool,
+    /// The selected Discord channel's newest page came since it opened:
+    /// until then what's kept of it shows, and what comes may be old. See
+    /// [`Self::follows_newest`].
+    pub newest_loaded: bool,
     pub messages: Arc<Vec<Arc<ChatMessage>>>,
     /// The selected room's joined members, by role and then name; `None` while loading.
     /// Shared, so a channel's kept view holds the same list, and a list that
@@ -1038,6 +1050,9 @@ pub struct AppState {
     drafts: HashMap<String, String>,
     compose: HashMap<String, Compose>,
     edit: Option<Editing>,
+    /// The message whose edit an earlier run left and that opened again:
+    /// see [`Self::edit_come_back`].
+    edit_back: Option<String>,
     /// Files waiting in each room's composer for the next message.
     staged: HashMap<String, Vec<chat::Staged>>,
 }
@@ -1283,6 +1298,8 @@ pub struct Application {
     burst_from: Option<(String, std::time::Instant)>,
     /// Undo Send: the messages it holds.
     sendguard: sendguard_hold::Sendguard,
+    /// What the composers hold beside their drafts, as it's kept on disk.
+    unfinished: unfinished::Kept,
     /// Scheduled Messages: what keeps the account's queue this window's.
     scheduled_hold: scheduled::Hold,
     /// A conversation to open once it's listed, such as a DM just started.
@@ -1303,6 +1320,9 @@ pub struct Application {
     relationships: relationships::Watch,
     /// When Anti-Disconnect last joined again, in ms.
     rejoined_at: u64,
+    /// Since when Anti-Disconnect waits for Discord's own connection before
+    /// it joins again, in ms; none while it doesn't.
+    rejoin_waits: Option<u64>,
     /// When Auto Unmute last undid a server mute or deafen, in ms: while
     /// one stays, it's undone again every [`calls::RETRY_MS`].
     unmuted_at: u64,
@@ -1320,6 +1340,9 @@ pub struct Application {
     /// The call this account is in got connected: one that ends with an
     /// error after that was dropped, not one that failed to join.
     voice_was_connected: bool,
+    /// The call going on was asked to be left, so however it ends it isn't
+    /// joined again; until the next one connects.
+    left_on_purpose: bool,
     /// Whether this account was muted, and deafened, by a command while its
     /// call connected: how that call then starts.
     silenced_joining: (bool, bool),
@@ -1384,6 +1407,9 @@ pub struct Application {
     /// Fast PFP: the picture a message's menu set as avatar or banner, by
     /// the file it's downloading to, and whether it came.
     fast_picture: Option<(chat::ProfilePicture, PathBuf, bool)>,
+    /// Why a file wasn't saved, since one was last asked for: the notice
+    /// saying so stays as others of Save All Attachments come.
+    save_error: Option<String>,
     /// The messages around one were asked for. Until they come, the
     /// selected room's timelines are of what showed before, and are left.
     focusing: bool,
@@ -1610,6 +1636,9 @@ impl Application {
         }
         self.note_own_removals(&effects);
         self.sendguard_keep(&mut effects);
+        self.settle_unfinished_edit();
+        let unfinished = self.note_unfinished(&effects);
+        effects.extend(unfinished);
         effects
     }
 
@@ -1664,6 +1693,9 @@ impl Application {
         effects.extend(self.request_link_cards());
         effects.extend(self.ask_call_profiles());
         self.note_own_removals(&effects);
+        self.settle_unfinished_edit();
+        let unfinished = self.note_unfinished(&effects);
+        effects.extend(unfinished);
         effects
     }
 

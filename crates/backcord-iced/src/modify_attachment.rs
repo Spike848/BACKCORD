@@ -2,13 +2,13 @@
 //! tile's pencil, as Discord's attachment modal has it: its Filename, its
 //! Description (Alt Text) for a picture, and Mark as spoiler where the room
 //! has spoilers, then Cancel and Save. Save hands them to the core
-//! (`Action::ModifyStaged`), which sends the name and the description with
+//! (`Action::ModifyStagedIn`), which sends the name and the description with
 //! the file. What's being written is the window's, from Open to Save or
 //! Close; Escape or a click outside closes it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use backcord_core::application::Action;
+use backcord_core::application::{Action, AppState};
 use backcord_iced_kit::i18n::tr;
 use iced::{
     Element, Task,
@@ -35,11 +35,15 @@ static JOBS: AtomicU64 = AtomicU64::new(0);
 pub const DESCRIPTION_MOST: usize = 1024;
 
 /// The dialog while it's open: which file (the thread beside's with
-/// `aside`), and what's written.
+/// `aside`), and what's written. It keeps to its file though another room
+/// shows by then, or the files before it went.
 #[derive(Debug, PartialEq)]
 pub struct Shown {
     pub aside: bool,
     pub index: usize,
+    /// The room it waits in, and where the file is.
+    room: String,
+    path: std::path::PathBuf,
     pub name: String,
     pub description: String,
     pub spoiler: bool,
@@ -49,6 +53,21 @@ pub struct Shown {
     moves: bool,
     /// Encrypted Archives' password, as it's typed.
     pub zip_password: String,
+}
+
+impl Shown {
+    /// Where its file is now among those waiting in its room; none once it
+    /// went.
+    fn place(&self, state: &AppState) -> Option<usize> {
+        let files = state.staged_in(&self.room);
+        if files
+            .get(self.index)
+            .is_some_and(|file| file.path == self.path)
+        {
+            return Some(self.index);
+        }
+        files.iter().position(|file| file.path == self.path)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -81,12 +100,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             } else {
                 state.staged()
             };
-            let Some(file) = staged.get(index) else {
+            let Some((file, room)) = staged.get(index).zip(state.composer_room(aside)) else {
                 return Task::none();
             };
             app.modify_attachment = Some(Shown {
                 aside,
                 index,
+                room,
+                path: file.path.clone(),
                 name: file.name.clone(),
                 description: file.description.clone(),
                 spoiler: file.spoiler,
@@ -107,13 +128,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let Some(shown) = app.modify_attachment.take() else {
                 return Task::none();
             };
-            app.client.dispatch(Action::ModifyStaged {
-                aside: shown.aside,
-                index: shown.index,
-                name: shown.name,
-                description: shown.description,
-                spoiler: shown.spoiler,
-            });
+            if let Some(index) = shown.place(app.client.state()) {
+                app.client.dispatch(Action::ModifyStagedIn {
+                    room: shown.room,
+                    index,
+                    name: shown.name,
+                    description: shown.description,
+                    spoiler: shown.spoiler,
+                });
+            }
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
         Event::Name(name) => {
@@ -142,23 +165,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             };
             let state = app.client.state();
-            let staged = if shown.aside {
-                state.aside_staged()
-            } else {
-                state.staged()
-            };
             // One being packed already keeps its password.
-            let Some(file) = staged
-                .get(shown.index)
-                .filter(|file| file.packing.is_none())
+            let Some((index, file)) = shown
+                .place(state)
+                .and_then(|index| Some((index, state.staged_in(&shown.room).get(index)?)))
+                .filter(|(_, file)| file.packing.is_none())
             else {
                 return crate::composer::refocus(app);
             };
             let (path, name) = (file.path.clone(), file.name.clone());
             let job = JOBS.fetch_add(1, Ordering::Relaxed);
             app.client.dispatch(Action::ZipStaged {
-                aside: shown.aside,
-                index: shown.index,
+                room: shown.room,
+                index,
                 job,
             });
             let pack = Task::perform(
@@ -196,11 +215,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
     let shown = shown?;
     let theme = ctx.look.theme;
-    let spoilers = if shown.aside {
-        ctx.state.aside_can_mark_spoilers()
-    } else {
-        ctx.state.can_mark_spoilers()
-    };
+    let spoilers = ctx
+        .state
+        .rooms
+        .iter()
+        .any(|room| room.id == shown.room && room.capabilities.spoilers);
     let mut body = vec![
         ctx.look
             .dialog_head(tr("Modify Attachment"), message(Event::Close)),
@@ -238,6 +257,10 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
     // Plugins, drawn on. It's written as a still, so a GIF isn't offered it.
     let draws = crate::image_extras::markup(&ctx.layout.prefs);
     if shown.image && (draws || !shown.moves) {
+        // Its editor takes the file from the composer on screen.
+        let place = shown.place(ctx.state).filter(|_| {
+            ctx.state.composer_room(shown.aside).as_deref() == Some(shown.room.as_str())
+        });
         body.push(
             action(
                 theme,
@@ -247,9 +270,11 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
                     tr("Crop and Rotate…")
                 },
                 Kind::Plain,
-                Some(Message::ImageExtras(crate::image_extras::Event::Markup(
-                    crate::image_markup::Event::Open(shown.aside, shown.index),
-                ))),
+                place.map(|index| {
+                    Message::ImageExtras(crate::image_extras::Event::Markup(
+                        crate::image_markup::Event::Open(shown.aside, index),
+                    ))
+                }),
             )
             .into(),
         );

@@ -8,6 +8,10 @@ use crate::sounds::Sound;
 /// stayed, are tried again this often, in ms, for as long as it takes.
 pub(super) const RETRY_MS: u64 = 3_000;
 
+/// How long Anti-Disconnect waits for Discord's own connection to come back,
+/// in ms: after that nobody expects to find themselves in a call again.
+pub(super) const REJOIN_WAIT_MS: u64 = 10 * 60_000;
+
 /// The sound a change in the call makes: this account joining or leaving it,
 /// being moved or cut off, or, while it's there, someone else connecting or
 /// going, this account's camera, or someone starting or stopping a stream.
@@ -483,6 +487,7 @@ impl Application {
             return vec![];
         }
         self.state.rejoining = Some(room.clone());
+        self.rejoin_waits = None;
         // Dropped again straight after the last join (another client of
         // this account taking the call back, say): the next join waits
         // [`RETRY_MS`], as [`Self::voice_due`] says, so the two never trade
@@ -493,16 +498,52 @@ impl Application {
         self.join_again(room, now)
     }
 
+    /// Anti-Disconnect is done with its channel: back in it, or the person
+    /// asked for something else. Returns whether it was at it.
+    pub(super) fn stop_rejoining(&mut self) -> bool {
+        self.rejoin_waits = None;
+        self.state.rejoining.take().is_some()
+    }
+
+    /// Whether the lists show this account in a voice channel other than
+    /// `room`: it went there with another client meanwhile.
+    fn in_voice_beside(&self, room: &str) -> bool {
+        let Some(me) = self.state.discord_user.as_deref() else {
+            return false;
+        };
+        self.state.rooms.iter().any(|known| {
+            known.id != room
+                && known.voice
+                && !known.direct
+                && known.network == Network::Discord
+                && known
+                    .people
+                    .iter()
+                    .any(|person| super::rooms::network_id(&person.id) == me)
+        })
+    }
+
     fn join_again(&mut self, room: String, now: u64) -> Vec<Effect> {
+        // The network took Discord's connection along with the call: nothing
+        // can be joined until it's back, which isn't the channel being gone.
+        if self.state.anti_disconnect
+            && !self.state.discord_online
+            && now.saturating_sub(*self.rejoin_waits.get_or_insert(now)) < REJOIN_WAIT_MS
+        {
+            self.rejoined_at = now;
+            return vec![];
+        }
+        self.rejoin_waits = None;
         let server_channel = self.state.rooms.iter().any(|known| {
             known.id == room && known.voice && !known.direct && known.network == Network::Discord
         });
-        // The channel gone, not joinable, or full: Anti-Disconnect is done
-        // with it, rather than ticking on and joining hours later.
+        // The channel gone, not joinable, or full, or this account in another
+        // by now: Anti-Disconnect is done with it, rather than ticking on and joining hours later.
         if !self.state.anti_disconnect
             || !server_channel
             || !self.state.can_join_voice(&room)
             || self.state.voice_full(&room)
+            || self.in_voice_beside(&room)
         {
             self.state.rejoining = None;
             return vec![];
@@ -939,10 +980,18 @@ impl Application {
         if let voice::Command::ReceiveLimit(limit) = command {
             voice::set_receive_limit(limit);
         }
-        if matches!(command, voice::Command::Join(_)) {
+        if let voice::Command::Join(room) = &command {
             self.silenced_joining = (false, false);
+            // Joining another channel, the one before is no longer wanted.
+            if self.state.rejoining.as_ref() != Some(room) {
+                self.stop_rejoining();
+            }
         }
         if matches!(command, voice::Command::Leave) {
+            self.left_on_purpose = true;
+            if self.stop_rejoining() && !self.state.voice.active() {
+                self.state.voice.error = None;
+            }
             self.state.switch_voice = None;
             self.state.pending_watch = None;
             self.state.pending_camera = None;

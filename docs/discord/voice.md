@@ -56,7 +56,10 @@ After an outage longer than the connection's own tries, the call first goes
 back to the server it had, as Discord names none for a call that hasn't
 moved, and asks for one only when that server refuses it (`return_to`); in a
 new gateway session, which isn't in the call, it asks at once.
-A stream moves the same way, with a new `STREAM_CREATE` and
+Moved to another channel by someone, what this account shares ends at once,
+and the call says why, whether or not `STREAM_DELETE` comes: it was for the
+people of the channel left.
+To another server, a stream moves the same way, with a new `STREAM_CREATE` and
 `STREAM_SERVER_UPDATE`: sharing sends to the new server, after waiting up to
 75 s for it when the old connection of a live stream ends (the gateway may
 need a new session first), and watching connects again.
@@ -847,7 +850,9 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
   this account muted, and opens it again once it may speak, unless it
   muted itself meanwhile. Unmuting in the audience waits the same way.
 - **Over the tiles**, the topic while the stage is live, and what this
-  account may do there: in the audience Request to Speak (with Request to
+  account may do there (in a call under 700 px wide Edit Topic and End Stage
+  are icons, under 480 px all but Accept and Decline are, those two alone show while
+  invited, and the audience's tick and search go on lines of their own): in the audience Request to Speak (with Request to
   Speak on the stage) or Lower Hand, `PATCH
   /guilds/{id}/voice-states/@me` with `request_to_speak_timestamp` now or
   null; as a speaker Move to Audience (`suppress: true`); invited, "You're
@@ -1344,18 +1349,26 @@ went, as the fake's `/_control/voice-kick` does). The call leaves on its way
 out, so the error comes after `Phase::Leaving`, not straight after
 `Connected`. With Anti-Disconnect on, a call that got connected and ends
 with an error (that, or a dropped connection) joins its channel again (`Application::rejoin_voice`), if it's a server's voice
-channel still listed that this account may join and isn't full; not after
-the fifth time in a minute. Leaving by hand, or joining on another client,
-ends without an error and stays left.
+channel still listed that this account may join and isn't full. It never
+gives up on a join that fails: the next comes 3 seconds later
+(`RETRY_MS`). When Discord's own connection went along with the call, it
+waits for that to be back, for 10 minutes at most (`REJOIN_WAIT_MS`).
+Meanwhile the dock says it reconnects, with Stop reconnecting; the keybind
+that disconnects, joining another channel, or this account turning up in
+another one with another client end the wait too. Push to talk stays as in the
+call that dropped (`game_rules::follow_input`, `call_rules::synced`).
+Leaving by hand, or joining on another client, ends without an error,
+whatever went wrong earlier in the call, and stays left
+(`Application::left_on_purpose`); so does a call that drops while Exit Sounds
+plays its sound.
 
 With Auto Unmute on (`Action::AutoUnmute`), this account server muted or
 deafened in a Discord server's voice channel, on this client or another,
 undoes it at once with the same request as a member's menu
 (`Application::unmute_myself`, after each list and voice change), where it
 may mute or deafen members there; its permissions decide, as they do for the
-menu. It acts once on each change Discord shows, and not after the fifth
-time in a minute, so a bot that keeps muting the account doesn't start a
-fight.
+menu. It acts at once on each change Discord shows, and again every
+3 seconds while the mute or deafening stays.
 
 With Auto Voice Status on (`Action::AutoVoiceStatus`, with the status
 written), the Discord server voice channel this account is connected to,

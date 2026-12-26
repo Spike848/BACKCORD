@@ -367,6 +367,7 @@ mod windows {
         #[test]
         #[ignore = "writes the current user's Classes key"]
         fn claims_and_restores_the_discord_protocol() {
+            assert!(crate::autostart::under_wine(), "not on a Windows account");
             let previous = query_string(COMMAND, None);
             set(Path::new("."), true).unwrap();
             assert!(enabled(Path::new(".")));

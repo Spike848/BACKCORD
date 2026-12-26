@@ -321,6 +321,9 @@ pub struct AuditLogPage {
     pub older_failed: bool,
     /// The names of things the fetched entries deleted, by id.
     deleted: HashMap<String, String>,
+    /// The id of the oldest entry Discord sent, shown or not: older ones
+    /// come before it.
+    oldest: Option<String>,
 }
 
 impl AuditLogPage {
@@ -346,6 +349,10 @@ impl AuditLogPage {
         if query.before.is_none() {
             self.rows.clear();
             self.open = None;
+            self.oldest = None;
+        }
+        if let Some(last) = log.entries.last() {
+            self.oldest = Some(last.id.clone());
         }
         let AuditLog {
             entries,
@@ -430,7 +437,8 @@ impl AuditLogPage {
         if self.fetching() || !self.older {
             return None;
         }
-        let before = self.rows.last()?.id.to_string();
+        // Not the last row's: entries with nothing to name have none.
+        let before = self.oldest.clone()?;
         self.ask(Some(before))
     }
 
@@ -899,10 +907,19 @@ impl Render<'_> {
     /// A channel an entry's options name.
     fn channel(&self, entry: &AuditEntry) -> String {
         let id = entry.options["channel_id"].as_str().unwrap_or_default();
-        self.known
-            .channel(id)
-            .or_else(|| self.deleted.get(id).cloned())
-            .unwrap_or_else(|| id.to_owned())
+        self.channel_name(id).unwrap_or_else(|| id.to_owned())
+    }
+
+    /// A channel's name, or a role's: the server's, or the one its deletion
+    /// recorded.
+    fn channel_name(&self, id: &str) -> Option<String> {
+        let known = self.known.channel(id);
+        known.or_else(|| self.deleted.get(id).cloned())
+    }
+
+    fn role_name(&self, id: &str) -> Option<String> {
+        let known = self.known.role(id);
+        known.or_else(|| self.deleted.get(id).cloned())
     }
 
     fn user(&self, id: &str) -> Option<String> {
@@ -1172,13 +1189,14 @@ impl Render<'_> {
 
     /// A value as Discord's log shows it for its key.
     fn value(&self, key: &str, value: &Value) -> Option<String> {
-        let channel = |id: &str| self.known.channel(id).unwrap_or_else(|| id.to_owned());
+        let channel = |id: &str| self.channel_name(id).unwrap_or_else(|| id.to_owned());
         Some(match key {
             "channel_id"
             | "afk_channel_id"
             | "system_channel_id"
             | "rules_channel_id"
-            | "public_updates_channel_id" => channel(value.as_str()?),
+            | "public_updates_channel_id"
+            | "widget_channel_id" => channel(value.as_str()?),
             "owner_id" => {
                 let id = value.as_str()?;
                 self.user(id).unwrap_or_else(|| id.to_owned())
@@ -1402,8 +1420,8 @@ impl Render<'_> {
         };
         let id = subject["id"].as_str()?;
         let name = match subject["type"].as_u64()? {
-            1 => self.known.role(id),
-            2 => self.user(id),
+            1 => self.role_name(id).unwrap_or_else(|| id.to_owned()),
+            2 => self.user(id).unwrap_or_else(|| id.to_owned()),
             _ => {
                 let all = self
                     .known
@@ -1412,17 +1430,21 @@ impl Render<'_> {
                     .ok()
                     .map(|guild| (guild - 1).to_string());
                 if all.as_deref() == Some(id) {
-                    Some("all channels".to_owned())
+                    String::new()
                 } else {
-                    self.known.channel(id)
+                    self.channel_name(id).unwrap_or_else(|| id.to_owned())
                 }
             }
-        }
-        .unwrap_or_else(|| id.to_owned());
+        };
+        let name = if name.is_empty() {
+            own("all channels")
+        } else {
+            b(name)
+        };
         Some(match change.new["permission"].as_bool() {
-            Some(true) => vec![own("Granted"), t(" permission for "), b(name)],
-            Some(false) => vec![own("Denied"), t(" permission for "), b(name)],
-            None => vec![own("Removed override"), t(" for "), b(name)],
+            Some(true) => vec![own("Granted"), t(" permission for "), name],
+            Some(false) => vec![own("Denied"), t(" permission for "), name],
+            None => vec![own("Removed override"), t(" for "), name],
         })
     }
 
@@ -1491,7 +1513,7 @@ impl Render<'_> {
             let seconds = iso_seconds(new_value)?;
             Some(vec![t(format!("{text} ")), Piece::Time(seconds)])
         };
-        let names = |list: &Value, role: bool| -> String {
+        let names = |list: &Value, role: bool| -> Piece {
             let names: Vec<String> = list
                 .as_array()
                 .into_iter()
@@ -1500,18 +1522,18 @@ impl Render<'_> {
                     let id = id.as_str()?;
                     Some(
                         if role {
-                            self.known.role(id)
+                            self.role_name(id)
                         } else {
-                            self.known.channel(id)
+                            self.channel_name(id)
                         }
                         .unwrap_or_else(|| id.to_owned()),
                     )
                 })
                 .collect();
             if names.is_empty() {
-                "None".to_owned()
+                own("None")
             } else {
-                names.join(", ")
+                b(names.join(", "))
             }
         };
         let quoted = |list: &Value| -> String {
@@ -1828,15 +1850,14 @@ impl Render<'_> {
                         "Disabled rule"
                     })])
                 }
-                "exempt_roles" => Some(vec![t("Set exempt roles to "), b(names(new_value, true))]),
-                "exempt_channels" => Some(vec![
-                    t("Set exempt channels to "),
-                    b(names(new_value, false)),
-                ]),
+                "exempt_roles" => Some(vec![t("Set exempt roles to "), names(new_value, true)]),
+                "exempt_channels" => {
+                    Some(vec![t("Set exempt channels to "), names(new_value, false)])
+                }
                 "trigger_metadata" => match new_value["keyword_filter"].as_array() {
                     Some(_) => Some(vec![
                         t("Set trigger metadata "),
-                        b(format!(
+                        own(format!(
                             "keywords to {}",
                             quoted(&new_value["keyword_filter"])
                         )),

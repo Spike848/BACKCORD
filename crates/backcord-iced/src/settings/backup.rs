@@ -833,7 +833,8 @@ pub fn apply(root: &Path, restore: &Restore, chosen: &BTreeSet<usize>) -> Result
         let folder = root.join(backcord_core::sounds::FOLDER);
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
         for (name, bytes) in &restore.sounds {
-            std::fs::write(folder.join(name), bytes).map_err(|error| error.to_string())?;
+            crate::small_tools::write_whole(&folder.join(name), bytes)
+                .map_err(|error| error.to_string())?;
         }
     }
     for (key, name, given) in &restore.pictures {
@@ -1666,6 +1667,7 @@ mod tests {
             ("discord-cookies.json", "SECRET-21"),
             ("store-key.json", "SECRET-22"),
             ("discord-drafts.json", "SECRET-23"),
+            ("discord-unfinished.json", "SECRET-27"),
             ("active.json", "SECRET-24"),
             ("rooms.json", "SECRET-25"),
         ] {

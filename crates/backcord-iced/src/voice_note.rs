@@ -78,6 +78,12 @@ impl VoiceNote {
             | Self::Failed { room, .. } => room,
         }
     }
+
+    /// Whether it's recorded, though its file may still be being written:
+    /// the microphone is closed.
+    pub fn made(&self) -> bool {
+        matches!(self, Self::Saving { .. } | Self::Recorded { .. })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -360,9 +366,13 @@ pub fn out_of_sight(app: &mut App) -> Task<Message> {
 
 /// Whether a voice message is being recorded or waits in a room still
 /// listed. One whose room is gone, as a direct message closed, can't be
-/// reached: it used to keep every other room from recording one.
+/// reached: it used to keep every other room from recording one. What only
+/// says one failed holds up its own room alone, where it's dismissed.
 fn taken(voice: Option<&VoiceNote>, state: &backcord_core::application::AppState) -> bool {
-    voice.is_some_and(|note| state.rooms.iter().any(|room| room.id == note.room()))
+    voice.is_some_and(|note| match note {
+        VoiceNote::Failed { room, .. } => state.selected.as_ref() == Some(room),
+        _ => state.rooms.iter().any(|room| room.id == note.room()),
+    })
 }
 
 /// Throws away a voice message whose room is gone, as another is made.
@@ -419,9 +429,11 @@ fn keep(
 /// A sound file made a voice message and written as a recording is; none
 /// when it's too short to send.
 fn from_file(path: &std::path::Path) -> Result<Option<(PathBuf, VoiceClip)>, String> {
-    std::fs::read(path)
+    // Read as it's decoded: one of hours is refused past the longest a voice
+    // message may be, with none of it held.
+    std::fs::File::open(path)
         .map_err(anyhow::Error::from)
-        .and_then(|data| backcord_core::recorder::from_file(&data))
+        .and_then(|file| backcord_core::recorder::from_file(std::io::BufReader::new(file)))
         .and_then(keep)
         .map_err(|error| format!("{error:#}"))
 }

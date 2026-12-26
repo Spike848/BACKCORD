@@ -1381,13 +1381,13 @@ impl<'a> View<'a> {
             ]
             .height(Length::Fill)
             .into()
-        } else if page.rows.is_empty() && page.filtered() {
+        } else if page.rows.is_empty() && !page.older && page.filtered() {
             self.empty(
                 [Icon::User, Icon::Search, Icon::ClipboardList],
                 tr("No results found"),
                 tr("Nothing in the audit log matches these filters."),
             )
-        } else if page.rows.is_empty() {
+        } else if page.rows.is_empty() && !page.older {
             self.empty(
                 [Icon::User, Icon::ClipboardList, Icon::Search],
                 backcord_iced_kit::i18n::tr("No Logs Yet"),

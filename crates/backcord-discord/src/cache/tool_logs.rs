@@ -315,7 +315,7 @@ pub(super) fn scheduled_messages_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-scheduled-messages.json"))
 }
 
-/// Scheduled Messages' queue for this login, as [`keep_scheduled_messages`]
+/// Scheduled Messages' queue for this login, as [`keep_scheduled_soon`]
 /// kept it.
 pub fn scheduled_messages<T: DeserializeOwned>() -> Option<T> {
     read_sealed(&scheduled_messages_file()?, "the scheduled messages")
@@ -324,6 +324,14 @@ pub fn scheduled_messages<T: DeserializeOwned>() -> Option<T> {
 /// [`scheduled_messages`], none kept being an empty queue, or none when there
 /// may be some that can't be read now.
 pub fn read_scheduled_messages<T: DeserializeOwned + Default>() -> Option<T> {
+    // Switched away from and back while it couldn't be written: what's on disk
+    // is older.
+    keep_unkept_scheduled();
+    let unkept = lock(&UNKEPT);
+    if let Some(unkept) = unkept.iter().find(|unkept| unkept.owner.linked()) {
+        return T::deserialize(&unkept.queue).ok();
+    }
+    drop(unkept);
     let read = scheduled_messages();
     if read.is_none() && scheduled_messages_file().is_some_and(|file| unread(&mine(&file))) {
         return None;
@@ -331,21 +339,118 @@ pub fn read_scheduled_messages<T: DeserializeOwned + Default>() -> Option<T> {
     Some(read.unwrap_or_default())
 }
 
-/// Keeps Scheduled Messages' queue for this login, encrypted; none
-/// deletes the file.
-pub fn keep_scheduled_messages(queue: Option<&impl Serialize>) {
-    let Some(file) = scheduled_messages_file() else {
-        return;
-    };
-    let Some(queue) = queue else {
-        // Only a login whose files are read: without its key nothing was
-        // read, and "none" would delete what it kept.
-        let _ = delete_mine(&file);
-        return;
-    };
-    if let Err(error) = write_sealed(&file, queue) {
-        tracing::warn!(%error, "could not keep the scheduled messages");
+/// A queue of scheduled messages not written yet, and whose it is: the thread
+/// of one's own files writes it, and tries again when it couldn't, and
+/// BACKCORD's end does.
+#[derive(Clone)]
+struct Unkept {
+    number: u64,
+    file: PathBuf,
+    owner: Owner,
+    key: Key,
+    /// An empty list for one whose file is to go.
+    queue: serde_json::Value,
+    /// The window heard that it couldn't be kept.
+    told: bool,
+}
+
+/// One for each login, at most. Not held while one is written: the window's
+/// thread changes them.
+static UNKEPT: Mutex<Vec<Unkept>> = Mutex::new(Vec::new());
+
+/// Held while the queues are written, so an older one never lands last. Taken
+/// before [`SWAPPING`].
+pub(super) static WRITING_SCHEDULED: Mutex<()> = Mutex::new(());
+
+impl Unkept {
+    fn empty(&self) -> bool {
+        self.queue.as_array().is_some_and(Vec::is_empty)
     }
+}
+
+/// Whether scheduled messages wait to be written.
+pub(super) fn scheduled_unkept() -> bool {
+    !lock(&UNKEPT).is_empty()
+}
+
+/// Writes the scheduled messages that wait to be. One that can't be stays for
+/// the next try, and the window hears of it once.
+pub(super) fn keep_unkept_scheduled() {
+    let _writing = lock(&WRITING_SCHEDULED);
+    let waiting = lock(&UNKEPT).clone();
+    for unkept in waiting {
+        let Unkept {
+            file, queue, key, ..
+        } = &unkept;
+        let written = keep_for(file, queue, unkept.empty(), key, &unkept.owner);
+        let mut waiting = lock(&UNKEPT);
+        // Another may be in its place by now, which waits for its own turn.
+        let Some(at) = waiting.iter().position(|one| one.number == unkept.number) else {
+            continue;
+        };
+        let Err(error) = written else {
+            waiting.remove(at);
+            continue;
+        };
+        tracing::warn!(%error, "could not keep the scheduled messages yet");
+        let told = std::mem::replace(&mut waiting[at].told, true);
+        drop(waiting);
+        if !told {
+            tell_not_kept(if unkept.empty() {
+                NotKept::Unscheduled
+            } else {
+                NotKept::Scheduled
+            });
+        }
+    }
+}
+
+/// Keeps Scheduled Messages' queue for this login soon, encrypted, off this
+/// thread; none deletes the file. It's the login's and under the key of now,
+/// however late it's written: until then what's on disk is the one before,
+/// and [`read_scheduled_messages`] gives this one.
+pub fn keep_scheduled_soon(queue: Option<&impl Serialize>) {
+    if scheduled_waits(queue).is_some() {
+        wake_keeper();
+    }
+}
+
+/// Puts the queue among those to write, in place of this login's before it;
+/// its number. None without a login whose files are read: without its key
+/// nothing was read, and "none" would delete what it kept.
+fn scheduled_waits(queue: Option<&impl Serialize>) -> Option<u64> {
+    static NUMBERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let file = scheduled_messages_file()?;
+    let (owner, key) = keeping()?;
+    let queue = match queue {
+        Some(queue) => serde_json::to_value(queue)
+            .inspect_err(|error| tracing::warn!(%error, "could not keep the scheduled messages"))
+            .ok()?,
+        None => serde_json::Value::Array(Vec::new()),
+    };
+    let number = NUMBERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut unkept = lock(&UNKEPT);
+    unkept.retain(|unkept| !unkept.owner.linked());
+    unkept.push(Unkept {
+        number,
+        file,
+        owner,
+        key,
+        queue,
+        told: false,
+    });
+    Some(number)
+}
+
+/// [`keep_scheduled_soon`] at once. False when it couldn't be written: it's
+/// tried again until it is.
+#[cfg(test)]
+pub(super) fn keep_scheduled_messages(queue: Option<&impl Serialize>) -> bool {
+    let Some(number) = scheduled_waits(queue) else {
+        return true;
+    };
+    keep_unkept_scheduled();
+    !lock(&UNKEPT).iter().any(|unkept| unkept.number == number)
 }
 
 /// Who has the scheduled messages of an account ([`hold_scheduled`]), or a

@@ -341,6 +341,8 @@ pub use iced::window::Window;
 pub use iced_wgpu::{device_lost as gpu_lost, panic_is_the_devices as gpu_panic};
 /// A picture's pixels as a notification's file takes them.
 pub use pictures::straight_pixels;
+/// BACKCORD's logo, a PNG: the program holds it once.
+pub use rail::LOGO;
 pub use settings::Build;
 
 /// How the window starts.
@@ -444,6 +446,14 @@ pub fn run(
     // The renderer first: each picture is made in its format.
     let plan = graphics::plan(&root, &kept.prefs, options.renderer, options.gpu_failure);
     custom_icon::load(kept.prefs.custom_icon.as_deref());
+    // The interface's words, beside what's read here: the first label asks.
+    let language = settings::language(&kept.prefs);
+    let words = std::thread::Builder::new()
+        .name("backcord-words".into())
+        .spawn(move || backcord_iced_kit::i18n::read_ahead(language));
+    if let Err(error) = words {
+        tracing::debug!(%error, "the interface's words are read as they show");
+    }
     // A GPU that failed changed them, so the window reads them again.
     if !plan.failed {
         kept.hand_over(&root);
@@ -575,6 +585,7 @@ pub fn save_last() {
     data_use::keep();
     layout::flush_all();
     layout::finish_notes();
+    layout::finish_last();
     system_tools::finish_copy();
     settings::backup::copies::finish();
     chatwin::flush();

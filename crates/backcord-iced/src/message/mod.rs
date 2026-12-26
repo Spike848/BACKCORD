@@ -183,6 +183,36 @@ pub fn cover_key(item: &str, cover: &str) -> String {
     format!("{item}/{cover}")
 }
 
+/// The line in place of `message`'s content on a card (a pin, a search's
+/// result, a link's) while Content Warning or Mass Mention Shield covers it
+/// in the chat. A click on the card goes to the message, where one shows it.
+pub fn covered_on_card(ctx: crate::ctx::Ctx<'_>, message: &ChatMessage) -> Option<&'static str> {
+    covered_line(
+        &ctx.layout.prefs,
+        message,
+        |cover| {
+            let revealed = &ctx.lanes.timeline.revealed;
+            revealed.contains(&cover_key(&message.item, cover))
+        },
+        backcord_core::extras::content_warned,
+    )
+}
+
+/// [`covered_on_card`], with the covers `shown` in the chat and the texts
+/// `warned` of.
+fn covered_line(
+    prefs: &crate::layout::Prefs,
+    message: &ChatMessage,
+    shown: impl Fn(&str) -> bool,
+    warned: impl Fn(&str) -> bool,
+) -> Option<&'static str> {
+    if !message.own && message.notice.is_none() && warned(&message.body) && !shown("cw") {
+        return Some(backcord_iced_kit::i18n::tr("Hidden by Content Warning."));
+    }
+    (crate::mention_shield::covers(prefs, message) && !shown("shield"))
+        .then(|| backcord_iced_kit::i18n::tr("Hidden by Mass Mention Shield."))
+}
+
 /// Row `index`'s message, beside its gutter.
 pub fn message_content<'a>(
     ctx: crate::ctx::Ctx<'a>,
@@ -532,7 +562,12 @@ pub fn message_content<'a>(
         );
     }
     if let Some(poll) = &message.poll {
-        content = content.push(crate::polls::view(ctx, message, poll));
+        content = content.push(crate::polls::view(
+            ctx,
+            message,
+            poll,
+            content_width_of(ctx, index),
+        ));
     }
     if let Some(NoticeKind::PollClosed(closed)) = message.notice.as_ref().map(|notice| &notice.kind)
     {
@@ -1470,6 +1505,8 @@ fn author_line<'a>(
                 .height(((AUTHOR_LINE + text_size(ctx)) / 2.0 + 1.0).min(AUTHOR_LINE - 1.0)),
             controls::bar(color, Length::Fill, 1),
         ];
+        // The avatar opens the same card, so the keys come to the name alone.
+        let name = name.by_keys_as(author, Role::Link, theme.text, true);
         crate::widgets::Hover::new(name, under).into()
     };
     let mut line = row![]
@@ -2045,6 +2082,28 @@ fn scam_warning<'a>(ctx: crate::ctx::Ctx<'a>, domains: &[String]) -> Element<'a,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_card_covers_what_content_warning_covers_until_its_shown() {
+        use backcord_core::chat::ChatMessage;
+        let prefs = crate::layout::Prefs::default();
+        let mut message = ChatMessage {
+            body: "a spider".into(),
+            ..Default::default()
+        };
+        let line = |message: &ChatMessage, shown: &str| {
+            super::covered_line(
+                &prefs,
+                message,
+                |cover| cover == shown,
+                |text| text.contains("spider"),
+            )
+        };
+        assert!(line(&message, "").is_some());
+        assert_eq!(line(&message, "cw"), None);
+        message.own = true;
+        assert_eq!(line(&message, ""), None);
+    }
+
     #[test]
     fn a_forwards_foot_says_what_is_known_of_its_original() {
         use backcord_core::chat::ForwardedFrom;

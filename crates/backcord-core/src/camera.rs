@@ -809,6 +809,15 @@ pub struct Preview {
     close: std::sync::mpsc::Sender<Option<tokio::sync::MutexGuard<'static, ()>>>,
 }
 
+/// Told as a [`Preview`]'s camera opened, or couldn't.
+static SETTLED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Waits for a [`Preview`]'s camera to have opened or failed to; at once if
+/// one did since the last wait.
+pub async fn preview_settled() {
+    SETTLED.notified().await;
+}
+
 impl Preview {
     /// Starts opening the camera `id`, or the first, once no other camera
     /// is opening or closing, at a call's size.
@@ -826,10 +835,12 @@ impl Preview {
                 Ok(camera) => camera,
                 Err(error) => {
                     let _ = telling.set(Err(error.to_string()));
+                    SETTLED.notify_one();
                     return;
                 }
             };
             let _ = telling.set(Ok(()));
+            SETTLED.notify_one();
             // Closed while it opened, it closes before the next opens.
             let gate = if matches!(closed.try_recv(), Err(TryRecvError::Empty)) {
                 drop(gate);

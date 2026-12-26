@@ -820,6 +820,8 @@ impl Settings {
                 } else {
                     InputMode::VoiceActivity
                 };
+                // Chosen by hand, it's let out of what a game left.
+                crate::game_rules::release();
                 backcord_core::push_to_talk::set_on(crate::call_rules::push_to_talk(
                     voice.input_mode == InputMode::PushToTalk,
                 ));

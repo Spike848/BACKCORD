@@ -17,6 +17,7 @@ use crate::build_info::Channel;
 
 pub mod go_back;
 pub mod install;
+mod packed;
 pub mod signature;
 
 /// Where BACKCORD's releases are listed. Thirty reach the newest stable release

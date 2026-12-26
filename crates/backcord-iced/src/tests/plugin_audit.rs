@@ -22,6 +22,31 @@ use crate::{
     sysplus_safe,
 };
 
+/// Plugin from URL turned off let its download finish, and held it.
+#[test]
+fn plugin_from_url_turned_off_lets_its_download_go() {
+    use crate::settings::tool_plugins::{Job, Setting, Tool};
+    let (mut app, _folder) = preview();
+    let on = |on| Event::Pref(Pref::Tools(Setting::On(Tool::PluginInstaller, on)));
+    // As the card's switch does, Settings being closed here.
+    let _ = app.settings_apply(on(true));
+    let address = "https://example.com/plugin.zip".to_owned();
+    app.layout
+        .prefs
+        .tools_text
+        .insert("~plugin_url".into(), address.clone());
+    // The download itself is the task, which nothing here runs.
+    let _ = app.update(Message::ToolJob(Job::FetchPlugin));
+    assert!(app.layout.prefs.tools_text.contains_key("~plugin_fetching"));
+    let _ = app.settings_apply(on(false));
+    let _ = app.update(Message::ToolJob(Job::PluginFetched(
+        address,
+        Err("too late".into()),
+    )));
+    let kept = &app.layout.prefs.tools_text;
+    assert!(!kept.keys().any(|key| key.starts_with("~plugin_")));
+}
+
 /// A plugin card's switch: its name, whether it's on, and what flips it.
 struct Switch {
     name: String,
@@ -88,7 +113,7 @@ impl Wakes {
 /// The window's subscriptions run for `window` of real time with no events,
 /// each one's ticks counted, and what they give handed to the window as
 /// iced would, so each plugin's tick runs too.
-fn ticks(app: &mut App, window: Duration) -> (Vec<usize>, Duration) {
+pub(super) fn ticks(app: &mut App, window: Duration) -> (Vec<usize>, Duration) {
     let recipes = into_recipes(app.subscription());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -367,7 +392,7 @@ fn wakes_at_rest() {
 }
 
 /// The ticks `subscription` gives in `window` of real time, with no events.
-fn ticks_of(subscription: iced::Subscription<Message>, window: Duration) -> usize {
+pub(super) fn ticks_of(subscription: iced::Subscription<Message>, window: Duration) -> usize {
     ticks_where(subscription, window, |_| true)
 }
 

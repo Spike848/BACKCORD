@@ -42,6 +42,37 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def pack_program(executable, destination):
+    """Compresses a Windows program alone with zstd to destination, the
+    smaller file BACKCORD updates a portable copy from
+    (src/update/packed.rs), and unpacks it again within the memory the app
+    allows, to see that the app will."""
+    if not shutil.which("zstd"):
+        raise SystemExit("zstd isn't installed; nix develop path:./nix#windows has it")
+    # Level 19's own window, 8 MiB, is the largest the app takes. The app asks
+    # for the program's size and a checksum too, which zstd writes for a file.
+    subprocess.run(["zstd", "-q", "-f", "-19", "--zstd=wlog=23", "--check", "-T1",
+                    "-o", str(destination), str(executable)], check=True, timeout=3600)
+    with subprocess.Popen(["zstd", "-q", "-d", "-c", "--memory=8MB", str(destination)],
+                          stdout=subprocess.PIPE) as unpacking:
+        unpacked = hashlib.file_digest(unpacking.stdout, "sha256").hexdigest()
+    if unpacking.returncode != 0 or unpacked != digest(executable):
+        destination.unlink(missing_ok=True)
+        raise SystemExit(f"{destination} doesn't unpack to {executable}")
+
+
+def add_sum(sums, path):
+    """Puts path's line in sums, a SHA256SUMS.txt not signed yet, in place of
+    an older one of the same name."""
+    signature = sums.with_name(sums.name + ".minisig")
+    if signature.exists():
+        raise SystemExit(f"{sums} is signed already; remove {signature.name}, and sign it again after")
+    lines = [line for line in sums.read_text(encoding="utf-8").splitlines()
+             if line.partition(" ")[2].lstrip(" *") != path.name]
+    lines.append(f"{digest(path)}  {path.name}")
+    sums.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8", newline="\n")
+
+
 def zip_directory(source, destination):
     # Nix inputs use an epoch timestamp, which predates ZIP's 1980 minimum.
     with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6, strict_timestamps=False) as archive:

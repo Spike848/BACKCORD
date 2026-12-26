@@ -275,7 +275,20 @@ impl<'a> View<'a> {
                 )
             })
         } else {
-            list.into()
+            // Over those listed before, how the search for the rest goes.
+            let how: Option<Element<'a, Message>> = if adding.finding {
+                Some(form::note(theme, tr("Loading...")))
+            } else {
+                adding.failed.as_deref().map(|why| {
+                    let again = RoleInput::FindCandidates(adding.query.clone());
+                    self.unsent_line(why, input(again))
+                })
+            };
+            let mut all = column![].spacing(8);
+            if let Some(how) = how {
+                all = all.push(how);
+            }
+            all.push(list).into()
         };
         let picked = adding.chosen.len();
         let chips = (picked > 0).then(|| {

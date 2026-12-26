@@ -9,7 +9,6 @@
 //! stays in memory.
 
 use std::{
-    io::Write,
     path::PathBuf,
     sync::{Arc, LazyLock, Mutex},
 };
@@ -121,17 +120,7 @@ fn write(file: &std::path::Path, store: &CookieStore) -> anyhow::Result<()> {
 
 /// Writes `json`, sealed, as [`write`] does.
 fn write_json(file: &std::path::Path, json: &[u8]) -> anyhow::Result<()> {
-    let partial = file.with_extension("partial");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut writer = std::io::BufWriter::new(crate::cache::open_in_folder(&options, &partial)?);
-    writer.write_all(&seal(json)?)?;
-    writer.flush()?;
-    drop(writer);
-    std::fs::rename(&partial, file)?;
-    Ok(())
+    crate::cache::write_bytes(file, &seal(json)?)
 }
 
 /// The credential store didn't give the key the cookies are sealed with,

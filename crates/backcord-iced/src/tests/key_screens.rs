@@ -129,11 +129,15 @@ fn each_screen(app: &mut App, mut look: impl FnMut(&App, &str)) {
         (Section::Notifications, "Settings' Notifications"),
         (Section::Accessibility, "Settings' Accessibility"),
         (Section::Appearance, "Settings' Themes"),
+        (Section::Help, "Settings' Help"),
     ] {
         let _ = app.update(Message::Settings(Event::Open(section)));
         let _ = app.sync();
         look(app, name);
     }
+    super::settings_search::gather(app);
+    let _ = app.update(Message::Settings(Event::Ask("overlay".into())));
+    look(app, "Help's answers");
 }
 
 #[test]
@@ -181,9 +185,11 @@ impl Drawn {
         }
     }
 
-    /// The contrast between the ground of `area`, its commonest colour,
-    /// and the letters on it, the colour there furthest from it; none with
-    /// nothing drawn there.
+    /// The contrast between the ground of `area` and the letters on it, the
+    /// colour there furthest from it; none with nothing drawn there. The
+    /// ground is its commonest colour or, over a wallpaper, where hardly two
+    /// points are alike and the ink itself is the commonest, the middle one
+    /// by lightness: letters cover less than half of their line.
     fn contrast(&self, area: Rectangle) -> Option<f32> {
         let at = |value: f32| (value.max(0.0) * self.scale) as usize;
         let across = at(area.x)..at(area.x + area.width).min(self.width);
@@ -208,7 +214,28 @@ impl Drawn {
                 over(b, self.behind.b),
             )
         };
-        let ground = color(*counts.iter().max_by_key(|(_, count)| **count)?.0);
+        let all: usize = counts.values().sum();
+        let (commonest, count) = counts.iter().max_by_key(|(_, count)| **count)?;
+        let ground = if count * 3 >= all {
+            color(*commonest)
+        } else {
+            let mut by_light: Vec<(f32, Color, usize)> = counts
+                .iter()
+                .map(|(pixel, count)| {
+                    let color = color(*pixel);
+                    (contrast(color, Color::BLACK), color, *count)
+                })
+                .collect();
+            by_light.sort_by(|one, other| one.0.total_cmp(&other.0));
+            let mut before = 0;
+            by_light
+                .into_iter()
+                .find(|(_, _, count)| {
+                    before += count;
+                    before * 2 >= all
+                })?
+                .1
+        };
         counts
             .into_iter()
             // One or two alone may be a neighbour's edge.
@@ -220,6 +247,8 @@ impl Drawn {
 
 /// The words of `found` too pale to read in `theme`.
 fn pale(app: &App, theme: &str, wanted: impl Fn(&Words) -> bool) -> Vec<String> {
+    // An era theme's wallpaper is made on a thread: here, there at once.
+    crate::theme_kits::make_now(app.client.root(), &app.theme.id);
     let mut ui = shown(app);
     let found: Vec<Words> = words(&mut ui)
         .into_iter()
@@ -248,7 +277,7 @@ fn pale(app: &App, theme: &str, wanted: impl Fn(&Words) -> bool) -> Vec<String> 
 fn a_channels_words_read_in_every_theme() {
     let (mut app, _folder) = window();
     // Beside it, those who are offline are dimmed on purpose.
-    app.layout.members_hidden = true;
+    app.roster.hidden = true;
     let _ = app.sync();
     let mut wrong = Vec::new();
     for theme in &BUILT_IN {

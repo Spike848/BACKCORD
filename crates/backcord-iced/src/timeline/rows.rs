@@ -625,7 +625,7 @@ pub fn row_height(
         content += crate::playback::VOICE_CARD - FILE_CARD - 4.0;
     }
     if let Some(poll) = &message.poll {
-        content += crate::polls::estimate(poll);
+        content += crate::polls::estimate(poll, text_width);
     }
     if message
         .notice

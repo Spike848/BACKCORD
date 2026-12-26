@@ -5,10 +5,13 @@
 //! the side asked and thinned to the frames a second asked. The frames are
 //! decoded and written one at a time, straight to the GIF's file.
 
-use std::{io::BufWriter, path::Path};
+use std::{
+    io::{self, BufWriter, Write},
+    path::Path,
+};
 
 use image::{
-    Delay, Frame, RgbaImage,
+    Delay, Frame, ImageError, RgbaImage,
     codecs::gif::{GifEncoder, Repeat},
 };
 
@@ -101,15 +104,36 @@ pub fn convert(source: &Path, into: &Path, side: u32, fps: u32) -> Result<(), St
     let picture = decode(&data, side).ok_or_else(|| {
         "This file is neither a picture nor a video BACKCORD can read.".to_owned()
     })?;
-    let file = std::fs::File::create(into).map_err(failed)?;
-    let mut encoder = GifEncoder::new_with_speed(BufWriter::new(file), 10);
-    encoder.set_repeat(Repeat::Infinite).map_err(failed)?;
+    // Whole or not at all: a disk that fills up halfway leaves no GIF cut
+    // short, and nothing in the way of the next try.
+    backcord_discord::kept_file::replace_with(into, |file| {
+        let mut out = BufWriter::new(file);
+        write_gif(&picture, fps, &mut out)?;
+        // Its last part: dropped instead, an error there would be lost.
+        out.flush()
+    })
+    .map_err(failed)
+}
+
+/// An error of the disk's as it was, for what's told of a full one.
+fn of_disk(error: ImageError) -> io::Error {
+    match error {
+        ImageError::IoError(error) => error,
+        other => io::Error::other(other),
+    }
+}
+
+/// Writes `picture`, at most `fps` frames of it a second, as a GIF.
+fn write_gif(picture: &crate::chat::Picture, fps: u32, out: &mut impl Write) -> io::Result<()> {
+    let mut encoder = GifEncoder::new_with_speed(out, 10);
+    encoder.set_repeat(Repeat::Infinite).map_err(of_disk)?;
     let (width, height) = (picture.width, picture.height);
     let frame = |rgba: Vec<u8>, millis: u32| {
-        let mut image = RgbaImage::from_raw(width, height, rgba).ok_or_else(|| failed(()))?;
+        let mut image = RgbaImage::from_raw(width, height, rgba)
+            .ok_or_else(|| io::Error::other("a frame of another size"))?;
         clear_faint(&mut image);
         let delay = Delay::from_numer_denom_ms(millis, 1);
-        Ok::<_, String>(Frame::from_parts(image, 0, 0, delay))
+        Ok::<_, io::Error>(Frame::from_parts(image, 0, 0, delay))
     };
     match &picture.animation {
         Some(animation) => {
@@ -118,13 +142,15 @@ pub fn convert(source: &Path, into: &Path, side: u32, fps: u32) -> Result<(), St
             for (rgba, millis) in picture.frames().zip(shown) {
                 if let Some(millis) = millis {
                     let millis = in_hundredths(millis.max(20), &mut left);
-                    encoder.encode_frame(frame(rgba, millis)?).map_err(failed)?;
+                    encoder
+                        .encode_frame(frame(rgba, millis)?)
+                        .map_err(of_disk)?;
                 }
             }
         }
         None => encoder
             .encode_frame(frame(picture.rgba.to_vec(), 100)?)
-            .map_err(failed)?,
+            .map_err(of_disk)?,
     }
     Ok(())
 }
@@ -192,6 +218,36 @@ pub(crate) mod tests {
         // Thinned to 15 a second, each kept frame's 66 ms too.
         convert(&source, &made, 32, 15).unwrap();
         assert_eq!(length(&std::fs::read(&made).unwrap()), 990);
+    }
+
+    #[test]
+    fn a_disk_that_fills_halfway_is_told_as_failed() {
+        struct Fills(usize);
+        impl Write for Fills {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(io::ErrorKind::StorageFull.into());
+                }
+                let written = data.len().min(self.0);
+                self.0 -= written;
+                Ok(written)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let picture = decode(&thirty_a_second(), 32).unwrap();
+        // The header fits, then a part of the frames.
+        let mut out = Fills(200);
+        assert!(write_gif(&picture, 15, &mut out).is_err());
+        // And a folder where the GIF goes: nothing is left beside it.
+        let folder = tempfile::tempdir().unwrap();
+        let (source, made) = (folder.path().join("a.png"), folder.path().join("a.gif"));
+        std::fs::write(&source, thirty_a_second()).unwrap();
+        std::fs::create_dir(&made).unwrap();
+        std::fs::write(made.join("in it"), b"").unwrap();
+        assert!(convert(&source, &made, 32, 15).is_err());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
     }
 
     #[test]

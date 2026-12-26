@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Package the Windows executable, build inputs and dependency notices, as a
-portable ZIP and an Inno Setup installer.
+portable ZIP and an Inno Setup installer, and the executable alone in zstd,
+which portable copies update from.
 
 The Discord flavour is the release; the full one, with Matrix, goes out as a
 separate preview. They install as the same app, so one replaces the other."""
@@ -13,7 +14,7 @@ import struct
 import subprocess
 import tempfile
 
-from release_package import FEATURES, RENDERING, ROOT, dependency_notices, digest, names_home, source_snapshot, zip_directory
+from release_package import FEATURES, RENDERING, ROOT, dependency_notices, digest, names_home, pack_program, source_snapshot, zip_directory
 
 TARGET = "x86_64-pc-windows-msvc"
 # Inno Setup's compiler, run under Wine; installed once into its own prefix.
@@ -134,19 +135,22 @@ def main():
     parser.add_argument("--flavour", choices=FLAVOURS, default="discord",
                         help="the features the executable was built with (default: discord)")
     parser.add_argument("--output", type=Path, help="default: target/dist/FLAVOUR")
-    parser.add_argument("--no-installer", action="store_true", help="make only the portable ZIP")
+    parser.add_argument("--no-installer", action="store_true", help="make only the portable ZIP and the update file")
     args = parser.parse_args()
     flavour = FLAVOURS[args.flavour]
     output = args.output or ROOT / "target/dist" / args.flavour
     executable = args.exe.resolve()
-    # Before the checks below: a build without libwebrtc's license fails here.
+    # Before the checks below: a build without zstd or libwebrtc's license fails here.
+    if not shutil.which("zstd"):
+        raise SystemExit("zstd isn't installed; nix develop path:./nix#windows has it")
     webrtc = webrtc_directory()
     newest_input = max(path.stat().st_mtime for path in
                        [ROOT / "Cargo.toml", ROOT / "Cargo.lock", ROOT / "build.rs",
                         *list((ROOT / "src").rglob("*.rs")), *list((ROOT / "crates").rglob("*")),
                         *list((ROOT / "vendor").rglob("*")), *list((ROOT / "packaging").rglob("*"))]
-                       # The installer's script doesn't go into the executable.
-                       if path.is_file() and path.suffix != ".iss")
+                       # The installer's script and the WinGet manifest's don't
+                       # go into the executable.
+                       if path.is_file() and path.suffix not in (".iss", ".py"))
     if executable.stat().st_mtime < newest_input:
         raise SystemExit("Windows executable predates the current source; run scripts/build-windows first")
     with executable.open("rb") as stream:
@@ -177,6 +181,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     base = f"BACKCORD-{version}{flavour['suffix']}"
     archive_path = output / f"{base}-windows-x64.zip"
+    update_path = output / f"{base}-windows-x64.exe.zst"
     source_path = output / f"{base}-source.zip"
     with tempfile.TemporaryDirectory(prefix="backcord-windows-package-") as temporary:
         temporary = Path(temporary)
@@ -267,11 +272,13 @@ def main():
             build["homeserver_default"] = "https://matrix.org"
         (package / "BUILD.json").write_text(json.dumps(build, indent=2) + "\n", encoding="utf-8")
         zip_directory(package, archive_path)
+        pack_program(executable, update_path)
         installer_path = None if args.no_installer else compile_installer(package, version, args.flavour, output.resolve())
     hashes = output / "SHA256SUMS.txt"
-    artifacts = [archive_path, source_path, *([installer_path] if installer_path else [])]
+    artifacts = [archive_path, update_path, source_path, *([installer_path] if installer_path else [])]
     hashes.write_text("".join(f"{digest(path)}  {path.name}\n" for path in artifacts), encoding="utf-8")
     print(f"Packaged {archive_path} ({archive_path.stat().st_size / 1024 / 1024:.1f} MiB)")
+    print(f"Update file: {update_path} ({update_path.stat().st_size / 1024 / 1024:.1f} MiB)")
     if installer_path:
         print(f"Installer: {installer_path} ({installer_path.stat().st_size / 1024 / 1024:.1f} MiB)")
     print(f"Source snapshot: {source_path}")

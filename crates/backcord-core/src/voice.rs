@@ -13,6 +13,7 @@ use backcord_discord::service::Discord;
 use livekit::PlatformAudio;
 use tokio::sync::{mpsc, watch};
 
+use crate::emoji::table as emojis;
 #[cfg(feature = "matrix")]
 use crate::session::SessionLease;
 
@@ -1284,6 +1285,8 @@ async fn worker(
                 state.quality = quality;
                 Chosen::keep_quality(remembered.as_deref(), quality);
             }
+            // Nothing to leave: what ended the last call is dismissed.
+            Command::Leave => state.error = None,
             #[cfg(feature = "matrix")]
             Command::LeaveStale => crate::matrix_voice::leave_stale(&calls.session).await,
             _ => {}

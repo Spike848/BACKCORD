@@ -26,6 +26,9 @@ pub struct ChatRoom {
     pub unread_count: Option<(u32, bool)>,
     /// Muted in the network's notification settings: a Discord DM.
     pub muted: bool,
+    /// Muted with something to read, which `unread` doesn't say: a muted
+    /// Discord channel or DM shows no unread mark.
+    pub behind: bool,
     /// The timeline item of the last message this account read here, which
     /// may not be loaded: a Discord `d:` item, ordered by its snowflake, or
     /// a Matrix `e:` event from its read receipt.

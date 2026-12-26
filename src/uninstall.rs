@@ -154,9 +154,12 @@ fn process_ids() -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use std::{
+        os::windows::process::CommandExt,
         path::Path,
         process::{Child, Command, Stdio},
     };
+
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
     use super::*;
 
@@ -176,6 +179,42 @@ mod tests {
         );
     }
 
+    /// The installer's script names these by hand, so they must not drift.
+    #[test]
+    fn the_uninstaller_knows_where_the_data_is_and_how_a_reset_is_asked() {
+        let script = include_str!("../packaging/windows/backcord.iss");
+        let (_, runs) = script
+            .split_once("\n[UninstallRun]")
+            .expect("what uninstalling runs");
+        let (runs, code) = runs.split_once("\n[Code]").expect("its code");
+        // A damaged install has no program to run.
+        for line in runs.lines().filter(|line| line.starts_with("Filename:")) {
+            assert!(line.contains("skipifdoesntexist"), "{line}");
+        }
+        let folder = tempfile::tempdir().expect("a folder");
+        backcord_core::ask_reset(folder.path()).expect("asked");
+        let asked = std::fs::read_dir(folder.path())
+            .expect("listed")
+            .flatten()
+            .next()
+            .expect("the request")
+            .file_name();
+        assert!(code.contains(&format!("'\\{}'", asked.to_string_lossy())));
+        assert!(code.contains(&format!("{{app}}\\{}'", backcord_core::PORTABLE_FOLDER)));
+        let usual = backcord_core::default_directory().expect("the data folder");
+        assert!(usual.ends_with(r"Spike848\BACKCORD\data"), "{usual:?}");
+        assert!(code.contains(r"{localappdata}\Spike848\BACKCORD'"));
+        assert!(code.contains(r"UsualData + '\data'"));
+        // Kept unless the person says otherwise.
+        assert!(code.contains("MB_YESNO or MB_DEFBUTTON2, IDNO"));
+        // Without the program the logins stay, which the question says.
+        assert!(code.contains("CustomMessage('LoginsStay')"));
+        for language in ["english", "italian"] {
+            let said = format!("\n{language}.LoginsStay=");
+            assert!(script.contains(&said), "{said}");
+        }
+    }
+
     /// Windows' own command prompt, copied into `folder`: it waits for its
     /// input, and hears nothing of being asked to quit.
     fn copy_running(folder: &Path) -> Child {
@@ -186,6 +225,8 @@ mod tests {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
+            // The test program has no console to lend it.
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .expect("started")
     }

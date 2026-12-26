@@ -47,6 +47,7 @@ mod home_icon;
 mod items;
 mod view;
 
+pub use home_icon::LOGO;
 pub(crate) use home_icon::{
     app_logo, forget_home_icon, home_face, read_home_icon, read_home_icon_ahead, square_picture,
 };

@@ -196,7 +196,9 @@ files named here are in `crates/backcord-core/native/`.
   and H264 streams with it, and `av1.c` watched AV1 with its dav1d.
   `video.c` plays video files: libavformat demuxes, libavcodec decodes
   H264 and the sound, libvpx VP8 and VP9, dav1d AV1, and libyuv converts to
-  RGBA. It also decodes the soundboard's MP3
+  RGBA. AV1 decodes one picture at a time, its tiles on up to three threads
+  at 1080p and four at 4K: with two pictures at once, a damaged file can have
+  dav1d wait for ever. `video.c` also decodes the soundboard's MP3
   and Ogg sounds, which have no pictures. `vp8.c` and `clip.c` encode VP8 and VP9
   with libvpx, `picture.c` scales with libyuv, and `camera.cc` captures
   through libwebrtc's capture module.
@@ -225,7 +227,9 @@ or Intel's driver.
 uses the tools already installed otherwise. `scripts/check --fast`
 builds with the `fast` profile, as local work does. It runs, in order:
 formatting; `scripts/check-doc-links`, which fails on a Markdown link to a
-missing file or heading; the tests of `testing/usage_report.py`, which reads
+missing file or heading; the tests of the packages' font notices, of the
+[WinGet manifest](packaging.md#winget-manifest) and of the release's smaller
+[update file](packaging.md#updating-itself); the tests of `testing/usage_report.py`, which reads
 what BACKCORD and another client used; `scripts/check-libraries`, which has `cargo audit` look `Cargo.lock`'s crates up
 in the RustSec advisories, only where [cargo-audit](https://crates.io/crates/cargo-audit)
 is installed (it fetches the advisories; `.cargo/audit.toml` lists those let
@@ -427,7 +431,9 @@ flavour's portable ZIP and compiles the installer, `packaging/windows/backcord.i
 Inno Setup 7.1.0 under Wine. The first run downloads Inno Setup's installer,
 pinned by SHA-256, and installs it into its own Wine prefix in
 `.local/windows/inno-setup`, under `xvfb-run`, since it opens windows even
-when silent. `--no-installer` makes only the ZIP.
+when silent. `--no-installer` leaves the installer out. The program alone, in
+zstd, is made beside the ZIP: portable copies
+[update from it](packaging.md#updating-itself).
 
 ### The same build byte by byte
 
@@ -509,6 +515,29 @@ header).
 Before accepting the Windows build, check text entry, selection, copy/paste,
 keyboard focus, navigation, both renderers, resizing, normal close, and reopen
 on the tester's actual GPU.
+
+### What the executable weighs
+
+Most of it is code, and the files it carries. Two things keep a file or a
+table from being stored more than once:
+
+- **A large file is a `static`, not a `const`**, and stands in one place:
+  `static LOGO: &[u8] = include_bytes!(...)`. Each part of the program that
+  uses a `const` can store it again. Another crate takes it from where it is
+  (`backcord_iced::LOGO`, `fonts::dm_sans`) rather than including the file
+  itself.
+- **The `emojis` crate is read in `backcord-core/src/emoji/table.rs` alone.**
+  Its list, 250 KB, is a `const` behind functions inlined where they're
+  called. The others write `use backcord_core::emoji::table as emojis;`.
+
+A release build leaves `BACKCORD.pdb` beside the executable, in
+`target/x86_64-pc-windows-msvc/release`: its section contributions say how
+many bytes each crate's objects gave, and its public symbols name part of the
+functions. Of two pieces of `.rdata` over 1 KB with the same bytes, one is
+to spare.
+
+The built-in wallpapers are PNGs without an alpha channel, which none of them
+uses, so they take less room for the same pixels.
 
 ## Logs
 

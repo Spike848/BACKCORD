@@ -1,6 +1,7 @@
 //! The sounds of a DM call ringing: an incoming call's ring, and the
 //! ringback heard while ringing someone else. Each repeats until dropped,
-//! on the speakers chosen for calls.
+//! on the speakers chosen for calls, or the default ones while those are
+//! gone.
 
 use std::{
     sync::{
@@ -12,7 +13,7 @@ use std::{
 
 use anyhow::{Context, Result};
 
-use crate::audio_io::{Output, RATE};
+use crate::audio_io::{LastingOutput, RATE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -64,36 +65,40 @@ fn pattern(tone: Tone) -> Vec<f32> {
 /// is off ([`crate::sounds::silenced`]).
 pub struct Ringer {
     stop: Arc<AtomicBool>,
+    /// The speakers it was started for.
+    speaker: Option<String>,
 }
 
 impl Ringer {
     /// Starts ringing on `speaker`, a device id as in [`crate::voice::State`],
-    /// or the default output.
+    /// or the default output. Speakers unplugged while it rings, or none
+    /// there yet, don't end it: it goes on where sound plays next.
     pub fn start(tone: Tone, speaker: Option<&str>) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let speaker = speaker.map(str::to_owned);
+        let on = speaker.clone();
         std::thread::Builder::new()
             .name("backcord-ring".into())
             .spawn(move || {
                 // Little queued, so the ring stops soon after it's answered.
-                let output = Output::<i16>::open_or_default(
-                    speaker.as_deref(),
+                let output = LastingOutput::<i16>::open_or_wait(
+                    on.as_deref(),
                     "Ringing",
                     RATE,
                     2,
                     Some(Duration::from_millis(100)),
                 );
-                match output {
-                    Ok(output) => play(&pattern(tone), output, &stopped),
-                    Err(error) => tracing::warn!(
-                        error = format!("{error:#}"),
-                        "could not open the speakers to ring"
-                    ),
-                }
+                play(&pattern(tone), output, &stopped);
             })
             .context("could not start ringing")?;
-        Ok(Self { stop })
+        Ok(Self { stop, speaker })
+    }
+
+    /// Whether it rings on `speaker`: once others are chosen, it's started
+    /// again on those.
+    pub fn rings_on(&self, speaker: Option<&str>) -> bool {
+        self.speaker.as_deref() == speaker
     }
 }
 
@@ -106,7 +111,7 @@ impl Drop for Ringer {
 /// 20 ms at a time.
 const CHUNK: usize = RATE as usize / 50;
 
-fn play(pattern: &[f32], mut output: Output<i16>, stop: &AtomicBool) {
+fn play(pattern: &[f32], mut output: LastingOutput<i16>, stop: &AtomicBool) {
     let mut stereo = [0i16; CHUNK * 2];
     for chunk in pattern.chunks(CHUNK).cycle() {
         if stop.load(Ordering::Relaxed) {
@@ -116,10 +121,7 @@ fn play(pattern: &[f32], mut output: Output<i16>, stop: &AtomicBool) {
         for (pair, sample) in stereo.chunks_exact_mut(2).zip(chunk) {
             pair.fill((loudness * sample * f32::from(i16::MAX)) as i16);
         }
-        if let Err(error) = output.write(&stereo[..chunk.len() * 2]) {
-            tracing::warn!(error = format!("{error:#}"), "stopped ringing");
-            break;
-        }
+        output.write(&stereo[..chunk.len() * 2]);
     }
 }
 
@@ -142,5 +144,15 @@ mod tests {
                 "{tone:?} ends quiet"
             );
         }
+    }
+
+    #[test]
+    fn a_ring_knows_the_speakers_it_was_started_for() {
+        let ringer = Ringer::start(Tone::Incoming, Some("headphones")).unwrap();
+        assert!(ringer.rings_on(Some("headphones")));
+        assert!(!ringer.rings_on(Some("speakers")), "others were chosen");
+        assert!(!ringer.rings_on(None));
+        let ringer = Ringer::start(Tone::Outgoing, None).unwrap();
+        assert!(ringer.rings_on(None));
     }
 }

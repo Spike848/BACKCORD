@@ -98,7 +98,7 @@ dispatched from `src/main.rs`.
 remembered channels, per-room drafts, replies, the message being edited, delete confirmation,
 selected timelines, account and trust status, history loading, call controls and
 voice-switch confirmation. The Matrix backend saves drafts in the encrypted session
-store (Discord's keeps them in `discord-drafts.json`, encrypted for the login) and sends through the SDK's persistent send queue, which owns retries.
+store (Discord's keeps them in `discord-drafts.json`, encrypted for the login, and the reply, the edit under way and the attached files' paths in `discord-unfinished.json`) and sends through the SDK's persistent send queue, which owns retries.
 Its local preview uses the same model and emits no network effects.
 
 A client sends an `Action` to `Application::dispatch` and applies backend events

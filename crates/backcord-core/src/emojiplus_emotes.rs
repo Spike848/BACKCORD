@@ -511,7 +511,7 @@ pub async fn load(folder: PathBuf, channels: Vec<String>, again: bool) -> Vec<Em
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(bytes) = serde_json::to_vec(&kept) {
-        let _ = std::fs::write(file, bytes);
+        let _ = backcord_discord::kept_file::replace(&file, bytes);
     }
     kept.emotes
 }

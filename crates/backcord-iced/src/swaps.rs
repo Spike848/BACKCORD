@@ -373,8 +373,26 @@ fn begins(id: window::Id, phase: Phase) {
     });
 }
 
+/// Whether the GPU draws, or a test has pictures shown as if it did.
+fn gpu() -> bool {
+    #[cfg(test)]
+    if rehearsal::on() {
+        return true;
+    }
+    crate::renderer::gpu()
+}
+
+/// Whether what a window drew takes new pictures alone.
+fn presents() -> bool {
+    #[cfg(test)]
+    if rehearsal::on() {
+        return true;
+    }
+    crate::renderer::gpu() && iced_wgpu::swap::presents()
+}
+
 fn frame(id: window::Id, now: Instant) -> Frame {
-    if !crate::renderer::gpu() || !iced_wgpu::swap::presents() {
+    if !presents() {
         return Frame::Whole;
     }
     let started = Instant::now();
@@ -412,6 +430,8 @@ fn frame(id: window::Id, now: Instant) -> Frame {
         next = after;
     }
     let next = next_of(next, due, (!changed).then(|| now + period));
+    #[cfg(test)]
+    rehearsal::given(new.len());
     iced_wgpu::swap::next(
         new.into_iter()
             .map(|(name, id, handle)| {
@@ -442,7 +462,7 @@ fn next_of(
 /// `due`: noted, for its picture alone to be drawn again then. Given back
 /// where the window must be asked for a redraw, as ever.
 pub fn asks(name: impl FnOnce() -> Name, due: Instant) -> Option<Instant> {
-    if !crate::renderer::gpu() {
+    if !gpu() {
         return Some(due);
     }
     let Some((id, Phase::Update)) = pictures::window() else {
@@ -470,7 +490,7 @@ pub fn drawing() -> Option<(window::Id, u64)> {
 
 /// `name` was drawn as a picture of its own, its frame `handle`.
 pub fn drew(name: Name, handle: &Handle, source: impl FnOnce() -> Rc<dyn Source>) {
-    if !crate::renderer::gpu() {
+    if !gpu() {
         return;
     }
     let Some((id, _)) = drawing() else {
@@ -488,7 +508,7 @@ pub fn drew(name: Name, handle: &Handle, source: impl FnOnce() -> Rc<dyn Source>
 /// is presented: `step` moves it on to a time, for one that asked for it, and
 /// says whether it did.
 pub fn drew_shader(name: Name, step: impl Fn(Instant) -> (Step, bool) + 'static) {
-    if !crate::renderer::gpu() {
+    if !gpu() {
         return;
     }
     let Some((id, _)) = drawing() else {
@@ -506,7 +526,7 @@ pub fn drew_shader(name: Name, step: impl Fn(Instant) -> (Step, bool) + 'static)
 /// asked at each redraw for pictures alone, whoever asked for it. Whether it's
 /// so; not where the window draws it twice, or with no runtime.
 pub fn drew_video(name: Name, step: impl Fn(Instant) -> (Step, bool) + 'static) -> bool {
-    if !crate::renderer::gpu() {
+    if !gpu() {
         return false;
     }
     let Some((id, _)) = drawing() else {
@@ -542,6 +562,71 @@ pub fn drew_otherwise(name: Name) {
             window.drew_otherwise(name);
         }
     });
+}
+
+/// This thread's windows as the GPU would show them, for tests: their
+/// pictures ask for frames of their own and take each other's places, with
+/// no GPU. With one of the kit's `parts::rehearsal::Rehearsal`, which does so
+/// for the parts, a whole window is as it is on the GPU.
+#[cfg(test)]
+pub(crate) mod rehearsal {
+    use std::cell::Cell;
+
+    use super::{Drawn, WINDOWS, window};
+
+    thread_local! {
+        static ON: Cell<bool> = const { Cell::new(false) };
+        /// New frames of pictures given since they were last counted.
+        static GIVEN: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn on() -> bool {
+        ON.get()
+    }
+
+    pub(super) fn given(pictures: usize) {
+        if on() {
+            GIVEN.set(GIVEN.get() + pictures);
+        }
+    }
+
+    /// On until dropped.
+    pub(crate) struct Shown(());
+
+    impl Shown {
+        /// After the kit's, whose painter this one takes the place of.
+        pub(crate) fn begin() -> Self {
+            ON.set(true);
+            super::install();
+            Self(())
+        }
+
+        /// How many new frames of pictures were given since this was last
+        /// asked.
+        pub(crate) fn given(&self) -> usize {
+            GIVEN.take()
+        }
+
+        /// What asked in the window `id` for frames of its own and wasn't
+        /// drawn so that they can take its place.
+        pub(crate) fn stuck(&self, id: window::Id) -> Vec<String> {
+            WINDOWS.with_borrow(|windows| {
+                let Some(window) = windows.get(&id) else {
+                    return Vec::new();
+                };
+                let stuck = window.asked.keys().filter(|name| {
+                    matches!(window.drawn.get(*name), Some(Drawn::Otherwise) | None)
+                });
+                stuck.map(|name| format!("{name:?}")).collect()
+            })
+        }
+    }
+
+    impl Drop for Shown {
+        fn drop(&mut self) {
+            ON.set(false);
+        }
+    }
 }
 
 /// For tests: a redraw for pictures alone at `now` of a window that drew

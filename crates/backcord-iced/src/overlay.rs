@@ -280,8 +280,7 @@ pub fn sync(app: &mut App) -> Task<Message> {
         (true, None) => open(app),
         (false, Some(id)) => {
             tracing::info!("the overlay closes");
-            let kept_hidden =
-                app.overlay.hidden && calling && crate::game_rules::hides_overlay(app);
+            let kept_hidden = app.overlay.hidden && calling && put_away(app);
             app.overlay = Overlay {
                 kept_hidden,
                 ..app.overlay.fresh()
@@ -289,11 +288,17 @@ pub fn sync(app: &mut App) -> Task<Message> {
             window::close(id)
         }
         (false, None) => {
-            app.overlay.kept_hidden &= calling;
+            app.overlay.kept_hidden &= calling && put_away(app);
             Task::none()
         }
         _ => Task::none(),
     }
+}
+
+/// Whether only the game running keeps it away: on in Settings, it's back
+/// after.
+fn put_away(app: &App) -> bool {
+    app.layout.overlay.enabled && crate::game_rules::hides_overlay(app)
 }
 
 /// Its window in Settings' corner again, after the corner changed.
@@ -335,7 +340,8 @@ fn open(app: &mut App) -> Task<Message> {
     let palette = app.theme().palette();
     app.overlay = Overlay {
         id: Some(id),
-        hidden: app.overlay.kept_hidden,
+        // Not for a game that asks for it.
+        hidden: app.overlay.kept_hidden && !crate::game_rules::shows_overlay(app),
         locked: true,
         theme: Some(iced::Theme::custom(THEME, palette)),
         ..app.overlay.fresh()

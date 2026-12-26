@@ -921,6 +921,34 @@ impl Application {
         }
     }
 
+    /// An open Soundboard follows a sound added or changed anywhere.
+    pub(in crate::application) fn server_sound_changed(
+        &mut self,
+        server: &str,
+        sound: ServerSound,
+    ) {
+        if let Some(page) = self.sounds_page(server) {
+            page.follow(sound);
+        }
+    }
+
+    /// An open Soundboard follows several sounds changed at once.
+    pub(in crate::application) fn server_sounds_listed(
+        &mut self,
+        server: &str,
+        sounds: Vec<ServerSound>,
+    ) {
+        if let Some(page) = self.sounds_page(server) {
+            page.follow_all(sounds);
+        }
+    }
+
+    pub(in crate::application) fn server_sound_deleted(&mut self, server: &str, sound: &str) {
+        if let Some(page) = self.sounds_page(server) {
+            page.forget(sound);
+        }
+    }
+
     /// Takes in what Discord made at `place`, a server or a channel's room,
     /// when it didn't list the rest after: the page is as after a success.
     pub(in crate::application) fn made(&mut self, place: &str, made: Made) {

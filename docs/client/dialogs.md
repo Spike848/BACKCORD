@@ -98,6 +98,8 @@ changing a live topic with the stage.
 - Create a Poll, from the composer's + menu: the question with its count,
   the answers each with an emoji from the picker and a bin, Add another
   answer, the duration, Allow Multiple Answers, what's too long, and Post.
+  Closing it with something written is held back once, and says so; a poll
+  Discord refuses after its dialog was closed says why as a notice.
 - Permissions (`permissions.rs`), Permissions Viewer's, from a member's
   menu, My Permissions in a place's or a role's card: whose and where at
   its top, what gives them everything if something does, then each group

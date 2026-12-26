@@ -95,6 +95,7 @@ fn replies(alert: &Alert) -> bool {
     !alert.call
         && alert.notice.is_none()
         && !alert.relationship
+        && !alert.event
         && alert.friend.is_none()
         && !alert.room.is_empty()
         && !alert.room.starts_with("backcord:")
@@ -1039,6 +1040,12 @@ mod tests {
             ..alert("discord:@me:1")
         };
         assert_eq!(super::toast_actions(&unsent), "");
+        // An awaited event's start is no message: nobody to answer.
+        let event = backcord_core::chat::Alert {
+            event: true,
+            ..alert("discord:5:6")
+        };
+        assert_eq!(super::toast_actions(&event), "");
         assert_eq!(
             super::click("r", None, "read", None),
             Some(Click::MarkRead("r".into()))

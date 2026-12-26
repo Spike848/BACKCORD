@@ -83,11 +83,42 @@ pub(crate) fn open_owned(file: &Path, key: &Key, owner: &str) -> Option<Vec<u8>>
 /// moment; after that it's none too, and [`write_sealed`] leaves the file
 /// alone, since what it holds is still good.
 pub(super) fn read_sealed<T: DeserializeOwned>(file: &Path, what: &str) -> Option<T> {
-    let file = &mine(file);
+    let file = mine(file);
+    read_with(&file, what, || open_sealed(&file))
+}
+
+/// [`read_sealed`] of what `owner` kept in `file` with `key`, wherever its
+/// files are by now; and where that is, and the login it's under.
+pub(super) fn read_for<T: DeserializeOwned>(
+    file: &Path,
+    what: &str,
+    owner: &Owner,
+    key: &Key,
+) -> (Option<T>, PathBuf, String) {
+    let (place, login) = {
+        let _swapping = lock(&SWAPPING);
+        place_for(file, owner)
+    };
+    let read = read_with(&place, what, || {
+        let (whose, opening) = sealed::open(&place, key)?;
+        if whose != login {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(opening)
+    });
+    (read, place, login)
+}
+
+/// Reads the `file` that `open` opens, as [`read_sealed`] says.
+fn read_with<T: DeserializeOwned>(
+    file: &Path,
+    what: &str,
+    open: impl Fn() -> std::io::Result<sealed::Opening<std::fs::File>>,
+) -> Option<T> {
     let mut waits = [50, 150].into_iter().map(Duration::from_millis);
     loop {
         // An error of the system's own comes out of serde_json as it was.
-        let read = open_sealed(file)
+        let read = open()
             .and_then(|opening| {
                 let length = opening.length();
                 packed::read(opening, length)
@@ -172,6 +203,42 @@ pub(super) fn write_sealed_held(file: &Path, value: &impl Serialize) -> anyhow::
     commit_held(&written, file, &owner)
 }
 
+/// Keeps `value` in `file` for `owner`, encrypted with the `key` it was made
+/// with, where its files are by now ([`commit`]); an `empty` one deletes it.
+pub(super) fn keep_for(
+    file: &Path,
+    value: &impl Serialize,
+    empty: bool,
+    key: &Key,
+    owner: &Owner,
+) -> anyhow::Result<()> {
+    if empty {
+        // Another login's file isn't deleted in its place.
+        let _swapping = lock(&SWAPPING);
+        if owner.linked() {
+            return Ok(delete_mine_held(file)?);
+        }
+    }
+    let written = seal_beside(file, value, key, &owner.login)?;
+    commit(&written, file, owner)
+}
+
+/// Where `owner`'s `file` is by now, and the login it's under, which may have
+/// been refreshed since; with [`SWAPPING`] held.
+fn place_for(file: &Path, owner: &Owner) -> (PathBuf, String) {
+    let current = current_login();
+    let login = match &current {
+        Some(current) if owner.here() => current.clone(),
+        _ => owner.login.clone(),
+    };
+    let place = if current.as_ref() == Some(&login) {
+        place_of(file, &login)
+    } else {
+        aside_of(file, &login).unwrap_or_else(|| file.to_owned())
+    };
+    (place, login)
+}
+
 /// Writes `value` beside `file`, encrypted for `login`, for [`commit`] to put
 /// in its place. On disk for good first: Discord has no copy of most of these.
 pub(super) fn seal_beside(
@@ -203,20 +270,11 @@ fn commit_held(written: &Partial, file: &Path, owner: &Owner) -> anyhow::Result<
     if owner.session < FORGOTTEN.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(());
     }
-    let current = current_login();
     // The login may have been refreshed while it was written.
-    let login = match &current {
-        Some(current) if owner.here() => current,
-        _ => &owner.login,
-    };
-    if *login != owner.login {
-        sealed::relabel(&written.0, &owner.login, login)?;
+    let (to, login) = place_for(file, owner);
+    if login != owner.login {
+        sealed::relabel(&written.0, &owner.login, &login)?;
     }
-    let to = if current.as_ref() == Some(login) {
-        place_of(file, login)
-    } else {
-        aside_of(file, login).unwrap_or_else(|| file.to_owned())
-    };
     if unread(&to) {
         clear_unread(&to, file)?;
     }

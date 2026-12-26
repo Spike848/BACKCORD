@@ -99,25 +99,49 @@ pub(crate) fn keep_own(file: &Path, data: Vec<u8>) {
     wake_keeper();
 }
 
+/// What waits to be written in `file`, by [`keep_own`].
+pub(crate) fn waiting_own(file: &Path) -> Option<Vec<u8>> {
+    lock(&OWN_WAITING).get(file).cloned()
+}
+
+/// Takes back what waits to be written in `file`, which is about to be written
+/// or deleted: none lands after this returns. One being written stays among
+/// those waiting till it's done, so with none there's nobody to wait for.
+pub(crate) fn forget_own(file: &Path) {
+    if !lock(&OWN_WAITING).contains_key(file) {
+        return;
+    }
+    let _writing = lock(&WRITING_WAITING);
+    lock(&OWN_WAITING).remove(file);
+}
+
 /// How long until changes to one's own files that couldn't be written are
-/// tried again.
+/// tried again: twice as long after each try, up to the longest, as a folder
+/// that can't be written to may stay so all day.
 const OWN_AGAIN: Duration = Duration::from_secs(5);
+const OWN_AGAIN_MOST: Duration = Duration::from_secs(60);
 
 /// Has the thread that writes one's own files write those waiting.
-fn wake_keeper() {
+pub(super) fn wake_keeper() {
     static KEEPER: std::sync::OnceLock<std::sync::mpsc::Sender<()>> = std::sync::OnceLock::new();
     let keeper = KEEPER.get_or_init(|| {
         let (sender, asked) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("backcord-own".into())
             .spawn(move || {
+                let mut again = OWN_AGAIN;
                 loop {
-                    let idle = lock(&OWN_CHANGES).is_empty() && lock(&OWN_WAITING).is_empty();
+                    let idle = lock(&OWN_CHANGES).is_empty()
+                        && lock(&OWN_WAITING).is_empty()
+                        && !kept_soon_waits();
                     let asked_to = if idle {
+                        again = OWN_AGAIN;
                         asked.recv().is_ok()
                     } else {
+                        let wait = again;
+                        again = (again * 2).min(OWN_AGAIN_MOST);
                         !matches!(
-                            asked.recv_timeout(OWN_AGAIN),
+                            asked.recv_timeout(wait),
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
                         )
                     };
@@ -295,12 +319,15 @@ impl OwnSeen {
     }
 }
 
-/// Writes every file [`keep_own`] was given that isn't written yet. One that
-/// can't be stays for the next try.
+/// Held by the one writing what waits, so an older one never lands last.
+static WRITING_WAITING: Mutex<()> = Mutex::new(());
+
+/// Writes every file [`keep_own`] was given that isn't written yet, and what
+/// one login keeps soon ([`write_kept_soon`]). One that can't be stays for the
+/// next try.
 pub(super) fn write_waiting() {
-    /// Held by the one writing, so an older one never lands last.
-    static WRITING: Mutex<()> = Mutex::new(());
-    let _writing = lock(&WRITING);
+    let _writing = lock(&WRITING_WAITING);
+    write_kept_soon();
     let waiting = lock(&OWN_WAITING).clone();
     for (file, data) in waiting {
         if let Err(error) = write_own(&file, &data) {
@@ -363,7 +390,9 @@ pub(super) fn write_partial(
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut writer = std::io::BufWriter::new(open_in_folder(&options, &partial)?);
+    let opened =
+        open_in_folder(&options, &partial).inspect_err(|error| crate::kept_file::note(file, error));
+    let mut writer = std::io::BufWriter::new(opened?);
     let partial = Partial(partial);
     let filled = fill(&mut writer).and_then(|()| {
         writer.flush()?;
@@ -374,6 +403,9 @@ pub(super) fn write_partial(
     });
     // Closed first: Windows neither renames nor deletes an open file.
     drop(writer);
+    if let Err(error) = &filled {
+        crate::kept_file::note_any(file, error);
+    }
     filled.map(|()| partial)
 }
 

@@ -74,17 +74,48 @@ pub fn write(root: &Path, bytes: &[u8]) -> io::Result<()> {
 /// [`write`] of `name` in `folder`, made if it's missing: the settings'
 /// copies are written as they are.
 pub fn write_as(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    write_with(folder, name, |file| file.write_all(bytes))
+}
+
+/// [`write_as`], with what `fill` writes. One that fails leaves the file that
+/// was there, and nothing beside it, which would take room from a full disk.
+fn write_with(
+    folder: &Path,
+    name: &str,
+    fill: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     std::fs::create_dir_all(folder)?;
     let beside = folder.join(format!("{name}.tmp"));
-    let mut file = std::fs::File::create(&beside)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&beside, folder.join(name))
+    let written = std::fs::File::create(&beside)
+        .and_then(|mut file| {
+            fill(&mut file)?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&beside, folder.join(name)));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
+
+    #[test]
+    fn a_disk_that_fills_halfway_leaves_the_old_layout() {
+        let folder = tempfile::tempdir().expect("a folder");
+        super::write(folder.path(), b"{\"a\": 1}").expect("written");
+        let failed = super::write_with(folder.path(), super::LAYOUT, |file| {
+            file.write_all(b"{\"a\"")?;
+            Err(std::io::ErrorKind::StorageFull.into())
+        });
+        assert!(failed.is_err());
+        let kept = std::fs::read(folder.path().join(super::LAYOUT)).expect("kept");
+        assert_eq!(kept, b"{\"a\": 1}");
+        assert!(!folder.path().join("layout.json.tmp").exists());
+    }
+
     #[test]
     fn the_layout_is_replaced_whole() {
         let folder = tempfile::tempdir().expect("a folder");

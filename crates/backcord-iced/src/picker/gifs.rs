@@ -25,6 +25,7 @@ use crate::{
     media::{Fit, Shot},
     pictures::Icon,
     style::rounded,
+    widgets::press::key_button,
 };
 
 /// The home's tiles' height, and how many placeholders a search shows
@@ -114,6 +115,26 @@ impl Gifs {
             Item::Term { name, .. } => name.clone(),
             Item::Placeholder | Item::Suggestions => return None,
         })
+    }
+
+    /// What the GIF at `index` is known by in any layout, and where that is
+    /// in this one.
+    pub(super) fn known(&self, index: usize) -> Option<kit::Known> {
+        match &self.grid.tiles.get(index)?.item {
+            Item::Gif { url, .. } => Some(self.grid.known(index, url.clone())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn again(&self, known: &kit::Known) -> Option<usize> {
+        let is = |item: &Item| matches!(item, Item::Gif { url, .. } if *url == known.1);
+        self.grid.again(known, is)
+    }
+
+    /// Whether the GIF at `index` is a favourite.
+    pub(super) fn favorite(&self, index: usize) -> bool {
+        let tile = self.grid.tiles.get(index);
+        tile.is_some_and(|tile| matches!(tile.item, Item::Gif { favorite: true, .. }))
     }
 }
 
@@ -378,6 +399,8 @@ impl Picker {
         if cx.state().gifs.view == GifView::Home {
             self.ask_close(cx)
         } else {
+            // Back, which may have the keys, goes: its search has them.
+            cx.request(Request::Focus(Focus::Id(super::kit::FIELD)));
             self.gifs_back(cx)
         }
     }
@@ -533,15 +556,17 @@ impl<'a> View<'a> {
                     (theme.sunken, theme.hover)
                 };
                 let ink = if on { theme.on_accent } else { theme.text };
-                button(
+                let words = label.clone();
+                let chip = button(
                     container(text(label).size(13).font(MEDIUM).color(ink))
                         .height(Length::Fill)
                         .align_y(Alignment::Center),
                 )
                 .padding([0, 10])
                 .height(26)
-                .on_press(press)
-                .style(crate::controls::lit_style(Some(rest), lit, 4.0))
+                .on_press(press.clone())
+                .style(crate::controls::lit_style(Some(rest), lit, 4.0));
+                key_button(words, theme.text, 4.0, Some(press), chip)
             };
             let mut chips = row![chip(
                 backcord_iced_kit::i18n::tr("All").to_owned(),
@@ -634,6 +659,7 @@ impl<'a> View<'a> {
             );
         }
         let hovered = picker.pointed() == Some(index);
+        let keyed = picker.keyed == Some(index);
         // The home's tiles are labelled over a dimmed picture, dimmer under
         // the pointer.
         let label = match item {
@@ -687,7 +713,7 @@ impl<'a> View<'a> {
             .on_press_maybe(pressable.then_some(Message::Picker(Event::Pick(index))))
             .style(|_, _| button::Style::default());
         let mut layers = stack![crate::widgets::come::swell(tile, 1.03)];
-        if picker.keyed == Some(index) {
+        if keyed {
             layers = layers.push(kit::ring(5.0, theme));
         }
         if let Item::Gif { favorite, .. } = item
@@ -703,6 +729,10 @@ impl<'a> View<'a> {
                 *favorite,
                 32.0,
                 20,
+                keyed.then(|| {
+                    let name = picker.gifs.as_ref().and_then(|tab| tab.named(index));
+                    kit::star_words(*favorite, name)
+                }),
                 Message::Picker(Event::Star(index)),
             );
             layers = layers.push(kit::pinned(
@@ -750,6 +780,8 @@ impl<'a> View<'a> {
                 theme.accent,
                 5.0,
             ));
+            let pressed = Message::Picker(Event::Collect(index));
+            let mark = key_button(tip.clone(), theme.text, 5.0, keyed.then_some(pressed), mark);
             layers = layers.push(kit::pinned(
                 tooltip(
                     mark,
@@ -774,17 +806,23 @@ impl<'a> View<'a> {
         let mut terms = row![].spacing(8);
         for term in &self.cx.state.gifs.suggestions {
             let (rest, lit) = (theme.sunken, theme.hover);
-            terms = terms.push(
-                button(
-                    container(text(term.clone()).size(14).font(MEDIUM).color(theme.text))
-                        .height(Length::Fill)
-                        .align_y(Alignment::Center),
-                )
-                .padding([0, 10])
-                .height(28)
-                .on_press(Message::Picker(Event::Term(term.clone())))
-                .style(crate::controls::lit_style(Some(rest), lit, 4.0)),
-            );
+            let press = Message::Picker(Event::Term(term.clone()));
+            let face = button(
+                container(text(term.clone()).size(14).font(MEDIUM).color(theme.text))
+                    .height(Length::Fill)
+                    .align_y(Alignment::Center),
+            )
+            .padding([0, 10])
+            .height(28)
+            .on_press(press.clone())
+            .style(crate::controls::lit_style(Some(rest), lit, 4.0));
+            terms = terms.push(key_button(
+                term.as_str(),
+                theme.text,
+                4.0,
+                Some(press),
+                face,
+            ));
         }
         column![
             text(backcord_iced_kit::i18n::tr(

@@ -338,11 +338,20 @@ async fn build_client(homeserver: &str, path: PathBuf, passphrase: &str) -> Resu
     if !url.username().is_empty() || url.password().is_some() {
         bail!("homeserver URLs must not contain credentials")
     }
+    // As the rest of BACKCORD connects: the window says how beside the saved
+    // session's reading, and the client keeps it for as long as it lives.
+    tokio::task::spawn_blocking(backcord_discord::net::wait_released).await?;
+    // The agent and the time the SDK gives a client of its own.
+    let http = backcord_discord::net::matrix_client(&url)
+        .user_agent("matrix-rust-sdk")
+        .timeout(Duration::from_secs(30))
+        .build()
+        .context("could not make the client that asks the homeserver")?;
     // Keep the URL checked above: a login response must not move BACKCORD to
     // another, possibly plain-HTTP, homeserver address. The session lock keeps
     // the stores to this process, so the SDK's cross-process lock, which
     // rewrites its lease in the crypto store every 50 ms, stays off.
-    Client::builder().homeserver_url(homeserver).respect_login_well_known(false).sqlite_store(path, Some(passphrase))
+    Client::builder().http_client(http).homeserver_url(homeserver).respect_login_well_known(false).sqlite_store(path, Some(passphrase))
         .cross_process_store_config(CrossProcessLockConfig::SingleProcess)
         .request_config(RequestConfig::new().timeout(Duration::from_secs(15)).retry_limit(1))
         .with_room_key_recipient_strategy(matrix_sdk_crypto::CollectStrategy::IdentityBasedStrategy)
@@ -352,4 +361,63 @@ async fn build_client(homeserver: &str, path: PathBuf, passphrase: &str) -> Resu
             backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
         })
         .build().await.map_err(|_| anyhow::anyhow!("could not open the Matrix client and encrypted stores; check the homeserver URL and preserve existing stores"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    use super::*;
+
+    /// A server that gives every request `answer`: its address, and the
+    /// first lines of the requests it had.
+    async fn answering(answer: String) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let had = Arc::new(Mutex::new(Vec::new()));
+        let keeps = had.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut head = vec![0u8; 8192];
+                let read = stream.read(&mut head).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&head[..read]).into_owned();
+                keeps
+                    .lock()
+                    .unwrap()
+                    .push(head.lines().next().unwrap_or_default().to_owned());
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        (address, had)
+    }
+
+    /// The SDK asks with BACKCORD's client: one of its own would follow the
+    /// homeserver to another server.
+    #[tokio::test]
+    async fn the_sdk_asks_with_backcords_client() {
+        let (elsewhere, sent_on) = answering(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_owned(),
+        )
+        .await;
+        let (homeserver, asked) = answering(format!(
+            "HTTP/1.1 307 X\r\nLocation: {elsewhere}/\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n"
+        ))
+        .await;
+        let folder = tempfile::tempdir().unwrap();
+        let client = build_client(&homeserver, folder.path().join("sdk"), "key")
+            .await
+            .unwrap();
+        assert!(client.matrix_auth().get_login_types().await.is_err());
+        assert!(
+            !asked.lock().unwrap().is_empty(),
+            "the homeserver was asked"
+        );
+        assert!(sent_on.lock().unwrap().is_empty(), "and no other");
+    }
 }

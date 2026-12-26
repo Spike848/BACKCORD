@@ -153,24 +153,34 @@ pub fn split_file(
     let folder = folder.join(format!("{:x}", crate::clock::now_ms()));
     std::fs::create_dir_all(&folder).map_err(failed)?;
     let mut input = std::fs::File::open(path).map_err(failed)?;
-    let mut written = Vec::new();
+    let outs: Vec<PathBuf> = (1..=parts)
+        .map(|number| folder.join(format!("{name}.{number:03}")))
+        .collect();
     let mut buffer = vec![0; 1024 * 1024];
-    for number in 1..=parts {
-        let out = folder.join(format!("{name}.{number:03}"));
-        let mut output = std::fs::File::create(&out).map_err(failed)?;
+    let written = outs.iter().try_for_each(|out| {
+        let mut output = std::fs::File::create(out)?;
         let mut left = part;
         while left > 0 {
             let want = usize::try_from(left.min(buffer.len() as u64)).unwrap_or(buffer.len());
-            let read = input.read(&mut buffer[..want]).map_err(failed)?;
+            let read = input.read(&mut buffer[..want])?;
             if read == 0 {
                 break;
             }
-            output.write_all(&buffer[..read]).map_err(failed)?;
+            output.write_all(&buffer[..read])?;
             left -= read as u64;
         }
-        written.push(out);
+        Ok::<_, std::io::Error>(())
+    });
+    if let Err(error) = written {
+        // The parts written would keep a full disk full.
+        for out in &outs {
+            let _ = std::fs::remove_file(out);
+        }
+        let _ = std::fs::remove_dir(&folder);
+        backcord_discord::kept_file::note(&folder, &error);
+        return Err(failed(error));
     }
-    Ok(written)
+    Ok(outs)
 }
 
 /// The largest ZIP whose card lists what's in it, with ZIP Preview on.
@@ -476,5 +486,18 @@ mod split_tests {
             "more than ten parts"
         );
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_split_that_fails_leaves_no_parts() {
+        let folder = tempfile::tempdir().unwrap();
+        // A folder opens and has a size, or doesn't open: it never reads.
+        let source = folder.path().join("video.mp4");
+        std::fs::create_dir(&source).unwrap();
+        let into = folder.path().join("parts");
+        assert!(super::split_file(&source, 1000, &into).is_err());
+        let left = std::fs::read_dir(&into).unwrap().flatten();
+        let files = left.flat_map(|made| std::fs::read_dir(made.path()).unwrap());
+        assert_eq!(files.count(), 0);
     }
 }

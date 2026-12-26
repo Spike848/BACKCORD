@@ -99,8 +99,8 @@ impl Tracker {
 
     /// Whether a MESSAGE_REACTION_ADD notifies this account: someone else's
     /// reaction to its message, in a DM unless its settings let all
-    /// reactions notify, from nobody it blocked, outside message requests,
-    /// and not in Do Not Disturb.
+    /// reactions notify, from nobody it blocked, outside message requests
+    /// and what's muted, and not in Do Not Disturb.
     pub(in crate::service) fn notifies_reaction(&self, reaction: &Value) -> bool {
         let user = reaction["user_id"].as_str().unwrap_or_default();
         let channel = reaction["channel_id"].as_str().unwrap_or_default();
@@ -124,6 +124,32 @@ impl Tracker {
                 .private
                 .iter()
                 .any(|private| private.id == channel && (private.request || private.spam))
+            && !self.place_muted(reaction["guild_id"].as_str(), channel)
+    }
+
+    /// Whether `channel`, a DM without `guild`, is muted: itself, or through
+    /// its server, its category, or for a thread its channel.
+    fn place_muted(&self, guild: Option<&str>, channel: &str) -> bool {
+        let Some(guild) = guild else {
+            return self.unreads.private_marks(channel).0;
+        };
+        if self.unreads.server_muted(guild) {
+            return true;
+        }
+        let Some(server) = self.servers.iter().find(|server| server.id == guild) else {
+            return false;
+        };
+        let muted =
+            |known: &ready::Channel| self.unreads.channel(guild, known, ready::Access::Join).0;
+        server.channel(channel).is_some_and(|known| {
+            muted(known)
+                || known.thread.is_some()
+                    && known
+                        .parent
+                        .as_deref()
+                        .and_then(|parent| server.channel(parent))
+                        .is_some_and(muted)
+        })
     }
 }
 
@@ -395,6 +421,35 @@ mod tests {
         let own = tracker.verdict(&said(402, "11", "1", false, "deploy"));
         assert!(own.keyword && !own.notify);
         set(NotifyRules::default());
+    }
+
+    #[test]
+    fn reactions_in_a_muted_place_notify_of_nothing() {
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [{"id": "10", "properties": {"name": "Test"}, "channels": [
+                {"id": "4", "type": 4, "position": 0},
+                {"id": "11", "type": 0, "position": 0},
+                {"id": "12", "type": 0, "position": 1, "parent_id": "4"},
+            ]}],
+            "user_guild_settings": {"entries": [
+                {"guild_id": "10", "channel_overrides": [{"channel_id": "4", "muted": true}]},
+                {"guild_id": null, "channel_overrides": [{"channel_id": "50", "muted": true}]},
+            ]},
+        });
+        let tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let notifies = |channel: &str, guild: Option<&str>| {
+            let mut data = json!({"user_id": "2", "channel_id": channel, "message_id": "9",
+                "message_author_id": "1", "emoji": {"name": "👍", "id": null}});
+            if let Some(guild) = guild {
+                data["guild_id"] = json!(guild);
+            }
+            tracker.notifies_reaction(&data)
+        };
+        assert!(notifies("11", Some("10")));
+        assert!(!notifies("12", Some("10")), "its category is muted");
+        assert!(notifies("40", None));
+        assert!(!notifies("50", None));
     }
 
     #[test]

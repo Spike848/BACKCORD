@@ -13,19 +13,19 @@
 //! Live worker sharing a camera hears it through [`ENV`].
 
 use std::sync::{
-    Arc, Mutex, OnceLock,
+    Mutex, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
 
 use crate::{camera::Sink, picture::I420};
 
 static ON: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
-/// The picture shown with no face, when one was chosen, and how many
-/// times it changed, so a picture made of it is made again.
-static PICTURE: Mutex<Option<Arc<image::RgbaImage>>> = Mutex::new(None);
+/// How many times the picture shown with no face changed, so a mark made of
+/// it is made again.
 static PICTURE_TURN: AtomicU64 = AtomicU64::new(0);
 
-/// Where that picture is, for a stream worker.
+/// Where that picture is, when one was chosen. It's read as a camera first
+/// needs it, and kept only at the camera's size: whole it takes up to 64 MB.
 static PICTURE_PATH: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
 /// Set to `1` for a stream worker started while it's on.
@@ -77,33 +77,44 @@ pub fn picture_path() -> Option<std::path::PathBuf> {
 }
 
 /// The picture shown in place of the camera's with no face: the file at
-/// `path`, or BACKCORD's mark for none.
+/// `path`, or BACKCORD's mark for none. One that doesn't read is refused.
 pub fn set_picture(path: Option<&std::path::Path>) -> Result<(), String> {
-    let picture = match path {
-        Some(path) => {
-            let mut reader = image::ImageReader::open(path)
-                .map_err(|error| format!("The picture couldn't be opened: {error}"))?
-                .with_guessed_format()
-                .map_err(|error| format!("The picture couldn't be read: {error}"))?;
-            let mut limits = image::Limits::default();
-            limits.max_image_width = Some(PICTURE_SIDE);
-            limits.max_image_height = Some(PICTURE_SIDE);
-            reader.limits(limits);
-            let decoded = reader
-                .decode()
-                .map_err(|error| format!("The picture couldn't be read: {error}"))?;
-            Some(Arc::new(decoded.to_rgba8()))
-        }
-        None => None,
-    };
-    *PICTURE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = picture;
+    if let Some(path) = path {
+        read_picture(path)?;
+    }
     *PICTURE_PATH
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = path.map(Into::into);
     PICTURE_TURN.fetch_add(1, Ordering::Relaxed);
     Ok(())
+}
+
+fn read_picture(path: &std::path::Path) -> Result<image::RgbaImage, String> {
+    let mut reader = image::ImageReader::open(path)
+        .map_err(|error| format!("The picture couldn't be opened: {error}"))?
+        .with_guessed_format()
+        .map_err(|error| format!("The picture couldn't be read: {error}"))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(PICTURE_SIDE);
+    limits.max_image_height = Some(PICTURE_SIDE);
+    reader.limits(limits);
+    let decoded = reader
+        .decode()
+        .map_err(|error| format!("The picture couldn't be read: {error}"))?;
+    Ok(decoded.into_rgba8())
+}
+
+/// The mark `width` by `height`, of the picture at `path` when one was
+/// chosen; BACKCORD's own when that was deleted since.
+fn mark_from(width: u32, height: u32, path: Option<&std::path::Path>) -> Planes {
+    let picture = path.and_then(|path| {
+        read_picture(path)
+            .inspect_err(|error| {
+                tracing::warn!(error, "Hide My Eyes shows its mark instead of the picture");
+            })
+            .ok()
+    });
+    mark(width, height, picture.as_ref())
 }
 
 /// pico's cascade: trees of a depth, each internal node comparing two
@@ -533,11 +544,8 @@ impl Hider {
                 (planes.width, planes.height) == (picture.width, picture.height) && *made == turn
             });
             if !fits {
-                let chosen = PICTURE
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .clone();
-                self.mark = Some((mark(picture.width, picture.height, chosen.as_deref()), turn));
+                let made = mark_from(picture.width, picture.height, picture_path().as_deref());
+                self.mark = Some((made, turn));
             }
             if let Some((planes, _)) = &self.mark {
                 sink(&planes.picture());
@@ -614,6 +622,8 @@ pub fn hiding(mut sink: Sink) -> Sink {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     #[test]
@@ -771,5 +781,13 @@ mod tests {
         let (luma, _, v) = yuv(255, 0, 0);
         assert!(made.y.iter().all(|value| *value == luma));
         assert!(made.v.iter().all(|value| *value == v));
+
+        // Read from its file as a camera needs it; deleted since, the mark.
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("red.png");
+        red.save(&file).unwrap();
+        assert_eq!(mark_from(8, 8, Some(&file)).y, made.y);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(mark_from(8, 8, Some(&file)).y, mark(8, 8, None).y);
     }
 }

@@ -142,9 +142,13 @@ mod tests {
     #[test]
     fn ends_a_program_with_what_it_started() {
         use std::process::{Command, Stdio};
+        let ping = crate::system_program::system("ping.exe");
         let mut shell = Command::new(crate::system_program::system("cmd.exe"))
-            .args(["/D", "/C", "ping -n 60 127.0.0.1"])
+            .args(["/D", "/C"])
+            .arg(format!("{} -n 60 127.0.0.1", ping.display()))
+            .stdin(Stdio::null())
             .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .expect("it starts");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -153,11 +157,16 @@ mod tests {
             if ids.len() > 1 {
                 break ids;
             }
-            assert!(std::time::Instant::now() < deadline, "it starts ping");
+            if std::time::Instant::now() >= deadline {
+                end(shell.id());
+                panic!("it doesn't start ping");
+            }
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
         end(shell.id());
         assert_eq!(shell.wait().expect("it ended").code(), Some(1));
+        // Windows may list an ended program while a handle to it is open.
+        drop(shell);
         while running().iter().any(|program| ids.contains(&program.id)) {
             assert!(std::time::Instant::now() < deadline, "what it started ends");
             std::thread::sleep(std::time::Duration::from_millis(20));

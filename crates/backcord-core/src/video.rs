@@ -276,7 +276,8 @@ impl<'a> Video<'a> {
     }
 
     /// As [`Self::open`], saying why when it can't. Pictures up to 1080p decode
-    /// on four threads at most, larger ones on eight.
+    /// on four threads at most, larger ones on eight; AV1 on three, and four at
+    /// 4K.
     pub fn try_open(source: impl Source + 'a, sound: bool) -> Result<Self, Unplayable> {
         Self::open_on(source, sound, None)
     }
@@ -1302,5 +1303,176 @@ mod tests {
         let mut silent = Video::open(std::io::Cursor::new(&data[..]), false).unwrap();
         assert_eq!(silent.decode_sound().unwrap(), None);
         assert_eq!(timeline(&mut silent).0, pictures);
+    }
+
+    /// Threads change how soon AV1's pictures come, never what they are or
+    /// when they show.
+    #[test]
+    fn av1_pictures_are_the_same_on_any_number_of_threads() {
+        for name in ["gif-av1.mp4", "gif-av1-10bit.mp4"] {
+            let data = fixture(name);
+            let drawn = |threads: usize| {
+                let source = std::io::Cursor::new(&data[..]);
+                let mut video = Video::open_with(source, false, threads).unwrap();
+                let (width, height) = (video.width, video.height);
+                let mut drawn = Vec::new();
+                while let Next::Picture(time) = video.decode().unwrap() {
+                    let mut rgba = vec![0; width as usize * height as usize * 4];
+                    video.picture(&mut rgba, width, height).unwrap();
+                    drawn.push((time, rgba));
+                }
+                drawn
+            };
+            let one = drawn(1);
+            assert_eq!(one.len(), 10, "{name}");
+            for threads in [2, 3, 8] {
+                assert!(drawn(threads) == one, "{name} on {threads} threads");
+            }
+        }
+    }
+
+    /// How long the files [`measure_video_files`] makes last.
+    const MEASURED_SECONDS: u32 = 5;
+
+    /// Makes a 1080p file with ffmpeg at `path`: detail that moves, under
+    /// film grain, `rate` pictures a second.
+    fn make_measured(path: &std::path::Path, rate: u32, codec: &[&str]) {
+        let ffmpeg = std::env::var_os("BACKCORD_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+        let source = format!(
+            "mandelbrot=s=1920x1080:r={rate}:end_scale=0.05,noise=alls=15:allf=t,format=yuv420p"
+        );
+        let pictures = (rate * MEASURED_SECONDS).to_string();
+        let bits = if rate > 30 { "12M" } else { "8M" };
+        let made = std::process::Command::new(ffmpeg)
+            .args([
+                "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", &source,
+            ])
+            .args(["-frames:v", &pictures, "-g", "120", "-b:v", bits])
+            .args(codec)
+            .arg(path)
+            .status()
+            .expect("ffmpeg, in the PATH or at BACKCORD_FFMPEG");
+        assert!(made.success(), "ffmpeg couldn't make {}", path.display());
+    }
+
+    /// Plays `data` to its end, drawing each picture with `draw`, at the
+    /// file's own pace or as fast as it goes, and prints what it took.
+    fn measure(
+        what: &str,
+        data: &[u8],
+        rate: u32,
+        draw: bool,
+        paced: bool,
+        cards: Option<&'static CardFunctions>,
+    ) {
+        let cpu = || crate::quiet_call::cpu_time().expect("the processor time");
+        let memory = || crate::memory_ceiling::read().expect("the memory").now;
+        let mib = |now: u64, before: u64| (now as f64 - before as f64) / f64::from(1 << 20);
+        let (cpu_before, memory_before) = (cpu(), memory());
+        let mut most = memory_before;
+        let mut video = Video::open_on(std::io::Cursor::new(data), false, cards).unwrap();
+        let mut rgba = vec![0; video.width as usize * video.height as usize * 4];
+        let mut pictures = 0;
+        let began = std::time::Instant::now();
+        while let Next::Picture(_) = video.decode().unwrap() {
+            if draw {
+                let (width, height) = (video.width, video.height);
+                video.picture(&mut rgba, width, height).unwrap();
+            }
+            pictures += 1;
+            if pictures % 15 == 0 {
+                most = most.max(memory());
+            }
+            if paced {
+                let due = std::time::Duration::from_secs(1) * pictures / rate;
+                std::thread::sleep(due.saturating_sub(began.elapsed()));
+            }
+        }
+        let took = began.elapsed().as_secs_f64();
+        let busy = (cpu() - cpu_before).as_secs_f64();
+        // Asked for the card, whether it decoded to the end.
+        let on = match cards {
+            Some(_) if video.fall_back() => "card",
+            _ => "processor",
+        };
+        drop((video, rgba));
+        // glibc's free pages go back, to see what the decoder itself kept.
+        if cfg!(not(windows)) {
+            crate::memory::trim();
+        }
+        eprintln!(
+            "  {what:<16} {on:<9} {:>6.0} pictures a second, {:>6.2} ms of processor time each ({:>5.1}% of a core), {:>+7.1} MiB at most, {:>+6.1} MiB once closed",
+            f64::from(pictures) / took,
+            busy * 1000.0 / f64::from(pictures),
+            busy / took * 100.0,
+            mib(most, memory_before),
+            mib(memory(), memory_before),
+        );
+        assert_eq!(pictures, rate * MEASURED_SECONDS, "{what}: every picture");
+    }
+
+    /// Pictures a second, processor time and memory of 1080p files, which
+    /// ffmpeg makes first. They stay in the folder BACKCORD_VIDEO_BENCH names,
+    /// for another build or Windows to play the same ones.
+    /// `cargo test --profile measure -p backcord-core --lib measure_video_files -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement, which needs ffmpeg"]
+    fn measure_video_files() {
+        let temporary = tempfile::tempdir().unwrap();
+        let folder = std::env::var_os("BACKCORD_VIDEO_BENCH")
+            .map_or_else(|| temporary.path().to_owned(), std::path::PathBuf::from);
+        std::fs::create_dir_all(&folder).unwrap();
+        // AV1 in one tile, which a single thread decodes, and in four.
+        let codecs: [(&str, &str, &[&str]); 4] = [
+            ("av1", "mp4", &["-c:v", "libsvtav1", "-preset", "10"]),
+            (
+                "av1-tiles",
+                "mp4",
+                &[
+                    "-c:v",
+                    "libsvtav1",
+                    "-preset",
+                    "10",
+                    "-svtav1-params",
+                    "tile-columns=2",
+                ],
+            ),
+            ("h264", "mp4", &["-c:v", "libx264", "-preset", "veryfast"]),
+            (
+                "vp9",
+                "webm",
+                &[
+                    "-c:v",
+                    "libvpx-vp9",
+                    "-deadline",
+                    "realtime",
+                    "-cpu-used",
+                    "8",
+                ],
+            ),
+        ];
+        for (name, extension, codec) in codecs {
+            for rate in [30, 60] {
+                let path = folder.join(format!("{name}-1080p{rate}.{extension}"));
+                if !path.exists() {
+                    make_measured(&path, rate, codec);
+                }
+                let data = std::fs::read(&path).unwrap();
+                eprintln!("{name} 1080p{rate}, {} kB", data.len() / 1000);
+                measure("decoded", &data, rate, false, false, None);
+                measure("and drawn", &data, rate, true, false, None);
+                measure("at its own pace", &data, rate, true, true, None);
+                #[cfg(windows)]
+                for paced in [false, true].into_iter().filter(|_| name == "h264") {
+                    let what = if paced {
+                        "at its own pace"
+                    } else {
+                        "and drawn"
+                    };
+                    let cards = Some(crate::decode::cards_for_tests());
+                    measure(what, &data, rate, true, paced, cards);
+                }
+            }
+        }
     }
 }

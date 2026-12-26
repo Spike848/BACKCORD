@@ -260,9 +260,7 @@ async fn keep_made(
         let made = make()?;
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
         // Whole or not at all, and never over a font the window has mapped.
-        let part = built.with_extension("part");
-        std::fs::write(&part, &made).map_err(|error| error.to_string())?;
-        std::fs::rename(&part, &built).map_err(|error| error.to_string())?;
+        crate::small_tools::write_whole(&built, &made).map_err(|error| error.to_string())?;
         Ok(built)
     })
     .await

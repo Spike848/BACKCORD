@@ -33,9 +33,9 @@ pub use pictures::{
     picture_scale, set_picture_scale, set_unlock_embeds,
 };
 pub use text::{
-    CustomEmoji, Mention, MentionTarget, TimestampFormat, colors, custom_emoji, date, emoji,
-    render_timestamps, same_emoji, set_floor_relative, set_italian_dates, set_keep_image_links,
-    set_timestamp_format, timestamp,
+    CustomEmoji, LanguageWords, Mention, MentionTarget, TimestampFormat, colors, custom_emoji,
+    date, emoji, render_timestamps, same_emoji, set_floor_relative, set_italian_dates,
+    set_keep_image_links, set_language_words, set_timestamp_format, timestamp,
 };
 
 use names::author_name;

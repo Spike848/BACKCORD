@@ -12,7 +12,10 @@ use crate::chat::{
     OccurrenceChange, Permission, RsvpStep, ServerEvent,
 };
 
-use super::event_calendar::{CalendarSite, calendar_link, occurrences};
+use super::{
+    event_calendar::{CalendarSite, calendar_link, occurrences},
+    polls::UNSENT,
+};
 
 /// How many occurrences of a recurring event "Events in series" lists.
 pub const SERIES_SHOWN: usize = 5;
@@ -117,6 +120,8 @@ pub struct EventForm {
     /// How the event changed repeats and when it starts (Unix seconds),
     /// before any change here.
     was: Option<(EventRepeat, i64)>,
+    /// A field was changed since the form opened.
+    written: bool,
 }
 
 /// What's done in the Events dialog.
@@ -223,6 +228,18 @@ impl EventsDialog {
         self.server.strip_prefix("discord:").unwrap_or(&self.server)
     }
 
+    /// Holds back what would drop a form with something written in it, the
+    /// first time since it was, saying so. One on its way to Discord isn't
+    /// held.
+    fn held(&mut self) -> bool {
+        let written = matches!(&self.page, EventsPage::Form(form) if form.written);
+        if self.busy || !written || self.error.as_deref() == Some(UNSENT) {
+            return false;
+        }
+        self.error = Some(UNSENT.to_owned());
+        true
+    }
+
     /// No answer can come any more: what was asked fails with why, and an
     /// event being written stays, to be saved again.
     pub(super) fn stopped(&mut self) {
@@ -264,7 +281,10 @@ impl Application {
         let action = match action {
             EventsAction::Open(server) => return self.open_events(server),
             EventsAction::Close => {
-                self.state.events_dialog = None;
+                let dialog = &mut self.state.events_dialog;
+                if !dialog.as_mut().is_some_and(EventsDialog::held) {
+                    *dialog = None;
+                }
                 return vec![];
             }
             EventsAction::StartFromPrompt { server, event } => {
@@ -311,6 +331,13 @@ impl Application {
             | EventsAction::EndOnLeave(_) => return vec![],
             EventsAction::Back => {
                 self.edit_events(|dialog| {
+                    // From the form's first step it goes with what was
+                    // written; from the others, a step back.
+                    let leaves = matches!(&dialog.page, EventsPage::Form(form)
+                        if !form.confirming && (form.step == 0 || form.occurrence.is_some()));
+                    if leaves && dialog.held() {
+                        return;
+                    }
                     dialog.error = None;
                     dialog.page = match std::mem::replace(&mut dialog.page, EventsPage::List) {
                         EventsPage::Form(mut form) if form.confirming => {
@@ -379,8 +406,9 @@ impl Application {
             EventsAction::EditOccurrence { event, original }
             | EventsAction::CancelOccurrence { event, original }
             | EventsAction::Restore { event, original }
-                if found(self, &event)
-                    .is_none_or(|known| !self.may_manage_event(&server, &known)) =>
+                if dialog.busy
+                    || found(self, &event)
+                        .is_none_or(|known| !self.may_manage_event(&server, &known)) =>
             {
                 let _ = original;
                 return vec![];
@@ -571,6 +599,7 @@ impl Application {
                 });
                 return vec![];
             }
+            EventsAction::Edit(_) if dialog.busy => return vec![],
             EventsAction::Edit(id) => {
                 let Some(event) =
                     found(self, &id).filter(|event| self.may_manage_event(&server, event))
@@ -607,6 +636,7 @@ impl Application {
                             form.room = None;
                         }
                         form.set(field);
+                        form.written = true;
                         dialog.error = None;
                     }
                 });
@@ -679,7 +709,9 @@ impl Application {
                 }
             }
             EventsAction::Start(id) | EventsAction::End(id) | EventsAction::Cancel(id)
-                if found(self, &id).is_none_or(|event| !self.may_manage_event(&server, &event)) =>
+                if dialog.busy
+                    || found(self, &id)
+                        .is_none_or(|event| !self.may_manage_event(&server, &event)) =>
             {
                 return vec![];
             }
@@ -756,13 +788,20 @@ impl Application {
             .map(|event| (event, now >= event.start))
     }
 
-    fn start_from_prompt(&self, server: &str, event: String) -> Vec<Effect> {
-        let startable = self.server_events(server).iter().any(|known| {
-            known.id == event && !known.active && self.may_manage_event(server, known)
-        });
-        if !startable || self.state.preview {
+    fn start_from_prompt(&mut self, server: &str, event: String) -> Vec<Effect> {
+        let startable = self
+            .server_events(server)
+            .iter()
+            .find(|known| {
+                known.id == event && !known.active && self.may_manage_event(server, known)
+            })
+            .map(|known| (event.clone(), known.start));
+        // The prompt stays until the gateway says it started: a second press
+        // meanwhile asks nothing more.
+        if startable.is_none() || startable == self.state.event_starting || self.state.preview {
             return vec![];
         }
+        self.state.event_starting = startable;
         let guild = server.strip_prefix("discord:").unwrap_or(server).to_owned();
         vec![Effect::Backend(Command::Discord(DiscordCommand::Events(
             EventsCommand::Status {
@@ -938,6 +977,27 @@ impl Application {
     }
 
     pub(super) fn events_answered(&mut self, answer: EventsAnswer) -> Vec<Effect> {
+        if let EventsAnswer::Changed {
+            guild,
+            event,
+            result: Err(error),
+        } = &answer
+        {
+            // Start Event in the channel list can be pressed again.
+            self.state
+                .event_starting
+                .take_if(|(starting, _)| Some(&*starting) == event.as_ref());
+            // Asked from there, on leaving a call, or in a dialog closed
+            // since: it has no dialog to show in.
+            if self
+                .state
+                .events_dialog
+                .as_ref()
+                .is_none_or(|dialog| dialog.guild() != guild)
+            {
+                self.state.notice = Some(error.clone());
+            }
+        }
         let Some(dialog) = self.state.events_dialog.as_mut() else {
             return vec![];
         };

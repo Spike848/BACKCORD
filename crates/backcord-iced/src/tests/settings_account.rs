@@ -748,6 +748,9 @@ fn a_language_chosen_is_kept_by_its_locale_code() {
     open(&mut app, Section::Language);
     assert!(shows(&app, "SELECT A LANGUAGE"));
     assert!(shows(&app, "English, US"));
+    for partial in backcord_iced_kit::i18n::Language::PARTIAL {
+        assert!(!shows(&app, partial.native()), "{partial:?} isn't whole");
+    }
     assert_eq!(app.layout.prefs.language, None, "the system's until chosen");
     interact(&mut app, |ui| {
         ui.click("Italiano").expect("Italian");

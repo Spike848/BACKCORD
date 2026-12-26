@@ -23,7 +23,7 @@ use crate::quests::{Quest, QuestAnswer, QuestAsk, QuestList, QuestStatus, Reward
 /// How often a heartbeat goes while the game runs: within the two minutes
 /// Discord counts at once.
 const BEAT_EVERY: Duration = Duration::from_secs(60);
-/// How often what runs is looked at again.
+/// How often what runs is looked at again while a quest has heartbeats.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 /// Discord's code for a claim of a reward this account already claimed.
 const ALREADY_CLAIMED: u64 = 260_010;
@@ -408,7 +408,9 @@ async fn beat(
                 Err(RecvError::Closed) => return,
             },
             changed = detected.changed(), if detecting => detecting = changed.is_ok(),
-            _ = look.tick() => {}
+            // Only for the next heartbeat of a quest that has them: what
+            // starts one is told above.
+            _ = look.tick(), if !beating.is_empty() => {}
         }
         let game = detected
             .borrow()

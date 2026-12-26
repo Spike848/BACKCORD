@@ -396,6 +396,27 @@ fn the_window_says_the_settings_cant_be_saved_until_they_are() {
 }
 
 #[test]
+fn the_window_says_the_disk_is_full_but_not_over_the_settings_notice() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    let (full, unsaved) = (
+        crate::layout::Recovered::Full.words(),
+        crate::layout::Recovered::Unsaved.words(),
+    );
+    let heard = |app: &mut crate::app::App, heard| {
+        let _ = app.update(crate::app::Message::Shell(crate::shell::Event::Heard(
+            heard,
+        )));
+    };
+    heard(&mut app, crate::desktop::Heard::DiskFull);
+    assert!(shows(&app, full));
+    heard(&mut app, crate::desktop::Heard::SettingsUnsaved(true));
+    assert!(shows(&app, unsaved) && !shows(&app, full));
+    heard(&mut app, crate::desktop::Heard::DiskFull);
+    assert!(shows(&app, unsaved) && !shows(&app, full));
+}
+
+#[test]
 #[cfg(not(feature = "matrix"))]
 fn the_sign_in_screen_says_the_gpu_failed_until_dismissed() {
     let folder = tempfile::tempdir_in(local()).expect("test folder");

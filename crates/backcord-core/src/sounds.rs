@@ -378,6 +378,7 @@ pub fn soundpad(
                     backcord_discord::soundpad::over(turn)
                 });
             }
+            backcord_discord::soundpad::played_here(turn);
         });
     if let Err(error) = started {
         tracing::warn!(%error, "could not start a SoundPad sound");

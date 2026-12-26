@@ -115,6 +115,9 @@ pub struct ServerSettings {
     pub refused: u8,
     /// Delete Server's or Transfer Ownership's dialog, while open.
     pub ownership: Option<Ownership>,
+    /// What the page lists changed elsewhere and is being fetched anew;
+    /// true once it changed again since it was asked for.
+    following: Option<bool>,
 }
 
 /// How many times in a row leaving with unsaved changes shakes the bar
@@ -282,7 +285,7 @@ impl ServerSettings {
             }
             Some(Page::Emoji(page)) => failed |= page.stopped(),
             Some(Page::Stickers(page)) => failed |= page.stopped(),
-            Some(Page::Bans(page)) => page.stopped(),
+            Some(Page::Bans(page)) => failed |= page.stopped(),
             Some(Page::AutoMod(page)) => page.stopped(),
             Some(Page::AuditLog(page)) => page.refused(),
             Some(Page::Members(page)) => {
@@ -370,6 +373,57 @@ impl ServerSettings {
                 ask.error = Some(error());
             }
             _ => {}
+        }
+    }
+
+    /// Whether the page shows a list of `section`'s, which it follows as
+    /// it changes elsewhere.
+    fn follows(&self, section: SettingsSection) -> bool {
+        match &self.page {
+            // Its checklist counts AutoMod's rules.
+            Some(Page::Safety(page)) => section == SettingsSection::AutoMod && page.community(),
+            Some(_) => self.section == section,
+            None => false,
+        }
+    }
+
+    /// Whether Discord has nothing of the page's to answer, so a list
+    /// fetched anew can't be older than what it says next.
+    fn settled(&self) -> bool {
+        !self.saving
+            && match &self.page {
+                Some(Page::Webhooks(page)) => !page.busy,
+                Some(Page::AutoMod(page)) => page.settled(),
+                _ => true,
+            }
+    }
+
+    /// Takes in the page as it now stands, changed elsewhere; what was
+    /// written on it stays.
+    fn follow(&mut self, page: ServerSettingsPage) {
+        match (&mut self.page, page) {
+            (Some(Page::Safety(page)), ServerSettingsPage::AutoMod(rules)) => {
+                page.automod = Some(automod::enabled(&rules));
+            }
+            (Some(Page::AutoMod(page)), ServerSettingsPage::AutoMod(rules)) => page.follow(rules),
+            (Some(Page::Webhooks(page)), ServerSettingsPage::Webhooks(hooks)) => {
+                page.follow(hooks);
+            }
+            (Some(Page::Invites(page)), ServerSettingsPage::Invites { invites, settings }) => {
+                page.take(invites);
+                page.settings = settings;
+            }
+            (Some(Page::WelcomeScreen(page)), ServerSettingsPage::WelcomeScreen(screen)) => {
+                page.follow(screen);
+            }
+            (Some(Page::Onboarding(page)), ServerSettingsPage::Onboarding(setup)) => {
+                page.follow(setup);
+            }
+            _ => {}
+        }
+        // A draft that went with what it was of holds nothing back.
+        if self.refused > 0 && !self.unsaved() && !self.changed() {
+            self.edited();
         }
     }
 
@@ -611,6 +665,7 @@ impl Application {
             nudge: 0,
             refused: 0,
             ownership: None,
+            following: None,
         });
         effects.extend(load(server, section));
         effects
@@ -647,6 +702,7 @@ impl Application {
             nudge: 0,
             refused: 0,
             ownership: None,
+            following: None,
         });
         effects.extend(query.map(|query| {
             Effect::Backend(Command::Discord(DiscordCommand::AuditLog { server, query }))
@@ -694,6 +750,7 @@ impl Application {
         settings.section = section;
         settings.ownership = None;
         settings.page = None;
+        settings.following = None;
         settings.reading = None;
         settings.error = None;
         effects.extend(load(server, section));
@@ -733,6 +790,24 @@ impl Application {
         section: SettingsSection,
         result: Result<ServerSettingsPage, String>,
     ) -> Vec<Effect> {
+        // The page shown, fetched anew as it changed elsewhere. One that
+        // changed again since, or while Discord takes a change of its own,
+        // may be out of date already, and is asked for again.
+        if let Some(settings) = self.state.server_settings.as_mut()
+            && settings.server == server
+            && settings.follows(section)
+            && let Some(again) = settings.following.take()
+        {
+            if again || !settings.settled() {
+                settings.following = Some(false);
+                return follow(server, section);
+            }
+            // The page stands as it was when Discord doesn't send it.
+            if let Ok(page) = result {
+                settings.follow(page);
+            }
+            return vec![];
+        }
         // A Community server's Safety Setup counts AutoMod's rules on its
         // checklist.
         if section == SettingsSection::AutoMod
@@ -1110,24 +1185,15 @@ impl Application {
             BanInput::Retry => page.retry(),
             BanInput::Page(to) => page.go(to).map(BansAction::More),
             BanInput::Open(user) => {
-                if page.bans.iter().any(|ban| ban.user.id == user) {
-                    page.close();
-                    page.open = Some(user);
-                }
+                page.show(user);
                 None
             }
             BanInput::Close => {
                 page.close();
                 None
             }
-            BanInput::Unban => {
-                let user = page.open.clone().filter(|_| may_unban && !page.unbanning);
-                if user.is_some() {
-                    page.unbanning = true;
-                    page.open_error = None;
-                }
-                user.map(BansAction::Unban)
-            }
+            BanInput::Unban if may_unban => page.lift().map(BansAction::Unban),
+            BanInput::Unban => None,
         };
         action
             .map(|action| {
@@ -1208,22 +1274,12 @@ impl Application {
     }
 
     pub(super) fn unbanned(&mut self, server: String, user: String, result: Result<(), String>) {
-        let Some(page) = self.bans_page(&server) else {
-            return;
+        // One put away meanwhile, or with the page, says why as a notice.
+        let result = match self.bans_page(&server) {
+            Some(page) => page.lifted(&user, result),
+            None => result,
         };
-        match result {
-            Ok(()) => {
-                let ban = page.bans.iter().find(|ban| ban.user.id == user).cloned();
-                if let Some(ban) = ban {
-                    page.follow(ban, false);
-                }
-            }
-            Err(error) if page.open.as_ref() == Some(&user) => {
-                page.unbanning = false;
-                page.open_error = Some(error);
-            }
-            Err(_) => {}
-        }
+        self.refused_after_leaving(result);
     }
 
     /// A ban made or lifted, for an open Bans.
@@ -1550,6 +1606,7 @@ impl Application {
         if let Some(dialog) = &mut self.state.events_dialog {
             dialog.stopped();
         }
+        self.state.event_starting = None;
     }
 
     /// Sends what changed, as the bar's Save Changes does.
@@ -1680,6 +1737,37 @@ impl Application {
         }
     }
 
+    /// What a page of a server's settings lists changed elsewhere: an open
+    /// one is fetched anew, once for the changes made meanwhile.
+    pub(super) fn server_settings_stale(
+        &mut self,
+        server: &str,
+        section: SettingsSection,
+    ) -> Vec<Effect> {
+        let Some(settings) = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.server == server && settings.follows(section))
+        else {
+            return vec![];
+        };
+        if let Some(again) = &mut settings.following {
+            *again = true;
+            return vec![];
+        }
+        settings.following = Some(false);
+        follow(server.to_owned(), section)
+    }
+
+    /// The Welcome Screen and Onboarding have no event of their own:
+    /// GUILD_UPDATE comes as one changes, without what it now is.
+    pub(super) fn welcome_stale(&mut self, server: &str) -> Vec<Effect> {
+        let mut effects = self.server_settings_stale(server, SettingsSection::WelcomeScreen);
+        effects.extend(self.server_settings_stale(server, SettingsSection::Onboarding));
+        effects
+    }
+
     /// Keeps the open settings to what this account may still change, as
     /// a new snapshot says: they close once it may change nothing, or the
     /// server is gone, and the page follows a name or icon changed
@@ -1784,15 +1872,12 @@ impl Application {
             } else {
                 &known.text_channels
             };
-            let mut found: Vec<_> = channels
+            // In the sidebar's order, as the server keeps them.
+            return channels
                 .iter()
                 .filter(|channel| {
                     voice || any_text || (channel.forum.is_none() && !channel.announcement)
                 })
-                .collect();
-            found.sort_by_key(|channel| (channel.position, channel.id.clone()));
-            return found
-                .into_iter()
                 .map(|channel| (channel.id.clone(), channel.name.clone()))
                 .collect();
         }
@@ -1994,6 +2079,13 @@ impl Application {
             },
         ))]
     }
+}
+
+/// Asks Discord for the page open again, as it changed elsewhere.
+fn follow(server: String, section: SettingsSection) -> Vec<Effect> {
+    vec![Effect::Backend(Command::Discord(
+        DiscordCommand::FollowServerSettings { server, section },
+    ))]
 }
 
 /// Asks Discord for a page.

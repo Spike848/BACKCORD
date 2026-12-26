@@ -122,6 +122,11 @@ pub(crate) fn config() -> Result<Arc<ClientConfig>, rustls::Error> {
     Ok(CONFIG.get_or_init(|| config).clone())
 }
 
+/// For the tests of what else speaks TLS: a server with the certificate
+/// below.
+#[cfg(test)]
+pub(crate) use tests::server as test_server;
+
 #[cfg(test)]
 mod tests {
     use base64::Engine;
@@ -170,7 +175,7 @@ mod tests {
         )
     }
 
-    fn server() -> TlsAcceptor {
+    pub(crate) fn server() -> TlsAcceptor {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let key = base64::engine::general_purpose::STANDARD
             .decode(KEY)

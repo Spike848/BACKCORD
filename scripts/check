@@ -60,12 +60,15 @@ run() {
 }
 
 clippy=(cargo clippy --locked "${profile[@]}" --all-targets)
-steps=(fmt doc-links font-notices usage-report audit clippy test build smoke fake-discord)
+steps=(fmt doc-links font-notices winget-manifest update-file usage-report windows-tests audit clippy test build smoke fake-discord)
 
 run fmt cargo fmt --all -- --check
 run doc-links scripts/check-doc-links
 run font-notices python3 testing/test_font_notices.py
+run winget-manifest python3 testing/test_winget_manifest.py
+run update-file python3 testing/test_update_file.py
 run usage-report python3 testing/test_usage_report.py
+run windows-tests python3 testing/test_windows_tests.py
 # The crates in Cargo.lock with a known hole; .cargo/audit.toml has the
 # exceptions.
 if command -v cargo-audit >/dev/null; then

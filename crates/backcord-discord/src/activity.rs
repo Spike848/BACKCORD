@@ -570,6 +570,15 @@ pub(crate) fn note_instance(data: &Value) {
     );
 }
 
+/// A new session hears every instance there is: those kept from before, some
+/// of which ended while nobody listened, go.
+pub(crate) fn forget_instances() {
+    INSTANCES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
+
 /// The instance of `application` in `channel` this account is in (by its
 /// gateway session), or else one heard since `since`, as launching it
 /// joins that one.
@@ -722,6 +731,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// One that ended while BACKCORD was disconnected was kept for good.
+    #[test]
+    fn a_new_session_forgets_the_activities_of_the_one_before() {
+        let since = std::time::Instant::now();
+        note_instance(&json!({
+            "application_id": "forgotten-app",
+            "composite_instance_id": "i",
+            "location": {"channel_id": "forgotten-channel"},
+            "participants": [{"user_id": "1"}],
+        }));
+        forget_instances();
+        assert!(launched("forgotten-channel", "forgotten-app", since).is_none());
+    }
 
     #[test]
     fn subline_names_the_activity_without_a_status_and_bullets_a_status() {

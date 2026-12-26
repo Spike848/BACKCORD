@@ -387,6 +387,10 @@ fn time_left<'a>(
     held: Option<Instant>,
     ink: iced::Color,
 ) -> Option<Element<'a, Message>> {
+    use crate::widgets::parts;
+    use iced::advanced::renderer::Quad;
+    use iced_wgpu::swap::Shape;
+    use std::rc::Rc;
     let (ends, lasts) = card.ends?;
     if backcord_iced_kit::widgets::motion::reduce_motion() {
         return None;
@@ -398,24 +402,21 @@ fn time_left<'a>(
     };
     let at = card.left.or(held);
     Some(
-        crate::widgets::gauge(every, move |renderer, bounds| {
-            use iced::advanced::{Renderer as _, renderer::Quad};
-            let share = share_left(
-                ends,
-                lasts,
-                at.unwrap_or_else(backcord_iced_kit::widgets::motion::draw_time),
-            );
-            renderer.fill_quad(
-                Quad {
+        crate::widgets::part_gauge(every, move |bounds| -> parts::Paint {
+            Rc::new(move |now| {
+                let line = Quad {
                     bounds: iced::Rectangle {
-                        width: bounds.width * share,
+                        width: bounds.width * share_left(ends, lasts, at.unwrap_or(now)),
                         ..bounds
                     },
                     border: iced::Border::default().rounded(1),
                     ..Quad::default()
-                },
-                ink,
-            );
+                };
+                parts::Painted {
+                    shapes: vec![Shape::Quad(line, ink.into())],
+                    due: Some(crate::widgets::gauge_due(now, every)),
+                }
+            })
         })
         .height(2)
         .into(),
@@ -451,6 +452,34 @@ mod tests {
         assert!(after >= ends, "it has the time it had");
         assert!(!notices.over(id));
         assert!(notices.held.is_none());
+    }
+
+    /// The line shortens at every frame with nothing else drawn, and stays as
+    /// it is while the pointer holds the cards.
+    #[test]
+    fn a_cards_time_runs_out_with_no_whole_frame() {
+        use crate::widgets::parts::rehearsal::Rehearsal;
+        use iced::{Size, window::RedrawRequest};
+        let mut notices = Notices::default();
+        let _ = notices.note("Title", "Words".to_owned());
+        let card = &notices.cards[0];
+        let size = Size::new(300.0, 2.0);
+        let mut window = Rehearsal::default();
+        let line = time_left(card, None, iced::Color::WHITE).expect("a line");
+        let drawn = window.draws(line, size, None);
+        assert_eq!(drawn.whole, RedrawRequest::Wait);
+        for frame in 1..=3 {
+            let now = drawn.now + Duration::from_millis(100) * frame;
+            let (new, next) = window.frame(now).expect("no whole frame");
+            assert_eq!(new.len(), 1, "shorter");
+            assert_eq!(next, Some(now), "again at the next frame");
+        }
+        let held = time_left(card, Some(drawn.now), iced::Color::WHITE).expect("a line");
+        let drawn = window.draws(held, size, None);
+        assert_eq!(drawn.whole, RedrawRequest::Wait);
+        let due = drawn.parts.expect("a look each second");
+        assert!(due >= drawn.now + Duration::from_secs(1));
+        assert!(window.frame(due).expect("no whole frame").0.is_empty());
     }
 
     #[test]

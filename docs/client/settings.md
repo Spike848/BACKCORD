@@ -6,7 +6,7 @@ spare (`margin`), and at most 1400 px wide, centred; on its left, on the chat's 
 a search that keeps the sections whose names hold it, the sections in
 Discord's groups and order: User Settings, Billing Settings, App Settings
 and Activity Settings; then BACKCORD's own, BACKCORD (Performance,
-Security, Services & Privacy, Blocked accounts and Updates) and PLUGINS (Plugins, Tools and
+Security, Services & Privacy, Blocked accounts, Updates and Help) and PLUGINS (Plugins, Tools and
 Backy's pages); then What's New, which opens Updates, and Log Out, which
 asks first on whatever page shows (Back to sign in in the preview); and
 which build this is, which a click copies. Blocked accounts, Content &
@@ -96,6 +96,9 @@ out of its history (`copy_secret`).
   adds other words for a setting ("autostart", "hotkey"), and settings a
   page has at times (`sometimes`): once their page is laid out, those it
   hasn't now, as Go back one version in a BACKCORD built by hand, aren't found.
+  When what shows them changes (`unfolded`: the overlay or the spellcheck
+  turned on, a translator chosen, a custom status set, an account blocked),
+  that page alone is laid out again.
   Pages come best first (its whole name, its start, a word's start, within
   it, other words, what it does), up to three settings under each, and up
   to six plug-ins under Plugins, each with the page it's on. A click on one
@@ -107,6 +110,21 @@ out of its history (`copy_secret`).
   turns them on first, Themes unfolds its More options, and Plugins the
   plug-in's section. The last row looks for the same words among the
   plugins.
+- Help (`pages/help.rs`), the last page under BACKCORD, which the command
+  palette lists as every page: a field for what one wants to do, answered
+  with up to ten of what the search finds, best first, and up to four
+  shortcuts (`shortcuts::matching`). Each answer has its name, what it does
+  (a switch's own line, `Named::about`, or a plug-in card's), the page it's
+  on and Open, which goes there as the search does; Enter opens the first.
+  It keeps no list of its own: the answers are the search's index, so
+  what's added to a page is answered with nothing else to write. With
+  nothing asked it has Coming from Discord: what comes with the account,
+  what BACKCORD keeps on this PC and so is to set again (Import from Other
+  Mods too), and where the usual things are, with the keys that find the
+  rest and Discord's own help, which opens in the browser. The settings it
+  points at (`AGAIN`, `WHERE`) are labels of their pages, and a test fails
+  for one that's gone. The title bar's Help and Ctrl+Shift+H still open
+  Discord's help.
 - Accessibility (`pages/accessibility.rs`; what it does is `access.rs`, and
   the kit's `access.rs` for the widgets): reduced motion and high contrast,
   each Automatic, On or Off. Automatic (`reduce_motion`, `high_contrast`
@@ -303,7 +321,8 @@ out of its history (`copy_secret`).
   it ("League of Legends") taken apart; names from outside go in as they
   are with `i18n::tf`; `i18n::grouped` writes a count with
   the language's thousands. The tray's menu reads in it as it's next made, after a
-  restart at the latest. Under it, Translate Messages: the translation
+  restart at the latest. [The interface's languages](languages.md) has the
+  tables and how one is added. Under it, Translate Messages: the translation
   service (None until chosen, LibreTranslate, DeepL, Google Translate),
   its address and API key, the language messages are translated into and
   Translate before sending, with what's written's own language (see
@@ -582,7 +601,9 @@ out of its history (`copy_secret`).
 - Security (`pages/security.rs`): a proxy and encrypted DNS for every
   connection (`backcord-discord/src/net.rs`), which take effect on the next
   start. Every HTTP client is made through `net::configure` or
-  `net::https_client`, which a test there checks. The saved account is read
+  `net::https_client`, which a test there checks, and follows no redirect from
+  HTTPS to HTTP (`net::never_to_http`). [What each connection
+  obeys](#what-each-connection-obeys) lists the rest. The saved account is read
   while the window still reads these settings, so its client waits until
   they are in place (`net::hold`, released in `App::new`). A SOCKS5 proxy looks the
   hosts' names up itself; when the encrypted DNS fails, the lookup fails
@@ -601,21 +622,28 @@ out of its history (`copy_secret`).
     Chromium signs in to no SOCKS5 proxy. It is open only while a web view
     is, and on Windows takes only the connections of BACKCORD's own web
     views, known by the process each comes from (`web_door.rs`): any other
-    program is refused, and so is one whose process can't be told. Encrypted DNS without a proxy doesn't reach web views.
+    program is refused, and so is one whose process can't be told.
     SmartScreen's check of their pages is off meanwhile, as it may ask
-    Microsoft around the proxy.
+    Microsoft around the proxy. Encrypted DNS without a proxy doesn't reach
+    web views: they follow the proxy and the lookups Windows has set, as a
+    door around those would show the address a Windows proxy hides and could
+    break an Activity's own voice. The setting says so.
   - The browser doesn't go through it. A video that can't play in its web
     view isn't handed to the browser, and a captcha is only once the person
     says so, in a banner or by opening it again.
   - Plug-ins with Network or full access get an error from `backcord.http`,
-    and Network Diagnostic and Video Download don't run: all go straight. No
+    and Network Diagnostic, Trace Route and Video Download don't run: all go
+    straight. No
     plug-in runs before the proxy or tunnel is in place (`net::wait_released`).
     A program a plug-in with full access runs is not held back.
   - Calls' sound and video go over UDP straight to Discord unless [Voice
     Relay](../discord/voice.md) is on. In a call that goes so, a notice over
     the conversation says it once, until Voice Relay is set otherwise
-    (`call_tools::say_direct`). Matrix, in builds with it, connects
-    straight.
+    (`call_tools::say_direct`).
+  - Matrix, in builds with it, goes through it for messages and files
+    (`net::matrix_client`). Its calls can't: LiveKit's library opens
+    connections of its own, so BACKCORD doesn't join one with a proxy, a
+    tunnel or the encrypted DNS on, and says why.
 
   What's fetched from an address a stranger chose (Link Check, page
   previews, Unlock Embeds, plug-ins' files) goes through them too, without
@@ -750,8 +778,8 @@ out of its history (`copy_secret`).
     message in `discord-private-bookmarks.json`, encrypted for the login,
     rather than in Discord's saved messages; they list among Discord's, newest
     first, read from there before the first is added and again as Discord's
-    list comes. Each change is made to what's on disk then, so a chat
-    window's and the main one's are both kept. A reminder set on one moves it to Discord, which keeps reminders;
+    list comes. Each change is made to what's on disk then, off the window's
+    thread, so a chat window's and the main one's are both kept. A reminder set on one moves it to Discord, which keeps reminders;
     the copy here goes once Discord took it. A bookmark of the same message
     taken away on Discord leaves the one here.
   - OpSec Autocorrect (`opsec`, `backcord_core::opsec`): before a message
@@ -825,7 +853,8 @@ out of its history (`copy_secret`).
     (`allow_*`), each refused in the core (`Camera::open_at`, the call's
     microphone, `GateMeter`, `Recording`, `voice_command`) with a
     notice, and allowed for 1, 5 or 15 minutes; when that ends, the camera,
-    stream, call microphone, voice message and mic test stop. Block the
+    stream, call microphone, voice message being recorded and mic test stop
+    (one recorded already waits on to go). Block the
     microphone outside calls; release push-to-talk on losing focus (off:
     BACKCORD's is global); push-to-talk's time limit (`ptt_limit`, 60 s,
     `push_to_talk::held`). The microphone's level in the call's menus and
@@ -844,6 +873,40 @@ seen is kept in `layout.json` (`seen_new`), with the version a fresh
 install has met (`first_version`). Which settings are tagged and when one
 is new is the core's (`backcord_core::new_tags`); `form::new_tag` draws
 it.
+
+## What each connection obeys
+
+A source test (`net.rs`: `no_http_client_goes_around_the_proxy`,
+`nothing_connects_on_its_own`, `reqwest_is_the_only_http_library`) fails when
+something new connects without being made by one of the shared builders or
+named there with why. A closed network is `net::block`'s.
+
+| What connects | Made by | Proxy or tunnel | Closed network | Encrypted DNS | HTTPS to HTTP |
+| --- | --- | --- | --- | --- | --- |
+| Discord's API, a bot's, and files | `api.rs` (`connecting`), `bot_api.rs` | yes | refused | yes | never |
+| Updates, scam links, DeArrow, Invidious, the desktop identity | `net::https_client`, `scam_links.rs` | yes | refused | yes | never |
+| DISBOARD, Spotify, music and media services, voice regions, webhooks, translations, Anon.li, file hosts, sign-in links | `net::configure` | yes | refused | yes | never |
+| Addresses strangers choose | `safe_fetch::builder` | yes | refused | yes | never |
+| Plug-ins' requests | `net::plugin_client` | refused with one on | refused | yes | never |
+| The encrypted DNS itself | `net.rs` (`doh_client`) | yes | refused | the system's, for its own name | never |
+| A LibreTranslate and osu!'s tosu or gosumemory on this computer | `net::here_client` | never leave this computer, nor by a redirect | | | |
+| Gateway, voice signalling, Spotify's socket, linking by QR code | `websocket::connect` | yes | refused | yes | no redirects |
+| Web views | `net::web_way` | yes, by the door | not opened | no: Windows' proxy and lookups, unless a proxy or tunnel is on | the browser's rules |
+| Calls' sound and video | `voice_relay::connect` | only with Voice Relay | refused | no names | |
+| Network Diagnostic, Trace Route | `nat_check.rs`, `trace_route.rs` | not run with one on | not run | yes | |
+| Video Download | yt-dlp, a program of its own | not run with one on | not run | no: the system's | yt-dlp's rules |
+| OBS, Aurora, XSOverlay, Xray's port | this computer alone | | | | |
+| Matrix's messages, files and sign-in, in builds with it | `net::matrix_client`, given to its library | yes | refused | yes | never |
+| Matrix's calls, in builds with it | LiveKit's library | not joined with one on | not joined | not joined with it on | |
+
+A Matrix homeserver's redirect is followed within that server. Only a file's
+download or thumbnail, or a `.well-known` lookup, may go on to another
+server, over HTTPS, on the internet as far as its address says itself, and
+without the access token; a sign-in or anything else sent on is an error
+(`net::refused_by_matrix`). A homeserver on this computer, for development,
+is asked straight. The local test stack's own tools (`experiment.rs`,
+`voice_demo.rs`) make their accounts on `localhost` alone, with the
+library's client.
 
 ## Activities & Authorizations
 
@@ -1308,7 +1371,9 @@ Six cards of Plugins live in `settings/pages/guard_extras_page.rs`, kept in
   (`hide_personal.rs`).
 - **Mass Mention Shield** (Reading): a message mentioning the count chosen of
   people and roles (5), or @everyone, is covered as Content Warning's until
-  clicked (`mention_shield.rs`).
+  clicked (`mention_shield.rs`). A message either covers is covered on its
+  card too, in the pins, a search, the missed mentions, a thread's start and
+  a message link, until it's shown in the chat (`message::covered_on_card`).
 - **Block Keywords** and **Content Warning**: their words match as whole
   words, whatever the case, as Discord's keyword filters do ("ass" isn't in
   "class"); a `*` at a word's start or end lets it be part of a longer word

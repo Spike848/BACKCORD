@@ -1543,6 +1543,12 @@ fn friends_added_to_a_group_fill_it_to_ten() {
     app.dispatch(Action::SelectRoom(group.clone()));
     assert_eq!(app.state.group_room(), 7, "three of ten are there");
     app.dispatch(Action::OpenAddPeople);
+    // The answer to a friend added elsewhere, from their menu, isn't its own.
+    app.apply(Event::GroupChanged(Ok("discord:@me:34".into())));
+    assert!(app.state.add_people.is_some());
+    app.apply(Event::GroupChanged(Err("Could not add them: no.".into())));
+    assert_eq!(app.state.add_people.as_ref().unwrap().error, None);
+    assert!(app.state.notice.is_some());
     app.dispatch(Action::ChoosePerson("4".into()));
     assert!(matches!(
         app.dispatch(Action::AddPeople).as_slice(),

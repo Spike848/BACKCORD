@@ -483,7 +483,7 @@ impl Application {
             (Some(aside), Some(room))
                 if aside.ready
                     && self.looked_at()
-                    && (room.unread > 0 || room.mentions > 0)
+                    && rooms::to_read(room)
                     && self.held_unread.as_ref() != Some(&room.id) =>
             {
                 vec![Effect::Backend(Command::MarkRead {

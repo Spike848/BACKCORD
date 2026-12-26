@@ -692,6 +692,22 @@ fn http_client() -> reqwest::Result<Client> {
         .build()
 }
 
+/// The client tosu and gosumemory are asked with: straight, as a proxy
+/// elsewhere would look for them on its own computer. Made at the first use.
+fn osu_client() -> Result<&'static Client> {
+    static CLIENT: LazyLock<Option<Client>> = LazyLock::new(|| {
+        crate::net::with_firewall(crate::net::here_client())
+            .user_agent(concat!("BACKCORD/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(TIMEOUT)
+            .timeout(TIMEOUT)
+            .build()
+            .ok()
+    });
+    CLIENT
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("no client for this PC"))
+}
+
 /// `base` with `path` after it.
 fn address(base: &str, path: &str) -> Result<Url> {
     Ok(Url::parse(&format!("{base}{path}"))?)
@@ -785,7 +801,7 @@ async fn now_playing(
             if !local_host {
                 bail!("osu! is only asked on this PC");
             }
-            match answer_to(http.get(url)).await {
+            match answer_to(osu_client()?.get(url)).await {
                 Ok(answer) => osu_now(&answer),
                 // Neither runs: osu! isn't being played.
                 Err(error)
@@ -852,6 +868,43 @@ mod tests {
         assert!(error.is::<reqwest::Error>(), "{error:?}");
         let said = format!("{error:#} {error:?}");
         assert!(!said.contains("enc:") && !said.contains("6162"), "{said}");
+    }
+
+    /// osu! is asked on this PC around the proxy the other sources go
+    /// through, and never followed off it.
+    #[tokio::test]
+    async fn osu_is_asked_around_the_proxy() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let here = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let source = Source::Osu(format!("http://{}/json", here.local_addr().unwrap()));
+        let served = tokio::spawn(async move {
+            let answers = [
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                "HTTP/1.1 302 X\r\nLocation: http://elsewhere.invalid/\r\n\
+                 Content-Length: 0\r\nConnection: close\r\n\r\n",
+            ];
+            for answer in answers {
+                let (mut stream, _) = here.accept().await.unwrap();
+                let mut read = [0u8; 4096];
+                let _ = stream.read(&mut read).await.unwrap();
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        // The others' client, whose proxy nothing answers at.
+        let http = Client::builder()
+            .proxy(reqwest::Proxy::all("http://127.0.0.1:9").unwrap())
+            .build()
+            .unwrap();
+        assert!(now_playing(&http, &source, None).await.unwrap().is_none());
+        let error = now_playing(&http, &source, None).await.unwrap_err();
+        assert!(
+            error
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(reqwest::Error::is_redirect),
+            "{error:?}"
+        );
+        served.await.unwrap();
     }
 
     #[test]

@@ -4,7 +4,10 @@
 //! (`crate::translate`), the language they're translated into, and
 //! translating what's written before it's sent.
 
-use backcord_core::backcord_discord::translate::{LANGUAGES, Service};
+use backcord_core::backcord_discord::{
+    message::LanguageWords,
+    translate::{LANGUAGES, Service},
+};
 use backcord_iced_kit::i18n::{self, Language, tr};
 use iced::Element;
 
@@ -48,6 +51,25 @@ pub fn language(prefs: &Prefs) -> Language {
         .map_or_else(Language::of_system, Language::of_code)
 }
 
+/// Shows the interface in `language` from the next view on, and the dates
+/// and names the core writes in messages with it.
+pub fn show_language(language: Language) {
+    i18n::set_language(language);
+    let shown = i18n::language();
+    backcord_core::clock::set_italian_dates(shown == Language::Italian);
+    let words = |after_weekday| LanguageWords {
+        fixed: tr,
+        made: |text| i18n::t(text),
+        after_weekday,
+    };
+    backcord_core::clock::set_language_words(match shown {
+        // The core has these two of its own.
+        Language::English | Language::Italian => None,
+        Language::Spanish => Some(words(", ")),
+        Language::French => Some(words(" ")),
+    });
+}
+
 /// Shows the interface in the language at `index` of `Language::ALL`, at
 /// once: the lists, the rows and the times are made again in it.
 pub(super) fn choose(index: usize, cx: &mut Cx<'_>) {
@@ -56,8 +78,7 @@ pub(super) fn choose(index: usize, cx: &mut Cx<'_>) {
     };
     cx.layout.prefs.language = Some(chosen.code().to_owned());
     cx.keep("language", chosen.code());
-    i18n::set_language(chosen);
-    backcord_core::clock::set_italian_dates(i18n::language() == Language::Italian);
+    show_language(chosen);
     for shown in [Shown::Clock, Shown::Rows, Shown::Roster] {
         cx.request(Request::Changed(shown));
     }

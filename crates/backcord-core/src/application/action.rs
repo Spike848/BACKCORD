@@ -357,11 +357,20 @@ pub enum Action {
         description: String,
         spoiler: bool,
     },
-    /// Encrypted Archives: the file at `index` of the next message is being
-    /// packed in a ZIP encrypted with AES-256, the window's packing `job`,
-    /// and the message waits for it.
+    /// As [`Action::ModifyStaged`], for the next message of `room`, which may
+    /// no longer be on screen.
+    ModifyStagedIn {
+        room: String,
+        index: usize,
+        name: String,
+        description: String,
+        spoiler: bool,
+    },
+    /// Encrypted Archives: the file at `index` of `room`'s next message is
+    /// being packed in a ZIP encrypted with AES-256, the window's packing
+    /// `job`, and the message waits for it.
     ZipStaged {
-        aside: bool,
+        room: String,
         index: usize,
         job: u64,
     },

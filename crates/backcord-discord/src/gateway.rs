@@ -2157,12 +2157,12 @@ mod tests {
         assert_eq!(next(&mut gateway).await.unwrap().event, Event::TypingStart);
 
         // An event BACKCORD doesn't know passes through by name, with its data.
-        peer.dispatch("GUILD_AUDIT_LOG_ENTRY_CREATE", json!({"id": "7"}))
+        peer.dispatch("GUILD_INTEGRATIONS_UPDATE", json!({"id": "7"}))
             .await;
         let other = next(&mut gateway).await.unwrap();
         assert_eq!(
             other.event,
-            Event::Other("GUILD_AUDIT_LOG_ENTRY_CREATE".into())
+            Event::Other("GUILD_INTEGRATIONS_UPDATE".into())
         );
         assert_eq!(other.data["id"], "7");
     }

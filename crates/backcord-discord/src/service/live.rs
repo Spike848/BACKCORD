@@ -4,7 +4,7 @@ use std::sync::{Arc, RwLock};
 
 use serde_json::Value;
 
-use super::Live;
+use super::{Live, SettingsList};
 use crate::{
     event::Event,
     message::{self, Message, Names},
@@ -108,6 +108,36 @@ pub(super) fn live_events(
             .map(|(guild, role)| Live::ServerRoleDeleted {
                 guild: guild.to_owned(),
                 role: role.to_owned(),
+            })
+            .into_iter()
+            .collect(),
+        Event::WebhooksUpdate => data["guild_id"]
+            .as_str()
+            .map(|guild| Live::SettingsListStale {
+                guild: guild.to_owned(),
+                list: SettingsList::Webhooks,
+            })
+            .into_iter()
+            .collect(),
+        Event::GuildAuditLogEntryCreate => data["guild_id"]
+            .as_str()
+            .zip(match data["action_type"].as_u64() {
+                Some(40..=42) => Some(SettingsList::Invites),
+                Some(140..=142) => Some(SettingsList::AutoMod),
+                _ => None,
+            })
+            .map(|(guild, list)| Live::SettingsListStale {
+                guild: guild.to_owned(),
+                list,
+            })
+            .into_iter()
+            .collect(),
+        Event::ThreadDelete => data["guild_id"]
+            .as_str()
+            .zip(data["id"].as_str())
+            .map(|(guild, thread)| Live::ThreadDeleted {
+                guild: guild.to_owned(),
+                thread: thread.to_owned(),
             })
             .into_iter()
             .collect(),
@@ -430,6 +460,46 @@ mod tests {
             "{size} bytes, {} a message",
             size_of::<Message>()
         );
+    }
+
+    #[test]
+    fn a_settings_list_changed_elsewhere_passes_on_by_its_kind() {
+        let names = RwLock::default();
+        let stale = |event: Event, data: Value| {
+            let live = live_events("1", None, &names, &event, &data, None);
+            match &live[..] {
+                [] => None,
+                [Live::SettingsListStale { guild, list }] => {
+                    assert_eq!(guild, "10");
+                    Some(*list)
+                }
+                other => panic!("{} events", other.len()),
+            }
+        };
+        let hooks = json!({"guild_id": "10", "channel_id": "11"});
+        assert_eq!(
+            stale(Event::WebhooksUpdate, hooks),
+            Some(SettingsList::Webhooks)
+        );
+        let entry = |action: u64| {
+            let entry = json!({"guild_id": "10", "id": "7", "action_type": action});
+            stale(Event::GuildAuditLogEntryCreate, entry)
+        };
+        assert_eq!(entry(42), Some(SettingsList::Invites));
+        assert_eq!(entry(141), Some(SettingsList::AutoMod));
+        // AutoMod blocking a message changes no rule.
+        assert_eq!(entry(143), None);
+    }
+
+    #[test]
+    fn a_deleted_thread_passes_on_by_its_server_and_id() {
+        let names = RwLock::default();
+        let gone = json!({"id": "30", "guild_id": "10", "parent_id": "11", "type": 11});
+        let live = live_events("1", None, &names, &Event::ThreadDelete, &gone, None);
+        assert!(matches!(
+            &live[..],
+            [Live::ThreadDeleted { guild, thread }] if guild == "10" && thread == "30"
+        ));
     }
 
     #[test]

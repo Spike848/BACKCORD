@@ -2,7 +2,12 @@
 //! no GPU and no window: what a redraw of it asks for, and what each frame
 //! of its parts alone changes.
 
-use std::{cell::Cell, sync::Arc, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    panic::Location,
+    sync::Arc,
+    time::Instant,
+};
 
 use iced::{
     Color, Element, Event, Font, Pixels, Point, Size, Theme,
@@ -20,11 +25,80 @@ use iced_runtime::{
 };
 use iced_wgpu::swap::Shape;
 
-use super::{Renderer, WINDOWS, begins};
+use super::{New, Renderer, WINDOWS, begins};
 
 thread_local! {
     /// How many of these windows this test's thread has.
     static WINDOWS_HERE: Cell<u32> = const { Cell::new(0) };
+    static WORK: Cell<Work> = const { Cell::new(Work::NONE) };
+    static WHOLE_ASKED: RefCell<Vec<&'static Location<'static>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// What parts cost since [`take_work`] last said, counted and not timed, so
+/// it's the same on any machine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    /// Parts painted again, whether or not they changed.
+    pub painted: usize,
+    /// Shapes of those that changed, given to the renderer.
+    pub shapes: usize,
+    /// Lines of `widgets::part_text` and its like shaped anew.
+    pub shaped: usize,
+}
+
+impl Work {
+    const NONE: Self = Self {
+        painted: 0,
+        shapes: 0,
+        shaped: 0,
+    };
+}
+
+fn work(more: impl FnOnce(&mut Work)) {
+    if on() {
+        let mut work = WORK.get();
+        more(&mut work);
+        WORK.set(work);
+    }
+}
+
+pub(super) fn painted() {
+    work(|work| work.painted += 1);
+}
+
+pub(super) fn given(new: &[New]) {
+    let shapes: usize = new.iter().map(|(_, shapes)| shapes.len()).sum();
+    work(|work| work.shapes += shapes);
+}
+
+pub(crate) fn shaped() {
+    work(|work| work.shaped += 1);
+}
+
+/// What parts cost this thread since it was last asked.
+pub fn take_work() -> Work {
+    WORK.take()
+}
+
+/// The widget at `place` in the sources asked for a frame of the whole
+/// window.
+pub(crate) fn whole_asked(place: &'static Location<'static>) {
+    if on() {
+        WHOLE_ASKED.with_borrow_mut(|asked| {
+            if !asked.contains(&place) {
+                asked.push(place);
+            }
+        });
+    }
+}
+
+/// Where in the sources this thread's widgets that move asked for whole
+/// frames since it was last asked, to say who in a test that fails: those
+/// that ask through the kit (`widgets::each_frame` and its own).
+pub fn take_whole_asked() -> Vec<String> {
+    let asked = WHOLE_ASKED.take();
+    asked.iter().map(|place| place.to_string()).collect()
 }
 
 /// Whether this thread has one.

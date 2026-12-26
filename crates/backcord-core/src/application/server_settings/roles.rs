@@ -508,6 +508,10 @@ impl RolesPage {
         self.order.retain(|id| id != role);
         if self.open.as_ref().is_some_and(|draft| draft.id == role) {
             self.open = None;
+            // What's asked about its members goes with it.
+            self.adding = None;
+            self.confirm
+                .take_if(|confirm| matches!(confirm, RoleConfirm::RemoveMember(_)));
         }
         if matches!(&self.confirm, Some(RoleConfirm::Delete(id)) if id == role) {
             self.confirm = None;
@@ -550,17 +554,19 @@ impl RolesPage {
             return vec![];
         };
         let search = member_search.to_lowercase();
-        let past = match searched {
+        let found = match searched {
             Some((text, Ok(found))) if text == member_search.trim() => found.as_slice(),
             _ => &[],
         };
-        let past = past
+        let past = found
             .iter()
             .filter(|found| !members.iter().any(|member| member.id == found.id));
         members
             .iter()
             .filter(|member| {
                 search.is_empty()
+                    // Discord finds an id, or several names, too.
+                    || found.iter().any(|found| found.id == member.id)
                     || member.name.to_lowercase().contains(&search)
                     || member
                         .username
@@ -701,6 +707,31 @@ mod tests {
         assert_eq!((role.id.as_str(), role.permissions), ("2", 8));
         page.undo();
         assert!(page.change().is_none());
+    }
+
+    #[test]
+    fn a_role_deleted_elsewhere_takes_its_dialogs_with_it() {
+        let member = RoleMember {
+            id: "7".into(),
+            name: "Eve".into(),
+            username: None,
+            avatar: String::new(),
+        };
+        let mut page = page();
+        page.open = Some(RoleDraft::new(page.role("2").unwrap(), RoleTab::Members));
+        page.adding = Some(AddMembers::default());
+        page.confirm = Some(RoleConfirm::RemoveMember(member));
+        // Another role's end leaves them.
+        page.forget("1");
+        assert!(page.open.is_some() && page.adding.is_some() && page.confirm.is_some());
+        page.forget("2");
+        assert!(page.open.is_none() && page.adding.is_none() && page.confirm.is_none());
+        // Delete Role's question goes with its own role alone.
+        page.confirm = Some(RoleConfirm::Delete("3".into()));
+        page.forget("0");
+        assert!(page.confirm.is_some());
+        page.forget("3");
+        assert!(page.confirm.is_none());
     }
 
     #[test]

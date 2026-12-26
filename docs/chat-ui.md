@@ -301,7 +301,8 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   Favorites"; GIFs and moving pictures in messages have the star too. Ctrl+G
   closes it as it opened it. The search keeps the keys through clicks on the
   picker's tiles, stars, rail and Back, so typing goes on searching, in
-  Trending GIFs too, where the search is out of sight under the title. The
+  Trending GIFs too, where the search is out of sight under the title. Tab
+  goes among the picker's controls (see [writing](client/writing.md)). The
   pointer on a section of the emoji or sticker rail names it at the foot. A
   favourite's small thumbnail is kept on disk for as long as the GIF is
   favourited, up to 200 MiB. A start fetches ahead the ones that cost little,
@@ -763,7 +764,10 @@ The window follows Discord's arrangement:
   Removing a friend and blocking ask first. Matrix links go through
   matrix.to. Arrow keys, Home and End move through the menu, Tab steps
   down and Shift+Tab up, Right opens a submenu and Left leaves it, Enter
-  chooses, and Escape closes it. A long menu folds its rarer rows into
+  chooses, and Escape closes it. Past the last row Tab goes on to a message's
+  quick reactions (Left and Right go among them) or someone's volume sliders
+  (the arrows move them), then back to the first row; Up and Down leave the
+  reactions for the rows. A long menu folds its rarer rows into
   sections whose headers unfold in place (Right or Enter) and fold again
   (Left), as [the kit](client/kit.md) says.
 - Inviting opens a dialog with a link Discord made at once, lasting 7 days

@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use crate::{
     marked::{ChannelMarks, MarkedServer, ServerMarks},
     notifications::Notifications,
-    ready::{Channel, Server},
+    ready::{Access, Channel, Server},
     unread::Unreads,
 };
 
@@ -54,6 +54,7 @@ impl ServerMarks {
                 mention_everyone: server.may_mention_everyone(channel, me, roles),
                 muted,
                 unread,
+                behind: behind(unreads, server, &channel.id, muted, access),
                 mentions,
                 last_read: unreads.last_read(&server.id, &channel.id),
                 quiet: false,
@@ -69,6 +70,7 @@ impl ServerMarks {
                 mention_everyone: server.may_mention_everyone(thread, me, roles),
                 muted,
                 unread,
+                behind: behind(unreads, server, &thread.id, muted, access),
                 mentions,
                 last_read: unreads.last_read(&server.id, &thread.id),
                 quiet: quiet(thread, now),
@@ -104,6 +106,7 @@ impl ServerMarks {
             let mut marks = *was;
             (marks.muted, marks.unread, marks.mentions) =
                 unreads.channel_at(&server.id, channel, was.access, now);
+            marks.behind = behind(unreads, server, &channel.id, marks.muted, was.access);
             marks.last_read = unreads.last_read(&server.id, &channel.id);
             marks.quiet = quiet(channel, now);
             marks.opened = channel.thread.is_some() && unreads.opened(&channel.id);
@@ -128,6 +131,11 @@ impl ServerMarks {
             channels: changed.unwrap_or_else(|| self.channels.clone()),
         })
     }
+}
+
+/// Whether a `muted` channel this account may read has something to read.
+fn behind(unreads: &Unreads, server: &Server, channel: &str, muted: bool, access: Access) -> bool {
+    muted && access != Access::Hidden && unreads.behind(&server.id, channel)
 }
 
 /// A channel's count of unread messages while it's `unread`.

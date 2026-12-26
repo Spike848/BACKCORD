@@ -25,6 +25,7 @@ use crate::{
     ctx::Ctx,
     fonts::BOLD,
     fun_extras::Event,
+    widgets::parts::{self, Painted},
 };
 
 type Renderer = iced::Renderer;
@@ -247,12 +248,19 @@ impl Progress {
         progress
     }
 
-    /// Writes it to `root`'s file, unless that one couldn't be read.
+    /// Writes it to `root`'s file, unless that one couldn't be read; off the
+    /// window's thread, but for the tests'.
     pub fn keep(&self, root: &Path) {
         seen_now(root, self);
         match serde_json::to_vec(self) {
             Ok(bytes) => {
-                if let Err(error) = kept_file::write(&root.join(FILE), bytes) {
+                let file = root.join(FILE);
+                let kept = if cfg!(test) {
+                    kept_file::write(&file, bytes)
+                } else {
+                    kept_file::write_soon(&file, bytes)
+                };
+                if let Err(error) = kept {
                     tracing::warn!(%error, "Idle Games: could not keep the progress");
                 }
             }
@@ -1052,6 +1060,27 @@ struct Scene {
 struct Clock {
     start: Instant,
     seconds: f32,
+    key: parts::Key,
+}
+
+/// `scenery` over `bounds`, `seconds` in, as the window draws it: as many
+/// shapes at any time.
+fn drawn(scenery: &Scenery, seconds: f32, bounds: Rectangle) -> Vec<iced_wgpu::swap::Shape> {
+    let quad = |shape: Shape| {
+        let quad = renderer::Quad {
+            bounds: Rectangle::new(
+                Point::new(bounds.x + shape.area.x, bounds.y + shape.area.y),
+                shape.area.size(),
+            ),
+            border: iced::Border::default().rounded(shape.round),
+            // Between the pixels too: the fish swim slowly.
+            snap: false,
+            ..Default::default()
+        };
+        iced_wgpu::swap::Shape::Quad(quad, shape.colour.into())
+    };
+    let shapes = shapes(scenery, seconds, bounds.size());
+    shapes.into_iter().map(quad).collect()
 }
 
 impl Widget<Message, IcedTheme, Renderer> for Scene {
@@ -1067,6 +1096,7 @@ impl Widget<Message, IcedTheme, Renderer> for Scene {
         tree::State::new(Clock {
             start: Instant::now(),
             seconds: 0.0,
+            key: parts::Key::default(),
         })
     }
 
@@ -1093,7 +1123,7 @@ impl Widget<Message, IcedTheme, Renderer> for Scene {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
             let clock = tree.state.downcast_mut::<Clock>();
             clock.seconds = now.saturating_duration_since(clock.start).as_secs_f32();
-            shell.request_redraw_at(crate::video::next_frame(*now));
+            parts::asks(&clock.key, shell, *now, crate::video::next_frame(*now));
         }
     }
 
@@ -1114,23 +1144,19 @@ impl Widget<Message, IcedTheme, Renderer> for Scene {
         let Some(shown) = bounds.intersection(viewport) else {
             return;
         };
-        let seconds = tree.state.downcast_ref::<Clock>().seconds;
+        let clock = tree.state.downcast_ref::<Clock>();
+        let shapes = drawn(&self.scenery, clock.seconds, bounds);
         renderer.with_layer(shown, |renderer| {
-            for drawn in shapes(&self.scenery, seconds, bounds.size()) {
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: Rectangle::new(
-                            Point::new(bounds.x + drawn.area.x, bounds.y + drawn.area.y),
-                            drawn.area.size(),
-                        ),
-                        border: iced::Border::default().rounded(drawn.round),
-                        // Between the pixels too: the fish swim slowly.
-                        snap: false,
-                        ..Default::default()
-                    },
-                    drawn.colour,
-                );
-            }
+            parts::draw(&clock.key, renderer, shapes, || {
+                let (scenery, start) = (self.scenery.clone(), clock.start);
+                std::rc::Rc::new(move |now: Instant| {
+                    let seconds = now.saturating_duration_since(start).as_secs_f32();
+                    Painted {
+                        shapes: drawn(&scenery, seconds, bounds),
+                        due: parts::due(now, crate::video::next_frame(now)),
+                    }
+                })
+            });
         });
     }
 }
@@ -1140,6 +1166,32 @@ mod tests {
     use super::*;
 
     const HOUR: u64 = 60 * MINUTE;
+
+    #[test]
+    fn the_pictures_move_with_no_whole_frame() {
+        use crate::widgets::parts::rehearsal::Rehearsal;
+        let fish = vec![(Color::WHITE, 1.0), (Color::BLACK, 0.6)];
+        for scenery in [
+            Scenery::Pond {
+                cast: true,
+                biting: true,
+            },
+            Scenery::Tank(fish),
+            Scenery::Fire(0.5),
+        ] {
+            let mut window = Rehearsal::default();
+            let picture = scene(scenery.clone(), true);
+            let drawn = window.draws(picture, Size::new(400.0, 200.0), None);
+            assert_eq!(drawn.whole, window::RedrawRequest::Wait, "{scenery:?}");
+            // Seconds apart too: as many shapes wherever each is.
+            for frame in 1..=20 {
+                let now = drawn.now + std::time::Duration::from_millis(770) * frame;
+                let (new, next) = window.frame(now).expect("no whole frame");
+                assert_eq!(new.len(), 1, "{scenery:?}");
+                assert!(next.is_some(), "it goes on");
+            }
+        }
+    }
 
     #[test]
     fn the_garden_grows_by_the_clock_and_sells() {

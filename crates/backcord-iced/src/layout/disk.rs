@@ -3,6 +3,7 @@
 //! once changes have stopped.
 
 use super::*;
+use backcord_core::backcord_discord::kept_file;
 
 impl Layout {
     /// How `user`'s next call starts: unmuted, and deafened, as the account
@@ -167,7 +168,7 @@ impl Layout {
         if !fresh && !crate::chatwin::is_child() {
             match found {
                 // Read and parsed already: nothing to do it for again.
-                Some(found) if !found.plain => keep_as_last(root, &found.bytes),
+                Some(found) if !found.plain => keep_last_soon(root, found.bytes),
                 _ => {
                     seal_kept(root);
                     keep_last(root);
@@ -288,6 +289,9 @@ pub enum Recovered {
     Reset,
     /// It can't be written now ([`on_unsaved`]).
     Unsaved,
+    /// Another of BACKCORD's files found no room on the disk
+    /// ([`kept_file::on_full`]).
+    Full,
 }
 
 impl Recovered {
@@ -300,6 +304,9 @@ impl Recovered {
             Self::Reset => "Your settings couldn't be read, so BACKCORD started with the defaults.",
             Self::Unsaved => {
                 "Your settings can't be saved: the disk is full, or BACKCORD's folder can't be written to. BACKCORD keeps trying."
+            }
+            Self::Full => {
+                "The disk is full, so BACKCORD can't keep what's new, such as drafts and pictures. Free some space."
             }
         }
     }
@@ -322,11 +329,48 @@ fn keep_last(root: &Path) {
     if let Ok(Some(bytes)) = bytes_on_disk(root)
         && layout_of(&bytes).is_some()
     {
-        keep_as_last(root, &bytes);
+        lasts().insert(root.to_owned(), bytes);
+        finish_last();
     }
 }
 
-/// [`keep_last`] of `bytes`, a layout.
+/// The layouts to keep as the last start's, by data folder, until they're
+/// written: one kept later takes an earlier one's place.
+static LASTS: Mutex<BTreeMap<PathBuf, Vec<u8>>> = Mutex::new(BTreeMap::new());
+
+fn lasts() -> MutexGuard<'static, BTreeMap<PathBuf, Vec<u8>>> {
+    LASTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// [`keep_last`] of `bytes`, a layout, on a thread of its own, as the window
+/// opens: a busy disk doesn't hold it up. [`recover`] and App Lock's change
+/// ([`copy_lock`]) wait for it, so neither reads an older copy nor has one
+/// without the password land over its own.
+fn keep_last_soon(root: &Path, bytes: Vec<u8>) {
+    lasts().insert(root.to_owned(), bytes);
+    let spawned = std::thread::Builder::new()
+        .name("backcord-last-copy".into())
+        .spawn(finish_last);
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "layout.json's copy is written at once");
+        finish_last();
+    }
+}
+
+/// Writes the copies of `layout.json` that wait to be, and waits for one being
+/// written: as BACKCORD ends, too.
+pub fn finish_last() {
+    /// Held by the one writing, so an older copy never lands last.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let waiting = std::mem::take(&mut *lasts());
+    for (root, bytes) in waiting {
+        keep_as_last(&root, &bytes);
+    }
+}
+
+/// Writes `bytes`, a layout, as `root`'s last start's; [`finish_last`] alone
+/// does.
 fn keep_as_last(root: &Path, bytes: &[u8]) {
     let last = root.join(LAST);
     // Most starts read the same file as the one before.
@@ -373,6 +417,8 @@ fn recover(root: &Path) -> Option<serde_json::Value> {
     if let Err(error) = std::fs::rename(root.join(LAYOUT), root.join(SET_ASIDE)) {
         tracing::warn!(%error, "could not set layout.json aside");
     }
+    // This start's may still be on its way.
+    finish_last();
     let kept = std::fs::read(root.join(LAST))
         .ok()
         .and_then(|bytes| layout_of(&bytes).map(|layout| (bytes, layout)));
@@ -738,6 +784,12 @@ fn on_disk(root: &Path) -> Option<serde_json::Value> {
     let empty = || serde_json::Value::Object(Default::default());
     let bytes = match bytes_on_disk(root) {
         Ok(Some(bytes)) => bytes,
+        // Its disk was pulled out: taken for a missing file, the change alone
+        // would be written over every other setting once it's back.
+        Ok(None) if kept_file::disk_gone(root) => {
+            tracing::warn!("layout.json's disk isn't there; its changes wait");
+            return None;
+        }
         Ok(None) => b"{}".to_vec(),
         Err(error) => {
             tracing::warn!(%error, "layout.json can't be read; its changes wait");
@@ -836,7 +888,10 @@ fn write_waiting(only: Option<&Path>) -> bool {
             return true;
         }
         if waiting.folder && !root.is_dir() {
-            return false;
+            // On a disk pulled out, it may be back: the changes wait for it.
+            let away = kept_file::disk_gone(root);
+            failed |= away;
+            return away;
         }
         if let Some(bytes) = waiting.bytes(root) {
             ready.push((root.clone(), bytes, waiting.changed));
@@ -894,6 +949,33 @@ mod writing {
         std::fs::write(root.join(LAYOUT), [0; 64]).expect("a power cut");
         let layout = Layout::read(root);
         assert_eq!(layout.prefs.app_lock_password_hash.as_deref(), Some("a"));
+    }
+
+    /// The copy a start keeps is written off the window's thread: a lock set
+    /// meanwhile is in the copy left, and a file damaged meanwhile has it.
+    #[test]
+    fn the_copy_of_a_start_never_lands_over_a_newer_one() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let before = br#"{"theme":"sakura"}"#;
+        std::fs::write(root.join(LAYOUT), before).expect("the layout");
+        // On its way still, as on a busy disk.
+        lasts().insert(root.to_owned(), before.to_vec());
+        store_now(root, "app_lock_password_hash", "a");
+        copy_lock(root);
+        finish_last();
+        let last = std::fs::read_to_string(root.join(LAST)).expect("the copy");
+        assert!(last.contains("app_lock_password_hash"), "{last}");
+        // Another on its way as the file is damaged: it's what comes back.
+        finish_notes();
+        lasts().insert(
+            root.to_owned(),
+            br#"{"theme":"discord","app_lock_password_hash":"b"}"#.to_vec(),
+        );
+        std::fs::write(root.join(LAYOUT), [0; 64]).expect("a power cut");
+        let layout = Layout::read(root);
+        assert_eq!(layout.theme.as_deref(), Some("discord"));
+        assert_eq!(layout.prefs.app_lock_password_hash.as_deref(), Some("b"));
     }
 
     #[test]
@@ -1102,7 +1184,10 @@ mod writing {
         std::fs::write(root.join(LAYOUT), b"").expect("damaged");
         let layout = Layout::open(root, "1.0.0");
         assert!(layout.found.is_none(), "let go");
-        let last = || std::fs::read_to_string(root.join(LAST)).expect("the copy");
+        let last = || {
+            finish_last();
+            std::fs::read_to_string(root.join(LAST)).expect("the copy")
+        };
         assert_eq!(last(), good);
         assert_eq!(Layout::open(root, "1.0.0").theme.as_deref(), Some("sakura"));
         assert_eq!(last(), good);
@@ -1196,11 +1281,39 @@ mod writing {
         store(root, "zoom", 1.5);
         assert!(write_waiting(Some(root)), "told as failed");
         assert_eq!(on_disk(), old);
-        std::fs::remove_file(&beside).expect("room again");
+        // Gone with the write that failed.
+        std::fs::remove_file(&beside).ok();
         assert!(flush(root));
         let layout = Layout::read(root);
         assert_eq!(layout.zoom, Some(1.5));
         assert_eq!(layout.theme.as_deref(), Some("sakura"));
+    }
+
+    /// BACKCORD's folder on a disk pulled out: the change waits, and isn't
+    /// taken for all there is to write.
+    #[cfg(windows)]
+    #[test]
+    fn a_change_on_a_disk_pulled_out_waits_for_it() {
+        let Some(gone) = ('D'..='Z')
+            .map(|letter| PathBuf::from(format!("{letter}:\\")))
+            .find(|disk| !disk.is_dir())
+        else {
+            return;
+        };
+        let root = gone.join("BACKCORD-test");
+        store(&root, "zoom", 1.25);
+        assert!(!flush(&root), "it waits");
+        let waits = |waiting: &Waiting| {
+            waiting.layout.is_none()
+                && waiting.changes.get("zoom") == Some(&Some(serde_json::json!(1.25)))
+        };
+        assert!(pending().get(&root).is_some_and(waits));
+        // One read before the disk went waits as well.
+        if let Some(waiting) = pending().get_mut(&root) {
+            waiting.folder = true;
+        }
+        assert!(!flush(&root), "it still waits");
+        pending().remove(&root);
     }
 
     #[test]

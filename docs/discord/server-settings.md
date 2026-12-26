@@ -104,6 +104,20 @@ snapshot closes the settings once this account may change none of their
 pages, or isn't in the server (not while Discord reconnects), and a change elsewhere, which GUILD_UPDATE
 brings, shows unless the draft changed the same field.
 
+### Pages changed elsewhere
+
+Integrations' webhooks, Invites, AutoMod (and its count on Safety Setup),
+Onboarding and the Welcome Screen are told of a change made elsewhere
+without what they now are: WEBHOOKS_UPDATE for webhooks, GUILD_UPDATE for
+Onboarding and the Welcome Screen, and the audit log's new entries
+(GUILD_AUDIT_LOG_ENTRY_CREATE, which takes View Audit Log) for invites
+(`action_type` 40 to 42) and AutoMod's rules (140 to 142), whose own events
+go to bots alone. While the page is open, it's fetched again three seconds
+on, once for all the changes made meanwhile, and once more if another came
+since; with no such page open nothing is asked. What was written on the
+page stays, and the rest follows; a webhook deleted elsewhere closes. A
+refusal leaves the page as it was.
+
 Server Profile reads `GET /guilds/{id}/profile` and saves with `PATCH
 /guilds/{id}/profile`, as Discord's page does, with `name`,
 `description`, `icon`, a data URI or `null` to remove it,
@@ -263,7 +277,8 @@ without its settings, and the page says so; one it won't move stays where
 it was made.
 GUILD_ROLE_CREATE, GUILD_ROLE_UPDATE and GUILD_ROLE_DELETE reach the open
 page: a role changed elsewhere shows unless the draft changed the same
-field, and one deleted elsewhere closes if it was open.
+field, and one deleted elsewhere closes if it was open, with Add Members
+or "Remove member" over it.
 
 Roles reads `GET /guilds/{id}` for the roles, boost level and features,
 and `GET /guilds/{id}/roles/member-counts`, and holds them only while it's
@@ -424,6 +439,9 @@ to delete {name}? This action cannot be undone." and sends `DELETE`. Each
 may wait for [two-factor authentication](#two-factor-authentication),
 then the list is asked for again; a refusal shows in the form or the
 question. A custom emoji goes as `emoji_id` and shows as its picture.
+While the page is open, GUILD_SOUNDBOARD_SOUND_CREATE, _UPDATE and _DELETE,
+and GUILD_SOUNDBOARD_SOUNDS_UPDATE with them all, reach it: a form with something written in it keeps it, and one about a
+sound deleted elsewhere closes, as Delete's question does.
 
 ## Members
 
@@ -767,9 +785,13 @@ The exemptions go as `exempt_roles` and `exempt_channels`, by id; an
 exempt role or channel the lists don't show, such as a category, stays
 as the rule has it. Actions BACKCORD doesn't know are kept as Discord sent
 them.
-AUTO_MODERATION_RULE_CREATE, _UPDATE and _DELETE from elsewhere aren't
-followed while the page is open; it shows what Discord answered to this
-account's own changes. The page holds the rules only while it's open.
+AUTO_MODERATION_RULE_CREATE, _UPDATE and _DELETE go to bots alone, so
+rules changed elsewhere are heard of from the audit log's new entries (see
+[Pages changed elsewhere](#pages-changed-elsewhere)), which takes View
+Audit Log. A form nothing was written in then shows its rule anew, or
+closes with it; a written one stays, and once its rule is deleted says
+"This rule was deleted. Saving makes it again." The page holds the rules
+only while it's open.
 
 ## Audit Log
 
@@ -865,7 +887,11 @@ A ban opens a dialog with the username, its reason or "No reason
 provided", and, with Ban Members, Revoke Ban and Done. Revoke Ban sends
 `DELETE /guilds/{id}/bans/{user}`, which Discord may hold back for
 [two-factor authentication](#two-factor-authentication); the ban goes from
-the list once Discord lifts it, and a refusal shows in the dialog. While
+the list once Discord lifts it, and a refusal shows in the dialog. The
+dialog may be closed, or another ban's opened, before Discord answers: the
+refusal then shows as a notice, as it does once Bans was left. Opened
+again meanwhile, the ban still says "Revoking...", so it isn't revoked
+twice. While
 Bans is open, GUILD_BAN_ADD adds a ban made elsewhere, without a reason as
 in Discord's client, and GUILD_BAN_REMOVE takes one off. The page holds the
 bans fetched, and only the page shown has rows and asks for avatars.
@@ -1052,7 +1078,8 @@ titled Community Settings: the rules channel and the updates channel, each
 or None, the channel of Discord's safety notifications
 (`safety_alerts_channel_id`), the server's primary language
 (`preferred_locale`, Discord's 32) and its `description`, up to 300
-characters, a draft saved with `PATCH /guilds/{id}`; and Disable Community, which asks "Are you sure?" and
+characters, a draft saved with `PATCH /guilds/{id}`; and Disable Community, for
+administrators alone as turning it on is, which asks "Are you sure?" and
 sends `features` without COMMUNITY.
 
 ## Onboarding

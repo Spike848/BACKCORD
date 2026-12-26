@@ -1132,6 +1132,29 @@ fn a_message_link_shows_the_linked_messages_card_under_the_message() {
         .collect();
     assert_eq!(linked, ["600", "800"]);
     assert!(app.timeline.linked.contains_key("600"), "laid out");
+    // One Mass Mention Shield covers in the chat is covered here too.
+    change(&mut app, |state| {
+        use backcord_core::mention::{Mentioned, Target};
+        let linked = backcord_core::chat::ChatMessage {
+            id: "d:600".into(),
+            item: "d:600".into(),
+            author: "Linda".into(),
+            body: "The news of the day".into(),
+            formatted: true,
+            mentions: vec![Mentioned {
+                text: "@everyone".into(),
+                target: Target::Everyone,
+                color: None,
+                at: vec![],
+            }],
+            ..Default::default()
+        };
+        state
+            .message_cards
+            .insert("600".into(), MessageCard::Found(Arc::new(linked)));
+    });
+    assert!(shows(&app, "Hidden by Mass Mention Shield."));
+    assert!(!shows(&app, "The news of the day"));
     // A click on a card goes to its message, as its link does.
     let pressed: Vec<Message> = {
         let mut ui =

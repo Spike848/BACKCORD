@@ -660,6 +660,34 @@ fn sticker_cards_fill_by_boost_level() {
 }
 
 #[test]
+fn a_sticker_file_still_being_read_goes_with_its_form() {
+    let mut app = granting(permission::MANAGE_GUILD_EXPRESSIONS);
+    open(
+        &mut app,
+        SettingsSection::Stickers,
+        ServerSettingsPage::Stickers {
+            stickers: vec![sticker("5", "2")],
+            settings: settings(0, &[]),
+        },
+    );
+    app.dispatch(Action::Stickers(StickerInput::Upload));
+    let pick = app.dispatch(Action::PickServerPicture {
+        kind: ServerPicture::Sticker,
+        path: "wave.png".into(),
+    });
+    assert_eq!(pick.len(), 1);
+    app.dispatch(Action::Stickers(StickerInput::Cancel));
+    app.dispatch(Action::Stickers(StickerInput::Upload));
+    app.apply(Event::ServerPicture {
+        kind: ServerPicture::Sticker,
+        path: "wave.png".into(),
+        result: Ok(picked("image/png")),
+    });
+    let draft = stickers(&app).draft.as_ref().unwrap();
+    assert!(draft.file.is_none() && draft.file_name.is_empty());
+}
+
+#[test]
 fn a_sticker_is_uploaded_and_edited_with_discords_form() {
     let mut app = granting(permission::CREATE_GUILD_EXPRESSIONS);
     open(

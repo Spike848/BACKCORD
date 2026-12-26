@@ -94,19 +94,35 @@ mod tests {
     /// The same program `reg.exe` names, for the browsers this PC has.
     #[test]
     fn app_paths_are_those_reg_exe_shows() {
-        for exe in ["chrome.exe", "firefox.exe", "msedge.exe", "brave.exe"] {
-            let shown = ["HKLM", "HKCU"].iter().find_map(|root| {
+        'programs: for exe in ["chrome.exe", "firefox.exe", "msedge.exe", "brave.exe"] {
+            let mut shown = None;
+            for root in ["HKLM", "HKCU"] {
                 let key =
                     format!(r"{root}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
                 let output = std::process::Command::new(crate::system_program::system("reg.exe"))
                     .args(["query", &key, "/ve"])
                     .output()
-                    .ok()?;
-                let said = String::from_utf8_lossy(&output.stdout).into_owned();
-                let line = said.lines().find(|line| line.contains("REG_SZ"))?;
-                let path = line.split("REG_SZ").nth(1)?.trim().trim_matches('"');
-                Some(PathBuf::from(path)).filter(|path| path.is_file())
-            });
+                    .expect("reg.exe runs");
+                let said = String::from_utf8_lossy(&output.stdout);
+                // A path with variables in it, which reg.exe leaves as they
+                // are, or with letters of the console's code page, as a
+                // person's name has, can't be compared.
+                if said.contains("REG_EXPAND_SZ") {
+                    continue 'programs;
+                }
+                let Some((_, path)) = said.lines().find_map(|line| line.split_once("REG_SZ"))
+                else {
+                    continue;
+                };
+                if path.contains(char::REPLACEMENT_CHARACTER) {
+                    continue 'programs;
+                }
+                let path = PathBuf::from(path.trim().trim_matches('"'));
+                if path.is_file() {
+                    shown = Some(path);
+                    break;
+                }
+            }
             assert_eq!(app_path(exe), shown, "{exe}");
         }
     }

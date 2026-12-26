@@ -217,16 +217,20 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
         Action::ToggleMute => crate::account::update(app, crate::account::Event::Mute),
         Action::ToggleDeafen => crate::account::update(app, crate::account::Event::Deafen),
         Action::ToggleVoiceMode => {
+            // A game's or the channel's own mode gives way until it's over;
+            // only with neither does the person's own setting change.
+            let kept = !crate::call_rules::toggle(app);
             let voice = &mut app.layout.voice;
-            voice.input_mode = match voice.input_mode {
-                InputMode::PushToTalk => InputMode::VoiceActivity,
-                InputMode::VoiceActivity => InputMode::PushToTalk,
-            };
-            // The call's own rule stays first.
+            if kept {
+                voice.input_mode = match voice.input_mode {
+                    InputMode::PushToTalk => InputMode::VoiceActivity,
+                    InputMode::VoiceActivity => InputMode::PushToTalk,
+                };
+                crate::layout::store(app.client.root(), "input_mode", voice.input_mode);
+            }
             backcord_core::push_to_talk::set_on(crate::call_rules::push_to_talk(
                 voice.input_mode == InputMode::PushToTalk,
             ));
-            crate::layout::store(app.client.root(), "input_mode", voice.input_mode);
             app.requests.push(Request::Changed(Pref::Keybinds));
             Task::none()
         }
@@ -242,7 +246,8 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
                 toggled
             }
         }
-        Action::DisconnectVoice if in_call(app) => {
+        // Also while Anti-Disconnect is about to join the call again.
+        Action::DisconnectVoice if in_call(app) || app.client.state().rejoining.is_some() => {
             crate::call::update(app, crate::call::Event::Leave)
         }
         Action::ToggleGoLive if in_call(app) => toggle_go_live(app),

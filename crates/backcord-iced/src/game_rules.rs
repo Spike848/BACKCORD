@@ -7,19 +7,22 @@
 //! it acts, over the person's own setting, and is written nowhere but in the
 //! game's own rule: once the game closes, and after a crash too, everything
 //! is as they had it. The stream's quality, which the voice worker remembers,
-//! is lent (`voice::lend_quality`).
+//! is lent (`voice::lend_quality`). Only the microphone is slower to follow:
+//! it never opens by itself, so push to talk stays past its game to the
+//! call's end, and comes before the first look for games ([`KEEPS`]).
 //!
 //! The games come from what the account's sharing finds running already
 //! (`own_activity::running`), told as they change: nothing is looked for here.
 
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
 use backcord_core::{
     application::Action,
+    backcord_discord::own_activity::{self, Running},
     chat::Alert,
     voice::{Command, StreamQuality},
 };
-use backcord_iced_kit::{i18n::tr, shared::Shared};
+use backcord_iced_kit::i18n::tr;
 use iced::{Subscription, Task};
 
 use crate::{
@@ -216,20 +219,57 @@ struct Lent {
 #[derive(Default)]
 pub struct Playing {
     running: Arc<[String]>,
+    /// The session that told of them.
+    session: u64,
+    /// The rule deciding the input mode, by its game and what it chose. A
+    /// mode Toggle VAD put in its place lasts as long.
+    decides: Option<(String, InputRule)>,
+    wait: Wait,
+    /// Counts the waits, so an earlier one's end doesn't end a later one.
+    waits: u64,
     /// The quality last offered for a stream was a game's preset.
     offered: bool,
     lent: Option<Lent>,
 }
 
-#[derive(Clone, Debug)]
-pub enum Event {
-    /// The games running now, by name.
-    Running(Arc<[String]>),
+/// The wait for a session's first look for games, in push to talk where a
+/// rule may ask for it: a call joined again after a crash would otherwise
+/// send before the game is found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Wait {
+    #[default]
+    Unasked,
+    /// On, and whether [`LOOKS_WITHIN`] counts yet.
+    On(bool),
+    Over,
 }
 
-/// The input mode of the rule in force, by its [`InputRule::index`]: asked
-/// where only the layout is at hand.
-static INPUT: Shared<u8> = Shared::<u8>::new(0);
+/// The longest the first look is waited for, once online or in a call.
+const LOOKS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// The games running now.
+    Running(Running),
+    /// The first look for games was waited for long enough, of the wait so
+    /// numbered.
+    Waited(u64),
+}
+
+// The window's thread's, the only one that asks: a call reads what comes of
+// both from `backcord_core::push_to_talk`.
+thread_local! {
+    /// The input mode of the rule in force, by its [`InputRule::index`]:
+    /// asked where only the layout is at hand.
+    static INPUT: Cell<u8> = const { Cell::new(0) };
+    /// What keeps calls in push to talk whatever else decides:
+    /// [`AFTER_GAME`], [`FIRST_LOOK`] or both.
+    static KEEPS: Cell<u8> = const { Cell::new(0) };
+}
+/// A game's push to talk ended in a call, until the call does.
+const AFTER_GAME: u8 = 1;
+/// The first look for games is waited for ([`Wait`]).
+const FIRST_LOOK: u8 = 2;
 
 /// Hears of the games running, while a rule waits for one.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
@@ -239,8 +279,8 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
 }
 
 /// The games running, at once and then as they change.
-fn games() -> impl iced::futures::Stream<Item = Arc<[String]>> {
-    let told = backcord_core::backcord_discord::own_activity::running();
+fn games() -> impl iced::futures::Stream<Item = Running> {
+    let told = own_activity::running();
     iced::futures::stream::unfold((told, true), |(mut told, first)| async move {
         if !first {
             told.changed().await.ok()?;
@@ -252,66 +292,107 @@ fn games() -> impl iced::futures::Stream<Item = Arc<[String]>> {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
-        Event::Running(games) => {
-            if app.game_rules.running == games {
+        Event::Running(now) => {
+            let playing = &mut app.game_rules;
+            if now.session != playing.session {
+                playing.session = now.session;
+                playing.wait = Wait::Unasked;
+            }
+            if now.looked {
+                playing.wait = Wait::Over;
+            }
+            playing.running = now.games;
+            app.sync()
+        }
+        Event::Waited(count) => {
+            if count != app.game_rules.waits || app.game_rules.wait == Wait::Over {
                 return Task::none();
             }
-            app.game_rules.running = games;
+            app.game_rules.wait = Wait::Over;
             app.sync()
         }
     }
 }
 
-/// The rule of the first game `running` that has one.
-fn in_force<'p>(prefs: &'p Prefs, running: &[String]) -> Option<&'p GameRule> {
-    if prefs.per_game != Some(true) {
-        return None;
-    }
-    running.iter().find_map(|game| {
-        prefs
-            .per_game_rules
+/// The rules of the games `running`, in their order. Of several, the first
+/// that chooses something decides it, but for notifications and the input
+/// mode, where the one that holds back more does.
+fn in_force<'p>(prefs: &'p Prefs, running: &'p [String]) -> impl Iterator<Item = &'p GameRule> {
+    let rules: &'p [GameRule] = if prefs.per_game == Some(true) {
+        &prefs.per_game_rules
+    } else {
+        &[]
+    };
+    running.iter().filter_map(move |game| {
+        rules
             .iter()
             .find(|rule| backcord_core::discord::same_activity(&rule.game, game))
     })
 }
 
-fn rule(app: &App) -> Option<&GameRule> {
+fn rules(app: &App) -> impl Iterator<Item = &GameRule> {
     in_force(&app.layout.prefs, &app.game_rules.running)
+}
+
+fn notices(app: &App) -> Notices {
+    let chosen = |wanted| rules(app).any(|rule| rule.notices == wanted);
+    if chosen(Notices::Nothing) {
+        Notices::Nothing
+    } else if chosen(Notices::Mentions) {
+        Notices::Mentions
+    } else {
+        Notices::Usual
+    }
+}
+
+fn overlay_rule(app: &App) -> OverlayRule {
+    rules(app)
+        .map(|rule| rule.overlay)
+        .find(|overlay| *overlay != OverlayRule::Usual)
+        .unwrap_or_default()
 }
 
 /// Whether the game running holds `alert` back.
 pub fn holds(app: &App, alert: &Alert) -> bool {
-    match rule(app).map(|rule| rule.notices) {
-        None | Some(Notices::Usual) => false,
-        Some(Notices::Nothing) => true,
-        Some(Notices::Mentions) => !alert.call && !alert.mention,
+    match notices(app) {
+        Notices::Usual => false,
+        Notices::Nothing => true,
+        Notices::Mentions => !alert.call && !alert.mention,
     }
 }
 
 /// Whether the game running keeps calls from ringing.
 pub fn holds_calls(app: &App) -> bool {
-    rule(app).is_some_and(|rule| rule.notices == Notices::Nothing)
+    notices(app) == Notices::Nothing
 }
 
 /// Whether calls have the overlay: as the game running says, else as
 /// Settings do.
 pub fn overlay(app: &App) -> bool {
-    match rule(app).map(|rule| rule.overlay) {
-        None | Some(OverlayRule::Usual) => app.layout.overlay.enabled,
-        Some(OverlayRule::Shown) => true,
-        Some(OverlayRule::Hidden) => false,
+    match overlay_rule(app) {
+        OverlayRule::Usual => app.layout.overlay.enabled,
+        OverlayRule::Shown => true,
+        OverlayRule::Hidden => false,
     }
 }
 
 /// Whether the game running takes the overlay away.
 pub fn hides_overlay(app: &App) -> bool {
-    rule(app).is_some_and(|rule| rule.overlay == OverlayRule::Hidden)
+    overlay_rule(app) == OverlayRule::Hidden
+}
+
+/// Whether the game running shows the overlay whatever Settings say.
+pub fn shows_overlay(app: &App) -> bool {
+    overlay_rule(app) == OverlayRule::Shown
 }
 
 /// Whether calls are in push to talk, `own` being what they'd be with no
 /// game: the game's rule goes before the call's and Voice's.
 pub fn push_to_talk(own: bool) -> bool {
-    match InputRule::at(usize::from(INPUT.load())) {
+    if KEEPS.get() != 0 {
+        return true;
+    }
+    match InputRule::at(usize::from(INPUT.get())) {
         InputRule::Usual => own,
         InputRule::VoiceActivity => false,
         InputRule::PushToTalk => true,
@@ -328,33 +409,154 @@ pub fn has_talk_key(layout: &Layout) -> bool {
             .any(|binding| !binding.disabled && binding.keys.is_some() && binding.action.talks())
 }
 
+/// Lets push to talk go where it was only kept: the person chose a mode by
+/// hand.
+pub fn release() {
+    KEEPS.set(0);
+}
+
+/// Toggle VAD puts calls in push to talk, or takes them out, in place of
+/// what a game decides, and changes no setting; false where no game decides.
+pub fn toggle(talks: bool) -> bool {
+    let kept = KEEPS.get() != 0;
+    release();
+    if INPUT.get() != InputRule::Usual as u8 {
+        let mode = if talks {
+            InputRule::PushToTalk
+        } else {
+            InputRule::VoiceActivity
+        };
+        INPUT.set(mode as u8);
+        return true;
+    }
+    // Let go of, it may be enough.
+    kept && !talks
+}
+
 /// After each change: the voices' loudness and the input mode follow the
 /// rule in force, or go back to the person's own without one.
 pub fn follow(app: &mut App) -> Task<Message> {
-    let (voices, input) = match rule(app) {
-        None => (1.0, InputRule::Usual),
-        Some(rule) => (
-            backcord_core::volume::from_slider(f32::from(rule.voices.min(MOST_VOICES))),
-            match rule.input {
-                InputRule::PushToTalk if !has_talk_key(&app.layout) => InputRule::Usual,
-                input => input,
-            },
-        ),
-    };
+    let voices = rules(app)
+        .map(|rule| rule.voices.min(MOST_VOICES))
+        .find(|voices| *voices != USUAL_VOICES)
+        .map_or(1.0, |voices| {
+            backcord_core::volume::from_slider(f32::from(voices))
+        });
     backcord_core::volume::set_game(voices);
     give_back(app);
-    let input = input as u8;
-    if INPUT.load() == input {
-        // The voice settings applied anew (an input profile) say their own.
-        if input != InputRule::Usual as u8 {
-            backcord_core::push_to_talk::set_on(push_to_talk(false));
+    follow_input(app)
+}
+
+/// The rule deciding the input mode, by its game and choice.
+fn input_rule(app: &App) -> Option<(&str, InputRule)> {
+    let chosen = |input| {
+        rules(app)
+            .find(|rule| rule.input == input)
+            .map(|rule| (rule.game.as_str(), input))
+    };
+    chosen(InputRule::PushToTalk)
+        .filter(|_| has_talk_key(&app.layout))
+        .or_else(|| chosen(InputRule::VoiceActivity))
+}
+
+fn follow_input(app: &mut App) -> Task<Message> {
+    let before = (KEEPS.get(), INPUT.get());
+    let mut tasks = vec![wait(app)];
+    let own = app.layout.voice.input_mode == InputMode::PushToTalk;
+    // Dropped, and about to be joined again by Anti-Disconnect, it's the
+    // same call: its microphone mustn't come back open.
+    let state = app.client.state();
+    let calling = state.voice.active() || state.rejoining.is_some();
+    if app.game_rules.decides.is_none() {
+        INPUT.set(InputRule::Usual as u8);
+    }
+    let now = input_rule(app);
+    let decided = &app.game_rules.decides;
+    if decided
+        .as_ref()
+        .map(|(game, input)| (game.as_str(), *input))
+        != now
+    {
+        // Voice activity chosen for the very game being played is the
+        // person's word; anything else that ends push to talk isn't.
+        let by_hand = now.is_some_and(|(game, input)| {
+            input == InputRule::VoiceActivity
+                && decided.as_ref().is_some_and(|(before, _)| before == game)
+        });
+        let now = now.map(|(game, input)| (game.to_owned(), input));
+        INPUT.set(now.as_ref().map_or(InputRule::Usual, |(_, input)| *input) as u8);
+        app.game_rules.decides = now;
+        // What calls would be in with nothing keeping them.
+        let kept = KEEPS.get();
+        KEEPS.set(0);
+        let under = crate::call_rules::push_to_talk(own);
+        KEEPS.set(kept);
+        if before.1 == InputRule::PushToTalk as u8
+            && calling
+            && !by_hand
+            && kept & AFTER_GAME == 0
+            && !under
+        {
+            KEEPS.set(kept | AFTER_GAME);
+            tasks.push(app.shell.notices.note(
+                tr("Still in push to talk"),
+                tr("Your microphone never opens by itself, so this call stays in push to talk until it ends. Choose Voice activity in Voice & Video to switch now.").into(),
+            ));
         }
+    }
+    if !calling {
+        KEEPS.set(KEEPS.get() & !AFTER_GAME);
+    }
+    let after = (KEEPS.get(), INPUT.get());
+    // Each time while something here decides: the voice settings applied
+    // anew (an input profile) say their own.
+    if after != (0, 0) || before != after {
+        backcord_core::push_to_talk::set_on(crate::call_rules::push_to_talk(own));
+    }
+    if before != after {
+        tasks.push(crate::keybinds::watch_keybinds(app));
+    }
+    Task::batch(tasks)
+}
+
+/// Waits in push to talk for a session's first look for games, where a rule
+/// may ask for it, and no longer than [`LOOKS_WITHIN`].
+fn wait(app: &mut App) -> Task<Message> {
+    let state = app.client.state();
+    let online = state.discord_online;
+    let prefs = &app.layout.prefs;
+    let may_ask = prefs.per_game == Some(true)
+        && prefs
+            .per_game_rules
+            .iter()
+            .any(|rule| rule.input == InputRule::PushToTalk)
+        && has_talk_key(&app.layout)
+        // Nothing is looked for with the game not shared.
+        && !(online && !state.discord_show_game);
+    let counts = online || state.voice.active();
+    let let_go = KEEPS.get() & FIRST_LOOK == 0;
+    let playing = &mut app.game_rules;
+    match playing.wait {
+        Wait::Unasked if may_ask => {
+            KEEPS.set(KEEPS.get() | FIRST_LOOK);
+            playing.wait = Wait::On(false);
+        }
+        Wait::On(_) if may_ask && !let_go => {}
+        _ => {
+            KEEPS.set(KEEPS.get() & !FIRST_LOOK);
+            playing.wait = Wait::Over;
+        }
+    }
+    if playing.wait != Wait::On(false) || !counts {
         return Task::none();
     }
-    INPUT.store(input);
-    let own = app.layout.voice.input_mode == InputMode::PushToTalk;
-    backcord_core::push_to_talk::set_on(crate::call_rules::push_to_talk(own));
-    crate::keybinds::watch_keybinds(app)
+    playing.wait = Wait::On(true);
+    playing.waits += 1;
+    let count = playing.waits;
+    Task::perform(
+        async { tokio::time::sleep(LOOKS_WITHIN).await },
+        move |()| Message::GameRules(Event::Waited(count)),
+    )
 }
 
 /// The person's own stream quality, whatever is lent; whether the pointer
@@ -381,7 +583,7 @@ pub fn offered(app: &mut App) -> StreamQuality {
         return quality;
     }
     let own = own_quality(app);
-    let preset = rule(app).and_then(|rule| rule.stream.preset());
+    let preset = rules(app).find_map(|rule| rule.stream.preset());
     app.game_rules.offered = preset.is_some();
     preset.map_or(own, |preset| preset.over(own))
 }
@@ -397,8 +599,16 @@ pub fn going_live(app: &mut App) {
     backcord_core::voice::lend_quality(lends);
 }
 
+/// A quality was chosen by hand. With no stream going on it's the person's
+/// own from now on, and nothing is lent over it any more.
+pub fn quality_chosen(app: &mut App) {
+    if app.client.state().voice.sharing.is_none() && app.game_rules.lent.take().is_some() {
+        backcord_core::voice::lend_quality(false);
+    }
+}
+
 /// Once the stream a preset was lent to is over, or its call is, the
-/// person's own quality is back.
+/// person's own quality is back; at once where it never went live.
 fn give_back(app: &mut App) {
     let voice = &app.client.state().voice;
     let (sharing, active) = (voice.sharing.is_some(), voice.active());
@@ -409,10 +619,13 @@ fn give_back(app: &mut App) {
         lent.seen = true;
         return;
     }
-    if active && !lent.seen {
+    let seen = lent.seen;
+    let own = own_quality(app);
+    // The call takes the quality lent and the stream in together: one
+    // without the other is a stream that didn't start.
+    if active && !seen && app.client.state().voice.quality == own {
         return;
     }
-    let own = own_quality(app);
     app.game_rules.lent = None;
     backcord_core::voice::lend_quality(false);
     app.client
@@ -434,11 +647,11 @@ mod tests {
             ..Prefs::default()
         };
         let running = ["Other".to_owned(), " chess ".to_owned()];
-        assert_eq!(in_force(&prefs, &running), None, "off unless turned on");
+        assert_eq!(in_force(&prefs, &running).next(), None, "off at first");
         prefs.per_game = Some(true);
-        assert_eq!(in_force(&prefs, &running), Some(&rule), "case aside");
-        assert_eq!(in_force(&prefs, &running[..1]), None);
-        assert_eq!(in_force(&prefs, &[]), None);
+        assert_eq!(in_force(&prefs, &running).next(), Some(&rule), "case aside");
+        assert_eq!(in_force(&prefs, &running[..1]).next(), None);
+        assert_eq!(in_force(&prefs, &[]).next(), None);
     }
 
     #[test]

@@ -195,6 +195,7 @@ mod sending;
 mod server_actions;
 mod server_settings;
 mod text;
+mod unfinished;
 
 pub use account::*;
 pub use emoji::*;
@@ -214,6 +215,7 @@ pub use sending::*;
 pub use server_actions::*;
 pub use server_settings::*;
 pub use text::*;
+pub use unfinished::*;
 
 /// Only Discord has apps' commands.
 #[cfg(not(feature = "discord"))]
@@ -827,6 +829,14 @@ pub enum DiscordCommand {
     /// ([`Event::DraftElsewhere`]).
     DraftAgain {
         room: String,
+    },
+    /// Keep on disk what a room's composer holds beside its draft: the
+    /// message it replies to, the edit under way and the files waiting.
+    /// Nothing in it clears what was kept. [`Event::Unfinished`] gives it
+    /// back the first time the room opens after a start.
+    KeepUnfinished {
+        room: String,
+        what: Box<Unfinished>,
     },
     /// Fetch which app commands the account used, and when, as Discord's
     /// clients count them; [`Event::CommandsUsed`] follows.
@@ -1890,6 +1900,13 @@ pub enum DiscordCommand {
         server: String,
         section: SettingsSection,
     },
+    /// The same page again a few seconds on, as what it lists changed
+    /// elsewhere, so many changes in a row are asked for once;
+    /// [`Event::ServerSettingsLoaded`] follows.
+    FollowServerSettings {
+        server: String,
+        section: SettingsSection,
+    },
     /// Read the picture at `path` for a server, as Discord takes it, with a
     /// preview; [`Event::ServerPicture`] follows.
     ServerPicture {
@@ -2149,6 +2166,8 @@ impl Command {
 pub enum ForwardFailure {
     /// The message wasn't forwarded there, and why.
     Forward(String),
+    /// Of several messages, only those that aren't `left` were, and why.
+    Partly { left: Vec<String>, why: String },
     /// It was, but the message added to it wasn't sent, and why.
     Note(String),
 }

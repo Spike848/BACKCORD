@@ -158,9 +158,13 @@ impl Application {
             .message_limit(&room)
             .filter(|limit| body.chars().count() > *limit);
         let packs = self.state.packs_in(&room);
+        let allowed = self.post_tags(&room);
         let Some(post) = self.state.new_post_mut() else {
             return vec![];
         };
+        // Discord refuses a post with a tag deleted since it was chosen.
+        post.tags
+            .retain(|tag| allowed.iter().any(|known| known.id == *tag));
         let title = post.title.trim().to_owned();
         let problem = if packs {
             Some(super::compose::PACKING.to_owned())

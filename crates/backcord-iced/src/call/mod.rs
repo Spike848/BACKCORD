@@ -697,7 +697,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::call::popups::close_popup(app);
             Action::Henchmen(backcord_core::application::HenchInput::EditProfile(account))
         }
-        Event::LiveQuality(quality) => Action::Voice(Command::StreamQuality(quality)),
+        Event::LiveQuality(quality) => {
+            crate::game_rules::quality_chosen(app);
+            Action::Voice(Command::StreamQuality(quality))
+        }
         Event::CameraQuality(quality) => Action::Voice(Command::CameraQuality(quality)),
         Event::BlurStream(on) => Action::Voice(Command::BlurStream(on)),
         Event::ReceiveLimit(limit) => {
@@ -1708,7 +1711,7 @@ pub(crate) fn choose_suppressor(app: &mut App, suppressor: backcord_core::noise:
 
 /// A call ringing this account rings until it's answered or stops, in
 /// silence while every sound is off, or a game whose own setting is no
-/// notifications runs.
+/// notifications runs. Other speakers chosen meanwhile ring from then on.
 fn ring(app: &mut App) {
     let state = app.client.state();
     if ringing(state).next().is_none()
@@ -1717,7 +1720,12 @@ fn ring(app: &mut App) {
         || crate::game_rules::holds_calls(app)
     {
         app.call.ringer = None;
-    } else if app.call.ringer.is_none() {
+    } else if app
+        .call
+        .ringer
+        .as_ref()
+        .is_none_or(|ringer| !ringer.rings_on(state.voice.speaker.as_deref()))
+    {
         app.call.ringer = backcord_core::ring::Ringer::start(
             backcord_core::ring::Tone::Incoming,
             state.voice.speaker.as_deref(),

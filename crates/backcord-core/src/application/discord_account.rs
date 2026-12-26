@@ -159,7 +159,8 @@ impl Application {
     /// as Discord's client does: once they're in view with the window in
     /// front, and the "New" divider is placed, so the view isn't about to
     /// jump to it, and Mark Unread didn't mark it unread since it opened. A
-    /// forum reads on showing it. Matrix rooms are read in the backend.
+    /// forum reads on showing it. A muted one, which never shows as unread,
+    /// reads the same. Matrix rooms are read in the backend.
     pub(super) fn mark_discord_read(&self) -> Vec<Effect> {
         match self.state.selected_room() {
             Some(room)
@@ -169,7 +170,7 @@ impl Application {
                     && (room.forum && self.looked_at()
                         || self.state.reading && self.read_marker.is_none())
                     && room.network == Network::Discord
-                    && (room.unread > 0 || room.mentions > 0)
+                    && rooms::to_read(room)
                     && self.held_unread.as_ref() != Some(&room.id) =>
             {
                 vec![Effect::Backend(Command::MarkRead {
@@ -1207,6 +1208,7 @@ impl Application {
         effects.extend(self.follow_channel_settings());
         effects.extend(self.mark_discord_read());
         effects.extend(self.mark_aside_read());
+        self.follow_found_threads();
         // Posts that came to the forum on screen want their first messages.
         effects.extend(self.ask_starters());
         if emoji_changed {
@@ -1422,6 +1424,8 @@ impl Application {
         }
         self.state.discord_linked = false;
         self.state.discord_online = false;
+        // Anti-Disconnect has no account left to join a channel with.
+        self.state.rejoining = None;
         if let Some(user) = self.state.discord_user.take() {
             self.account_places.forget(&user);
         }
@@ -1489,6 +1493,7 @@ impl Application {
         let other = |room: &str| Network::of(room) != Network::Discord;
         self.sendguard_forget_discord();
         self.scheduled_hold = Default::default();
+        self.forget_unfinished();
         let state = &mut self.state;
         state.drafts.retain(|room, _| other(room));
         state.compose.retain(|room, _| other(room));
@@ -1538,6 +1543,7 @@ impl Application {
         state.oauth = None;
         state.scheduled_event = None;
         state.events_dialog = None;
+        state.event_starting = None;
         state.gift = None;
         state.leave = None;
         state.group_member = None;

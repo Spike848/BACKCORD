@@ -10,6 +10,7 @@
 //! (`Action::ChooseTypingStyle`), which keeps it with the profile's other
 //! edits until they're saved; Reset goes back to Discord's own line.
 
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::Action,
     chat::CustomEmoji,

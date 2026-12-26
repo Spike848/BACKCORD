@@ -504,18 +504,23 @@ impl Application {
         }
         match result {
             Ok(room) => {
-                if self.state.add_people.take().is_some()
+                // One added from a menu leaves a picker opened since alone.
+                if self
+                    .state
+                    .add_people
+                    .take_if(|picker| picker.adding)
+                    .is_some()
                     && self.state.selected.as_ref() != Some(&room)
                 {
                     self.pending_open = Some(room);
                 }
             }
             Err(error) => match &mut self.state.add_people {
-                Some(picker) => {
+                Some(picker) if picker.adding => {
                     picker.adding = false;
                     picker.error = Some(error);
                 }
-                None => self.state.notice = Some(error),
+                _ => self.state.notice = Some(error),
             },
         }
     }

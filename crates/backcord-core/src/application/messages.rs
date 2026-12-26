@@ -387,7 +387,14 @@ impl Application {
         }
     }
 
-    pub(super) fn save_attachment(&self, item: String, index: usize, path: PathBuf) -> Vec<Effect> {
+    pub(super) fn save_attachment(
+        &mut self,
+        item: String,
+        index: usize,
+        path: PathBuf,
+    ) -> Vec<Effect> {
+        // Save All Attachments asks for all of its files before any comes.
+        self.save_error = None;
         if self.state.preview
             || !self
                 .state
@@ -797,6 +804,7 @@ impl Application {
             self.forwards.push(ForwardSent {
                 waiting: forwarding.chosen.clone(),
                 failed: vec![],
+                left: HashMap::new(),
                 notes_unsent: vec![],
                 forwarding,
             });
@@ -868,6 +876,10 @@ impl Application {
         match result {
             Ok(()) => {}
             Err(ForwardFailure::Forward(why)) => sent.failed.push((room, why)),
+            Err(ForwardFailure::Partly { left, why }) => {
+                sent.left.insert(room.clone(), left);
+                sent.failed.push((room, why));
+            }
             Err(ForwardFailure::Note(why)) => sent.notes_unsent.push((room, why)),
         }
         if !sent.waiting.is_empty() {
@@ -876,9 +888,19 @@ impl Application {
         let ForwardSent {
             mut forwarding,
             failed,
+            left,
             notes_unsent,
             ..
         } = self.forwards.remove(at);
+        // The dialog opens again for the messages still to go alone, so none
+        // is posted twice; where others are left, a notice says so.
+        let items = failed
+            .first()
+            .and_then(|(room, _)| left.get(room).cloned())
+            .unwrap_or_else(|| forwarding.items.clone());
+        let (failed, others): (Vec<_>, Vec<_>) = failed
+            .into_iter()
+            .partition(|(room, _)| left.get(room).unwrap_or(&forwarding.items) == &items);
         let places = |rooms: &[(String, String)]| {
             rooms
                 .iter()
@@ -895,6 +917,10 @@ impl Application {
                 .join(", ")
         };
         let (unsent, unforwarded) = (places(&notes_unsent), places(&failed));
+        let beside = others.first().map(|(_, why)| {
+            let there = places(&others);
+            format!("The message couldn't be forwarded to {there}: {why}")
+        });
         if let Some((_, why)) = notes_unsent.first() {
             self.state.notice = Some(format!(
                 "Forwarded, but the message you added didn't go to {unsent}: {why}"
@@ -908,6 +934,10 @@ impl Application {
         forwarding.error = Some(format!(
             "The message couldn't be forwarded to {unforwarded}: {why}"
         ));
+        if beside.is_some() {
+            self.state.notice = beside;
+        }
+        forwarding.items = items;
         forwarding.chosen = failed.into_iter().map(|(id, _)| id).collect();
         // They list first, as Discord's dialog opens again with them chosen.
         forwarding.query.clear();
@@ -1168,6 +1198,15 @@ impl Application {
         direction: chat::Direction,
         history: chat::History,
     ) -> Vec<Effect> {
+        // A newest page that reached the window being read is said as a later
+        // one.
+        self.state.newest_loaded |= match history {
+            chat::History::Loaded { present, .. } => {
+                direction == chat::Direction::Latest
+                    || direction == chat::Direction::Later && present
+            }
+            chat::History::Failed => false,
+        };
         match direction {
             chat::Direction::Latest => return self.latest_loaded(history),
             chat::Direction::Earlier => self.state.loading_history = false,

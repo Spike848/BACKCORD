@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Says how much of the window's text each language has, against the keys of
+crates/backcord-iced-kit/src/i18n.tsv (docs/client/languages.md).
+
+    scripts/translation-coverage                    a line for each language
+    scripts/translation-coverage --missing [CODE]   the keys a language lacks,
+                                                    in the table's order
+    scripts/translation-coverage --min 95           exits 1 when an offered
+                                                    language has less
+
+A file named CODE.partial.tsv is a language not offered yet. Exits 1 as well
+for a key the table no longer has, one there twice, or an empty translation.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parent.parent / "crates" / "backcord-iced-kit" / "src"
+
+
+def lines(path):
+    """A table's lines, its comments (which have no tab) left out."""
+    text = path.read_text(encoding="utf-8")
+    return [line.split("\t", 1) for line in text.split("\n") if "\t" in line]
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    options = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    options.add_argument("--missing", nargs="?", const="", metavar="CODE")
+    options.add_argument("--min", type=float, default=0, metavar="PERCENT")
+    asked = options.parse_args()
+
+    keys = [english for english, _ in lines(KIT / "i18n.tsv")]
+    known = set(keys)
+    print(f"{'it':<6} {len(keys):>6} of {len(keys)}  100.0%  offered")
+    failed = False
+    codes = {"it"}
+    for path in sorted((KIT / "i18n").glob("*.tsv")):
+        code = path.name.split(".")[0]
+        codes.add(code)
+        partial = path.name.endswith(".partial.tsv")
+        table = lines(path)
+        has = {english for english, words in table if words.strip()} & known
+        percent = 100 * len(has) / len(keys)
+        state = "partial, not offered" if partial else "offered"
+        print(f"{code:<6} {len(has):>6} of {len(keys)}  {percent:5.1f}%  {state}")
+        seen = set()
+        for english, words in table:
+            for wrong, why in (
+                (english not in known, "no such key"),
+                (english in seen, "there twice"),
+                (not words.strip(), "no translation"),
+            ):
+                if wrong:
+                    print(f"  {why}: {english}")
+                    failed = True
+            seen.add(english)
+        if not partial and percent < asked.min:
+            print(f"  offered with less than {asked.min:g}%")
+            failed = True
+        if asked.missing is not None and asked.missing in ("", code):
+            for english in keys:
+                if english not in has:
+                    print(f"  missing: {english}")
+    if asked.missing and asked.missing not in codes:
+        sys.exit(f"no language {asked.missing}: {', '.join(sorted(codes))}")
+    return failed
+
+
+if __name__ == "__main__":
+    sys.exit(main())

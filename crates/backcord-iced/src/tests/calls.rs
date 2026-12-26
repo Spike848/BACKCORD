@@ -982,6 +982,20 @@ fn a_stage_shows_its_topic_speakers_and_audience() {
     });
     assert!(shows(&app, "You're invited to speak."));
     assert!(shows(&app, "Accept") && shows(&app, "Decline"));
+
+    // As much in Italian in a window 1000 wide, its chat open or not.
+    let _italian = backcord_iced_kit::i18n::italian_here();
+    app.window = Size::new(1000.0, 680.0);
+    app.shell.frame = app.window;
+    for chat in [false, true] {
+        super::change(&mut app, |state| state.voice_chat = chat);
+        assert!(shows(&app, "Accetta") && shows(&app, "Rifiuta"), "{chat}");
+    }
+    super::change(&mut app, |state| {
+        state.voice_chat = false;
+        state.voice.participants[0].requested_to_speak = None;
+    });
+    assert!(shows(&app, "Town news") && shows(&app, "Sposta nel pubblico"));
 }
 
 /// Over a stage's audience, the requests waiting, its search and for a

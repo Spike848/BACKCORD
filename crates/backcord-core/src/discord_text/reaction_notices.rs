@@ -55,7 +55,7 @@ pub(super) fn notification(
         body: format!("Reacted {emoji} to your message"),
         avatar: Some(discord.avatar(guild, user)),
         mention: false,
-        english_body: false,
+        english_body: true,
         told: Default::default(),
     }
 }

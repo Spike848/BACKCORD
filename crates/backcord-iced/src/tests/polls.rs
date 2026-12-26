@@ -8,7 +8,7 @@ use backcord_core::chat::{ChatMessage, Poll, PollAnswer};
 use super::{change, preview, shows};
 use crate::{app::Message, polls::Event, polls::pick_key};
 
-fn with_poll(multiselect: bool) -> (crate::app::App, tempfile::TempDir) {
+pub(super) fn with_poll(multiselect: bool) -> (crate::app::App, tempfile::TempDir) {
     let (mut app, folder) = preview();
     change(&mut app, |state| {
         let template = (*state.messages[0]).clone();

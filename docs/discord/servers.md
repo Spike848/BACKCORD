@@ -684,7 +684,10 @@ server with none.
 - Share copies `https://discord.com/events/{server}/{event}`.
 
 Create Event shows for those with Create Events (or Administrator), as the
-row does, and waits while a change to an event is on its way. Edit, Start Event or End Event, Cancel Event and Delete show on
+row does, and waits while a change to an event is on its way. Leaving a form
+with something written in it, by its X, Escape, a press beside it or Back
+from its first step, is held back once, with "What you wrote isn't sent yet.
+Try again to drop it."; a change to the form holds it back again. Edit, Start Event or End Event, Cancel Event and Delete show on
 an event for those with Manage Events, and on their own events for those
 with Create Events, as Discord allows. On a recurring event Edit is Edit
 this Event and Edit all Events in this Series, and Cancel Event is Cancel
@@ -712,7 +715,7 @@ this Event and Cancel all Events in this Series.
   times where an exception moved it and "Canceled" where one skipped it,
   and for those who may, Edit this Event, Cancel this Event or, for one
   an exception changed, Restore Event, and Copy Recurrence ID in developer
-  mode. Edit this Event changes only that occurrence's start and end;
+  mode, on a line of their own under its date. Edit this Event changes only that occurrence's start and end;
   Cancel this Event asks first. Both send `POST
   /guilds/{id}/scheduled-events/{event}/exceptions` with
   `original_scheduled_start_time` (the start the series gives it),
@@ -781,7 +784,8 @@ as above) sees Discord's prompt in the server's channel list, under the
 events row, from 15 minutes before it starts until it does: "Upcoming
 Event: \"{name}\"" before its time, "Start Event: \"{name}\"" once it has
 come, "Scheduled for" its start, and Start Event, the `PATCH` with
-`status` 2. Its cross puts it away until BACKCORD restarts. While the
+`status` 2, sent once until Discord refuses, whose words show as a notice.
+Its cross puts it away until BACKCORD restarts. While the
 open server has such an event, the list looks again every 30 seconds
 (`sidebar::awaits_prompt`). An event somewhere else starts by itself.
 
@@ -1050,7 +1054,8 @@ The sidebar lists each active thread the account is in under its channel,
 joined to it by a line, with its own unread state and mentions, read at
 join time until Discord's read state says otherwise. A thread notifies
 as its own level says, else as its channel does; one the account isn't in
-notifies only of mentions, and a muted thread not at all.
+notifies only of mentions, unless its channel is set to nothing, and a muted
+thread not at all.
 
 A thread the account is in has its own notification settings in its menu
 and the header's More menu, after Leave thread, and a forum post's in its
@@ -1181,6 +1186,9 @@ it, and BACKCORD asks again. A private thread shows only to its members and
 those with Manage Threads. The pages, the search's results and the channel
 objects the list found, from which a thread opens without another `GET
 /channels/{id}`, are dropped when the list closes or another room opens.
+THREAD_DELETE takes a thread out of them, a forum's posts too, and the next
+page then starts one earlier. THREAD_UPDATE renames one, or changes its tags
+or state, in the list and among a search's results alike.
 
 ### Starting a thread
 
@@ -1294,10 +1302,12 @@ adds one, up to 20. Save sends them whole, as Discord's client does,
 `PATCH /channels/{id}` with `available_tags`: an existing tag by its
 `id`, a new one without, one left out deleted, and at most one of
 `emoji_id` and `emoji_name`. Discord's CHANNEL_UPDATE brings the forum
-back with them, and Edit Tags closes; a refusal says why.
+back with them, and Edit Tags closes; a refusal says why. Closing it with
+something changed says so once, and closes the next time. A new post leaves
+out a tag deleted since it was chosen.
 
 Above an open post's messages a 45px bar has "React to post", which opens the
-emoji picker for the post's first message (once it's loaded), and on the right
+emoji picker for the post's first message (once it's loaded, with Add Reactions), and on the right
 "Follow" or "Following", which joins or leaves the thread as its menu does, and
 a button that copies the post's link.
 

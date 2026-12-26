@@ -42,6 +42,66 @@ pub fn deleted_since(before: &[Arc<ChatMessage>], now: &[Arc<ChatMessage>], item
     first.is_some_and(|first| first < order) && last.is_some_and(|last| order < last || newest())
 }
 
+/// Keeps the viewer on its file as the message is edited: an attachment
+/// taken away moves those after it one place back, and the viewer, which
+/// knows them by place, showed another's picture or nothing at all over the
+/// window. It closes with the file it shows, and when a picture still on its
+/// way would come to what's now another file's place.
+fn follow_viewed(open: &mut Option<Viewer>, before: &[Arc<ChatMessage>], now: &[Arc<ChatMessage>]) {
+    let Some(viewer) = open else { return };
+    let Some(was) = before.iter().find(|message| message.item == viewer.item) else {
+        return;
+    };
+    let Some(is) = now.iter().find(|message| message.item == viewer.item) else {
+        return;
+    };
+    // Nothing the viewer shows was among its files: none was taken away.
+    if Arc::ptr_eq(was, is) || viewer.index >= was.attachments.len() {
+        return;
+    }
+    // Where the file that was at `index` is now.
+    let place = |index: usize| {
+        let file = was.attachments.get(index)?;
+        if is
+            .attachments
+            .get(index)
+            .is_some_and(|other| same_file(file, other))
+        {
+            return Some(index);
+        }
+        is.attachments
+            .iter()
+            .position(|other| same_file(file, other))
+    };
+    let clashes = viewer.pictures.iter().any(|(index, picture)| {
+        picture.is_none()
+            && match place(*index) {
+                Some(at) => at != *index,
+                None => *index < is.attachments.len(),
+            }
+    });
+    match place(viewer.index) {
+        Some(index) if !clashes => {
+            viewer.pictures = std::mem::take(&mut viewer.pictures)
+                .into_iter()
+                .filter_map(|(index, picture)| Some((place(index)?, picture)))
+                .collect();
+            viewer.index = index;
+        }
+        _ => *open = None,
+    }
+}
+
+/// Whether two attachments are one file: by address, whose query (Discord's
+/// signature) changes, else by name.
+fn same_file(one: &chat::Attachment, other: &chat::Attachment) -> bool {
+    let bare = |url: &str| url.split('?').next().unwrap_or_default().to_owned();
+    match (&one.url, &other.url) {
+        (Some(one), Some(other)) => bare(one) == bare(other),
+        _ => one.name == other.name,
+    }
+}
+
 impl Application {
     /// The listed servers and conversations something open is about: what
     /// [`Self::close_gone`] looks at once the lists changed.
@@ -281,6 +341,7 @@ impl Application {
             .take_if(|open| !open.sending && gone(&open.item));
         state.reactions.take_if(|open| gone(&open.item));
         state.viewer.take_if(|open| gone(&open.item));
+        follow_viewed(&mut state.viewer, before, now);
         state.select_menu.take_if(|open| gone(&open.item));
         if state
             .compose

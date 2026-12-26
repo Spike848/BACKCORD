@@ -65,7 +65,29 @@ pub async fn session(arguments: &[String]) -> Result<()> {
         Some(path) => PathBuf::from(path),
         None => crate::default_directory()?,
     };
-    match command.as_str() {
+    // Without a window to say how: through the proxy or tunnel and by the
+    // encrypted DNS its settings have, or not at all.
+    let folder = root.clone();
+    tokio::task::spawn_blocking(move || {
+        let layout = crate::outside_window_prefs::layout(&folder);
+        crate::outside_window_prefs::connect(&folder, &layout)
+    })
+    .await?
+    .map_err(anyhow::Error::msg)?;
+    let ran = session_command(command, root, options, &flags).await;
+    crate::vless_tunnel::stop();
+    ran
+}
+
+/// Runs one of `backcord session`'s commands on `root`'s session.
+#[cfg(feature = "matrix")]
+async fn session_command(
+    command: &str,
+    root: PathBuf,
+    mut options: BTreeMap<String, String>,
+    flags: &[String],
+) -> Result<()> {
+    match command {
         "login" => {
             let homeserver = options
                 .remove("--homeserver")
@@ -89,7 +111,7 @@ pub async fn session(arguments: &[String]) -> Result<()> {
                 bail!("invalid options for this session command; run backcord --help")
             }
             let session = Session::restore(root).await?;
-            match command.as_str() {
+            match command {
                 "logout" => {
                     session.logout().await?;
                     println!("Signed out. Encrypted SDK stores were retained.");

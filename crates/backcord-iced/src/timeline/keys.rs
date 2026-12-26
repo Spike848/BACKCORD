@@ -68,6 +68,14 @@ fn tell_message(app: &App, index: usize) {
 /// brings, are counted, and the last of them read.
 const MOST_READ: usize = 3;
 
+#[cfg(test)]
+thread_local! {
+    /// What this test's thread was told of new messages: no reader listens
+    /// in a test, which goes on as if one did.
+    pub(crate) static TOLD: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Accessibility's "Read new messages to a screen reader": those that came
 /// into the open conversation since it had `old`, after what the reader is
 /// saying. Nothing's looked for while it's off or none listens.
@@ -76,23 +84,34 @@ pub(crate) fn tell_new(app: &App, old: &[Arc<ChatMessage>]) {
         return;
     }
     let desktop = crate::desktop::desktop();
-    if !desktop.reader_listens() || crate::call::dm::screen_over(app) {
+    if !(cfg!(test) || desktop.reader_listens()) || crate::call::dm::screen_over(app) {
         return;
     }
     if let Some(words) = new_words(app, old) {
+        #[cfg(test)]
+        TOLD.with_borrow_mut(|told| told.push(words.clone()));
         desktop.tell_reader(&words, false);
     }
 }
 
-/// What [`tell_new`] says; none in a muted conversation, or when only this
-/// account's own or blocked people's messages came.
+/// What [`tell_new`] says; none in a conversation that's muted, or whose
+/// server is, nor while Password Protect or the age or spoiler gate shows in
+/// place of its messages, or when only this account's own or blocked
+/// people's messages came.
 pub(crate) fn new_words(app: &App, old: &[Arc<ChatMessage>]) -> Option<String> {
     let state = app.client.state();
-    let open = state.selected.as_deref();
-    if state
-        .rooms
-        .iter()
-        .any(|room| room.muted && Some(room.id.as_str()) == open)
+    let room = state.selected_room()?;
+    // By the channel, not the list it was opened from: one of the Favorites
+    // is its server's too.
+    let of = backcord_core::discord::parse_room(&room.id)
+        .map(|(guild, _)| backcord_core::discord::server_id(guild));
+    let server_muted = state.servers.iter().any(|server| {
+        server.muted && (of.as_ref() == Some(&server.id) || server.channels.contains(&room.id))
+    });
+    if room.muted
+        || server_muted
+        || crate::look_more::locks_room(app, room)
+        || crate::age_gate::up(app.ctx())
     {
         return None;
     }

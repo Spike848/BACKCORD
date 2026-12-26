@@ -111,6 +111,38 @@ fn discord_messages(ids: impl IntoIterator<Item = u64>, own: &[u64]) -> Vec<Chat
         .collect()
 }
 
+/// What comes is new only once the channel's newest page came, each time it
+/// opens.
+#[test]
+#[cfg(feature = "discord")]
+fn a_channel_follows_its_newest_once_their_page_came() {
+    let general = "discord:10:21";
+    let mut app = connected();
+    app.apply(unread_channel(false, 0));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom(general.into()));
+    app.apply(window(general, chat::Direction::Kept, true));
+    app.apply(Event::Timeline {
+        room: general.into(),
+        messages: timeline(discord_messages(95..=106, &[])),
+    });
+    assert!(app.state.room_ready && !app.state.follows_newest());
+    app.apply(Event::HistoryLoaded {
+        room: general.into(),
+        direction: chat::Direction::Latest,
+        history: chat::History::Failed,
+    });
+    assert!(!app.state.follows_newest(), "it didn't come");
+    app.apply(window(general, chat::Direction::Latest, true));
+    assert!(app.state.follows_newest());
+
+    app.dispatch(Action::SelectRoom("discord:10:22".into()));
+    assert!(!app.state.follows_newest(), "another opens");
+    app.dispatch(Action::SelectRoom(general.into()));
+    assert!(app.state.room_ready, "from memory");
+    assert!(!app.state.follows_newest(), "opened again");
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn the_new_divider_waits_for_the_newest_page_when_kept_messages_show_first() {
@@ -490,6 +522,64 @@ fn a_forum_and_a_thread_beside_read_only_with_the_window_in_front() {
     let messages = timeline(discord_messages(1..=3, &[]));
     assert!(!reads(&app.aside_timeline(messages), thread));
     assert!(reads(&app.dispatch(Action::WindowFocused(true)), thread));
+}
+
+/// A muted channel shows no unread mark, yet reading it tells Discord:
+/// unmuted, what was read came back as unread.
+#[test]
+#[cfg(feature = "discord")]
+fn a_muted_channel_reads_as_its_new_messages_do() {
+    let general = "discord:10:21";
+    let mut app = connected();
+    app.apply(unread_channel(false, 103));
+    app.state.selected = Some(general.into());
+    app.state.room_ready = true;
+    app.state.reading = true;
+    let set = |app: &mut Application, muted: bool, forum: bool| {
+        for room in &mut app.state.rooms {
+            if room.id == general {
+                let room = Arc::make_mut(room);
+                room.muted = muted;
+                room.behind = muted;
+                room.forum = forum;
+            }
+        }
+    };
+    let reads = |app: &Application| {
+        matches!(
+            app.mark_discord_read().as_slice(),
+            [Effect::Backend(Command::MarkRead { room, .. })] if room == general
+        )
+    };
+    assert!(!reads(&app), "nothing to read");
+    set(&mut app, true, false);
+    assert!(reads(&app));
+    app.held_unread = Some(general.into());
+    assert!(!reads(&app), "marked unread by hand");
+    app.held_unread = None;
+    // A muted forum reads on showing it.
+    app.state.reading = false;
+    assert!(!reads(&app));
+    set(&mut app, true, true);
+    app.window_focused(true);
+    assert!(reads(&app));
+    // Its menu and its notification mark it read as well.
+    assert!(
+        app.state
+            .menu_choices(general)
+            .contains(&MenuChoice::MarkRead)
+    );
+    assert!(matches!(
+        app.dispatch(Action::MarkRead(general.into())).as_slice(),
+        [Effect::Backend(Command::MarkRead { room, .. })] if room == general
+    ));
+    set(&mut app, false, false);
+    assert!(
+        !app.state
+            .menu_choices(general)
+            .contains(&MenuChoice::MarkRead)
+    );
+    assert!(app.dispatch(Action::MarkRead(general.into())).is_empty());
 }
 
 #[test]

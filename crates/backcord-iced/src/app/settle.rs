@@ -199,7 +199,9 @@ impl App {
             return Task::none();
         };
         let task = settings.update(event, &mut cx);
-        // The rest of what the search looks among, if any of it is to come.
+        // The rest of what the search looks among, if any of it is to come,
+        // and the pages this gave or took a setting.
+        settings.look_again(cx.state(), cx.layout);
         let gathers = settings.gathers(cx.state());
         self.win.settings_section = settings.section();
         crate::chatwin::tell_guards();
@@ -262,6 +264,7 @@ impl App {
             }
             tasks.push(self.settle_pass());
         }
+        crate::theme_kits::follow(self);
         // The member list came back with the room beside the chat, by the
         // window's size, a zoom, the sidebar's edge or Focus View, which
         // sync nothing.

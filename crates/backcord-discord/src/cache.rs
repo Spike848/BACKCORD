@@ -33,6 +33,11 @@
 //!   messages pinned with Pin for Me, which only this computer knows; see
 //!   [`BookmarkShelf`]. `discord-private-bookmarks.json` has Private
 //!   Bookmarks' messages. Beside each, `.lock` is held while it changes.
+//! - `discord-unfinished.json`: beside the drafts, the message each room's
+//!   composer replies to, the edit under way and the paths of the files
+//!   attached, never the files, kept by the BACKCORD that holds
+//!   `discord-unfinished-<login>.lock`, each login's its own; see
+//!   `backcord_core`'s `discord_text/unfinished.rs`.
 //! - `discord-waiting.json`: the messages not sent yet, kept by the BACKCORD
 //!   that holds `discord-waiting.lock`: of several on one folder only it shows
 //!   them after a start, and none goes by itself; see `backcord_core`'s `discord_text/waiting.rs`.
@@ -90,6 +95,10 @@
 //!   their pictures ahead of opening. Public — every account has the same
 //!   ones — so it is not sealed.
 //!
+//! What the window's thread changes of the scheduled messages and the
+//! bookmarks is written on another (`soon.rs`), for the login and with the
+//! key of when it changed.
+//!
 //! The files name the login they belong to by a hash of the token, so another
 //! account linked meanwhile starts empty, and unlinking deletes them all.
 //! Switch Accounts unlinks none: the account, its drafts, logs and favourite
@@ -119,6 +128,7 @@ mod pictures;
 mod sealed;
 mod sealed_files;
 mod shelf;
+mod soon;
 mod texts;
 mod tool_logs;
 
@@ -146,17 +156,19 @@ pub use pictures::{
     KeptPicture, KeptReader, clear_media, kept_picture, media_budget, media_usage, picture_is_kept,
     set_media_budget,
 };
-pub use shelf::{BookmarkShelf, change_bookmark_shelf, read_bookmark_shelf};
+pub use shelf::{BookmarkShelf, change_bookmark_shelf_soon, read_bookmark_shelf};
+pub use soon::{NotKept, on_not_kept};
 pub use texts::{
-    PrivateBookmark, change_drafts, change_private_bookmarks, drafts, hold_waiting, keep_drafts,
-    keep_secret_chats, keep_waiting, login_known, private_bookmarks, read_drafts,
-    read_private_bookmarks, secret_chats, secret_chats_in, secret_chats_locked, waiting,
+    PrivateBookmark, change_drafts, change_private_bookmarks_soon, drafts, hold_unfinished,
+    hold_waiting, keep_drafts, keep_secret_chats, keep_unfinished, keep_waiting, login_known,
+    private_bookmarks, read_drafts, read_private_bookmarks, read_unfinished, secret_chats,
+    secret_chats_in, secret_chats_locked, waiting,
 };
 pub use tool_logs::{
     Halves, MessageLogBusy, ScheduledHold, Written, badge_farm, clear_message_log,
     hold_message_log, hold_scheduled, keep_badge_farm, keep_logged_file, keep_message_log,
     keep_message_log_latest, keep_mutual_scanner, keep_mutual_scanner_latest, keep_presence_lab,
-    keep_presence_lab_latest, keep_scheduled_messages, keep_send_trail, keep_send_trail_latest,
+    keep_presence_lab_latest, keep_scheduled_soon, keep_send_trail, keep_send_trail_latest,
     keeps_files, logged_file, message_log, message_log_latest, message_log_written, mutual_scanner,
     mutual_scanner_latest, new_logged_files, presence_lab, presence_lab_latest,
     read_scheduled_messages, retain_logged_files, scheduled_messages, send_trail,
@@ -197,9 +209,12 @@ use logins::{delete_unless_open, move_aside, set_aside_folder};
 #[cfg(test)]
 use own_files::write_with;
 pub(crate) use own_files::{
-    OwnSeen, change_own, keep_own, open_in_folder, read_own, write_bytes, write_changes, write_own,
+    OwnSeen, change_own, forget_own, keep_own, open_in_folder, read_own, waiting_own, write_bytes,
+    write_changes, write_own,
 };
-use own_files::{Partial, set_damaged_aside, write_lasting, write_partial, write_waiting};
+use own_files::{
+    Partial, set_damaged_aside, wake_keeper, write_lasting, write_partial, write_waiting,
+};
 use pickers::{
     favorite_gifs_file, for_each_file, gif_home, gif_home_answer_file, gifs, is_gif_download,
     profile_effects_file, profile_frames_file, sticker_packs_file,
@@ -209,25 +224,31 @@ use pictures::being_written;
 use pictures::{GIFS_SIZE, media, pictures, previews, prune, touch};
 pub(crate) use pictures::{keep_picture, picture};
 use sealed_files::{
-    commit, delete_mine, delete_mine_held, move_file, open_sealed, pack, passing, read_sealed,
-    seal_beside, unread, write_sealed, write_sealed_held, write_sealed_with,
+    commit, delete_mine, delete_mine_held, keep_for, move_file, open_sealed, pack, passing,
+    read_for, read_sealed, seal_beside, unread, write_sealed, write_sealed_held, write_sealed_with,
 };
 #[cfg(test)]
 pub(crate) use sealed_files::{open_owned, seal_owned};
 pub(crate) use sealed_files::{read_owned, write_owned};
-use shelf::bookmark_shelf_file;
+#[cfg(test)]
+use shelf::change_bookmark_shelf;
+use shelf::{SHELF, bookmark_shelf_file};
+use soon::{Soon, kept_soon_waits, tell_not_kept, write_kept_soon};
 use texts::{
-    DRAFTS_WAIT, auto_delete_file, drafts_file, private_bookmarks_file, secret_chats_file,
-    waiting_file,
+    DRAFTS_WAIT, PRIVATE, auto_delete_file, drafts_file, private_bookmarks_file, secret_chats_file,
+    unfinished_file, waiting_file,
 };
 pub(crate) use texts::{auto_deletes, hold_file, keep_auto_deletes};
 #[cfg(test)]
-use texts::{hold_drafts, keep_private_bookmarks};
+use texts::{change_private_bookmarks, hold_drafts, keep_private_bookmarks};
 pub(crate) use tool_logs::hold_now;
+#[cfg(test)]
+use tool_logs::{WRITING_SCHEDULED, keep_scheduled_messages};
 use tool_logs::{
-    account_latest_file, badge_farm_file, message_log_file, message_log_folder,
-    message_log_latest_file, mutual_scanner_file, mutual_scanner_latest_file, presence_lab_file,
-    presence_lab_latest_file, scheduled_messages_file, send_trail_file, send_trail_latest_file,
+    account_latest_file, badge_farm_file, keep_unkept_scheduled, message_log_file,
+    message_log_folder, message_log_latest_file, mutual_scanner_file, mutual_scanner_latest_file,
+    presence_lab_file, presence_lab_latest_file, scheduled_messages_file, scheduled_unkept,
+    send_trail_file, send_trail_latest_file,
 };
 
 /// The most channels whose messages are kept; the least lately used go.
@@ -577,10 +598,21 @@ impl Owner {
         }
     }
 
+    /// Whether it's of the login linked now, refreshed since or not.
+    fn linked(&self) -> bool {
+        current_login().is_some_and(|login| login == self.login || self.here())
+    }
+
     /// Whether `other` is of the same login.
     pub(crate) fn same_login(&self, other: &Self) -> bool {
         self.login == other.login
     }
+}
+
+/// The session and login now with the key of its files, while they're kept.
+fn keeping() -> Option<(Owner, Key)> {
+    let _swapping = lock(&SWAPPING);
+    Some((Owner::held()?, current_key()?))
 }
 
 /// Where a channel's messages are kept. Channel ids are numbers, which keeps
@@ -858,6 +890,80 @@ mod tests {
         assert_eq!(kept, ["1", "5"]);
     }
 
+    /// What the window's thread changes: read at once, and written, however
+    /// late, for the login it was changed on. Part of the test below.
+    fn what_is_kept_soon_stays_its_logins() {
+        let folders = || read_bookmark_shelf().unwrap().folders;
+        let saved = || read_private_bookmarks().unwrap().len();
+        let queued = || read_scheduled_messages::<Vec<String>>().unwrap();
+        let folder = |name: &'static str| {
+            assert!(change_bookmark_shelf_soon(move |shelf| {
+                shelf.folders.retain(|folder| folder != name);
+                shelf.folders.push(name.into());
+            }));
+        };
+        load("soon", Some(KEY));
+        // The disk is busy: nothing is written while these are held.
+        let busy = (
+            lock(&SHELF.writing),
+            lock(&PRIVATE.writing),
+            lock(&WRITING_SCHEDULED),
+        );
+        folder("Trips");
+        assert!(change_private_bookmarks_soon(|kept| {
+            kept.clear();
+            kept.push(PrivateBookmark::default());
+        }));
+        keep_scheduled_soon(Some(&["soon's"]));
+        assert_eq!(folders(), ["Trips"], "read before it's written");
+        assert_eq!(saved(), 1);
+        assert!(kept_soon_waits() && !bookmark_shelf_file().unwrap().exists());
+        // Another account is switched to before the disk has them.
+        load("soon other", Some(KEY));
+        assert!(folders().is_empty() && saved() == 0);
+        drop(busy);
+        write_kept_soon();
+        assert!(!kept_soon_waits());
+        assert!(folders().is_empty() && saved() == 0 && queued().is_empty());
+        load("soon", Some(KEY));
+        assert_eq!(folders(), ["Trips"], "its own had them");
+        assert_eq!(saved(), 1);
+        assert_eq!(queued(), ["soon's"]);
+        // Signed out by Discord: what waited goes aside with the rest.
+        folder("Work");
+        set_aside();
+        load("soon", Some(KEY));
+        assert_eq!(folders(), ["Trips", "Work"]);
+        // Let go of: nothing more of it is written.
+        let busy = lock(&SHELF.writing);
+        folder("Late");
+        let_go();
+        drop(busy);
+        write_kept_soon();
+        assert!(!kept_soon_waits());
+        load("soon", Some(KEY));
+        assert_eq!(folders(), ["Trips", "Work"]);
+        // One that can't be written waits, and is there once it can be.
+        let kept = bookmark_shelf_file().unwrap();
+        let aside = kept.with_extension("aside");
+        std::fs::rename(&kept, &aside).unwrap();
+        std::fs::create_dir(&kept).unwrap();
+        folder("Later");
+        write_kept_soon();
+        assert!(kept_soon_waits(), "still waiting");
+        // Not tried while the file is on its way back.
+        let busy = lock(&SHELF.writing);
+        std::fs::remove_dir(&kept).unwrap();
+        std::fs::rename(&aside, &kept).unwrap();
+        drop(busy);
+        write_kept_soon();
+        assert!(!kept_soon_waits());
+        assert_eq!(folders(), ["Trips", "Work", "Later"]);
+        change_bookmark_shelf(|shelf| *shelf = BookmarkShelf::default());
+        keep_private_bookmarks(&[]);
+        keep_scheduled_messages(None::<&Vec<String>>);
+    }
+
     /// Bookmarks' folders and Pin for Me's messages. Part of the test below.
     fn the_shelf_is_kept_until_it_is_empty() {
         let file = bookmark_shelf_file().unwrap();
@@ -1128,6 +1234,27 @@ mod tests {
         assert_eq!(read_drafts().map(|kept| kept.len()), Some(2));
         keep_drafts(&std::collections::HashMap::new());
         assert!(!drafts_file().unwrap().exists());
+
+        // What the composers hold beside them, which one BACKCORD at a time
+        // has.
+        let hold = hold_unfinished().expect("nobody has it");
+        assert!(hold_unfinished().is_none());
+        // A window on another account has its own.
+        let own = lock(&LOGIN).replace(hash("another account"));
+        assert!(hold_unfinished().is_some());
+        *lock(&LOGIN) = own;
+        assert!(hold_unfinished().is_none());
+        drop(hold);
+        assert_eq!(read_unfinished::<Vec<String>>(), Some(Vec::new()));
+        assert!(keep_unfinished(Some(&["Secret reply"])));
+        assert_eq!(
+            read_unfinished::<Vec<String>>(),
+            Some(vec!["Secret reply".to_owned()])
+        );
+        let sealed = std::fs::read(unfinished_file().unwrap()).unwrap();
+        assert!(!sealed.windows(6).any(|window| window == b"Secret"));
+        assert!(keep_unfinished(None::<&Vec<String>>));
+        assert!(!unfinished_file().unwrap().exists());
 
         // The messages waiting to be sent, which one BACKCORD at a time has.
         let hold = hold_waiting().expect("nobody has them");
@@ -1522,6 +1649,38 @@ mod tests {
         );
         assert_eq!(logged_file("9-0").as_deref(), Some(&b"ann's"[..]));
         assert!(!set_aside_folder(&hash("ann")).unwrap().exists());
+
+        // A queue that can't be written, here for a folder in its place, is
+        // written once it can be, and read as it's to be meanwhile.
+        {
+            let kept = scheduled_messages_file().unwrap();
+            let block = || {
+                std::fs::remove_file(&kept).ok();
+                std::fs::create_dir_all(kept.join("in it")).unwrap();
+            };
+            block();
+            assert!(!keep_scheduled_messages(Some(&["unsaved"])));
+            write_waiting();
+            assert!(scheduled_unkept(), "still waiting");
+            let read = read_scheduled_messages::<Vec<String>>;
+            assert_eq!(read(), Some(vec!["unsaved".to_owned()]));
+            std::fs::remove_dir_all(&kept).unwrap();
+            write_waiting();
+            assert!(!scheduled_unkept());
+            assert_eq!(
+                scheduled_messages::<Vec<String>>(),
+                Some(vec!["unsaved".to_owned()])
+            );
+            // Emptied, its file is deleted once it can be.
+            block();
+            assert!(!keep_scheduled_messages(None::<&Vec<String>>));
+            assert_eq!(read(), Some(Vec::new()));
+            std::fs::remove_dir_all(&kept).unwrap();
+            write_waiting();
+            assert!(!scheduled_unkept() && !kept.exists());
+        }
+
+        what_is_kept_soon_stays_its_logins();
 
         // Another window on this folder goes on with one account while this
         // one switches to another: each keeps to its own files.

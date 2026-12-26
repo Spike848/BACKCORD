@@ -346,6 +346,7 @@ fn the_column_follows_discords_settings_then_backcords_own() {
         "Security",
         "Services & Privacy",
         "Updates",
+        "Help",
         "PLUGINS",
         "Plugins",
         "What's New",

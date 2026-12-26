@@ -562,6 +562,13 @@ impl Application {
             return vec![];
         };
         if input == ForumTagsInput::Close {
+            // Held back once, as the channel settings hold them.
+            if let Some(editor) = place.as_mut().filter(|editor| editor.unsaved())
+                && editor.error.as_deref() != Some(super::server_settings::UNSAVED)
+            {
+                editor.error = Some(super::server_settings::UNSAVED.to_owned());
+                return vec![];
+            }
             *place = None;
             return vec![];
         }
@@ -686,6 +693,13 @@ impl Application {
                 .iter()
                 .map(|tag| {
                     let (emoji_id, emoji_name) = match &tag.emoji {
+                        // Discord may send its id alone.
+                        Some(Emoji::Custom { id, name, .. }) if name.is_empty() => {
+                            let ids = std::collections::HashSet::from([id.as_str()]);
+                            let known = self.emoji_by_id(&ids).into_iter().next();
+                            let name = known.map(|emoji| emoji.text.trim_matches(':').to_owned());
+                            (Some(id.clone()), name)
+                        }
                         Some(Emoji::Custom { id, name, .. }) => {
                             (Some(id.clone()), Some(name.clone()))
                         }

@@ -168,17 +168,20 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let state = ctx.state;
     let voice = &state.voice;
     let active = voice.active();
-    if !active && voice.error.is_none() {
+    // Anti-Disconnect waits to join the channel again.
+    let rejoining = !active && state.rejoining.is_some();
+    if !active && voice.error.is_none() && !rejoining {
         return None;
     }
     let theme = ctx.look.theme;
     let ready = voice_ready(voice);
     let tone = match voice.phase {
         Phase::Connected => crate::style::good(theme),
-        Phase::Disconnected => theme.danger,
+        Phase::Disconnected if !rejoining => theme.danger,
         _ => theme.accent,
     };
     let status = match voice.phase {
+        Phase::Disconnected if rejoining => backcord_iced_kit::i18n::tr("Reconnecting voice..."),
         Phase::Disconnected => backcord_iced_kit::i18n::tr("Voice disconnected"),
         Phase::Joining => backcord_iced_kit::i18n::tr("Joining voice..."),
         Phase::Connected if state.preview => backcord_iced_kit::i18n::tr("Preview voice"),
@@ -512,10 +515,25 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     if let Some(note) = crate::clips::note_view(ctx) {
         dock = dock.push(note);
     }
+    if rejoining {
+        dock = dock.push(indent(
+            text(backcord_iced_kit::i18n::tr(
+                "BACKCORD joins the channel again by itself.",
+            ))
+            .size(14)
+            .line_height(text::LineHeight::Absolute(18.0.into()))
+            .color(theme.secondary)
+            .into(),
+        ));
+    }
     if !active {
         let dismiss: Element<'a, Message> = controls::action(
             theme,
-            backcord_iced_kit::i18n::tr("Dismiss"),
+            if rejoining {
+                backcord_iced_kit::i18n::tr("Stop reconnecting")
+            } else {
+                backcord_iced_kit::i18n::tr("Dismiss")
+            },
             Kind::Ghost,
             Some(Message::Call(Event::DismissError)),
         )

@@ -10,10 +10,7 @@
 
 use std::{
     cell::Cell,
-    sync::{
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use iced::{ContentFit, Element, Length, advanced::image::Handle, widget::image};
@@ -137,11 +134,99 @@ fn decoded(bytes: &[u8]) -> Option<Handle> {
 /// The kinds of picture a wallpaper of one's own may be.
 const KINDS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "bmp"];
 
-/// Each kit's wallpaper once made, and whether it's a picture (one's own
-/// or built in) rather than painted: made once, off the window's thread.
-static READY: [OnceLock<(Handle, bool)>; 4] = [const { OnceLock::new() }; 4];
-/// Whether a kit's wallpaper is being made.
-static STARTED: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
+/// A kit's wallpaper, as this run has it.
+enum Wallpaper {
+    None,
+    /// Being made, off the window's thread.
+    Making,
+    /// Made, and whether it's a picture (one's own or built in) rather than
+    /// painted.
+    Made(Handle, bool),
+}
+
+/// The wallpapers made, about 4 MB each and 8 with a picture of one's own
+/// size: all those shown while Settings is open, where themes are tried one
+/// after another, and only the one in use once it's closed.
+struct Wallpapers {
+    kits: [Wallpaper; 4],
+    /// The kit shown.
+    shown: Option<usize>,
+    /// The one before it, which shows on until the new one is made.
+    before: Option<usize>,
+    /// Settings is open: none is let go.
+    trying: bool,
+}
+
+impl Wallpapers {
+    const fn new() -> Self {
+        Self {
+            kits: [const { Wallpaper::None }; 4],
+            shown: None,
+            before: None,
+            trying: false,
+        }
+    }
+
+    fn made(&self, at: usize) -> Option<(Handle, bool)> {
+        match &self.kits[at] {
+            Wallpaper::Made(picture, own) => Some((picture.clone(), *own)),
+            Wallpaper::None | Wallpaper::Making => None,
+        }
+    }
+
+    /// The kit `at` shows from now on; whether its wallpaper is still to be
+    /// made, which is the caller's to begin.
+    fn show(&mut self, at: usize) -> bool {
+        if self.shown != Some(at)
+            && let Some(before) = self.shown.replace(at)
+            && self.made(before).is_some()
+        {
+            self.before = Some(before);
+        }
+        let begins = matches!(self.kits[at], Wallpaper::None);
+        if begins {
+            self.kits[at] = Wallpaper::Making;
+        }
+        self.let_go();
+        begins
+    }
+
+    /// What's drawn: the shown kit's, or the one before it while that is
+    /// being made, so going from one to the next doesn't flash.
+    fn drawn(&self) -> Option<(Handle, bool)> {
+        self.made(self.shown?)
+            .or_else(|| self.before.and_then(|before| self.made(before)))
+    }
+
+    /// Lets go of those neither shown nor drawn, unless themes are tried.
+    fn let_go(&mut self) {
+        if self.shown.is_none_or(|shown| self.made(shown).is_some()) {
+            self.before = None;
+        }
+        if self.trying {
+            return;
+        }
+        for (at, kit) in self.kits.iter_mut().enumerate() {
+            let used = [self.shown, self.before].contains(&Some(at));
+            if !used && matches!(kit, Wallpaper::Made(..)) {
+                *kit = Wallpaper::None;
+            }
+        }
+    }
+}
+
+thread_local! {
+    /// The window's own thread's, which draws them; one made on another
+    /// thread is put here by it.
+    static MADE_SO_FAR: Arc<Mutex<Wallpapers>> = Arc::new(Mutex::new(Wallpapers::new()));
+}
+
+fn lock(wallpapers: &Mutex<Wallpapers>) -> MutexGuard<'_, Wallpapers> {
+    wallpapers.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Told as one is made.
+static MADE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// A kit's wallpaper: a picture of one's own in the wallpapers folder,
 /// else the one built in, else painted. Reading files and decoding take a
@@ -170,50 +255,96 @@ fn make(root: &std::path::Path, kit: Kit) -> (Handle, bool) {
     }
 }
 
-/// A kit's wallpaper, and whether it's a picture rather than painted;
-/// none while it's still being made, which the first call starts.
+/// The wallpaper to draw for `kit`, and whether it's a picture rather than
+/// painted: its own, or, while that's still being made, which the first call
+/// starts, the one drawn before it; none without one.
 fn wallpaper(root: &std::path::Path, kit: Kit) -> Option<(Handle, bool)> {
     let at = kit.index();
-    if let Some(ready) = READY[at].get() {
-        return Some(ready.clone());
-    }
-    if !STARTED[at].swap(true, Ordering::SeqCst) {
-        let root = root.to_owned();
+    let wallpapers = MADE_SO_FAR.with(Arc::clone);
+    let mut now = lock(&wallpapers);
+    if now.show(at) {
+        let (root, wallpapers) = (root.to_owned(), wallpapers.clone());
         std::thread::spawn(move || {
-            // Only this thread sets it, once.
-            READY[at].set(make(&root, kit)).ok();
+            let (picture, own) = make(&root, kit);
+            let mut now = lock(&wallpapers);
+            now.kits[at] = Wallpaper::Made(picture, own);
+            // Another theme may show by now, and the one before isn't drawn.
+            now.let_go();
+            drop(now);
+            MADE.notify_one();
         });
     }
-    None
+    now.drawn()
+}
+
+/// Lets go of the wallpapers not in use, once the theme or the background
+/// changed or Settings opened or closed (`App::settle`, `App::show_theme`).
+pub fn follow(app: &App) {
+    MADE_SO_FAR.with(|wallpapers| {
+        let mut now = lock(wallpapers);
+        now.trying = app.win.settings.is_open();
+        if Kit::of(&app.theme.id).is_none() || crate::backdrop::showing(app) {
+            now.shown = None;
+        }
+        now.let_go();
+    });
+}
+
+/// Each time a wallpaper was made, also before anyone listened.
+pub fn made() -> impl iced::futures::Stream<Item = ()> {
+    iced::futures::stream::unfold((), |()| async {
+        MADE.notified().await;
+        Some(((), ()))
+    })
 }
 
 /// Whether the theme shown waits for its wallpaper: while it does, the
-/// window is drawn again now and then (`App::subscription`) to show it
-/// once it's made.
+/// window listens for it ([`made`], `App::subscription`) to show it once
+/// it's made.
 pub fn waiting(app: &App) -> bool {
-    Kit::of(&app.theme.id)
-        .is_some_and(|kit| READY[kit.index()].get().is_none() && !crate::backdrop::showing(app))
+    Kit::of(&app.theme.id).is_some_and(|kit| {
+        !crate::backdrop::showing(app)
+            && MADE_SO_FAR.with(|wallpapers| lock(wallpapers).made(kit.index()).is_none())
+    })
 }
 
-/// A kit's wallpaper made at once, on this thread: for tests, which look
-/// at the window straight away.
+/// A kit's wallpaper made at once, on this thread, and shown from now on: for
+/// tests, which look at the window straight away.
 #[cfg(test)]
 pub fn make_now(root: &std::path::Path, id: &str) {
     if let Some(kit) = Kit::of(id) {
-        READY[kit.index()].get_or_init(|| make(root, kit));
+        MADE_SO_FAR.with(|wallpapers| {
+            let mut now = lock(wallpapers);
+            now.show(kit.index());
+            // The view may have had a thread begin it.
+            if now.made(kit.index()).is_none() {
+                let (picture, own) = make(root, kit);
+                now.kits[kit.index()] = Wallpaper::Made(picture, own);
+                now.let_go();
+            }
+        });
     }
+}
+
+/// Whether the wallpaper of the theme `id` is kept, for tests.
+#[cfg(test)]
+pub fn keeps(id: &str) -> bool {
+    Kit::of(id).is_some_and(|kit| {
+        MADE_SO_FAR.with(|wallpapers| lock(wallpapers).made(kit.index()).is_some())
+    })
 }
 
 /// How much the veil hides a wallpaper: enough that light text reads over
 /// the brightest of the painted ones; more over a picture (built in or
-/// one's own), whose bright spots are brighter, and most over Y2K's busy
-/// collage.
+/// one's own), whose clouds and streaks are nearly white: enough that the
+/// quiet ink reads over them too without becoming the text's own
+/// ([`see_through`]).
 fn veil(kit: Kit, own: bool) -> f32 {
     match (kit, own) {
         (_, false) => VEIL,
-        (Kit::Y2k, true) => 0.76,
-        (Kit::Aero, true) => 0.68,
-        (Kit::Xp | Kit::Seven, true) => 0.64,
+        (Kit::Y2k | Kit::Aero, true) => 0.76,
+        (Kit::Xp, true) => 0.78,
+        (Kit::Seven, true) => 0.72,
     }
 }
 
@@ -226,7 +357,8 @@ pub fn backdrop(app: &App) -> Option<Element<'_, Message>> {
     // A veil of the theme's chat ground over it, as a background picture
     // of one's own has: the chat has no ground of its own to dim it.
     let mut ground = app.theme_solid.chat;
-    // Until it's made, the theme's own ground, so the glass over it reads.
+    // Until it's made, and with none before it, the theme's own ground, so
+    // the glass over it reads.
     let Some((picture, own)) = wallpaper(app.client.root(), kit) else {
         return Some(
             iced::widget::container(iced::widget::Space::new())
@@ -260,14 +392,22 @@ pub fn backdrop(app: &App) -> Option<Element<'_, Message>> {
 const VEIL: f32 = 0.6;
 
 /// `theme` as the window shows it over the wallpaper: its grounds glass,
-/// the chat clearest; text, fields and buttons stay as they are.
+/// the chat clearest; text, fields and buttons stay as they are, but for the
+/// quiet ink, which reads over it.
 pub fn see_through(
     app: &App,
     mut theme: backcord_iced_kit::theme::Theme,
 ) -> backcord_iced_kit::theme::Theme {
-    if Kit::of(&theme.id).is_none() || crate::backdrop::showing(app) {
+    let Some(kit) = Kit::of(&theme.id) else {
+        return theme;
+    };
+    if crate::backdrop::showing(app) {
         return theme;
     }
+    // The quiet ink, a message's time and a list's heading, as it reads
+    // where the wallpaper is white under its veil: a shade nearer the text's.
+    let brightest = crate::theme::mix(app.theme_solid.chat, iced::Color::WHITE, veil(kit, true));
+    theme.muted = crate::theme::legible(theme.muted, brightest, theme.text);
     // Over the veil: the lists' glass a little denser than the chat.
     theme.chat.a = 0.0;
     theme.stage.a = 0.7;
@@ -654,6 +794,56 @@ fn seven(x: f32, y: f32, u: f32, v: f32, w: f32, h: f32, specks: &[(f32, f32, f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only the wallpaper in use is kept once Settings is closed, and the one
+    /// before it is drawn until the new one is made.
+    #[test]
+    fn a_wallpaper_goes_once_another_takes_its_place() {
+        let picture = || Wallpaper::Made(Handle::from_rgba(1, 1, vec![0; 4]), true);
+        let same = |one: Option<(Handle, bool)>, other: Option<(Handle, bool)>| {
+            one.zip(other)
+                .is_some_and(|((one, _), (other, _))| one.id() == other.id())
+        };
+        let mut now = Wallpapers::new();
+        assert!(now.show(0), "to be made");
+        assert!(!now.show(0), "begun once");
+        assert!(now.drawn().is_none(), "nothing before it");
+        now.kits[0] = picture();
+        now.let_go();
+        assert!(same(now.drawn(), now.made(0)));
+
+        // Another theme, with Settings closed: no flash of its bare ground.
+        assert!(now.show(1));
+        assert!(same(now.drawn(), now.made(0)), "the one before, meanwhile");
+        now.kits[1] = picture();
+        now.let_go();
+        assert!(same(now.drawn(), now.made(1)));
+        assert!(now.made(0).is_none(), "let go");
+
+        // Trying themes in Settings: each one shown stays until it closes.
+        now.trying = true;
+        for at in [2, 3] {
+            assert!(now.show(at));
+            now.kits[at] = picture();
+            now.let_go();
+        }
+        assert!((1..4).all(|at| now.made(at).is_some()));
+        now.trying = false;
+        now.let_go();
+        assert!(now.made(1).is_none() && now.made(2).is_none());
+        assert!(same(now.drawn(), now.made(3)));
+
+        // One made after its theme was left isn't kept.
+        assert!(now.show(0));
+        assert!(!now.show(3));
+        now.kits[0] = picture();
+        now.let_go();
+        assert!(now.made(0).is_none() && now.made(3).is_some());
+        // A theme without a wallpaper keeps none.
+        now.shown = None;
+        now.let_go();
+        assert!((0..4).all(|at| now.made(at).is_none()));
+    }
 
     /// Each kit paints a wallpaper of its own: not one colour, and unlike
     /// the others. BACKCORD_WALLPAPERS names a folder to save them in.

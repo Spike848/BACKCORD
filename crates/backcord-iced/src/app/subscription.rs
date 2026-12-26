@@ -176,14 +176,14 @@ impl App {
                     }),
             );
         }
-        // An era theme's wallpaper being made: the window again now and then
-        // until it's there.
+        // An era theme's wallpaper being made: the window again once it's
+        // there.
         if crate::theme_kits::waiting(self) {
             subscriptions
-                .push(iced::time::every(Duration::from_millis(100)).map(|_| Message::Nothing));
+                .push(Subscription::run(crate::theme_kits::made).map(|()| Message::Nothing));
         }
-        // A camera opening for its preview: the window again now and then
-        // until it films or says why it can't.
+        // A camera opening for its preview: the window again once it films
+        // or says why it can't.
         let previewing = self
             .call
             .camera_preview
@@ -195,8 +195,7 @@ impl App {
             .get()
             .is_some_and(crate::settings::camera_opening);
         if previewing || trying {
-            subscriptions
-                .push(iced::time::every(Duration::from_millis(200)).map(|_| Message::Nothing));
+            subscriptions.push(Subscription::run(cameras_settled).map(|()| Message::Nothing));
         }
         // The status plug-ins' clock, while one needs it.
         if let Some(tick) = crate::status_plugins::subscription(self) {
@@ -214,10 +213,6 @@ impl App {
         if let Some(tick) = crate::call_rules::subscription(self) {
             subscriptions.push(tick);
         }
-        // Custom Icons' moving pictures play.
-        if let Some(tick) = crate::icon_skins::subscription(self) {
-            subscriptions.push(tick);
-        }
         // Custom plug-ins' notifications, while one runs: a look each
         // second, which builds the window again only for one waiting, or
         // while Settings, which lists the plug-ins and their console, shows.
@@ -231,6 +226,9 @@ impl App {
                 })
             });
         }
+        // How far a download got changes all the while, and nothing tells of
+        // it: read a few times a second, while Settings, which show it, are
+        // open.
         if crate::updates::updates_installing(self) {
             subscriptions.push(iced::time::every(Duration::from_millis(200)).map(|_| {
                 Message::Shell(crate::shell::Event::Heard(crate::desktop::Heard::Updates))
@@ -540,6 +538,14 @@ fn modifies(key: &keyboard::Key) -> bool {
             Named::Shift | Named::Control | Named::Alt | Named::AltGraph | Named::Super
         )
     )
+}
+
+/// Each time a preview's camera opened, or couldn't.
+fn cameras_settled() -> impl iced::futures::Stream<Item = ()> {
+    iced::futures::stream::unfold((), |()| async {
+        backcord_core::camera::preview_settled().await;
+        Some(((), ()))
+    })
 }
 
 #[cfg(test)]

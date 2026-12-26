@@ -13,6 +13,7 @@ use std::{
     sync::Arc,
 };
 
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::{
         Action, ForumInfo, ForumPost, ForumSort, ForumTagsInput, ForumViewChange, MenuChoice,
@@ -123,7 +124,7 @@ pub struct Post {
 #[derive(Debug, PartialEq)]
 struct PostBar {
     room: String,
-    /// Whether the post's own message has loaded, to react to.
+    /// Whether the post's own message has loaded and takes a new reaction.
     first: bool,
     /// Whether this account follows the post, where it may follow or stop.
     following: Option<bool>,
@@ -526,6 +527,23 @@ pub fn forum_sync(app: &mut App) -> Task<Message> {
     let now = backcord_core::clock::now_ms();
     let mut hasher = std::hash::DefaultHasher::new();
     (&posts, &room, now / 60_000, new_first, new_only).hash(&mut hasher);
+    info.reaction.hash(&mut hasher);
+    // How the content filters show each picture.
+    let state = app.client.state();
+    for post in [&posts.active, &posts.older].into_iter().flatten() {
+        if let Some(Some(first)) = &post.starter {
+            let shown = state.redaction("", first.sensitive);
+            std::mem::discriminant(&shown).hash(&mut hasher);
+        }
+    }
+    if let Some(Some(Ok(found))) = &posts.found {
+        for post in found {
+            if let Some(Some(first)) = &post.starter {
+                let shown = state.redaction("", first.sensitive);
+                std::mem::discriminant(&shown).hash(&mut hasher);
+            }
+        }
+    }
     let shown = hasher.finish();
     if app.forum_post.shown == Some(shown) {
         return place;
@@ -693,10 +711,12 @@ fn post_bar(app: &backcord_core::application::Application, bar: &mut Option<Post
     };
     // Messages run oldest first, so the post's is the first.
     let id = room.id.rsplit(':').next();
-    let first = state
-        .messages
-        .first()
-        .is_some_and(|message| message.item.strip_prefix("d:") == id);
+    // Without Add Reactions there there's nothing to pick.
+    let first = state.messages.first().is_some_and(|message| {
+        message.item.strip_prefix("d:") == id
+            && message.can_react
+            && state.reactable(room) == backcord_core::chat::Reacts::Any
+    });
     let following = app.thread_followed(&room.id);
     match bar {
         Some(bar) if bar.room == room.id => {
@@ -1482,7 +1502,7 @@ pub(crate) fn tags_fields<'a>(
 /// one by its name between colons, which it keeps until replaced.
 fn emoji_text(tag: &ForumTagEdit) -> String {
     match (&tag.emoji_id, &tag.emoji_name) {
-        (Some(_), Some(name)) => format!(":{name}:"),
+        (Some(_), Some(name)) if !name.is_empty() => format!(":{name}:"),
         (None, Some(name)) => name.clone(),
         _ => String::new(),
     }

@@ -45,6 +45,18 @@ impl AppState {
         self.discord_presence.as_deref() == Some("dnd")
     }
 
+    /// What comes into the selected room's messages from now on is new,
+    /// rather than the rest of what was there as it opened. Matrix keeps no
+    /// page to show before its own.
+    pub fn follows_newest(&self) -> bool {
+        self.preview
+            || self.newest_loaded
+            || self.room_ready
+                && self
+                    .selected_room()
+                    .is_some_and(|room| room.network != Network::Discord)
+    }
+
     pub fn selected_room(&self) -> Option<&ChatRoom> {
         use std::sync::atomic::Ordering::Relaxed;
         let selected = self.selected.as_ref()?;
@@ -188,6 +200,11 @@ impl AppState {
     /// The draft of the room with this id, such as the thread beside's.
     pub fn draft_in(&self, room: &str) -> &str {
         self.drafts.get(room).map_or("", String::as_str)
+    }
+
+    /// The files waiting in the composer of the room with this id.
+    pub fn staged_in(&self, room: &str) -> &[chat::Staged] {
+        self.staged.get(room).map_or(&[], Vec::as_slice)
     }
 
     /// The files waiting in the selected room's composer.

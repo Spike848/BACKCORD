@@ -98,6 +98,10 @@ events! {
     GuildRoleUpdate = "GUILD_ROLE_UPDATE",
     GuildRoleDelete = "GUILD_ROLE_DELETE",
     GuildEmojisUpdate = "GUILD_EMOJIS_UPDATE",
+    /// A channel's webhook was made, changed or deleted.
+    WebhooksUpdate = "WEBHOOKS_UPDATE",
+    /// Something was done in a server whose audit log this account may see.
+    GuildAuditLogEntryCreate = "GUILD_AUDIT_LOG_ENTRY_CREATE",
     /// This account's note on someone changed.
     UserNoteUpdate = "USER_NOTE_UPDATE",
     /// A message was bookmarked or given a reminder, or its save taken away.
@@ -256,6 +260,11 @@ mod tests {
             ("GUILD_ROLE_UPDATE", Event::GuildRoleUpdate),
             ("GUILD_ROLE_DELETE", Event::GuildRoleDelete),
             ("GUILD_EMOJIS_UPDATE", Event::GuildEmojisUpdate),
+            ("WEBHOOKS_UPDATE", Event::WebhooksUpdate),
+            (
+                "GUILD_AUDIT_LOG_ENTRY_CREATE",
+                Event::GuildAuditLogEntryCreate,
+            ),
             ("USER_NOTE_UPDATE", Event::UserNoteUpdate),
             ("SAVED_MESSAGE_CREATE", Event::SavedMessageCreate),
             ("SAVED_MESSAGE_DELETE", Event::SavedMessageDelete),
@@ -382,9 +391,9 @@ mod tests {
 
     #[test]
     fn keeps_other_events_by_name() {
-        let other = Event::parse("GUILD_AUDIT_LOG_ENTRY_CREATE");
-        assert_eq!(other, Event::Other("GUILD_AUDIT_LOG_ENTRY_CREATE".into()));
-        assert_eq!(other.name(), "GUILD_AUDIT_LOG_ENTRY_CREATE");
+        let other = Event::parse("GUILD_INTEGRATIONS_UPDATE");
+        assert_eq!(other, Event::Other("GUILD_INTEGRATIONS_UPDATE".into()));
+        assert_eq!(other.name(), "GUILD_INTEGRATIONS_UPDATE");
         assert_eq!(
             Event::parse("message_create"),
             Event::Other("message_create".into()),

@@ -7,7 +7,7 @@ use super::*;
 pub const MAX_FILES: usize = 10;
 
 /// A file waiting in the composer to go with the next message.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Staged {
     pub path: PathBuf,
     pub name: String,

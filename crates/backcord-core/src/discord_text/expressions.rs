@@ -763,6 +763,19 @@ fn server_sound(sound: backcord_discord::service::GuildSound) -> ServerSound {
     }
 }
 
+/// A sound as the gateway tells of it, which names who added it by id alone.
+pub(super) fn live_sound(sound: backcord_discord::soundboard::Sound) -> ServerSound {
+    ServerSound {
+        id: sound.id,
+        name: sound.name,
+        volume: (sound.volume * 100.0).round() as u8,
+        emoji: sound.emoji_name,
+        emoji_id: sound.emoji_id,
+        user_id: sound.user,
+        user: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

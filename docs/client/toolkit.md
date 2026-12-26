@@ -36,7 +36,8 @@ window is drawn whole whenever anything else asked, after any message or
 event (but a move of the pointer no widget asked a redraw for: one that draws
 otherwise under the pointer asks as that changes, which
 `tests/pointer_moves.rs` checks on the main screens), when a picture was drawn in any way but as itself, and each second at
-least while anything moves. A widget that draws a moving picture says so with `swaps::drew`, and
+least while anything moves (`tests/frame_guard.rs` checks that nothing on the main
+screens asks for more). A widget that draws a moving picture says so with `swaps::drew`, and
 asks for its next frame through `swaps::asks`; one that holds its child's
 redraws back runs it within `iced_runtime::pictures::without`. A widget whose
 own quads or pictures move (Flaming buttons, the eyes' glow, Backy, a super
@@ -44,7 +45,9 @@ reaction's ring, the typing line, the Dynamic Island's glow, a ringing call's
 pulse, what plays' bar, a song's on a profile, a field's caret, the rings of
 those speaking, the microphone's level in the input menu and in Voice's
 settings, a flowing name's letters, the bones of what loads, a camera's cubes,
-the bar of files being sent, Audio Scope's trace)
+the bar of files being sent, Audio Scope's trace, Snowfall's flakes, Cursor
+Buddy, confetti, Idle Games' pictures, a Custom Icon that moves (`Pic`), a
+notice's time left, the light on what Settings' search found)
 draws them with `widgets::parts` of the kit,
 and they're replaced the same way; Animated Background's shader is given its
 new time (`swaps::drew_shader`), and a video upscaled or smoothed its newest

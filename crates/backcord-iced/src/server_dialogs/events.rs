@@ -857,7 +857,7 @@ impl<'a> View<'a> {
         let twelve = self.cx.layout.prefs.twelve_hour_clock;
         let manage = self.cx.app.may_manage_event(&dialog.server, event);
         let busy = dialog.busy;
-        let mut list = column![].spacing(8);
+        let mut list = column![].spacing(16);
         for (index, occurrence) in occurrences(event, SERIES_SHOWN).into_iter().enumerate() {
             let when = if index == 0 && event.active {
                 tr("Happening now").to_owned()
@@ -884,22 +884,28 @@ impl<'a> View<'a> {
             if occurrence.canceled {
                 line = line.push(text(tr("Canceled")).size(12).color(theme.danger_text));
             }
+            // Under the date, and on as many lines as they take: beside it,
+            // longer words than English's left it no room.
+            let mut choices: Vec<Element<'a, Message>> = vec![];
             let (event_id, original) = (event.id.clone(), occurrence.original);
             let under_way = index == 0 && event.active;
             if manage && !under_way {
                 let make = |change: EventsAction| (!busy).then(|| act(change));
                 if !occurrence.canceled {
-                    line = line.push(action(
-                        theme,
-                        tr("Edit this Event"),
-                        Kind::Ghost,
-                        make(EventsAction::EditOccurrence {
-                            event: event_id.clone(),
-                            original,
-                        }),
-                    ));
+                    choices.push(
+                        action(
+                            theme,
+                            tr("Edit this Event"),
+                            Kind::Ghost,
+                            make(EventsAction::EditOccurrence {
+                                event: event_id.clone(),
+                                original,
+                            }),
+                        )
+                        .into(),
+                    );
                 }
-                line = line.push(if occurrence.changed {
+                let last = if occurrence.changed {
                     action(
                         theme,
                         tr("Restore Event"),
@@ -919,17 +925,22 @@ impl<'a> View<'a> {
                             original,
                         }),
                     )
-                });
+                };
+                choices.push(last.into());
             }
             if self.cx.layout.developer_mode {
-                line = line.push(action(
-                    theme,
-                    tr("Copy Recurrence ID"),
-                    Kind::Ghost,
-                    Some(message(Event::CopyEventLink(occurrence.id))),
-                ));
+                choices.push(
+                    action(
+                        theme,
+                        tr("Copy Recurrence ID"),
+                        Kind::Ghost,
+                        Some(message(Event::CopyEventLink(occurrence.id))),
+                    )
+                    .into(),
+                );
             }
-            list = list.push(line);
+            let choices = (!choices.is_empty()).then(|| form::buttons(choices));
+            list = list.push(column![line].push(choices).spacing(4));
         }
         body.push(
             container(scroll_view(list.padding(iced::Padding::ZERO.right(12))).width(Length::Fill))

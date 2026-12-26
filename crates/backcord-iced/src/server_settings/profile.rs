@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::{
         AFK_TIMEOUTS, BANNERS, BOOSTED, BoostPage, DESCRIPTION_LIMIT, EngagementPage, ProfilePage,

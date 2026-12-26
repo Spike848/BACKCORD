@@ -257,7 +257,8 @@ impl Culprit {
 
     pub fn write(&self, root: &Path) {
         let bytes = serde_json::to_vec(self).expect("the search serializes");
-        if let Err(error) = std::fs::write(root.join(CULPRIT), bytes) {
+        // Whole or not at all: it alone says which plugins were on.
+        if let Err(error) = crate::layout_file::write_as(root, CULPRIT, &bytes) {
             tracing::warn!(%error, "could not keep the culprit finder's place");
         }
     }

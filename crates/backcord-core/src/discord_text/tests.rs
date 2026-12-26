@@ -1486,6 +1486,32 @@ async fn a_message_goes_again_once_the_connection_is_back_and_not_after_the_acco
     assert_eq!(offline.wait().await, After::TooLate);
 }
 
+/// The computer slept through a message's pause and the time Discord knows
+/// its nonce: the wait says to go again, and it must not.
+#[tokio::test]
+async fn a_message_slept_through_its_nonce_doesnt_go_again() {
+    use backcord_discord::api::Lost;
+    let now = tokio::time::Instant::now();
+    let (_states, seen) = watch::channel(Arc::new(Snapshot {
+        status: Status::Online,
+        ..Snapshot::default()
+    }));
+    let mut offline = Offline::new(seen, Sends::default());
+    offline.lost(Lost::Unreached, now);
+    assert!(!offline.too_late(), "nothing went");
+    // Two seconds of its nonce's time are left.
+    let Some(earlier) = now.checked_sub(Duration::from_secs(118)) else {
+        return;
+    };
+    offline.lost(Lost::Unsure, earlier);
+    assert!(!offline.too_late());
+    let (after, ()) = tokio::join!(offline.wait(), async {
+        std::thread::sleep(Duration::from_secs(4));
+    });
+    assert_ne!(after, After::Left);
+    assert!(offline.too_late(), "Discord could post it twice");
+}
+
 /// What the last start left shows as not sent, with why, to be sent again
 /// under its nonce or let go. It used to go by itself, up to an hour later.
 #[tokio::test]
@@ -3127,6 +3153,50 @@ fn a_lighter_preview_that_comes_after_data_saver_is_asked_for_whole() {
     assert!(Arc::ptr_eq(&kept(&open, "photo").unwrap(), &whole));
 }
 
+/// Lighter copies a row took from the previews the channels share, as one
+/// scrolled back to or opened again does, are asked for whole too, and show
+/// until those come.
+#[test]
+fn lighter_previews_from_the_shared_cache_are_asked_for_whole() {
+    crate::data_saver::set(true);
+    let mut open = with_previews_on_screen("discord:10:11");
+    assert!(open.saver_went_off().is_empty());
+    let picture = || Arc::new(Picture::default());
+    let (photo, still) = (picture(), picture());
+    let row = |previews: [&Arc<Picture>; 2]| ChatMessage {
+        attachments: previews
+            .map(|preview| crate::chat::Attachment {
+                preview: Some(preview.clone()),
+                ..Default::default()
+            })
+            .into(),
+        ..Default::default()
+    };
+    {
+        let mut previews = open.previews.lock().unwrap();
+        previews.insert_light("photo".into(), photo.clone());
+        previews.insert_light("still".into(), still.clone());
+    }
+    open.rendered.insert(1, Arc::new(row([&photo, &still])));
+    assert!(open.pictures.is_empty(), "the row alone has them");
+    crate::data_saver::set(false);
+    let again = open.saver_went_off();
+    assert_eq!(again, HashSet::from(["photo".into(), "still".into()]));
+    assert!(open.rendered.is_empty(), "made anew, it asks for the video");
+    for (url, shows) in [("photo", &photo), ("still", &still)] {
+        assert!(Arc::ptr_eq(open.pictures[url].as_ref().unwrap(), shows));
+        assert!(open.previews.lock().unwrap().get(url).is_none());
+    }
+    assert!(!open.pictures.contains_key("video"), "not marked as failed");
+    let whole = picture();
+    open.requested.insert("photo".into());
+    open.picture("photo".into(), Some(whole.clone()));
+    assert!(Arc::ptr_eq(
+        open.pictures["photo"].as_ref().unwrap(),
+        &whole
+    ));
+}
+
 /// Data Saver going off has the open channel and the thread beside it ask
 /// for whole previews at once, with nothing new in either.
 #[tokio::test(flavor = "multi_thread")]
@@ -3822,7 +3892,8 @@ async fn a_message_to_a_channel_not_open_goes_straight_to_discord() {
         &answers[1],
         Event::SendEnded {
             report: 5,
-            sent: false
+            sent: false,
+            unsure: false
         }
     ));
     assert!(
@@ -4385,4 +4456,215 @@ async fn a_refused_list_leaves_what_was_made() {
     ));
     assert!(after(None, 9).await.is_err(), "nothing was made");
     assert_eq!(asked.get(), 1);
+}
+
+/// Posts to one of the fake Discord's controls, and gives its whole answer.
+async fn fake_control(path: &str, body: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let server = backcord_discord::client::test_server().unwrap();
+    let address = server.trim_start_matches("http://").trim_end_matches('/');
+    let mut control = tokio::net::TcpStream::connect(address).await.unwrap();
+    let length = body.len();
+    control
+        .write_all(
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: {address}\r\n\
+                 Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut answer = String::new();
+    control.read_to_string(&mut answer).await.unwrap();
+    answer
+}
+
+/// How often a text came to the fake Discord since `send-break` named it, and
+/// how many messages have it.
+async fn sends_of(text: &str) -> (u64, u64) {
+    let answer = fake_control("/_control/sends", text).await;
+    let counts = answer
+        .find('{')
+        .zip(answer.rfind('}'))
+        .map(|(from, to)| &answer[from..=to])
+        .expect("the counts");
+    let counts: serde_json::Value = serde_json::from_str(counts).unwrap();
+    (
+        counts["tries"].as_u64().unwrap(),
+        counts["posted"].as_u64().unwrap(),
+    )
+}
+
+/// Applies finished work until `text` came to the fake `tries` times and
+/// `stands` holds of the channels.
+async fn works_until(
+    discord: &Discord,
+    channels: &mut Channels,
+    (done, finished_work): (&UnboundedSender<Done>, &mut UnboundedReceiver<Done>),
+    (text, tries): (&str, u64),
+    stands: impl Fn(&Channels) -> bool,
+) {
+    let (events, _received) = tokio::sync::mpsc::unbounded_channel();
+    tokio::time::timeout(Duration::from_secs(90), async {
+        loop {
+            while let Ok(work) = finished_work.try_recv() {
+                finished(work, Some(discord), channels, done, &events);
+            }
+            if sends_of(text).await.0 >= tries && stands(channels) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{text}: never came {tries} times, or stands otherwise"));
+}
+
+/// Why the messages of `room` that failed did.
+fn refusals(channels: &mut Channels, room: &str) -> Vec<Option<String>> {
+    channels
+        .every_mut()
+        .filter(|channel| channel.room == room)
+        .flat_map(|channel| &channel.pending)
+        .filter(|pending| pending.failed)
+        .map(|pending| pending.refused.clone())
+        .collect()
+}
+
+/// Sends `text` to the fake's #general, not open.
+fn send_to_general(
+    text: &str,
+    options: chat::SendOptions,
+    discord: &Discord,
+    channels: &mut Channels,
+    done: &UnboundedSender<Done>,
+) {
+    let (events, _received) = tokio::sync::mpsc::unbounded_channel();
+    command(
+        Command::Send {
+            room: discord::room_id(FAKE_GUILD, FAKE_GENERAL),
+            body: text.into(),
+            reply: None,
+            options,
+            files: Vec::new(),
+        },
+        Ok(discord),
+        channels,
+        done,
+        &events,
+    );
+}
+
+/// Discord took the message and the connection broke before its answer: it
+/// goes again under its nonce, which posts nothing new, and once the nonce no
+/// longer counts it fails as one that may have been sent, and stays so.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_send_whose_connection_breaks_is_never_posted_twice() {
+    use std::sync::atomic::Ordering;
+    /// Puts Discord's own time back, however the test ends.
+    struct Kept;
+    impl Drop for Kept {
+        fn drop(&mut self) {
+            NONCE_KEPT_HERE.store(0, Ordering::Relaxed);
+        }
+    }
+    let discord = fake_discord().await;
+    let (done, mut work) = tokio::sync::mpsc::unbounded_channel();
+    let mut channels = Channels::default();
+
+    let text = format!("breaks once {}", backcord_discord::message::nonce());
+    fake_control("/_control/send-break?count=1", &text).await;
+    send_to_general(&text, Default::default(), &discord, &mut channels, &done);
+    works_until(
+        &discord,
+        &mut channels,
+        (&done, &mut work),
+        (&text, 2),
+        |channels| channels.unsent(&discord).is_empty(),
+    )
+    .await;
+    assert_eq!(sends_of(&text).await, (2, 1), "posted once");
+
+    // Every try breaks, for longer than its nonce counts.
+    let _kept = Kept;
+    NONCE_KEPT_HERE.store(15_000, Ordering::Relaxed);
+    let text = format!("always breaks {}", backcord_discord::message::nonce());
+    fake_control("/_control/send-break?count=all", &text).await;
+    send_to_general(&text, Default::default(), &discord, &mut channels, &done);
+    works_until(
+        &discord,
+        &mut channels,
+        (&done, &mut work),
+        (&text, 1),
+        |channels| {
+            channels
+                .unsent(&discord)
+                .iter()
+                .any(|message| message.delivery == Delivery::Failed)
+        },
+    )
+    .await;
+    let room = discord::room_id(FAKE_GUILD, FAKE_GENERAL);
+    assert_eq!(
+        refusals(&mut channels, &room),
+        [Some(chat::STOPPED_UNANSWERED.to_owned())]
+    );
+    let (tries, posted) = sends_of(&text).await;
+    assert_eq!(posted, 1);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(sends_of(&text).await, (tries, 1), "it doesn't go by itself");
+}
+
+/// The chat stops and starts again in the same BACKCORD: a message that never
+/// went waits on and goes once, and one on its way, which Discord may have,
+/// shows as such and doesn't go by itself.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_chat_started_again_keeps_what_waited() {
+    let discord = fake_discord().await;
+    let (done, mut work) = tokio::sync::mpsc::unbounded_channel();
+    let mut channels = Channels::default();
+    let unique = backcord_discord::message::nonce();
+    let (going, waits) = (format!("going {unique}"), format!("waits {unique}"));
+    fake_control("/_control/send-break?count=1", &going).await;
+    fake_control("/_control/send-break?count=0", &waits).await;
+    send_to_general(&going, Default::default(), &discord, &mut channels, &done);
+    works_until(
+        &discord,
+        &mut channels,
+        (&done, &mut work),
+        (&going, 1),
+        |_| true,
+    )
+    .await;
+    // Written during a slowmode, with Send Queue.
+    let held = chat::SendOptions {
+        not_before: std::time::SystemTime::now().checked_add(Duration::from_secs(3)),
+        ..Default::default()
+    };
+    send_to_general(&waits, held, &discord, &mut channels, &done);
+    let left = channels.waiting.hand_over();
+    assert_eq!(left.len(), 2, "both are handed on");
+
+    let (done, mut work) = tokio::sync::mpsc::unbounded_channel();
+    let mut channels = Channels::default();
+    done.send(Done::Waiting(left)).expect("heard");
+    works_until(
+        &discord,
+        &mut channels,
+        (&done, &mut work),
+        (&waits, 1),
+        |channels| channels.unsent(&discord).len() == 1,
+    )
+    .await;
+    let room = discord::room_id(FAKE_GUILD, FAKE_GENERAL);
+    assert_eq!(
+        refusals(&mut channels, &room),
+        [Some(chat::STOPPED_UNANSWERED.to_owned())]
+    );
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(sends_of(&waits).await, (1, 1), "it went once");
+    assert_eq!(sends_of(&going).await, (1, 1), "it didn't go again");
 }

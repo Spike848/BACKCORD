@@ -126,9 +126,10 @@ keybinds change.
 Push to talk and push to mute set `backcord_core::push_to_talk`'s atomics
 from that thread, so the microphone never waits on the window. Toggles go to
 the window's event loop and run as its mute and deafen buttons do, sounds
-included; Toggle VAD changes the Voice page's input mode, under which a rule of
-Input Mode per Channel stays, and over both the running game's in Per-game
-settings.
+included; Toggle VAD changes the Voice page's input mode. While a running
+game's rule (Per-game settings) or Input Mode per Channel's decides instead,
+it turns the mode in force until the game closes, or the call leaves the
+channel or the rule changes, and stores nothing.
 
 ## Hearing keys in other apps
 

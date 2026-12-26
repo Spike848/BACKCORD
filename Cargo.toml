@@ -63,7 +63,7 @@ discord = ["backcord-core/discord", "backcord-core/default"]
 # links, starting at sign-in, updates, the icon, pasted and copied pictures
 # and keybinds. Without it the program has only the commands that need no
 # window.
-desktop = ["discord", "dep:backcord-iced", "dep:raw-window-handle", "dep:resvg", "dep:ksni", "dep:zbus", "dep:windows-sys", "dep:windows", "dep:reqwest", "dep:rustls", "dep:sha2", "dep:minisign-verify", "dep:zip", "dep:wayland-client", "dep:wayland-backend", "dep:wayland-protocols", "dep:arboard", "dep:image", "dep:tempfile", "dep:wl-clipboard-rs", "dep:x11rb", "dep:futures-util", "dep:winit", "dep:wry", "dep:webview2-com", "dep:chrono"]
+desktop = ["discord", "dep:backcord-iced", "dep:raw-window-handle", "dep:resvg", "dep:ksni", "dep:zbus", "dep:windows-sys", "dep:windows", "dep:reqwest", "dep:rustls", "dep:sha2", "dep:minisign-verify", "dep:zip", "dep:zstd-safe", "dep:wayland-client", "dep:wayland-backend", "dep:wayland-protocols", "dep:arboard", "dep:image", "dep:tempfile", "dep:wl-clipboard-rs", "dep:x11rb", "dep:futures-util", "dep:winit", "dep:wry", "dep:webview2-com", "dep:chrono"]
 
 [dependencies]
 anyhow.workspace = true
@@ -90,6 +90,9 @@ sha2 = { version = "0.10", optional = true }
 minisign-verify = { version = "0.3", optional = true }
 # Unpacks the portable ZIP an update of an unpacked Windows copy downloads.
 zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
+# Unpacks the smaller file a release carries beside that ZIP; the version
+# backcord-discord already builds for the gateway.
+zstd-safe = { version = "7", default-features = false, features = ["std"], optional = true }
 # The window's handles, which bringing it forward, following a drag over it
 # and its icon on Windows act on; the version winit's are.
 raw-window-handle = { version = "0.6.2", optional = true }

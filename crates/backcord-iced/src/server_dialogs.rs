@@ -2554,7 +2554,7 @@ fn save_ics(cx: &Cx<'_>, event: &str) -> Task<Message> {
             }
         })
         .collect();
-    Task::future(async move {
+    let save = async move {
         let picked = crate::file_dialog::new()
             .set_title(tr("Download ICS file"))
             .set_file_name(backcord_core::saved_files::safe_name(
@@ -2564,12 +2564,19 @@ fn save_ics(cx: &Cx<'_>, event: &str) -> Task<Message> {
             .add_filter("ICS", &["ics"])
             .save_file()
             .await?;
-        if let Err(error) = std::fs::write(picked.path(), file) {
-            tracing::warn!(%error, "could not save an event's ICS file");
-        }
-        Some(())
+        let path = picked.path().to_owned();
+        let written =
+            tokio::task::spawn_blocking(move || crate::small_tools::write_whole(&path, file));
+        let error = written
+            .await
+            .unwrap_or_else(|error| Err(error.into()))
+            .err()?;
+        tracing::warn!(%error, "could not save an event's ICS file");
+        Some(t(format!("Couldn't save the file: {error}")))
+    };
+    Task::perform(save, |failed| {
+        failed.map_or(Message::Nothing, Message::RiskyNotice)
     })
-    .discard()
 }
 
 fn pick_picture(

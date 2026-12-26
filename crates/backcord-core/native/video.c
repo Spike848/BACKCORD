@@ -434,10 +434,16 @@ static int open_decoder(struct backcord_video *video, const AVCodecParameters *p
     case AV_CODEC_ID_AV1: {
       Dav1dSettings settings;
       dav1d_default_settings(&settings);
-      settings.n_threads = (int)threads;
-      /* One picture at a time, its rows on all threads: with two at once, a
-       * damaged file had dav1d wait for ever for a picture nobody decoded. */
+      /* The threads share one picture's tiles, four at most in most files:
+       * past three at 1080p and four at 4K, they only wake each other. */
+      int64_t pixels = (int64_t)parameters->width * parameters->height;
+      unsigned useful = pixels <= 1920 * 1088 ? 3 : pixels <= 4096 * 2176 ? 4 : threads;
+      settings.n_threads = (int)(threads < useful ? threads : useful);
+      /* One picture at a time: with two at once, a damaged file had dav1d
+       * wait for ever for a picture nobody decoded. */
       settings.max_frame_delay = 1;
+      /* Damaged packets return errors; dav1d needn't print them too. */
+      settings.logger.callback = NULL;
       settings.frame_size_limit = (unsigned)MAX_SIDE * MAX_SIDE;
       video->decoder = DECODER_DAV1D;
       return dav1d_open(&video->dav1d, &settings) < 0 ? FAILED : 0;
