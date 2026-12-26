@@ -1214,7 +1214,7 @@ impl<'a> Page<'a> {
                     form::note(
                         theme,
                         backcord_iced_kit::i18n::tr(
-                            "First of all, takes the noise out of each person's voice, gently, so their words stay clear; they play in the middle. Low latency (RNNoise) adds 10 ms and uses little; High quality (DeepFilterNet) adds 30 ms and takes out more. It rests while someone isn't speaking.",
+                            "First of all, takes the noise out of each person's voice, gently, so their words stay clear; who sends stereo stays in stereo. Low latency (RNNoise) adds 10 ms and uses little; High quality (DeepFilterNet) adds 30 ms and takes out more. It rests while someone isn't speaking.",
                         ),
                     ),
                 ]
@@ -2136,7 +2136,9 @@ impl<'a> Page<'a> {
             live: theme.live,
             loud: theme.loud,
             danger: theme.danger,
-            field: theme.field,
+            // As the mic test's notches: a field's ground can't be told from
+            // the page's in a dark theme.
+            field: theme.button_default,
         };
         let mark = theme.text;
         let level = {

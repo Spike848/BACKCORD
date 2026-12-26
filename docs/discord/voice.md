@@ -607,8 +607,10 @@ unless turned on) takes the noise out of each voice with the microphone's
 networks (`noise.rs`): Low latency's RNNoise (`voice_denoise_low_latency`),
 10 ms behind and light, or High quality's DeepFilterNet, 30 ms behind and
 the default, limited to 20 dB as Light strength is, so a little of the room
-stays and the voice itself isn't thinned. It works on the voice's middle,
-which then plays in both ears. Each voice's network loads on a thread of
+stays and the voice itself isn't thinned. It never makes
+stereo mono: each channel is cleaned by itself, with a second network for the
+right one while the two differ, kept 10 s after they last did; a mono voice
+takes one. The effects after it turn both channels by the same gain. Each voice's network loads on a thread of
 its own, the voice playing as it came until it's there, so the speakers
 never wait on it; in DeepFilterNet's pauses of noise alone, half a second
 of it, only its encoder runs, a third of its work. DeepFilterNet's weights,

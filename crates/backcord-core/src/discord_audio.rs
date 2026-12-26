@@ -697,23 +697,18 @@ const DENOISER_FORGET_AFTER: u32 = 3000;
 /// itself isn't touched.
 const DENOISE_LIMIT: f32 = 20.0;
 
-/// One voice's noise reduction, on the voice's middle, which then plays in
-/// both ears: High quality's DeepFilterNet, as the microphone's, 30 ms
-/// behind, or Low latency's RNNoise, 10 ms behind and far lighter. The
-/// network loads on a thread of its own (DeepFilterNet takes about 30 ms,
-/// which in the mix stalled the speakers and crackled); until it's there
-/// the voice plays as it came. It runs on every frame: sleeping while the
-/// voice was quiet jumped its delay each time it woke, and clicked.
-struct Denoised {
-    denoiser: Option<crate::noise::Denoiser>,
-    loading: Option<std::sync::mpsc::Receiver<crate::noise::Denoiser>>,
-    low_latency: bool,
-    pair: [[f32; crate::noise::BLOCK]; crate::noise::PAIR],
-    idle: u32,
+/// A noise reduction's network, loading on a thread of its own:
+/// DeepFilterNet takes about 30 ms, which in the mix stalled the speakers
+/// and crackled.
+enum Network {
+    Loading(std::sync::mpsc::Receiver<crate::noise::Denoiser>),
+    Ready(Box<crate::noise::Denoiser>),
+    /// Its thread didn't start, or ended without one.
+    Failed,
 }
 
-impl Denoised {
-    fn new(low_latency: bool) -> Self {
+impl Network {
+    fn load(low_latency: bool) -> Self {
         let suppressor = if low_latency {
             crate::noise::Suppressor::RNNoise
         } else {
@@ -725,51 +720,160 @@ impl Denoised {
             .spawn(move || {
                 let _ = send.send(crate::noise::Denoiser::new(suppressor, DENOISE_LIMIT));
             });
+        Self::Loading(loading)
+    }
+
+    /// Takes the network if it's loaded by now.
+    fn poll(&mut self) {
+        if let Self::Loading(loading) = self {
+            match loading.try_recv() {
+                Ok(denoiser) => *self = Self::Ready(Box::new(denoiser)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => *self = Self::Failed,
+            }
+        }
+    }
+}
+
+/// One channel's 20 ms, as the networks take it.
+type ChannelPair = [[f32; crate::noise::BLOCK]; crate::noise::PAIR];
+
+/// The right channel's network, of a voice that comes in stereo.
+struct RightEar {
+    network: Network,
+    /// Whether it has heard what came before it.
+    caught_up: bool,
+    /// Frames since the channels last differed.
+    alike: u32,
+}
+
+/// Frames a right channel's network is kept once the channels are the same:
+/// 10 s, so a pause in a stereo sound doesn't load it again.
+const RIGHT_FORGET_AFTER: u32 = 500;
+
+/// Frames of the right channel a new network for it hears first: over the
+/// 30 ms DeepFilterNet is behind, so it takes over in step with the left's.
+const CATCH_UP: usize = 5;
+
+/// Whether a voice's two channels differ by anything to be heard: their
+/// difference less than 40 dB under what they share. The mono most people
+/// send has the same in both, but for the codec's rounding.
+fn channels_apart(frame: &[i16]) -> bool {
+    let (mut middle, mut side) = (0f32, 0f32);
+    for both in frame.chunks_exact(2) {
+        let (left, right) = (f32::from(both[0]), f32::from(both[1]));
+        middle += (left + right) * (left + right);
+        side += (left - right) * (left - right);
+    }
+    // Under about -80 dBFS there's nothing to hear.
+    side > middle * 1e-4 && side > frame.len() as f32 * 10.0
+}
+
+/// One voice's noise reduction: High quality's DeepFilterNet, as the
+/// microphone's, 30 ms behind, or Low latency's RNNoise, 10 ms behind and
+/// far lighter. Each channel is cleaned by itself, so stereo stays stereo:
+/// a second network runs for the right one while the two differ, and a mono
+/// voice needs only the first. Until they're loaded the voice plays as it
+/// came. They run on every frame: sleeping while the voice was quiet jumped
+/// its delay each time it woke, and clicked.
+struct Denoised {
+    left: Network,
+    right: Option<RightEar>,
+    low_latency: bool,
+    /// Whether the voice has gone through it yet.
+    started: bool,
+    /// The right channel's last [`CATCH_UP`] frames.
+    heard: std::collections::VecDeque<ChannelPair>,
+    idle: u32,
+}
+
+impl Denoised {
+    fn new(low_latency: bool) -> Self {
         Self {
-            denoiser: None,
-            loading: Some(loading),
+            left: Network::load(low_latency),
+            right: None,
             low_latency,
-            pair: [[0.0; crate::noise::BLOCK]; crate::noise::PAIR],
+            started: false,
+            heard: std::collections::VecDeque::with_capacity(CATCH_UP),
             idle: 0,
         }
     }
 
+    /// How many networks it runs.
+    fn networks(&self) -> usize {
+        1 + usize::from(self.right.is_some())
+    }
+
     /// Takes the noise out of 20 ms of interleaved stereo, in place.
     fn process(&mut self, frame: &mut [i16]) {
-        if let Some(loading) = &self.loading {
-            match loading.try_recv() {
-                Ok(denoiser) => {
-                    self.denoiser = Some(denoiser);
-                    self.loading = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => return,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.loading = None;
-                    return;
-                }
+        use crate::noise::Sent;
+        if channels_apart(frame) {
+            let low_latency = self.low_latency;
+            self.right
+                .get_or_insert_with(|| RightEar {
+                    network: Network::load(low_latency),
+                    caught_up: false,
+                    alike: 0,
+                })
+                .alike = 0;
+        } else if let Some(right) = &mut self.right {
+            right.alike += 1;
+            if right.alike > RIGHT_FORGET_AFTER {
+                self.right = None;
             }
         }
-        let Some(denoiser) = &mut self.denoiser else {
+        self.left.poll();
+        if let Some(right) = &mut self.right {
+            right.network.poll();
+            match right.network {
+                // Without it the voice plays as it came, never in one ear's
+                // sound for both.
+                Network::Failed => return,
+                // One in stereo from its first word starts with both.
+                Network::Loading(_) if !self.started => return,
+                _ => {}
+            }
+        }
+        let Network::Ready(left) = &mut self.left else {
             return;
         };
-        for (value, both) in self
-            .pair
-            .as_flattened_mut()
-            .iter_mut()
-            .zip(frame.chunks_exact(2))
-        {
-            *value = (f32::from(both[0]) + f32::from(both[1])) * 0.5;
+        self.started = true;
+        let mut pairs: [ChannelPair; 2] = [[[0.0; crate::noise::BLOCK]; crate::noise::PAIR]; 2];
+        for (channel, pair) in pairs.iter_mut().enumerate() {
+            for (value, both) in pair
+                .as_flattened_mut()
+                .iter_mut()
+                .zip(frame.chunks_exact(2))
+            {
+                *value = f32::from(both[channel]);
+            }
         }
-        denoiser.pair(&mut self.pair, crate::noise::Sent::Gated, false);
-        for (value, both) in self
-            .pair
-            .as_flattened()
-            .iter()
-            .zip(frame.chunks_exact_mut(2))
-        {
-            let sample = crate::voice_compressor::sample(*value);
-            both[0] = sample;
-            both[1] = sample;
+        let came = pairs[1];
+        left.pair(&mut pairs[0], Sent::Gated, false);
+        match &mut self.right {
+            Some(RightEar {
+                network: Network::Ready(right),
+                caught_up,
+                ..
+            }) => {
+                if !std::mem::replace(caught_up, true) {
+                    for earlier in &self.heard {
+                        right.pair(&mut earlier.clone(), Sent::Gated, false);
+                    }
+                }
+                right.pair(&mut pairs[1], Sent::Gated, false);
+            }
+            // The same in both, or the few frames its own takes to load.
+            _ => pairs[1] = pairs[0],
+        }
+        if self.heard.len() == CATCH_UP {
+            self.heard.pop_front();
+        }
+        self.heard.push_back(came);
+        for (channel, pair) in pairs.iter().enumerate() {
+            for (value, both) in pair.as_flattened().iter().zip(frame.chunks_exact_mut(2)) {
+                both[channel] = crate::voice_compressor::sample(*value);
+            }
         }
     }
 }
@@ -806,7 +910,13 @@ impl VoiceEffects {
                 let heavy = |denoised: &Denoised| !denoised.low_latency;
                 let low_latency = chosen.denoise_low_latency
                     || (!self.denoisers.get(&user).is_some_and(heavy)
-                        && self.denoisers.values().filter(|one| heavy(one)).count() >= 8);
+                        && self
+                            .denoisers
+                            .values()
+                            .filter(|one| heavy(one))
+                            .map(Denoised::networks)
+                            .sum::<usize>()
+                            >= 8);
                 let denoised = self
                     .denoisers
                     .entry(user)
@@ -2964,6 +3074,99 @@ mod tests {
             &mut out,
         );
         assert!(out.iter().all(|sample| *sample == 30_000));
+    }
+
+    /// `frames` of 20 ms through a voice's noise reduction once it has
+    /// loaded what it needs, and the energy of each channel of the last ten.
+    fn denoised_channels(
+        denoised: &mut Denoised,
+        frames: usize,
+        mut next: impl FnMut() -> [i16; 2],
+    ) -> [f64; 2] {
+        let mut energy = [0f64; 2];
+        for at in 0..frames {
+            let mut frame: Vec<i16> = (0..FRAME).flat_map(|_| next()).collect();
+            denoised.process(&mut frame);
+            let loading = |network: &Network| matches!(network, Network::Loading(_));
+            while loading(&denoised.left)
+                || denoised
+                    .right
+                    .as_ref()
+                    .is_some_and(|right| loading(&right.network))
+            {
+                std::thread::sleep(Duration::from_millis(1));
+                denoised.left.poll();
+                if let Some(right) = &mut denoised.right {
+                    right.network.poll();
+                }
+            }
+            if at + 10 >= frames {
+                for both in frame.chunks_exact(2) {
+                    energy[0] += f64::from(both[0]).powi(2);
+                    energy[1] += f64::from(both[1]).powi(2);
+                }
+            }
+        }
+        energy
+    }
+
+    #[test]
+    fn noise_reduction_for_others_never_makes_stereo_mono() {
+        for low_latency in [true, false] {
+            let mut seed = 1u32;
+            let mut noise = move || {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                ((seed >> 16) as i32 - 32_768) as i16 / 4
+            };
+            let mut denoised = Denoised::new(low_latency);
+            // Mono takes one network and stays the same in both ears.
+            let [left, right] = denoised_channels(&mut denoised, 30, || [noise(); 2]);
+            assert!(left > 0.0);
+            assert_eq!(left.to_bits(), right.to_bits());
+            assert_eq!(denoised.networks(), 1);
+            // Then only the left ear, then only the right one.
+            let [left, right] = denoised_channels(&mut denoised, 40, || [noise(), 0]);
+            assert!(left > right * 1000.0, "{low_latency}: {left} {right}");
+            assert_eq!(denoised.networks(), 2);
+            let [left, right] = denoised_channels(&mut denoised, 40, || [0, noise()]);
+            assert!(right > left * 1000.0, "{low_latency}: {left} {right}");
+        }
+    }
+
+    #[test]
+    fn every_effect_for_others_keeps_the_two_ears_apart() {
+        let chosen = Chosen {
+            high_pass: true,
+            high_pass_cutoff: 200.0,
+            gate: Some(-50.0),
+            expander: Some(-44.0),
+            compress: true,
+            compress_preset: crate::voice_compressor::Preset::Strong,
+            deess: true,
+            denoise: true,
+            denoise_low_latency: true,
+            level: true,
+            limit: Some(10f32.powf(-15.0 / 20.0)),
+        };
+        let mut effects = VoiceEffects::default();
+        let mut energy = [0f64; 2];
+        for at in 0..200usize {
+            let frame: Vec<i16> = (0..FRAME)
+                .flat_map(|sample| {
+                    let time = (at * FRAME + sample) as f32 / SAMPLE_RATE as f32;
+                    let wave = (time * 440.0 * std::f32::consts::TAU).sin();
+                    [(wave * 12_000.0) as i16, 0]
+                })
+                .collect();
+            let mut sum = vec![0f32; FRAME_SAMPLES];
+            effects.add(77, &frame, Ramp::steady(1.0), &chosen, &mut sum);
+            std::thread::sleep(Duration::from_millis(1));
+            for both in sum.chunks_exact(2) {
+                energy[0] += f64::from(both[0]).powi(2);
+                energy[1] += f64::from(both[1]).powi(2);
+            }
+        }
+        assert!(energy[0] > energy[1] * 1000.0, "{energy:?}");
     }
 
     #[test]
