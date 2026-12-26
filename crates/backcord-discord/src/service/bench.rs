@@ -13,56 +13,19 @@
 //! 100 DMs and 10 group DMs, 200 people in voice channels, and 10 folders.
 //! The first server's first text channel is open.
 //!
-//! The test binary counts allocations with a global allocator of its own,
-//! which only adds an atomic count to each; [`counted`] reads it.
+//! The test binary counts allocations with a global allocator of its own
+//! (broken.rs), which only adds to a count at each; [`counted`] reads it.
 
 use std::{
-    alloc::{GlobalAlloc, Layout, System},
     hint::black_box,
-    sync::{
-        Arc, RwLock,
-        atomic::{AtomicU64, Ordering::Relaxed},
-    },
+    sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
 
 use super::{Snapshot, tracker::Tracker};
-use crate::{event::Event, message::Names, ready::permission, settings::Folder};
-
-struct Counting;
-
-static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-static BYTES: AtomicU64 = AtomicU64::new(0);
-
-// SAFETY: every call goes straight to the system allocator.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Relaxed);
-        BYTES.fetch_add(layout.size() as u64, Relaxed);
-        // SAFETY: the caller keeps GlobalAlloc's contract, which this passes on.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: the caller keeps GlobalAlloc's contract, which this passes on.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        ALLOCATIONS.fetch_add(1, Relaxed);
-        BYTES.fetch_add(size as u64, Relaxed);
-        // SAFETY: the caller keeps GlobalAlloc's contract, which this passes on.
-        unsafe { System.realloc(ptr, layout, size) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
-
-/// The allocations made and bytes asked for so far.
-fn counted() -> (u64, u64) {
-    (ALLOCATIONS.load(Relaxed), BYTES.load(Relaxed))
-}
+use crate::{broken::counted, event::Event, message::Names, ready::permission, settings::Folder};
 
 const SERVERS: u64 = 50;
 const MEMBERS_PER_SERVER: u64 = 100;

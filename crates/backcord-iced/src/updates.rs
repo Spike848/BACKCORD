@@ -3,7 +3,8 @@
 //! Check now, once at start with the check on and every six hours after,
 //! shows what it found, and tells of a newer release once in a
 //! notification that opens About. Nothing installs unless Update and
-//! restart is pressed; once the update is ready, the window ends so `main`
+//! restart is pressed, or an earlier release is gone back to
+//! (`updates/go_back.rs`); once the update is ready, the window ends so `main`
 //! can finish it, after the call if there's one. It runs with Settings closed; About only shows it
 //! (`settings/updates.rs`).
 
@@ -17,6 +18,9 @@ use crate::{
     layout::Layout,
     settings::Section,
 };
+
+mod go_back;
+pub use go_back::{GoingBack, part as go_back_part};
 
 /// How long between looks while BACKCORD runs. GitHub allows an address 60
 /// requests an hour without an account.
@@ -36,6 +40,10 @@ pub enum Event {
     View,
     /// The banner over the conversation goes, until a newer release.
     Dismiss,
+    /// Go back one version: which one, then the question's yes and no.
+    AskGoBack,
+    GoBack,
+    Stay,
 }
 
 /// What the person chose of updates: nightlies or not, and the release
@@ -45,6 +53,7 @@ pub fn choices(layout: &Layout) -> UpdateChoices {
     UpdateChoices {
         nightlies: prefs.update_nightlies,
         skipped: prefs.skipped_update.clone(),
+        ran_before: prefs.ran_before.clone(),
     }
 }
 
@@ -69,7 +78,12 @@ pub fn updates_heard(app: &mut App) -> Task<Message> {
     let Some(updates) = desktop::desktop().updates() else {
         return Task::none();
     };
+    go_back::looked(app);
     if updates.ready() {
+        if let Some(leaving) = updates.leaving() {
+            let newer = updates.offered(&choices(&app.layout)).is_some();
+            go_back::note_leaving(app, leaving, newer);
+        }
         if waits_for_call(app) {
             return app.sync();
         }
@@ -204,6 +218,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.layout.prefs.dismissed_update = Some(offered.tag);
             }
         }
+        Event::AskGoBack => go_back::ask(app),
+        Event::GoBack => go_back::go(app),
+        Event::Stay => go_back::stay(app),
         Event::View => {
             if let Some(offered) = updates.offered(&choices) {
                 crate::browser::open(&offered.page);

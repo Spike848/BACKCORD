@@ -53,7 +53,12 @@ pub fn column_width(window: f32, layout: &crate::layout::Layout) -> f32 {
 /// chat's place while they're open, and the profile opens on its own. The
 /// Terminal theme's boxes stay side by side.
 pub fn side_alone(window: f32, layout: &crate::layout::Layout) -> bool {
-    !crate::terminal::active() && column_width(window, layout) < SIDE_LEAST + CHAT_LEAST
+    !crate::terminal::active() && narrow(window, layout)
+}
+
+/// The column has no room for two side by side, whatever the theme does.
+pub fn narrow(window: f32, layout: &crate::layout::Layout) -> bool {
+    column_width(window, layout) < SIDE_LEAST + CHAT_LEAST
 }
 
 /// The conversation column: the header, the timeline and the composer,
@@ -116,6 +121,10 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     } else if let Some(forum) = crate::forum::view(app.ctx()) {
         chat.push(forum)
     } else {
+        // Pin for Me: only here, so a locked chat's pins stay out of sight.
+        if let Some(pins) = crate::bookmark_shelf::pins_view(app.ctx()) {
+            chat = chat.push(pins);
+        }
         let chat = chat.push(crate::timeline::view::timeline(app.ctx()));
         // Terminal: the composer in a box of its own, under the others.
         if crate::terminal::on(&app.theme) {
@@ -132,7 +141,8 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     } else if !crate::age_gate::up(app.ctx())
         && let Some(aside) = crate::thread::aside_view(app.ctx())
     {
-        (Some(aside), "Thread")
+        let split = app.client.state().split_shown();
+        (Some(aside), if split { "Chat" } else { "Thread" })
     } else if crate::header::members_shown(app) {
         (
             Some(crate::members::view(&app.roster, app.ctx())),

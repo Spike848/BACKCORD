@@ -116,6 +116,8 @@ struct MentionsFrom {
     selected: Option<String>,
     members: Option<Arc<Vec<ChatMember>>>,
     messages: Arc<Vec<Arc<ChatMessage>>>,
+    /// The messages beside, while it's written in the composer there.
+    beside: Option<Arc<Vec<Arc<ChatMessage>>>>,
     found: u64,
 }
 
@@ -138,6 +140,11 @@ impl MentionsFrom {
                 .and_then(|members| members.as_ref().ok())
                 .cloned(),
             messages: state.messages.clone(),
+            beside: state
+                .aside
+                .as_ref()
+                .filter(|_| state.mention_beside)
+                .map(|aside| aside.messages.clone()),
             found: found.finish(),
         }
     }
@@ -147,6 +154,11 @@ impl MentionsFrom {
             && self.selected == other.selected
             && self.found == other.found
             && Arc::ptr_eq(&self.messages, &other.messages)
+            && match (&self.beside, &other.beside) {
+                (Some(this), Some(that)) => Arc::ptr_eq(this, that),
+                (None, None) => true,
+                _ => false,
+            }
             && match (&self.members, &other.members) {
                 (Some(this), Some(that)) => Arc::ptr_eq(this, that),
                 (None, None) => true,
@@ -396,6 +408,10 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
     let found = found.filter(|(at, ..)| suggest.mention_dismissed != Some(*at));
     suggest.mention_at = found.map(|(at, ..)| at);
     let query = found.map(|(_, sigil, query)| (sigil, query.to_owned()));
+    let beside = which == Writing::Aside;
+    if query.is_some() && app.client.state().mention_beside != beside {
+        app.client.dispatch(Action::MentionBeside(beside));
+    }
     if app.client.state().mention_query != query {
         app.composer.suggest.index = 0;
         app.client.dispatch(Action::MentionQuery(query));

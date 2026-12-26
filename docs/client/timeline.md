@@ -52,6 +52,21 @@ that failed, or one Discord was still indexing for, has Try again under why.
 The results show before their pictures: the page comes again with them, and
 only the cards that changed are laid out anew.
 
+Media Wall, in Plugins (`media_wall.rs`, off at first), shows every picture,
+video and file of a conversation from its menu, by month: the core asks the
+same search for `has: file` (`has: image`, `has: video`) a page at a time as
+the wall nears its end (`application/media_wall.rs`), one page on its way at
+once. Only the rows near the view are built, and only their pictures, small
+copies told apart by `WALL_PICTURE`, are downloaded and kept. A picture opens
+in the icons' viewer (`icon_viewer.rs`), whose arrows step through the wall;
+its Jump, a video or a file goes to the message.
+
+What did I miss, in Plugins (`missed.rs`, off at first), adds a button to the
+bar over unread messages when 20 or more are loaded, or more are unread than
+were loaded. Its panel lists the mentions, the replies and the most reacted
+messages from the first unread on, among those loaded; Look through more
+loads the next page, as scrolling down does.
+
 Over the timeline, and under the header of a voice channel's call
 (`banners::view`), stacked from the top: the
 preview's "Local preview: sample data" line, the note that the GPU

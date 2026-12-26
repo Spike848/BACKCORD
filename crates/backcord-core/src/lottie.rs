@@ -3,6 +3,8 @@
 use std::{marker::PhantomData, ptr, sync::OnceLock};
 use thorvg_sys as tvg;
 
+mod check;
+
 pub(crate) const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_FRAMES: usize = 3600;
 /// The deepest its groups nest: ThorVG reads and draws each inside the last,
@@ -81,6 +83,7 @@ impl Frames {
         {
             return None;
         }
+        let data = check::sound(data)?;
         // The engine is shared for the process lifetime, like the image codecs.
         // No worker pool: decoding already runs off the UI thread.
         static ENGINE: OnceLock<bool> = OnceLock::new();
@@ -253,6 +256,71 @@ mod tests {
         assert_eq!((picture.width, picture.height), (80, 80));
         assert_eq!(picture.frames().count(), 3);
         assert_eq!(picture.frames().count(), 3, "playback can loop");
+    }
+
+    /// Each of these crashed ThorVG, never ended or took all the memory; what
+    /// they're made from draws.
+    #[test]
+    fn a_lottie_thorvg_would_trust_too_much_is_refused() {
+        use serde_json::json;
+        let still = |value| json!({"a": 0, "k": value});
+        let place = json!({"p": still(json!([32, 32]))});
+        let shapes = json!([
+            {"ty": "sr", "sy": 1, "pt": still(json!(5)), "ir": still(json!(4)), "or": still(json!(9)),
+             "p": still(json!([0, 0]))},
+            {"ty": "gs", "o": still(json!(100)), "w": still(json!(2)), "t": 1,
+             "s": still(json!([0, 0])), "e": still(json!([9, 9])),
+             "g": {"p": 2, "k": still(json!([0, 1, 0, 0, 1, 0, 1, 0]))},
+             "d": [{"n": "d", "v": still(json!(3))}, {"n": "o", "v": still(json!(0))}]},
+            {"ty": "rp", "c": still(json!(3)), "o": still(json!(0)), "tr": {"p": still(json!([5, 5]))}},
+        ]);
+        let good = json!({"v": "5.5.2", "fr": 30, "ip": 0, "op": 3, "w": 64, "h": 64,
+            "assets": [{"id": "in", "layers": [
+                {"ty": 4, "ind": 1, "ip": 0, "op": 3, "st": 0, "ks": place, "shapes": shapes}]}],
+            "layers": [
+                {"ty": 3, "ind": 1, "ip": 0, "op": 3, "st": 0, "ks": place},
+                {"ty": 0, "ind": 2, "parent": 1, "refId": "in", "ip": 0, "op": 3, "st": 0, "sr": 1,
+                 "w": 64, "h": 64, "ks": place}]});
+        let draws = |value: &serde_json::Value| {
+            Frames::new(value.to_string().as_bytes(), 32, 32)
+                .is_some_and(|frames| frames.count() == 3)
+        };
+        assert!(draws(&good));
+        let inner = "/assets/0/layers/0";
+        for (at, value) in [
+            // A layer whose kind isn't one, and one that shows its shapes.
+            (format!("{inner}/ty"), json!("")),
+            (format!("{inner}/ty"), json!(0)),
+            // In itself, following itself in a circle, time divided by zero.
+            (
+                inner.to_owned(),
+                json!({"ty": 0, "refId": "in", "ip": 0, "op": 3, "ks": place}),
+            ),
+            ("/layers/0/parent".to_owned(), json!(2)),
+            ("/layers/1/sr".to_owned(), json!(0)),
+            // Numbers no shape has.
+            (format!("{inner}/shapes/0/pt/k"), json!(1e9)),
+            (format!("{inner}/shapes/0/pt/k"), json!(-4)),
+            (format!("{inner}/shapes/1/g/p"), json!(2_000_000_000)),
+            (format!("{inner}/shapes/1/g/p"), json!(3)),
+            (format!("{inner}/shapes/1/d/0/v/k"), json!(0.0001)),
+            (format!("{inner}/shapes/2/c/k"), json!(1e9)),
+            (format!("{inner}/shapes/2/c/k"), json!("3")),
+        ] {
+            let mut bad = good.clone();
+            let (map, key) = at.rsplit_once('/').unwrap();
+            let map = bad.pointer_mut(map).unwrap();
+            match map {
+                serde_json::Value::Array(list) => list[key.parse::<usize>().unwrap()] = value,
+                map => map[key] = value,
+            }
+            assert!(!draws(&bad), "{at}");
+        }
+        // The same key twice: only one of them would be looked at.
+        let twice = good
+            .to_string()
+            .replace(r#""refId":"in""#, r#""refId":"in","refId":"in""#);
+        assert!(Frames::new(twice.as_bytes(), 32, 32).is_none());
     }
 
     #[test]

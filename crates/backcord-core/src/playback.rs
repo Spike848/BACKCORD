@@ -185,6 +185,7 @@ impl Playback {
                 | Report::Receiving { .. }
                 | Report::Traffic { .. }
                 | Report::Screen { .. }
+                | Report::Rehearsed(_)
                 | Report::Clipped { .. },
             )) => {}
         }

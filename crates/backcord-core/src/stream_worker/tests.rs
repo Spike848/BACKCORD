@@ -293,6 +293,53 @@ fn a_job_runs_inside_when_no_worker_starts() {
     }
 }
 
+/// The encoder's trial says how fast it went at the size asked for, and one
+/// stopped says nothing.
+#[test]
+fn a_rehearsal_says_how_fast_the_encoder_goes() {
+    let job = Job::Rehearse {
+        source: Source::TestPattern,
+        width: 320,
+        height: 180,
+        fps: 30,
+        effort: Effort::Light,
+        hardware: false,
+        bitrate: None,
+    };
+    let line = serde_json::to_string(&job).unwrap();
+    assert_eq!(serde_json::from_str::<Job>(&line).unwrap(), job);
+    let (worker, mut reports) = Worker::inside(&job).unwrap();
+    let mut said = None;
+    let error = loop {
+        match reports.blocking_recv().expect("an end") {
+            Report::Rehearsed(rehearsal) => said = Some(rehearsal),
+            Report::Ended { error } => break error,
+            _ => {}
+        }
+    };
+    drop(worker);
+    assert_eq!(error, None);
+    let said = said.expect("how fast it went");
+    assert_eq!((said.width, said.height), (320, 180));
+    assert_eq!(
+        (said.engine.as_str(), said.codec.as_str()),
+        ("x264", "H264")
+    );
+    assert!(said.fps > 0);
+
+    let mut reported = Vec::new();
+    rehearse(
+        &Source::TestPattern,
+        (320, 180),
+        30,
+        (Effort::Light, false),
+        &AtomicBool::new(true),
+        &mut |report| reported.push(report),
+    )
+    .unwrap();
+    assert!(reported.is_empty());
+}
+
 #[test]
 fn the_worker_is_the_running_backcord() {
     // Here that's the test binary, which lists its tests and exits.
@@ -886,6 +933,72 @@ fn a_shared_screens_view_rests_while_nobody_sees_it() {
     assert!(frames.take(|_, _, _| ()).is_some());
     sink.draw_hidden(&mut hidden);
     assert!(hidden.is_none() && sink.previewed.is_some());
+}
+
+/// BACKCORD's own view of its stream is made at its tile's size, no larger,
+/// and made again as the tile grows, though nothing moves in what's shared;
+/// Discord's preview keeps its size whatever the tile's.
+#[test]
+fn a_shared_screens_view_is_made_at_its_tiles_size() {
+    let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
+    let (_controls, received) = channel::channel();
+    let mut sink = Sink {
+        veil: None,
+        clips: crate::clips::Recorder::new(0),
+        writer: Writer::open(&frames.path().unwrap()).unwrap(),
+        controls: received,
+        server: None,
+        sound: false,
+        video: None,
+        fps: 30,
+        effort: Effort::Light,
+        hardware: false,
+        decodes: false,
+        started: Instant::now(),
+        streaming: false,
+        preview_due: None,
+        thumbnail: None,
+        lost: None,
+        reopen: false,
+        requested: None,
+        previewed: None,
+        window: None,
+        media_only: false,
+        blur: false,
+        cursor: true,
+        recapture: false,
+        media: None,
+        prepared: None,
+        unsent: 0,
+    };
+    let size = || frames.take(|width, height, _| (width, height));
+    let mut picture = I420Buffer::new(SHARE_WIDTH, SHARE_HEIGHT);
+    let (y, u, v) = picture.data_mut();
+    y.fill(126);
+    u.fill(128);
+    v.fill(128);
+    frames.show_at(Some((320, 180)), true);
+    sink.preview_due = Some(Instant::now());
+    sink.frame(&mut picture, Instant::now()).unwrap();
+    assert_eq!(size(), Some((320, 180)));
+    let sent = sink.thumbnail.take().expect("Discord's preview");
+    let whole = thumbnail(&mut picture, Colours::of_stream(SHARE_HEIGHT)).unwrap();
+    assert_eq!(sent, whole, "made of the whole picture, not the tile's");
+    // Kept while the tile may grow, and drawn again only once it does.
+    assert!(sink.keeps(&picture));
+    let mut kept = Some(picture);
+    std::thread::sleep(PREVIEW_EVERY);
+    sink.draw_hidden(&mut kept);
+    assert!(size().is_none() && kept.is_some(), "the same tile");
+    frames.show_at(Some((640, 360)), true);
+    sink.draw_hidden(&mut kept);
+    assert_eq!(size(), Some((640, 360)));
+    // As large as it can be, on a larger tile: no need of it any more.
+    frames.show_at(Some((2560, 1440)), true);
+    std::thread::sleep(PREVIEW_EVERY);
+    sink.draw_hidden(&mut kept);
+    assert_eq!(size(), Some((PREVIEW_WIDTH, PREVIEW_HEIGHT)));
+    assert!(kept.is_none());
 }
 
 #[test]

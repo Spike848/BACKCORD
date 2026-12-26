@@ -68,13 +68,19 @@ fn object(bytes: &[u8]) -> Option<Value> {
 /// rather than a short one that reads as empty. The bytes reach the disk
 /// before the name does.
 pub fn write(root: &Path, bytes: &[u8]) -> io::Result<()> {
-    std::fs::create_dir_all(root)?;
-    let beside = root.join("layout.json.tmp");
+    write_as(root, LAYOUT, bytes)
+}
+
+/// [`write`] of `name` in `folder`, made if it's missing: the settings'
+/// copies are written as they are.
+pub fn write_as(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    let beside = folder.join(format!("{name}.tmp"));
     let mut file = std::fs::File::create(&beside)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    std::fs::rename(&beside, root.join(LAYOUT))
+    std::fs::rename(&beside, folder.join(name))
 }
 
 #[cfg(test)]
@@ -87,5 +93,14 @@ mod tests {
         let kept = std::fs::read(folder.path().join(super::LAYOUT)).expect("kept");
         assert_eq!(kept, b"{\"a\": 2}");
         assert!(!folder.path().join("layout.json.tmp").exists());
+    }
+
+    #[test]
+    fn another_file_is_written_the_same_way_in_a_folder_made_for_it() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let copies = folder.path().join("copies");
+        super::write_as(&copies, "1.json", b"{}").expect("written");
+        assert_eq!(std::fs::read(copies.join("1.json")).expect("kept"), b"{}");
+        assert!(!copies.join("1.json.tmp").exists());
     }
 }

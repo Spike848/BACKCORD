@@ -134,13 +134,18 @@ doesn't answer, it says to end that one. The log has the whole error.
 A start reads `layout.json` once for the renderer, the app's icon and the
 window (`Layout::hand_over`); one whose GPU failed reads it again, as that
 changed it. Each start keeps a copy of it as it read it
-(`layout.json.last`). What a kill straight after mustn't lose, how the account
+(`layout.json.last`), from the bytes it parsed (`layout::disk::Found`); only
+one with a secret in the clear, or put back from a copy, is read again. What a kill straight after mustn't lose, how the account
 was left muted, is noted in `layout.json.now` without waiting for the disk
 (`layout::store_now`), stands over `layout.json` when read, and goes once that has
 it. A `layout.json` that isn't a JSON object is set aside
 as `layout.json.unread` and that copy put back, or, without one, BACKCORD
 starts with the defaults (`layout::recover`); a banner says which, until
 dismissed (`banners::settings_banner`). A missing file is a fresh start.
+The same banner says that the settings can't be saved, as on a full disk or
+in a folder that can't be written to, once two writes in a row failed
+(`layout::on_unsaved`); the changes wait, are tried again every ten seconds
+and as BACKCORD ends, and the banner goes once they're written.
 A start does side by side what doesn't need the rest (`lib.rs`'s `run`): the
 graphics driver starts, the saved account's files are read while the fonts
 load and the settings apply, and Custom App Icon's picture, a file of any
@@ -412,7 +417,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   (on the Friends page "Friends", with the people icon), the Inbox
   (Unreads and Mentions
   of the rooms the core knows, a click going there, in a panel 600 px wide or
-  as wide as a narrower window allows, Bookmarks, Reminders,
+  as wide as a narrower window allows, Bookmarks, with their folders while
+  Bookmark Folders is on (`bookmark_shelf.rs`), Reminders,
   Relationship
   Notifier's Friend Alerts, which Clear alerts empties, and while Keyword
   Notify is on its Keywords, which Clear keywords empties) and Help (18 px
@@ -465,8 +471,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   and slows to a stop on Android's fling spline. iced hands the wheel on
   without winit's phases: a notch comes as lines and a touchpad as
   pixels, the fingers lifting as a move of nothing, which is how the
-  phases are told. What's inside a list has the wheel first (a field, a
-  smaller list) and the list what's left, except while the fingers move
+  phases are told. What's inside a list has the wheel first (a field with
+  lines out of view, a smaller list) and the list what's left, except while the fingers move
   it or while the pointer stays where it last scrolled it, for 800 ms. A
   press on it stops it; put somewhere (a jump, the end, another room) it
   drops its motion, and moved by (rows measured above what's read) it
@@ -501,6 +507,9 @@ own, which a stream hands to the event loop as messages; nothing polls.
   ends the window so `main` finishes it), View release and Skip this
   version, and as a banner under Settings' sections. A look nobody asked
   for tells of a newer release once in a notification that opens About.
+  Go back one version (`updates/go_back.rs`) finds the version before at a
+  press, and asks, with what that one doesn't read, before it's downloaded
+  ([going back](../packaging.md#going-back-one-version)).
 
 ## Theme
 

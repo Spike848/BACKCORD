@@ -187,7 +187,81 @@ impl Application {
         search.page = 0;
         search.loading = true;
         search.error = None;
+        search.kept = KeptSearch::default();
         vec![search_command(search)]
+    }
+
+    /// Search on This PC: looks for what's searched among the messages kept
+    /// on disk of `rooms`, those the window may show; once for each search,
+    /// and not once Discord's answer is there.
+    pub(super) fn search_kept(&mut self, rooms: Vec<String>) -> Vec<Effect> {
+        let Some(search) = self
+            .state
+            .search
+            .as_mut()
+            .filter(|search| !search.kept.asked)
+        else {
+            return vec![];
+        };
+        search.kept.asked = true;
+        if rooms.is_empty() || !search.shows_kept() {
+            return vec![];
+        }
+        search.kept.loading = true;
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::SearchKept {
+                place: search.place.clone(),
+                query: search.query.clone(),
+                sort: search.sort,
+                rooms,
+            },
+        ))]
+    }
+
+    /// Takes what this computer had for the search on screen, unless
+    /// Discord's answer came first. What the timeline hides stays hidden:
+    /// Hide Messages' and Block Keywords' messages, and those of people
+    /// blocked, ignored or hidden.
+    pub(super) fn found_kept(
+        &mut self,
+        (place, query, sort): (String, String, chat::SearchSort),
+        mut total: u32,
+        mut hits: Vec<chat::SearchHit>,
+        words: String,
+    ) {
+        let state = &self.state;
+        hits.retain(|hit| {
+            let message = &hit.message;
+            let user = discord::sender_user(&message.sender);
+            let own = user.is_some() && user == state.discord_user.as_deref();
+            let hidden = crate::extras::hides_item(&message.item)
+                || !own
+                    && (crate::extras::blocks_text(&message.body)
+                        || crate::extras::hides_person(&message.sender)
+                        || user.is_some_and(|user| {
+                            state.is_blocked(user)
+                                || state.discord_ignored.iter().any(|ignored| ignored == user)
+                        }));
+            if hidden {
+                total = total.saturating_sub(1);
+            }
+            !hidden
+        });
+        let Some(search) = self.state.search.as_mut().filter(|search| {
+            search.kept.loading
+                && search.place == place
+                && search.query == query
+                && search.sort == sort
+        }) else {
+            return;
+        };
+        search.kept = KeptSearch {
+            asked: true,
+            loading: false,
+            total,
+            hits,
+            words,
+        };
     }
 
     /// Takes a page of results for the search on screen, if it's the page
@@ -242,6 +316,11 @@ impl Application {
                 search.total = total;
                 search.words = words;
                 search.results = hits;
+                // This computer's give way to them, and aren't held.
+                search.kept = KeptSearch {
+                    asked: search.kept.asked,
+                    ..KeptSearch::default()
+                };
             }
             Err(error) => search.error = Some(error),
         }

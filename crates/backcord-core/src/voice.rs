@@ -412,6 +412,9 @@ pub struct Pacing {
     pub lost: Option<u8>,
     pub round_trip_ms: Option<u32>,
     pub lowest_ms: Option<u32>,
+    /// It backed off at least once: the uplink's limit was met.
+    #[serde(default)]
+    pub backed_off: bool,
 }
 
 #[cfg(feature = "discord")]
@@ -425,6 +428,7 @@ impl From<backcord_discord::congestion::Pacing> for Pacing {
             lost: pacing.lost,
             round_trip_ms: pacing.round_trip_ms,
             lowest_ms: pacing.lowest_ms,
+            backed_off: pacing.backed_off,
         }
     }
 }
@@ -526,6 +530,13 @@ pub struct StreamStats {
     /// Its privacy code, 30 digits, while it's end-to-end encrypted.
     #[serde(default)]
     pub privacy_code: Option<String>,
+    /// The most kbit/s a stream of its height may take.
+    #[serde(default)]
+    pub cap_kbps: u32,
+    /// Discord chose a codec under the best offered, which not everyone
+    /// watching decodes.
+    #[serde(default)]
+    pub better_codec: bool,
 }
 
 /// Reads the call's [`LinkStats`], which the call measures all along and
@@ -685,6 +696,9 @@ pub struct State {
     /// DeepFilterNet keeps falling behind the microphone: this computer is
     /// too busy for it.
     pub struggling: bool,
+    /// The voice sent keeps reaching full scale, so it distorts: found only
+    /// while [`crate::volume::clip_hint`] is on.
+    pub clipping: bool,
     /// The microphone, or the speakers, chosen went away during the call:
     /// the default ones stand in until they're back.
     pub microphone_away: bool,
@@ -926,6 +940,7 @@ impl Default for State {
             clip: None,
             silence: None,
             struggling: false,
+            clipping: false,
             microphone_away: false,
             speakers_away: false,
         }
@@ -956,6 +971,7 @@ impl State {
         self.reactions.clear();
         self.silence = None;
         self.struggling = false;
+        self.clipping = false;
         self.microphone_away = false;
         self.speakers_away = false;
     }

@@ -211,6 +211,11 @@ impl Settings {
         } else {
             Task::none()
         };
+        let copies = if section == Section::Advanced {
+            super::backup::list_task(cx.client.root().to_owned())
+        } else {
+            Task::none()
+        };
         if crate::backy::is_page(section) {
             self.backy.read(section);
         }
@@ -231,6 +236,7 @@ impl Settings {
         Task::batch([
             looked,
             clips,
+            copies,
             iced::widget::operation::snap_to(
                 iced::widget::Id::new(PAGE),
                 iced::widget::scrollable::RelativeOffset::START,
@@ -247,6 +253,11 @@ impl Settings {
         if advanced && !cx.layout.prefs.voice_advanced() {
             cx.layout.prefs.voice_advanced = Some(true);
             cx.keep("voice_advanced", true);
+        }
+        // Plugins narrowed by a search may not have it.
+        if section == Section::Extras {
+            self.plugin_search.clear();
+            self.plugin_filter = PluginFilter::All;
         }
         let shown = self.show(section, cx);
         if section == Section::Appearance {
@@ -349,6 +360,17 @@ impl Settings {
                 self.plugin_filter = PluginFilter::All;
                 return self.show(Section::Extras, cx);
             }
+            Event::ToPlugin(name) => {
+                // Searched for, it shows wherever it's at home and whatever
+                // is folded.
+                let name = backcord_iced_kit::i18n::tr(name).to_owned();
+                self.plugin_search.clone_from(&name);
+                self.plugin_filter = PluginFilter::All;
+                let shown = self.show(Section::Extras, cx);
+                self.marked = Some(name.clone());
+                return shown.chain(search::reveal(PAGE, name, true));
+            }
+            Event::Trust(event) => return self.trust(event, cx),
             Event::Drop(drop) => {
                 self.open = (self.open != Some(drop)).then_some(drop);
                 // What opened may show pictures, such as the entrance
@@ -485,6 +507,8 @@ impl Settings {
                 return crate::hardening::update(&mut self.hardening, event, cx);
             }
             Event::PluginSearch(query) => self.plugin_search = query,
+            Event::ShortcutSearch(query) => self.shortcut_search = query,
+            Event::Storage(event) => return self.storage_event(event, cx),
             Event::PluginFilter(filter) => self.plugin_filter = filter,
             Event::PluginLeaving(id) => self.plugin_leaving = id,
             Event::PickPlugin => {
@@ -660,6 +684,12 @@ impl Settings {
             Event::CopyGiftLink(code) => return iced::clipboard::write(pages::gift_link(&code)),
             // Settings close as the editor opens (`profile::editor::follow`).
             Event::EditProfile => cx.dispatch(Action::EditProfile),
+            Event::AskPageReset(page) => self.page_reset = page,
+            Event::ResetPage(page) => {
+                self.page_reset = None;
+                super::backup::copies::before_reset(cx.client.root());
+                pages::page_reset::put_back(page, cx);
+            }
             Event::Restart => cx.request(Request::Restart),
             Event::OpenFolder(folder) => {
                 crate::browser::open_folder(&folder.path(cx.client.root()));
@@ -1148,6 +1178,7 @@ impl Closes for Settings {
         }
         // The mic test's call hears again, muted as it was.
         self.end_mic_test(cx);
+        self.voice.trial = None;
         if let Some(section) = self.section {
             leave_new(cx, section);
         }

@@ -158,7 +158,7 @@ what to offer, in functions the tests call without a network;
 `crates/backcord-iced/src/updates.rs` asks for a look on its timer and shows
 what was found, which About draws (`settings/updates.rs`). The saved choices
 are `check_for_updates`,
-`update_nightlies` and `skipped_update` in `layout.json`.
+`update_nightlies`, `skipped_update` and `ran_before` in `layout.json`.
 
 It also works out how BACKCORD was installed, from the program's path, the
 `FLATPAK_ID` variable, and `APPIMAGE` only when the program runs from that
@@ -247,6 +247,53 @@ finishes it once the window, the tray icon and the session are gone. Test it
 with `cargo test --profile fast update`: the tests serve files from a
 local HTTP server, and on Unix start a script as the AppImage.
 
+### Going back one version
+
+About's Go back one version returns to the version before. Nothing is looked
+for until its button is pressed, and nothing downloaded until its question is
+answered. It shows where a copy replaces itself: not for a package manager's,
+whose own command does it, nor for a build from source.
+
+- **Which one** (`src/update/go_back.rs`): the version that installed a newer
+  one on this PC, whose tag is kept as an update becomes ready
+  (`ran_before` in `layout.json`, not in a backup), else the newest listed
+  release older than this one, and the question says which of the two it is.
+  With its file or signature missing the reason shows; it goes no further
+  back than that. From a stable version a nightly is offered only if it ran
+  here. A version put in by hand isn't known to have run.
+- **How**: it's fetched again from its release and goes through the update's
+  own path (`install::prepare`): the sums signed by a key this build trusts,
+  with that release's tag in the signed comment, and the file's SHA-256 among
+  them. No copy of the program is kept, which would take its size on disk and
+  could be changed by whatever else runs as this person. So it needs the
+  network, and a BACKCORD that starts: one that doesn't is replaced by hand,
+  from the release's page.
+- **Never by itself**: `update::decide` offers only a newer version, so an old
+  signed release put at the top of the list isn't an update to anyone. The
+  way back starts only at the question's button, which names the version;
+  should the list change meanwhile, nothing is installed. Whoever controls
+  the list could still hide releases, so that the question names an older
+  one than it should: that's why it names it.
+- **After it**: the older version neither notifies of the one just left nor
+  puts its banner up (`announced_update` and `dismissed_update` hold its
+  tag), and its About still offers it. A newer one is told of as ever.
+
+What the newer version wrote stays. `layout.json` is changed a key at a time,
+so the keys an older version doesn't know stay in it. What it doesn't read, the
+question lists (`CHANGES`, by the release that first wrote it):
+
+| Since | What an older version does |
+| --- | --- |
+| 1.9.8 | Settings' secrets are sealed (`bck-sealed-1:`): 1.9.7 takes the sealed text for the key or token, and leaves out a proxy with a login, connecting without it. |
+| 1.9.9 | Stalking's logs are `.sealed`: 1.9.8 reads only the `.json` ones, and writes those, in the clear. They're sealed at the next update. |
+| 1.9.9 | App Lock's password is the same, but windows of other accounts don't lock with it, and the wrong tries in `app-lock-tries.json` aren't counted. |
+| 1.9.9 | `delete-in-servers-ID.sealed` isn't read: a deletion under way stops. |
+
+The files with what's new since the last whole write (`…-latest.json`) aren't
+among them: they go into the whole ones as BACKCORD closes, which it does to
+go back. A release that changes what a file holds, so that the version before
+can't read it, adds its line to `CHANGES` and here.
+
 ### New tags
 
 A setting added by an update shows a NEW tag until the person has been on its
@@ -323,8 +370,9 @@ made one that runs the same file. On X11 the window also carries the icon
 itself. Notifications name the entry, so the notification server shows the
 same name and icon.
 
-On Windows, `build.rs` compiles `packaging/windows/backcord.rc` with `llvm-rc`,
-or the Windows SDK's `rc.exe` where there is none,
+On Windows, `build.rs` compiles `packaging/windows/backcord.rc`, with
+`version.rc` ([what the program says of itself](windows-beta.md#what-the-program-says-of-itself)),
+with `llvm-rc`, or the Windows SDK's `rc.exe` where there is none,
 and links the icon into `backcord.exe`, for Explorer and shortcuts; the window
 loads it from there for its title bar and the taskbar, each at the size
 Windows draws it. After changing `icon.svg`, run `scripts/make-windows-icon`

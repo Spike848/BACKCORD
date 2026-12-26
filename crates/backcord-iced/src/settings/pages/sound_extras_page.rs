@@ -73,7 +73,7 @@ impl SoundExtras {
                 "Sliders for your camera's exposure and saturation, as you see it and as it's sent in calls."
             }
             SoundExtras::PlaceSounds => {
-                "A notification sound of its own for a person, a server or a channel, chosen in its menu; all of them can be shared as a pack, in one file."
+                "A notification sound of its own for a person, a server or a channel, and a join sound for a person, chosen in its menu; the files chosen can be shared as a pack, in one file."
             }
             SoundExtras::Trophies => {
                 "Trophies from Bronze to Platinum for what you do in BACKCORD: messages, time in calls, days in a row. Kept on this PC; a code compares yours with a friend's."
@@ -308,6 +308,10 @@ impl<'a> Page<'a> {
                     theme,
                     tr("Right-click a person, a server, a channel or a DM and choose Notification Sound. A person's sound comes first, then the channel's, then the server's; anywhere else the usual sound plays."),
                 ));
+                options.push(form::note(
+                    theme,
+                    tr("A person's menu also has Join Sound: what you hear as they come into your call, a file or one of BACKCORD's sounds, as loud as the usual one."),
+                ));
                 options.push(form::heading(theme, tr("SOUNDS")));
                 let sounds = sound_extras::place_sounds(prefs);
                 if sounds.is_empty() {
@@ -358,7 +362,7 @@ impl<'a> Page<'a> {
                 }
                 options.push(form::note(
                     theme,
-                    tr("A pack is one file with every sound above and whose it is: whoever imports it gets them for the same people, servers and channels."),
+                    tr("A pack is one file with every file above and whose it is: whoever imports it gets them for the same people, servers and channels."),
                 ));
             }
             SoundExtras::Trophies => {

@@ -398,7 +398,9 @@ A key that doesn't read loses
 only itself, and a file that isn't a layout is kept aside as
 `layout.json.unread` rather than overwritten. One that's there and can't
 be read, as while an antivirus holds it, is tried again a few times; the
-changes then wait, and go into what it holds once it reads.
+changes then wait, and go into what it holds once it reads. Changes that
+can't be written wait too, are tried again every ten seconds, and
+[a banner says so](window.md).
 
 An age-restricted channel of a server not yet agreed to shows Discord's
 gate (`age_gate.rs`) in the place of its messages and the composer, under
@@ -478,7 +480,9 @@ underlined. Under a dialog that takes the keys none fires.
   does. Among the buttons (the header's, the account's, the call's, the title
   bar's) Tab, Shift+Tab and the arrows go round. Escape goes back to the
   composer, or, with something open over the window, closes only that and
-  gives the keys back to what opened it.
+  gives the keys back to what opened it. In Settings and the other screens
+  with a list of pages, F6 and Shift+F6 go between the page open in the list
+  and that page's first control in view.
 - While their plug-ins are on: Ctrl+Shift+Delete deletes this account's
   newest message in the open channel (Quick Delete), and Alt+T turns the
   times written in the draft into timestamps (Send Timestamps); see
@@ -500,6 +504,13 @@ underlined. Under a dialog that takes the keys none fires.
   opens Keyboard Combos, Discord's list of the shortcuts (its title and
   line under it, then each shortcut BACKCORD has with its keys on caps,
   under its section's heading, in two columns); Ctrl+/ again, Escape, its X or a click outside closes it.
+
+Settings' Keybinds lists them too, with a search, and leaves none out
+(`shortcuts::every`): Keyboard Combos' rows, the keys the subscription hears
+(`HEARD_ELSEWHERE`: the tabs', the zoom's and Ctrl+R; one added there needs
+its line), and whatever else `of` and `anywhere` answer to, found by trying
+every key with every modifier, so plug-ins' keys show while they're on. A
+new `Shortcut` doesn't build until it's named for the list.
 
 Ctrl+K, Ctrl+F, Ctrl+T, Ctrl+W, Ctrl+Tab, Alt+Left and Right, Ctrl+R, the
 zoom keys and Ctrl+Shift+Alt+V are heard wherever the keys are, as before;

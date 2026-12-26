@@ -608,7 +608,8 @@ and other news for this account, a dot on those not read
 conversations with unread messages, muted ones only for a mention,
 Mentions, those that mention this account, each with its count (Discord's own
 Mentions tab lists the messages themselves), Bookmarks, the messages
-bookmarked from their menu ([Bookmarks](discord/messages.md#bookmarks)), and
+bookmarked from their menu ([Bookmarks](discord/messages.md#bookmarks)), in
+folders with Bookmark Folders on, and
 Reminders, those given a reminder with Remind Me, with Snooze Reminder and
 Mark Complete ([Reminders](discord/messages.md#reminders)).
 Its Mark all as read asks Discord's "Mark all as read?" first, with Cancel

@@ -527,6 +527,7 @@ mod tests {
     /// and a level that stays has nothing presented.
     #[test]
     fn the_microphones_level_draws_only_its_segments() {
+        crate::tests::install_fonts();
         let level = Rc::new(Cell::new(0.0));
         let read = Rc::clone(&level);
         let meter = level_meter(move || read.get(), Color::BLACK, Color::WHITE).height(10);

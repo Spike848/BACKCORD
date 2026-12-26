@@ -291,6 +291,22 @@ pub struct Search {
     /// The results from people this account blocked or ignores show, as
     /// they don't until asked for.
     pub show_hidden: bool,
+    /// Search on This PC: what the messages kept on disk have.
+    pub kept: KeptSearch,
+}
+
+/// What a search found among the messages kept on this computer, which
+/// shows until Discord's own answer does.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeptSearch {
+    /// Looked for, or left alone as nothing may be looked through.
+    pub asked: bool,
+    pub loading: bool,
+    /// How many it found in all, and the first of them that may show.
+    pub total: u32,
+    pub hits: Vec<chat::SearchHit>,
+    /// The words looked for, which the results highlight.
+    pub words: String,
 }
 
 /// How many results a page of a search holds, as Discord sends them, and
@@ -299,6 +315,14 @@ pub const SEARCH_PAGE: u32 = 25;
 pub const SEARCH_PAGES: u32 = 400;
 
 impl Search {
+    /// Whether what this computer has shows: while Discord's first page is
+    /// on its way, or didn't come.
+    pub fn shows_kept(&self) -> bool {
+        self.kept.asked
+            && self.results.is_empty()
+            && (self.loading || self.indexing || self.error.is_some())
+    }
+
     /// How many pages its results take, at most [`SEARCH_PAGES`].
     pub fn pages(&self) -> u32 {
         self.total

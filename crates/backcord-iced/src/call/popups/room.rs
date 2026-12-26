@@ -293,6 +293,7 @@ mod tests {
     /// Someone who speaks has only the ring round their face drawn again.
     #[test]
     fn who_speaks_draws_only_the_ring_round_their_face() {
+        crate::tests::install_fonts();
         let (mut app, _folder) = crate::tests::preview();
         app.client.dispatch(Action::SelectRoom("lounge".into()));
         let _ = app.sync();

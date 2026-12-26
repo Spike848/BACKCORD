@@ -392,6 +392,9 @@ static VOICE_DEESSER: AtomicBool = AtomicBool::new(false);
 /// Whether people's voices go through noise reduction, before the limiter;
 /// off unless turned on.
 static VOICE_DENOISE: AtomicBool = AtomicBool::new(false);
+/// Whether a call says when the microphone sent distorts; off unless turned
+/// on.
+static CLIP_HINT: AtomicBool = AtomicBool::new(false);
 /// Whether that noise reduction is Low latency's RNNoise rather than High
 /// quality's DeepFilterNet; High quality unless set.
 static VOICE_DENOISE_LOW_LATENCY: AtomicBool = AtomicBool::new(false);
@@ -648,6 +651,14 @@ pub fn set_voice_deesser(on: bool) {
 
 pub fn voice_deesser() -> bool {
     VOICE_DEESSER.load(Ordering::Relaxed)
+}
+
+pub fn set_clip_hint(on: bool) {
+    CLIP_HINT.store(on, Ordering::Relaxed);
+}
+
+pub fn clip_hint() -> bool {
+    CLIP_HINT.load(Ordering::Relaxed)
 }
 
 pub fn set_voice_denoise(on: bool) {

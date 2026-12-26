@@ -188,6 +188,7 @@ mod tests {
     /// other way is drawn whole.
     #[test]
     fn a_light_only_rings_read_asks_for_them_alone() {
+        crate::tests::install_fonts();
         let light = Light::from(false);
         let view = |foot: Color| -> Element<'static, ()> {
             let ring = Ring::new(2.0, 11.0, Some((Color::WHITE, foot))).lamp(lamp(&light));

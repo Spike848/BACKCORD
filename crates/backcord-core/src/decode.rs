@@ -939,6 +939,80 @@ mod tests {
         }
     }
 
+    /// Frames that a network damaged, one after another into decoders that
+    /// go on. See backcord-discord's broken.rs.
+    #[test]
+    fn broken_data_streams_draw_or_not() {
+        use crate::broken::{MIB, throw};
+        let vp8 = fixture("stream-vp8.ivf");
+        let header = usize::from(u16::from_le_bytes([vp8[6], vp8[7]]));
+        let size = u32::from_le_bytes(vp8[header..header + 4].try_into().unwrap()) as usize;
+        let streams = [
+            (
+                "vp8 frames",
+                Codec::Vp8,
+                vp8[header + 12..header + 12 + size].to_vec(),
+            ),
+            (
+                "h264 frames",
+                Codec::H264,
+                first_unit(&fixture("stream-h264.h264"), 9).to_vec(),
+            ),
+            (
+                "h265 frames",
+                Codec::H265,
+                first_unit(&fixture("stream-h265.h265"), 0x46).to_vec(),
+            ),
+            (
+                "av1 frames",
+                Codec::Av1,
+                first_temporal_unit(&fixture("stream-av1.obu")),
+            ),
+        ];
+        for (name, codec, frame) in streams {
+            let mut decoder = Decoder::new(codec).unwrap();
+            let mut came = 0;
+            throw(name, vec![frame], 256 * MIB, move |data| {
+                came += 1;
+                // As after a stream's codec changed.
+                if came % 200 == 0 {
+                    decoder = Decoder::new(codec).unwrap();
+                }
+                if let Ok(Some(picture)) = decoder.decode(data) {
+                    let pixels = picture.width as usize * picture.height as usize;
+                    // Drawing the largest again and again would be the test's time.
+                    if pixels <= 1 << 20 {
+                        picture.to_rgba(&mut vec![0; pixels * 4]);
+                    }
+                }
+            });
+        }
+    }
+
+    /// The parameter sets and pictures of an MP4's H264 and H265.
+    #[test]
+    fn broken_data_parameter_sets_are_read_or_left() {
+        use crate::broken::{MIB, throw};
+        let avc = [&[
+            1, 0x42, 0xc0, 0x1f, 0xff, 0xe1, 0, 4, 0x67, 1, 2, 3, 1, 0, 2, 0x68, 1,
+        ][..]];
+        let mut hevc = vec![1; 22];
+        hevc.extend([3, 0x20, 0, 1, 0, 2, 0x40, 1, 0x21, 0, 1, 0, 2, 0x42, 1]);
+        let samples = vec![
+            avc.concat(),
+            hevc,
+            vec![0, 0, 0, 3, 0x65, 1, 2, 0, 0, 0, 1, 9],
+        ];
+        throw("parameter sets", samples, 4 * MIB, |data| {
+            for hevc in [false, true] {
+                annex_b::configuration(hevc, data);
+                for length in [1, 2, 4] {
+                    let _ = annex_b::append(hevc, length, data, &mut Vec::new());
+                }
+            }
+        });
+    }
+
     #[test]
     fn decodes_the_recorded_streams() {
         let vp8 = fixture("stream-vp8.ivf");

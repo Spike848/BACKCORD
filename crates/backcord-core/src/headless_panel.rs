@@ -1,7 +1,9 @@
 //! Headless Mode's web panel (`outside_window`): a small page served by BACKCORD
 //! itself, on 127.0.0.1 unless the setting names another address, that
 //! shows how the headless BACKCORD is doing (its session, custom plug-ins
-//! and their console, IRC Bridge and Folder Mirror) and sends a message.
+//! and their console, IRC Bridge and Folder Mirror), sends a message, and
+//! shows and stops Bulk Actions' deletions of the account's own messages,
+//! which go on here from where the window left them.
 //! Every request needs the panel's key, made once and kept in
 //! `mr4-panel.key` in the data folder. The key only signs in: from there
 //! the browser has words of this run alone, one in a cookie and one in the
@@ -22,10 +24,10 @@ use backcord_discord::api::Api;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::{Notify, oneshot},
+    sync::{Notify, mpsc::UnboundedSender, oneshot},
 };
 
-use crate::headless_mode::Status;
+use crate::headless_mode::{Deleting, Deletion, Status};
 
 /// The file the key is kept in, in the data folder.
 pub const KEY_FILE: &str = "mr4-panel.key";
@@ -41,6 +43,8 @@ pub struct Panel {
     pub status: Arc<Mutex<Status>>,
     pub key: String,
     pub stop: Arc<Notify>,
+    /// Where the Stop of a deletion goes: the session's loop.
+    stop_run: UnboundedSender<Deleting>,
     /// This run's words: the path the panel is on, its cookie and what its
     /// forms carry.
     place: String,
@@ -49,11 +53,17 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(status: Arc<Mutex<Status>>, key: String, stop: Arc<Notify>) -> Self {
+    pub fn new(
+        status: Arc<Mutex<Status>>,
+        key: String,
+        stop: Arc<Notify>,
+        stop_run: UnboundedSender<Deleting>,
+    ) -> Self {
         Self {
             status,
             key,
             stop,
+            stop_run,
             place: random(),
             cookie: random(),
             form: random(),
@@ -353,6 +363,8 @@ pub fn route(panel: &Panel, request: &Request) -> Result<Answer, (String, String
             crate::plugins::rescan();
             Answer::redirect("./?said=Plug-ins%20reloaded")
         }
+        ("POST", "/stop-dms") => stop_run(panel, Deleting::Dms),
+        ("POST", "/stop-servers") => stop_run(panel, Deleting::InServers),
         ("POST", "/stop") => {
             panel.stop.notify_one();
             Answer::html("<p>BACKCORD is stopping.</p>".into())
@@ -364,6 +376,41 @@ pub fn route(panel: &Panel, request: &Request) -> Result<Answer, (String, String
             body: "Not here.".into(),
         },
     })
+}
+
+fn stop_run(panel: &Panel, run: Deleting) -> Answer {
+    // The loop is gone only while BACKCORD stops, and the run with it.
+    let _ = panel.stop_run.send(run);
+    Answer::redirect("./?said=The%20deletion%20is%20stopping")
+}
+
+/// A deletion as the page shows it, with its Stop while there's something
+/// to stop. `of` is what it goes through: servers or chats.
+fn deletion(html: &mut String, key: &str, title: &str, of: &str, action: &str, run: &Deletion) {
+    let how = if let Some(why) = &run.error {
+        format!("Paused: {why}")
+    } else if run.ended {
+        "Ended".to_owned()
+    } else if run.stopping {
+        "Stopping…".to_owned()
+    } else {
+        "Going on".to_owned()
+    };
+    let _ = write!(
+        html,
+        "<h2>{title}</h2><p>{}. {} of {} {of} done, {} messages deleted.</p>",
+        escape(&how),
+        run.done,
+        run.total,
+        run.deleted
+    );
+    if run.stops() {
+        let _ = write!(
+            html,
+            "<form method=post action={action}><input type=hidden name=key value='{key}'>\
+             <button>Stop deleting</button></form>"
+        );
+    }
 }
 
 /// The panel's page, its forms carrying `key`.
@@ -402,6 +449,14 @@ pub fn page(status: &Status, key: &str, said: &str) -> String {
         escape(&or_off(&status.mirror)),
     );
     let key = escape(key);
+    if let Some(run) = &status.delete_in_servers {
+        let title = "Deleting your messages in servers";
+        deletion(&mut html, &key, title, "servers", "stop-servers", run);
+    }
+    if let Some(run) = &status.delete_dms {
+        let title = "Deleting your DMs";
+        deletion(&mut html, &key, title, "chats", "stop-dms", run);
+    }
     let _ = write!(
         html,
         "<h2>Send a message</h2><form method=post action=send><input type=hidden name=key value='{key}'>\
@@ -597,6 +652,7 @@ mod tests {
             Arc::new(Mutex::new(Status::default())),
             "k".repeat(48),
             Arc::new(Notify::new()),
+            tokio::sync::mpsc::unbounded_channel().0,
         )
     }
 
@@ -756,6 +812,48 @@ mod tests {
         let _kept: Vec<_> = (0..READING).map(|_| reading.admit()).collect();
         assert!(first.try_recv() == Err(oneshot::error::TryRecvError::Closed));
         assert_eq!(reading.0.len(), READING);
+    }
+
+    /// Headless goes on with a deletion the window left, so the panel says
+    /// how far it is and stops it, for a form of its own page alone.
+    #[test]
+    fn a_deletion_shows_how_far_it_is_and_stops_from_the_page() {
+        let mut panel = panel();
+        let (asks, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        panel.stop_run = asks;
+        let run = Deletion {
+            total: 5,
+            done: 2,
+            deleted: 40,
+            ..Deletion::default()
+        };
+        panel.status.lock().expect("the status").delete_in_servers = Some(run.clone());
+        let (place, form) = (panel.place.clone(), panel.form.clone());
+        let cookie = format!("Cookie: bkpanel={}\r\n", panel.cookie);
+        let get = format!("GET /{place}/ HTTP/1.1\r\n{cookie}\r\n");
+        let shown = route(&panel, &request(&get)).expect("an answer").body;
+        assert!(shown.contains("2 of 5 servers done, 40 messages deleted"));
+        assert!(shown.contains("action=stop-servers"));
+        assert!(!shown.contains("stop-dms"), "no DMs are being deleted");
+        let post = format!("POST /{place}/stop-servers HTTP/1.1\r\n{cookie}\r\n");
+        let forged = route(&panel, &request(&post)).expect("an answer");
+        assert_eq!(forged.status, "403 Forbidden");
+        assert!(asked.try_recv().is_err(), "nothing stopped");
+        let stopped = route(&panel, &request(&format!("{post}key={form}"))).expect("an answer");
+        assert_eq!(stopped.status, "303 See Other");
+        assert_eq!(asked.try_recv().ok(), Some(Deleting::InServers));
+        // Once asked, or ended, there's nothing to press.
+        for over in [
+            Deletion {
+                stopping: true,
+                ..run.clone()
+            },
+            Deletion { ended: true, ..run },
+        ] {
+            panel.status.lock().expect("the status").delete_in_servers = Some(over);
+            let shown = route(&panel, &request(&get)).expect("an answer").body;
+            assert!(!shown.contains("action=stop-servers"));
+        }
     }
 
     #[test]

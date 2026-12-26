@@ -888,10 +888,9 @@ async fn ask_llm(llm: &Llm, text: &str) -> Result<String, String> {
         .await
         .map_err(|error| error.without_url().to_string())?;
     let status = answer.status();
-    let bytes = answer
-        .bytes()
+    let bytes = crate::file_fetch::read(answer, crate::file_fetch::ANSWER)
         .await
-        .map_err(|error| error.without_url().to_string())?;
+        .map_err(|error| error.to_string())?;
     let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if !status.is_success() {
         return Err(format!("the model answered {status}"));

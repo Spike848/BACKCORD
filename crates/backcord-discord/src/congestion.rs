@@ -186,6 +186,8 @@ pub struct Pacing {
     pub lost: Option<u8>,
     pub round_trip_ms: Option<u32>,
     pub lowest_ms: Option<u32>,
+    /// It backed off at least once: the uplink's limit was met.
+    pub backed_off: bool,
 }
 
 impl Controller {
@@ -231,6 +233,7 @@ impl Controller {
             lost: self.last_lost,
             round_trip_ms: self.last_trip.map(ms),
             lowest_ms: self.baseline().map(ms),
+            backed_off: self.backed_off,
         }
     }
 

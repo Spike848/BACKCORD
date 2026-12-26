@@ -375,6 +375,11 @@ fn title_line(state: &AppState) -> String {
     title_of(state).trim().to_owned()
 }
 
+/// A presence's mark and the space after it.
+pub(crate) fn status_mark(presence: Option<backcord_core::chat::Presence>) -> String {
+    format!("{} ", crate::access::presence_mark(presence))
+}
+
 /// The composer box's top line, endcord's status line: the account's dot
 /// and name, then who's typing.
 fn status_title<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
@@ -388,7 +393,7 @@ fn status_title<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         _ => STAMP,
     };
     let mut line = row![
-        words("● ", 14.0, dot),
+        words(status_mark(account.presence), 14.0, dot),
         words(account.name.clone(), 14.0, rgb(0xaf, 0x87, 0xff)),
     ]
     .align_y(iced::Alignment::Center);
@@ -475,7 +480,7 @@ pub fn profile<'a>(
     };
     let mut state = column![
         row![
-            words("● ", 13.0, dot),
+            words(status_mark(look.presence), 13.0, dot),
             words(tr(presence).to_owned(), 13.0, theme.secondary)
         ]
         .align_y(iced::Alignment::Center)

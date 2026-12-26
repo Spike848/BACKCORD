@@ -30,8 +30,6 @@ use wry::{
 
 /// The log's name for these.
 const LOG: &str = "backcord::captcha";
-/// WebView2's switches, as wry's own, which any given here replace.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
 /// The window goes: the captcha is solved.
 const GO: u32 = WM_APP + 0x4341;
 
@@ -105,7 +103,7 @@ pub fn open(url: &str, folder: PathBuf, browse: fn(&str)) -> bool {
                 }
             }
         })
-        .with_additional_browser_args(format!("{BROWSER_ARGS}{}", way.arguments))
+        .with_additional_browser_args(way.browser_arguments(""))
         .with_background_color((30, 31, 34, 255))
         .with_bounds(Rect {
             position: PhysicalPosition::new(0, 0).into(),

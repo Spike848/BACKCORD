@@ -175,6 +175,42 @@ The ZIP and an installer appear in `target/dist/discord` or
 two-machine checks, and [building](building.md#windows) for the options and
 native Windows prerequisites.
 
+## Broken data
+
+What reads bytes other people send, or a disk gives back, has a test that
+throws broken forms of them at it: packets, frames, pictures, videos, sounds,
+the gateway's events, settings, themes, plug-ins, backups. They're made in
+`crates/backcord-discord/src/broken.rs` from whole samples, with no crate for
+it, and each reader gets a second of them, the same ones at every run. A
+reader that panics, never ends or holds too much memory fails, with the number
+of the case. The tests are named `broken_data_...`; give a new reader one
+beside it with `broken::throw` (bytes) or `broken::throw_json` (values of the
+wrong kind).
+
+After changing a reader, and before a release, give each half a minute of
+cases that everyday runs don't come to. It takes a few minutes:
+
+```sh
+cargo test --profile fast -p backcord-discord -p backcord-core -p backcord-iced --lib \
+  -- --ignored every_reader_for_long
+```
+
+`BACKCORD_BROKEN_SECONDS` sets another length. A fault in a C library ends the
+tests without a number: `BACKCORD_BROKEN_TELL=1`, with the reader's test alone
+and `--nocapture`, writes each case's as it starts, and `BACKCORD_BROKEN_CASE=n`
+runs that one alone and leaves its data in the temporary folder as `broken-case`.
+
+## The feature list's pictures
+
+`docs/images/funzioni/*.svg` are drawn from [the feature list](FUNZIONI.md)'s
+tables. After changing a table, draw those that changed again:
+
+```sh
+python3 scripts/feature-pictures.py
+```
+
+With `--check` it draws nothing and fails when one is older than its table.
+
 ## Measurements
 
 Memory is a product goal. The [resource measurements](measurements/README.md)

@@ -436,6 +436,27 @@ threads](servers.md#a-channels-list-of-threads).
   sixth 202 stops and shows that Discord is still indexing.
   `doing_deep_historical_index` on a page says older messages are still
   being indexed.
+- Search on This PC, BACKCORD's own, off until turned on in Chat, looks for the
+  same in the messages kept in `discord-messages/` (`cache/kept_search.rs`,
+  `DiscordCommand::SearchKept`) and lists the first 25 under "On this PC" until
+  Discord's first page comes, or in its place when it doesn't, as offline. It
+  asks Discord nothing and keeps no index: a thread of its own reads the
+  files one at a time, and with the most there can be, 300 channels of 100
+  messages, that is some half a second of work (worked out, not timed). It
+  takes the box's words and filters; Most Relevant is the newest first. A
+  picture is listed by its file's name, so none is downloaded. What may not
+  show doesn't: the window names the channels to look in (`search/kept.rs`)
+  and leaves out those Discord locks, message requests, those that ask first
+  for their age limit or as spoilers, and everything Password Protect locks,
+  even while it's unlocked; a sealed Encrypted Message is never matched, and
+  what Hide Messages, Block Keywords or a block hides stays hidden. A deleted
+  message shows only with Message Logger on, marked Deleted. While the setting
+  is on, a message deleted or edited in a channel not in memory is taken out
+  of its file, or changed in it, before the next search and as BACKCORD
+  closes; a file another program holds then is changed at the next try, and
+  what was deleted isn't found meanwhile. One deleted while BACKCORD was
+  closed, or the setting off, can be found until its channel is opened.
+  Threads not listed aren't looked in.
 - The box reads Discord's filters as its client's tokenizer does
   (`backcord_discord::search`). A key may start anywhere, even inside a
   word, any letter case, and its answer may follow a space: `from:` and

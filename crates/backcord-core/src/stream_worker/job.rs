@@ -95,6 +95,20 @@ pub enum Job {
         #[serde(default)]
         live: bool,
     },
+    /// Encodes a test picture for a moment at the size `source` would be
+    /// shared at within `width` by `height`, sending nothing: a
+    /// [`Report::Rehearsed`] says how fast it went.
+    Rehearse {
+        source: Source,
+        width: u32,
+        height: u32,
+        fps: u32,
+        effort: Effort,
+        hardware: bool,
+        /// Stream Bitrate's cap, as [`Job::Share`]'s.
+        #[serde(default)]
+        bitrate: Option<u32>,
+    },
     /// Checks that the graphics card decodes as the processor does, in a
     /// process of its own, as a broken driver takes it down. It ends without
     /// an error when it does.
@@ -106,6 +120,7 @@ impl Job {
     pub(super) fn unexpected(&self) -> &'static str {
         match self {
             Self::Play { .. } => "The video stopped unexpectedly.",
+            Self::Rehearse { .. } => "The encoder stopped unexpectedly.",
             _ => "Screen sharing stopped unexpectedly.",
         }
     }
@@ -117,6 +132,7 @@ impl Job {
             Self::Watch { .. } => "watch",
             Self::Play { .. } => "play",
             Self::Glance { .. } => "glance",
+            Self::Rehearse { .. } => "rehearse",
             Self::Prove => "prove",
         }
     }
@@ -127,7 +143,8 @@ impl Job {
             Self::Share { width, height, .. }
             | Self::Watch { width, height, .. }
             | Self::Play { width, height, .. }
-            | Self::Glance { width, height, .. } => (width, height),
+            | Self::Glance { width, height, .. }
+            | Self::Rehearse { width, height, .. } => (width, height),
             Self::Prove => (0, 0),
         }
     }
@@ -388,6 +405,18 @@ fn as_it_comes() -> f32 {
     1.0
 }
 
+/// What the encoder did with a test picture: which one it was, as
+/// [`StreamStats::engine`] names it, its codec, the frames' size, and how
+/// many it made a second.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rehearsal {
+    pub engine: String,
+    pub codec: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Report {
@@ -456,6 +485,8 @@ pub enum Report {
         #[serde(default)]
         straight: bool,
     },
+    /// How fast the encoder went, for [`Job::Rehearse`].
+    Rehearsed(Rehearsal),
     /// A clip saved at `path`, or why it wasn't.
     Clipped {
         path: Option<PathBuf>,

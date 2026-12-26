@@ -97,9 +97,11 @@ mod notifications;
 mod notify_plugins;
 pub mod outside_services_page;
 pub mod outside_window_page;
+pub(super) mod page_reset;
 pub mod reply_extras_page;
 pub mod small_tools_page;
 pub mod sound_extras_page;
+pub mod storage;
 pub mod system_tools_page;
 pub mod text_extras_page;
 pub mod view_extras_page;
@@ -111,6 +113,7 @@ mod risky_mass;
 pub mod risky_plugins;
 mod streamer;
 pub mod tool_plugins;
+pub mod trust;
 pub(crate) mod ui_tweaks;
 #[cfg(test)]
 pub use notify_plugins::Setting as NotifySetting;
@@ -165,6 +168,10 @@ pub enum Pref {
     ShareTyping(bool),
     ReplyPing(bool),
     StripTracking(bool),
+    /// Chat's Search on This PC, Pin for Me and Bookmark Folders.
+    SearchHere(bool),
+    PinForMe(bool),
+    BookmarkFolders(bool),
     Notifications(bool),
     /// Friend Gaming Activity.
     FriendGames(bool),
@@ -215,6 +222,8 @@ pub enum Pref {
     GpuRendering(bool),
     GpuLowPower(bool),
     TrimMemory(bool),
+    /// Settings Backup's daily copy.
+    SettingsCopies(bool),
     CustomIcon(Option<String>),
     GpuEncoding(bool),
     GpuDecoding(bool),
@@ -452,6 +461,8 @@ pub enum Pref {
     MessagePeek(bool),
     UserVoiceShow(bool),
     ChannelGallery(bool),
+    MediaWall(bool),
+    MissedPanel(bool),
     AutoTranslate(bool),
     /// Auto Translate's people, as written.
     AutoTranslatePeople(String),
@@ -797,6 +808,21 @@ impl Settings {
                 cx.keep("strip_tracking", on);
                 cx.dispatch(Action::StripTracking(on));
             }
+            Pref::SearchHere(on) => {
+                prefs.search_here = Some(on);
+                backcord_core::extras::set_search_here(on);
+                cx.keep("search_here", on);
+            }
+            Pref::PinForMe(on) => {
+                prefs.pin_for_me = Some(on);
+                backcord_core::extras::set_pin_for_me(on);
+                cx.keep("pin_for_me", on);
+            }
+            Pref::BookmarkFolders(on) => {
+                prefs.bookmark_folders = Some(on);
+                backcord_core::extras::set_bookmark_folders(on);
+                cx.keep("bookmark_folders", on);
+            }
             Pref::Notifications(on) => {
                 prefs.notifications = Some(on);
                 cx.keep("notifications", on);
@@ -942,6 +968,15 @@ impl Settings {
             Pref::TrimMemory(on) => {
                 prefs.trim_memory = Some(on);
                 cx.keep("trim_memory", on);
+            }
+            Pref::SettingsCopies(on) => {
+                prefs.settings_copies = Some(on);
+                cx.keep("settings_copies", on);
+                if on {
+                    crate::settings::backup::copies::each_day(cx.client.root());
+                } else {
+                    crate::settings::backup::copies::no_day();
+                }
             }
             Pref::GpuLowPower(on) => {
                 prefs.gpu_low_power = Some(on);
@@ -2297,6 +2332,14 @@ impl Settings {
             Pref::ChannelGallery(on) => {
                 prefs.channel_gallery = Some(on);
                 cx.keep("channel_gallery", on);
+            }
+            Pref::MediaWall(on) => {
+                prefs.media_wall = Some(on);
+                cx.keep("media_wall", on);
+            }
+            Pref::MissedPanel(on) => {
+                prefs.missed_panel = Some(on);
+                cx.keep("missed_panel", on);
             }
             Pref::UserVoiceShow(on) => {
                 prefs.user_voice_show = Some(on);

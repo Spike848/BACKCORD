@@ -183,6 +183,7 @@ mod event;
 mod files;
 mod inbox;
 mod joining;
+mod media_wall;
 mod message;
 mod own_profile;
 mod people;
@@ -201,6 +202,7 @@ pub use event::*;
 pub use files::*;
 pub use inbox::*;
 pub use joining::*;
+pub use media_wall::*;
 pub use message::*;
 pub use own_profile::*;
 pub use people::*;
@@ -1049,6 +1051,24 @@ pub enum DiscordCommand {
         query: String,
         sort: SearchSort,
         offset: u32,
+    },
+    /// Look for the files of a conversation for its media wall: the same
+    /// search, the newest first, whose pictures aren't downloaded.
+    /// [`Event::MediaWall`] follows, as [`Event::Found`] does.
+    MediaWall {
+        place: String,
+        query: String,
+        offset: u32,
+    },
+    /// Search on This PC: look for the same among the messages kept on disk
+    /// of these `rooms` of the place, the ones that may show. It asks
+    /// Discord nothing; [`Event::FoundKept`] follows, unless another such
+    /// search started since.
+    SearchKept {
+        place: String,
+        query: String,
+        sort: SearchSort,
+        rooms: Vec<String>,
     },
     /// Make a Discord group DM with these users, or with `room`, add them to
     /// that group; [`Event::GroupChanged`] follows.
@@ -3110,6 +3130,14 @@ mod tests {
         let delays = frame_delays(webp, AnimationFormat::WebP).unwrap();
         assert_eq!(delays.len(), 8);
         assert_eq!(delays, decoded(webp, AnimationFormat::WebP));
+        // A frame that says it's larger than any shown ends it there: a
+        // gigabyte was set aside for it.
+        let frame = [0x2c, 0, 0, 0, 0, 8, 0, 6, 0];
+        let last = gif.windows(9).rposition(|at| at == frame).unwrap();
+        let mut huge = gif.clone();
+        huge[last + 5..last + 9].fill(0xff);
+        let delays = frame_delays(&huge, AnimationFormat::Gif).unwrap();
+        assert_eq!(delays, [100, 30, 70, 100]);
         // Something else has none.
         assert!(frame_delays(b"RIFF", AnimationFormat::WebP).is_none());
         assert!(frame_delays(&gif, AnimationFormat::Png).is_none());

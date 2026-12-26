@@ -137,6 +137,12 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
         let at_end = before_copying(&choices);
         choices.insert(at_end, MenuChoice::JumpToDate);
         choices.insert(at_end + 1, MenuChoice::JumpToFirst);
+        // After Gallery, which looks through the messages loaded alone.
+        if app.layout.prefs.media_wall.unwrap_or(false)
+            && backcord_core::discord::parse_room(id).is_some()
+        {
+            choices.insert(at_end + 2, MenuChoice::MediaWall);
+        }
         if app.layout.prefs.channel_gallery.unwrap_or(true) {
             choices.insert(at_end + 2, MenuChoice::Gallery);
         }
@@ -346,6 +352,19 @@ fn place_menu(
     {
         let at = usize::from(choices.first() == Some(&MenuChoice::OpenInNewTab));
         choices.insert(at, MenuChoice::OpenInNewWindow);
+    }
+    // Side by Side: beside the open conversation, after those.
+    if !header && crate::split::offers(app, id) {
+        let at = choices
+            .iter()
+            .take_while(|choice| {
+                matches!(
+                    choice,
+                    MenuChoice::OpenInNewTab | MenuChoice::OpenInNewWindow
+                )
+            })
+            .count();
+        choices.insert(at, MenuChoice::OpenBeside);
     }
     // Double Call: after joining, the second account's join.
     if !header && voice && crate::call_tools::offers_double(app) {
@@ -569,6 +588,7 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
             return crate::tabs::update(app, crate::tabs::Event::OpenNew(place));
         }
         MenuChoice::OpenInNewWindow => return crate::chatwin::open(app, &place),
+        MenuChoice::OpenBeside => return crate::split::open(app, &place),
         MenuChoice::MarkRead => Action::MarkRead(place),
         MenuChoice::JoinVoice => Action::RequestJoinVoice(place),
         MenuChoice::JoinQuietly => Action::JoinVoiceQuietly(place),
@@ -646,6 +666,10 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
             }
             let sync = app.sync();
             return Task::batch([sync, app.gallery_event(crate::gallery::Event::Open)]);
+        }
+        // The conversation isn't opened, so it isn't read either.
+        MenuChoice::MediaWall => {
+            return crate::media_wall::update(app, crate::media_wall::Event::Open(place));
         }
         MenuChoice::CopyEmojiList => {
             let sets = app.client.app.emoji_sets();
@@ -1260,6 +1284,7 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::JumpToFirst
         | MenuChoice::AutoTranslateOn
         | MenuChoice::Gallery
+        | MenuChoice::MediaWall
         | MenuChoice::CopyEmojiList
         | MenuChoice::AutoTranslateOff => 4,
         MenuChoice::Apps => 10,
@@ -1314,6 +1339,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
     match choice {
         C::OpenInNewTab => Icon::Link,
         C::OpenInNewWindow => Icon::Maximize,
+        C::OpenBeside => Icon::Chat,
         C::MarkRead => Icon::Check,
         C::DeleteAll | C::StopDeleteAll => Icon::Trash,
         C::ExportChat => Icon::Download,
@@ -1326,7 +1352,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::StatusAlerts => Icon::Bell,
         C::CopyServer => Icon::Copy,
         C::AutoTranslateOn | C::AutoTranslateOff => Icon::Globe,
-        C::Gallery => Icon::Image,
+        C::Gallery | C::MediaWall => Icon::Image,
         C::CopyEmojiList => Icon::SmilePlus,
         C::JoinVoice | C::Call | C::JoinWhenFree | C::JoinWithSecondAccount => Icon::Phone,
         C::NotifyWhenFree => Icon::Bell,
@@ -1421,6 +1447,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
     match choice {
         MenuChoice::OpenInNewTab => backcord_iced_kit::i18n::tr("Open in New Tab"),
         MenuChoice::OpenInNewWindow => backcord_iced_kit::i18n::tr("Open in New Window"),
+        MenuChoice::OpenBeside => backcord_iced_kit::i18n::tr("Open beside"),
         MenuChoice::MarkRead => backcord_iced_kit::i18n::tr("Mark as read"),
         MenuChoice::JoinVoice => backcord_iced_kit::i18n::tr("Join voice"),
         MenuChoice::JoinQuietly => backcord_iced_kit::i18n::tr("Join Without Entrance Sound"),
@@ -1529,6 +1556,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::CopyServer => backcord_iced_kit::i18n::tr("Copy Server"),
         MenuChoice::AutoTranslateOn => backcord_iced_kit::i18n::tr("Turn On Auto Translate"),
         MenuChoice::Gallery => backcord_iced_kit::i18n::tr("Gallery"),
+        MenuChoice::MediaWall => backcord_iced_kit::i18n::tr("Media Wall"),
         MenuChoice::CopyEmojiList => backcord_iced_kit::i18n::tr("Copy Emoji List"),
         MenuChoice::AutoTranslateOff => backcord_iced_kit::i18n::tr("Turn Off Auto Translate"),
         MenuChoice::UnmuteServer => backcord_iced_kit::i18n::tr("Unmute server"),

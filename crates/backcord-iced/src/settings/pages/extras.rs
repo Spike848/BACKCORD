@@ -839,6 +839,8 @@ impl PluginGroup {
             | Pref::CopyAnything(..)
             | Pref::UnlockEmbeds(..)
             | Pref::ChannelGallery(..)
+            | Pref::MediaWall(..)
+            | Pref::MissedPanel(..)
             | Pref::Tc(..)
             | Pref::AutoTranslate(..)
             | Pref::FloatingNotes(..)

@@ -187,7 +187,7 @@ fn a_search_shows_its_results_beside_and_escape_ends_it_letting_go_of_them() {
 }
 
 /// A server's #general open, which its search box searches.
-fn in_general() -> (crate::app::App, tempfile::TempDir) {
+pub(super) fn in_general() -> (crate::app::App, tempfile::TempDir) {
     use backcord_core::{
         application::{Action, Navigation},
         backcord_discord::ready::permission,
@@ -627,6 +627,84 @@ fn a_link_in_a_pinned_messages_text_opens_and_the_card_doesnt_jump() {
         Some("https://elsewhere.example/page")
     );
     assert!(app.client.state().pins.is_some(), "not jumped");
+}
+
+/// Search on This PC: what's kept here under "On this PC" while Discord's
+/// results load, but nothing of a place Password Protect locks.
+#[test]
+fn what_this_pc_has_shows_in_a_search_but_never_a_locked_chats() {
+    use crate::search::Event;
+    use backcord_core::chat::{ChatMessage, Event as Core, SearchHit, SearchSort};
+    let (mut app, _folder) = in_general();
+    // After the start, which sets it as `layout.json` has it.
+    backcord_core::extras::set_search_here(true);
+    app.searching.text = "plan".into();
+    let _ = app.update(Message::Search(Event::Search));
+    let search = app.client.state().search.clone().unwrap();
+    assert!(search.kept.asked && search.kept.loading);
+    let found = || Core::FoundKept {
+        place: "discord:10".into(),
+        query: "plan".into(),
+        sort: SearchSort::Newest,
+        total: 1,
+        hits: vec![SearchHit {
+            room: "discord:10:11".into(),
+            message: ChatMessage {
+                item: "d:7".into(),
+                body: "The plan kept here".into(),
+                author: "Bob".into(),
+                ..ChatMessage::default()
+            },
+            thread: None,
+        }],
+        words: "plan".into(),
+    };
+    app.client.apply(found());
+    let _ = app.sync();
+    assert!(shows(&app, "On this PC"));
+    assert_eq!(app.searching.found(), 1);
+
+    // Locked since: its words go at once, and it isn't looked through.
+    let prefs = &mut app.layout.prefs;
+    prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    prefs.look_on.insert("password_protect".into(), true);
+    prefs.look_text.insert("locked_places".into(), "11".into());
+    let _ = app.sync();
+    assert_eq!(app.searching.found(), 0);
+    prefs_off(&mut app);
+}
+
+/// Password Protect and Search on This PC off again.
+fn prefs_off(app: &mut crate::app::App) {
+    backcord_core::extras::set_search_here(false);
+    app.layout.prefs.look_on.remove("password_protect");
+}
+
+/// Pin for Me: a message pinned from its menu's row shows on top of its
+/// chat, and goes with its X.
+#[test]
+fn a_message_pinned_for_me_shows_over_its_chat() {
+    let (mut app, _folder) = in_general();
+    // After the start, which sets it as `layout.json` has it.
+    backcord_core::extras::set_pin_for_me(true);
+    app.client.apply(backcord_core::chat::Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: vec![std::sync::Arc::new(ChatMessage {
+            id: "d:7".into(),
+            ..said("d:7", "Meet at the ||old|| bridge")
+        })],
+    });
+    let _ = app.sync();
+    // Its spoiler stays hidden.
+    let line = "Sam: Meet at the (spoiler) bridge";
+    assert!(!shows(&app, line));
+    let _ = crate::bookmark_shelf::choose(&mut app, "d:7".into(), "pin");
+    assert!(shows(&app, line));
+    let _ = app.update(Message::Bar(crate::window_bar::Event::Shelf(
+        crate::bookmark_shelf::Event::Unpin("d:7".into()),
+    )));
+    assert!(!shows(&app, line));
+    backcord_core::extras::set_pin_for_me(false);
 }
 
 #[test]

@@ -1758,6 +1758,7 @@ mod track_tests {
     /// window drawn, until it stalls: the window is drawn whole then, once.
     #[test]
     fn a_track_runs_with_no_whole_frame() {
+        crate::tests::install_fonts();
         use crate::widgets::parts::rehearsal::Rehearsal;
 
         let ink = Color::WHITE;

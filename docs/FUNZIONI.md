@@ -193,7 +193,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Metadati delle immagini** | Prima di inviare un'immagine ne vengono tolti fotocamera, luogo (GPS), data e programma con cui è stata fatta. |
 | **Nomi file anonimi** | I file che invii partono con un nome casuale, con la stessa estensione, così il nome non dice nulla di te o del tuo computer. |
 | **Anon.li Drop** | Il + nel compositore offre Carica con Anon.li Drop: il file viene cifrato su questo computer e il suo link, con la chiave dopo #, va nel tuo messaggio. |
-| **Blocco app** | BACKCORD chiede una password all'avvio e dopo un po' che non lo usi. |
+| **Blocco app** | BACKCORD chiede una password all'avvio e dopo un po' che non lo usi. Bloccata, una finestra dice quale password vuole e, se dipende dalla finestra principale, che si apre anche con quella. |
 | **Token protetto** | Il token resta nel Gestore credenziali di Windows e la cache su disco è cifrata. |
 | **Identità desktop** | Discord ti vede come la sua app desktop ufficiale per Windows. |
 | **DNS cifrato** | Risolve i nomi con DNS over HTTPS. |
@@ -218,6 +218,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Firewall delle richieste** | Blocca le richieste di rete verso gli indirizzi che scegli, con il registro dei blocchi e quello di tutte le richieste, aggiornato dal vivo mentre Sicurezza è aperta. |
 | **Fotocamera e microfono** | Permessi per fotocamera, microfono e condivisione schermo, anche solo per un po': spenti, BACKCORD non li apre, e il microfono può restare chiuso fuori dalle chiamate. Anche un limite di tempo al push to talk. |
 | **Link sicuri** | I link non sicuri vengono rifiutati, e quelli che apri vanno nel browser che scegli. |
+| **Servizi e privacy** | Una pagina delle Impostazioni con ogni servizio esterno che BACKCORD può contattare: cosa riceve, quando, e il pulsante che porta all'interruttore per fermarlo. |
+| **Report dei problemi** | In Servizi e privacy: versione, Windows, scheda video, impostazioni che contano e ultimi errori, senza nomi, id, messaggi, indirizzi, cartelle e password. Lo leggi prima di copiarlo; non viene inviato niente. |
 | **Proxy https per tutto** | Con un proxy https:// anche il gateway, la voce, Spotify e l'accesso con il codice QR raggiungono Discord attraverso il proxy, non solo messaggi e immagini. |
 | **Registra una passkey** | In Password e sicurezza aggiungi una passkey o una chiave di sicurezza con la finestra di Windows, dandole un nome; la prima accende l'autenticazione a due fattori e mostra i codici di backup. |
 | **Registrazione** | Crea un account Discord dalla scheda di accesso: email, nome, username controllato mentre scrivi, password e data di nascita; il captcha di Discord si apre da solo e il nuovo account entra subito. |
@@ -243,6 +245,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Traduzione** | Traduci i messaggi e traduci prima di inviare. |
 | **Controllo ortografico** | Segnala gli errori mentre scrivi. |
 | **Segnalibri e promemoria** | Salva messaggi e fatti ricordare di rispondere. |
+| **Cerca su questo PC** | Una ricerca mostra subito, anche senza connessione, i messaggi già conservati cifrati su questo computer, mentre quelli di Discord si caricano. Le chat bloccate non ci sono mai. Spento di default. |
+| **Fissa per me** | Dal menu di un messaggio: resta in cima alla sua chat solo per te, su questo computer. Spento di default. |
+| **Cartelle dei segnalibri** | Cartelle sopra i Segnalibri della posta in arrivo, per tenerli in ordine, su questo computer. Spento di default. |
 | **Menzioni recenti** | Ritrova chi ti ha menzionato; Segna come non letto e link ai messaggi. |
 | **Schede degli inviti** | Gli inviti nei messaggi diventano schede: entri con un clic. |
 | **Comandi e app** | Comandi slash, pulsanti, menu e moduli dei bot, dadi e comandi integrati. |
@@ -251,6 +256,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Colori nei blocchi di codice** | Il codice in un blocco che indica il linguaggio, come ```rust, ```py o ```json, mostra parole chiave, stringhe, commenti e numeri a colori, come in un editor di codice. |
 | **Tabelle Markdown** | Una tabella scritta come su GitHub, con le celle tra \| e una riga di trattini sotto la prima, si vede come tabella, con le colonne allineate come dicono i trattini (:-: al centro, --: a destra). |
 | **Chat in finestra separata** | Aggiunge Apri in una nuova finestra al menu di un canale, DM, gruppo o thread, e un pulsante nell'intestazione della chat: la conversazione si apre in una finestra tutta sua, che ricorda dimensione e posizione. |
+| **Due chat affiancate** | Aggiunge Apri di fianco al menu di un canale o DM: si mostra a destra di quello aperto, nella stessa finestra, con scorrimento, bozza e risposta propri. Un canale si affianca agli altri del suo server, un DM agli altri DM. Il bordo si trascina, e al riavvio la ritrovi. Spento di default. |
 
 </details>
 
@@ -271,6 +277,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Stage** | Pubblico, mano alzata, inviti a parlare e gestione da moderatore. |
 | **Soundboard** | Suoni, volume, suoni d'entrata ed emoji in chiamata. |
 | **Microfono da studio** | Soppressione del rumore, cancellazione dell'eco, compressore, gate, passa-alto, tono della voce, allargamento stereo e modalità studio, con il bitrate che scegli da 1 a 510 kbit/s (320 se non lo cambi). |
+| **Ordine dei dispositivi** | Metti in ordine microfoni e altoparlanti: quando ne colleghi o scolleghi uno, viene usato il migliore presente, senza chiedere. Senza un ordine, la domanda resta. |
+| **Senti la differenza** | Registra 5 secondi del tuo microfono e li riproduce con ogni soppressione del rumore. Resta solo in memoria. |
+| **Avviso voce che distorce** | In chiamata, una nota (mai un suono) dice quando il tuo microfono arriva troppo forte. Spento di default. |
 | **Le voci degli altri** | Limitatore, compressore, passa-alto e gate su chi parla troppo forte. |
 | **Finto muto e finte cuffie** | Gli altri ti vedono mutato, ma senti e parli lo stesso. |
 | **Scorciatoie globali** | Push to talk, silenzia e togli l'audio da qualsiasi app. |
@@ -305,6 +314,9 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Fluidità IA** | Con RIFE sulla scheda video crea le immagini tra un fotogramma e l'altro di una camera o di una stream: 20 o 30 fotogrammi diventano 60 fissi e regolari su qualsiasi schermo, mai di più, per non affaticare la scheda. Il riquadro dice "60 FPS (30 + 30 IA)". Da sola o con Upscale. |
 | **Camera sulla scheda video** | Sopra i 720p, o quando il processore non ce la fa, la tua camera è codificata dalla scheda video (NVENC, AMF o VA-API); camera e Go Live mandano un fotogramma chiave appena chi guarda lo chiede, come Discord, e le immagini dopo restano nitide. |
 | **Avvisi su stream e camere** | Come su Discord, una stream dice se chi trasmette ha ridotto a icona o messo in pausa, e camere e stream se la qualità è ridotta; la tua diretta avvisa se la tua rete ne riduce la qualità o se manca la codifica hardware. Sotto il puntatore, risoluzione, fotogrammi e codec. |
+| **Gioco, Film e Testo** | In Vai in diretta, tre pulsanti scelgono con un clic dimensione, fotogrammi e nitidezza adatti a un gioco, a un film o a un testo. |
+| **Prova l'encoder** | In Vai in diretta, prima di trasmettere: due secondi con un'immagine di prova, che non esce dal PC, dicono quanti fotogrammi al secondo regge davvero la qualità scelta. |
+| **Cosa limita lo stream** | Mentre trasmetti, una riga discreta sul riquadro del tuo schermo dice se la qualità è frenata dal processore, dalla scheda video, dalla tua connessione o dal dispositivo di chi guarda. Spento finché non lo accendi in Voce e video. |
 | **Verifica persone** | Nella scheda Privacy dei dettagli della chiamata, il codice di verifica della crittografia end-to-end di ogni persona, con Segna come verificato e un avviso se la sua chiave cambia; anche dal menu della persona in chiamata. |
 
 </details>
@@ -423,7 +435,12 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Impostazioni comprimibili** | I gruppi del menu e le sezioni di ogni pagina delle Impostazioni si chiudono e si riaprono con un clic sul titolo; lo stato resta salvato. |
 | **Ricerca nelle impostazioni** | Trova ogni riga e ogni plug-in per nome, in italiano e in inglese, anche scritto male, e ti porta sul punto giusto. |
 | **Guida al primo avvio** | Quattro passi per scegliere l'aspetto, cosa vedono gli altri e come parli in chiamata. |
-| **Tutto da tastiera** | F6 passa tra le parti della finestra, le frecce e Tab scelgono, Invio preme: un contorno mostra dove sei. |
+| **Tutto da tastiera** | F6 passa tra le parti della finestra, e nelle Impostazioni tra l'elenco e la pagina; le frecce e Tab scelgono, Invio preme: un contorno mostra dove sei. |
+| **Modalità daltonici** | In Accessibilità: stati, codice aggiunto e tolto e livelli prendono colori diversi tra loro per ogni tipo di daltonismo, e i pallini di stato una forma ciascuno. Spenta di base. |
+| **Carattere di facile lettura** | In Accessibilità: il testo della finestra in Open Sans, già dentro BACKCORD. Spento di base. |
+| **Scorciatoie da tastiera** | In fondo a Scorciatoie nelle Impostazioni: tutte le scorciatoie della finestra con i loro tasti, anche quelle dei plug-in attivi, con la ricerca. |
+| **Spazio su disco** | In Avanzate: quanto occupano immagini, chat recenti, GIF, clip, registri e il resto, con Pulisci per ciò che torna da solo e una conferma per ciò che non torna. |
+| **Reimposta questa pagina** | In fondo ad Accessibilità, Chat e Notifiche delle Impostazioni: chiede conferma, dice che cosa resta e riporta la pagina com'era all'inizio. |
 | **Icone cartelle personalizzate** | Un'immagine tua per una cartella di server chiusa, al posto delle icone dei suoi server: sceglila dal menu della cartella, Colore cartella. Resta solo su questo PC. |
 | **Icona cartella semplice** | Le cartelle server chiuse mostrano una semplice cartella nel loro colore, non le mini icone dei server. |
 | **Caricatore di font** | Disegna tutta la finestra con un font di Google Fonts che indichi, scaricato una volta e tenuto nella cartella di BACKCORD. |
@@ -438,7 +455,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Titolo finestra** | Il titolo della finestra dice quello che scrivi qui al posto di BACKCORD. |
 | **Frasi di caricamento** | La schermata di avvio mostra le tue frasi al posto dei consigli di Discord. |
 | **Cambio tema rapido** | Ctrl+Alt+T passa al tema successivo, integrato o tuo; Ctrl+Alt+Maiusc+T a quello precedente. |
-| **Cambio tema automatico** | Passa da un tema per il giorno a uno per la notte, scelti da te, agli orari che scegli. |
+| **Cambio tema automatico** | Passa da un tema per il giorno a uno per la notte, scelti da te, agli orari che scegli, con una dissolvenza. |
 | **Niente pubblicità Nitro** | Nasconde le pubblicità di Nitro: i pulsanti Ottieni Nitro e Aggiorna, e l'invito alle Super Reazioni nel selettore emoji. |
 | **Fumetti di chat** | Disegna un fumetto arrotondato dietro ogni messaggio, i tuoi nel colore d'accento. |
 | **Focus ad alto contrasto** | Contorna con una linea spessa e di un colore deciso ciò che ha il focus, un campo o un pulsante scelto con Tab o le frecce, per orientarsi con la tastiera. |
@@ -674,6 +691,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Volume universale** | Fa sentire tutti nelle tue chiamate allo stesso volume che scegli qui, al posto di quello di ciascuno, anche chi entra dopo. Spegnendolo torna il volume di ogni persona. |
 | **Guardia stereo** | Silenzia, solo per te, chi nelle chiamate Discord manda audio stereo, spostato o allargato, come fanno spesso earrape e trucchi da soundboard, per 3 secondi dopo l'ultimo suono del genere. |
 | **Ignora chiamate** | Le chiamate delle persone e dei gruppi che scegli qui non squillano: la chiamata resta visibile nel DM, per entrare se vuoi. |
+| **Suono d'ingresso per amico** | Un suono proprio quando una persona entra nella tua chiamata: un file o uno dei suoni di BACKCORD, dal suo menu (plug-in Suoni per persona e luogo). |
 | **Suoni webcam** | Riproduce un suono quando qualcuno nella chiamata accende o spegne la webcam, come quando una diretta inizia o finisce. |
 | **Rilevatore finto muto** | Segnala, nella chiamata e sotto il canale vocale, chi BACKCORD sente parlare mentre risulta mutato o silenziato: il suo client manda ancora la voce. |
 | **Disattiva webcam** | Le webcam degli altri nelle chiamate restano spente per te, come con Disattiva video, finché non scegli Attiva video nel menu di qualcuno. Non le ricevi, e risparmi banda. |
@@ -723,6 +741,8 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Sfoca NSFW** | Copre ogni immagine e video nei canali con limite d'età (NSFW), come uno spoiler: un clic lo mostra. |
 | **Apri nell'app** | I link di Spotify e Steam che clicchi si aprono nelle app di Spotify e Steam invece che nel browser, se sono installate. |
 | **Galleria del canale** | Aggiunge Galleria al menu di un canale o DM: le sue immagini e i video in una griglia, dai più recenti, presi dai messaggi caricati; un clic ne mostra uno in grande. |
+| **Muro dei media** | Aggiunge Muro dei media al menu di un canale o DM: tutte le immagini, i video e i file della conversazione, mese per mese, trovati con la ricerca di Discord una pagina alla volta mentre scorri. Un'immagine si apre in grande, con Vai al messaggio e le frecce per la precedente e la successiva; un video o un file porta al suo messaggio. All'inizio è spento. |
+| **Cosa mi sono perso** | Aggiunge un pulsante alla barra sopra i messaggi non letti, quando sono almeno 20 o più di quelli caricati: un pannello elenca quelli che ti menzionano, ti rispondono o hanno più reazioni, tra i messaggi caricati. Non chiede nulla a Discord, se non la pagina seguente quando premi Guardane altri. All'inizio è spento. |
 | **DeArrow** | Le anteprime dei link YouTube mostrano il titolo votato dalla comunità di DeArrow, meno acchiappaclick dell'originale. |
 | **Oscilloscopio audio** | Mentre un messaggio vocale o un file audio viene riprodotto, un oscilloscopio del suo suono si muove sopra la sua barra. |
 | **Convertitore in GIF** | Converti in GIF nel menu + del campo del messaggio trasforma un'immagine o un video di questo PC in una GIF e la allega al messaggio. |
@@ -867,13 +887,14 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Orologio mondiale** | Un orologio nella barra del titolo con l'ora nei luoghi che scegli, ciascuno un nome e la sua differenza da UTC. |
 | **Laboratorio plugin** | Un editor per scrivere e provare un plugin Luau su un BACKCORD finto, con messaggi, comandi e timer inventati, prima di installarlo. Niente di quello che fa esce dal laboratorio. |
 | **Modalità script** | Permette a script e attività pianificate di usare la sessione salvata dalla riga di comando: backcord cli guilds, dms, read, send e watch stampano JSON e finiscono con un codice d'uscita. |
-| **Modalità senza finestra** | Fa girare BACKCORD senza finestra, su un server sempre acceso: backcord --headless tiene attivi la sessione, i plug-in personalizzati, il Ponte IRC e lo Specchio in cartella, con un pannello web facoltativo. |
+| **Modalità senza finestra** | Fa girare BACKCORD senza finestra, su un server sempre acceso: backcord --headless tiene attivi la sessione, i plug-in personalizzati, il Ponte IRC e lo Specchio in cartella, con un pannello web facoltativo, che mostra anche a che punto è una cancellazione dei tuoi messaggi e la ferma. |
 | **Ponte IRC** | Un piccolo server IRC su questo PC, con una password: qualsiasi client IRC vede i canali dei tuoi server, i thread e i messaggi diretti, ci scrive e ne riceve la cronologia con /topic, con regole che scartano o riscrivono i messaggi. |
 | **Specchio in cartella** | I tuoi server e canali come cartelle: un file di testo messo nella cartella di un canale viene inviato lì, ogni altro file come allegato, e i nuovi messaggi si aggiungono al messages.log della cartella. |
 | **Gestione bot** | Esegue i tuoi bot su questo PC da BACKCORD: ognuno con il suo comando, la cartella di lavoro e l'ambiente, avviato a mano o con BACKCORD, riavviato quando va in crash, con l'output salvato in un registro. |
 | **Portale sviluppatori** | Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane il token, crea team e invita membri. |
 | **Pagina Performance** | Una pagina delle Impostazioni con GPU, Game Mode e memoria, le immagini animate, gli effetti ridisegnati a ogni fotogramma e un interruttore che spegne tutte le sfocature. |
 | **Aggiornamenti nightly** | Propone anche le build nightly, fatte dal codice più recente: hanno per prime le novità e sono meno collaudate. Spento di default. |
+| **Torna alla versione precedente** | In Aggiornamenti: se una versione ti dà problemi, BACKCORD scarica di nuovo quella di prima, ne controlla la firma e la avvia. Prima ti chiede conferma e ti dice cosa cambia finché non aggiorni di nuovo. |
 | **Plug-in nelle loro pagine** | 69 plug-in che sono solo preferenze stanno nella pagina delle Impostazioni dove li cercheresti: Messaggi, Temi, Voce e video, Notifiche, Privacy e sicurezza, Avanzate. La ricerca dei Plug-in li trova ancora. |
 | **Directory delle app** | Dalla lista dei DM sfoglia e cerca le app di Discord per categoria, con descrizione, screenshot, comandi e link, e aggiungile a un server o alle tue app; il pulsante App della casella di scrittura apre i comandi delle app del canale e le Attività da avviare in vocale. |
 | **Acquisti nelle app** | Il pulsante premium di un'app mostra il totale con il metodo di pagamento salvato e compra solo dopo Conferma acquisto; un abbonamento apre la pagina del negozio di Discord. |
@@ -922,5 +943,6 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Plug-in in Luau** | Carica plug-in scritti da te o da altri: una cartella con plugin.toml e main.lua, o uno ZIP. Con console. |
 | **Plugin da URL** | Installa un plugin personalizzato da un indirizzo web (il suo ZIP o il suo main.lua): prima ne mostra tutto il codice, e lo salva solo se confermi, spento finché non lo accendi. |
 | **Permessi stretti dei plug-in** | Senza Full Access, un plug-in può chiedere files (leggere e scrivere solo nella sua cartella, senza toccare il proprio plugin.toml e main.lua) e network (internet solo verso i siti elencati in domains, mai questo PC o la rete di casa). I siti si vedono nella scheda prima di accenderlo. |
+| **Permessi nuovi da approvare** | Un plug-in che dopo un aggiornamento chiede un permesso o un sito in più si spegne finché non lo riaccendi: la sua scheda dice cosa chiede, e Servizi e privacy ha la tabella di cosa può usare ognuno. |
 
 </details>

@@ -687,8 +687,213 @@ fn combos() -> Vec<(&'static str, Vec<Combo>)> {
     ]
 }
 
+/// The keys the window's subscription hears itself (`app/subscription.rs`)
+/// that Keyboard Combos leaves out.
+const HEARD_ELSEWHERE: [Combo; 8] = [
+    ("Open a new tab", &["Ctrl", "T"]),
+    ("Close the tab in front", &["Ctrl", "W"]),
+    ("Pin the tab in front", &["Ctrl", "Shift", "P"]),
+    ("Go to the next tab", &["Ctrl", "Tab"]),
+    ("Zoom in", &["Ctrl", "+"]),
+    ("Zoom out", &["Ctrl", "-"]),
+    ("Zoom back to 100%", &["Ctrl", "0"]),
+    ("Restart BACKCORD", &["Ctrl", "R"]),
+];
+
+/// What `shortcut` does, in the list's words. A shortcut added has to be
+/// named here, so the list can't miss it.
+fn named(shortcut: Shortcut) -> &'static str {
+    match shortcut {
+        Shortcut::Channel(_) => "Navigate between channels",
+        Shortcut::Unread(_) => "Navigate between unread channels",
+        Shortcut::Mention(_) => "Navigate between unread channels with mentions",
+        Shortcut::Server(_) => "Navigate between servers",
+        Shortcut::PreviousServer => "Toggle between last server and DMs",
+        Shortcut::MarkChannelRead => "Mark channel as read",
+        Shortcut::JumpToFirstUnread => "Jump to oldest unread message",
+        Shortcut::Inbox => "Toggle inbox popout",
+        Shortcut::NextTheme(false) => "Next theme",
+        Shortcut::NextTheme(true) => "Previous theme",
+        Shortcut::MarkTopInboxRead => "Mark top inbox channel read",
+        Shortcut::Pins => "Toggle pins popout",
+        Shortcut::Members => "Toggle channel member list",
+        Shortcut::Emoji => "Toggle emoji picker",
+        Shortcut::Stickers => "Toggle sticker picker",
+        Shortcut::UploadFile => "Upload a file",
+        Shortcut::RecordVoiceMessage => "Record a voice message",
+        Shortcut::CreateThread => "Create a thread",
+        Shortcut::CreateGroup => "Create a private group",
+        Shortcut::CreateServer => "Create or join a server",
+        Shortcut::Combos => "Keyboard Combos",
+        Shortcut::ToggleMute => "Toggle Mute",
+        Shortcut::ToggleDeafen => "Toggle Deafen",
+        Shortcut::Soundboard => "Open Soundboard",
+        Shortcut::StartCall => "Start Voice Call",
+        Shortcut::Help => "Get Help",
+        Shortcut::AnswerCall => "Answer Incoming Call",
+        Shortcut::QuickReply { edit: false, .. } => "Pick the message to reply to",
+        Shortcut::QuickReply { edit: true, .. } => "Pick a message of yours to edit",
+        Shortcut::QuickDelete => "Delete your last message",
+        Shortcut::ConvertTimes => "Turn written times into timestamps",
+        Shortcut::RecentBan(false) => "Voice-ban whoever joined the call last",
+        Shortcut::RecentBan(true) => "Kick whoever joined the call last",
+    }
+}
+
+/// A key's name on its cap, and the key as the window hears it.
+fn every_key() -> impl Iterator<Item = (&'static str, Key)> {
+    const NAMED: [(&str, Named); 13] = [
+        ("↑", Named::ArrowUp),
+        ("↓", Named::ArrowDown),
+        ("←", Named::ArrowLeft),
+        ("→", Named::ArrowRight),
+        ("Page Up", Named::PageUp),
+        ("Page Down", Named::PageDown),
+        ("Enter", Named::Enter),
+        ("Delete", Named::Delete),
+        ("Backspace", Named::Backspace),
+        ("Home", Named::Home),
+        ("End", Named::End),
+        ("Insert", Named::Insert),
+        ("Tab", Named::Tab),
+    ];
+    const TYPED: [&str; 47] = [
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
+        "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+        "/", "'", ",", ".", ";", "-", "+", "[", "]", "\\", "`",
+    ];
+    let typed = TYPED
+        .into_iter()
+        .map(|cap| (cap, Key::Character(cap.into())));
+    NAMED
+        .into_iter()
+        .map(|(cap, named)| (cap, Key::Named(named)))
+        .chain(typed)
+}
+
+/// Every shortcut the window's own tables ([`of`], [`anywhere`]) answer to
+/// now, plug-ins' while they're on, each with its keys as caps: found by
+/// trying the keys, those with the fewest held first, so it's what they do
+/// and not what a list says they do.
+fn found() -> Vec<(Shortcut, Vec<&'static str>)> {
+    let mut found: Vec<(Shortcut, Vec<&'static str>)> = Vec::new();
+    let mut held: Vec<(bool, bool, bool)> = (0..8_u8)
+        .map(|bits| (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0))
+        .collect();
+    held.sort_by_key(|&(ctrl, shift, alt)| u8::from(ctrl) + u8::from(shift) + u8::from(alt));
+    for (ctrl, shift, alt) in held {
+        let mut modifiers = Modifiers::empty();
+        modifiers.set(Modifiers::CTRL, ctrl);
+        modifiers.set(Modifiers::SHIFT, shift);
+        modifiers.set(Modifiers::ALT, alt);
+        for (cap, key) in every_key() {
+            let shortcut = of(&key, modifiers).or_else(|| match &key {
+                Key::Character(typed) if ctrl && !alt => typed
+                    .chars()
+                    .next()
+                    .and_then(|letter| anywhere(letter.to_ascii_lowercase(), shift)),
+                _ => None,
+            });
+            if let Some(shortcut) = shortcut
+                && found.iter().all(|(each, _)| *each != shortcut)
+            {
+                let caps = [("Ctrl", ctrl), ("Shift", shift), ("Alt", alt)]
+                    .into_iter()
+                    .filter_map(|(name, held)| held.then_some(name))
+                    .chain([cap])
+                    .collect();
+                found.push((shortcut, caps));
+            }
+        }
+    }
+    found
+}
+
+/// Whether `keys`, a row's of Keyboard Combos, say those of `caps`: the same
+/// keys held, and the last among the row's (its arrows are two).
+fn covers(keys: &[&str], caps: &[&str]) -> bool {
+    let holds = |name: &&str| matches!(*name, "Ctrl" | "Shift" | "Alt");
+    let (Some((last, held)), count) = (
+        caps.split_last(),
+        keys.iter().filter(|key| holds(key)).count(),
+    ) else {
+        return false;
+    };
+    count == held.len() && held.iter().all(|key| keys.contains(key)) && keys.contains(last)
+}
+
+/// A shortcut as Settings lists it: what it does, and its keys' caps.
+pub(crate) type Row = (&'static str, Vec<&'static str>);
+
+/// Every keyboard shortcut there is now, under headings: Keyboard Combos'
+/// rows, the subscription's keys, and what's [`found`] in the tables that
+/// neither says.
+pub(crate) fn every() -> Vec<(&'static str, Vec<Row>)> {
+    let mut sections: Vec<(&'static str, Vec<Row>)> = combos()
+        .into_iter()
+        .map(|(heading, rows)| {
+            let rows = rows.into_iter().map(|(what, keys)| (what, keys.to_vec()));
+            (heading, rows.collect())
+        })
+        .collect();
+    let mut more: Vec<Row> = HEARD_ELSEWHERE
+        .into_iter()
+        .map(|(what, keys)| (what, keys.to_vec()))
+        .collect();
+    for (shortcut, caps) in found() {
+        let mut rows = sections.iter().flat_map(|(_, rows)| rows);
+        if rows.any(|(_, keys)| covers(keys, &caps)) {
+            continue;
+        }
+        let what = named(shortcut);
+        // Up and down of one thing are one row, as Discord writes them.
+        let same = more.iter().position(|(each, keys)| {
+            *each == what && keys.len() == caps.len() && keys.starts_with(&caps[..caps.len() - 1])
+        });
+        match same {
+            Some(at) => more[at].1.extend(caps.last()),
+            None => more.push((what, caps)),
+        }
+    }
+    sections.push(("MORE SHORTCUTS", more));
+    sections
+}
+
+/// The shortcuts `query` finds, by what they do, in English or as shown, or
+/// by their keys ("ctrl k", "Ctrl+K"); all of them with nothing written.
+pub(crate) fn matching(query: &str) -> Vec<(&'static str, Vec<Row>)> {
+    use backcord_core::name_search::fold;
+    let wanted = fold(query);
+    let words: Vec<&str> = wanted
+        .split(|c: char| c.is_whitespace() || c == '+')
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut sections = every();
+    if words.is_empty() {
+        return sections;
+    }
+    for (_, rows) in &mut sections {
+        rows.retain(|(what, keys)| {
+            let says = [fold(what), fold(tr(what))];
+            let keys: Vec<String> = keys
+                .iter()
+                .flat_map(|key| [fold(key), fold(tr(key))])
+                .collect();
+            words.iter().all(|word| {
+                // One letter is a key, not a letter of what it does.
+                (word.chars().count() > 1 && says.iter().any(|said| said.contains(word)))
+                    || keys
+                        .iter()
+                        .any(|key| key == word || key.split_whitespace().any(|part| part == *word))
+            })
+        });
+    }
+    sections.retain(|(_, rows)| !rows.is_empty());
+    sections
+}
+
 /// A key as Discord's list draws it: its name on a small raised cap.
-fn key_cap<'a>(ctx: Ctx<'a>, name: &'static str) -> Element<'a, Message> {
+pub(crate) fn key_cap<'a>(ctx: Ctx<'a>, name: &'static str) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let (ground, edge, ink) = (theme.sunken, theme.edge, theme.text);
     container(text(tr(name)).size(12).font(SEMIBOLD).color(ink))
@@ -765,7 +970,7 @@ pub fn view(ctx: Ctx<'_>, open: bool) -> Option<Element<'_, Message>> {
 mod tests {
     use iced::keyboard::{Key, Modifiers, key::Named};
 
-    use super::{Shortcut, of, passes, passes_ringing};
+    use super::{Shortcut, covers, every, found, matching, of, passes, passes_ringing};
 
     fn with(ctrl: bool, alt: bool, shift: bool) -> Modifiers {
         let mut modifiers = Modifiers::empty();
@@ -773,6 +978,66 @@ mod tests {
         modifiers.set(Modifiers::ALT, alt);
         modifiers.set(Modifiers::SHIFT, shift);
         modifiers
+    }
+
+    /// What Settings lists is what the keys do: each shortcut the tables
+    /// answer to has a row, in both languages, and each is there once.
+    #[test]
+    fn every_shortcut_the_keys_answer_to_is_listed() {
+        let listed: Vec<_> = every().into_iter().flat_map(|(_, rows)| rows).collect();
+        let found = found();
+        for expected in [
+            Shortcut::MarkChannelRead,
+            Shortcut::ToggleMute,
+            Shortcut::Combos,
+        ] {
+            assert!(
+                found.iter().any(|(each, _)| *each == expected),
+                "{expected:?}"
+            );
+        }
+        for (shortcut, caps) in &found {
+            // Plug-ins other tests turn on and off in between.
+            if matches!(shortcut, Shortcut::NextTheme(_) | Shortcut::RecentBan(_)) {
+                continue;
+            }
+            assert!(
+                listed.iter().any(|(_, keys)| covers(keys, caps)),
+                "{shortcut:?} {caps:?}"
+            );
+            assert!(
+                backcord_iced_kit::i18n::known(super::named(*shortcut)),
+                "{shortcut:?}"
+            );
+        }
+        for (what, keys) in &listed {
+            assert!(backcord_iced_kit::i18n::known(what), "{what}");
+            assert_eq!(
+                listed.iter().filter(|(_, each)| each == keys).count(),
+                1,
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn shortcuts_are_found_by_what_they_do_and_by_their_keys() {
+        let rows = |query: &str| -> Vec<&'static str> {
+            let sections = matching(query).into_iter();
+            sections
+                .flat_map(|(_, rows)| rows)
+                .map(|(what, _)| what)
+                .collect()
+        };
+        assert_eq!(
+            rows("ctrl+k"),
+            ["Toggle QuickSwitcher", "Toggle Command Palette"]
+        );
+        assert_eq!(rows("SOUNDBOARD"), ["Open Soundboard"]);
+        assert!(rows("page down").contains(&"Mark channel as read"));
+        assert!(rows("nothing of the kind").is_empty());
+        let all: usize = every().iter().map(|(_, rows)| rows.len()).sum();
+        assert_eq!(rows("  ").len(), all);
     }
 
     #[test]

@@ -41,21 +41,36 @@ impl Layout {
     /// The layout as `layout.json` has it.
     fn kept(root: &Path) -> Self {
         flush(root);
-        // Startup Integrity Check's copy, when the file is missing or broken.
-        backcord_core::startup_integrity::restore_if_broken(root, LAYOUT);
         let bytes = match bytes_on_disk(root) {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) if noted_on_disk(root).is_some() => b"{}".to_vec(),
-            Ok(None) => return Self::default(),
+            Ok(bytes) => bytes,
             Err(error) => {
                 tracing::warn!(%error, "layout.json couldn't be read; starting from nothing");
                 return Self::default();
             }
         };
-        let Some(mut value) = layout_of(&bytes).or_else(|| recover(root)) else {
-            return Self::default();
+        let there = bytes.is_some();
+        // Parsed here alone: what it was read from is what a start keeps.
+        let whole = |bytes: Vec<u8>| Some((layout_of(&bytes)?, bytes));
+        // Startup Integrity Check's copy, when the file is missing or broken.
+        let read = bytes.and_then(whole).or_else(|| {
+            backcord_core::startup_integrity::restore_if_broken(root, LAYOUT).and_then(whole)
+        });
+        let (mut value, bytes) = match read {
+            Some((value, bytes)) => (value, Some(bytes)),
+            None if there => match recover(root) {
+                Some(value) => (value, None),
+                None => return Self::default(),
+            },
+            None if noted_on_disk(root).is_some() => {
+                (serde_json::Value::Object(Default::default()), None)
+            }
+            None => return Self::default(),
         };
         put_noted(root, &mut value);
+        let found = bytes.map(|bytes| Found {
+            bytes,
+            plain: !cfg!(test) && kept_secrets::has_plain(&value),
+        });
         // The picker's width under its old name, which nothing takes out of
         // the file: it stands only until the picker is dragged again.
         if let Some(keys) = value.as_object_mut()
@@ -67,17 +82,47 @@ impl Layout {
         if !cfg!(test) {
             kept_secrets::open(&mut value);
         }
-        match Self::deserialize(&value) {
+        let mut layout = match Self::deserialize(&value) {
             Ok(layout) => layout,
             Err(error) => {
                 tracing::warn!(%error, "layout.json has keys this window can't read");
                 Self::lenient(value)
             }
-        }
+        };
+        layout.found = found;
+        layout
     }
 
     /// The layout of every key of `value` that reads, one at a time.
     fn lenient(value: serde_json::Value) -> Self {
+        let serde_json::Value::Object(keys) = value else {
+            return Self::default();
+        };
+        // Each alone, so a file of many keys isn't read whole for each.
+        let mut kept = serde_json::Map::new();
+        for (key, value) in keys {
+            let mut alone = serde_json::Value::Object(serde_json::Map::from_iter([(key, value)]));
+            let reads = Self::deserialize(&alone).is_ok();
+            let Some(keys) = alone.as_object_mut() else {
+                continue;
+            };
+            if reads {
+                kept.append(keys);
+            } else {
+                let key = keys.keys().next();
+                tracing::warn!(key, "a layout.json key this window can't read is left out");
+            }
+        }
+        let kept = serde_json::Value::Object(kept);
+        Self::deserialize(&kept).unwrap_or_else(|error| {
+            tracing::warn!(%error, "layout.json has keys that don't read together");
+            Self::one_after_another(kept)
+        })
+    }
+
+    /// The layout of the keys of `value` that read with those before them:
+    /// one under its old name and its new, as an alias has, keeps the first.
+    fn one_after_another(value: serde_json::Value) -> Self {
         let serde_json::Value::Object(keys) = value else {
             return Self::default();
         };
@@ -121,13 +166,31 @@ impl Layout {
             store(root, crate::first_steps::KEY, due);
             layout.first_guide = Some(due.to_owned());
         }
+        let found = layout.found.take();
         // A chat window (Pop Out Chat) leaves the files to the main window.
         if !fresh && !crate::chatwin::is_child() {
-            seal_kept(root);
-            keep_last(root);
+            match found {
+                // Read and parsed already: nothing to do it for again.
+                Some(found) if !found.plain => keep_as_last(root, &found.bytes),
+                _ => {
+                    seal_kept(root);
+                    keep_last(root);
+                }
+            }
+        }
+        if !crate::chatwin::is_child() && layout.prefs.settings_copies != Some(false) {
+            crate::settings::backup::copies::each_day(root);
         }
         layout
     }
+}
+
+/// `layout.json` as [`Layout::read`] found it, a layout, for the copy
+/// [`Layout::open`] keeps of it.
+pub struct Found {
+    bytes: Vec<u8>,
+    /// Whether it had a secret in the clear.
+    plain: bool,
 }
 
 /// Whether `root`, which has no `layout.json`, is a new BACKCORD's: not one
@@ -172,13 +235,15 @@ fn layout_of(bytes: &[u8]) -> Option<serde_json::Value> {
         .filter(serde_json::Value::is_object)
 }
 
-/// What became of a `layout.json` that wasn't a layout.
+/// What became of a `layout.json` that wasn't a layout, or can't be written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recovered {
     /// The last start's copy is back.
     Restored,
     /// There was no copy: BACKCORD started with the defaults.
     Reset,
+    /// It can't be written now ([`on_unsaved`]).
+    Unsaved,
 }
 
 impl Recovered {
@@ -189,6 +254,9 @@ impl Recovered {
                 "Your settings couldn't be read, so BACKCORD put back the ones from its last start."
             }
             Self::Reset => "Your settings couldn't be read, so BACKCORD started with the defaults.",
+            Self::Unsaved => {
+                "Your settings can't be saved: the disk is full, or BACKCORD's folder can't be written to. BACKCORD keeps trying."
+            }
         }
     }
 }
@@ -207,12 +275,18 @@ pub fn take_recovered(root: &Path) -> Option<Recovered> {
 /// Keeps a copy of `root`'s layout as this start read it, for
 /// [`recover`]; one that isn't a layout leaves the earlier copy.
 fn keep_last(root: &Path) {
-    let Ok(Some(bytes)) = bytes_on_disk(root) else {
-        return;
-    };
+    if let Ok(Some(bytes)) = bytes_on_disk(root)
+        && layout_of(&bytes).is_some()
+    {
+        keep_as_last(root, &bytes);
+    }
+}
+
+/// [`keep_last`] of `bytes`, a layout.
+fn keep_as_last(root: &Path, bytes: &[u8]) {
     let last = root.join(LAST);
-    // Most starts read the same file as the one before: nothing to parse.
-    if std::fs::read(&last).is_ok_and(|kept| kept == bytes) || layout_of(&bytes).is_none() {
+    // Most starts read the same file as the one before.
+    if std::fs::read(&last).is_ok_and(|kept| kept == bytes) {
         return;
     }
     let beside = root.join("layout.json.last.tmp");
@@ -283,6 +357,41 @@ const WRITE_AFTER: Duration = Duration::from_millis(1000);
 /// The longest a change waits while others keep coming, which a crash
 /// would lose with them.
 const WRITE_BY: Duration = Duration::from_secs(5);
+
+/// How long until changes a full disk or another program kept from being
+/// written are tried again.
+const WRITE_AGAIN: Duration = Duration::from_secs(10);
+
+/// What's told of settings that can't be saved, and of those that are again.
+type OnUnsaved = Box<dyn Fn(bool) + Send>;
+
+static ON_UNSAVED: Mutex<Option<OnUnsaved>> = Mutex::new(None);
+
+/// Has `tell` hear, from the writer's thread, `true` once the settings
+/// can't be saved, and `false` once they are again.
+pub fn on_unsaved(tell: impl Fn(bool) + Send + 'static) {
+    *ON_UNSAVED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(tell));
+}
+
+/// The writes that failed in a row. One alone isn't told: another program,
+/// as an antivirus, may hold the file for a moment.
+#[derive(Default)]
+struct Failures(u32);
+
+impl Failures {
+    const TOLD: u32 = 2;
+
+    /// Counts a write, and says what's to be told of it, if anything.
+    fn count(&mut self, failed: bool) -> Option<bool> {
+        let before = self.0;
+        self.0 = if failed { before.saturating_add(1) } else { 0 };
+        if self.0 == Self::TOLD {
+            Some(true)
+        } else {
+            (!failed && before >= Self::TOLD).then_some(false)
+        }
+    }
+}
 
 /// Where a `layout.json` that wasn't one is kept, rather than lost under
 /// the one key written next.
@@ -562,6 +671,22 @@ fn sysplus_held(key: &str) -> bool {
     })
 }
 
+/// `root`'s settings as they are now, with the changes not written yet, for
+/// a copy of them (`settings/backup/copies.rs`); none while they can't be
+/// read, or in a chat window, which leaves them to the main one.
+pub(crate) fn snapshot(root: &Path) -> Option<serde_json::Value> {
+    if crate::chatwin::is_child() {
+        return None;
+    }
+    let now = pending()
+        .entry(root.to_owned())
+        .or_insert_with(|| Waiting::new(root))
+        .layout
+        .clone();
+    writer().send(false).ok();
+    now
+}
+
 /// The file as it is: an empty layout for a missing one, one that isn't a
 /// layout set aside for its last copy, and none for one that's there and can't be read.
 fn on_disk(root: &Path) -> Option<serde_json::Value> {
@@ -590,16 +715,38 @@ fn writer() -> &'static mpsc::Sender<bool> {
         let spawned = std::thread::Builder::new()
             .name("backcord-layout".into())
             .spawn(move || {
-                while let Ok(mut now) = changes.recv() {
+                let mut failures = Failures::default();
+                loop {
+                    // Those that couldn't be written are tried again even
+                    // with no other change.
+                    let next = if failures.0 == 0 {
+                        changes.recv().map(Some).map_err(Into::into)
+                    } else {
+                        changes.recv_timeout(WRITE_AGAIN).map(Some)
+                    };
+                    let mut now = match next {
+                        Ok(now) => now,
+                        Err(mpsc::RecvTimeoutError::Timeout) => None,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
+                    let changed = now.is_some();
                     // Each change waits out the next, up to a point.
                     let first = std::time::Instant::now();
-                    while !now
+                    while now == Some(false)
                         && first.elapsed() < WRITE_BY
                         && let Ok(next) = changes.recv_timeout(WRITE_AFTER)
                     {
-                        now = next;
+                        now = Some(next);
                     }
-                    flush_all();
+                    if let Some(unsaved) = failures.count(write_waiting(None))
+                        && let Some(tell) =
+                            &*ON_UNSAVED.lock().unwrap_or_else(PoisonError::into_inner)
+                    {
+                        tell(unsaved);
+                    }
+                    if changed {
+                        crate::settings::backup::copies::written();
+                    }
                 }
             });
         if let Err(error) = spawned {
@@ -632,10 +779,12 @@ static WRITING: Mutex<()> = Mutex::new(());
 /// program's writes takes seconds to have the file, so nothing it needs is
 /// held then. What changed meanwhile, and what a full disk or a scanner
 /// holding the file kept from being written, or read first, waits for the
-/// next change, or the end.
-fn write_waiting(only: Option<&Path>) {
+/// next change, the writer's next try, or the end. Whether anything was
+/// kept so.
+fn write_waiting(only: Option<&Path>) -> bool {
     let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut ready = Vec::new();
+    let mut failed = false;
     pending().retain(|root, waiting| {
         if only.is_some_and(|only| only != root) {
             return true;
@@ -645,12 +794,15 @@ fn write_waiting(only: Option<&Path>) {
         }
         if let Some(bytes) = waiting.bytes(root) {
             ready.push((root.clone(), bytes, waiting.changed));
+        } else {
+            failed = true;
         }
         true
     });
     for (root, bytes, changed) in ready {
         if let Err(error) = backcord_core::layout_file::write(&root, &bytes) {
             tracing::warn!(%error, "could not keep the window's layout");
+            failed = true;
             continue;
         }
         let mut pending = pending();
@@ -663,6 +815,7 @@ fn write_waiting(only: Option<&Path>) {
             noter().send(Note::Written(root)).ok();
         }
     }
+    failed
 }
 
 #[cfg(test)]
@@ -890,6 +1043,35 @@ mod writing {
         assert_eq!(theme(root).as_deref(), Some("discord"));
     }
 
+    /// What a start keeps for the next is what it read and parsed, not the
+    /// file read again: one damaged in between doesn't take the good copy's
+    /// place, and one damaged at the start still comes back.
+    #[test]
+    fn a_start_keeps_the_layout_it_read() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let good = r#"{"theme": "sakura", "first_version": "1.0.0"}"#;
+        std::fs::write(root.join(LAYOUT), good).expect("the layout");
+        Layout::read(root).hand_over(root);
+        std::fs::write(root.join(LAYOUT), b"").expect("damaged");
+        let layout = Layout::open(root, "1.0.0");
+        assert!(layout.found.is_none(), "let go");
+        let last = || std::fs::read_to_string(root.join(LAST)).expect("the copy");
+        assert_eq!(last(), good);
+        assert_eq!(Layout::open(root, "1.0.0").theme.as_deref(), Some("sakura"));
+        assert_eq!(last(), good);
+    }
+
+    #[test]
+    fn a_snapshot_has_the_changes_not_written_yet() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        std::fs::write(root.join(LAYOUT), r#"{"theme": "sakura"}"#).expect("the layout");
+        store(root, "zoom", 1.25);
+        let now = snapshot(root).expect("the settings");
+        assert_eq!(now, serde_json::json!({ "theme": "sakura", "zoom": 1.25 }));
+    }
+
     #[test]
     fn a_broken_file_without_a_copy_starts_with_the_defaults_and_says_so() {
         let folder = tempfile::tempdir().expect("a folder");
@@ -933,6 +1115,102 @@ mod writing {
         assert_eq!(layout.theme.as_deref(), Some("sakura"), "not erased");
         assert_eq!(layout.zoom, Some(1.25));
         assert!(!layout.prefs.compact);
+    }
+
+    /// A folder that can't be written to, and a disk without room: the old
+    /// file stays whole, the change waits, and is written once it can be.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_read_only_folder_or_a_full_disk_loses_nothing() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let old = r#"{"theme":"sakura"}"#;
+        std::fs::write(root.join(LAYOUT), old).expect("the layout");
+        let on_disk = || std::fs::read_to_string(root.join(LAYOUT)).expect("the layout");
+        let beside = root.join("layout.json.tmp");
+        let mode = |mode| {
+            std::fs::set_permissions(root, std::fs::Permissions::from_mode(mode)).expect("a mode");
+        };
+
+        mode(0o555);
+        // Root writes anywhere: nothing to test as it.
+        if std::fs::write(&beside, "").is_err() {
+            store_now(root, "zoom", 1.25);
+            assert!(!flush(root), "it waits");
+            assert_eq!(on_disk(), old);
+        }
+        mode(0o755);
+        assert!(flush(root) || !pending().contains_key(root));
+
+        std::fs::write(root.join(LAYOUT), old).expect("the layout");
+        std::fs::remove_file(&beside).ok();
+        // Every write there says the disk is full.
+        symlink("/dev/full", &beside).expect("a full disk");
+        store(root, "zoom", 1.5);
+        assert!(write_waiting(Some(root)), "told as failed");
+        assert_eq!(on_disk(), old);
+        std::fs::remove_file(&beside).expect("room again");
+        assert!(flush(root));
+        let layout = Layout::read(root);
+        assert_eq!(layout.zoom, Some(1.5));
+        assert_eq!(layout.theme.as_deref(), Some("sakura"));
+    }
+
+    #[test]
+    fn settings_that_cant_be_saved_are_told_once_and_so_is_their_return() {
+        let mut failures = Failures::default();
+        let told =
+            [true, false, true, true, true, false, false].map(|failed| failures.count(failed));
+        let (none, unsaved, saved) = (None, Some(true), Some(false));
+        assert_eq!(told, [none, none, none, unsaved, none, saved, none]);
+    }
+
+    /// One key of the wrong kind among thousands of others: only it goes,
+    /// without reading the whole file again for each.
+    #[test]
+    fn a_layout_of_many_keys_with_a_wrong_one_reads_at_once() {
+        let mut keys: serde_json::Map<String, serde_json::Value> = (0..20_000)
+            .map(|key| (format!("unknown {key}"), serde_json::json!([key])))
+            .collect();
+        keys.insert("zoom".into(), "not a number".into());
+        keys.insert("theme".into(), "sakura".into());
+        let started = std::time::Instant::now();
+        let layout = Layout::lenient(serde_json::Value::Object(keys));
+        assert_eq!(
+            (layout.theme.as_deref(), layout.zoom),
+            (Some("sakura"), None)
+        );
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(20), "{took:?}");
+    }
+
+    /// A damaged `layout.json`, as text and as values of the wrong kind:
+    /// the window still starts, and what was there is set aside or stays.
+    /// See backcord-discord's broken.rs.
+    #[test]
+    fn broken_data_layouts_still_open_the_window() {
+        use crate::broken::{MIB, throw, throw_json};
+        let layout = serde_json::json!({
+            "theme": "sakura", "zoom": 1.25, "compact": true, "picker_width": 500.0,
+            "first_version": "1.0.0", "reactions": {"👍": 3}, "show_reactions": false,
+        });
+        let folder = tempfile::tempdir().expect("a folder");
+        let text = serde_json::to_vec(&layout).expect("json");
+        throw("layout files", vec![text], 32 * MIB, move |data| {
+            let root = folder.path();
+            std::fs::write(root.join(LAYOUT), data).expect("the layout");
+            std::fs::remove_file(root.join(SET_ASIDE)).ok();
+            Layout::read(root);
+            take_recovered(root);
+            let kept = [LAYOUT, SET_ASIDE]
+                .iter()
+                .any(|name| std::fs::read(root.join(name)).is_ok_and(|kept| kept == data));
+            assert!(kept, "what couldn't be read isn't lost");
+        });
+        throw_json("layout values", vec![layout], 32 * MIB, |value| {
+            Layout::lenient(value.clone());
+        });
     }
 
     #[test]

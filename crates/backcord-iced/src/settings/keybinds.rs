@@ -1,7 +1,8 @@
 //! Keybinds, as Discord's Keybinds page: "Add a Keybind", and each
 //! keybind's action, its keys with Record keybind, a remove button and what
 //! the action does; and what records a keybind's keys, push to talk's on
-//! Voice's page among them. What a keybind is, how it's kept and how its
+//! Voice's page among them; and the list of the window's own keyboard
+//! shortcuts, with its search. What a keybind is, how it's kept and how its
 //! keys are recorded is the core's (`backcord_core::keybinds`); the root
 //! watches them (`crate::keybinds`).
 
@@ -9,7 +10,7 @@ use backcord_core::keybinds::{Action, Binding, Key, Recorder};
 use iced::{
     Alignment, Element, Length,
     keyboard::{self, Key as Pressed, Location, key},
-    widget::{column, container, row},
+    widget::{column, container, row, text},
 };
 
 use super::{Drop, Event as SettingsEvent, Page, Settings};
@@ -26,6 +27,8 @@ use crate::{
 /// row's keys' box.
 const ACTION_WIDTH: f32 = 220.0;
 const KEYS_WIDTH: f32 = 180.0;
+/// The keyboard shortcuts' search.
+const SHORTCUT_SEARCH: &str = "shortcut-search";
 
 /// Which keybind records: push to talk's (Voice's), or a row's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,7 +229,61 @@ impl<'a> Page<'a> {
         for (row, binding) in self.cx.layout.keybinds.iter().enumerate() {
             parts.push(self.keybind_row(row, binding));
         }
+        parts.extend([form::rule(theme), self.shortcuts_part()]);
         form::page(parts)
+    }
+
+    /// Every keyboard shortcut of BACKCORD's own window, with its keys on
+    /// caps, and their search. The list is the keys' own
+    /// (`crate::shortcuts::every`).
+    fn shortcuts_part(self) -> Element<'a, Message> {
+        use backcord_iced_kit::i18n::tr;
+        let theme = self.cx.look.theme;
+        let query = self.s.shortcut_search.as_str();
+        let search = form::field(theme, SHORTCUT_SEARCH, tr("Search shortcuts"), query)
+            .on_input(|query| Message::Settings(SettingsEvent::ShortcutSearch(query)));
+        let mut parts = vec![
+            form::heading(theme, tr("KEYBOARD SHORTCUTS")),
+            form::note(
+                theme,
+                tr(
+                    "What the keys do while BACKCORD's window is in front, plug-ins' while they're on. These keys can't be changed.",
+                ),
+            ),
+            search.into(),
+        ];
+        let sections = crate::shortcuts::matching(query);
+        if sections.is_empty() {
+            parts.push(form::note(theme, tr("No shortcut matches your search.")));
+        }
+        for (heading, rows) in sections {
+            let heading = text(tr(heading))
+                .size(12)
+                .font(crate::fonts::SEMIBOLD)
+                .color(theme.muted);
+            parts.push(
+                container(heading)
+                    .padding(iced::Padding::ZERO.top(8))
+                    .into(),
+            );
+            for (what, keys) in rows {
+                let mut caps = row![].spacing(4).align_y(Alignment::Center);
+                for key in keys {
+                    caps = caps.push(crate::shortcuts::key_cap(self.cx, key));
+                }
+                let what = text(tr(what))
+                    .size(14)
+                    .color(theme.secondary)
+                    .width(Length::Fill);
+                parts.push(
+                    row![what, caps]
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .into(),
+                );
+            }
+        }
+        form::group(parts)
     }
 
     /// A keybind's row, on the sunken ground: its action, its keys and

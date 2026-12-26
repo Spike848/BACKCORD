@@ -1053,6 +1053,41 @@ pub fn quote_image() -> bool {
     QUOTE_IMAGE.load()
 }
 
+/// Search on This PC: a search shows what the messages kept on disk have
+/// too, first while Discord looks and alone while it can't.
+static SEARCH_HERE: Shared<bool> = Shared::<bool>::new(false);
+
+pub fn set_search_here(on: bool) {
+    SEARCH_HERE.store(on);
+}
+
+pub fn search_here() -> bool {
+    SEARCH_HERE.load()
+}
+
+/// Pin for Me: a message's menu pins it on top of its chat for this
+/// account alone.
+static PIN_FOR_ME: Shared<bool> = Shared::<bool>::new(false);
+
+pub fn set_pin_for_me(on: bool) {
+    PIN_FOR_ME.store(on);
+}
+
+pub fn pin_for_me() -> bool {
+    PIN_FOR_ME.load()
+}
+
+/// Bookmark Folders: the inbox's Bookmarks go in folders kept here.
+static BOOKMARK_FOLDERS: Shared<bool> = Shared::<bool>::new(false);
+
+pub fn set_bookmark_folders(on: bool) {
+    BOOKMARK_FOLDERS.store(on);
+}
+
+pub fn bookmark_folders() -> bool {
+    BOOKMARK_FOLDERS.load()
+}
+
 /// Timed Messages: how long after sending a timed message goes, in ms; 0
 /// while the plug-in is off.
 static TIMED_AFTER: Shared<u64> = Shared::<u64>::new(0);

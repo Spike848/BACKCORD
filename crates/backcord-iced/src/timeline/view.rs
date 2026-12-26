@@ -519,9 +519,11 @@ pub fn edge_line<'a>(
         } else {
             format!("This is the start of #{}.", edge.name)
         };
-        text(backcord_iced_kit::i18n::t(words))
+        // On one line, as it's as high as a button.
+        crate::elide::elide(backcord_iced_kit::i18n::t(words))
             .size(14)
             .color(theme.muted)
+            .shrink()
             .into()
     } else {
         edge_button(ctx, edge.loading, edge.failed, false, earlier)
@@ -532,7 +534,8 @@ pub fn edge_line<'a>(
         .padding(Padding {
             top: 4.0,
             bottom: 8.0,
-            ..Padding::ZERO
+            left: 16.0,
+            right: 16.0,
         })
         .center_x(Length::Fill)
         .align_y(Alignment::Center)
@@ -996,16 +999,40 @@ pub(super) fn unread_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
     .on_press(Message::Timeline(Event::MarkRead))
     .style(|_, _| button::Style::default())
     .by_keys(backcord_iced_kit::i18n::tr("Mark as read"), ink);
+    // What did I miss, in Plugins, where many are unread.
+    let unread = ctx.lanes.timeline.messages.len() - index;
+    let missed = crate::missed::bar_button(ctx, unread).map(|open| {
+        button(
+            container(
+                text(backcord_iced_kit::i18n::tr("What did I miss"))
+                    .size(14)
+                    .font(SEMIBOLD)
+                    .color(ink)
+                    .wrapping(text::Wrapping::None),
+            )
+            .center_y(Length::Fill),
+        )
+        .padding([0, 12])
+        .height(UNREAD_BAR)
+        .on_press(open)
+        .style(|_, _| button::Style::default())
+        .by_keys(backcord_iced_kit::i18n::tr("What did I miss"), ink)
+    });
     let ground = theme.accent;
     Some(
-        container(row![jump, mark].align_y(Alignment::Center))
-            .width(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(ground.into()),
-                border: crate::style::round(corners([0.0, 0.0, 8.0, 8.0])),
-                ..container::Style::default()
-            })
-            .into(),
+        container(
+            row![jump]
+                .extend(missed)
+                .push(mark)
+                .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(ground.into()),
+            border: crate::style::round(corners([0.0, 0.0, 8.0, 8.0])),
+            ..container::Style::default()
+        })
+        .into(),
     )
 }
 

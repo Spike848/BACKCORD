@@ -255,7 +255,11 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   messages, written within 20 seconds of a change, when the channel leaves
   the 40 kept in memory, and when BACKCORD closes. The 300 channels used last are
   kept. Opening a channel shows its saved messages, and the latest page fits
-  in as it does for a channel kept in memory.
+  in as it does for a channel kept in memory. Search on This PC looks through
+  them ([search](people.md)).
+- `discord-bookmark-shelf.json` holds the folders of the inbox's Bookmarks and
+  Pin for Me's messages (`cache/shelf.rs`), encrypted; it goes with the last
+  of them.
 - `discord-media/` holds avatars, server icons, emoji, stickers and banners,
   and the media proxy's previews of attachments and links, up to 8 MiB
   each (`cache/media.rs`), laid out as Discord Phoenix lays out its media
@@ -1623,6 +1627,23 @@ its channel and server, Remove Bookmark, and the message as the inbox shows
 messages; a click shows it in its channel. One whose message is gone says
 "A message you bookmarked could not be found.", as Discord's does, and can
 be removed. With none, it says what Discord's empty tab says.
+
+Two settings of Chat, both off until turned on, keep more on this computer
+only (`application/bookmark_shelf.rs` in the core, `bookmark_shelf.rs` in the
+window); Discord has neither and hears of neither:
+
+- **Bookmark Folders** puts a row of folders over the tab: All, then each
+  folder, New folder and, on the one shown, Delete folder, which leaves its
+  bookmarks among all of them. A bookmark's card has a button that puts it in
+  a folder. At most 50 folders, their names 32 characters long. A bookmark
+  removed and added again is back in its folder. Reminders have none.
+- **Pin for Me** adds Pin for me to a message's menu. The latest pin shows on
+  a line over the chat's messages, where a click goes to it and its X unpins
+  it, with a list of the others behind their count; at most 50 a chat. A pin
+  is a copy of the message as it was, its spoilers hidden, and stays when the
+  message changes; while the open chat has loaded that part of its history
+  and the message isn't there, deleted or hidden, the pin doesn't show. Nor
+  does any while Password Protect, an age gate or Stream Proof hides the chat.
 
 ## Reminders
 

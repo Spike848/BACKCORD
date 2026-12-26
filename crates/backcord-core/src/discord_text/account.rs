@@ -1431,6 +1431,15 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::MediaWall {
+        place,
+        query,
+        offset,
+    }) = command
+    {
+        super::media_wall::look(discord, place, query, offset, events);
+        return None;
+    }
     if let Command::Discord(DiscordCommand::AddToGroup { room, users, ring }) = command {
         let discord = match discord {
             Ok(discord) => discord.clone(),

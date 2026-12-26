@@ -82,8 +82,12 @@ pub use pages::risky_plugins::{
     is_on as risky_on, risky_text, run_job as run_risky_job, set_text as set_risky_text,
 };
 pub use pages::sendguard_settings;
+#[cfg(test)]
+pub use pages::storage;
 pub use pages::timed_messages;
 pub use pages::tool_plugins::{self, Job as ToolJob, run_job as run_tool_job};
+#[cfg(test)]
+pub use pages::trust;
 pub(crate) use pages::{People, listed_person, mark_person, notify_menus, notify_rules, quiet_now};
 pub(crate) use pages::{Tweak, auto_theme, auto_theme_due, clean_name, within_minutes};
 pub use pages::{
@@ -153,9 +157,16 @@ pub fn silence_beat() -> Message {
     Message::Settings(Event::Voice(voice::Event::Silence))
 }
 
-/// Whether the mic test runs on Voice & video.
+/// Whether the mic test runs on Voice & video, or the recording to compare
+/// the noise suppressors on changes by itself.
 pub fn mic_testing(settings: &Settings) -> bool {
-    settings.section() == Section::Voice && settings.voice.testing
+    settings.section() == Section::Voice
+        && (settings.voice.testing
+            || settings
+                .voice
+                .trial
+                .as_ref()
+                .is_some_and(backcord_core::noise_trial::Trial::busy))
 }
 
 /// Whether the camera Voice & video tries is still opening.
@@ -251,6 +262,9 @@ pub enum Section {
     Appearance,
     /// What costs drawing: the title bar and profiles' extras.
     Performance,
+    /// Services & Privacy: who BACKCORD talks to, what custom
+    /// plug-ins may use, and the problem report (`pages/trust.rs`).
+    Services,
     Games,
     /// Content & Social: who can send DMs and friend requests, spam and
     /// media filters, and who sees the full profile.
@@ -321,6 +335,7 @@ impl Section {
             Section::Security => "security",
             Section::Appearance => "themes",
             Section::Performance => "performance",
+            Section::Services => "outside-services",
             Section::Games => "games",
             Section::Privacy => "privacy",
             Section::ActivityPrivacy => "activity-privacy",
@@ -364,6 +379,7 @@ impl Section {
             Section::Security => backcord_iced_kit::i18n::tr("Security"),
             Section::Appearance => backcord_iced_kit::i18n::tr("Themes"),
             Section::Performance => backcord_iced_kit::i18n::tr("Performance"),
+            Section::Services => backcord_iced_kit::i18n::tr("Services & Privacy"),
             Section::Games => backcord_iced_kit::i18n::tr("Registered Games"),
             Section::Privacy => backcord_iced_kit::i18n::tr("Content & Social"),
             Section::ActivityPrivacy => backcord_iced_kit::i18n::tr("Activity Privacy"),
@@ -406,6 +422,7 @@ impl Section {
             Section::Security => Icon::Lock,
             Section::Appearance => Icon::Palette,
             Section::Performance => Icon::Settings,
+            Section::Services => Icon::Globe,
             Section::Games => Icon::Play,
             Section::Privacy => Icon::Shield,
             Section::ActivityPrivacy => Icon::Gamepad,
@@ -459,6 +476,7 @@ impl Section {
             Section::Games => &["Game Activity"],
             Section::StreamerMode => &["Stream Proof"],
             Section::About => &["What's New"],
+            Section::Services => &["Copy report", "Plugin permissions"],
             Section::ActivityPrivacy => &["Activity joining", "Allow friends to join my game"],
             Section::Language => &["Select a Language", "Translate Messages"],
             Section::Clips => &["Enable Clipping", "Clips Gallery", "Clipping Keybind"],
@@ -593,6 +611,7 @@ const GROUPS: [(&str, &[Section]); 6] = [
         &[
             Section::Performance,
             Section::Security,
+            Section::Services,
             Section::Discord,
             Section::About,
         ],
@@ -660,6 +679,8 @@ pub struct Settings {
     pub open: Option<Drop>,
     /// The version was copied a moment ago, which the stamp and About say.
     pub copied: bool,
+    /// Updates' Go back one version: its question while it's asked.
+    pub going_back: crate::updates::GoingBack,
     /// Appearance's theme editor while it's open, and the theme as edited,
     /// which the window shows meanwhile.
     pub editor: Option<Editor>,
@@ -701,6 +722,12 @@ pub struct Settings {
     pub clip_note: Option<String>,
     /// The clip whose Delete is being asked about.
     pub clip_asking: Option<std::path::PathBuf>,
+    /// The page whose "Reset this page" is being asked about.
+    pub page_reset: Option<Section>,
+    /// Advanced's Storage: what was counted, and what's asked about.
+    pub storage: pages::storage::State,
+    /// What Keybinds' list of keyboard shortcuts is searched for.
+    pub shortcut_search: String,
     /// Why the last file chosen for a sound wasn't taken.
     pub sound_note: Option<String>,
     /// The keybind being recorded, and the keys pressed so far.
@@ -763,6 +790,9 @@ pub struct Settings {
     pub plugin_busy: Option<PluginWork>,
     /// The custom plug-in whose card asks whether to remove it, by its id.
     pub plugin_leaving: Option<String>,
+    /// Services & Privacy's problem report, shown before it's
+    /// copied.
+    pub report: pages::trust::Report,
     /// Gift Inventory's code as typed, and whether Redeem found no code in
     /// it.
     pub redeem: String,
@@ -922,6 +952,10 @@ pub enum Event {
     Landed(iced::Rectangle),
     Dim(std::time::Instant),
     FindPlugins,
+    /// The plug-in of this name in English, on its card in Plugins.
+    ToPlugin(&'static str),
+    /// Services & Privacy's problem report.
+    Trust(pages::trust::Event),
     /// A dropdown opened or closed.
     Drop(Drop),
     CopyVersion,
@@ -1007,6 +1041,13 @@ pub enum Event {
     /// recorded.
     Heard(keybinds::Heard),
     Keybind(keybinds::Event),
+    /// "Reset this page" asked for on a page, or thought better of; and done.
+    AskPageReset(Option<Section>),
+    ResetPage(Section),
+    /// Something done in Advanced's Storage.
+    Storage(pages::storage::Event),
+    /// Keybinds' search of the keyboard shortcuts, as typed.
+    ShortcutSearch(String),
     /// Advanced's Restart BACKCORD, after the GPU setting changed.
     Restart,
     /// Advanced's Folders: one opened in the file manager.
@@ -1184,6 +1225,8 @@ impl Event {
             Self::Theme(ThemeEvent::Imported(text)) => text.is_some(),
             Self::Theme(ThemeEvent::Exported(note)) => note.is_some(),
             Self::Backup(backup::Event::Exported(note)) => note.is_some(),
+            // The settings are the copy's already: BACKCORD must start again.
+            Self::Backup(backup::Event::Restored(_)) => true,
             Self::Pref(pages::Pref::LocalEdit(pages::localedit::Setting::Picked(.., path))) => {
                 path.is_some()
             }

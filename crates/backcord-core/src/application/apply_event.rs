@@ -573,6 +573,20 @@ impl Application {
                 offset,
                 result,
             } => self.found(place, query, sort, offset, result),
+            Event::FoundKept {
+                place,
+                query,
+                sort,
+                total,
+                hits,
+                words,
+            } => self.found_kept((place, query, sort), total, hits, words),
+            Event::MediaWall {
+                place,
+                query,
+                offset,
+                result,
+            } => self.media_wall_found(&place, &query, offset, result),
             Event::Topic { room, topic } => {
                 if self.state.selected.as_ref() == Some(&room) {
                     self.state.topic = topic;

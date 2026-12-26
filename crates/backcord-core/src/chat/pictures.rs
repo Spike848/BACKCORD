@@ -665,11 +665,18 @@ fn gif_delays(data: &[u8]) -> Vec<u32> {
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::Indexed);
     options.skip_frame_decoding(true);
-    let Ok(mut decoder) = options.read_info(data) else {
+    let (Ok(mut ahead), Ok(mut decoder)) =
+        (options.clone().read_info(data), options.read_info(data))
+    else {
         return vec![];
     };
     let mut delays = Vec::new();
-    while let Ok(Some(frame)) = decoder.read_next_frame() {
+    // Reading a frame sets memory aside for the size it says, up to a
+    // gigabyte from a tiny file, so its size is looked at first.
+    while let Ok(Some(next)) = ahead.next_frame_info()
+        && u32::from(next.width).max(u32::from(next.height)) <= crate::decode_limits::SIDE
+        && let Ok(Some(frame)) = decoder.read_next_frame()
+    {
         delays.push(u32::from(frame.delay) * 10);
     }
     delays

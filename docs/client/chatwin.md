@@ -58,14 +58,17 @@ It differs from the main window in what `chatwin.rs` changes at its start:
 ## Files both write
 
 User Notes and Flags, Local Nicknames and Mark User, Friend Tags, local
-avatars, banners and disguises, Local Edits and Private Bookmarks can change
+avatars, banners and disguises, Local Edits, Private Bookmarks, bookmark
+folders and Pin for Me's messages can change
 in either window. Each writes only the entry changed: it reads the file
 again and writes it holding a lock (`own-files.lock`,
 `discord-private-bookmarks.lock`) in the data folder
-(`cache::change_own`, `cache::change_private_bookmarks`). A file that can't
+(`cache::change_own`, `cache::change_private_bookmarks`,
+`cache::change_bookmark_shelf`). A file that can't
 be read isn't written over; the change waits and is tried again. The other
 window shows it within a few seconds as the account next updates, a private
-bookmark as the inbox's Bookmarks opens.
+bookmark or a folder as the inbox's Bookmarks opens, and a pin as either
+changes one.
 
 Message Logger's log is filled by the main window, but opened, trimmed and
 cleared in either: each takes in what the other wrote before it writes the

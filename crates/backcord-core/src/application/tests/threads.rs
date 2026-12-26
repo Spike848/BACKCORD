@@ -1629,3 +1629,190 @@ fn a_thread_being_made_keeps_its_first_message_when_another_room_shows() {
         Some("Snacks?")
     );
 }
+
+/// Two servers, the first with two text channels, a voice channel and a
+/// thread of its first, and two DMs.
+fn split_places() -> Application {
+    let room = |guild: &str, channel: &str, direct: bool| ChatRoom {
+        id: crate::discord::room_id(guild, channel),
+        network: Network::Discord,
+        capabilities: Network::Discord.capabilities(),
+        ..preview_room("x", channel, direct, 2)
+    };
+    let mut app = connected();
+    app.state.rooms = [
+        room("10", "21", false),
+        room("10", "22", false),
+        ChatRoom {
+            voice: true,
+            ..room("10", "23", false)
+        },
+        ChatRoom {
+            parent: Some("discord:10:21".into()),
+            ..room("10", "30", false)
+        },
+        room("11", "41", false),
+        room("@me", "51", true),
+        room("@me", "52", true),
+    ]
+    .into_iter()
+    .map(Arc::new)
+    .collect();
+    let server = |id: &str, channels: &[&str]| {
+        Arc::new(ChatServer {
+            id: id.into(),
+            name: id.into(),
+            channels: channels.iter().map(|id| (*id).into()).collect(),
+            discord: true,
+            ..Default::default()
+        })
+    };
+    app.state.servers = vec![
+        server(
+            "discord:10",
+            &[
+                "discord:10:21",
+                "discord:10:22",
+                "discord:10:23",
+                "discord:10:24",
+                "discord:10:30",
+            ],
+        ),
+        server("discord:11", &["discord:11:41"]),
+    ];
+    app.state.navigation = Navigation::Server("discord:10".into());
+    app.state.list_changes += 1;
+    app.state.selected = Some("discord:10:21".into());
+    app
+}
+
+fn beside(app: &Application) -> Option<&str> {
+    app.state.aside.as_ref().map(|aside| aside.room.as_str())
+}
+
+#[test]
+fn a_conversation_opens_beside_and_its_close_forgets_it() {
+    let mut app = split_places();
+    let effects = app.dispatch(Action::OpenBeside("discord:10:22".into()));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Aside(Some(room)))] if room == "discord:10:22"
+    ));
+    assert!(app.state.split_shown());
+    assert_eq!(app.state.selected.as_deref(), Some("discord:10:21"));
+    // Its draft is its own.
+    app.dispatch(Action::SetAsideDraft("there".into()));
+    assert_eq!(app.state.draft(), "");
+    assert_eq!(app.state.drafts["discord:10:22"], "there");
+    let effects = app.dispatch(Action::CloseAside);
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Aside(None))]
+    ));
+    assert!(app.state.split.is_none() && app.state.aside.is_none());
+}
+
+#[test]
+fn only_a_conversation_of_the_same_place_opens_beside() {
+    let mut app = split_places();
+    for room in [
+        "discord:10:21",
+        "discord:10:23",
+        "discord:10:30",
+        "discord:11:41",
+        "discord:@me:51",
+        "nowhere",
+    ] {
+        assert!(!app.state.can_split(room), "{room}");
+        assert!(app.dispatch(Action::OpenBeside(room.into())).is_empty());
+        assert!(app.state.split.is_none());
+    }
+    app.state.selected = Some("discord:@me:51".into());
+    assert!(app.state.can_split("discord:@me:52"));
+    assert!(!app.state.can_split("discord:10:21"));
+}
+
+#[test]
+fn the_conversation_beside_waits_while_it_has_no_place() {
+    let mut app = split_places();
+    app.dispatch(Action::OpenBeside("discord:10:22".into()));
+    // A thread takes its place, and gives it back.
+    app.dispatch(Action::OpenAside("discord:10:30".into()));
+    assert_eq!(beside(&app), Some("discord:10:30"));
+    assert!(!app.state.split_shown());
+    app.dispatch(Action::CloseAside);
+    assert_eq!(beside(&app), Some("discord:10:22"));
+    // The window has no room, then has.
+    app.dispatch(Action::FoldSplit(true));
+    assert_eq!(beside(&app), None);
+    app.dispatch(Action::FoldSplit(false));
+    assert_eq!(beside(&app), Some("discord:10:22"));
+    // Opened itself, it isn't beside too; another server's has no place
+    // for it; back at the first, it shows again.
+    for (open, shown) in [
+        ("discord:10:22", None),
+        ("discord:10:21", Some("discord:10:22")),
+        ("discord:11:41", None),
+        ("discord:10:21", Some("discord:10:22")),
+    ] {
+        app.dispatch(Action::Open(open.into()));
+        assert_eq!(app.state.selected.as_deref(), Some(open));
+        assert_eq!(beside(&app), shown, "beside {open}");
+        assert_eq!(app.state.split.as_deref(), Some("discord:10:22"));
+    }
+}
+
+#[test]
+fn the_conversation_beside_stays_as_another_channel_opens() {
+    let mut app = split_places();
+    let mut third = (*app.state.rooms[0]).clone();
+    third.id = "discord:10:24".into();
+    app.state.rooms.push(Arc::new(third));
+    app.state.list_changes += 1;
+    app.dispatch(Action::OpenBeside("discord:10:22".into()));
+    let effects = app.dispatch(Action::SelectRoom("discord:10:24".into()));
+    assert_eq!(app.state.selected.as_deref(), Some("discord:10:24"));
+    assert_eq!(beside(&app), Some("discord:10:22"));
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Backend(Command::Aside(_)))),
+        "it isn't asked for again"
+    );
+}
+
+#[test]
+fn a_conversation_kept_from_the_last_start_waits_for_the_window() {
+    let mut app = split_places();
+    app.dispatch(Action::KeepSplit(Some("discord:10:22".into())));
+    assert_eq!(beside(&app), None);
+    app.dispatch(Action::FoldSplit(false));
+    assert_eq!(beside(&app), Some("discord:10:22"));
+}
+
+#[test]
+fn a_dm_beside_mentions_its_own_people() {
+    let mut app = split_places();
+    app.state.navigation = Navigation::DirectMessages;
+    app.state.selected = Some("discord:@me:51".into());
+    let by = |id: &str, name: &str| ChatMessage {
+        sender: format!("discord:{id}"),
+        author: name.into(),
+        ..message("d:1", false)
+    };
+    app.state.messages = Arc::new(timeline(vec![by("1", "Ann")]));
+    app.dispatch(Action::OpenBeside("discord:@me:52".into()));
+    app.state.aside.as_mut().unwrap().messages = Arc::new(timeline(vec![by("2", "Bea")]));
+    let names = |app: &Application| {
+        app.state
+            .mention_candidates()
+            .into_iter()
+            .map(|candidate| candidate.name)
+            .collect::<Vec<_>>()
+    };
+    assert!(names(&app).contains(&"Ann".to_owned()));
+    assert!(!names(&app).contains(&"Bea".to_owned()));
+    app.dispatch(Action::MentionBeside(true));
+    assert!(names(&app).contains(&"Bea".to_owned()));
+    assert!(!names(&app).contains(&"Ann".to_owned()));
+}

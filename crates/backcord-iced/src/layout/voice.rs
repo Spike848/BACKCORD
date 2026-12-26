@@ -33,6 +33,9 @@ pub struct Voice {
     pub microphone_bits: Option<u8>,
     /// Streams go out without the computer's sound; with it unless set.
     pub stream_without_sound: bool,
+    /// This account's live screen says what limits its quality; it doesn't
+    /// unless set.
+    pub stream_limit_line: bool,
     /// The one application a shared screen's sound comes from, by program
     /// name; every application's unless set.
     #[serde(default)]
@@ -69,6 +72,13 @@ pub struct Voice {
     pub input_mode: InputMode,
     pub push_to_talk_key: Option<Shortcut>,
     pub push_to_talk_release_delay: Option<u32>,
+    /// The microphones and the speakers ranked, the best first: as one is
+    /// plugged in or out, the first one present is taken
+    /// (`call::new_device`). None ranked, BACKCORD asks instead.
+    pub microphone_order: Vec<RankedDevice>,
+    pub speaker_order: Vec<RankedDevice>,
+    /// The dock says when the microphone sent distorts; off unless set.
+    pub clip_hint: bool,
     /// How loud calls send the microphone and play, as sliders'
     /// percentages: the microphone from 0% to 400%, the speakers to 200%;
     /// 100% unless changed.
@@ -154,6 +164,16 @@ pub struct Voice {
     pub each_sound: std::collections::BTreeMap<backcord_core::sounds::Sound, u8>,
     pub sound_presets: Vec<SoundPreset>,
     pub sound_preset: Option<usize>,
+}
+
+/// A device in the order of those to take: its id, and its name to show
+/// while it isn't connected and to know it by where the system gave it
+/// another id.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RankedDevice {
+    pub id: String,
+    pub name: String,
 }
 
 /// A preset of sounds: its name, and the files chosen for some of them,
@@ -278,7 +298,9 @@ impl Voice {
         voice_high_pass_cutoff,
         voice_gate,
         voice_expander,
+        clip_hint,
         camera_preview,
+        stream_limit_line,
     }
 
     /// Whether calls find the gate's sensitivity from the room's noise.
@@ -446,6 +468,7 @@ impl Voice {
         backcord_core::volume::set_voice_compressor(self.voice_compressor);
         backcord_core::volume::set_voice_deesser(self.voice_deesser);
         backcord_core::volume::set_voice_denoise(self.voice_denoise);
+        backcord_core::volume::set_clip_hint(self.clip_hint);
         backcord_core::volume::set_voice_denoise_low_latency(self.voice_denoise_low_latency);
         backcord_core::volume::set_voice_compressor_preset(
             backcord_core::voice_compressor::Preset::ALL

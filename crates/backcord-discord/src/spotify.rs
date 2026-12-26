@@ -869,9 +869,10 @@ async fn subscribe(http: Client, url: String, token: String) -> bool {
     false
 }
 
-/// A response's JSON, or null for an empty one: Spotify's 204 for no player.
+/// A response's JSON, or null for an empty one, Spotify's 204 for no player,
+/// and for one too large to be one of its answers.
 async fn body(response: Response) -> Value {
-    match response.bytes().await {
+    match crate::file_fetch::read(response, crate::file_fetch::ANSWER).await {
         Ok(body) => serde_json::from_slice(&body).unwrap_or_default(),
         Err(_) => Value::Null,
     }
@@ -1176,6 +1177,13 @@ mod tests {
         assert_eq!(start(10_000, 100_000), Some(90_000));
         assert_eq!(start(20_000, 111_000), Some(90_000), "said a moment late");
         assert_eq!(start(5_000, 112_000), Some(107_000), "someone seeked");
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_end_counts_as_none() {
+        use crate::file_fetch::{endless, ends};
+        let answer = endless("200 OK").await.send().await.unwrap();
+        assert_eq!(ends(body(answer)).await, Value::Null);
     }
 
     #[test]

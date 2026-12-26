@@ -10,6 +10,12 @@
 //! a later one finds it new, unless it's the one already chosen or one not
 //! to suggest. A headset's microphone and speakers come as one, by the
 //! sound card they share.
+//!
+//! With an order of devices given in Voice & video, nothing is asked for its
+//! microphones, or its speakers: as one comes or goes, and as BACKCORD
+//! starts, the first of the order that's present is taken ([`best`]). One
+//! chosen by hand stays until then, and so does the one in use where none of
+//! the order is present.
 
 use std::collections::BTreeSet;
 
@@ -24,6 +30,7 @@ use crate::{
     app::{App, Message},
     controls::{self, Kind},
     fonts::{BOLD, SEMIBOLD},
+    layout::RankedDevice,
     pictures::Icon,
 };
 
@@ -128,6 +135,17 @@ impl NewDevices {
         true
     }
 
+    /// Lets go of what's offered of the kinds that have an order of their
+    /// own.
+    fn ordered(&mut self, microphones: bool, speakers: bool) {
+        for offer in &mut self.offered {
+            offer.microphone.take_if(|_| microphones);
+            offer.speakers.take_if(|_| speakers);
+        }
+        self.offered.retain(|offer| offer.ids().next().is_some());
+        self.picked = self.picked.min(self.offered.len().saturating_sub(1));
+    }
+
     /// The offer shown.
     pub fn shown(&self) -> Option<&Offer> {
         self.offered.get(self.picked)
@@ -141,6 +159,36 @@ impl NewDevices {
             offer
         })
     }
+}
+
+/// The first of `order` that's present: by its id, or by its name where
+/// the system gave it another one, as another port does.
+fn best<'a>(order: &[RankedDevice], present: &'a [Endpoint]) -> Option<&'a Endpoint> {
+    order.iter().find_map(|ranked| {
+        present
+            .iter()
+            .find(|device| device.id == ranked.id)
+            .or_else(|| present.iter().find(|device| device.name == ranked.name))
+    })
+}
+
+/// The device of `order` to switch to, now that `present` are there and
+/// `before` were (none before the first listing): none while the same ones
+/// are, or when it's the one `chosen`.
+fn taken(
+    order: &[RankedDevice],
+    present: &[Endpoint],
+    before: Option<&[String]>,
+    chosen: Option<&str>,
+) -> Option<String> {
+    let same = before.is_some_and(|before| {
+        before.len() == present.len() && present.iter().all(|device| before.contains(&device.id))
+    });
+    if same {
+        return None;
+    }
+    let id = &best(order, present)?.id;
+    (chosen != Some(id.as_str())).then(|| id.clone())
 }
 
 /// The new devices as offers: a microphone and speakers on the same sound
@@ -214,10 +262,42 @@ pub fn update(app: &mut App, event: Event) {
         Event::Listed(found) => {
             let voice = &app.client.state().voice;
             let chosen = (voice.microphone.as_deref(), voice.speaker.as_deref());
+            let (microphones, speakers) = (
+                &app.layout.voice.microphone_order,
+                &app.layout.voice.speaker_order,
+            );
+            let before = devices.seen.clone();
             let changed = devices.listed(&found, chosen, &app.layout.ignored_devices);
+            devices.ordered(!microphones.is_empty(), !speakers.is_empty());
+            // A chat window opening finds what the main one chose.
+            let (microphone, speaker) = if before.is_none() && crate::chatwin::is_child() {
+                (None, None)
+            } else {
+                let before = before.as_ref();
+                (
+                    taken(
+                        microphones,
+                        &found.microphones,
+                        before.map(|(microphones, _)| microphones.as_slice()),
+                        chosen.0,
+                    ),
+                    taken(
+                        speakers,
+                        &found.speakers,
+                        before.map(|(_, speakers)| speakers.as_slice()),
+                        chosen.1,
+                    ),
+                )
+            };
             // The device menus, once listed, list them again.
             if changed && !(voice.microphones.is_empty() && voice.speakers.is_empty()) {
                 app.client.dispatch(Action::Voice(Command::Devices));
+            }
+            if let Some(id) = microphone {
+                app.client.dispatch(Action::Voice(Command::Microphone(id)));
+            }
+            if let Some(id) = speaker {
+                app.client.dispatch(Action::Voice(Command::Speaker(id)));
             }
         }
         Event::Pick(index) => {
@@ -474,6 +554,51 @@ mod tests {
             &ignored,
         );
         assert!(devices.offered.is_empty(), "not to be suggested");
+    }
+
+    /// The first of the order that's present is taken as something comes or
+    /// goes, by its name where its id is another; the same devices listed
+    /// again leave the one chosen by hand.
+    #[test]
+    fn the_first_present_of_an_order_is_taken() {
+        let ranked = |id: &str, name: &str| RankedDevice {
+            id: id.into(),
+            name: name.into(),
+        };
+        let order = [ranked("headset", "Headset"), ranked("desk", "Desk Mic")];
+        let desk = device("desk", "Desk Mic", None);
+        let headset = device("headset", "Headset", None);
+        let other = device("other", "Other Mic", None);
+        let alone = std::slice::from_ref(&desk);
+        let both = [desk.clone(), headset];
+        let ids = |list: &[Endpoint]| -> Vec<String> {
+            list.iter().map(|device| device.id.clone()).collect()
+        };
+        assert_eq!(taken(&order, alone, None, None).as_deref(), Some("desk"));
+        assert_eq!(
+            taken(&order, &both, Some(&ids(alone)), Some("desk")).as_deref(),
+            Some("headset"),
+            "plugged in"
+        );
+        assert_eq!(
+            taken(&order, alone, Some(&ids(&both)), Some("headset")).as_deref(),
+            Some("desk"),
+            "unplugged"
+        );
+        assert_eq!(
+            taken(&order, &both, Some(&ids(&both)), Some("desk")),
+            None,
+            "nothing came or went"
+        );
+        assert_eq!(taken(&order, &both, None, Some("headset")), None);
+        assert_eq!(taken(&order, &[other], None, Some("desk")), None);
+        assert_eq!(taken(&[], &both, None, Some("desk")), None, "no order");
+        let moved = device("headset-2", "Headset", None);
+        assert_eq!(
+            taken(&order, &[desk, moved], None, Some("desk")).as_deref(),
+            Some("headset-2"),
+            "in another port"
+        );
     }
 
     /// Devices on different cards are offered each alone, the newest

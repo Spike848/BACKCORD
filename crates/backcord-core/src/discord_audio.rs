@@ -640,6 +640,45 @@ struct VoiceEffects {
     denoisers: HashMap<u64, Denoised>,
     /// How loud each voice is, while they're evened out: kept as long.
     levelers: HashMap<u64, Leveler>,
+    /// Whether the noise reduction takes too long.
+    strain: Strain,
+}
+
+/// Follows how much of each 20 ms the noise reduction for others takes, all
+/// voices together. A processor that can't keep up falls behind well before
+/// eight voices, so once it takes too long new voices get the light network,
+/// until it hasn't for a minute.
+#[derive(Default)]
+struct Strain {
+    /// In the frame being mixed.
+    spent: Duration,
+    /// In ms a frame, over about a second.
+    average: f32,
+    /// Frames it still counts as strained.
+    held: u32,
+}
+
+impl Strain {
+    /// A quarter of the 20 ms: the rest is for the mix, the decoding of
+    /// everyone and a processor with other work to do.
+    const MOST: f32 = 5.0;
+    const HOLD: u32 = 3000;
+
+    fn end_frame(&mut self) {
+        // At most the frame itself, so one long stop of the thread isn't
+        // taken for a slow processor.
+        let took = (std::mem::take(&mut self.spent).as_secs_f32() * 1000.0).min(20.0);
+        self.average += (took - self.average) * 0.02;
+        self.held = if self.average > Self::MOST {
+            Self::HOLD
+        } else {
+            self.held.saturating_sub(1)
+        };
+    }
+
+    fn on(&self) -> bool {
+        self.held > 0
+    }
 }
 
 /// Evens a voice out with the others': follows how loud it is while it
@@ -780,6 +819,9 @@ struct Denoised {
     left: Network,
     right: Option<RightEar>,
     low_latency: bool,
+    /// It's the light one as the processor was strained when the voice came:
+    /// it stays so, as changing networks is heard.
+    spared: bool,
     /// Whether the voice has gone through it yet.
     started: bool,
     /// The right channel's last [`CATCH_UP`] frames.
@@ -793,6 +835,7 @@ impl Denoised {
             left: Network::load(low_latency),
             right: None,
             low_latency,
+            spared: false,
             started: false,
             heard: std::collections::VecDeque::with_capacity(CATCH_UP),
             idle: 0,
@@ -906,10 +949,17 @@ impl VoiceEffects {
             // and the de-esser all work on the voice without its noise.
             if chosen.denoise {
                 // Past eight, a new voice gets the light one: each
-                // DeepFilterNet takes over 1% of a core.
+                // DeepFilterNet takes over 1% of a core. Sooner where the
+                // processor can't keep up; a voice that has one keeps it.
                 let heavy = |denoised: &Denoised| !denoised.low_latency;
+                let had = self.denoisers.get(&user);
+                let had_heavy = had.is_some_and(heavy);
+                let spared = !chosen.denoise_low_latency
+                    && !had_heavy
+                    && (self.strain.on() || had.is_some_and(|denoised| denoised.spared));
                 let low_latency = chosen.denoise_low_latency
-                    || (!self.denoisers.get(&user).is_some_and(heavy)
+                    || spared
+                    || (!had_heavy
                         && self
                             .denoisers
                             .values()
@@ -924,8 +974,11 @@ impl VoiceEffects {
                 if denoised.low_latency != low_latency {
                     *denoised = Denoised::new(low_latency);
                 }
+                denoised.spared = spared;
                 denoised.idle = 0;
+                let started = Instant::now();
                 denoised.process(&mut self.frame);
+                self.strain.spent += started.elapsed();
             } else {
                 self.denoisers.clear();
             }
@@ -973,6 +1026,7 @@ impl VoiceEffects {
 
     /// Ends a 20 ms frame: voices not heard for a second are forgotten.
     fn end_frame(&mut self) {
+        self.strain.end_frame();
         self.voices.retain(|_, effects| {
             effects.idle += 1;
             effects.idle <= FORGET_AFTER
@@ -992,6 +1046,7 @@ impl VoiceEffects {
         self.voices.clear();
         self.denoisers.clear();
         self.levelers.clear();
+        self.strain = Strain::default();
     }
 }
 
@@ -1417,6 +1472,8 @@ struct Trouble {
     struggling: AtomicBool,
     /// The one chosen went away: this is the default one meanwhile.
     away: AtomicBool,
+    /// The voice sent keeps reaching full scale.
+    clipping: AtomicBool,
 }
 
 const SILENCES: [Silence; 4] = [
@@ -1480,6 +1537,42 @@ impl Quiet {
     }
 }
 
+/// Follows whether the voice a call sends distorts, while
+/// [`crate::volume::clip_hint`] is on: one shout does nothing, and once it
+/// says so it does for a while, so the dock's notice doesn't come and go.
+#[derive(Default)]
+struct Clipping {
+    /// The 10 ms blocks at full scale lately, forgotten over about 4 s.
+    recent: f32,
+    /// Pairs of blocks it still says so for.
+    held: u32,
+}
+
+impl Clipping {
+    /// 0.12 s of distorted voice.
+    const MANY: f32 = 12.0;
+    /// 20 s.
+    const HOLD: u32 = 1000;
+
+    fn full(block: &[i16; BLOCK]) -> bool {
+        block
+            .iter()
+            .any(|sample| sample.unsigned_abs() >= i16::MAX as u16)
+    }
+
+    /// Takes the next pair of blocks, of which `full` were sent at full
+    /// scale, and returns whether the voice distorts.
+    fn note(&mut self, full: u8) -> bool {
+        self.recent = self.recent * 0.995 + f32::from(full);
+        self.held = if self.recent >= Self::MANY {
+            Self::HOLD
+        } else {
+            self.held.saturating_sub(1)
+        };
+        self.held > 0
+    }
+}
+
 impl Capture {
     /// Whether the voice gate is open: the microphone hears speech.
     pub fn talking(&self) -> bool {
@@ -1495,6 +1588,11 @@ impl Capture {
     /// Whether the microphone chosen went away, the default one standing in.
     pub fn away(&self) -> bool {
         self.trouble.away.load(Ordering::Relaxed)
+    }
+
+    /// Whether the voice sent distorts, while the hint for it is on.
+    pub fn clipping(&self) -> bool {
+        self.trouble.clipping.load(Ordering::Relaxed)
     }
 
     /// Whether DeepFilterNet keeps falling behind the microphone.
@@ -2394,6 +2492,7 @@ impl CaptureRequest {
             returns,
             ..Quiet::default()
         };
+        let mut clipping = Clipping::default();
         while !self.stop.load(Ordering::Relaxed) {
             // Each block's read, and the time after it until the next read.
             let mut times = [(Duration::ZERO, Instant::now()); PAIR];
@@ -2424,6 +2523,13 @@ impl CaptureRequest {
             let was_open = self.talking.load(Ordering::Relaxed);
             backcord_discord::level::MICROPHONE_IN
                 .note(backcord_discord::level::dbfs_i16(blocks.as_flattened()));
+            // At full scale as it comes from the microphone, or once turned
+            // up: the processing changes the blocks in place.
+            let hint = crate::volume::clip_hint();
+            let mut full = [false; PAIR];
+            if hint {
+                full = std::array::from_fn(|at| Clipping::full(&blocks[at]));
+            }
             let sent = backcord_discord::timing::time("microphone processing", || {
                 processing.pair(&mut blocks, lightly)
             });
@@ -2449,6 +2555,18 @@ impl CaptureRequest {
             for samples in sent {
                 crate::clips::push_voice(samples);
                 self.out.push(samples);
+            }
+            if hint {
+                for (full, block) in full.iter_mut().zip(&blocks) {
+                    *full |= Clipping::full(block);
+                }
+                // What the gate keeps isn't heard by anyone.
+                let full = full.iter().filter(|full| open && **full).count() as u8;
+                self.trouble
+                    .clipping
+                    .store(clipping.note(full), Ordering::Relaxed);
+            } else if self.trouble.clipping.swap(false, Ordering::Relaxed) {
+                clipping = Clipping::default();
             }
             let [(first_read, first), (second_read, second)] = times;
             pace.note(first_read, second - first - second_read);
@@ -2605,7 +2723,7 @@ fn processes_a_recording() {
 
 /// Opens the microphone, mono in 10 ms blocks, to open again if it goes
 /// away and comes back.
-fn open_microphone(microphone: Option<&str>) -> Result<LastingInput<i16>> {
+pub(crate) fn open_microphone(microphone: Option<&str>) -> Result<LastingInput<i16>> {
     LastingInput::open(
         microphone,
         "Discord microphone",
@@ -3131,6 +3249,85 @@ mod tests {
             let [left, right] = denoised_channels(&mut denoised, 40, || [0, noise()]);
             assert!(right > left * 1000.0, "{low_latency}: {left} {right}");
         }
+    }
+
+    #[test]
+    fn a_strained_processor_is_one_that_stays_slow() {
+        let mut strain = Strain::default();
+        let frames = |strain: &mut Strain, count: usize, took: u64| {
+            for _ in 0..count {
+                strain.spent = Duration::from_millis(took);
+                strain.end_frame();
+            }
+        };
+        // Fast enough, and one long stop.
+        frames(&mut strain, 500, 2);
+        frames(&mut strain, 1, 400);
+        assert!(!strain.on());
+        // Too slow for a second.
+        frames(&mut strain, 50, 12);
+        assert!(strain.on());
+        // Until a minute after it's fast again.
+        frames(&mut strain, 2500, 1);
+        assert!(strain.on());
+        frames(&mut strain, 1000, 1);
+        assert!(!strain.on());
+    }
+
+    #[test]
+    fn a_strained_processor_gives_new_voices_the_light_noise_reduction() {
+        let chosen = Chosen {
+            high_pass: false,
+            high_pass_cutoff: 100.0,
+            gate: None,
+            expander: None,
+            compress: false,
+            compress_preset: crate::voice_compressor::Preset::Medium,
+            deess: false,
+            denoise: true,
+            denoise_low_latency: false,
+            level: false,
+            limit: None,
+        };
+        let mut effects = VoiceEffects::default();
+        let hear = |effects: &mut VoiceEffects, user| {
+            let mut sum = vec![0f32; FRAME_SAMPLES];
+            effects.add(
+                user,
+                &[500; FRAME_SAMPLES],
+                Ramp::steady(1.0),
+                &chosen,
+                &mut sum,
+            );
+            effects.denoisers[&user].low_latency
+        };
+        assert!(!hear(&mut effects, 91), "the one chosen");
+        effects.strain.held = 100;
+        assert!(!hear(&mut effects, 91), "a voice keeps the one it has");
+        assert!(hear(&mut effects, 92), "a new one gets the light one");
+        effects.strain.held = 0;
+        assert!(hear(&mut effects, 92), "and keeps it");
+        assert!(!hear(&mut effects, 93));
+    }
+
+    #[test]
+    fn a_voice_that_keeps_reaching_full_scale_clips() {
+        let mut block = [0i16; BLOCK];
+        assert!(!Clipping::full(&block));
+        block[7] = i16::MIN;
+        assert!(Clipping::full(&block));
+        let mut clipping = Clipping::default();
+        // A shout, then nothing.
+        for _ in 0..4 {
+            assert!(!clipping.note(2));
+        }
+        for _ in 0..2000 {
+            assert!(!clipping.note(0));
+        }
+        // Again and again, and for 20 s after.
+        assert!((0..30).any(|_| clipping.note(1)));
+        assert!((0..900).all(|_| clipping.note(0)));
+        assert!((0..1200).any(|_| !clipping.note(0)));
     }
 
     #[test]

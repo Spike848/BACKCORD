@@ -396,6 +396,7 @@ mod tests {
     /// long it's played, whatever its figures are.
     #[test]
     fn a_song_draws_only_its_bar_and_its_clock() {
+        crate::tests::install_fonts();
         let played = Rc::new(Cell::new(0));
         let (bar, words) = (played.clone(), played.clone());
         let row: Element<'_, Message> = row![

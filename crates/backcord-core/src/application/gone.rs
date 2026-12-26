@@ -82,6 +82,7 @@ impl Application {
         places.extend(state.server_guide.iter().map(|open| &open.server));
         places.extend(state.mod_view.iter().map(|open| &open.server));
         places.extend(state.aside.iter().map(|open| &open.room));
+        places.extend(state.split.iter());
         places
             .into_iter()
             .filter(|place| {
@@ -246,6 +247,7 @@ impl Application {
         state.full_voice.take_if(|room| room == place);
         state.server_guide.take_if(|open| open.server == place);
         state.mod_view.take_if(|open| open.server == place);
+        state.split.take_if(|room| room == place);
         if state.aside.as_ref().is_some_and(|open| open.room == place) {
             return self.close_aside();
         }

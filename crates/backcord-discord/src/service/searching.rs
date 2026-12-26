@@ -183,6 +183,66 @@ impl Discord {
     /// by username, those BACKCORD doesn't know looked for among the
     /// server's members.
     async fn search_query(&self, guild: &str, text: &str) -> search::Query {
+        let mut lookup = self.lookup(guild);
+        let now = chrono::Local::now();
+        search::Query::parse(text, &lookup, &now);
+        let mut people = HashMap::new();
+        for who in lookup.asked.take() {
+            let user = self.person_called(guild, &who).await;
+            people.insert(who, user);
+        }
+        lookup.people = Some(people);
+        search::Query::parse(text, &lookup, &now)
+    }
+
+    /// Looks for what a search box's `text` asks among the messages kept on
+    /// this computer of `channels`, by id, which are all of `guild` (or DMs):
+    /// what it found, and the words it looked for. It asks Discord nothing:
+    /// someone it doesn't know wrote none of them. `shows` and `stop` are
+    /// [`cache::search_kept`]'s. It reads the disk, so it's called off the
+    /// async threads.
+    pub fn search_kept(
+        &self,
+        guild: &str,
+        channels: &[String],
+        text: &str,
+        sort: search::Sort,
+        shows: impl Fn(&Message) -> bool,
+        stop: impl Fn() -> bool,
+    ) -> Option<(cache::KeptFound, String)> {
+        let mut lookup = self.lookup(guild);
+        let now = chrono::Local::now();
+        search::Query::parse(text, &lookup, &now);
+        let mut people = HashMap::new();
+        for who in lookup.asked.take() {
+            let user = match &who {
+                search::Who::Username(name) | search::Who::Tag(name, _) => {
+                    self.read_names().user_called(name)
+                }
+                search::Who::Me => lookup.me.clone(),
+                search::Who::Id(id) => Some(id.clone()),
+            };
+            // Nobody has this id. Without one, the name would be a word.
+            people.insert(who, Some(user.unwrap_or_else(|| "0".to_owned())));
+        }
+        lookup.people = Some(people);
+        let params = search::Query::parse(text, &lookup, &now).params();
+        if params.is_empty() {
+            return Some(Default::default());
+        }
+        let words = params
+            .iter()
+            .find(|(name, _)| *name == "content")
+            .map(|(_, words)| words.clone())
+            .unwrap_or_default();
+        let query = cache::KeptQuery::new(params);
+        let found = cache::search_kept(channels, &query, sort, shows, stop)?;
+        Some((found, words))
+    }
+
+    /// What a search's text is checked against in `guild`, its people yet to
+    /// look up.
+    fn lookup(&self, guild: &str) -> Lookup {
         let in_server = server(guild);
         let channels = in_server
             .and_then(|guild| {
@@ -200,22 +260,13 @@ impl Discord {
                 )
             })
             .unwrap_or_default();
-        let mut lookup = Lookup {
+        Lookup {
             server: in_server.is_some(),
             channels,
             me: self.snapshots.borrow().user_id.clone(),
             people: None,
             asked: std::cell::RefCell::new(Vec::new()),
-        };
-        let now = chrono::Local::now();
-        search::Query::parse(text, &lookup, &now);
-        let mut people = HashMap::new();
-        for who in lookup.asked.take() {
-            let user = self.person_called(guild, &who).await;
-            people.insert(who, user);
         }
-        lookup.people = Some(people);
-        search::Query::parse(text, &lookup, &now)
     }
 
     /// The user a search's `from:` or `mentions:` names by username: one

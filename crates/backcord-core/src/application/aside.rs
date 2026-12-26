@@ -2,10 +2,17 @@
 //! list, as Discord opens a thread from a message: its timeline, history and
 //! composer, beside the selected room's. Expanding it shows it in place of
 //! the channel.
+//!
+//! Side by Side keeps a whole conversation in the same place
+//! ([`AppState::split`]): another channel of the open one's server, or
+//! another DM beside a DM. A thread or its form takes its place while open,
+//! and it waits while the window or the open conversation has no place for
+//! it: [`Application::settle_split`] shows and hides it after every action
+//! and event, so nothing else needs to know of it.
 
 use super::*;
 
-/// The thread beside the open channel.
+/// The thread beside the open channel, or the conversation kept there.
 #[derive(Clone, Debug, Default)]
 pub struct Aside {
     /// Its room id.
@@ -24,6 +31,51 @@ pub struct Aside {
 }
 
 impl AppState {
+    /// Whether what shows beside is the conversation Side by Side keeps
+    /// there, not a thread.
+    pub fn split_shown(&self) -> bool {
+        self.split.is_some() && self.split.as_ref() == self.aside.as_ref().map(|aside| &aside.room)
+    }
+
+    /// Whether `room` may show beside the conversation open now: a text
+    /// channel of the same server, or a DM beside a DM. Someone's menu, a
+    /// profile, the emoji and the mentions go by the open conversation's
+    /// server, so beside another server's they would act in the wrong one
+    /// (docs/split-chat.md).
+    pub fn can_split(&self, room: &str) -> bool {
+        let Some(open) = self.selected_room().filter(|_| self.shows_text()) else {
+            return false;
+        };
+        let Some(beside) = self.room(room).map(Arc::as_ref) else {
+            return false;
+        };
+        let discord = |room: &ChatRoom| room.network == Network::Discord;
+        open.id != beside.id
+            && !beside.voice
+            && !beside.forum
+            && !beside.locked
+            && !beside.request
+            && beside.parent.is_none()
+            && (self.preview || discord(open) && discord(beside))
+            && self.same_place(open, beside)
+    }
+
+    /// Whether two conversations are of one server, or both direct.
+    fn same_place(&self, one: &ChatRoom, other: &ChatRoom) -> bool {
+        if one.direct || other.direct {
+            return one.direct && other.direct;
+        }
+        if let (Some((one, _)), Some((other, _))) =
+            (discord::parse_room(&one.id), discord::parse_room(&other.id))
+        {
+            return one == other;
+        }
+        // The preview's rooms don't name their server.
+        self.servers
+            .iter()
+            .any(|server| server.channels.contains(&one.id) && server.channels.contains(&other.id))
+    }
+
     /// The thread beside the open channel, as it lists.
     pub fn aside_room(&self) -> Option<&ChatRoom> {
         let aside = self.aside.as_ref()?;
@@ -201,6 +253,70 @@ impl AppState {
 }
 
 impl Application {
+    /// Keeps `room` beside the open conversation, in place of what shows
+    /// there.
+    pub(super) fn open_beside(&mut self, room: String) -> Vec<Effect> {
+        if !self.state.can_split(&room) {
+            return vec![];
+        }
+        self.state.split = Some(room.clone());
+        // The window asks only where there's room.
+        self.state.split_folded = false;
+        // A thread Discord is making keeps its form until it's there.
+        let starting = self
+            .state
+            .new_thread
+            .as_ref()
+            .is_some_and(|form| form.starting);
+        if starting || self.state.split_shown() {
+            return vec![];
+        }
+        self.show_split(room)
+    }
+
+    fn show_split(&mut self, room: String) -> Vec<Effect> {
+        let effects = self.show_aside(room);
+        // The preview's samples are all there is.
+        if self.state.preview
+            && let Some(aside) = &mut self.state.aside
+        {
+            let samples = self.samples.get(&aside.room).cloned().unwrap_or_default();
+            aside.seen = samples.last().map(|newest| newest.item.clone());
+            aside.messages = Arc::new(samples);
+            aside.ready = true;
+            aside.history_start = true;
+        }
+        effects
+    }
+
+    /// Shows the conversation kept beside once it has a place and nothing
+    /// else is there, and hides it once it has none. Runs after every action
+    /// and event: with none kept, it's one look.
+    pub(super) fn settle_split(&mut self) -> Vec<Effect> {
+        let Some(room) = self.state.split.as_deref() else {
+            return vec![];
+        };
+        let shown = self.state.split_shown();
+        let fits = !self.state.split_folded && self.state.can_split(room);
+        if shown && !fits {
+            return self.close_aside();
+        }
+        if shown || !fits || self.state.aside.is_some() || self.state.new_thread.is_some() {
+            return vec![];
+        }
+        let room = room.to_owned();
+        self.show_split(room)
+    }
+
+    /// Closes what shows beside, as its Close does: the conversation kept
+    /// there is let go of, and a thread gives its place back to it.
+    pub(super) fn leave_aside(&mut self) -> Vec<Effect> {
+        if self.state.split_shown() {
+            self.state.split = None;
+        }
+        self.close_aside()
+    }
+
     /// Shows a Discord thread beside the open channel, as clicking its link
     /// in a message does: at once when it's listed, else once Discord gives
     /// it. Anything but a thread opens as itself.
@@ -288,7 +404,7 @@ impl Application {
         let Some(room) = self.state.aside.as_ref().map(|aside| aside.room.clone()) else {
             return vec![];
         };
-        let mut effects = self.close_aside();
+        let mut effects = self.leave_aside();
         effects.extend(self.open(room, false));
         effects
     }

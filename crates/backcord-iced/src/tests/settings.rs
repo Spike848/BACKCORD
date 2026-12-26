@@ -344,6 +344,7 @@ fn the_column_follows_discords_settings_then_backcords_own() {
         "BACKCORD",
         "Performance",
         "Security",
+        "Services & Privacy",
         "Updates",
         "PLUGINS",
         "Plugins",
@@ -483,6 +484,9 @@ fn a_settings_backup_shows_what_it_changes_and_applies() {
         ui.click("Apply").expect("Apply");
     });
     assert_eq!(stored(&folder)["compact"], serde_json::json!(true));
+    let kept = backup::copies::list(folder.path());
+    let undo = backup::copies::undoes(&kept).expect("an import can be undone");
+    assert_eq!(undo.why, backup::copies::Why::Restore);
     assert!(
         app.win
             .settings
@@ -494,6 +498,52 @@ fn a_settings_backup_shows_what_it_changes_and_applies() {
     ));
     open(&mut app, Section::Advanced);
     assert!(shows(&app, "This file isn't a BACKCORD settings backup."));
+}
+
+/// A section's Reset copies the settings first: Advanced lists the copy, and
+/// Undo asks, then puts back what was reset. Locked, none of it is taken.
+#[test]
+fn a_reset_is_undone_from_advanced_but_not_under_the_lock() {
+    use crate::{free_layout, settings::backup};
+    let (mut app, folder) = preview();
+    let _ = app.update(Message::FreeLayout(free_layout::Event::RailRight(true)));
+    let _ = app.update(Message::FreeLayout(free_layout::Event::Reset));
+    assert_ne!(
+        stored(&folder)["ui_rail_right"],
+        serde_json::json!(true),
+        "reset"
+    );
+    backup::copies::finish();
+    open(&mut app, Section::Advanced);
+    let kept = backup::copies::list(folder.path());
+    let undo = backup::copies::undoes(&kept).expect("it can be undone");
+    let event = |event| Message::Settings(Event::Backup(event));
+    let _ = app.update(event(backup::Event::Listed(kept)));
+    assert!(shows(&app, "Copy the settings every day"));
+    interact(&mut app, |ui| {
+        ui.click("Undo the last reset").expect("Undo");
+    });
+    assert!(shows(
+        &app,
+        &format!("Put back the settings of {}?", undo.when())
+    ));
+    assert!(shows(&app, "Restore and restart"));
+
+    for asked in [
+        backup::Event::Apply,
+        backup::Event::PutBack,
+        backup::Event::Ask(Some((undo, backup::copies::Why::Undo))),
+    ] {
+        assert!(crate::app_lock::refuses(&event(asked)));
+    }
+    let task = app.update(event(backup::Event::PutBack));
+    super::bring(&mut app, task, |message| {
+        matches!(
+            message,
+            Message::Settings(Event::Backup(backup::Event::Restored(Ok(()))))
+        )
+    });
+    assert_eq!(stored(&folder)["ui_rail_right"], serde_json::json!(true));
 }
 
 /// Settings' sections fold: a page's under its heading, up to the next
@@ -565,6 +615,68 @@ pub(super) fn tall(app: &mut App) {
     app.window = app.shell.frame;
 }
 
+/// Advanced's Storage counts nothing until asked, then each part; what
+/// doesn't come back is asked about, and only it goes.
+#[test]
+fn storage_counts_when_asked_and_asks_before_deleting() {
+    use crate::settings::storage::{Event as Storage, Part};
+    let (mut app, folder) = preview();
+    let report = folder.path().join("crash-1.txt");
+    std::fs::write(&report, "why").expect("a report");
+    // Not the clips of whoever runs this.
+    app.layout.clips.folder = Some(folder.path().join("no-clips"));
+    std::fs::write(folder.path().join("kept.json"), "{}").expect("a file");
+    open(&mut app, Section::Advanced);
+    tall(&mut app);
+    let said = |event| Message::Settings(Event::Storage(event));
+    let counted = |message: &Message| {
+        matches!(
+            message,
+            Message::Settings(Event::Storage(Storage::Counted(..)))
+        )
+    };
+    assert!(shows(&app, "STORAGE"));
+    assert!(!shows(&app, "Log and crash reports"));
+    let task = app.update(said(Storage::Count));
+    assert!(shows(&app, "Counting…"));
+    super::bring(&mut app, task, counted);
+    assert!(shows(&app, "Log and crash reports"));
+    assert!(shows(&app, "Count again"));
+    let question = "Delete the crash reports? They don't come back, and they help find out why BACKCORD closed.";
+    assert!(!shows(&app, question));
+    let _ = app.update(said(Storage::Ask(Part::Logs)));
+    assert!(shows(&app, question));
+    assert!(report.exists(), "only asked");
+    let _ = app.update(said(Storage::Cancel));
+    assert!(!shows(&app, question));
+    let task = app.update(said(Storage::Clean(Part::Logs)));
+    super::bring(&mut app, task, counted);
+    assert!(!report.exists());
+    assert!(folder.path().join("kept.json").exists());
+}
+
+/// Keybinds lists the window's own shortcuts, and its search keeps those
+/// that match by what they do or by their keys.
+#[test]
+fn keybinds_lists_the_keyboard_shortcuts_and_searches_them() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Keybinds);
+    tall(&mut app);
+    for words in [
+        "KEYBOARD SHORTCUTS",
+        "Toggle QuickSwitcher",
+        "Open Soundboard",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    let search = |query: &str| Message::Settings(Event::ShortcutSearch(query.into()));
+    let _ = app.update(search("ctrl k"));
+    assert!(shows(&app, "Toggle QuickSwitcher"));
+    assert!(!shows(&app, "Open Soundboard"));
+    let _ = app.update(search("zzqx"));
+    assert!(shows(&app, "No shortcut matches your search."));
+}
+
 /// Enter opens a page found by its own name or another it goes by, with no
 /// setting found on it, whatever the accents and capitals.
 #[test]
@@ -592,6 +704,68 @@ fn enter_in_the_search_opens_a_page_by_its_name() {
     let _ = app.update(Message::Settings(Event::Search("zzqx".into())));
     let _ = app.update(Message::Settings(Event::FindFirst));
     assert!(shows(&app, "No results"));
+}
+
+/// "Reset this page" asks, then puts the page's own settings back and takes
+/// their keys out of the file; another page's stay, as does what the page
+/// says stays.
+#[test]
+fn a_page_is_reset_once_asked_and_leaves_the_others_alone() {
+    use crate::settings::Pref;
+    let (mut app, folder) = preview();
+    let set = |app: &mut App, pref| {
+        let _ = app.update(Message::Settings(Event::Pref(pref)));
+    };
+    open(&mut app, Section::Messages);
+    set(&mut app, Pref::Compact(true));
+    set(&mut app, Pref::Reactions(false));
+    set(&mut app, Pref::CollapseLong(true));
+    set(&mut app, Pref::ReplyPing(false));
+    set(&mut app, Pref::FocusMode(true));
+    app.layout.prefs.learned_words = vec!["backcord".into()];
+    assert_eq!(stored(&folder)["show_reactions"], false);
+    let press = |app: &mut App, label: &'static str| {
+        interact(app, |ui| {
+            ui.click(label).expect("its button");
+        });
+    };
+    let foot = |app: &mut App| {
+        // The whole page in view, to its last button.
+        app.shell.frame.height = 9000.0;
+        crate::window_bar::fit_window(app);
+    };
+    foot(&mut app);
+    press(&mut app, "Reset this page");
+    assert!(app.layout.prefs.compact, "it asks first");
+    press(&mut app, "Cancel");
+    assert!(app.layout.prefs.compact && shows(&app, "Reset this page"));
+    press(&mut app, "Reset this page");
+    press(&mut app, "Reset");
+    let prefs = &app.layout.prefs;
+    assert!(!prefs.compact && prefs.reactions.is_none() && prefs.reply_ping.is_none());
+    assert!(!app.layout.collapse_long);
+    assert!(prefs.focus_mode, "Notifications' own");
+    assert_eq!(prefs.learned_words, ["backcord"]);
+    let kept = stored(&folder);
+    for key in ["compact", "show_reactions", "collapse_long", "reply_ping"] {
+        assert!(kept[key].is_null(), "{key}");
+    }
+    assert_eq!(kept["focus_mode"], true);
+
+    for page in [Section::Notifications, Section::Accessibility] {
+        open(&mut app, page);
+        assert!(present(&app, "Reset this page"), "{page:?}");
+    }
+    let _ = app.update(Message::Settings(Event::ResetPage(Section::Notifications)));
+    assert!(!app.layout.prefs.focus_mode);
+    let motion = crate::settings::accessibility::Setting::Motion(1);
+    set(&mut app, Pref::Access(motion));
+    let _ = app.update(Message::Settings(Event::ResetPage(Section::Accessibility)));
+    assert_eq!(app.layout.prefs.reduce_motion, None);
+    // A page with no reset loses nothing.
+    set(&mut app, Pref::FocusMode(true));
+    let _ = app.update(Message::Settings(Event::ResetPage(Section::Advanced)));
+    assert!(app.layout.prefs.focus_mode);
 }
 
 /// Settings' search lists the settings that go by the words typed under

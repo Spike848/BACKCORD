@@ -321,6 +321,10 @@ pub enum Message {
     /// Custom Icons (`icon_skins.rs`).
     IconSkins(crate::icon_skins::Event),
     Gallery(crate::gallery::Event),
+    /// Media Wall (`media_wall.rs`).
+    MediaWall(crate::media_wall::Event),
+    /// What did I miss (`missed.rs`).
+    Missed(crate::missed::Event),
     /// A risky plug-in's job, and what it says when it ends
     /// (`settings/pages/risky_plugins.rs`).
     RiskyJob(crate::settings::RiskyJob),

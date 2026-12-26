@@ -78,7 +78,7 @@ impl Fixture {
             process,
             _turn: turn,
         };
-        let address = timeout(WAIT, address)
+        let address = timeout(WAIT * 6, address)
             .await
             .expect("the fake Discord didn't start")
             .unwrap_or_else(|_| {

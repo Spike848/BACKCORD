@@ -338,6 +338,9 @@ const HEADROOM: f32 = 0.708;
 /// click: 5 ms.
 const FADE: usize = RATE as usize / 200;
 
+/// The rates a voice's file may have.
+const RATES: std::ops::RangeInclusive<u32> = 1_000..=768_000;
+
 /// A WAV file's 8- or 16-bit PCM as 48 kHz interleaved stereo, up to two
 /// minutes: resampled band-limited when the voice gave another rate, its
 /// DC taken off, faded in and out, and no louder than [`HEADROOM`].
@@ -366,6 +369,11 @@ pub fn wave(data: &[u8]) -> Result<Vec<i16>> {
                     || rate == 0
                 {
                     bail!("the voice's file isn't 8- or 16-bit PCM");
+                }
+                // A file can say any rate, and at one a second a few
+                // kilobytes would come to gigabytes.
+                if !RATES.contains(&rate) {
+                    bail!("the voice's file has no rate a sound has");
                 }
                 format = Some((channels as usize, rate, bits as usize / 8));
             }
@@ -557,6 +565,23 @@ mod tests {
         let (next, stops) = queue.take_next().unwrap();
         assert_eq!(next.text, "quattro");
         assert!(!queue.stopped_since(stops));
+    }
+
+    /// A few bytes at one sample a second came to gigabytes at 48 kHz.
+    #[test]
+    fn a_wav_of_an_impossible_rate_is_refused() {
+        let wav = |rate: u32| {
+            let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+            wav.extend(rate.to_le_bytes());
+            wav.extend([0, 0, 0, 0, 1, 0, 8, 0]);
+            wav.extend(b"data\x40\0\0\0");
+            wav.extend([200; 64]);
+            wav
+        };
+        assert!(wave(&wav(24_000)).is_ok());
+        for rate in [0, 1, 999, u32::MAX] {
+            assert!(wave(&wav(rate)).is_err(), "{rate}");
+        }
     }
 
     /// Held by the tests of the process's own queue.

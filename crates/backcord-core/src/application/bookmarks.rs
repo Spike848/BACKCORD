@@ -72,6 +72,8 @@ pub struct Bookmarks {
     /// Those of `private` on disk as this window last read or wrote them: one
     /// gone from there since was taken away in another window.
     private_kept: std::collections::HashSet<String>,
+    /// Bookmark Folders' and Pin for Me's, kept on this computer only.
+    pub shelf: Shelf,
 }
 
 impl Bookmarks {
@@ -723,7 +725,7 @@ impl Application {
 }
 
 /// A message of the timeline as the inbox shows it.
-fn inbox_line(room: &str, message: &ChatMessage) -> chat::InboxMessage {
+pub(super) fn inbox_line(room: &str, message: &ChatMessage) -> chat::InboxMessage {
     chat::InboxMessage {
         id: message
             .item
@@ -753,7 +755,7 @@ fn inbox_line(room: &str, message: &ChatMessage) -> chat::InboxMessage {
 
 /// A Private Bookmark as it's kept on disk.
 #[cfg(feature = "discord")]
-fn private_kept(bookmark: &Bookmark) -> backcord_discord::cache::PrivateBookmark {
+pub(super) fn private_kept(bookmark: &Bookmark) -> backcord_discord::cache::PrivateBookmark {
     let message = bookmark.message.clone().unwrap_or_default();
     backcord_discord::cache::PrivateBookmark {
         room: bookmark.room.clone(),
@@ -771,7 +773,7 @@ fn private_kept(bookmark: &Bookmark) -> backcord_discord::cache::PrivateBookmark
 
 /// A Private Bookmark read from disk, as the inbox lists it.
 #[cfg(feature = "discord")]
-fn private_bookmark(kept: backcord_discord::cache::PrivateBookmark) -> Bookmark {
+pub(super) fn private_bookmark(kept: backcord_discord::cache::PrivateBookmark) -> Bookmark {
     let message = (!kept.id.is_empty()).then(|| crate::chat::InboxMessage {
         id: kept.id,
         room: kept.room.clone(),

@@ -284,6 +284,79 @@ fn the_paying_pages_fit_the_smallest_window_in_italian() {
     }
 }
 
+/// Keybinds' list of shortcuts, and Advanced with Storage counted and its
+/// longest question asked.
+#[test]
+fn the_shortcuts_and_storage_fit_the_smallest_window_in_italian() {
+    use crate::settings::storage::{Event as Storage, Part, Taken};
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Settings(Event::Open(Section::Keybinds)));
+    fits_in_italian(&mut app, "Keybinds", Some("KEYBOARD SHORTCUTS"));
+    let _ = app.update(Message::Settings(Event::Open(Section::Advanced)));
+    for event in [
+        Storage::Counted(Taken::default(), false),
+        Storage::Ask(Part::Chats),
+    ] {
+        let _ = app.update(Message::Settings(Event::Storage(event)));
+    }
+    fits_in_italian(&mut app, "Storage", Some("Recent chats and profiles"));
+}
+
+/// Bulk Actions' deletions: the word to type is over its button, which
+/// left it no room beside it, and a paused run's two answers.
+#[test]
+fn the_deletions_fit_the_smallest_window_in_italian() {
+    use crate::settings::Extra;
+    use backcord_core::application::{CountedServer, ServerCounts, ServerWipeInput, ServersRun};
+    let (mut app, _folder) = preview();
+    app.layout.prefs.bulk_actions = Some(true);
+    let _ = app.update(Message::Settings(Event::Open(Section::Extras)));
+    let _ = app.update(Message::Settings(Event::Extra(Some(Extra::BulkActions))));
+    let server = "discord:7";
+    let state = &mut app.client.app.state;
+    state.preview = false;
+    state.discord_online = true;
+    state.discord_user = Some("1".into());
+    state.servers = [std::sync::Arc::new(backcord_core::chat::ChatServer {
+        id: server.into(),
+        name: "The Club of the Very Long and Winding Name".into(),
+        discord: true,
+        ..Default::default()
+    })]
+    .into_iter()
+    .collect();
+    state.wipe_servers.picked = vec![server.into()];
+    // Its command goes nowhere.
+    let _ = app
+        .client
+        .app
+        .dispatch(Action::WipeServers(ServerWipeInput::Count));
+    let form = &mut app.client.app.state.wipe_servers;
+    let ask = form.count.as_ref().expect("a count").ask;
+    form.count = Some(ServerCounts {
+        ask,
+        done: 1,
+        messages: 1234,
+        counted: vec![CountedServer {
+            server: server.into(),
+            before_id: 9,
+        }],
+        ended: true,
+        ..ServerCounts::default()
+    });
+    assert!(form.ready());
+    app.client.app.state.preview = true;
+    fits_in_italian(&mut app, "the count", Some("Delete these messages"));
+    app.client.app.state.wipe_servers.run = Some(ServersRun {
+        total: 2,
+        done: 1,
+        ended: true,
+        error: Some("No connection.".into()),
+        ..ServersRun::default()
+    });
+    fits_in_italian(&mut app, "a paused run", Some("Go on now"));
+}
+
 /// A server's member with a long name.
 fn mallory() -> ListedMember {
     ListedMember {

@@ -180,6 +180,8 @@ pub enum Heard {
     /// The graphics card's driver reset or was updated: nothing is drawn
     /// until the windows are made again (`App::gpu_lost`).
     GpuLost,
+    /// The settings can't be saved, as on a full disk, or are again.
+    SettingsUnsaved(bool),
 }
 
 /// What Taskbar Call Buttons' buttons show, in a call: whether Mute and
@@ -296,6 +298,8 @@ pub struct UpdatesShown {
     pub install_text: String,
     pub install_progress: f32,
     pub can_cancel: bool,
+    /// This copy replaces itself, so Go back one version shows.
+    pub can_go_back: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -315,6 +319,28 @@ pub enum UpdateStatus {
 pub struct UpdateChoices {
     pub nightlies: bool,
     pub skipped: Option<String>,
+    /// The version that installed a newer one on this PC, by its tag.
+    pub ran_before: Option<String>,
+}
+
+/// The release Go back one version offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Earlier {
+    pub tag: String,
+    /// This PC ran it, rather than it only being the release before.
+    pub ran_here: bool,
+    pub megabytes: u64,
+    /// What it doesn't read, or do, of what this version does, in English.
+    pub unread: Vec<&'static str>,
+}
+
+/// This version, as a release that's ready takes its place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leaving {
+    /// This version's tag.
+    pub tag: String,
+    /// For an earlier one, rather than an update.
+    pub back: bool,
 }
 
 /// The release the last look found worth telling of: its tag and its page.
@@ -344,6 +370,15 @@ pub trait Updates {
     fn cancel(&self);
     /// The update is ready for BACKCORD to end and finish it.
     fn ready(&self) -> bool;
+    /// The release to go back to, or why there's none here; none while the
+    /// releases aren't known.
+    fn earlier(&self, choices: &UpdateChoices) -> Option<Result<Earlier, String>>;
+    /// Downloads and checks the earlier release `tag`, as
+    /// [`Updates::install`] does the offered one: only if it's still the one
+    /// [`Updates::earlier`] names.
+    fn go_back(&self, tag: &str, choices: &UpdateChoices);
+    /// What the release that's [`Updates::ready`] takes the place of.
+    fn leaving(&self) -> Option<Leaving>;
 }
 
 /// The desktop's parts, which the root crate fills in.

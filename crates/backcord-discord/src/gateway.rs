@@ -2454,3 +2454,33 @@ mod tests {
         assert_eq!(room(10, MAX_PAYLOAD - 100), 100);
     }
 }
+
+/// Broken data for the gateway's compressed stream. See broken.rs.
+#[cfg(test)]
+mod broken_data {
+    use super::*;
+    use crate::broken::{MIB, throw};
+
+    #[test]
+    fn broken_data_compressed_payloads_are_refused_or_waited_for() {
+        let hello = json!({"op": HELLO, "d": {"heartbeat_interval": 41250}}).to_string();
+        let large = json!({"op": DISPATCH, "d": vec!["heartbeat_interval"; 5000]}).to_string();
+        let samples = [hello, large]
+            .map(|payload| {
+                let mut out = Vec::with_capacity(zstd_safe::compress_bound(payload.len()));
+                zstd_safe::compress(&mut out, payload.as_bytes(), 3).unwrap();
+                out
+            })
+            .to_vec();
+        // What a small message comes to is bounded by the most a payload
+        // may take, however little was sent for it.
+        throw("gateway zstd", samples, 2 * MAX_PAYLOAD + MIB, |data| {
+            let mut decompressor = Decompressor::default();
+            // In two messages, as a large payload comes.
+            let (start, end) = data.split_at(data.len() / 2);
+            if decompressor.push(start).is_ok() {
+                let _ = decompressor.push(end);
+            }
+        });
+    }
+}

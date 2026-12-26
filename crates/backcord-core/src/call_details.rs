@@ -762,8 +762,10 @@ mod tests {
                     lost: Some(3),
                     round_trip_ms: Some(48),
                     lowest_ms: Some(40),
+                    ..Default::default()
                 }),
                 privacy_code: None,
+                ..Default::default()
             }),
             incoming: vec![crate::voice::IncomingVideo {
                 user: "8".into(),

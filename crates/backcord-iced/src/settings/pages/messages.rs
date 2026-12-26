@@ -247,8 +247,27 @@ impl<'a> Page<'a> {
                 prefs.strip_tracking.unwrap_or(true),
                 Pref::StripTracking,
             ),
+            self.flip(
+                backcord_iced_kit::i18n::tr("Search on This PC"),
+                backcord_iced_kit::i18n::tr("A search shows what the messages already kept on this computer have, On this PC, while Discord's own results load and when there's no connection. Channels you never opened here aren't in it, nor are locked chats; one deleted while BACKCORD was closed can still show until its chat opens."),
+                prefs.search_here.unwrap_or(false),
+                Pref::SearchHere,
+            ),
+            self.flip(
+                backcord_iced_kit::i18n::tr("Pin for Me"),
+                backcord_iced_kit::i18n::tr("Right-click a message and pick Pin for me: it stays on top of its chat for you alone, kept on this computer. Discord and the others in the chat hear nothing of it."),
+                prefs.pin_for_me.unwrap_or(false),
+                Pref::PinForMe,
+            ),
+            self.flip(
+                backcord_iced_kit::i18n::tr("Bookmark Folders"),
+                backcord_iced_kit::i18n::tr("Folders over the inbox's Bookmarks, kept on this computer: make one there, and put a bookmark in it with the folder button on its card."),
+                prefs.bookmark_folders.unwrap_or(false),
+                Pref::BookmarkFolders,
+            ),
         ];
         parts.extend(self.homed_plugins(crate::settings::Section::Messages));
+        parts.push(self.page_reset(crate::settings::Section::Messages));
         form::page(parts)
     }
 

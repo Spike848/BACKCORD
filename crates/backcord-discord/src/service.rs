@@ -41,6 +41,8 @@ mod badge_farm;
 mod bench;
 mod billing;
 mod botlogin_members;
+#[cfg(test)]
+mod broken_events;
 mod calls;
 mod channels;
 mod client_state;

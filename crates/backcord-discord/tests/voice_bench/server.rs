@@ -45,6 +45,8 @@ pub struct Stats {
     pub resent: u64,
     /// Frames [`VoiceServer::spoil`] damaged.
     pub spoiled: u32,
+    /// Connections that carried on with op 7.
+    pub resumed: u32,
 }
 
 pub struct VoiceServer {
@@ -126,6 +128,40 @@ impl VoiceServer {
         }
     }
 
+    /// Drops `user`'s gateway connections with no word, as a network that
+    /// fails does. Their sessions wait to be resumed.
+    pub fn cut(&self, user: u64) {
+        for session in lock(&self.state).sessions.values_mut() {
+            if session.user == user {
+                session.cut = true;
+                let _ = session.out.send(None);
+            }
+        }
+    }
+
+    /// Keeps the video on its way to `viewer` from now on, or lets what comes
+    /// after pass; what it kept waits for [`Self::release`].
+    pub fn hold(&self, viewer: u64, on: bool) {
+        lock(&self.state).holding.entry(viewer).or_default().on = on;
+    }
+
+    /// The datagrams kept from `viewer`.
+    pub fn held(&self, viewer: u64) -> usize {
+        lock(&self.state)
+            .holding
+            .get(&viewer)
+            .map_or(0, |holding| holding.kept.len())
+    }
+
+    /// Sends `viewer` what was kept, all at once, before the next datagram
+    /// anyone sends.
+    pub fn release(&self, viewer: u64) {
+        let mut state = lock(&self.state);
+        if let Some(holding) = state.holding.remove(&viewer) {
+            state.late.extend(holding.kept);
+        }
+    }
+
     /// Hears nothing more from `user`'s connections, as when the network
     /// under them changed: they stay open, and nothing answers.
     pub fn deafen(&self, user: u64) {
@@ -165,17 +201,19 @@ impl VoiceServer {
     }
 }
 
-type Out = mpsc::UnboundedSender<Message>;
+/// What a connection is sent; nothing for dropping it without a word.
+type Out = mpsc::UnboundedSender<Option<Message>>;
 
 fn send(out: &Out, op: u8, data: &Value) {
-    let _ = out.send(Message::text(json!({"op": op, "d": data}).to_string()));
+    let text = json!({"op": op, "d": data}).to_string();
+    let _ = out.send(Some(Message::text(text)));
 }
 
 fn hang_up(out: &Out, code: u16) {
-    let _ = out.send(Message::Close(Some(CloseFrame {
+    let _ = out.send(Some(Message::Close(Some(CloseFrame {
         code: code.into(),
         reason: "the bench says so".into(),
-    })));
+    }))));
 }
 
 #[derive(Clone)]
@@ -189,7 +227,13 @@ struct Session {
     user: u64,
     /// The server id it identified with: a call's, or a stream's.
     room: String,
+    /// What it identified with, and resumes with.
+    token: String,
     out: Out,
+    /// Its gateway connection was cut ([`VoiceServer::cut`]).
+    cut: bool,
+    /// Its line, which goes with it.
+    _line: JoinSet<()>,
     /// Where its datagrams come from, once address discovery said.
     udp: Option<SocketAddr>,
     /// It has its session description, and hears of the others.
@@ -242,6 +286,13 @@ impl Spoil {
     }
 }
 
+/// Video kept from a viewer ([`VoiceServer::hold`]).
+#[derive(Default)]
+struct Holding {
+    on: bool,
+    kept: Vec<(SocketAddr, Vec<u8>)>,
+}
+
 #[derive(Default)]
 struct State {
     key: [u8; 32],
@@ -249,6 +300,9 @@ struct State {
     /// By audio SSRC: the latest connection last.
     sessions: BTreeMap<u32, Session>,
     spoiling: HashMap<u64, Spoil>,
+    holding: HashMap<u64, Holding>,
+    /// Kept before, to go out now.
+    late: Vec<(SocketAddr, Vec<u8>)>,
     stats: Stats,
 }
 
@@ -312,6 +366,21 @@ impl State {
         }
     }
 
+    /// Gives the session cut before that `token` names back to its owner,
+    /// now on `out`, and tells them again of the others.
+    fn resume(&mut self, token: &str, out: &Out) -> Option<u32> {
+        let (&ssrc, session) = self
+            .sessions
+            .iter_mut()
+            .find(|(_, session)| session.cut && session.token == token)?;
+        session.cut = false;
+        session.out = out.clone();
+        self.stats.resumed += 1;
+        send(out, 9, &Value::Null);
+        self.introduce(ssrc);
+        Some(ssrc)
+    }
+
     /// The connection `ssrc` ended.
     fn leave(&mut self, ssrc: u32) {
         let Some(gone) = self.sessions.get(&ssrc) else {
@@ -337,6 +406,7 @@ impl State {
         let State {
             sessions,
             spoiling,
+            holding,
             stats,
             ..
         } = self;
@@ -395,6 +465,14 @@ impl State {
                 stats.spoiled += u32::from(payload_type == rtp::H264);
                 continue;
             }
+            if !voice
+                && let Some(holding) = holding.get_mut(&session.user)
+                && holding.on
+            {
+                let udp = session.udp.into_iter();
+                holding.kept.extend(udp.map(|to| (to, datagram.to_vec())));
+                continue;
+            }
             to.extend(session.udp);
         }
         to
@@ -417,12 +495,12 @@ async fn serve(state: Arc<Mutex<State>>, stream: TcpStream, relayed_at: SocketAd
     };
     let (out, mut outgoing) = mpsc::unbounded_channel();
     send(&out, 8, &json!({"heartbeat_interval": 5000}));
-    // Its line, which goes with it.
-    let mut line = JoinSet::new();
     let mut session = None;
     loop {
         tokio::select! {
             Some(message) = outgoing.recv() => {
+                // Cut: gone without a close frame, its session kept.
+                let Some(message) = message else { return };
                 let last = matches!(message, Message::Close(_));
                 if socket.send(message).await.is_err() || last {
                     break;
@@ -440,10 +518,16 @@ async fn serve(state: Arc<Mutex<State>>, stream: TcpStream, relayed_at: SocketAd
                 let op = said["op"].as_u64().unwrap_or(u64::MAX);
                 match (op, session) {
                     (0, None) => {
-                        session = identify(&state, &said["d"], &out, relayed_at, &mut line).await;
+                        session = identify(&state, &said["d"], &out, relayed_at).await;
                     }
-                    // The bench keeps no session to resume.
-                    (7, None) => hang_up(&out, 4006),
+                    // Only one that was cut is kept to resume.
+                    (7, None) => {
+                        let token = said["d"]["token"].as_str().unwrap_or_default();
+                        session = lock(&state).resume(token, &out);
+                        if session.is_none() {
+                            hang_up(&out, 4006);
+                        }
+                    }
                     (_, Some(ssrc)) => lock(&state).hear(ssrc, op, said["d"].clone()),
                     _ => {}
                 }
@@ -468,7 +552,6 @@ async fn identify(
     data: &Value,
     out: &Out,
     relayed_at: SocketAddr,
-    line: &mut JoinSet<()>,
 ) -> Option<u32> {
     let token = data["token"].as_str().unwrap_or_default();
     let pass = lock(state).passes.get(token).cloned();
@@ -476,12 +559,16 @@ async fn identify(
         hang_up(out, 4004);
         return None;
     };
-    let port = pass.line.carry(relayed_at, line).await;
+    let mut line = JoinSet::new();
+    let port = pass.line.carry(relayed_at, &mut line).await;
     let ssrc = SSRCS.fetch_add(SSRCS_APART, Ordering::Relaxed);
     let session = Session {
         user: pass.user,
         room: data["server_id"].as_str().unwrap_or_default().to_owned(),
+        token: token.to_owned(),
         out: out.clone(),
+        cut: false,
+        _line: line,
         udp: None,
         described: false,
         deaf: false,
@@ -494,6 +581,10 @@ async fn identify(
     {
         let mut state = lock(state);
         state.stats.joined += 1;
+        // One cut before and never resumed gives way.
+        state
+            .sessions
+            .retain(|_, old| !(old.cut && old.user == session.user && old.room == session.room));
         state.sessions.insert(ssrc, session);
     }
     let ready = json!({
@@ -533,7 +624,14 @@ async fn relay(state: Arc<Mutex<State>>, udp: UdpSocket) {
             let _ = udp.send_to(&discovered(ssrc, from), from).await;
             continue;
         }
-        let to = lock(&state).route(&transport, from, datagram);
+        let (to, late) = {
+            let mut state = lock(&state);
+            let late = std::mem::take(&mut state.late);
+            (state.route(&transport, from, datagram), late)
+        };
+        for (to, late) in late {
+            let _ = udp.send_to(&late, to).await;
+        }
         for to in to {
             let _ = udp.send_to(datagram, to).await;
         }

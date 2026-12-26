@@ -1213,6 +1213,43 @@ fn the_terminal_themes_profile_is_plain_lines() {
     }
 }
 
+/// A theme that turns by the hour does once a veil covers the window, at
+/// once where nothing moves, and never over one chosen meanwhile.
+#[test]
+fn a_theme_that_turns_by_itself_turns_under_a_veil() {
+    use crate::widgets::{come, motion};
+    let (mut app, _folder) = preview();
+    let night = |app: &mut App, id: &str| app.layout.prefs.night_theme = Some(id.into());
+    let veil = || Message::Shell(crate::shell::Event::ThemeVeil);
+    app.layout.prefs.auto_theme = Some(true);
+    app.layout.prefs.day_theme = Some("discord".into());
+    // Starting together, the day has no hours: it's night at any time.
+    app.layout.prefs.day_from = Some("08:00".into());
+    app.layout.prefs.night_from = Some("08:00".into());
+    night(&mut app, "backdoor");
+    let _ = app.update(Message::AutoTheme);
+    assert_eq!(app.theme.id, "backdoor", "nothing moves in a test");
+    assert!(app.theme_veil.is_none());
+    come::set_arrivals(true);
+    motion::set_reduce_motion(false);
+    night(&mut app, "discord-light");
+    let _ = app.update(Message::AutoTheme);
+    assert_eq!(app.theme.id, "backdoor", "until it's covered");
+    assert!(app.theme_veil.is_some());
+    let _ = app.update(veil());
+    assert_eq!(app.theme.id, "discord-light");
+    assert_eq!(app.themes.chosen_id(), "discord-light");
+    assert!(app.theme_veil.is_some(), "it lifts");
+    let _ = app.update(veil());
+    assert!(app.theme_veil.is_none());
+    night(&mut app, "backdoor");
+    let _ = app.update(Message::AutoTheme);
+    assert!(app.choose_theme("discord"));
+    let _ = app.update(veil());
+    assert_eq!(app.themes.chosen_id(), "discord", "chosen by hand");
+    come::set_arrivals(false);
+}
+
 /// A role's pale colour is kept on a dark theme and deepened on a light one
 /// until it reads on the chat; one that reads already is kept there too.
 #[test]

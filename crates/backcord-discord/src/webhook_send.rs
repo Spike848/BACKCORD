@@ -201,12 +201,19 @@ pub async fn send(address: String, post: Post) -> Result<(), String> {
                     .to_owned()
             }
         })?;
-    let status = answer.status();
-    if status.is_success() {
+    if answer.status().is_success() {
         return Ok(());
     }
-    let body = answer.text().await.unwrap_or_default();
-    let said = serde_json::from_str::<Value>(&body)
+    Err(refusal(answer).await)
+}
+
+/// What Discord's refusal says, for the person.
+async fn refusal(answer: reqwest::Response) -> String {
+    let status = answer.status();
+    let body = crate::file_fetch::read(answer, crate::file_fetch::REFUSAL)
+        .await
+        .unwrap_or_default();
+    let said = serde_json::from_slice::<Value>(&body)
         .ok()
         .and_then(|value| {
             value
@@ -215,16 +222,26 @@ pub async fn send(address: String, post: Post) -> Result<(), String> {
                 .map(str::to_owned)
         })
         .unwrap_or_default();
-    Err(if said.is_empty() {
+    if said.is_empty() {
         format!("Discord answered {status}.")
     } else {
         format!("Discord answered {status}: {said}")
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_refusal_without_end_is_left_and_still_told() {
+        use crate::file_fetch::{endless, ends};
+        let answer = endless("400 Bad Request").await.send().await.unwrap();
+        assert_eq!(
+            ends(refusal(answer)).await,
+            "Discord answered 400 Bad Request."
+        );
+    }
 
     #[test]
     fn colours_read_as_hex_or_decimal() {

@@ -7,13 +7,15 @@
 //! one small request it makes as BACKCORD starts and every six hours, unless
 //! a person turned the check off, and when they press Check now.
 //!
-//! It installs only what a person asked for. See
+//! It installs only what a person asked for, an earlier release too
+//! ([`go_back`]). See
 //! docs/packaging.md.
 
 use std::cmp::Ordering;
 
 use crate::build_info::Channel;
 
+pub mod go_back;
 pub mod install;
 pub mod signature;
 

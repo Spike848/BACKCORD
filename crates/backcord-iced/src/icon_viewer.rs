@@ -44,6 +44,40 @@ pub struct Shown {
     pub fallback: Vec<String>,
     /// How far the wheel zoomed it in, from 1 (as it opens) to [`MOST_ZOOM`].
     pub zoom: f32,
+    /// The media wall's picture it is, if it opened from there.
+    pub wall: Option<OnWall>,
+}
+
+/// A picture of the media wall's (`media_wall.rs`): it opens at its own
+/// size, steps to the ones beside it, and jumps to its message.
+pub struct OnWall {
+    /// Its place in the wall.
+    pub index: usize,
+    /// The picture's own size, when its sender's client said it.
+    pub natural: Option<(u32, u32)>,
+    /// The file's own address, which Download and Open Original go to.
+    pub original: Option<String>,
+    /// Who sent it and when, under its name.
+    pub from: String,
+}
+
+impl Shown {
+    /// The address of the picture at its full size, for the browser.
+    fn original(&self) -> String {
+        match &self.wall {
+            Some(OnWall {
+                original: Some(original),
+                ..
+            }) => original.clone(),
+            // Signed, so its address stays as it is.
+            Some(_) => self
+                .url
+                .strip_suffix(backcord_core::chat::VIEW_PICTURE)
+                .unwrap_or(&self.url)
+                .to_owned(),
+            None => original_url(&self.url),
+        }
+    }
 }
 
 /// The size every picture opens at, whatever its own, so it opens the same
@@ -169,11 +203,15 @@ impl App {
                     title,
                     fallback,
                     zoom: 1.0,
+                    wall: None,
                 });
                 self.sync()
             }
             Event::Close => {
-                self.icon = None;
+                // The wall lets go of the large picture as it closes.
+                if self.icon.take().is_some_and(|shown| shown.wall.is_some()) {
+                    return self.sync();
+                }
                 Task::none()
             }
             Event::Zoom(steps) => {
@@ -194,7 +232,7 @@ impl App {
                         Icon::Download,
                     ),
                     MenuRow {
-                        key: original_url(&shown.url),
+                        key: shown.original(),
                         ..MenuRow::new(
                             MenuAct::OpenTextLink,
                             backcord_iced_kit::i18n::tr("Open Original"),
@@ -210,8 +248,12 @@ impl App {
                 let Some(shown) = &self.icon else {
                     return Task::none();
                 };
-                let url = shown.url.clone();
-                let name = crate::image_viewer::suggested_name(&file_name(&url));
+                // A wall's goes by its file's name, from the file itself.
+                let (url, name) = match &shown.wall {
+                    Some(_) => (shown.original(), shown.title.clone()),
+                    None => (shown.url.clone(), file_name(&shown.url)),
+                };
+                let name = crate::image_viewer::suggested_name(&name);
                 Task::perform(
                     async move {
                         crate::file_dialog::new()
@@ -279,7 +321,14 @@ pub fn view<'a>(shown: &'a Option<Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
     );
     // It opens at one size, whatever its own, fitted to the window; the
     // wheel zooms it in, and what's beyond the window is cut off.
-    let natural = opening_size(picture.map(|picture| (picture.width, picture.height)));
+    let shape = picture.map(|picture| (picture.width, picture.height));
+    let natural = match shown.wall.as_ref().map(|wall| wall.natural.or(shape)) {
+        // The wall's at its own size, as in its message.
+        Some(Some((width, height))) if width > 0 && height > 0 => {
+            Size::new(width as f32, height as f32)
+        }
+        _ => opening_size(shape),
+    };
     let scale = 1f32
         .min(room.width / natural.width)
         .min(room.height / natural.height);
@@ -348,11 +397,56 @@ pub fn view<'a>(shown: &'a Option<Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
         }),
         |_| Message::Icon(Event::Menu),
     );
+    let viewer = Viewer::new(GROUND, content, frame, Message::Icon(Event::Close));
+    let Some(wall) = &shown.wall else {
+        return Some(
+            viewer
+                .title(shown.title.clone(), vec![close])
+                .view(ctx.look),
+        );
+    };
+    let jump = ctx
+        .look
+        .face_button(
+            ctx.look.glyph(Icon::Chat, 20, Color::WHITE),
+            32.0,
+            backcord_iced_kit::i18n::tr("Jump to message"),
+            Message::MediaWall(crate::media_wall::Event::Jump(wall.index)),
+        )
+        .below()
+        .into();
     Some(
-        Viewer::new(GROUND, content, frame, Message::Icon(Event::Close))
-            .title(shown.title.clone(), vec![close])
+        viewer
+            .title(shown.title.clone(), vec![jump, close])
+            .subtitle(wall.from.clone())
+            .over(steps(ctx))
             .view(ctx.look),
     )
+}
+
+/// The buttons either side that step through the media wall's pictures.
+fn steps(ctx: Ctx<'_>) -> Element<'_, Message> {
+    let step = |icon: Icon, label: &'static str, by: isize| {
+        ctx.look.face_button(
+            ctx.look.glyph(icon, 28, Color::WHITE),
+            44.0,
+            backcord_iced_kit::i18n::tr(label),
+            Message::MediaWall(crate::media_wall::Event::Step(by)),
+        )
+    };
+    container(
+        iced::widget::row![
+            step(Icon::ChevronLeft, "Previous picture", -1),
+            iced::widget::Space::new().width(Length::Fill),
+            step(Icon::ChevronRight, "Next picture", 1),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .padding([0, 16])
+    .align_y(Alignment::Center)
+    .into()
 }
 
 #[cfg(test)]

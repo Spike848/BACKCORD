@@ -1070,6 +1070,53 @@ fn the_inbox_lists_bookmarks_until_they_are_removed() {
     ));
 }
 
+/// Bookmark Folders: a folder made in the inbox takes a bookmark, and shows
+/// that one alone; deleted, its bookmark stays among all of them.
+#[test]
+fn the_inboxs_bookmarks_go_in_folders() {
+    use crate::bookmark_shelf::{Event, choose};
+    use backcord_core::chat::{Bookmark, InboxMessage};
+    let (mut app, _folder) = preview();
+    // After the start, which sets it as `layout.json` has it.
+    backcord_core::extras::set_bookmark_folders(true);
+    own_bar(&mut app);
+    let room = app.client.state().rooms[0].id.clone();
+    let saved = |id: &str, author: &str| Bookmark {
+        room: room.clone(),
+        item: format!("d:{id}"),
+        saved_at: 1,
+        due_at: None,
+        message: Some(InboxMessage {
+            id: id.into(),
+            room: room.clone(),
+            author: author.into(),
+            text: "Concert tickets".into(),
+            ..InboxMessage::default()
+        }),
+    };
+    app.client.app.state.bookmarks.list = vec![saved("7", "Annie"), saved("5", "Zed")];
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxTab(
+        window_bar::Tab::Bookmarks,
+    )));
+    let shelf = |event| Message::Bar(window_bar::Event::Shelf(event));
+    let _ = app.update(shelf(Event::Naming(true)));
+    let _ = app.update(shelf(Event::Name("Concerts".into())));
+    let _ = app.update(shelf(Event::Make));
+    assert!(shows(&app, "Concerts"));
+    let _ = app.update(shelf(Event::Place("d:7".into())));
+    let menu = app.win.menu.take().expect("the folders");
+    assert!(menu.rows.iter().any(|row| row.label == "Concerts"));
+    let _ = choose(&mut app, "d:7".into(), "in:Concerts");
+    let _ = app.update(shelf(Event::Folder(Some("Concerts".into()))));
+    assert!(shows(&app, "Annie"));
+    assert!(!shows(&app, "Zed"));
+    let _ = app.update(shelf(Event::Delete));
+    assert!(shows(&app, "Annie") && shows(&app, "Zed"));
+    assert!(app.client.state().bookmarks.shelf.folders.is_empty());
+    backcord_core::extras::set_bookmark_folders(false);
+}
+
 /// The inbox's Reminders lists the reminders, the soonest due first, each
 /// saying when it's due; Snooze Reminder offers Discord's times, Mark
 /// Complete takes one away, and Custom... asks for a day and time.

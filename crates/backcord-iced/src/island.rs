@@ -858,6 +858,7 @@ mod tests {
     /// for no frame.
     #[test]
     fn the_glow_runs_with_no_whole_frame() {
+        crate::tests::install_fonts();
         use crate::widgets::parts::rehearsal::Rehearsal;
 
         let mut window = Rehearsal::default();

@@ -113,14 +113,11 @@ pub fn read(data: &[u8]) -> Result<Custom, String> {
     let format =
         image::guess_format(data).map_err(|_| "That isn't a picture BACKCORD reads.".to_owned())?;
     let frames = match format {
-        ImageFormat::Gif => fitted(
-            image::codecs::gif::GifDecoder::new(Cursor::new(data))
-                .map_err(|error| error.to_string())?
-                .into_frames(),
-        )?,
+        ImageFormat::Gif => {
+            fitted(within(image::codecs::gif::GifDecoder::new(Cursor::new(data)))?.into_frames())?
+        }
         ImageFormat::WebP => {
-            let decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(data))
-                .map_err(|error| error.to_string())?;
+            let decoder = within(image::codecs::webp::WebPDecoder::new(Cursor::new(data)))?;
             if decoder.has_animation() {
                 fitted(decoder.into_frames())?
             } else {
@@ -128,8 +125,7 @@ pub fn read(data: &[u8]) -> Result<Custom, String> {
             }
         }
         ImageFormat::Png => {
-            let decoder = image::codecs::png::PngDecoder::new(Cursor::new(data))
-                .map_err(|error| error.to_string())?;
+            let decoder = within(image::codecs::png::PngDecoder::new(Cursor::new(data)))?;
             if decoder.is_apng().unwrap_or(false) {
                 fitted(
                     decoder
@@ -145,6 +141,22 @@ pub fn read(data: &[u8]) -> Result<Custom, String> {
         _ => return Err("Choose a PNG, JPEG, WebP or GIF picture.".to_owned()),
     };
     Custom::new(frames).ok_or_else(|| "The picture is empty.".to_owned())
+}
+
+/// `decoder`, for a picture no larger than one's own may be
+/// (`decode_limits`): each frame of a moving one is drawn at the size the
+/// file claims, which a tiny file can make huge.
+fn within<D: image::ImageDecoder>(decoder: image::ImageResult<D>) -> Result<D, String> {
+    use backcord_core::decode_limits;
+    let mut decoder = decoder.map_err(|error| error.to_string())?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) * 4 > decode_limits::OWN_BYTES {
+        return Err("BACKCORD couldn't read that picture.".to_owned());
+    }
+    decoder
+        .set_limits(decode_limits::own())
+        .map_err(|error| error.to_string())?;
+    Ok(decoder)
 }
 
 /// A moving picture's frames, each fitted as it's read, so only one is held
@@ -369,6 +381,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             keep(app);
         }
         Event::Reset(name) => {
+            crate::settings::backup::copies::before_reset(&root);
             waiting().remove(&name);
             if let Some(icon) = by_name(&name) {
                 backcord_iced_kit::icons::set_custom(icon, None);
@@ -378,6 +391,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             keep(app);
         }
         Event::ResetAll => {
+            crate::settings::backup::copies::before_reset(&root);
             waiting().clear();
             for name in std::mem::take(&mut app.layout.prefs.custom_icons).into_keys() {
                 if let Some(icon) = by_name(&name) {
@@ -592,6 +606,14 @@ mod tests {
         assert_eq!(frame[3], 0, "the top left corner is see-through");
         let middle = ((CUSTOM_SIDE / 2 * CUSTOM_SIDE + CUSTOM_SIDE / 2) * 4) as usize;
         assert_eq!(&frame[middle..middle + 4], &[0, 0, 255, 255]);
+    }
+
+    /// Its header claims 65535 by 65535, 16 GB a frame.
+    #[test]
+    fn a_tiny_gif_claiming_a_huge_size_is_refused() {
+        let mut data = gif(&[[1, 2, 3, 255], [4, 5, 6, 255]]);
+        data[6..10].fill(0xff);
+        assert!(read(&data).is_err());
     }
 
     #[test]

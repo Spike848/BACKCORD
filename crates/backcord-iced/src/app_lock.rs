@@ -236,7 +236,15 @@ pub fn refuses(message: &Message) -> bool {
             )
         }
         Message::Search(crate::search::Event::Focus { .. })
-        | Message::Settings(crate::settings::Event::Reopen | crate::settings::Event::Billing(_))
+        | Message::Settings(
+            crate::settings::Event::Reopen
+            | crate::settings::Event::Billing(_)
+            | crate::settings::Event::Backup(
+                crate::settings::backup::Event::Apply
+                | crate::settings::backup::Event::Ask(_)
+                | crate::settings::backup::Event::PutBack,
+            ),
+        )
         | Message::Call(crate::call::Event::OpenCall)
         | Message::ChatWin(crate::chatwin::Event::Open(_))
         | Message::SystemTools(crate::system_tools::Event::Run(_))
@@ -471,7 +479,7 @@ pub fn hidden(alert: backcord_core::chat::Alert) -> backcord_core::chat::Alert {
     }
 }
 
-/// The lock over the whole window: the padlock, its words, the password
+/// The lock over the whole window: the padlock, what opens it, the password
 /// field with Show, what went wrong, and Unlock.
 pub fn view(app: &App) -> Element<'_, Message> {
     let theme = &app.theme;
@@ -487,7 +495,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .size(24)
             .font(BOLD)
             .color(theme.text),
-        text(tr("Write your App Lock password to open it."))
+        text(tr(crate::account_lock::whose(app).words()))
             .size(14)
             .color(theme.secondary)
             .width(Length::Fill)

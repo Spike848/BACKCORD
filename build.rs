@@ -1,16 +1,23 @@
-//! Gives the Windows executable its icon: compiles packaging/windows/backcord.rc
-//! with the available resource compiler and links the result, and gives its
-//! main thread an 8 MiB stack, as Linux's. Tells the program which build it
+//! Gives the Windows executable its icon, manifest and version: compiles
+//! packaging/windows/backcord.rc and version.rc with the available resource
+//! compiler and links the result, and gives its main thread an 8 MiB stack,
+//! as Linux's, and its header a checksum and its own date. Tells the program which build it
 //! is.
 
-use std::{env, fs, path::PathBuf, process::Command};
+use std::{
+    env, fs,
+    path::PathBuf,
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 fn main() {
     println!("cargo:rerun-if-changed=packaging/windows");
     build_info();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        windows_icon();
+        windows_resources();
         windows_stack();
+        windows_header();
     }
 }
 
@@ -26,6 +33,31 @@ fn windows_stack() {
         Ok("msvc") => println!("cargo:rustc-link-arg-bins=/STACK:{WINDOWS_STACK}"),
         Ok("gnu") => println!("cargo:rustc-link-arg-bins=-Wl,--stack,{WINDOWS_STACK}"),
         _ => {}
+    }
+}
+
+/// Fills in what the MSVC linkers leave out of the header: its checksum
+/// (`/RELEASE`), and with lld-link the date, which the Nix shell's
+/// `SOURCE_DATE_EPOCH` makes 1980: the commit's, so building it again gives
+/// the same file, or this build's own outside a checkout.
+fn windows_header() {
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        return;
+    }
+    println!("cargo:rustc-link-arg-bins=/RELEASE");
+    // link.exe, on Windows itself, has no such switch and writes the date.
+    if cfg!(windows) {
+        return;
+    }
+    let committed = git(&["rev-parse", "--show-prefix"])
+        .filter(|prefix| prefix.is_empty())
+        .and_then(|_| git(&["log", "-1", "--format=%ct"]));
+    let now = || {
+        let since = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+        Some(since.as_secs().to_string())
+    };
+    if let Some(seconds) = committed.or_else(now) {
+        println!("cargo:rustc-link-arg-bins=/TIMESTAMP:{seconds}");
     }
 }
 
@@ -101,14 +133,43 @@ fn git(arguments: &[&str]) -> Option<String> {
     Some(text.trim().to_owned())
 }
 
-fn windows_icon() {
-    let resources = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("backcord.res");
-    // The script names only the icon beside it, so it needs no preprocessor.
+/// `packaging/windows/version.rc` with this version filled in.
+fn version_script() -> String {
+    let part = |name: &str| env::var(name).unwrap_or_default();
+    // Windows' own version takes four numbers and no nightly's suffix; the
+    // text beside it has it all, and a prerelease is marked as one.
+    let numbers = format!(
+        "{},{},{},0",
+        part("CARGO_PKG_VERSION_MAJOR"),
+        part("CARGO_PKG_VERSION_MINOR"),
+        part("CARGO_PKG_VERSION_PATCH")
+    );
+    let flags = if part("CARGO_PKG_VERSION_PRE").is_empty() {
+        "0x0L"
+    } else {
+        "0x2L"
+    };
+    fs::read_to_string("packaging/windows/version.rc")
+        .expect("packaging/windows/version.rc")
+        .replace("@NUMBERS@", &numbers)
+        .replace("@FLAGS@", flags)
+        .replace("@VERSION@", &part("CARGO_PKG_VERSION"))
+}
+
+fn windows_resources() {
+    let folder = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let resources = folder.join("backcord.res");
+    let script = folder.join("backcord.rc");
+    let icon =
+        fs::read_to_string("packaging/windows/backcord.rc").expect("packaging/windows/backcord.rc");
+    fs::write(&script, format!("{icon}\n{}", version_script())).expect("the resource script");
+    // The script names only the files in the folder it's compiled in, so it
+    // needs no preprocessor.
     let status = match Command::new("llvm-rc")
         .current_dir("packaging/windows")
         .args(["-no-preprocess", "-FO"])
         .arg(&resources)
-        .arg("backcord.rc")
+        .arg(&script)
         .status()
     {
         Ok(status) => status,
@@ -120,7 +181,7 @@ fn windows_icon() {
                 .current_dir("packaging/windows")
                 .args(["/fo"])
                 .arg(&resources)
-                .arg("backcord.rc")
+                .arg(&script)
                 .status()
                 .unwrap_or_else(|error| panic!("could not run the Windows SDK's rc.exe: {error}"))
         }

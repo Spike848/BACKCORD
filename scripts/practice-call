@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# The practice call, repeated for MINUTES (60 by default) and written down:
+# two people who talk, film and stream over bad lines
+# (crates/backcord-discord/tests/voice_bench/practice.rs) for that long, then
+# a call on testing/fake_discord.ts that Discord drops, moves and takes away
+# (backcord-core's discord_voice::tests::a_practice_call_goes_on_whatever_discord_does)
+# for as long again. The report, a table of each with a row per round, goes in
+# target/practice-call/DATE.md; docs/client/tests.md says what it holds.
+# Exits with 1, the report saying why, when a round goes wrong.
+# It uses no microphone, camera, speakers or Discord.
+# Usage: scripts/practice-call [MINUTES]
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+# Without Nix, it uses the tools already installed.
+if [[ -z "${IN_NIX_SHELL:-}" ]] && command -v nix >/dev/null; then
+  exec nix develop path:./nix --command "$0" "$@"
+fi
+
+export BACKCORD_PRACTICE_MINUTES=${1:-60} BACKCORD_PRACTICE_REPORT
+if ! [[ $BACKCORD_PRACTICE_MINUTES =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+  sed -n 's/^# Usage/Usage/p' "$0" >&2
+  exit 2
+fi
+mkdir -p target/practice-call
+BACKCORD_PRACTICE_REPORT=$PWD/target/practice-call/$(date +%Y%m%d-%H%M%S).md
+report=$BACKCORD_PRACTICE_REPORT
+log=${report%.md}.log
+failed=
+
+{
+  echo "# Practice call, $(date '+%F %T')"
+  echo
+  echo "Commit $(git rev-parse --short HEAD 2>/dev/null || echo unknown), $BACKCORD_PRACTICE_MINUTES minutes each half."
+  echo
+  echo "## Two people"
+  echo
+  echo "How long the sound took to come back, in milliseconds, and what the process held after."
+  echo
+} >"$report"
+# Runs one half, its output in the log given first, and says how it went.
+half() {
+  local log=$1
+  shift
+  if "$@" >"$log" 2>&1; then
+    printf '\nEvery round went well.\n' >>"$report"
+  else
+    failed=1
+    printf '\nIt went wrong; the whole output is in %s:\n\n' "${log##*/}" >>"$report"
+    { grep -A3 'panicked at' "$log" || tail -20 "$log"; } | sed 's/^/    /' >>"$report"
+  fi
+}
+
+half "$log" cargo test --locked --profile fast -p backcord-discord --test voice_bench -- --nocapture practice::
+printf '\n## With Discord'"'"'s gateway\n\nHow long until Bob was heard again.\n\n' >>"$report"
+half "${log%.log}-gateway.log" scripts/test-fake-discord a_practice_call_goes_on_whatever_discord_does
+
+cat "$report"
+echo "The report: $report"
+[[ -z $failed ]]

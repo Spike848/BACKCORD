@@ -8,7 +8,7 @@ use crate::widgets::scroll_view;
 use std::sync::Arc;
 
 use backcord_core::{
-    stream_worker::Source,
+    stream_worker::{Rehearsal, Source},
     voice::{Command, Resolution, StreamQuality},
 };
 use iced::{
@@ -61,12 +61,77 @@ impl StreamMode {
 
     fn name(self) -> &'static str {
         match self {
-            Self::Gaming => tr("Gaming"),
+            Self::Gaming => tr("Game"),
             Self::Screenshare => tr("Screenshare"),
             Self::Custom => tr("Custom"),
         }
     }
 }
+
+/// What's shown, for a click to choose the whole quality of: the size, the
+/// frame rate and the encoder's effort. The bitrate's cap stays the one
+/// the size has, or Stream Bitrate's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    Game,
+    Film,
+    Text,
+}
+
+impl Preset {
+    const ALL: [Self; 3] = [Self::Game, Self::Film, Self::Text];
+
+    /// Its resolution, frames a second, and whether it's "Higher quality",
+    /// which a game doesn't spare the processor for.
+    fn choices(self) -> (Resolution, u32, bool) {
+        match self {
+            Self::Game => (Resolution::P1080, 60, false),
+            Self::Film => (Resolution::P1080, 30, true),
+            Self::Text => (Resolution::Source, 15, true),
+        }
+    }
+
+    /// The preset `quality` is, whether chosen here or in the gear.
+    fn of(quality: StreamQuality) -> Option<Self> {
+        let now = (quality.resolution, quality.fps, quality.high_quality);
+        Self::ALL.into_iter().find(|preset| preset.choices() == now)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Game => tr("Game"),
+            Self::Film => tr("Film"),
+            Self::Text => tr("Text"),
+        }
+    }
+
+    fn tip(self) -> &'static str {
+        match self {
+            Self::Game => tr("1080p, 60 fps, light on the computer"),
+            Self::Film => tr("1080p, 30 fps, sharper picture"),
+            Self::Text => tr("The screen's own size, 15 fps, sharper picture"),
+        }
+    }
+}
+
+/// The encoder tried before going live, at the quality and with the source
+/// chosen: choosing others lets go of it.
+#[derive(Default)]
+pub enum Trial {
+    #[default]
+    Untried,
+    /// Under way; it stops as this goes.
+    Running {
+        /// Held, never read: it calls the trial off when dropped.
+        _calls_off: iced::task::Handle,
+    },
+    /// How fast it went, or why it couldn't.
+    Tried(Result<Rehearsal, String>),
+}
+
+/// What a trial was of: the window's listing, the source picked and the
+/// quality.
+pub type TrialOf = (u64, usize, StreamQuality);
 
 use super::quality::resolution_name;
 
@@ -94,6 +159,8 @@ pub struct Share {
     pub in_server: bool,
     /// Taking the shown tab's pictures, which stops as this goes.
     pub glancing: Option<iced::task::Handle>,
+    /// "Try the encoder", as far as it is.
+    pub trial: Trial,
 }
 
 impl Share {
@@ -143,6 +210,11 @@ pub enum ShareEvent {
     Resolution(Resolution),
     Fps(u32),
     HighQuality,
+    /// A preset's whole quality.
+    Preset(Preset),
+    /// "Try the encoder", and what came of it.
+    Rehearse,
+    Rehearsed(TrialOf, Result<Rehearsal, String>),
     /// Show the cursor in what's shared, or not.
     Cursor,
     /// "Hide stream preview", ticked or not: the account's setting.
@@ -252,7 +324,70 @@ fn glance(ids: Vec<u64>, windows: Vec<u64>) -> Task<Message> {
     })
 }
 
+/// Tries the encoder as if going live with `source` at the quality in
+/// `of`, in a worker that ends once the task is let go of.
+fn rehearse(of: TrialOf, source: Source) -> Task<Message> {
+    // The worker starts as the task runs, not as it's made.
+    Task::done(source).then(move |source| {
+        let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
+        std::thread::spawn(move || {
+            if let Some(told) = rehearsed(source, of.2, &|| sender.is_closed()) {
+                sender.unbounded_send(told).ok();
+            }
+        });
+        Task::run(receiver, move |told| {
+            share_message(ShareEvent::Rehearsed(of, told))
+        })
+    })
+}
+
+/// What the worker trying the encoder says; none once the window is `gone`.
+fn rehearsed(
+    source: Source,
+    quality: StreamQuality,
+    gone: &dyn Fn() -> bool,
+) -> Option<Result<Rehearsal, String>> {
+    use backcord_core::stream_worker::{Report, Worker};
+    use tokio::sync::mpsc::error::TryRecvError;
+    let (_worker, mut reports) = match Worker::rehearse(source, quality) {
+        Ok(started) => started,
+        Err(error) => return Some(Err(format!("{error:#}"))),
+    };
+    while !gone() {
+        let ended = match reports.try_recv() {
+            Ok(Report::Rehearsed(rehearsal)) => return Some(Ok(rehearsal)),
+            Ok(Report::Ended { error }) => error,
+            Ok(_) => continue,
+            Err(TryRecvError::Empty) => {
+                std::thread::sleep(GLANCE_LOOK);
+                continue;
+            }
+            Err(TryRecvError::Disconnected) => None,
+        };
+        return Some(Err(
+            ended.unwrap_or_else(|| "The encoder stopped unexpectedly.".to_owned())
+        ));
+    }
+    None
+}
+
 pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Message> {
+    // Of another quality or source, a trial says nothing any more.
+    if matches!(
+        event,
+        ShareEvent::Pick(_)
+            | ShareEvent::Tab(_)
+            | ShareEvent::FileChosen(_, Some(_))
+            | ShareEvent::Mode(_)
+            | ShareEvent::Resolution(_)
+            | ShareEvent::Fps(_)
+            | ShareEvent::HighQuality
+            | ShareEvent::Preset(_)
+            | ShareEvent::Cursor
+    ) && let Some(share) = &mut app.call.share
+    {
+        share.trial = Trial::Untried;
+    }
     match event {
         ShareEvent::Listed(count, listing) => {
             // Only the listing the window waits for, in a call.
@@ -306,6 +441,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 notify: app.call.notify_friends,
                 in_server,
                 glancing: None,
+                trial: Trial::Untried,
             };
             // The first tab with something in it, its first chosen.
             share.tab = [ShareTab::Applications, ShareTab::Screens, ShareTab::Devices]
@@ -428,6 +564,40 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
         ShareEvent::HighQuality => {
             if let Some(share) = &mut app.call.share {
                 share.quality.high_quality = !share.quality.high_quality;
+            }
+        }
+        ShareEvent::Preset(preset) => {
+            if let Some(share) = &mut app.call.share {
+                let (resolution, fps, high_quality) = preset.choices();
+                share.quality = StreamQuality {
+                    resolution,
+                    fps,
+                    high_quality,
+                    ..share.quality
+                };
+            }
+        }
+        ShareEvent::Rehearse => {
+            let count = app.call.listings;
+            if let Some(share) = &mut app.call.share
+                && !matches!(share.trial, Trial::Running { .. })
+            {
+                let source = share.sources.get(share.pick).cloned();
+                let of = (count, share.pick, share.quality);
+                let (task, handle) = rehearse(of, source.unwrap_or(Source::Screen)).abortable();
+                share.trial = Trial::Running {
+                    _calls_off: handle.abort_on_drop(),
+                };
+                return task;
+            }
+        }
+        ShareEvent::Rehearsed(of, told) => {
+            let count = app.call.listings;
+            if let Some(share) = &mut app.call.share
+                && matches!(share.trial, Trial::Running { .. })
+                && of == (count, share.pick, share.quality)
+            {
+                share.trial = Trial::Tried(told);
             }
         }
         ShareEvent::Cursor => {
@@ -630,10 +800,14 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
         let quality = share.quality;
         foot = foot.push(
             column![
-                text(StreamMode::of(quality).name())
-                    .size(16)
-                    .font(BOLD)
-                    .color(theme.text),
+                text(match Preset::of(quality) {
+                    // The other two are the modes' own.
+                    Some(Preset::Film) => Preset::Film.name(),
+                    _ => StreamMode::of(quality).name(),
+                })
+                .size(16)
+                .font(BOLD)
+                .color(theme.text),
                 text(backcord_iced_kit::i18n::t(format!(
                     "{} \u{b7} {} fps",
                     resolution_name(quality.resolution),
@@ -747,11 +921,15 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
                 .icon(Icon::ScreenShare, 18, crate::theme::rgb(theme.on_accent)),
         ),
     );
-    let body = column![tabs, grid, foot]
+    let mut body = column![tabs, grid]
         .spacing(16)
         .padding(16)
         .width(width)
         .height(height);
+    if !share.switching {
+        body = body.push(comforts(ctx, share));
+    }
+    let body = body.push(foot);
     let panel = theme.panel;
     let edge = theme.line;
     let body = container(body).style(move |_| crate::style::panel(panel, edge, 12.0));
@@ -772,6 +950,113 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
             .align_y(Alignment::End),
     ]
     .into()
+}
+
+/// Over the foot: the presets, "Try the encoder", and what came of trying.
+fn comforts<'a>(ctx: crate::ctx::Ctx<'a>, share: &Share) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let current = Preset::of(share.quality);
+    let mut line = row![].spacing(8).align_y(Alignment::Center);
+    for preset in Preset::ALL {
+        let chosen = current == Some(preset);
+        let (lit, hover) = (
+            if chosen { theme.accent } else { theme.raised },
+            theme.hover,
+        );
+        let ink = if chosen { theme.on_accent } else { theme.text };
+        let message = share_message(ShareEvent::Preset(preset));
+        let face = button(text(preset.name()).size(14).font(SEMIBOLD).color(ink))
+            .padding([5, 12])
+            .on_press(message.clone())
+            .style(move |_, status| button::Style {
+                background: Some(
+                    if !chosen && controls::lights(status) {
+                        hover
+                    } else {
+                        lit
+                    }
+                    .into(),
+                ),
+                border: crate::style::round(6),
+                ..Default::default()
+            });
+        let keys = press(
+            preset.name(),
+            Role::Option { chosen },
+            theme.text,
+            Some(message),
+        );
+        line = line.push(
+            iced::widget::tooltip(
+                keys.round(6.0, -1.0).wrap(face),
+                controls::tip(theme, preset.tip()),
+                iced::widget::tooltip::Position::Top,
+            )
+            .gap(6),
+        );
+    }
+    let running = matches!(share.trial, Trial::Running { .. });
+    line = line.push(
+        controls::action(
+            theme,
+            if running {
+                tr("Trying the encoder…")
+            } else {
+                tr("Try the encoder")
+            },
+            controls::Kind::Ghost,
+            (!running).then(|| share_message(ShareEvent::Rehearse)),
+        )
+        .small(),
+    );
+    let mut all = column![line.wrap().vertical_spacing(8)].spacing(6);
+    if let Trial::Tried(told) = &share.trial {
+        let ink = if matches!(told, Ok(made) if made.fps >= share.quality.fps) {
+            theme.secondary
+        } else {
+            theme.text
+        };
+        all = all.push(
+            text(trial_words(told, share.quality.fps))
+                .size(13)
+                .color(ink),
+        );
+        if told.is_ok() {
+            all = all.push(
+                text(tr(
+                    "Only the encoder was tried: your upload is measured once you're live, and the quality follows it.",
+                ))
+                .size(12)
+                .color(theme.muted),
+            );
+        }
+    }
+    all.into()
+}
+
+/// What trying the encoder for `fps` frames a second came to.
+fn trial_words(told: &Result<Rehearsal, String>, fps: u32) -> String {
+    let made = match told {
+        Ok(made) => made,
+        Err(why) => {
+            return backcord_iced_kit::i18n::t(format!("The encoder couldn't be tried: {why}"));
+        }
+    };
+    let words = [
+        backcord_iced_kit::i18n::t(backcord_core::call_details::encoder(&made.engine)),
+        made.fps.to_string(),
+        format!("{}×{}", made.width, made.height),
+        fps.to_string(),
+    ];
+    // Going live, the capture and whatever is shared take their part too.
+    let said = if made.fps < fps {
+        "With a test picture, {} made {} fps at {}: too few for {} fps. Choose a lower quality."
+    } else if made.fps * 2 < fps * 3 {
+        "With a test picture, {} made {} fps at {}: little room over {} fps while the computer is busy."
+    } else {
+        "With a test picture, {} made {} fps at {}: enough for {} fps."
+    };
+    backcord_iced_kit::i18n::tf(said, &words)
 }
 
 /// The gear's menu: the stream's mode, its resolution and frame rate, and

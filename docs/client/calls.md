@@ -110,7 +110,16 @@ The call's views and what they do are in `call/`.
   account's live screen says "Your network is reducing the stream's
   quality" while the uplink's estimate is under 80% of the bitrate aimed
   for, and "Hardware encoding unavailable" while it's encoded on the CPU
-  though Settings choose the GPU's encoder (`sending_info`). Under the
+  though Settings choose the GPU's encoder (`sending_info`). With Show what
+  limits my stream (`stream_limit_line`, Settings › Voice & Video, off
+  unless turned on) it also says, in white, what holds its quality back now
+  (`backcord_core::stream_limit`, from figures the details have anyway):
+  the processor or the graphics card, when converting and encoding a frame
+  take 90% of the time until the next; the connection, when the bitrate is
+  held under 90% of its cap, the picture uses it, and the uplink backed off
+  or was estimated so low, in place of the network's notice; or a viewer's
+  device, when someone watches and Discord chose a lesser codec than the
+  best offered. Under the
   pointer, each says its size, frame rate and codec, as the details
   measure them; the details are read each second while a stream is
   watched or shared, or a tile is under the pointer. With no tile under it,
@@ -251,6 +260,8 @@ The call's views and what they do are in `call/`.
   changed; before Windows 11, which frames in yellow what's captured, once
   alone), the
   system's own dialog where the portal picks, and the cameras, then the
+  Game, Film and Text presets and Try the encoder (see
+  [Go Live](../discord/go-live.md)), then the
   stream's mode and its gear, whose compact quality picker
   (`call/popups/quality.rs`, the camera menu's too) shows the resolutions,
   144p to 1080p and the source, as two rows of small buttons and the frame
@@ -357,7 +368,8 @@ The call's views and what they do are in `call/`.
   account card's arrows do, and its volume's slider, the device menus' own
   (`popups::device::volume_slider`, kept as the drag lets go).
 - The dock says why the call's microphone gives nothing, or that noise
-  suppression is too much for the computer (`call/microphone_notice.rs`, see
+  suppression is too much for the computer, or, where that's turned on, that
+  the voice sent distorts (`call/microphone_notice.rs`, see
   [Voice](../voice.md#microphone-test)). Unmuting while a server mutes or
   deafens this account says so in the window's notice.
 - A new audio device (`call/new_device.rs`): over the dock, at the top
@@ -375,7 +387,9 @@ The call's views and what they do are in `call/`.
   aren't offered; a microphone and speakers on one sound card (Windows'
   adapter, PulseAudio's card) come as one, named by the card on Windows
   and by the words their names share on Linux; an offer whose device is
-  unplugged goes. The device menus, once listed, list again.
+  unplugged goes. The device menus, once listed, list again. With an order of
+  devices in Voice & Video, the best one connected is taken instead, and
+  nothing is asked of that kind (see [voice](../voice.md#devices-plugged-in)).
 - The connection's details (`call/details.rs`): once the call measures
   its connection, its signal (the
   dock's, and the header's in the call's conversation) shows the last ping
@@ -951,7 +965,11 @@ where logind doesn't answer.
   as `Heard::Thumbar`.
 - Place Sounds and Trophies are in `sound_extras.rs` too: a notification plays the
   sound kept for its author (`backcord_core::last_notified`), else its
-  channel's, else its server's; trophies count in `mq7_text`.
+  channel's, else its server's; trophies count in `mq7_text`. A person's Join
+  Sound is kept there too, as `sound:join:<user>`: a file, or one of
+  BACKCORD's sounds (`=mention`). `sound_extras::joined` follows who's in the
+  call while someone has one, and it plays in place of the usual join sound,
+  at its volume and only where that one would play.
 
 ## The web_extras plug-ins
 

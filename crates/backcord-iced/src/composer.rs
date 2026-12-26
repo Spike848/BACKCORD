@@ -2717,6 +2717,7 @@ mod tests {
     /// window drawn.
     #[test]
     fn a_queues_countdown_draws_only_its_words() {
+        crate::tests::install_fonts();
         let until = SystemTime::now() + Duration::from_secs(90);
         let words = counting(until, "2 queued · ".to_owned(), String::new());
         let words: Element<'static, Message> = words.into();

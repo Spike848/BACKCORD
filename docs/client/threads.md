@@ -73,6 +73,8 @@ into view, tells the core which of its messages show, and its composer
 (`thread::SideComposer`) has its own draft, reply bar (rising in as the
 channel's does), files and Send.
 Closing it, or the core letting go of it, drops its rows.
+[Side by Side](../split-chat.md) keeps a whole channel or DM in the same
+place, with the same rows and composer.
 
 Keys nothing took (`composer::type_anywhere`) go on the end of the
 composer written in last, the

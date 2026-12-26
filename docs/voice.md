@@ -59,6 +59,15 @@ start. Each device says the sound card it's on (Windows' adapter name,
 PulseAudio's card index), so a headset's microphone and speakers come as
 one. Tests list nothing.
 
+With an order of devices (Voice & Video in Advanced mode, Device order:
+`microphone_order` and `speaker_order` in `layout.json`, each device's id
+and name, empty unless set, and never in a settings backup, as they're this
+computer's), nothing is asked for that kind: at the first listing, and as one
+of the kind comes or goes, the first of the order that's connected is taken
+(`call::new_device::taken`), known by its id or else by its name, as another
+USB port gives another id. A device chosen by hand stays until then, and so
+does the one in use where none of the order is connected.
+
 ## Microphone test
 
 Settings › Voice & Video has Discord's mic test, wherever Discord voice
@@ -99,6 +108,14 @@ Stopped after a second of speech or more, the test says what it heard
 noise behind it with no suppression on, with a button that sets the
 microphone's volume or turns noise suppression on.
 
+Under it, in Advanced mode, Hear the difference (`noise_trial.rs`) records 5
+seconds of the microphone as it comes, on a click alone, and plays them
+through DeepFilterNet, RNNoise or neither, each at the strength chosen and
+the speakers' volume, cleaned as it plays. The recording (480 KB) stays in
+memory and goes with Delete recording, as the page or Settings are left, as
+BACKCORD locks and as a call begins: it works outside calls. Echo reduction,
+the gate and the effects aren't in it.
+
 In a call the microphone's thread looks for the same causes: 5 seconds of
 nothing at all and Windows is asked, every 3 seconds, whether it mutes the
 microphone; where it doesn't, 15 seconds count as a hardware switch or no
@@ -106,6 +123,13 @@ input. A microphone that came back by itself from a silence of 0.2 to 5
 seconds has a noise gate of its own, and isn't taken for a switched-off one for
 the rest of the call, muted meanwhile or not. The dock says why (`call/microphone_notice.rs`) until the microphone gives something
 or Dismiss is pressed.
+
+With Tell me when my voice distorts (`clip_hint`, Advanced mode, off unless
+turned on) the dock also says when the voice sent keeps reaching full scale,
+as it comes from the microphone or once turned up: about 0.12 s of 10 ms
+blocks within some 4 s, only while the gate sends, and for 20 s after. It
+never plays a sound, isn't said while muted, and Dismiss puts it away for the
+call. Off, nothing is looked at.
 
 ## Attenuation
 
@@ -374,7 +398,7 @@ place of some of Discord's: choosing a file for a sound while Discord's play
 makes a new preset, named Preset 1 and so on, and New preset copies the one
 playing. A file chosen, MP3, Ogg or WAV up to 4 MB that BACKCORD can decode, is
 copied into `sounds/` as `chosen-<time>`, so moving the original changes
-nothing; a copy neither a preset nor Place Sounds chooses any more, after a preset is deleted or a
+nothing; a copy neither a preset nor Place Sounds (join sounds included) chooses any more, after a preset is deleted or a
 sound goes back to Discord's, is deleted. A chosen file that won't play falls
 back to Discord's. `layout.json` keeps the presets (`sound_presets`, each a
 name and its files with the names they had) and the one playing

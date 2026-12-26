@@ -776,6 +776,9 @@ impl App {
         crate::playback::volume_sync(self);
         crate::header_popovers::popovers_sync(self);
         crate::search::search_sync(self);
+        crate::bookmark_shelf::sync(self);
+        crate::media_wall::wall_sync(self);
+        crate::missed::missed_sync(self);
         tasks.push(crate::forum::forum_sync(self));
         self.modal.sync(self.client.state(), &self.theme);
         tasks.push(crate::menus::menu_apps_sync(self));
@@ -1605,6 +1608,14 @@ impl App {
             want(Some(&url));
         }
         if let Some(url) = self.icon.as_ref().map(|icon| icon.url.clone()) {
+            want(Some(&url));
+        }
+        // The media wall's near the view, asked for again after the window
+        // was away, and What did I miss's cards'.
+        for url in &self.media_wall.near {
+            want(Some(url));
+        }
+        for url in crate::missed::pictures(self) {
             want(Some(&url));
         }
         // The Shop's page names its own.

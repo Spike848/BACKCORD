@@ -1,12 +1,14 @@
 //! What Settings' Accessibility keeps, applied: reduced motion and high
 //! contrast (the system's own choice until one is made here), the colours'
-//! saturation, where role colours show, underlined links, marks on the
-//! switches and the space between groups of messages. The page is
+//! saturation, Colour-blind mode, the easy-reading face, where role colours
+//! show, underlined links, marks on the switches and the space between
+//! groups of messages. The page is
 //! `settings/pages/accessibility.rs`; docs/client/settings.md describes it.
 
 use std::cell::Cell;
 
-use backcord_iced_kit::{access as kit, theme::Theme, widgets::motion};
+use backcord_core::chat::Presence;
+use backcord_iced_kit::{access as kit, fonts::UiFace, theme::Theme, widgets::motion};
 use iced::{
     Color, Element,
     widget::{Space, container},
@@ -130,12 +132,61 @@ pub fn apply(prefs: &Prefs) {
     motion::set_reduce_motion(still(prefs));
     kit::set_underline_links(prefs.underline_links == Some(true));
     kit::set_switch_marks(prefs.switch_marks == Some(true));
+    kit::set_colour_safe(prefs.colour_blind == Some(true));
     kit::set_saturation(prefs.saturation.unwrap_or(100));
     ROLES.set(RoleColours::of(prefs.role_colours));
     CONTRAST.set(contrast(prefs));
     GROUPS.set(GROUP_GAPS[group_choice(prefs)]);
     LISTS.set(LIST_ROOM[list_choice(prefs)]);
     NOTICE.set(NOTICE_SECONDS[notice_choice(prefs)]);
+}
+
+/// Colour-blind mode's colours, of Okabe and Ito's palette, whose every pair
+/// differs with any kind of colour blindness: what's well or added, idle,
+/// do not disturb or removed, and what's too loud.
+const SAFE_GOOD: u32 = 0x56b4e9;
+const SAFE_IDLE: u32 = 0xf0e442;
+const SAFE_DND: u32 = 0xd55e00;
+const SAFE_LOUD: u32 = 0xe69f00;
+
+/// `theme` with the colours that tell things apart by green, yellow and red
+/// in Colour-blind mode's.
+fn colour_safe(theme: &mut Theme) {
+    let [good, idle, dnd, loud] =
+        [SAFE_GOOD, SAFE_IDLE, SAFE_DND, SAFE_LOUD].map(|rgb| crate::style::seen(theme, rgb));
+    theme.live = good;
+    theme.code_added = good;
+    theme.idle = idle;
+    theme.dnd = dnd;
+    theme.code_removed = dnd;
+    theme.loud = loud;
+}
+
+/// A presence as a character, where it's written rather than drawn: a dot
+/// for each, or in Colour-blind mode the shape Discord's dots have.
+pub fn presence_mark(presence: Option<Presence>) -> &'static str {
+    if !kit::colour_safe() {
+        return "●";
+    }
+    match presence {
+        Some(Presence::Online | Presence::Mobile) => "●",
+        Some(Presence::Idle) => "◐",
+        Some(Presence::DoNotDisturb) => "⊖",
+        Some(Presence::Offline) | None => "○",
+    }
+}
+
+/// The easy-reading face, while it's chosen: Open Sans, whose letters are
+/// wide open and hard to take for one another, which BACKCORD has for one of
+/// its themes. The Terminal theme keeps its own, which its lines are drawn
+/// with.
+pub fn face(prefs: &Prefs, theme: &str) -> Option<UiFace> {
+    (prefs.easy_font == Some(true) && theme != "terminal").then_some(UiFace::Aero)
+}
+
+/// The chat's colour in `theme`, one not shown yet, as it will be.
+pub fn theme_ground(theme: &Theme) -> Color {
+    kit::soften(theme.chat)
 }
 
 /// What a list's row is taller by, as its density is chosen.
@@ -239,13 +290,17 @@ fn towards(color: Color, to: Color, by: f32) -> Color {
     }
 }
 
-/// `theme` as Accessibility has it: less saturated, and with High
-/// contrast its inks and lines plainer against their grounds.
+/// `theme` as Accessibility has it: in Colour-blind mode's colours, less
+/// saturated, and with High contrast its inks and lines plainer against
+/// their grounds.
 pub fn theme(mut theme: Theme) -> Theme {
     follow(&theme);
     let contrast = CONTRAST.get();
-    if !contrast && kit::saturation() >= 100 {
+    if !contrast && !kit::colour_safe() && kit::saturation() >= 100 {
         return theme;
+    }
+    if kit::colour_safe() {
+        colour_safe(&mut theme);
     }
     softened(&mut theme);
     if contrast {
@@ -336,6 +391,53 @@ mod tests {
         assert_eq!(role(red), None);
         assert!(role_dot(red).is_none());
         apply(&Prefs::default());
+    }
+
+    #[test]
+    fn colour_blind_mode_changes_the_telling_colours_and_only_while_on() {
+        let plain = Theme::new("test", true).worked_out();
+        let on = |saturation| Prefs {
+            colour_blind: Some(true),
+            saturation,
+            ..Prefs::default()
+        };
+        apply(&Prefs::default());
+        assert_eq!(theme(plain.clone()), plain);
+        let every = [
+            Presence::Online,
+            Presence::Idle,
+            Presence::DoNotDisturb,
+            Presence::Offline,
+        ];
+        assert!(every.iter().all(|each| presence_mark(Some(*each)) == "●"));
+        apply(&on(None));
+        let safe = theme(plain.clone());
+        assert_eq!(safe.live, crate::style::hex(SAFE_GOOD));
+        assert_eq!(crate::style::good(&safe), safe.live);
+        assert_eq!(crate::style::green(&safe, 0x23_a5_5a), safe.live);
+        assert_eq!(safe.text, plain.text);
+        assert_eq!(safe.chat, plain.chat);
+        // Told apart by light alone too, with no colour left.
+        apply(&on(Some(0)));
+        let grey = theme(plain);
+        assert!(grey.idle.r - grey.live.r > 0.1 && grey.live.r - grey.dnd.r > 0.1);
+        let marks: std::collections::HashSet<_> = every
+            .iter()
+            .map(|each| presence_mark(Some(*each)))
+            .collect();
+        assert_eq!(marks.len(), every.len(), "a shape each");
+        apply(&Prefs::default());
+    }
+
+    #[test]
+    fn the_easy_face_is_off_by_default_and_leaves_the_terminal_its_own() {
+        assert_eq!(face(&Prefs::default(), "discord"), None);
+        let easy = Prefs {
+            easy_font: Some(true),
+            ..Prefs::default()
+        };
+        assert_eq!(face(&easy, "discord"), Some(UiFace::Aero));
+        assert_eq!(face(&easy, "terminal"), None);
     }
 
     #[test]

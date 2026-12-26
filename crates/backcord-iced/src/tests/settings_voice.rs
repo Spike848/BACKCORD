@@ -269,6 +269,10 @@ fn a_recorded_push_to_talk_key_is_named_and_kept() {
 fn keybinds_are_added_chosen_recorded_and_removed() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Keybinds);
+    // The page's list of the window's own shortcuts names Toggle Deafen too:
+    // searched for nothing it has, so what shows is the person's keybinds'.
+    let _ = app.update(Message::Settings(Event::ShortcutSearch("zzqx".into())));
+    assert!(!shows(&app, "Toggle Deafen"));
     assert!(shows(&app, "Add a Keybind"));
     interact(&mut app, |ui| {
         ui.click("Add a Keybind").expect("the button");
@@ -459,6 +463,128 @@ fn the_dock_says_what_is_wrong_with_the_calls_microphone() {
         ui.click("Use RNNoise").expect("the lighter one");
     });
     assert_eq!(app.layout.voice.noise_suppression, Suppressor::RNNoise);
+}
+
+/// The voice sent distorting: the dock says so while unmuted, until
+/// dismissed, and what looks for it is off until its switch is on.
+#[test]
+fn the_dock_says_when_the_voice_sent_distorts() {
+    let (mut app, folder) = preview();
+    let _volumes = crate::layout::tests::hold_volumes();
+    assert!(!app.layout.voice.clip_hint, "off unless turned on");
+    in_a_call(&mut app, false);
+    let loud = "Your voice is too loud, and distorts.";
+    change(&mut app, |state| state.voice.clipping = true);
+    assert!(shows(&app, loud));
+    change(&mut app, |state| state.voice.muted = true);
+    assert!(!shows(&app, loud), "muted, nobody hears it");
+    change(&mut app, |state| state.voice.muted = false);
+    let _ = app.update(Message::Call(crate::call::Event::Microphone(
+        crate::call::microphone_notice::Event::Dismiss,
+    )));
+    assert!(!shows(&app, loud));
+    // Its switch is in Voice & video.
+    open(&mut app, Section::Voice);
+    let _ = app.update(Message::Settings(Event::Voice(VoiceEvent::ClipHint(true))));
+    assert!(backcord_core::volume::clip_hint());
+    assert_eq!(stored(&folder)["clip_hint"], true);
+    let _ = app.update(Message::Settings(Event::Voice(VoiceEvent::ClipHint(false))));
+    assert!(!backcord_core::volume::clip_hint());
+}
+
+/// The order of devices, in advanced mode: those listed are added, moved
+/// and removed, the system's default can't be, and it's kept; one that
+/// isn't connected stays, saying so.
+#[test]
+fn devices_are_ranked_in_voice_settings() {
+    use crate::settings::{Drop, voice::comforts::Order};
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Voice);
+    assert!(!shows(&app, "DEVICE ORDER"), "simplified");
+    let voice = |event| Message::Settings(Event::Voice(event));
+    let _ = app.update(voice(VoiceEvent::Advanced(true)));
+    let device = |id: &str, name: &str| voice::Device {
+        id: id.into(),
+        name: name.into(),
+    };
+    change(&mut app, |state| {
+        state.voice.microphones = vec![
+            device("name:default: Desk Mic", "default: Desk Mic"),
+            device("desk", "Desk Mic"),
+            device("headset", "Headset"),
+        ];
+    });
+    assert!(shows(&app, "DEVICE ORDER"));
+    let order = |change| voice(VoiceEvent::Order(Drop::Microphone, change));
+    let _ = app.update(order(Order::Add(1)));
+    let _ = app.update(order(Order::Add(2)));
+    let _ = app.update(order(Order::Add(2)));
+    let ids = |app: &App| -> Vec<String> {
+        let order = &app.layout.voice.microphone_order;
+        order.iter().map(|ranked| ranked.id.clone()).collect()
+    };
+    assert_eq!(ids(&app), ["desk", "headset"], "each once");
+    assert!(shows(&app, "1. Desk Mic"));
+    let _ = app.update(order(Order::Up(1)));
+    assert_eq!(ids(&app), ["headset", "desk"]);
+    let _ = app.update(order(Order::Up(0)));
+    let _ = app.update(order(Order::Down(1)));
+    assert_eq!(ids(&app), ["headset", "desk"], "the ends stay");
+    assert_eq!(stored(&folder)["microphone_order"][0]["id"], "headset");
+    change(&mut app, |state| {
+        state
+            .voice
+            .microphones
+            .retain(|device| device.id != "headset");
+    });
+    assert!(shows(&app, "1. Headset (not connected)"));
+    let _ = app.update(order(Order::Remove(0)));
+    assert_eq!(ids(&app), ["desk"]);
+    assert!(app.layout.voice.speaker_order.is_empty());
+}
+
+/// Hear the difference records on a click alone, plays through one
+/// suppressor at a time, and lets go of the recording as a call begins or
+/// the page is left.
+#[test]
+fn a_recording_is_heard_through_each_suppressor() {
+    use backcord_core::{noise::Suppressor, noise_trial::State};
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Voice);
+    let voice = |event| Message::Settings(Event::Voice(event));
+    let _ = app.update(voice(VoiceEvent::Advanced(true)));
+    let state = |app: &App| {
+        let settings = app.win.settings.get()?;
+        Some(settings.voice.trial.as_ref()?.state())
+    };
+    assert!(shows(&app, "HEAR THE DIFFERENCE"));
+    assert_eq!(state(&app), None, "nothing records by itself");
+    assert!(shows(&app, "Record 5 seconds"));
+    let _ = app.update(voice(VoiceEvent::RecordTrial));
+    assert_eq!(state(&app), Some(State::Ready), "no device in the tests");
+    assert!(shows(&app, "Record again"));
+    let _ = app.update(voice(VoiceEvent::PlayTrial(0)));
+    assert_eq!(state(&app), Some(State::Playing(Suppressor::DeepFilterNet)));
+    assert!(crate::settings::mic_testing(
+        app.win.settings.get().expect("open")
+    ));
+    let _ = app.update(voice(VoiceEvent::PlayTrial(2)));
+    assert_eq!(state(&app), Some(State::Playing(Suppressor::Off)));
+    let _ = app.update(voice(VoiceEvent::PlayTrial(2)));
+    assert_eq!(state(&app), Some(State::Ready), "again, it stops");
+    in_a_call(&mut app, true);
+    assert_eq!(state(&app), None, "a call begins");
+    let _ = app.update(voice(VoiceEvent::RecordTrial));
+    assert_eq!(state(&app), None, "not in one");
+    app.client
+        .dispatch(backcord_core::application::Action::Voice(
+            voice::Command::Leave,
+        ));
+    let _ = app.sync();
+    let _ = app.update(voice(VoiceEvent::RecordTrial));
+    assert_eq!(state(&app), Some(State::Ready));
+    let _ = app.update(Message::Settings(Event::Open(Section::Messages)));
+    assert_eq!(state(&app), None, "the page is left");
 }
 
 /// The automatic sensitivity is on until one is chosen, the input profiles

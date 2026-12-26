@@ -237,6 +237,9 @@ pub enum MenuAct {
     /// Remind Me and Edit Reminder, their times (`reminders.rs`) by the
     /// row's `key`, and Remove Reminder.
     Remind,
+    /// Pin for Me's row, its list of pins and a bookmark's folders, by the
+    /// row's `key` (`bookmark_shelf.rs`).
+    BookmarkShelf,
     CopyLink,
     CopyId,
     Delete,
@@ -948,6 +951,11 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             state.reminder(&message.item).is_some(),
         ));
     }
+    if backcord_core::extras::pin_for_me() && state.pins_message_for_me(&message.item) {
+        rows.push(crate::bookmark_shelf::message_row(
+            state.bookmarks.shelf.pinned(&message.item),
+        ));
+    }
     let link = state.message_link(&message.item);
     if link.is_some() {
         rows.push(row(
@@ -1501,6 +1509,10 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             let item = menu.item.clone().unwrap_or_default();
             Task::batch([focus, crate::reminders::choose(app, item, &row.key)])
         }
+        MenuAct::BookmarkShelf => {
+            let item = menu.item.clone().unwrap_or_default();
+            Task::batch([focus, crate::bookmark_shelf::choose(app, item, &row.key)])
+        }
         MenuAct::RemoveReactions => {
             let item = menu.item.clone().unwrap_or_default();
             app.client.dispatch(Action::AskAboutMessage {
@@ -2045,6 +2057,7 @@ pub fn act(
         | MenuAct::VcTools
         | MenuAct::RemoveReactions
         | MenuAct::Remind
+        | MenuAct::BookmarkShelf
         // A section's header, which `choose` unfolds.
         | MenuAct::Fold
         | MenuAct::TogglePinTab

@@ -1,0 +1,33 @@
+// Who made BACKCORD.exe and which version it is, as Explorer's Details, Task
+// Manager and antivirus programs read it. build.rs fills in what stands
+// between @ signs and compiles this after backcord.rc. The numbers are
+// VOS_NT_WINDOWS32 and VFT_APP: no preprocessor names them here.
+1 VERSIONINFO
+FILEVERSION @NUMBERS@
+PRODUCTVERSION @NUMBERS@
+FILEFLAGSMASK 0x3FL
+FILEFLAGS @FLAGS@
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "BACKCORD"
+      VALUE "FileDescription", "BACKCORD"
+      VALUE "FileVersion", "@VERSION@"
+      VALUE "InternalName", "BACKCORD"
+      VALUE "LegalCopyright", "Released into the public domain (the Unlicense)"
+      VALUE "OriginalFilename", "BACKCORD.exe"
+      VALUE "ProductName", "BACKCORD"
+      VALUE "ProductVersion", "@VERSION@"
+      VALUE "Comments", "A native Discord client. Source: https://github.com/Spike848/BACKCORD"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

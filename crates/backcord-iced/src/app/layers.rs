@@ -110,6 +110,10 @@ pub enum Layer {
     StatusEditor,
     /// Channel Gallery's (`gallery.rs`).
     Gallery,
+    /// Media Wall's (`media_wall.rs`).
+    MediaWall,
+    /// What did I miss's panel (`missed.rs`), under the unread bar.
+    Missed,
     AccountPopover,
     HeaderPopover,
     ProfileEditor,
@@ -161,7 +165,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 82] = [
+const LAYERS: [Layer; 84] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
@@ -216,6 +220,8 @@ const LAYERS: [Layer; 82] = [
     Layer::AppLauncher,
     Layer::AppPurchase,
     Layer::StatusEditor,
+    Layer::MediaWall,
+    Layer::Missed,
     Layer::Gallery,
     Layer::AccountPopover,
     Layer::HeaderPopover,
@@ -269,9 +275,13 @@ impl Popup {
             // panel grows (`call_popup_view`), the menus show at once.
             Some(Layer::CallPopup) => motion::Kind::Panel,
             // Under or over the button each is from.
-            Some(Layer::AccountPopover | Layer::Inbox | Layer::TabsClosed | Layer::TtsPanel) => {
-                motion::Kind::Panel
-            }
+            Some(
+                Layer::AccountPopover
+                | Layer::Inbox
+                | Layer::TabsClosed
+                | Layer::TtsPanel
+                | Layer::Missed,
+            ) => motion::Kind::Panel,
             Some(Layer::Picker) => motion::Kind::Picker,
             Some(Layer::Viewer) => motion::Kind::Picture,
             // The full profile's bit is past the layers'.
@@ -339,7 +349,7 @@ fn mask(bit: u32) -> Mask {
 /// The popups whose opening and closing leave the keys as they were: the
 /// picker's search takes them as it opens, the viewers have no control under
 /// them to give them back to, and the rest see to the keys themselves.
-const KEYLESS: [Layer; 13] = [
+const KEYLESS: [Layer; 14] = [
     Layer::Picker,
     Layer::Viewer,
     Layer::IconViewer,
@@ -348,6 +358,7 @@ const KEYLESS: [Layer; 13] = [
     Layer::ScheduleMessage,
     Layer::Inbox,
     Layer::TabsClosed,
+    Layer::Missed,
     Layer::ConfirmDelete,
     Layer::AskMessage,
     Layer::Modal,
@@ -382,6 +393,8 @@ impl Layer {
                 | Layer::IconViewer
                 | Layer::AccountPopover
                 | Layer::Gallery
+                | Layer::MediaWall
+                | Layer::Missed
                 | Layer::Switcher
                 | Layer::NewDm
                 | Layer::Poll
@@ -466,6 +479,7 @@ impl Layer {
             self,
             Layer::Inbox
                 | Layer::TabsClosed
+                | Layer::Missed
                 | Layer::SelectMenu
                 | Layer::Forwarding
                 | Layer::CallPopup
@@ -521,6 +535,8 @@ impl Layer {
                 | Layer::ModView
                 | Layer::Reactions
                 | Layer::Gallery
+                | Layer::MediaWall
+                | Layer::Missed
                 | Layer::SwitchVoice
                 | Layer::CameraPreview
                 | Layer::AccountPopover
@@ -670,6 +686,8 @@ impl App {
             Layer::ClipFull => self.playback.clip_full,
             Layer::FullCall => crate::call::stage::full_shown(self),
             Layer::Gallery => self.gallery_open,
+            Layer::MediaWall => state.media_wall.is_some(),
+            Layer::Missed => self.missed.is_some(),
             Layer::Theatre => crate::call::stage::theatre_shown(self),
             Layer::Picker => self.win.picker.is_open(),
             Layer::ServerCard => self.cards.server.is_some(),
@@ -1139,6 +1157,8 @@ impl App {
         {
             return task;
         }
+        let f6 = named == Some(key::Named::F6)
+            && (modifiers.is_empty() || modifiers == keyboard::Modifiers::SHIFT);
         if let Some(layer) = taker {
             // A menu opened from a screen has the keys until it closes.
             if self.is_open(Layer::Menu)
@@ -1153,14 +1173,15 @@ impl App {
             {
                 return crate::menus::menu_key(self, named);
             }
+            // F6 goes between a screen's list of pages and its page.
+            if f6 && self.tabs_fields() {
+                return super::focus::other_part();
+            }
             return self.layer_key(layer, &key, named, modifiers);
         }
         // F6 goes among the window's parts; in one of its lists the arrows
         // step through the rows, and Escape goes back to the composer.
-        if named == Some(key::Named::F6)
-            && (modifiers.is_empty() || modifiers == keyboard::Modifiers::SHIFT)
-            && crate::signin::workspace(self)
-        {
+        if f6 && crate::signin::workspace(self) {
             return super::focus::next_place(self, !modifiers.shift());
         }
         // What one opened over the window has the keys first.
@@ -1351,6 +1372,13 @@ impl App {
                 let mut cx = crate::ctx::cx!(self);
                 self.viewer.key(pressed, &mut cx)
             }
+            // The media wall's pictures, one after another.
+            (Layer::IconViewer, Some(key::Named::ArrowLeft)) => {
+                crate::media_wall::update(self, crate::media_wall::Event::Step(-1))
+            }
+            (Layer::IconViewer, Some(key::Named::ArrowRight)) => {
+                crate::media_wall::update(self, crate::media_wall::Event::Step(1))
+            }
             // The root's, which runs the command palette's commands.
             (Layer::Switcher, Some(key::Named::Enter)) => {
                 self.switcher_event(crate::switcher::Event::Go)
@@ -1475,10 +1503,7 @@ impl App {
                 }
                 Task::none()
             }
-            Layer::IconViewer => {
-                self.icon = None;
-                Task::none()
-            }
+            Layer::IconViewer => self.icon_event(crate::icon_viewer::Event::Close),
             // A file's whole text shares its layer: neither opens over the
             // other.
             Layer::ModifyAttachment if self.file_view.is_some() => crate::file_view::escape(self),
@@ -1622,6 +1647,8 @@ impl App {
             }
             Layer::FullCall => crate::call::update(self, crate::call::Event::Full(false)),
             Layer::Gallery => self.gallery_event(crate::gallery::Event::Close),
+            Layer::MediaWall => crate::media_wall::update(self, crate::media_wall::Event::Close),
+            Layer::Missed => crate::missed::update(self, crate::missed::Event::Close),
             Layer::Theatre => crate::call::update(self, crate::call::Event::Theatre(false)),
             Layer::Picker => {
                 crate::picker::picker_event(self, picker::Event::Field(field::Event::Escape))

@@ -1032,6 +1032,23 @@ impl OpenChannel {
         !gone.is_empty()
     }
 
+    /// The messages deleted while the channel was followed that aren't shown
+    /// marked so: its file may still have them until it's written again.
+    pub(super) fn gone(&self) -> HashSet<u64> {
+        let shown = |order: &u64| {
+            self.shown.messages.contains_key(order)
+                || self
+                    .latest
+                    .as_ref()
+                    .is_some_and(|latest| latest.messages.contains_key(order))
+        };
+        self.deleted
+            .iter()
+            .copied()
+            .filter(|order| !shown(order))
+            .collect()
+    }
+
     pub(super) fn insert(&mut self, mut message: Message) {
         if self.deleted.contains(&message.order()) {
             return;
@@ -4153,7 +4170,7 @@ fn keep_history(known: Option<&mut Message>, message: &mut Message) {
 
 /// Applies an edit, a deletion or a reaction in `channel` of `guild` to
 /// the messages it changes; the snowflake of the one it changed, if any.
-fn change(
+pub(super) fn change(
     messages: &mut BTreeMap<u64, Message>,
     guild: &str,
     channel: &str,

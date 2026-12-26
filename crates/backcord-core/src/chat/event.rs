@@ -478,6 +478,24 @@ pub enum Event {
         offset: u32,
         result: Result<Searched, String>,
     },
+    /// What [`DiscordCommand::MediaWall`] came to, or why it couldn't look.
+    MediaWall {
+        place: String,
+        query: String,
+        offset: u32,
+        result: Result<WallFound, String>,
+    },
+    /// What [`DiscordCommand::SearchKept`] found on this computer: how many
+    /// in all, the first of them, their files by name alone, and the words
+    /// looked for.
+    FoundKept {
+        place: String,
+        query: String,
+        sort: SearchSort,
+        total: u32,
+        hits: Vec<SearchHit>,
+        words: String,
+    },
     /// The open Discord channel's topic, when it opens and when it changes;
     /// none when it has none.
     Topic {

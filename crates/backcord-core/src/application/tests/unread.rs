@@ -1048,6 +1048,67 @@ fn private_bookmarks_follow_what_another_window_did() {
     assert!(!bookmarks.private.contains("d:1"));
 }
 
+/// Pin for Me and the bookmarks' folders: Discord hears of neither.
+#[test]
+#[cfg(feature = "discord")]
+fn pins_for_me_and_bookmark_folders_stay_on_this_computer() {
+    let general = "discord:10:11";
+    let mut app = discord_server();
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom(general.into()));
+    app.apply(window(general, chat::Direction::Latest, true));
+    app.apply(Event::Timeline {
+        room: general.into(),
+        messages: timeline(discord_messages(100..=105, &[])),
+    });
+    let pin = |item: &str, pinned| {
+        Action::Shelf(ShelfInput::Pin {
+            item: item.into(),
+            pinned,
+        })
+    };
+    assert!(app.dispatch(pin("d:101", true)).is_empty());
+    assert!(app.dispatch(pin("d:103", true)).is_empty());
+    let pins = |app: &Application, room: &str| -> Vec<String> {
+        let pins = app.state.pins_for_me(room);
+        pins.iter().map(|pin| pin.item.clone()).collect()
+    };
+    assert_eq!(pins(&app, general).len(), 2);
+    assert!(pins(&app, "discord:10:99").is_empty(), "each chat its own");
+    // One whose message goes leaves the strip.
+    app.apply(Event::Timeline {
+        room: general.into(),
+        messages: timeline(discord_messages([100, 102, 103, 104, 105], &[])),
+    });
+    assert_eq!(pins(&app, general), ["d:103"]);
+    app.dispatch(pin("d:103", false));
+    assert!(pins(&app, general).is_empty());
+
+    let shelf = |input| Action::Shelf(input);
+    app.dispatch(shelf(ShelfInput::NewFolder {
+        name: "  Trips ".into(),
+        item: Some("d:104".into()),
+    }));
+    // The same name again, however it's written, is the same folder.
+    app.dispatch(shelf(ShelfInput::NewFolder {
+        name: "trips".into(),
+        item: Some("d:105".into()),
+    }));
+    let kept = &app.state.bookmarks.shelf;
+    assert_eq!(kept.folders, ["Trips"]);
+    assert_eq!(kept.folder_of("d:104"), Some("Trips"));
+    assert_eq!(kept.folder_of("d:105"), Some("Trips"));
+    app.dispatch(shelf(ShelfInput::Place {
+        item: "d:105".into(),
+        folder: None,
+    }));
+    assert_eq!(app.state.bookmarks.shelf.folder_of("d:105"), None);
+    app.dispatch(shelf(ShelfInput::DeleteFolder("Trips".into())));
+    let kept = &app.state.bookmarks.shelf;
+    assert!(kept.folders.is_empty());
+    assert_eq!(kept.folder_of("d:104"), None);
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn a_private_bookmark_stays_here_and_among_discords_bookmarks() {

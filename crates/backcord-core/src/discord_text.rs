@@ -71,9 +71,11 @@ mod hypesquad;
 mod identity;
 mod interactions;
 mod inventory;
+mod kept_search;
 pub(crate) mod link;
 mod linked;
 mod logger;
+mod media_wall;
 mod membership;
 mod open_channel;
 mod overwrites;
@@ -312,6 +314,7 @@ impl Drop for Chat {
         for (id, messages) in self.channels.take_changes() {
             backcord_discord::cache::save_messages(&id, messages);
         }
+        self.channels.kept.settle();
         crate::message_log::flush();
         crate::send_trail::flush();
         crate::mutual_scanner::flush();

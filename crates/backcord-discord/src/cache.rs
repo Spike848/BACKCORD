@@ -12,7 +12,8 @@
 //!   changed since the last whole one, to `discord-account-latest.json`,
 //!   which names the whole one it goes with.
 //! - `discord-messages/`: each channel shown lately, its newest
-//!   [`CHANNEL_MESSAGES`] messages, for the [`CHANNELS`] used last.
+//!   [`CHANNEL_MESSAGES`] messages, for the [`CHANNELS`] used last. Search on
+//!   this PC looks through them; see [`search_kept`].
 //! - `discord-profiles/`: each profile shown lately, outside servers or in
 //!   one, as Discord last gave it, for the [`PROFILES`] shown last. A card
 //!   shows it at once while Discord's answer comes.
@@ -28,6 +29,10 @@
 //!   [`crate::api::Api::learn_build_number`].
 //! - `discord-desktop-version`: the desktop app's version as Discord's
 //!   update server last gave it, which BACKCORD says it is.
+//! - `discord-bookmark-shelf.json`: the folders the bookmarks are in and the
+//!   messages pinned with Pin for Me, which only this computer knows; see
+//!   [`BookmarkShelf`]. `discord-private-bookmarks.json` has Private
+//!   Bookmarks' messages. Beside each, `.lock` is held while it changes.
 //! - `discord-waiting.json`: the messages waiting to be sent, each at most an
 //!   hour, by the BACKCORD that holds `discord-waiting.lock`: of several on one
 //!   folder only it sends them; see `backcord_core`'s `discord_text/waiting.rs`.
@@ -104,6 +109,7 @@
 mod account_state;
 mod counts;
 pub mod entry_log;
+mod kept_search;
 mod logins;
 mod media;
 mod own_files;
@@ -112,11 +118,13 @@ mod pickers;
 mod pictures;
 mod sealed;
 mod sealed_files;
+mod shelf;
 mod texts;
 mod tool_logs;
 
 pub use account_state::finish_saving;
 pub use counts::{Added as CountsAdded, Counts, CountsOf, joined as joined_counts};
+pub use kept_search::{KEPT_HITS, KeptFound, KeptQuery, change_messages, search_kept};
 pub use logins::{forget, let_go};
 pub use media::{
     BUDGETS as MEDIA_BUDGETS, DEFAULT_BUDGET as DEFAULT_MEDIA_BUDGET, Usage as MediaUsage,
@@ -135,6 +143,7 @@ pub use pictures::{
     KeptPicture, KeptReader, clear_media, kept_picture, media_budget, media_usage, picture_is_kept,
     set_media_budget,
 };
+pub use shelf::{BookmarkShelf, change_bookmark_shelf, read_bookmark_shelf};
 pub use texts::{
     PrivateBookmark, change_drafts, change_private_bookmarks, drafts, hold_waiting, keep_drafts,
     keep_secret_chats, keep_waiting, login_known, private_bookmarks, read_drafts,
@@ -203,6 +212,7 @@ use sealed_files::{
 #[cfg(test)]
 pub(crate) use sealed_files::{open_owned, seal_owned};
 pub(crate) use sealed_files::{read_owned, write_owned};
+use shelf::bookmark_shelf_file;
 use texts::{
     DRAFTS_WAIT, auto_delete_file, drafts_file, private_bookmarks_file, secret_chats_file,
     waiting_file,
@@ -249,6 +259,10 @@ static SWAPPING: Mutex<()> = Mutex::new(());
 /// was taken for nothing, so nothing is written over them until they read
 /// again, or another login's come in their place.
 static UNREAD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+/// Held from a channel's messages being read to be changed until they're
+/// written, and while [`save_messages`] writes them, so neither undoes the
+/// other. Taken before [`SWAPPING`], never on the window's thread.
+static CHANGING_MESSAGES: Mutex<()> = Mutex::new(());
 /// Counts the logins loaded: a session saves in place while it's the last.
 static SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The first session whose files aren't forgotten: one before it, ending
@@ -595,6 +609,7 @@ pub fn save_messages(channel: &str, messages: Vec<Message>) {
         return;
     };
     let newest = &messages[messages.len().saturating_sub(CHANNEL_MESSAGES)..];
+    let _changing = lock(&CHANGING_MESSAGES);
     let written = write_sealed(&file, &newest);
     if let Err(error) = written {
         tracing::warn!(%error, "could not save a Discord channel");
@@ -677,6 +692,129 @@ mod tests {
     };
 
     const KEY: Key = [1; 32];
+
+    /// Search on this PC over the files, and what Discord deleted meanwhile
+    /// taken from one. Part of the test below.
+    fn what_is_kept_is_searched_and_changed() {
+        let said = |id: u64, channel: &str, content: &str| Message {
+            id: id.to_string(),
+            channel_id: channel.into(),
+            author_id: "7".into(),
+            content: content.into(),
+            ..Message::default()
+        };
+        save_messages("50", vec![said(1, "50", "plan A"), said(3, "50", "plan C")]);
+        save_messages("51", vec![said(2, "51", "plan B"), said(4, "51", "lunch")]);
+        let search = |channels: &[&str], sort, shows: &dyn Fn(&Message) -> bool| {
+            let channels: Vec<String> = channels.iter().map(|id| (*id).to_owned()).collect();
+            let query = KeptQuery::new(vec![("content", "plan".to_owned())]);
+            let found = search_kept(&channels, &query, sort, shows, || false).unwrap();
+            let ids: Vec<String> = found.messages.into_iter().map(|said| said.id).collect();
+            (found.total, ids.join(" "))
+        };
+        use crate::search::Sort;
+        let both = ["50", "51", "52"];
+        assert_eq!(search(&both, Sort::Newest, &|_| true), (3, "3 2 1".into()));
+        assert_eq!(search(&both, Sort::Oldest, &|_| true), (3, "1 2 3".into()));
+        // A channel left out, as a locked one is, isn't read.
+        assert_eq!(search(&["51"], Sort::Newest, &|_| true), (1, "2".into()));
+        assert_eq!(
+            search(&both, Sort::Newest, &|said| said.id != "3"),
+            (2, "2 1".into())
+        );
+        let query = KeptQuery::new(vec![("content", "plan".to_owned())]);
+        assert!(search_kept(&["50".into()], &query, Sort::Newest, |_| true, || true).is_none());
+        // Deleted, it's gone from the disk, and the channel is no more
+        // lately used than it was.
+        let file = channel_file("50").unwrap();
+        let long_ago = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .and_then(|kept| kept.set_modified(long_ago))
+            .unwrap();
+        let changed = change_messages("50", |messages| messages.remove(&3).is_some());
+        assert!(changed);
+        assert_eq!(search(&both, Sort::Newest, &|_| true), (2, "2 1".into()));
+        let used = std::fs::metadata(&file).unwrap().modified().unwrap();
+        assert_eq!(used, long_ago);
+        a_file_held_by_another_program_says_it_did_not_change(&file);
+        a_save_during_a_change_is_not_undone(said);
+        for channel in ["50", "51"] {
+            std::fs::remove_file(channel_file(channel).unwrap()).unwrap();
+        }
+    }
+
+    /// Held by an antivirus or a backup, channel 50's file doesn't change and
+    /// says so, for the change to be made later. Part of the test below.
+    fn a_file_held_by_another_program_says_it_did_not_change(file: &Path) {
+        #[cfg(windows)]
+        let held = std::os::windows::fs::OpenOptionsExt::share_mode(
+            std::fs::File::options().read(true),
+            0,
+        )
+        .open(file)
+        .unwrap();
+        #[cfg(unix)]
+        let allow = |mode| {
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+            std::fs::set_permissions(file, mode).unwrap();
+        };
+        #[cfg(unix)]
+        {
+            allow(0o000);
+            // Nothing is denied to root.
+            if std::fs::File::open(file).is_ok() {
+                return allow(0o600);
+            }
+        }
+        let remove = || change_messages("50", |messages| messages.remove(&1).is_some());
+        assert!(!remove());
+        #[cfg(windows)]
+        drop(held);
+        #[cfg(unix)]
+        allow(0o600);
+        assert_eq!(messages("50").len(), 1, "as it was");
+        assert!(remove());
+        assert!(messages("50").is_empty());
+        // One not kept has nothing to change later.
+        assert!(change_messages("52", |_| true));
+    }
+
+    /// Channel 50 saved while a change to it goes on: what's saved stays.
+    /// Part of the test below.
+    fn a_save_during_a_change_is_not_undone(said: impl Fn(u64, &str, &str) -> Message) {
+        save_messages("50", vec![said(1, "50", "old"), said(2, "50", "gone")]);
+        let newer = vec![said(1, "50", "old"), said(5, "50", "new")];
+        let (done, saved) = std::sync::mpsc::channel();
+        let mut saving = None;
+        change_messages("50", |messages| {
+            saving = Some(std::thread::spawn(move || {
+                save_messages("50", newer);
+                let _ = done.send(());
+            }));
+            // Time enough for it to be written, if it could be.
+            let early = saved.recv_timeout(Duration::from_millis(300));
+            assert!(early.is_err(), "it waits for the change");
+            messages.remove(&2).is_some()
+        });
+        saving.unwrap().join().unwrap();
+        let kept: Vec<String> = messages("50").into_iter().map(|said| said.id).collect();
+        assert_eq!(kept, ["1", "5"]);
+    }
+
+    /// Bookmarks' folders and Pin for Me's messages. Part of the test below.
+    fn the_shelf_is_kept_until_it_is_empty() {
+        let file = bookmark_shelf_file().unwrap();
+        assert_eq!(read_bookmark_shelf(), Some(BookmarkShelf::default()));
+        let kept = change_bookmark_shelf(|shelf| shelf.folders.push("Trips".into()));
+        assert_eq!(kept, read_bookmark_shelf());
+        assert_eq!(kept.unwrap().folders, ["Trips"]);
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(!bytes.windows(5).any(|part| part == b"Trips"), "encrypted");
+        assert!(change_bookmark_shelf(|shelf| shelf.folders.clear()).is_some());
+        assert!(!file.exists());
+    }
 
     // One test, since the files' place and the login are the process's.
     fn write_sealed_for(file: &Path, login: &str, value: &impl Serialize) -> anyhow::Result<()> {
@@ -1241,6 +1379,8 @@ mod tests {
         }
         assert_eq!(texts().len(), 4);
         assert_eq!(read_private_bookmarks().map(|kept| kept.len()), Some(4));
+        what_is_kept_is_searched_and_changed();
+        the_shelf_is_kept_until_it_is_empty();
         // One that doesn't decrypt isn't taken for empty and written over.
         std::fs::write(&kept, b"damaged").unwrap();
         assert_eq!(read_private_bookmarks(), None);

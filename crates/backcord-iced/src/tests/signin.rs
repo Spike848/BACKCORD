@@ -381,6 +381,21 @@ fn the_sign_in_screen_says_the_settings_didnt_read_until_dismissed() {
 }
 
 #[test]
+fn the_window_says_the_settings_cant_be_saved_until_they_are() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    let words = crate::layout::Recovered::Unsaved.words();
+    let mut heard = |unsaved, shown: bool| {
+        let _ = app.update(crate::app::Message::Shell(crate::shell::Event::Heard(
+            crate::desktop::Heard::SettingsUnsaved(unsaved),
+        )));
+        assert_eq!(shows(&app, words), shown);
+    };
+    heard(true, true);
+    heard(false, false);
+}
+
+#[test]
 #[cfg(not(feature = "matrix"))]
 fn the_sign_in_screen_says_the_gpu_failed_until_dismissed() {
     let folder = tempfile::tempdir_in(local()).expect("test folder");

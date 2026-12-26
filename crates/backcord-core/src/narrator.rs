@@ -148,18 +148,7 @@ pub fn roberto_installed() -> bool {
 
 #[cfg(windows)]
 fn roberto_registered() -> bool {
-    use std::os::windows::process::CommandExt;
-    std::process::Command::new(crate::system_program::system("reg.exe"))
-        .args([
-            "query",
-            r"HKLM\SOFTWARE\Microsoft\Speech\Voices\Tokens\LQRoberto",
-            "/reg:32",
-        ])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .creation_flags(0x0800_0000)
-        .status()
-        .is_ok_and(|status| status.success())
+    crate::registry::machine_has_32(r"SOFTWARE\Microsoft\Speech\Voices\Tokens\LQRoberto")
 }
 
 #[cfg(not(windows))]

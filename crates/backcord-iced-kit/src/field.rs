@@ -907,6 +907,22 @@ fn blinks(updated_at: Instant, now: Instant) -> (bool, Duration) {
     )
 }
 
+/// Whether `buffer` has more lines, as they wrap, than the `shown` that a
+/// field has room for. One out of view may not be laid out yet.
+fn overflows(buffer: &cosmic_text::Buffer, shown: f32) -> bool {
+    let mut rows = 0;
+    for line in &buffer.lines {
+        let Some(laid) = line.layout_opt() else {
+            return true;
+        };
+        rows += laid.len();
+        if rows as f32 > shown {
+            return true;
+        }
+    }
+    false
+}
+
 /// What a paste puts in a field: in a one-line field, its line breaks as
 /// spaces.
 fn pasted_into(pasted: String, single: bool) -> String {
@@ -1466,8 +1482,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
             }
             iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
                 let mut inner = self.draft.0.borrow_mut();
-                let height = inner.editor.min_bounds().height;
-                if height + 1.0 >= self.lines * self.line {
+                // With nothing hidden the wheel is the list's it's in.
+                if !self.single && overflows(inner.editor.buffer(), self.lines) {
                     let lines = match delta {
                         mouse::ScrollDelta::Lines { y, .. } => -y * 3.0,
                         mouse::ScrollDelta::Pixels { y, .. } => -y / self.line,
@@ -2713,6 +2729,57 @@ mod pointer_tests {
             );
         }
         assert_ne!(draft.0.borrow().editor.buffer().scroll(), before);
+    }
+
+    /// A field with all its text in view took the wheel and did nothing with
+    /// it, so the list it's in stayed still under the pointer.
+    #[test]
+    fn a_field_with_nothing_hidden_leaves_the_wheel_to_its_list() {
+        install_fonts();
+        let mut renderer = iced_test::futures::futures::executor::block_on(iced::Renderer::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            None,
+        ))
+        .expect("a headless renderer");
+        let mut takes = |lines: usize, single: bool| {
+            let draft = Draft::default();
+            draft.replace(&vec!["line"; lines].join("\n"), 0);
+            let colors = Colors {
+                ground: Color::BLACK,
+                text: Color::WHITE,
+                placeholder: Color::WHITE,
+                selection: Color::WHITE,
+            };
+            let on = |_| Message::Nothing;
+            let mut field = Field::new(&draft, Id::new("field"), String::new(), on, colors);
+            field = if single {
+                field.single()
+            } else {
+                field.lines(2.0)
+            };
+            let mut ui = UserInterface::build(
+                container(field).width(400).height(100),
+                Size::new(400.0, 100.0),
+                Cache::default(),
+                &mut renderer,
+            );
+            let (_, statuses) = ui.update(
+                &[Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+                })],
+                mouse::Cursor::Available(START),
+                &mut renderer,
+                &mut Clipboards::default(),
+                &mut Vec::new(),
+            );
+            statuses == [iced::event::Status::Captured]
+        };
+        assert!(!takes(1, true), "a one-line field");
+        assert!(!takes(1, false));
+        assert!(!takes(2, false), "full, and all of it in view");
+        assert!(takes(3, false), "one line hidden");
+        assert!(takes(20, false));
     }
 
     #[test]

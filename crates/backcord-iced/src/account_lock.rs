@@ -129,6 +129,50 @@ pub fn borrows() -> bool {
     OWN.with_borrow(Option::is_some)
 }
 
+/// Whose App Lock shuts this window, so the lock says what opens it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    Own,
+    /// The main window's, which opens this one with it.
+    Main,
+    /// The usual folder's, in a BACKCORD started on another folder: its
+    /// password opens this one, and nothing done there is heard here.
+    Usual,
+    /// One that can't be read: no password opens this window until it can.
+    Unread,
+}
+
+impl Whose {
+    /// What to do to open the window, in English.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Own => "Write your App Lock password to open it.",
+            Self::Main => {
+                "Write the App Lock password of BACKCORD's main window, or unlock that window: this one opens with it."
+            }
+            Self::Usual => {
+                "Write the App Lock password of the BACKCORD you usually use on this computer."
+            }
+            Self::Unread => {
+                "BACKCORD can't read its main window's settings, so no password opens this one yet. Open the main window, which repairs them, and unlock it. If this one stays locked, write that password here."
+            }
+        }
+    }
+}
+
+pub fn whose(app: &App) -> Whose {
+    let child = chatwin::is_child();
+    if !child && !borrows() {
+        Whose::Own
+    } else if app.layout.prefs.app_lock_password_hash.as_deref() == Some("") {
+        Whose::Unread
+    } else if child || main_of(app.client.root()).is_some() {
+        Whose::Main
+    } else {
+        Whose::Usual
+    }
+}
+
 fn put(prefs: &mut Prefs, set: LockSet) {
     prefs.app_lock = Some(set.on);
     prefs.app_lock_after = set.after;

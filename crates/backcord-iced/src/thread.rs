@@ -5,6 +5,9 @@
 //! place: the message it starts from, its name, whether it's private, and
 //! the first message.
 //!
+//! Side by Side (`split.rs`) keeps a whole conversation in the same place,
+//! with the same list and composer, at a width of its own.
+//!
 //! The thread's rows are the timeline's own (`timeline_row`), numbered
 //! from [`ASIDE`] so the messages they send say which timeline they're
 //! in. Its state goes when it closes, and with it its pictures' copies.
@@ -59,6 +62,10 @@ const REPORT_MARGIN: usize = 6;
 pub struct Aside {
     pub room: String,
     pub name: String,
+    /// A thread or a post; else the conversation Side by Side keeps here,
+    /// `direct` when it's a DM.
+    pub thread: bool,
+    pub direct: bool,
     pub ready: bool,
     pub loading: bool,
     pub start: bool,
@@ -85,6 +92,8 @@ impl Aside {
         Self {
             room,
             name: String::new(),
+            thread: true,
+            direct: false,
             ready: false,
             loading: false,
             start: false,
@@ -212,7 +221,8 @@ impl Aside {
             loading: self.loading,
             failed: self.failed,
             start: self.start,
-            thread: true,
+            thread: self.thread,
+            direct: self.direct,
             name: self.name.clone(),
             ..Edge::default()
         }
@@ -325,11 +335,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             };
             let at = app.pressed.get();
-            crate::place_menus::open_thread_more(
-                app,
-                &room,
-                iced::Point::new(at.x - 200.0, at.y + 20.0),
-            )
+            let at = iced::Point::new(at.x - 200.0, at.y + 20.0);
+            if app.client.state().split_shown() {
+                return crate::place_menus::open_place_menu(app, &room, at, false);
+            }
+            crate::place_menus::open_thread_more(app, &room, at)
         }
         Event::Send => send_aside(app),
         Event::Attach => attach_aside(app),
@@ -397,16 +407,25 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Resize(by) => {
             let from = *app.aside_drag.get_or_insert(aside_width(app));
-            app.layout.aside_width = Some(aside_room(app, from - by));
+            let width = aside_room(app, from - by);
+            *kept_width(app).0 = Some(width);
             Task::none()
         }
         Event::Resized => {
             app.aside_drag = None;
-            crate::layout::store(app.client.root(), "aside_width", aside_width(app));
+            let width = aside_width(app);
+            let key = kept_width(app).1;
+            crate::layout::store(app.client.root(), key, width);
             Task::none()
         }
         Event::ResetWidth => {
             app.aside_drag = None;
+            // A conversation's is half the column, whatever the window's size.
+            if app.client.state().split_shown() {
+                app.layout.split_chat_width = None;
+                crate::layout::forget(app.client.root(), "split_chat_width");
+                return Task::none();
+            }
             app.layout.aside_width = Some(WIDTH);
             crate::layout::store(app.client.root(), "aside_width", WIDTH);
             Task::none()
@@ -414,14 +433,29 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     }
 }
 
-/// `width` within what the panel may take: 320 to 800 px, and no more
-/// than leaves the conversation 420 px.
+/// Where the width of what shows beside is kept, and its key: a
+/// conversation's is its own, so a thread's stays as it was.
+fn kept_width(app: &mut App) -> (&mut Option<f32>, &'static str) {
+    if app.client.state().split_shown() {
+        (&mut app.layout.split_chat_width, "split_chat_width")
+    } else {
+        (&mut app.layout.aside_width, "aside_width")
+    }
+}
+
+/// `width` within what the panel may take: 320 to 800 px, more for a
+/// conversation kept beside, and no more than leaves the open one 420 px.
 fn aside_room(app: &App, width: f32) -> f32 {
+    let widest = if app.client.state().split_shown() {
+        f32::INFINITY
+    } else {
+        MOST
+    };
     let most = (app.window.width
         - crate::free_layout::right_width(&app.layout)
         - CHAT_KEPT
         - crate::conversation::chat_left(app))
-    .clamp(LEAST, MOST);
+    .clamp(LEAST, widest);
     width.clamp(LEAST, most)
 }
 
@@ -449,16 +483,19 @@ pub fn thread_sync(app: &mut App) -> Task<Message> {
             width,
             app.window.height,
         )));
-        // Keys typed anywhere go to it from when it opens.
-        app.composer.writing_last = Writing::Aside;
+        // Keys typed anywhere go to it from when it opens; a conversation
+        // kept beside, back on its own, leaves them where they went.
+        if !state.split_shown() {
+            app.composer.writing_last = Writing::Aside;
+        }
         let draft = state.aside_draft().to_owned();
         app.drafts.aside.reset(&draft);
         app.drafts.aside_known = draft;
     }
-    let name = state
+    let (name, thread, direct) = state
         .aside_room()
-        .map(|room| room.name.clone())
-        .unwrap_or_default();
+        .map(|room| (room.name.clone(), !state.split_shown(), room.direct))
+        .unwrap_or((String::new(), true, false));
     let (ready, loading, start, failed) = (
         core.ready,
         core.loading_history,
@@ -482,6 +519,7 @@ pub fn thread_sync(app: &mut App) -> Task<Message> {
     // What someone reads stays put as messages come, go or change around it.
     let reading = aside.reading();
     aside.name = name;
+    (aside.thread, aside.direct) = (thread, direct);
     aside.ready = ready;
     aside.loading = loading;
     aside.start = start;
@@ -746,6 +784,10 @@ pub fn aside_width(app: &App) -> f32 {
     if crate::conversation::side_alone(app.window.width, &app.layout) {
         return crate::conversation::column_width(app.window.width, &app.layout);
     }
+    if app.client.state().split_shown() {
+        let half = crate::conversation::column_width(app.window.width, &app.layout) / 2.0;
+        return aside_room(app, app.layout.split_chat_width.unwrap_or(half));
+    }
     aside_room(app, app.layout.aside_width.unwrap_or(WIDTH))
 }
 
@@ -979,8 +1021,13 @@ pub fn aside_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> 
     }
     let aside = ctx.lanes.aside?;
     let theme = ctx.look.theme;
+    let (icon, close) = match (aside.thread, aside.direct) {
+        (true, _) => (Icon::Thread, backcord_iced_kit::i18n::tr("Close thread")),
+        (false, true) => (Icon::AtSign, backcord_iced_kit::i18n::tr("Close")),
+        (false, false) => (Icon::Hash, backcord_iced_kit::i18n::tr("Close")),
+    };
     let head = row![
-        ctx.look.glyph(Icon::Thread, 18, theme.muted),
+        ctx.look.glyph(icon, 18, theme.muted),
         container(
             elide(aside.name.as_str())
                 .size(16)
@@ -1003,11 +1050,7 @@ pub fn aside_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> 
             )
             .below(),
         ctx.look
-            .icon_button(
-                Icon::X,
-                backcord_iced_kit::i18n::tr("Close thread"),
-                Message::Thread(Event::Close)
-            )
+            .icon_button(Icon::X, close, Message::Thread(Event::Close))
             .below(),
     ];
     let body = column![
@@ -1069,13 +1112,20 @@ fn aside_list<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a, Mes
                 crate::timeline::view::messages_skeleton(ctx)
             };
         }
-        let words = text(backcord_iced_kit::i18n::t(format!(
-            "This is the start of the {} thread.",
-            aside.name
-        )))
-        .size(14)
-        .color(theme.muted)
-        .center();
+        let words = match (aside.thread, aside.direct) {
+            (true, _) => format!("This is the start of the {} thread.", aside.name),
+            (false, true) => {
+                format!(
+                    "This is the beginning of your messages with {}.",
+                    aside.name
+                )
+            }
+            (false, false) => format!("This is the start of #{}.", aside.name),
+        };
+        let words = text(backcord_iced_kit::i18n::t(words))
+            .size(14)
+            .color(theme.muted)
+            .center();
         return container(words)
             .padding([0, 16])
             .center(Length::Fill)
@@ -1135,6 +1185,9 @@ fn aside_composer<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a,
     let reply = crate::composer::reply_bar_info(state.aside_compose());
     let placeholder = if reply.is_some() {
         backcord_iced_kit::i18n::tr("Write a reply").to_owned()
+    } else if let Some(room) = state.aside_room().filter(|_| !aside.thread) {
+        // Its name as it is: a channel's may be a word of the table's.
+        backcord_iced_kit::i18n::tf("Message {}", &[state.destination(room)])
     } else {
         backcord_iced_kit::i18n::t(format!("Message {}", aside.name))
     };

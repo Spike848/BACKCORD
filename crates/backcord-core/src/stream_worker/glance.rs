@@ -124,7 +124,7 @@ pub(super) fn glance_rounds(
 
 /// A picture of the screen, or the `window`, listed by `id`, at its own
 /// size.
-fn glance_at(id: u64, window: bool, stop: &AtomicBool) -> Result<Option<I420Buffer>> {
+pub(super) fn glance_at(id: u64, window: bool, stop: &AtomicBool) -> Result<Option<I420Buffer>> {
     use livekit::webrtc::desktop_capturer::{
         CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions,
     };

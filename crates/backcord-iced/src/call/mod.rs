@@ -1198,8 +1198,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 /// unmutes or deafens as it connects, as the next one should, a call
 /// rings while one does, and the frames follow what shows.
 pub fn call_sync(app: &mut App) {
+    // Place Sounds: someone's own join sound, in place of the usual one.
+    let mut joined = crate::sound_extras::joined(app);
     for sound in app.client.take_sounds() {
-        play(app, sound);
+        match joined.take_if(|_| sound == Sound::Join) {
+            Some(person) => crate::sound_extras::play_join(app, &person),
+            None => play(app, sound),
+        }
     }
     crate::chatwin::take_hushed(app);
     mute_after_sleep(app);

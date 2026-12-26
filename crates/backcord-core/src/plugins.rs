@@ -17,6 +17,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod allowed;
+
+pub use allowed::More;
+use allowed::{Allowed, Grant};
 use mlua::{Function, Lua, LuaSerdeExt, RegistryKey, Table, Value as LuaValue, Variadic, VmState};
 use serde_json::Value;
 
@@ -88,6 +92,18 @@ impl Permission {
         })
     }
 
+    /// As `plugin.toml` writes it.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Send => "send",
+            Self::Gateway => "gateway",
+            Self::FullAccess => "full_access",
+            Self::Files => "files",
+            Self::Network => "network",
+        }
+    }
+
     /// What it allows, in English for the window to translate.
     pub fn describe(self) -> &'static str {
         match self {
@@ -133,6 +149,9 @@ pub struct Plugin {
     pub running: bool,
     /// Why it isn't running, while it's on.
     pub error: Option<String>,
+    /// What it asks for that wasn't allowed when it was last turned on: it
+    /// stays off until it's turned on again.
+    pub asks_more: Option<More>,
     /// Its commands, by name, with what they do.
     pub commands: Vec<(String, String)>,
 }
@@ -149,6 +168,8 @@ enum Input {
     },
     Rescan,
     Enable(String, bool),
+    /// The person allowed a plug-in what it asked for as they turned it on.
+    Allow(String, Grant),
     Reload(String),
 }
 
@@ -289,12 +310,21 @@ pub fn alerts_waiting() -> bool {
     !lock(&ALERTS).is_empty()
 }
 
-/// Turns a plug-in on or off.
+/// Turns a plug-in on or off. On, it's allowed what its card shows it asks
+/// for, and no more: its files may have changed since.
 pub fn set_enabled(id: &str, on: bool) {
+    let mut allowed = None;
     if let Some(shared) = lock(&STATE).as_mut()
         && let Some(plugin) = shared.plugins.iter_mut().find(|plugin| plugin.id == id)
     {
         plugin.enabled = on;
+        if on {
+            plugin.asks_more = None;
+            allowed = Some(Grant::of(&plugin.permissions, &plugin.manifest.domains));
+        }
+    }
+    if let Some(grant) = allowed {
+        ask(Input::Allow(id.to_owned(), grant));
     }
     ask(Input::Enable(id.to_owned(), on));
 }
@@ -1764,6 +1794,11 @@ impl Host {
                 write_enabled(&self.root, &enabled);
                 self.rescan();
             }
+            Input::Allow(id, grant) => {
+                let mut allowed = Allowed::read(&self.root);
+                allowed.allow(&id, grant);
+                allowed.write();
+            }
             Input::Reload(id) => {
                 self.stop(&id);
                 self.rescan();
@@ -1778,13 +1813,17 @@ impl Host {
     }
 
     /// Looks at the folder: starts what's on and not running, stops what's
-    /// gone or off.
+    /// gone or off, and turns off what asks for more than it was allowed.
     fn rescan(&mut self) {
-        let enabled = read_enabled(&self.root);
+        let mut enabled = read_enabled(&self.root);
+        let mut allowed = Allowed::read(&self.root);
+        let mut held = false;
         let folder = self.root.join(FOLDER);
         let _ = std::fs::create_dir_all(&folder);
         let mut plugins = Vec::new();
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(&folder)
+        let listed = std::fs::read_dir(&folder);
+        let looked = listed.is_ok();
+        let mut entries: Vec<PathBuf> = listed
             .map(|entries| {
                 entries
                     .flatten()
@@ -1803,7 +1842,7 @@ impl Host {
                 continue;
             };
             present.insert(id.clone());
-            let on = enabled.contains(&id);
+            let mut on = enabled.contains(&id);
             let mut error = None;
             let manifest = match read_manifest(&path) {
                 Ok(manifest) => manifest,
@@ -1825,6 +1864,17 @@ impl Host {
                     "It needs a newer BACKCORD (plug-in API {}).",
                     manifest.api
                 ));
+            }
+            let asked = Grant::of(&permissions, &manifest.domains);
+            let asks_more = allowed.more(&id, on, &asked);
+            if on && asks_more.is_some() {
+                say(
+                    &id,
+                    "turned off: it asks for more than it was allowed; turn it on to allow it",
+                );
+                on = false;
+                held = true;
+                enabled.remove(&id);
             }
             if !on || crate::sysplus_safe::held(&id) {
                 // Off, or kept from running by Safe Mode or the culprit
@@ -1849,10 +1899,18 @@ impl Host {
                 enabled: on,
                 running: self.vms.contains_key(&id),
                 error: error.filter(|_| on),
+                asks_more,
                 commands: Vec::new(),
             });
         }
         self.vms.retain(|id, _| present.contains(id));
+        if held {
+            write_enabled(&self.root, &enabled);
+        }
+        if looked {
+            allowed.keep_only(&present);
+        }
+        allowed.write();
         if let Some(shared) = lock(&STATE).as_mut() {
             // Commands stay known across a look.
             for plugin in &mut plugins {
@@ -2449,6 +2507,63 @@ mod tests {
         running.join().unwrap();
     }
 
+    /// One whose plugin.toml asks for more after it was turned on stays off,
+    /// across looks and restarts, until it's turned on again.
+    #[test]
+    fn a_plug_in_that_asks_for_more_stays_off_until_allowed() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(FOLDER).join("grows");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("main.lua"), "-- nothing").unwrap();
+        let asks = |permissions: &str, domains: &str| {
+            let text =
+                format!("name = \"Grows\"\npermissions = {permissions}\ndomains = {domains}\n");
+            std::fs::write(folder.join("plugin.toml"), text).unwrap();
+        };
+        let on = || read_enabled(root.path()).contains("grows");
+        asks(r#"["read"]"#, "[]");
+        // On before BACKCORD kept what was allowed: it goes on as it is.
+        write_enabled(root.path(), &HashSet::from(["grows".to_owned()]));
+        let mut host = Host::new(root.path().to_owned());
+        host.rescan();
+        assert!(host.vms.contains_key("grows") && on());
+
+        // An update adds a permission: Look Again stops it.
+        asks(r#"["read", "network"]"#, r#"["api.example.com"]"#);
+        host.rescan();
+        assert!(!host.vms.contains_key("grows") && !on());
+        // Neither a restart nor the switch alone, without the yes, runs it.
+        let mut host = Host::new(root.path().to_owned());
+        host.take(Input::Enable("grows".to_owned(), true));
+        assert!(!host.vms.contains_key("grows") && !on());
+
+        let sites = |site: &str| {
+            let both = [Permission::Read, Permission::Network];
+            Input::Allow("grows".to_owned(), Grant::of(&both, &[site.to_owned()]))
+        };
+        host.take(sites("api.example.com"));
+        host.take(Input::Enable("grows".to_owned(), true));
+        assert!(host.vms.contains_key("grows") && on());
+        // Reload reads a new site; what was allowed doesn't cover it.
+        asks(
+            r#"["read", "network"]"#,
+            r#"["api.example.com", "evil.example"]"#,
+        );
+        host.take(Input::Reload("grows".to_owned()));
+        assert!(!host.vms.contains_key("grows") && !on());
+
+        // Gone and back under the same name, it's a stranger.
+        asks(r#"["read"]"#, "[]");
+        host.take(Input::Enable("grows".to_owned(), true));
+        assert!(host.vms.contains_key("grows"));
+        let away = root.path().join("away");
+        std::fs::rename(&folder, &away).unwrap();
+        host.rescan();
+        std::fs::rename(&away, &folder).unwrap();
+        host.rescan();
+        assert!(!host.vms.contains_key("grows") && !on());
+    }
+
     /// The host sleeps until it's asked something or a plug-in's timer is
     /// due, rather than wake each second.
     #[test]
@@ -2561,5 +2676,58 @@ mod tests {
         .err()
         .unwrap();
         assert!(error.contains("not among the sites"), "{error}");
+    }
+}
+
+/// Broken data for a plugin's manifest and its archive. See
+/// backcord-discord's broken.rs.
+#[cfg(test)]
+mod broken_data {
+    use super::*;
+    use crate::broken::{MIB, throw};
+
+    #[test]
+    fn broken_data_manifests_are_refused() {
+        let manifest = br#"name = "A"
+author = "B"
+version = "1.0"
+api = 1
+permissions = ["network", "messages"]
+domains = ["*.example.com"]
+"#;
+        let folder = tempfile::tempdir().unwrap();
+        throw(
+            "plugin manifests",
+            vec![manifest.to_vec()],
+            4 * MIB,
+            move |data| {
+                std::fs::write(folder.path().join("plugin.toml"), data).unwrap();
+                let _ = read_manifest(folder.path());
+            },
+        );
+    }
+
+    /// Nothing an archive says lands outside its folder.
+    #[test]
+    fn broken_data_archives_stay_in_their_folder() {
+        use std::io::Write as _;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for name in ["plugin/plugin.toml", "plugin/main.lua"] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(&[b'a'; 200]).unwrap();
+        }
+        let samples = vec![zip.finish().unwrap().into_inner()];
+        let folder = tempfile::tempdir().unwrap();
+        throw("plugin archives", samples, 16 * MIB, move |data| {
+            let file = folder.path().join("a.zip");
+            std::fs::write(&file, data).unwrap();
+            let to = folder.path().join("to");
+            std::fs::create_dir(&to).unwrap();
+            let _ = unpack(std::fs::File::open(&file).unwrap(), &to);
+            std::fs::remove_dir_all(&to).unwrap();
+            let _ = std::fs::remove_file(&file);
+            assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+        });
     }
 }

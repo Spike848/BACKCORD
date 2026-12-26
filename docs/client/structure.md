@@ -338,6 +338,11 @@ Each message is in a container `focus::MESSAGE` names, the one stepped on in
 `focus::KEYED`: from it Tab goes round what's in it alone
 (`focus::step_message`, `App::message_key`).
 
+In a screen with a list of pages (Settings, a server's, a channel's, the
+profile's) F6 and Shift+F6 go between the page open in the list and the first
+control in view of what scrolls beside it (`focus::other_part`); in a dialog
+with no pages they do nothing.
+
 `LAYERS` (`app/layers.rs`) says who has the keys and Escape first. What
 `app/view.rs` draws over a screen of settings comes before it there, which a
 test holds.

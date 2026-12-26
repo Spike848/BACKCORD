@@ -188,6 +188,7 @@ impl Settings {
                 listed = self.list_clips(cx, None);
             }
             ClipsEvent::ResetLocation => {
+                crate::settings::backup::copies::before_reset(cx.client.root());
                 prefs.folder = None;
                 self.clip_list.clear();
                 listed = self.list_clips(cx, None);

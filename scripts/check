@@ -69,7 +69,7 @@ run usage-report python3 testing/test_usage_report.py
 # The crates in Cargo.lock with a known hole; .cargo/audit.toml has the
 # exceptions.
 if command -v cargo-audit >/dev/null; then
-  run audit cargo audit
+  run audit bash scripts/check-libraries
 else
   echo "=== audit: skipped, as cargo-audit isn't installed"
 fi

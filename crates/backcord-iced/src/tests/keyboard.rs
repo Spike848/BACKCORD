@@ -201,6 +201,28 @@ fn a_dialog_is_walked_by_tab_and_answered_with_space_and_enter() {
     assert!(keys.app.leaving.is_none(), "answered");
 }
 
+/// F6 in Settings did nothing, so nothing showed where the keys were: it
+/// goes to the page open in the list, into the page, and back.
+#[test]
+fn f6_goes_between_settings_list_and_its_page() {
+    use crate::settings::{Event, Section};
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Settings(Event::Open(Section::Accessibility)));
+    let mut keys = Keys::new(app);
+    keys.press(key::Named::F6);
+    let selected = Some(press::Role::Page { selected: true });
+    assert_eq!(press::held(), selected, "{:?}", keys.held());
+    keys.press(key::Named::F6);
+    assert!(keys.held().is_some(), "on the page");
+    let held = press::held();
+    assert!(
+        held.is_some() && !matches!(held, Some(press::Role::Page { .. })),
+        "{held:?}"
+    );
+    keys.press(key::Named::F6);
+    assert_eq!(press::held(), selected, "and back");
+}
+
 /// Tab from the message stepped on goes among what's in it alone, its links
 /// too, and Escape leaves the message the one stepped on.
 #[test]

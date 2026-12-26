@@ -382,6 +382,37 @@ fn a_dragged_panels_width_keeps_its_edges_on_whole_pixels() {
     }
 }
 
+/// Color-blind mode and the easy-reading font are off until turned on, show
+/// at once, and leave the window as it was once off again.
+#[test]
+fn the_safe_colours_and_the_easy_font_come_and_go() {
+    use crate::settings::{Pref, accessibility::Setting};
+    use backcord_iced_kit::fonts::UiFace;
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Accessibility);
+    tall(&mut app);
+    assert!(shows(&app, "Color-blind mode"));
+    assert!(shows(&app, "Easy-reading font"));
+    let set = |setting| Message::Settings(Event::Pref(Pref::Access(setting)));
+    let face = || crate::app::CHOSEN_FACE.get();
+    let (plain, usual) = (app.theme.clone(), face());
+    assert_ne!(usual, UiFace::Aero);
+    let _ = app.update(set(Setting::ColourBlind(true)));
+    assert_ne!(app.theme.live, plain.live);
+    assert_ne!(app.theme.dnd, plain.dnd);
+    assert_eq!(app.theme.text, plain.text, "only the telling colours");
+    assert_eq!(stored(&folder)["colour_blind"], true);
+    let _ = app.update(set(Setting::ColourBlind(false)));
+    assert_eq!(app.theme, plain);
+    let _ = app.update(set(Setting::EasyFont(true)));
+    assert_eq!(face(), UiFace::Aero);
+    assert_eq!(app.theme, plain);
+    assert_eq!(stored(&folder)["easy_font"], true);
+    let _ = app.update(set(Setting::EasyFont(false)));
+    assert_eq!(face(), usual);
+    crate::access::apply(&crate::layout::Prefs::default());
+}
+
 /// Accessibility's choices show at once and are kept, and Automatic keeps
 /// none.
 #[test]

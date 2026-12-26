@@ -6,7 +6,7 @@ spare (`margin`), and at most 1400 px wide, centred; on its left, on the chat's 
 a search that keeps the sections whose names hold it, the sections in
 Discord's groups and order: User Settings, Billing Settings, App Settings
 and Activity Settings; then BACKCORD's own, BACKCORD (Performance,
-Security, Blocked accounts and Updates) and PLUGINS (Plugins, Tools and
+Security, Services & Privacy, Blocked accounts and Updates) and PLUGINS (Plugins, Tools and
 Backy's pages); then What's New, which opens Updates, and Log Out, which
 asks first on whatever page shows (Back to sign in in the preview); and
 which build this is, which a click copies. Blocked accounts, Content &
@@ -118,10 +118,27 @@ out of its history (`copy_secret`).
   (`saturation`, percent) over the theme's colours and the roles', never
   over pictures. Role colours (`role_colours`) are in names, on a dot next
   to them, or nowhere. Then Always underline links (`underline_links`),
-  marks on the switches (`switch_marks`), the space between message groups
+  marks on the switches (`switch_marks`), Color-blind mode and the
+  easy-reading font (below), the space between message groups
   (`group_space`), the density of the lists of channels, DMs and members
   (`list_space`: 4 px a row less or more), and, also elsewhere, the text's size, the zoom and which
   pictures move.
+- Color-blind mode (`colour_blind`, off): online and what's well, idle, do
+  not disturb, code added and removed, and what's too loud take Okabe and
+  Ito's colours over any theme (`access::theme`, before the saturation), and
+  `style::green` gives the same blue. The dots on avatars have Discord's
+  shapes always; where a status is a plain dot (the Terminal theme's lines,
+  Messenger Skin's buddy list) it takes a shape too (`access::presence_mark`).
+  Off, every colour and dot is as it was.
+- Easy-reading font (`easy_font`, off): the window's text in Open Sans, which
+  BACKCORD has for Frutiger Aero (OFL), so nothing is downloaded. The Terminal
+  theme keeps its monospace face, and Font Loader's font goes over it.
+- "Reset this page", at the end of Accessibility, Chat and Notifications
+  (`pages/page_reset.rs`): it asks first and says what stays, then takes the
+  page's own keys out of `layout.json` and applies what's then the first
+  value. The zoom, the sounds with their volumes and presets, the learned
+  words, the plug-ins on the page and what the Discord account keeps aren't
+  touched.
 - Password & Security (`pages/account_security.rs`):
   Change Password; Multi-factor Authentication's security keys, each with
   when it was last used, Rename and Remove, and Open Discord for adding
@@ -213,7 +230,11 @@ out of its history (`copy_secret`).
   mode too; under the mic test either the gate's sensitivity
   over the microphone's level as the gate hears it (read as it's drawn,
   with every frame of the screen, only while it shows) or push to talk's keybind and release delay;
-  the input profile over them (Voice Isolation, Studio, Custom); in Discord
+  the input profile over them (Voice Isolation, Studio, Custom); in Advanced
+  mode (`voice/comforts.rs`) the
+  [order of devices](../voice.md#devices-plugged-in) to take as they come and
+  go, and by the mic test Hear the difference and Tell me when my voice
+  distorts (see [Voice](../voice.md#microphone-test)); in Discord
   calls [attenuation](../voice.md#attenuation); under Refresh devices, Reset
   Voice Settings, which asks, then puts the page back as it started, but for
   devices, keybinds and people's volumes;
@@ -236,7 +257,8 @@ out of its history (`copy_secret`).
   [calls](calls.md)), which the core takes at once
   (`Command::StreamQuality`), the stream live too; and Show Stream
   Previews, Discord's account setting (`Action::HideStreamPreviews`; see
-  [Go Live](../discord/go-live.md)). Where no global key works
+  [Go Live](../discord/go-live.md)); and Show what limits my stream
+  (`stream_limit_line`, off unless turned on; see [calls](calls.md)). Where no global key works
   (the root crate's `keybinds` says why), the window's own key events
   hold it while the window has the focus: an event
   filter hands each key's scan code to the root crate with no message.
@@ -259,7 +281,10 @@ out of its history (`copy_secret`).
   crate's `pause`). The root crate's watcher watches push to talk's and
   the page's as one list, started again as they change; a toggle's press
   comes as a message and mutes, deafens or switches the input mode as
-  its button does. [Keybinds](../keybinds.md) has the rest.
+  its button does. [Keybinds](../keybinds.md) has the rest. Under them,
+  Keyboard shortcuts lists every shortcut of the window itself, with a search
+  by what it does or by its keys (`shortcuts::matching`): see
+  [navigation](navigation.md#keyboard-shortcuts).
 - Language (`pages/language.rs`), as Discord's page: Select a Language,
   English, US or Italiano, each in its own words. Until one is chosen the
   interface follows the system's language (`i18n::Language::of_system`:
@@ -304,7 +329,10 @@ out of its history (`copy_secret`).
   turned off: `markdown::set_tables`), each laying the rows out again (see
   [the timeline](timeline.md)), boost gems in the member list, sharing that this account types
   (off, the core's typing commands go nowhere), mentioning those replied
-  to and tracking taken out of links.
+  to, tracking taken out of links, and, off until turned on, Search on This PC
+  (`search_here`, see [search](../discord/people.md)), Pin for Me
+  (`pin_for_me`) and Bookmark Folders (`bookmark_folders`, see
+  [Bookmarks](../discord/messages.md#bookmarks)).
 - Notifications (desktop notifications on or off, in-app notifications,
   Discord's Enable Unread Message Badge and Enable Taskbar Flashing, and
   Focus Mode, see [the window](window.md); how long notifications show
@@ -367,7 +395,17 @@ out of its history (`copy_secret`).
   sizes it may take, 256 MB to 4 GB, the chosen one lit, which the cache
   keeps beside its files rather than in `layout.json`, as it reads it before
   the window's settings; and Clear cache (see
-  [messages](../discord/messages.md)). Then App Icon (`custom_icon`,
+  [messages](../discord/messages.md)). Then Storage (`pages/storage.rs`):
+  Show what takes space counts the data folder and the clips' folder, on a
+  thread of its own and only when pressed, and lists pictures, videos and
+  sounds played, recent chats and profiles, GIF previews, web pages and
+  Activities, the log and crash reports, clips, fonts and emoji packs, other
+  accounts' windows and everything else. Clean is on the parts that come back
+  by themselves; recent chats, web pages and crash reports ask first, as not
+  all of them does. A folder is moved aside whole (`.wiped-` and a number)
+  and then deleted: one with a file in use stays, and the page says so. Clips
+  only open their page, and settings, logins, fonts and other accounts are
+  counted, never cleaned. Then App Icon (`custom_icon`,
   `custom_icon.rs`): Choose a Picture, checked as it's chosen, and Use
   BACKCORD's Icon; from the next start the window, the taskbar and the tray
   show it, cut square and kept at 256 px. Then Folders, as Discord's: Open data
@@ -398,7 +436,26 @@ out of its history (`copy_secret`).
   App Lock, the proxy: `ASK` in `settings/backup/rules.rs`) changes only
   where its own switch there is turned on; Apply writes the files and `layout.json` and
   restarts BACKCORD, which reads them as it starts, or says it couldn't
-  write them and stays.
+  write them and stays. Under it, Copy the settings every day
+  (`settings_copies`, on; `settings/backup/copies.rs`): half a minute after
+  the first start of a day, or as a setting is first written on one, a
+  thread copies the settings into the data folder's `settings-copies`,
+  unless they're as the last copy has them. The last 7 stay, and as many of
+  those made before a restore, an import, an undo or a Reset (Voice, Themes'
+  sections, the DM icon, the icons, Free Layout, the camera's image,
+  LarpCord, Security's lists, the clips' folder, "Reset this page"), which
+  are made with the switch off too. The pictures, icons and sounds the
+  settings name are kept once each in its `files`. The page lists the copies by date,
+  each with Restore, and Undo the last restore or reset; both ask, copy what
+  is set now, put the copy back off the window's thread and restart. A copy
+  leaves out what a backup does, App Lock and the settings that stay on this
+  computer (`HERE`), and says where a secret or an address with a login was:
+  there, and for all it leaves out, a restore keeps what is set now, and a
+  copy changed by hand is cleaned the same way as it's read. A restore turns on
+  nothing that deletes messages by itself (Auto Delete, timed messages, Solo
+  media and Solo testo). Under App Lock's screen none of it is taken
+  (`app_lock::refuses`). Choosing a built-in theme, which puts its look back,
+  and "Reset everything" make no copy.
 - Themes (`appearance.rs`, the Appearance section in the code): the page's
   sections, each a card
   with its title, a line on what it's for and a Reset of its own, the rarer
@@ -471,9 +528,27 @@ out of its history (`copy_secret`).
   participants join the game without asking.
 - Clips (`pages/clips.rs`) and Game Overlay (`pages/overlay.rs`), both off
   unless turned on; see [Calls](calls.md#clips).
-- Updates (Aggiornamento in Italian; the About page in the code): the build with Copy version, the update switches, the releases
+- Updates (Aggiornamento in Italian; the About page in the code): the build with Copy version, the update switches, Go back one version, the releases
   (Updates in [the window](window.md#the-window-and-the-desktop)), and
   the links.
+- Services & Privacy (`pages/trust.rs`): every service outside this computer
+  BACKCORD can talk to (`pages/trust/services.rs`), with its hosts, what it's
+  sent, when, and Go to Its Switch, which opens the setting or the plug-in's
+  card; Discord alone is marked as needed, and those without a switch say why.
+  The list is written by hand, and `tests/trust.rs` looks for hosts in the
+  code of every crate: one that's in none of the lists fails it, as does one
+  that's gone. It can't tell an address made as BACKCORD runs, nor one
+  written without `https://` under an ending it doesn't know (`ENDS`). Then a
+  table of the custom plug-ins and what each may use (internet, files,
+  programs, Discord), from their `plugin.toml`; and the problem report
+  (`backcord_core::problem_report`): the version, Windows and its build, the
+  graphics cards, a few settings and the last 20 different warnings and errors
+  of `backcord.log`. It's made when asked, shown, and copied only then;
+  nothing is sent. Its cleaning keeps what's known to be harmless rather than
+  taking out what looks private: only words in `problem_report/words.txt` and
+  short numbers on their own stay, and names BACKCORD knows go even when
+  they're such words. An error said in words that aren't in the list reads
+  `[removed]`: add them there, never a name.
 - Security (`pages/security.rs`): a proxy and encrypted DNS for every
   connection (`backcord-discord/src/net.rs`), which take effect on the next
   start. Every HTTP client is made through `net::configure` or
@@ -497,6 +572,8 @@ out of its history (`copy_secret`).
     is, and on Windows takes only the connections of BACKCORD's own web
     views, known by the process each comes from (`web_door.rs`): any other
     program is refused, and so is one whose process can't be told. Encrypted DNS without a proxy doesn't reach web views.
+    SmartScreen's check of their pages is off meanwhile, as it may ask
+    Microsoft around the proxy.
   - The browser doesn't go through it. A video that can't play in its web
     view isn't handed to the browser, and a captcha is only once the person
     says so, in a banner or by opening it again.
@@ -592,7 +669,9 @@ out of its history (`copy_secret`).
     the main window closed, and opens with that password written there or in
     the main window; a main window that starts locked locks those open. One
     that can't read those settings starts locked too, and reads them again as
-    a password is tried. Its Settings say it goes by the main window's, which
+    a password is tried. The lock says whose password it asks and that
+    unlocking the main window opens it too, or what to do when those settings
+    can't be read (`account_lock::whose`). Its Settings say it goes by the main window's, which
     is turned off only there; a new password, with the main one's written,
     gives it an App Lock of its own, and it hears the main one no more. It
     listens on a named pipe, or off Windows a socket only this account may
@@ -633,7 +712,8 @@ out of its history (`copy_secret`).
     right one deletes the file. Changing the
     password and turning App Lock off ask for the current one; forgotten,
     `app_lock_password_hash` taken out of `layout.json` with BACKCORD closed
-    takes the lock away. Settings Backup leaves the hash out, and `--repair`
+    takes the lock away. Settings Backup leaves the hash out, its daily copies
+    all of App Lock, and `--repair`
     puts Startup Integrity Check's copy back with App Lock as it is now, or,
     when `layout.json` doesn't read, as the last start read it.
   - Private Bookmarks (`private_bookmarks`): Bookmark Privately keeps the
@@ -1407,7 +1487,12 @@ the `FunExtras` layer, over Settings.
   cookie of that run for a random path of that run, where the panel is, and
   the forms another word of the run; neither the key nor a cookie for the
   whole address goes to other programs' pages on the same computer. A new
-  start asks for the key again. At most 64 connections wait for their
+  start asks for the key again. Bulk Actions' two deletions of the account's
+  own messages go on headless from where the window left them; the panel
+  shows how far each is and has its Stop, the same as the window's, and
+  `status.json` has them in `delete_dms` and `delete_in_servers`.
+  Without the panel only the console says one goes on, and closing BACKCORD
+  leaves it to the next start. At most 64 connections wait for their
   request at once: past those the oldest is closed, so a program that opens
   many can't keep the browser out.
 - **Custom Plugins** (at Plugins' foot, `pages/extras/page.rs`): Load Plugin,

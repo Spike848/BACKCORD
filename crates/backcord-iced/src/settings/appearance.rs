@@ -646,6 +646,7 @@ impl Settings {
 
     /// A section's Reset.
     fn reset(&mut self, part: Part, cx: &mut Cx<'_>) {
+        super::backup::copies::before_reset(cx.client.root());
         match part {
             // The theme it was copied from; the copy stays among the
             // person's own.

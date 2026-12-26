@@ -1299,6 +1299,88 @@ fn a_live_screen_says_what_holds_it_back() {
     );
 }
 
+/// Show what limits my stream: a line on this account's live screen, in
+/// place of the network's notice where it says the same; nothing while off,
+/// or while nothing limits it.
+#[test]
+fn a_live_screen_says_what_limits_it_once_asked_to() {
+    use crate::call::details::NETWORK_REDUCING;
+    use crate::settings::{Event as SettingsEvent, Section, voice::Event as VoiceEvent};
+    let (mut app, folder, _) = in_call();
+    change(&mut app, |state| {
+        state.voice.sharing = Some(voice::Sharing {
+            phase: voice::SharePhase::Live,
+            frames: std::sync::Arc::new(backcord_core::frames::Frames::create(16, 16).unwrap()),
+            viewers: vec![],
+            blurred: false,
+        });
+    });
+    let line = voice::StreamStats {
+        engine: "h264_nvenc".into(),
+        fps: 60,
+        target_kbps: 4000,
+        sent_kbps: 3900,
+        cap_kbps: 9000,
+        better_codec: true,
+        pacing: Some(voice::Pacing {
+            target_kbps: 4000,
+            estimate_kbps: Some(2000),
+            backed_off: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let stats = |stream: voice::StreamStats| {
+        Some(voice::LinkStats {
+            stream: Some(stream),
+            ..Default::default()
+        })
+    };
+    app.call.details.stats = stats(line.clone());
+    let limited = "Limited by your connection";
+    assert!(!shows(&app, limited), "off unless turned on");
+    assert!(shows(&app, NETWORK_REDUCING));
+    // Its switch is on Voice & Video: closed, Settings take no change.
+    let set = |app: &mut App, on| {
+        for event in [
+            SettingsEvent::Open(Section::Voice),
+            SettingsEvent::Voice(VoiceEvent::StreamLimit(on)),
+            SettingsEvent::Close,
+        ] {
+            let _ = app.update(crate::app::Message::Settings(event));
+        }
+    };
+    set(&mut app, true);
+    assert!(
+        crate::layout::Layout::read(folder.path())
+            .voice
+            .stream_limit_line
+    );
+    app.call.details.stats = stats(line.clone());
+    assert!(shows(&app, limited));
+    assert!(!shows(&app, NETWORK_REDUCING), "said once");
+    // At its cap, only the codec is a viewer's: said while someone watches.
+    let best = voice::StreamStats {
+        target_kbps: 9000,
+        sent_kbps: 8800,
+        pacing: None,
+        ..line
+    };
+    app.call.details.stats = stats(best.clone());
+    let viewer = "Limited by a viewer's device";
+    assert!(!shows(&app, viewer), "nobody watches");
+    change(&mut app, |state| {
+        if let Some(sharing) = &mut state.voice.sharing {
+            sharing.viewers.push("8".into());
+        }
+    });
+    app.call.details.stats = stats(best.clone());
+    assert!(shows(&app, viewer));
+    set(&mut app, false);
+    app.call.details.stats = stats(best);
+    assert!(!shows(&app, viewer));
+}
+
 /// The call grid's choices in the voice menus of its tiles: one's own
 /// Show My Own Camera, Show Non-Video Participants and Hide Names, each
 /// kept in `layout.json`.

@@ -89,7 +89,8 @@ impl<'a> Page<'a> {
     }
 
     /// Beside the version: whether a newer one is out, Update and restart or
-    /// Check for updates, how far an update has got, and the automatic look.
+    /// Check for updates, how far an update has got, the automatic look, and
+    /// Go back one version where this copy replaces itself.
     fn updates_card(self) -> Option<Element<'a, Message>> {
         use crate::{desktop::UpdateStatus, updates::Event as Updates};
         let shown = crate::updates::shown(self.cx.layout)?;
@@ -204,6 +205,11 @@ impl<'a> Page<'a> {
             ))
             .view(self.cx.look),
         );
+        if shown.can_go_back && !shown.installing {
+            body = body
+                .push(form::rule(theme))
+                .push(crate::updates::go_back_part(theme, &self.s.going_back));
+        }
         Some(form::card(theme, body))
     }
 }

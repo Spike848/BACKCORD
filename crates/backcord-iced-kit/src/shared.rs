@@ -1,8 +1,8 @@
 //! A setting the window switches for the whole program, kept in an atomic
-//! and read where it acts. With `test-fixtures`, a thread that set one
-//! reads its own from then on, while the others still read the program's:
-//! the tests, each on its thread and side by side, don't switch each
-//! other's.
+//! and read where it acts. In tests (`test-fixtures` for other crates'), a
+//! thread that set one reads its own from then on, while the others still
+//! read the program's: the tests, each on its thread and side by side, don't
+//! switch each other's.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -54,7 +54,7 @@ pub struct Shared<T> {
     kind: std::marker::PhantomData<T>,
 }
 
-#[cfg(feature = "test-fixtures")]
+#[cfg(any(test, feature = "test-fixtures"))]
 thread_local! {
     /// The settings this thread set itself, by their address: a test's own.
     static OWN: std::cell::RefCell<std::collections::HashMap<usize, u64>> =
@@ -70,7 +70,7 @@ impl<T: Bits> Shared<T> {
     }
 
     pub fn load(&self) -> T {
-        #[cfg(feature = "test-fixtures")]
+        #[cfg(any(test, feature = "test-fixtures"))]
         if let Some(bits) = OWN
             .try_with(|own| own.borrow().get(&self.address()).copied())
             .ok()
@@ -83,12 +83,15 @@ impl<T: Bits> Shared<T> {
 
     pub fn store(&self, value: T) {
         let bits = value.to_bits();
+        // The kit's own tests: one that never set it reads it as it starts,
+        // not as another test has it just then.
+        #[cfg(not(test))]
         self.global.store(bits, Ordering::Relaxed);
-        #[cfg(feature = "test-fixtures")]
+        #[cfg(any(test, feature = "test-fixtures"))]
         let _ = OWN.try_with(|own| own.borrow_mut().insert(self.address(), bits));
     }
 
-    #[cfg(feature = "test-fixtures")]
+    #[cfg(any(test, feature = "test-fixtures"))]
     fn address(&self) -> usize {
         std::ptr::from_ref(self) as usize
     }

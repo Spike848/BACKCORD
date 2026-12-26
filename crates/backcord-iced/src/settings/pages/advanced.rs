@@ -1,5 +1,5 @@
 //! Advanced: starting at sign-in, the tray, more windows, Developer Mode,
-//! the pictures kept on disk, the folders and the settings' backup; and
+//! the pictures kept on disk, what takes space (`storage.rs`), the folders and the settings' backup; and
 //! Performance's tweaks: the GPU for drawing and for streams, Game Mode,
 //! memory, moving pictures, effects and glass.
 
@@ -68,9 +68,19 @@ impl<'a> Page<'a> {
             ),
             self.local_access(),
             self.media_cache(),
+            self.storage(),
             self.app_icon(),
             self.folders(),
-            crate::settings::backup::view(theme, &self.s.backup),
+            crate::settings::backup::view(
+                theme,
+                &self.s.backup,
+                self.flip(
+                    backcord_iced_kit::i18n::tr("Copy the settings every day"),
+                    backcord_iced_kit::i18n::tr("BACKCORD copies its settings into its own folder once a day, when they changed, and keeps the last 7 copies, so you can go back to one. Passwords, keys and App Lock are never in them."),
+                    prefs.settings_copies.unwrap_or(true),
+                    Pref::SettingsCopies,
+                ),
+            ),
             text(backcord_iced_kit::i18n::tr("Icons from Solar by 480 Design (CC BY 4.0), many of them adapted, and from Lucide (ISC)."))
                 .size(12)
                 .color(theme.muted)
@@ -445,7 +455,7 @@ fn drawing_with(adapter: &str, backend: &str) -> String {
 }
 
 /// `bytes` as Settings shows a size: "512 MB", "1.5 GB".
-fn size_text(bytes: u64) -> String {
+pub(super) fn size_text(bytes: u64) -> String {
     const MB: u64 = 1024 * 1024;
     if bytes >= 1024 * MB {
         let tenths = bytes * 10 / (1024 * MB);

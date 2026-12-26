@@ -264,6 +264,11 @@ impl Published {
             map[4..8].copy_from_slice(&(LANES as u32).to_ne_bytes());
             map[8..12].copy_from_slice(&(CAPACITY as u32).to_ne_bytes());
         }
+        // A video's worker runs with fewer rights than BACKCORD.
+        #[cfg(windows)]
+        if let Err(error) = crate::confine::let_low_write(&name) {
+            tracing::warn!(%error, "a video's sound may not reach the shared screen");
+        }
         let mix = Arc::new(Mix::map(&file)?);
         *CURRENT
             .lock()
@@ -364,6 +369,21 @@ pub(crate) mod tests {
             FRAME as u64 * 2,
             "nothing's written while it doesn't listen"
         );
+    }
+
+    /// A video's worker, lowered, still hands its sound to the shared screen.
+    #[cfg(windows)]
+    #[test]
+    fn a_lowered_worker_reaches_the_stream() {
+        let _sharing = sharing();
+        let published = Published::create().unwrap();
+        let path = published.path();
+        let player = crate::confine::at_low(|| Mix::open(&path)).unwrap();
+        let mut reader = Reader::new(Arc::new(Mix::open(&path).unwrap()));
+        player.push(Lane::Video, std::iter::repeat_n(0.5, FRAME * 2));
+        let mut out = vec![0.0; FRAME];
+        assert!(reader.mix_into(&mut out, FRAME * 2, FRAME * 10));
+        assert!(out.iter().all(|&sample| sample == 0.5));
     }
 
     #[test]

@@ -2689,3 +2689,44 @@ mod tests {
         assert!(matches!(done, Ok(7)));
     }
 }
+
+/// Broken data for what plays a speaker's packets. See broken.rs.
+#[cfg(test)]
+mod broken_data {
+    use super::*;
+    use crate::broken::{MIB, throw};
+
+    /// A speaker's Opus, damaged, out of order and with gaps: each 20 ms
+    /// plays something or nothing.
+    #[test]
+    fn broken_data_voices_are_concealed() {
+        let mut encoder = opus::Encoder::new(1, opus::Application::Voice, 64_000).unwrap();
+        let samples = (0..8)
+            .map(|frame| {
+                let tone: Vec<f32> = (0..FRAME)
+                    .map(|at| ((frame * FRAME + at) as f32 * 0.05).sin() * 0.3)
+                    .collect();
+                let mut packet = vec![0; 1500];
+                let length = encoder.encode_float(&tone, &mut packet).unwrap();
+                packet.truncate(length);
+                // Its sequence number first, for the cases to break too.
+                [&(frame as u16).to_be_bytes()[..], &packet].concat()
+            })
+            .collect();
+        let mut speaker = Speaker::new(1).unwrap();
+        let mut came = 0u16;
+        throw("opus packets", samples, 4 * MIB, move |data| {
+            came = came.wrapping_add(1);
+            let step = data.first().map_or(0, |step| u16::from(step % 4));
+            let sequence = match data.get(..2) {
+                // Now and then a number from anywhere.
+                Some(&[high, low]) if came.is_multiple_of(16) => u16::from_be_bytes([high, low]),
+                _ => came.wrapping_sub(step),
+            };
+            let timestamp = u32::from(sequence).wrapping_mul(FRAME as u32);
+            let opus = data.get(2..).unwrap_or_default();
+            speaker.push(sequence, timestamp, opus.to_vec());
+            speaker.next();
+        });
+    }
+}

@@ -84,7 +84,7 @@ const INTRO_DIRECT: f32 = 276.0;
 /// The banner over the messages while some are unread (it jumps to the
 /// first, and marks them read), and the pill over a window's end that goes
 /// back to the present.
-const UNREAD_BAR: f32 = 34.0;
+pub(crate) const UNREAD_BAR: f32 = 34.0;
 const PRESENT_BAR: f32 = 50.0;
 /// The conversation's width from which that pill has room for its words
 /// beside both its buttons, back to the present and to a reply.

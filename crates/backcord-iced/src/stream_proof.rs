@@ -110,6 +110,11 @@ impl App {
                 .revealed
                 .retain(|key| !key.ends_with("/stream"));
         }
+        // Neither panel hides its messages one by one.
+        if self.stream_hidden() {
+            self.missed = None;
+            crate::media_wall::wall_sync(self);
+        }
         self.refresh_stream_proof()
     }
 

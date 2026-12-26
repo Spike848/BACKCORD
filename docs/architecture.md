@@ -67,7 +67,8 @@ the conversation view, which `video_player.rs` plays in the stream worker.
 `backcord --stream-worker`, so their memory goes when they stop; in
 `stream_worker/`, `job.rs` has what the two processes tell each other,
 `capture.rs` films, `sink.rs` encodes and sends, `playout.rs` shows a watched
-stream and `worker.rs` starts and ends the process. `video.rs`
+stream, `rehearse.rs` tries the encoder before going live and `worker.rs`
+starts and ends the process. `video.rs`
 reads video files, `encode.rs` encodes Go Live and the camera, and
 `decode.rs` decodes a watched stream, each through C in `native/*.c`.
 `audio_io.rs` and `audio_io/` are BACKCORD's own sound devices.
@@ -75,7 +76,9 @@ reads video files, `encode.rs` encodes Go Live and the camera, and
 preview in a child process, `backcord --preview-worker`, which ends after one file
 or 30 s. `confine.rs` holds what workers may use: 2 GB for a preview, with
 low integrity on Windows; there, 4 GB and no other process for a worker that
-plays a video or watches a stream, and 12 GB for one that shares. BACKCORD reads at most 64 MB for one line of
+plays a video or watches a stream, and 12 GB for one that shares; one that plays
+a message's video has low integrity too. [Where other people's media is
+decoded](media-isolation.md) has the whole map. BACKCORD reads at most 64 MB for one line of
 a worker's reports (`LONGEST_REPORT`), past which it takes them for ended.
 `decode_limits.rs` has the size limits of pictures.
 
@@ -112,7 +115,8 @@ routes each action to a method in the module for its area, under
 the top of `application.rs` list them. `action` has the `Action`s, `state` what
 the window reads from `AppState`, and `dialogs` the types of dialogs and pages.
 For example, `compose` holds the
-composer, `aside` shows a Discord thread beside the open channel, and
+composer, `aside` shows a Discord thread, or the conversation Side by Side
+keeps, beside the open channel, and
 `places` builds the menus of Discord servers, categories and channels.
 
 The window ([`crates/backcord-iced`](../crates/backcord-iced)) owns input widgets,
@@ -165,8 +169,9 @@ the one showing, the picture nearest running out first; a pass of 1 MiB or less
 (6 MiB in the Shop) is kept as drawn and replayed without decoding, within a
 bound for all of them (`Room` in `pictures.rs`). A larger one that loops is kept as
 what changes from frame to frame, packed without loss (`pictures/tape.rs`, `pictures/packing.rs`), 4 MiB
-each and 48 MiB in all at most, and holds only 160 ms ready, four frames at the least. A longer one, as
-most GIFs in a chat are, goes to a file of its own in the system's temporary folder (core's `spill.rs`),
+each and 16 MiB in all at most, and holds only 160 ms ready, four frames at the least. A longer one, as
+most GIFs in a chat are, or one that finds no room there, as the last of a full call's tiles, goes to a file of
+its own in the system's temporary folder (core's `spill.rs`),
 up to 128 MiB each and 384 MiB in all, and only the frame it's at stays in memory: the file is sealed with a
 key made for it and never written, goes as it's closed or as BACKCORD ends, and isn't made with under
 2 GiB free. A thread of its own writes it (`backcord-tapes`), so a slow disk holds no picture up. Past

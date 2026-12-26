@@ -78,7 +78,7 @@ pub fn view<'a>(panel: &'a Panel, ctx: Ctx<'a>) -> Option<Element<'a, Message>> 
         form::note(
             theme,
             tr(
-                "Changes your profile at random at every press: display name, avatar (drawn here, nobody else's), bio, pronouns and banner colour. With your password the username changes too, to a free gamer-style one; Discord lets you change it only a couple of times an hour.",
+                "Changes your profile at random at every press: display name, avatar (a picture found on Pinterest, or one drawn here if none comes), bio, pronouns and banner colour. With your password the username changes too, to a free gamer-style one; Discord lets you change it only a couple of times an hour.",
             ),
         ),
         form::field(

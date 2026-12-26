@@ -334,9 +334,10 @@ fn http_client() -> reqwest::Result<Client> {
 /// password (Last.fm's, Navidrome's) and the errors go to the log, so they
 /// come without it.
 pub(crate) async fn answer_to(request: reqwest::RequestBuilder) -> Result<Value> {
-    let body = async { request.send().await?.error_for_status()?.bytes().await }
+    let answer = async { request.send().await?.error_for_status() }
         .await
         .map_err(reqwest::Error::without_url)?;
+    let body = crate::file_fetch::read(answer, crate::file_fetch::ANSWER).await?;
     serde_json::from_slice(&body).context("not JSON")
 }
 
@@ -502,6 +503,13 @@ mod tests {
         assert!(settings.ready());
         settings.username = " ".into();
         assert!(!settings.ready());
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_end_is_an_error_not_all_the_memory() {
+        use crate::file_fetch::{endless, ends};
+        let error = ends(answer_to(endless("200 OK").await)).await.unwrap_err();
+        assert_eq!(error.to_string(), "the answer is too large");
     }
 
     #[tokio::test]

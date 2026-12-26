@@ -87,6 +87,25 @@ impl Worker {
         })
     }
 
+    /// Tries the encoder at `quality` for a moment, as if sharing `source`,
+    /// with a test picture that's sent nowhere: a [`Report::Rehearsed`] says
+    /// how fast it went, then [`Report::Ended`]. Dropping it stops it.
+    pub fn rehearse(
+        source: Source,
+        quality: StreamQuality,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<Report>)> {
+        let (width, height) = bounds(quality.resolution);
+        Self::start(&Job::Rehearse {
+            source,
+            width,
+            height,
+            fps: quality.fps,
+            effort: effort(quality),
+            hardware: HARDWARE.load(Ordering::Relaxed),
+            bitrate: stream_connection::stream_bitrate(),
+        })
+    }
+
     /// Shares at `quality` from now on, the stream going on: frames fit
     /// its resolution, come at its rate, and the encoder works as hard.
     pub fn quality(&mut self, quality: StreamQuality) -> Result<()> {

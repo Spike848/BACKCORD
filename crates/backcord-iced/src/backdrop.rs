@@ -1328,6 +1328,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return move_icon(app);
         }
         Event::ResetIcon => {
+            crate::settings::backup::copies::before_reset(&root);
             if let Some(file) = prefs.home_icon.take()
                 && let Err(error) = std::fs::remove_file(file)
             {
@@ -1442,6 +1443,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return move_icon(app);
         }
         Event::ResetMenus => {
+            crate::settings::backup::copies::before_reset(&root);
             for (slot, key) in [
                 (&mut prefs.menu_opacity, "menu_opacity"),
                 (&mut prefs.menu_blur, "menu_blur"),
@@ -1453,6 +1455,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             refresh(app);
         }
         Event::ResetBackground => {
+            crate::settings::backup::copies::before_reset(&root);
             for (slot, key) in [
                 (&mut prefs.backdrop_x, "backdrop_x"),
                 (&mut prefs.backdrop_y, "backdrop_y"),

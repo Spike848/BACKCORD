@@ -37,9 +37,9 @@ use wry::{
 
 /// The log's name for these.
 const LOG: &str = "backcord::activity";
-/// WebView2's switches: wry's own, then the GPU's and no throttling.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-    --enable-gpu-rasterization --enable-zero-copy \
+/// WebView2's switches beside every view's (`WebWay::browser_arguments`):
+/// the GPU's and no throttling.
+const BROWSER_ARGS: &str = "--enable-gpu-rasterization --enable-zero-copy \
     --disable-background-timer-throttling --disable-renderer-backgrounding \
     --disable-backgrounding-occluded-windows --autoplay-policy=no-user-gesture-required";
 /// Answers are waiting for the page.
@@ -134,7 +134,7 @@ pub fn open(_owner: &dyn backcord_iced::Window, page: ActivityPage) -> bool {
         .with_autoplay(true)
         // As Discord's own Chromium runs Activities: drawn on the GPU, and
         // never slowed while the window is behind another or unfocused.
-        .with_additional_browser_args(format!("{BROWSER_ARGS}{}", way.arguments))
+        .with_additional_browser_args(way.browser_arguments(BROWSER_ARGS))
         .with_background_color((0, 0, 0, 255))
         .with_bounds(Rect {
             position: PhysicalPosition::new(0, 0).into(),

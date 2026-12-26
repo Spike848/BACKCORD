@@ -170,7 +170,17 @@ Discord's client asks for them: 720p, 1080p or the screen's own size (up to
 4K), at 15, 30 or 60 fps. Its "Higher quality" checkbox, which Discord's client
 doesn't have, has x264 work harder on each frame. BACKCORD remembers the choice
 beside the chosen audio devices (`devices.json`), and starts at 1080p30 without
-it. The menu lists every screen, window and camera, and is never taller than
+it. Over the menu's foot, Game (1080p60), Film (1080p30 with "Higher quality")
+and Text (the screen's own size at 15 fps with "Higher quality") each choose
+the three with a click (`share::Preset`); the bitrate's cap stays the size's, or
+Stream Bitrate's. The encoder isn't told what kind of picture comes: "Higher
+quality" is all a preset asks of it. "Try the encoder", beside them, encodes a
+moving test picture for two seconds in a worker of its own (`Job::Rehearse`,
+`stream_worker/rehearse.rs`), as fast as it goes, with the encoder, codec,
+effort, cap and size the stream would get, and says how many frames a second it
+made. It sends nothing, so it says nothing of the upload, which only a stream
+measures. Choosing another source or quality, or closing the menu, stops it.
+The menu lists every screen, window and camera, and is never taller than
 the window: where they don't all fit, as with many windows open or the window
 short or zoomed, the choices scroll as one above Go Live, which stays in view.
 A larger screen is scaled down to the chosen lines (720, 1080, or 2160 for
@@ -184,7 +194,11 @@ and 9 Mbit/s above, the cap op 12 announces, with the frame rate as its
 (`StreamSender::resize`, `retime`). Discord's client allows accounts without Nitro 720p30, but
 trials 1080p30 at 3.5 or 5 Mbit/s for them. The worker converts captured
 frames to I420 with libyuv, scales them with libyuv's filtering scaler, and
-encodes those; the preview is the same picture scaled down to 720p.
+encodes those; the preview is the same picture scaled down to its tile's pixels,
+720p at most, rather than to 720p for a small tile to scale again. While it's
+drawn under 720p the last picture is kept, one frame's memory, and drawn again as the
+tile grows, since a still screen gives no other (`Sink::draw_hidden`).
+Discord's preview is made from the whole picture where the tile's is smaller.
 
 Under the cap, the bitrate follows what the sender's uplink carries
 (`backcord_discord::congestion`). Sending more than it carries fills its
@@ -385,7 +399,9 @@ it and dav1d takes it). As
 Discord's client does, it asks for a missing packet again at once with a
 generic NACK, again every 80 ms up to three times, and takes the resend from
 the streamer's RTX SSRC (RFC 4588); padding there, which probes the path, is
-dropped. Packets after a gap wait for it at most 300 ms. A frame still missing
+dropped. Packets up to 3 s older than the newest are late however many come at
+once; only 32 in a row further behind are a sender numbering anew, which it
+starts again from. Packets after a gap wait for it at most 300 ms. A frame still missing
 a packet is dropped, and so is everything after it until the next keyframe. So
 are frames while none has come yet, after one the decoder was too far
 behind to take, and after one DAVE couldn't decrypt: those used to go on to

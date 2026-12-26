@@ -45,7 +45,11 @@ impl<'a> super::View<'a> {
             let mut line = row![words(lead, 15.0, crate::style::faded(LINES, opacity))]
                 .align_y(Alignment::Center);
             if let Some(dot) = dot {
-                line = line.push(words("●", 15.0, dot));
+                line = line.push(words(
+                    crate::access::presence_mark(room.presence),
+                    15.0,
+                    dot,
+                ));
             }
             let font = if room.unread && !room.selected {
                 crate::fonts::BOLD

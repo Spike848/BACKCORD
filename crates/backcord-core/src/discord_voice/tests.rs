@@ -1047,3 +1047,225 @@ async fn an_empty_dm_call_slept_through_ends() {
     ended.expect("quietly");
     assert_eq!(states.borrow().phase, Phase::Leaving);
 }
+
+const LOUNGE: &str = "1400000000000000103";
+const CREATE_ROOM: &str = "1400000000000000104";
+const ALICE: &str = "1400000000000000001";
+const BOB: &str = "1400000000000000002";
+
+/// Everyone is in the call once, and this account in no other channel of the
+/// server's, nor on another client: within a second, as a list follows
+/// what Discord says apart from the voices.
+async fn nobody_doubled(what: &str, states: &watch::Receiver<State>, discord: &Discord) {
+    let snapshots = discord.snapshots();
+    let started = std::time::Instant::now();
+    loop {
+        let people: Vec<(String, bool)> = states
+            .borrow()
+            .participants
+            .iter()
+            .map(|one| (one.id.clone(), one.local))
+            .collect();
+        let mut ids: Vec<&String> = people.iter().map(|(id, _)| id).collect();
+        ids.sort_unstable();
+        let once = ids.windows(2).all(|pair| pair[0] != pair[1]);
+        assert!(once, "{what}: {people:?}");
+        let own = people.iter().filter(|(_, local)| *local).count();
+        let placed = snapshots
+            .borrow()
+            .voice
+            .values()
+            .flatten()
+            .filter(|member| member.user_id == ALICE)
+            .count();
+        if (own, placed) == (1, 1) {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{what}: this account is {own} times in {people:?} and in {placed} channels"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// How many times a call identified to the fake's voice server.
+async fn identified() -> usize {
+    let tokens = control("/_control/voice-identifies").await;
+    tokens.matches("fake-voice-token").count()
+}
+
+/// Bob, Carol and Dave fall silent before `what` happens; after it they
+/// speak again, and Bob is heard within `limit`: on the new connection, where
+/// it takes one.
+async fn heard_after(
+    what: &str,
+    happens: &str,
+    limit: Duration,
+    states: &watch::Receiver<State>,
+) -> Duration {
+    let bob_speaks = || {
+        let state = states.borrow();
+        let mut others = state.participants.iter();
+        others.any(|one| one.id == BOB && one.speaking.now())
+    };
+    control("/_control/speakers-stop").await;
+    while bob_speaks() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let again = happens.contains("voice-move") || happens.contains("4006");
+    let before = identified().await;
+    let started = std::time::Instant::now();
+    match happens {
+        "" => {}
+        "sleep" => crate::clock::pretend_slept(Duration::from_secs(300)),
+        path => {
+            let answer = control(path).await;
+            assert!(answer.starts_with("HTTP/1.1 200"), "{what}: {answer}");
+        }
+    }
+    while again && identified().await == before {
+        assert!(started.elapsed() < limit, "{what}: no new connection");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut asked: Option<std::time::Instant> = None;
+    while !bob_speaks() {
+        // They speak to the connections there are: again, as one comes back.
+        if asked.is_none_or(|at| at.elapsed() >= Duration::from_millis(500)) {
+            asked = Some(std::time::Instant::now());
+            control("/_control/speakers-stop").await;
+            control("/_control/speakers-start").await;
+        }
+        let state = states.borrow().clone();
+        assert!(
+            started.elapsed() < limit,
+            "{what}: Bob isn't heard after {limit:?}: {:?}, {:?}",
+            state.phase,
+            state.error
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    started.elapsed()
+}
+
+/// The practice call's other half, with Discord's gateway: Bob is heard
+/// again in time after the call's socket drops, its voice server changes or
+/// gives it up, a moderator moves it there and back, and the computer sleeps;
+/// his camera comes and goes; and another device takes the call over. The voices
+/// themselves are `voice_bench`'s. `scripts/practice-call` repeats it for
+/// BACKCORD_PRACTICE_MINUTES. Muted throughout, it opens no microphone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_practice_call_goes_on_whatever_discord_does() {
+    let _alone = CALLS.lock().await;
+    let discord = online().await;
+    let minutes: f64 = std::env::var("BACKCORD_PRACTICE_MINUTES")
+        .map_or(0.0, |minutes| minutes.parse().expect("a number of minutes"));
+    let began = std::time::Instant::now();
+    let mut held = None;
+    for round in 1.. {
+        practice_round(&discord, round).await;
+        // Linux lists the files and sockets open; elsewhere none are counted.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let open = std::fs::read_dir("/proc/self/fd").map_or(0, Iterator::count);
+        let first = *held.get_or_insert(open);
+        assert!(
+            open <= first + 8,
+            "round {round}: {open} open, from {first}"
+        );
+        if began.elapsed().as_secs_f64() >= minutes * 60.0 {
+            break;
+        }
+    }
+}
+
+async fn practice_round(discord: &Discord, round: u32) {
+    let (_commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, mut states) = watch::channel(State::default());
+    let mut state = State::default();
+    let call = call(
+        discord,
+        "1400000000000000100",
+        LOUNGE,
+        &mut state,
+        &mut received,
+        &snapshots,
+        None,
+    );
+    let steps = async {
+        reaches(&mut states, "connected", |state| {
+            state.phase == Phase::Connected
+        })
+        .await;
+        let seconds = Duration::from_secs;
+        let move_to = |channel: &str| format!("/_control/voice-move?channel={channel}");
+        let mut said = format!("| {round} |");
+        // The voice server gives a session up for good after 5 s; a sleeper's
+        // gateway is given 8 to answer.
+        for (what, happens, limit) in [
+            ("join", String::new(), seconds(5)),
+            ("dropped", "/_control/voice-drop".into(), seconds(5)),
+            ("server move", "/_control/voice-move".into(), seconds(5)),
+            (
+                "given up",
+                "/_control/voice-drop?code=4006".into(),
+                seconds(12),
+            ),
+            ("sleep", "sleep".into(), seconds(20)),
+        ] {
+            let took = heard_after(what, &happens, limit, &states).await;
+            nobody_doubled(what, &states, discord).await;
+            said.push_str(&[" ", what, " ", &took.as_millis().to_string(), " ms |"].concat());
+        }
+        // A moderator moves this account to an empty channel, and back:
+        // first while the call still comes back from the sleep, which used
+        // to ask Discord for the server it had named, and hear nothing.
+        let before = identified().await;
+        control(&move_to(CREATE_ROOM)).await;
+        let started = std::time::Instant::now();
+        while identified().await == before {
+            assert!(started.elapsed() < seconds(15), "the move isn't followed");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // Encrypted and at rest, not half made.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        reaches(&mut states, "alone there", |state| {
+            state.phase == Phase::Connected && state.participants.len() == 1
+        })
+        .await;
+        let took = heard_after("moved back", &move_to(LOUNGE), seconds(8), &states).await;
+        nobody_doubled("moved back", &states, discord).await;
+        said.push_str(&[" moved back ", &took.as_millis().to_string(), " ms |"].concat());
+        for _ in 0..10 {
+            for (path, on) in [("/_control/camera", true), ("/_control/camera?off", false)] {
+                control(path).await;
+                reaches(&mut states, "showing Bob's camera or not", |state| {
+                    let mut others = state.participants.iter();
+                    others.any(|one| one.id == BOB && one.video.is_some() == on)
+                })
+                .await;
+            }
+        }
+        nobody_doubled("cameras", &states, discord).await;
+        println!("{said}");
+        if let Some(path) = std::env::var_os("BACKCORD_PRACTICE_REPORT") {
+            use std::io::Write as _;
+            let mut report = std::fs::OpenOptions::new();
+            let report = report.create(true).append(true).open(path);
+            writeln!(report.expect("the report"), "- {said}").expect("the report");
+        }
+        control("/_control/speakers-stop").await;
+        control("/_control/elsewhere").await;
+        std::future::pending::<()>().await;
+    };
+    let ended = tokio::time::timeout(Duration::from_secs(180), async {
+        tokio::select! {
+            ended = call => ended,
+            () = steps => unreachable!(),
+        }
+    })
+    .await
+    .expect("the call ended");
+    ended.expect("another device took it over, which is no error");
+    control("/_control/elsewhere?leave").await;
+}

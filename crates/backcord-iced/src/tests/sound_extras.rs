@@ -191,6 +191,66 @@ fn place_sounds_lists_and_removes_a_places_sound() {
     assert!(stored(&folder)["mq7_text"].get("~pack_said").is_none());
 }
 
+/// Someone with a join sound who comes into this account's call is told;
+/// those there already, those without one, and anyone while it's off,
+/// aren't.
+#[test]
+fn a_friend_with_a_join_sound_is_known_as_they_come_in() {
+    use crate::sound_extras::joined;
+    let (mut app, folder) = preview();
+    let _ = app.sync();
+    let person = |id: &str| backcord_core::voice::Participant {
+        id: format!("session-{id}"),
+        user: id.to_owned(),
+        person: id.to_owned(),
+        local: false,
+        muted: false,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        speaking: false.into(),
+        connected: true,
+        problem: None,
+        streaming: false,
+        video: None,
+        avatar: None,
+        decoration: None,
+        audience: false,
+        requested_to_speak: None,
+    };
+    let place = |app: &mut App, people: &[&str]| {
+        let state = &mut app.client.app.state.voice;
+        state.phase = backcord_core::voice::Phase::Connected;
+        state.room = Some("lounge".into());
+        state.participants = people.iter().map(|id| person(id)).collect();
+    };
+    let _ = app.update(Message::SoundExtras(SoundExtrasEvent::SoundUse(
+        "join:7".into(),
+        "mention".into(),
+    )));
+    assert_eq!(
+        stored(&folder)["mq7_text"]["sound:join:7"],
+        "=mention|A mention"
+    );
+    place(&mut app, &["1"]);
+    assert_eq!(joined(&mut app), None);
+    place(&mut app, &["1", "7"]);
+    assert_eq!(joined(&mut app), None, "off");
+    set(&mut app, Setting::On(SoundExtras::PlaceSounds, true));
+    assert_eq!(joined(&mut app), None, "there already");
+    place(&mut app, &["1"]);
+    assert_eq!(joined(&mut app), None);
+    place(&mut app, &["1", "7"]);
+    assert_eq!(joined(&mut app).as_deref(), Some("7"));
+    assert_eq!(joined(&mut app), None, "once");
+    place(&mut app, &["1", "7", "9"]);
+    assert_eq!(joined(&mut app), None, "none of their own");
+    let _ = app.update(Message::SoundExtras(SoundExtrasEvent::SoundClear(
+        "join:7".into(),
+    )));
+    assert!(stored(&folder)["mq7_text"].get("sound:join:7").is_none());
+}
+
 /// Trophies count the messages sent once on, tell a tier earned, and
 /// show a friend's code beside.
 #[test]

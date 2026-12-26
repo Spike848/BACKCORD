@@ -391,6 +391,7 @@ impl<'a> Page<'a> {
         }
         parts.push(each.into());
         parts.extend(self.homed_plugins(crate::settings::Section::Notifications));
+        parts.push(self.page_reset(crate::settings::Section::Notifications));
         form::page(parts)
     }
 }

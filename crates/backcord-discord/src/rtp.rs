@@ -1525,6 +1525,8 @@ pub struct Reorder {
     received: u64,
     /// Packets in a row that came behind the ones handed on.
     behind: u32,
+    /// The timestamp of the packet numbered highest.
+    newest: u32,
     /// The connection's round trip, when known.
     round_trip: Option<std::time::Duration>,
 }
@@ -1534,6 +1536,11 @@ pub struct Reorder {
 /// starting again, or a first packet out of line, leave it. Waiting for the
 /// numbers to catch up would drop every packet, and show no picture.
 const RESTARTED: u32 = 32;
+/// Those whose timestamps are this little before the newest's, 3 s of a
+/// picture's 90 kHz, are late however many come: a line that held up a
+/// camera's pictures lets them all go at once, and starting again from them
+/// showed the old camera over the new.
+const LATE: u32 = 3 * 90_000;
 
 struct Missing {
     since: std::time::Instant,
@@ -1568,6 +1575,9 @@ impl Reorder {
         let next = *self.next.get_or_insert(sequence);
         self.first.get_or_insert(sequence);
         if sequence < next {
+            if self.newest.wrapping_sub(packet.timestamp) <= LATE {
+                return Arrival::Late;
+            }
             self.behind += 1;
             if self.behind < RESTARTED {
                 return Arrival::Late;
@@ -1616,6 +1626,7 @@ impl Reorder {
         }
         if self.highest.is_none_or(|highest| sequence > highest) {
             self.highest = Some(sequence);
+            self.newest = packet.timestamp;
         }
         self.held.insert(sequence, packet);
         if recovered {
@@ -1884,7 +1895,7 @@ mod tests {
             payload_type: H264,
             marker: true,
             sequence,
-            timestamp: u32::from(sequence),
+            timestamp: u32::from(sequence) * 3000,
             ssrc: 1,
             payload: vec![1],
             orientation: None,
@@ -1905,6 +1916,30 @@ mod tests {
             })
             .sum();
         assert_eq!(came, 100 - (RESTARTED as usize - 1));
+    }
+
+    #[test]
+    fn a_long_run_of_late_packets_is_only_late() {
+        // Four packets a picture, thirty pictures a second.
+        let held = |sequence: u16| Held {
+            payload_type: H264,
+            marker: sequence % 4 == 3,
+            sequence,
+            timestamp: u32::from(sequence / 4) * 3000,
+            ssrc: 1,
+            payload: vec![1],
+            orientation: None,
+        };
+        let now = std::time::Instant::now();
+        let mut reorder = Reorder::default();
+        assert_eq!(reorder.insert(held(300), now), Arrival::New);
+        assert_eq!(reorder.ready(now).0.len(), 1);
+        for sequence in 100..300 {
+            assert_eq!(reorder.insert(held(sequence), now), Arrival::Late);
+        }
+        assert!(reorder.ready(now).0.is_empty());
+        assert_eq!(reorder.insert(held(301), now), Arrival::New);
+        assert_eq!(reorder.ready(now).0.len(), 1);
     }
 
     #[test]

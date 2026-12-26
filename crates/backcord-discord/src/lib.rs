@@ -16,6 +16,10 @@ pub mod billing;
 pub mod boosts;
 pub mod bot_api;
 pub mod botlogin;
+#[cfg(test)]
+mod broken;
+#[cfg(test)]
+mod broken_readers;
 pub mod cache;
 mod call_connection;
 pub mod call_stats;

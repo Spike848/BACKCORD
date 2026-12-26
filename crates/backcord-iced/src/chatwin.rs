@@ -930,6 +930,7 @@ fn chat_layout(layout: &mut Layout) {
     layout.focus_view = true;
     layout.keybinds.clear();
     layout.channel_tabs = Default::default();
+    layout.split_chat_room = None;
     layout.placement = None;
     // Rejoin Voice is the main window's: joined here, its call would leave it.
     layout.last_voice = None;
@@ -939,6 +940,7 @@ fn chat_layout(layout: &mut Layout) {
     prefs.collapse_channels = Some(true);
     prefs.collapse_card = Some(true);
     prefs.chatwin = Some(false);
+    prefs.split_chat = Some(false);
     prefs.risky_on.clear();
     prefs.tools_on.clear();
     prefs.presence_on.clear();

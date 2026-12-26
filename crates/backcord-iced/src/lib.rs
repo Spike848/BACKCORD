@@ -43,8 +43,18 @@ mod avatar_neon;
 mod away;
 mod backy;
 mod banners;
+mod bookmark_shelf;
 mod boosts_page;
 mod bot_select;
+#[cfg(test)]
+#[path = "../../backcord-discord/src/broken.rs"]
+#[allow(
+    dead_code,
+    reason = "backcord-discord's file, of which these tests need a part"
+)]
+mod broken;
+#[cfg(test)]
+mod broken_readers;
 mod browse_channels;
 mod browser;
 mod call;
@@ -202,12 +212,14 @@ mod icon_skins;
 mod looks;
 mod markdown;
 mod media;
+mod media_wall;
 mod members;
 mod memory_table;
 mod menu_folds;
 mod menus;
 mod message;
 mod mfa;
+mod missed;
 mod mod_tools;
 mod name_tags;
 mod notices;
@@ -274,6 +286,7 @@ mod translate;
 use backcord_iced_kit::tile;
 mod icon_viewer;
 mod smooth;
+mod split;
 mod stream_proof;
 mod timeline;
 mod typing;
@@ -314,10 +327,10 @@ pub use browser::open as open_in_browser;
 pub use chatwin::ROOM as CHAT_WINDOW;
 pub use custom_icon::{Icon as CustomIcon, custom_icon};
 pub use desktop::{
-    ActivityPage, ActivityReply, Desktop, Drag, Heard, JUMP_LINK, JumpList, JumpRow, Notifier,
-    Offered, PasteReader, PointerAt, Tell, Thumbar, ThumbarButton, Toggled, Tray, TrayChoice,
-    TrayShown, TrayStatus, UpdateChoices, UpdateStatus, Updates, UpdatesShown, WebPage, WebPlace,
-    jump_choice,
+    ActivityPage, ActivityReply, Desktop, Drag, Earlier, Heard, JUMP_LINK, JumpList, JumpRow,
+    Leaving, Notifier, Offered, PasteReader, PointerAt, Tell, Thumbar, ThumbarButton, Toggled,
+    Tray, TrayChoice, TrayShown, TrayStatus, UpdateChoices, UpdateStatus, Updates, UpdatesShown,
+    WebPage, WebPlace, jump_choice,
 };
 pub use iced::window::Window;
 /// Whether what the windows draw with on the GPU is lost
@@ -557,6 +570,7 @@ pub fn save_last() {
     layout::flush_all();
     layout::finish_notes();
     system_tools::finish_copy();
+    settings::backup::copies::finish();
     chatwin::flush();
     backcord_core::backcord_discord::name_history::flush();
     backcord_core::presence_lab::flush();

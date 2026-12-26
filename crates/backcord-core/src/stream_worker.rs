@@ -50,6 +50,7 @@ mod capture;
 mod glance;
 mod job;
 mod playout;
+mod rehearse;
 mod sink;
 mod worker;
 
@@ -57,6 +58,7 @@ use capture::*;
 use glance::*;
 pub use job::*;
 use playout::*;
+use rehearse::rehearse;
 use sink::*;
 pub use worker::*;
 
@@ -125,7 +127,7 @@ enum Limits {
 fn limits(job: &Job, own_process: bool) -> Option<Limits> {
     match job {
         _ if !own_process => None,
-        Job::Share { .. } => Some(Limits::Share),
+        Job::Share { .. } | Job::Rehearse { .. } => Some(Limits::Share),
         Job::Watch { .. } | Job::Play { .. } => Some(Limits::Video),
         Job::Glance { .. } | Job::Prove => None,
     }
@@ -323,6 +325,11 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             hardware,
         } => {
             let writer = Writer::open(&frames)?;
+            // With the frames open, it writes no other file: it gives up the
+            // right to before it reads what someone sent.
+            if OWN_PROCESS.load(Ordering::Relaxed) {
+                crate::confine::play();
+            }
             report(Report::Ready);
             let job = crate::video_player::Playing {
                 path: file,
@@ -347,6 +354,22 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             report(Report::Ready);
             glance(&screens, &windows, width, height, live, &stop, report);
             Ok(())
+        }
+        Job::Rehearse {
+            source,
+            width,
+            height,
+            fps,
+            effort,
+            hardware,
+            bitrate,
+        } => {
+            if bitrate.is_some() {
+                stream_connection::set_stream_bitrate(bitrate);
+            }
+            report(Report::Ready);
+            let how = (effort, hardware);
+            rehearse(&source, (width, height), fps, how, &stop, report)
         }
         Job::Prove => {
             report(Report::Ready);

@@ -40,8 +40,9 @@ pub(super) struct Sink {
     /// The size frames now fit, asked for with [`Control::Quality`], for
     /// the capture to take up.
     pub(super) requested: Option<(u32, u32)>,
-    /// When BACKCORD's view of it was last drawn.
-    pub(super) previewed: Option<Instant>,
+    /// When BACKCORD's view of it was last drawn, and at what size; none
+    /// when a picture since went undrawn as nobody saw it.
+    pub(super) previewed: Option<(Instant, (u32, u32))>,
     /// The window shared, whose application alone the stream's sound is
     /// of; none for a screen.
     pub(super) window: Option<u64>,
@@ -120,13 +121,15 @@ impl Video {
             resent: sent.resent,
             pacing: self.sender.pacing().map(Into::into),
             privacy_code: self.sender.privacy_code(),
+            cap_kbps: stream_connection::max_bitrate(height) / 1000,
+            better_codec: self.sender.chose_lesser(),
         }
     }
 }
 
 /// The codecs only a GPU encodes, most wanted first, offered before H264
 /// where the GPU's encoder for them opens.
-const GPU_CODECS: [Codec; 2] = [Codec::Av1, Codec::H265];
+pub(super) const GPU_CODECS: [Codec; 2] = [Codec::Av1, Codec::H265];
 
 fn log_encoder(encoder: &Encoder) {
     let (width, height) = encoder.size();
@@ -140,12 +143,40 @@ fn log_encoder(encoder: &Encoder) {
 }
 
 impl Sink {
+    /// The size a picture of `width` by `height` is previewed at: its tile's
+    /// on screen, up to [`PREVIEW_WIDTH`] by [`PREVIEW_HEIGHT`]. More pixels
+    /// than the tile has would be made, copied and scaled away again.
+    fn preview_size(&self, width: u32, height: u32) -> (u32, u32) {
+        let (tile_width, tile_height) = self
+            .writer
+            .shown()
+            .map_or((PREVIEW_WIDTH, PREVIEW_HEIGHT), |(tile, _)| tile);
+        fit(
+            width,
+            height,
+            tile_width.min(PREVIEW_WIDTH),
+            tile_height.min(PREVIEW_HEIGHT),
+        )
+    }
+
+    /// Whether the preview may need `picture` again though no other comes:
+    /// nobody saw it, or it was drawn for a tile that may still grow.
+    pub(super) fn keeps(&self, picture: &I420Buffer) -> bool {
+        let most = fit(
+            picture.width(),
+            picture.height(),
+            PREVIEW_WIDTH,
+            PREVIEW_HEIGHT,
+        );
+        self.writer.unseen() || self.previewed.is_none_or(|(_, drawn)| drawn != most)
+    }
+
     /// Draws `picture` in the preview, scaled down to fit; the copy that took,
     /// if it did.
     fn draw_preview(&mut self, picture: &mut I420Buffer) -> Option<I420Buffer> {
-        self.previewed = Some(Instant::now());
         let (width, height) = (picture.width(), picture.height());
-        let preview = fit(width, height, PREVIEW_WIDTH, PREVIEW_HEIGHT);
+        let preview = self.preview_size(width, height);
+        self.previewed = Some((Instant::now(), preview));
         let smaller =
             (preview != (width, height)).then(|| picture.scale(preview.0 as i32, preview.1 as i32));
         let shown = smaller.as_ref().unwrap_or(picture);
@@ -157,17 +188,29 @@ impl Sink {
     }
 
     /// Draws the last picture taken while nobody saw the preview (`hidden`),
-    /// once somebody does or its second is over: with nothing moving in what's
-    /// shared, no other may come. It goes once drawn.
+    /// once somebody does or its second is over, and again as its tile grows:
+    /// with nothing moving in what's shared, no other may come. It goes once
+    /// drawn as large as it can be.
     pub(super) fn draw_hidden(&mut self, hidden: &mut Option<I420Buffer>) {
-        if hidden.is_none() || self.writer.unseen() {
+        let Some(picture) = hidden.as_mut() else {
+            return;
+        };
+        if self.writer.unseen() {
             return;
         }
-        if let Some(mut picture) = hidden.take() {
+        let size = self.preview_size(picture.width(), picture.height());
+        let due = self.previewed.is_none_or(|(at, drawn)| {
+            at.elapsed() >= PREVIEW_EVERY && (size.0 > drawn.0 || size.1 > drawn.1)
+        });
+        if due {
             if self.blur {
-                picture = blurred(&mut picture);
+                self.draw_preview(&mut blurred(picture));
+            } else {
+                self.draw_preview(picture);
             }
-            self.draw_preview(&mut picture);
+        }
+        if !self.keeps(picture) {
+            *hidden = None;
         }
     }
 
@@ -241,15 +284,23 @@ impl Sink {
         }
         let thumbnail_due = self.preview_due.is_some_and(|due| due <= Instant::now());
         // Nor while nobody sees it, as behind the game being shared.
+        let unseen = self.writer.unseen();
         let drawn = self
             .previewed
-            .is_none_or(|at| at.elapsed() >= PREVIEW_EVERY)
-            && !self.writer.unseen();
+            .is_none_or(|(at, _)| at.elapsed() >= PREVIEW_EVERY)
+            && !unseen;
+        if unseen && !thumbnail_due {
+            self.previewed = None;
+        }
         if drawn || thumbnail_due {
             let mut smaller = self.draw_preview(picture);
+            // Discord's preview is no poorer for a small tile's.
+            let least = fit(width, height, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT);
             let shown = match smaller.as_mut() {
-                Some(smaller) => smaller,
-                None => &mut *picture,
+                Some(smaller) if smaller.width() >= least.0 && smaller.height() >= least.1 => {
+                    smaller
+                }
+                _ => &mut *picture,
             };
             let colours = Colours::of_stream(height);
             if thumbnail_due && !is_black(shown) {

@@ -93,6 +93,8 @@ impl<'a> Page<'a> {
         let message_peek = prefs.message_peek.unwrap_or(false);
         let user_voice_show = prefs.user_voice_show.unwrap_or(false);
         let channel_gallery = prefs.channel_gallery.unwrap_or(true);
+        let media_wall = prefs.media_wall.unwrap_or(false);
+        let missed_panel = prefs.missed_panel.unwrap_or(false);
         let auto_translate = prefs.auto_translate.unwrap_or(false);
         let floating_notes = prefs.floating_notes.unwrap_or(false);
         let fun_commands = prefs.fun_commands.unwrap_or(false);
@@ -1072,6 +1074,20 @@ impl<'a> Page<'a> {
                 tr("Adds Gallery to a channel's or DM's menu: its pictures and videos in a grid, the newest first, from the messages loaded; a click shows one large."),
                 channel_gallery,
                 Pref::ChannelGallery(!channel_gallery),
+                None,
+            ),
+            self.plugin(
+                tr("Media Wall"),
+                tr("Adds Media Wall to a channel's or DM's menu: its pictures, videos and files by month, found with Discord's search a page at a time as you scroll. A picture opens large, a video or a file jumps to its message."),
+                media_wall,
+                Pref::MediaWall(!media_wall),
+                None,
+            ),
+            self.plugin(
+                tr("What did I miss"),
+                tr("Adds a button to the bar over a channel's unread messages, when they're many: the ones that mention you, reply to you or have the most reactions, among the messages loaded."),
+                missed_panel,
+                Pref::MissedPanel(!missed_panel),
                 None,
             ),
             self.plugin(

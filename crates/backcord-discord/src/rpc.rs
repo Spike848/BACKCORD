@@ -999,3 +999,51 @@ mod tests {
         writer.await.unwrap();
     }
 }
+
+/// Broken data for what games send. See broken.rs.
+#[cfg(test)]
+mod broken_data {
+    use super::*;
+    use crate::broken::{MIB, throw, throw_json};
+
+    #[test]
+    fn broken_data_rpc_frames_end_the_connection_or_are_read() {
+        let command = br#"{"cmd":"SET_ACTIVITY","args":{"pid":1},"nonce":"1"}"#;
+        let framed = |opcode: u32, payload: &[u8]| {
+            let size = payload.len() as u32;
+            [&opcode.to_le_bytes()[..], &size.to_le_bytes(), payload].concat()
+        };
+        let samples = vec![
+            framed(0, br#"{"v":1,"client_id":"42"}"#),
+            framed(1, command),
+            framed(3, b"ping"),
+        ];
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        throw("rpc frames", samples, MAX_PACKET + MIB, move |mut data| {
+            while let Ok((_, payload)) = runtime.block_on(read(&mut data)) {
+                let _ = serde_json::from_slice::<Value>(&payload);
+            }
+        });
+    }
+
+    #[test]
+    fn broken_data_activities_are_refused_or_cleaned() {
+        let samples = vec![
+            json!({"type": 0, "state": "In game", "details": "d", "instance": true,
+                "party": {"id": "p", "size": [1, 4], "privacy": 0},
+                "secrets": {"join": "j", "match": "m"},
+                "timestamps": {"start": 1_700_000_000_u64, "end": 1_700_000_123_000_u64},
+                "assets": {"large_image": "cover", "small_image": "5678", "large_text": "Hover"},
+                "buttons": [{"label": "Website", "url": "https://example.com"}]}),
+            json!([{"name": "cover", "id": "1", "url": "https://a.b", "external_asset_path": "c"}]),
+        ];
+        throw_json("rpc activities", samples, 4 * MIB, |value| {
+            let _ = asset_lookup(value);
+            let _ = external_lookup(value);
+            let none = Assets::new();
+            let _ = normalize(value, "42", "Game", Some(&none), &none);
+        });
+    }
+}

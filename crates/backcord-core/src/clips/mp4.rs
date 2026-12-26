@@ -14,7 +14,7 @@
 //! out by when each frame of it came, 20 ms to a frame, from the first
 //! picture on; what the stream left silent is filled with silence.
 
-use std::{io::Write, sync::Arc};
+use std::{collections::HashSet, io::Write, sync::Arc};
 
 use anyhow::{Result, bail};
 use backcord_discord::rtp::{self, Codec};
@@ -965,12 +965,13 @@ fn sample_table(stbl: &[u8], length: usize, left: &mut usize) -> Option<(Placed,
     };
     let mut placed = Vec::with_capacity(sizes.len());
     let mut next = 0;
+    // The runs come in the order of their first chunks.
+    let mut runs = runs.into_iter().peekable();
+    let mut per_chunk = 0;
     for (chunk, &start) in offsets.iter().enumerate() {
-        let per_chunk = runs
-            .iter()
-            .rev()
-            .find(|(first, _)| *first as usize <= chunk + 1)
-            .map_or(0, |(_, per)| *per);
+        while let Some((_, per)) = runs.next_if(|(first, _)| *first as usize <= chunk + 1) {
+            per_chunk = per;
+        }
         let mut at = start;
         for _ in 0..per_chunk {
             let Some(&size) = sizes.get(next) else { break };
@@ -1062,7 +1063,7 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<Movie> {
                     .next()
                     .ok_or_else(unreadable)?;
                 let config = boxed(&config_kind, |b| b.extend_from_slice(config_body));
-                let keyframes: Option<Vec<u32>> = child(stbl, b"stss").map(|stss| {
+                let keyframes: Option<HashSet<u32>> = child(stbl, b"stss").map(|stss| {
                     (0..be32(stss, 4).unwrap_or(0) as usize)
                         .filter_map(|at| be32(stss, 8 + at * 4))
                         .collect()
@@ -1267,6 +1268,26 @@ mod tests {
     /// A clip of one track: its `side`, its samples' one size and how many
     /// it says there are, where they start, and how many last how long.
     fn forged(side: u16, sizes: (u32, u32), start: u32, times: (u32, u32)) -> Result<Movie> {
+        let tables = [
+            full(b"stsz", 0, 0, |b| {
+                u32_be(b, sizes.0);
+                u32_be(b, sizes.1);
+            }),
+            full(b"stsc", 0, 0, |b| {
+                for value in [1, 1, u32::MAX, 1] {
+                    u32_be(b, value);
+                }
+            }),
+            full(b"stco", 0, 0, |b| {
+                u32_be(b, 1);
+                u32_be(b, start);
+            }),
+        ];
+        forged_with(side, &tables.concat(), times)
+    }
+
+    /// As [`forged`], its samples placed by the boxes in `tables`.
+    fn forged_with(side: u16, tables: &[u8], times: (u32, u32)) -> Result<Movie> {
         let stbl = boxed(b"stbl", |b| {
             b.extend(full(b"stsd", 0, 0, |b| {
                 u32_be(b, 1);
@@ -1278,19 +1299,7 @@ mod tests {
                     b.extend(boxed(b"avcC", |b| b.push(1)));
                 }));
             }));
-            b.extend(full(b"stsz", 0, 0, |b| {
-                u32_be(b, sizes.0);
-                u32_be(b, sizes.1);
-            }));
-            b.extend(full(b"stsc", 0, 0, |b| {
-                for value in [1, 1, u32::MAX, 1] {
-                    u32_be(b, value);
-                }
-            }));
-            b.extend(full(b"stco", 0, 0, |b| {
-                u32_be(b, 1);
-                u32_be(b, start);
-            }));
+            b.extend_from_slice(tables);
             b.extend(full(b"stts", 0, 0, |b| {
                 u32_be(b, 1);
                 u32_be(b, times.0);
@@ -1327,5 +1336,80 @@ mod tests {
         assert!(forged(u16::MAX, (8, 2), 0, (2, 3000)).is_err());
         assert!(forged(0, (8, 2), 0, (2, 3000)).is_err());
         assert!(forged(64, (8, 2), 0, (2, u32::MAX)).is_err());
+    }
+
+    /// Clips that a crash cut, or that aren't BACKCORD's, are refused or
+    /// read. See backcord-discord's broken.rs.
+    #[test]
+    fn broken_data_clips_are_refused_or_read() {
+        use crate::broken::{MIB, throw};
+        let frame = [
+            &[0, 0, 0, 1, 0x67, 0x42, 0xc0, 0x1f, 0x8c][..],
+            &[0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, 0, 0, 0, 1, 0x65],
+            &[7; 60],
+        ]
+        .concat();
+        let base = std::time::Instant::now();
+        let taken = Taken {
+            codec: Codec::H264,
+            width: 64,
+            height: 48,
+            frames: (0..6)
+                .map(|index| super::super::Frame {
+                    at: base + std::time::Duration::from_millis(index * 33),
+                    rtp: index as u32 * 2970,
+                    keyframe: index % 3 == 0,
+                    data: Arc::from(frame.as_slice()),
+                })
+                .collect(),
+            audio: Vec::new(),
+        };
+        let mut clip = vec![];
+        write(&taken, &mut clip).expect("a clip");
+        throw("clips", vec![clip], 64 * MIB, |data| {
+            if let Ok(movie) = read(data.to_vec()) {
+                movie.length_ms();
+                movie.ms_at(1);
+            }
+            for codec in [Codec::H264, Codec::H265, Codec::Av1, Codec::Vp8] {
+                sample_bytes(codec, data, &mut vec![]);
+            }
+            av1_fields(data);
+            unescape(data);
+        });
+    }
+
+    /// A clip of a chunk and a keyframe for each picture, and a run for each
+    /// chunk, takes a time its size explains.
+    #[test]
+    fn a_clip_of_many_chunks_reads_at_once() {
+        const MANY: u32 = 300_000;
+        let table = |kind: &[u8; 4], each: &dyn Fn(&mut Vec<u8>, u32)| {
+            full(kind, 0, 0, |b| {
+                u32_be(b, MANY);
+                (1..=MANY).for_each(|number| each(b, number));
+            })
+        };
+        let stbl = [
+            full(b"stsz", 0, 0, |b| {
+                u32_be(b, 1);
+                u32_be(b, MANY);
+            }),
+            table(b"stsc", &|b, number| {
+                [number, 1, 1]
+                    .into_iter()
+                    .for_each(|value| u32_be(b, value));
+            }),
+            table(b"stco", &|b, number| u32_be(b, number)),
+            table(b"stss", &|b, number| u32_be(b, number)),
+        ]
+        .concat();
+        let started = std::time::Instant::now();
+        let movie = forged_with(64, &stbl, (MANY, 3000)).expect("it reads");
+        assert_eq!(movie.samples.len(), MANY as usize);
+        assert_eq!(movie.samples[7].at, 8);
+        assert!(movie.samples.iter().all(|sample| sample.keyframe));
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
     }
 }

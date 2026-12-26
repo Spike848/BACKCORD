@@ -4,9 +4,12 @@
 //! Relevant), each run of results in one channel under that channel's
 //! name, the words searched for highlighted, results from people blocked
 //! or ignored behind a row that shows them, and 25 a page with Discord's
-//! pages under them. A result clicked, or its Jump, shows it; Close or
-//! clearing the box ends the search, and its cards go. Ctrl+F goes to the
-//! box (`App::subscription`).
+//! pages under them. Until they come, or when they don't, what the
+//! messages kept on this computer have shows (`search/kept.rs`). A result
+//! clicked, or its Jump, shows it; Close or clearing the box ends the
+//! search, and its cards go. Ctrl+F goes to the box (`App::subscription`).
+
+mod kept;
 
 use crate::widgets::scroll_view;
 use std::sync::Arc;
@@ -357,6 +360,12 @@ pub enum Event {
 }
 
 impl Searching {
+    /// How many results it holds.
+    #[cfg(test)]
+    pub(crate) fn found(&self) -> usize {
+        self.results.len()
+    }
+
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         match event {
             // No longer than Discord's box takes.
@@ -855,6 +864,7 @@ pub fn forget_found(app: &mut App) {
 /// Builds the cards of the page shown, keeping those that are the same.
 pub fn search_sync(app: &mut App) {
     remember_search(app);
+    kept::ask(app);
     let state = app.client.state();
     let Some(search) = state.search_shown() else {
         if !app.searching.results.is_empty() {
@@ -863,7 +873,9 @@ pub fn search_sync(app: &mut App) {
         app.searching.keyed = None;
         return;
     };
-    let hits = &search.results;
+    let hits = kept::hits(app, search);
+    let hits = hits.as_slice();
+    let said = kept::words(search);
     let same = app.searching.results.len() == hits.len()
         && app
             .searching
@@ -871,7 +883,7 @@ pub fn search_sync(app: &mut App) {
             .iter()
             .zip(hits)
             .all(|(shown, hit)| shown.found.message.item == hit.message.item);
-    if same && app.searching.words == search.words {
+    if same && app.searching.words == said {
         // The same results: only those that read otherwise now, as their
         // pictures came, are laid out again.
         let changed: Vec<(usize, Arc<backcord_core::chat::ChatMessage>)> = app
@@ -886,7 +898,7 @@ pub fn search_sync(app: &mut App) {
         if changed.is_empty() {
             return;
         }
-        let words = Words::of(&search.words);
+        let words = Words::of(said);
         let fresh: Vec<(usize, Found)> = changed
             .into_iter()
             .map(|(index, message)| (index, crate::found::found_marked(app, message, &words)))
@@ -896,7 +908,7 @@ pub fn search_sync(app: &mut App) {
         }
         return;
     }
-    let words = Words::of(&search.words);
+    let words = Words::of(said);
     let server = discord::parse_server(&search.place).is_some();
     let results: Vec<Result> = hits
         .iter()
@@ -932,7 +944,7 @@ pub fn search_sync(app: &mut App) {
             }
         })
         .collect();
-    let words = search.words.clone();
+    let words = said.to_owned();
     app.searching.words = words;
     app.searching.results = results;
     app.searching.keyed = None;
@@ -1235,6 +1247,9 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
             .style(move |_| card),
         );
     }
+    if search.shows_kept() {
+        list = list.push(kept::heading(cx, search, searching.results.len()));
+    }
     let (mut blocked, mut ignored) = (0, 0);
     // A channel's heading goes over the first of its results that shows.
     let mut heading = None;
@@ -1270,6 +1285,9 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
             reply,
             searching.keyed == Some(index),
         ));
+        if search.shows_kept() && result.found.message.deleted {
+            entry = entry.push(kept::deleted(cx));
+        }
         list = list.push(if searching.keyed == Some(index) {
             container(entry).id(iced::widget::Id::new(KEYED))
         } else {

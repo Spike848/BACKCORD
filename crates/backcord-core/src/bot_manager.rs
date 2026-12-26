@@ -664,15 +664,8 @@ fn signal(pid: u32, hard: bool) {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
         let _ = hard;
-        let _ = Command::new(crate::system_program::system("taskkill.exe"))
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .creation_flags(0x0800_0000)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        crate::process_tree::end(pid);
     }
     #[cfg(not(windows))]
     {

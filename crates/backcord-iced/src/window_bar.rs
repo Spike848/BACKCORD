@@ -115,6 +115,8 @@ pub enum Event {
     InboxJump(String, String),
     /// A mention's X: read, off the list, by the message's id.
     InboxDismiss(String),
+    /// The Bookmarks' folders and Pin for Me (`bookmark_shelf.rs`).
+    Shelf(crate::bookmark_shelf::Event),
     /// Something of For You clicked, or its X, by its id.
     InboxForYou(String),
     InboxForYouRemove(String),
@@ -208,6 +210,8 @@ impl MentionFilter {
 #[derive(Default)]
 pub struct Inbox {
     pub tab: Tab,
+    /// The Bookmarks' folder shown, and the new one's name.
+    pub shelf: crate::bookmark_shelf::Shown,
     pub rows: Vec<InboxRow>,
     /// The messages shown, as the core had them when laid out, and each
     /// one's text, by its id.
@@ -530,6 +534,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             inbox_sync(app);
             app.sync()
         }
+        Event::Shelf(event) => crate::bookmark_shelf::update(app, event),
         Event::InboxForYou(id) => crate::inbox_for_you::open(app, id),
         Event::InboxForYouRemove(id) => {
             app.client
@@ -723,6 +728,7 @@ fn load_inbox(app: &mut App) {
     if matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders) {
         app.client
             .dispatch(backcord_core::application::Action::LoadBookmarks);
+        crate::bookmark_shelf::load(app);
         return;
     }
     let filters = app.layout.mention_filters;
@@ -1683,10 +1689,24 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         let reminders = inbox.tab == Tab::Reminders;
         if !inbox.rows.is_empty() {
             let mut cards = column![].spacing(12).padding(12);
+            let mut empty = true;
             for (entry, bookmark) in inbox.rows.iter().zip(state.saved_messages(reminders)) {
+                if !crate::bookmark_shelf::shows(state, inbox, &bookmark.item) {
+                    continue;
+                }
+                empty = false;
                 cards = cards.push(bookmark_card(app, inbox, entry, bookmark));
             }
-            scrolled(cards)
+            if empty {
+                note(
+                    backcord_iced_kit::i18n::tr(
+                        "No bookmarks in this folder yet. Put one here with the folder button on its card.",
+                    )
+                    .to_owned(),
+                )
+            } else {
+                scrolled(cards)
+            }
         } else if bookmarks.loading {
             coming()
         } else if let Some(error) = &bookmarks.error {
@@ -1736,6 +1756,11 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     if inbox.filters_open && inbox.tab == Tab::Mentions {
         parts = parts
             .push(mention_filters(app))
+            .push(controls::bar(theme.line, Length::Fill, 1));
+    }
+    if let Some(folders) = crate::bookmark_shelf::folders(app, inbox) {
+        parts = parts
+            .push(folders)
             .push(controls::bar(theme.line, Length::Fill, 1));
     }
     let panel = container(parts.push(body))
@@ -2108,11 +2133,16 @@ fn bookmark_card<'a>(
                     Event::InboxComplete(bookmark.item.clone()),
                 ))
         }
-        None => top.push(tool(
-            Icon::BookmarkFilled,
-            "Remove Bookmark",
-            Event::InboxUnbookmark(bookmark.item.clone()),
-        )),
+        None => {
+            if let Some(folder) = crate::bookmark_shelf::folder_tool(app, &bookmark.item) {
+                top = top.push(folder);
+            }
+            top.push(tool(
+                Icon::BookmarkFilled,
+                "Remove Bookmark",
+                Event::InboxUnbookmark(bookmark.item.clone()),
+            ))
+        }
     };
     let shown: Element<'_, Message> = match &bookmark.message {
         Some(message) => inbox_message_to(

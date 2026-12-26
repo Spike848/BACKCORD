@@ -362,6 +362,8 @@ mod linked;
 #[cfg(feature = "discord")]
 mod links;
 mod media;
+#[cfg(feature = "discord")]
+mod media_wall;
 mod mentions;
 mod menus;
 #[cfg(feature = "discord")]

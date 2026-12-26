@@ -53,14 +53,9 @@ pub fn refresh() {
 async fn ask() -> anyhow::Result<Vec<String>> {
     let client = crate::net::configure(reqwest::Client::builder().timeout(Duration::from_secs(5)))
         .build()?;
-    let text = client
-        .get(LATENCY)
-        .send()
-        .await?
-        .error_for_status()?
-        .text()
-        .await?;
-    let body: serde_json::Value = serde_json::from_str(&text)?;
+    let answer = client.get(LATENCY).send().await?.error_for_status()?;
+    let body = crate::file_fetch::read(answer, crate::file_fetch::ANSWER).await?;
+    let body: serde_json::Value = serde_json::from_slice(&body)?;
     Ok(regions(&body))
 }
 

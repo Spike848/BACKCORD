@@ -320,6 +320,10 @@ pub struct App {
     pub scanner: crate::mod_tools::Scanner,
     /// Channel Gallery: open over the window.
     pub gallery_open: bool,
+    /// Media Wall's rows, where it's scrolled and the pictures near.
+    pub media_wall: crate::media_wall::Wall,
+    /// What did I miss's panel, while it's open.
+    pub missed: Option<crate::missed::Missed>,
     /// Record My Mic: the microphone being recorded, until stopped.
     pub mic_recording: Option<backcord_core::recorder::Recording>,
     /// The thread beside the channel, while it shows, the last message it
@@ -346,6 +350,8 @@ pub struct App {
     pub theme_over: Theme,
     /// The theme's drag under way, if a slider or a pad moves it.
     pub theme_moved: Option<view::ThemeMoved>,
+    /// The theme's turn by the hour or with Windows, under its veil.
+    pub theme_veil: Option<view::ThemeVeil>,
     pub themes: Themes,
     /// The sign-in screen's fields; the listeners of the backend's events
     /// and of linking's progress, which stop when dropped.
@@ -477,6 +483,9 @@ impl App {
         backcord_core::extras::set_long_as_file(layout.prefs.long_as_file.unwrap_or(false));
         backcord_core::extras::set_stream_peek(layout.prefs.stream_peek.unwrap_or(false));
         backcord_core::extras::set_quote_image(layout.prefs.quote_image.unwrap_or(false));
+        backcord_core::extras::set_search_here(layout.prefs.search_here.unwrap_or(false));
+        backcord_core::extras::set_pin_for_me(layout.prefs.pin_for_me.unwrap_or(false));
+        backcord_core::extras::set_bookmark_folders(layout.prefs.bookmark_folders.unwrap_or(false));
         backcord_core::extras::set_role_colors_everywhere(
             layout.prefs.role_colors_everywhere.unwrap_or(false),
         );
@@ -704,6 +713,8 @@ impl App {
             arranging: false,
             scanner: Default::default(),
             gallery_open: false,
+            media_wall: crate::media_wall::Wall::default(),
+            missed: None,
             mic_recording: None,
             icons_ahead: Default::default(),
             aside: None,
@@ -717,6 +728,7 @@ impl App {
             solid_look: Default::default(),
             theme_over: theme.clone(),
             theme_moved: None,
+            theme_veil: None,
             theme,
             themes,
             sign_in: SignIn::default(),
@@ -1149,6 +1161,8 @@ impl App {
             Message::FreeLayout(event) => crate::free_layout::update(self, event),
             Message::IconSkins(event) => crate::icon_skins::update(self, event),
             Message::Gallery(event) => self.gallery_event(event),
+            Message::MediaWall(event) => crate::media_wall::update(self, event),
+            Message::Missed(event) => crate::missed::update(self, event),
             Message::RiskyJob(job) => crate::settings::run_risky_job(self, job),
             Message::ToolJob(job) => crate::settings::run_tool_job(self, job),
             message @ plugin_batches!(any_batch messages) => {
@@ -1343,7 +1357,7 @@ impl App {
                 ) && self.themes.chosen_id() != id
                 {
                     let id = id.to_owned();
-                    self.turn_theme(&id);
+                    return self.turn_theme_softly(&id);
                 }
                 Task::none()
             }

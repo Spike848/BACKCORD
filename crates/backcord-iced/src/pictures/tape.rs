@@ -30,9 +30,13 @@ use super::packing::{packed, unpack};
 /// The most bytes one picture's tape takes in memory; one with more goes to
 /// a file.
 const MOST: usize = 4 * 1024 * 1024;
-/// The most all of them take in memory together, those on their way to a
-/// file among them.
-const ROOM: usize = 48 * 1024 * 1024;
+/// The most all of them take in memory together: those of a call's tiles
+/// and what else moves in a view. One that finds no room goes to a file, as
+/// a longer one does, and none is decoded again for it.
+const ROOM: usize = 16 * 1024 * 1024;
+/// The same with those on their way to a file, which are there for as long
+/// as the disk takes.
+const ROOM_WRITING: usize = 48 * 1024 * 1024;
 /// The most one takes in a file, some 20 seconds of a GIF as wide as a
 /// message where all of it moves; one with more decodes each pass.
 const MOST_FILED: usize = 128 * 1024 * 1024;
@@ -164,7 +168,7 @@ impl Filed {
         let mut memory = Held::memory();
         if self.file.broken.load(Ordering::Relaxed)
             || self.file.waiting.load(Ordering::Relaxed) + bytes > WAITING
-            || !memory.grow(bytes, WAITING, ROOM)
+            || !memory.grow(bytes, WAITING, ROOM_WRITING)
             || !self.held.grow(bytes, MOST_FILED, ROOM_FILED)
         {
             return false;
@@ -594,6 +598,35 @@ mod tests {
         let kept = (0..10_000).take_while(|at| tape.record(&noise(*at, bytes)));
         assert_eq!(kept.count(), MEASURED - 1);
         assert!(matches!(tape.frames, Frames::Memory(..)), "never written");
+    }
+
+    /// Those a call's tiles play don't stay in memory past [`ROOM`]: the next
+    /// one goes to a file whole and plays the very same frames, though it
+    /// would fit by itself.
+    #[test]
+    fn a_tape_that_finds_no_room_goes_to_a_file() {
+        // The others', on a count of its own: tests run beside each other.
+        static FULL: AtomicUsize = AtomicUsize::new(ROOM);
+        let held = Held {
+            bytes: 0,
+            all: &FULL,
+        };
+        let mut tape = Tape {
+            frames: Frames::Memory(Vec::new(), held),
+            ..Tape::new((128, 128), 100)
+        };
+        for at in 0..100 {
+            assert!(tape.record(&soft(at, 128)), "frame {at}");
+        }
+        assert!(matches!(tape.frames, Frames::Filed(_)));
+        tape.written();
+        assert!(matches!(tape.whole(), Whole::Yes));
+        assert_eq!(tape.bytes(), 128 * 128 * 4, "the frame it's at");
+        tape.rewind();
+        for at in 0..100 {
+            assert_eq!(tape.advance(), Next::Frame);
+            assert!(tape.frame() == soft(at, 128));
+        }
     }
 
     /// No tape takes more than its part, nor all of them more than theirs,

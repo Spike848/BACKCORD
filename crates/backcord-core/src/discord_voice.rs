@@ -1565,7 +1565,11 @@ pub(crate) async fn call(
                         following = Some(if in_call(&now, &channel, &me) && !moving.moved {
                             Box::pin(return_to(mover, discord, to, room, server.clone()))
                         } else {
-                            Box::pin(follow_channel(mover, discord, to, room, None))
+                            // Moved since: on the server Discord named, or
+                            // asking for one once that's refused, as asking
+                            // may get no answer where it named one already.
+                            let named = moving.named.take();
+                            Box::pin(follow_channel(mover, discord, to, room, named))
                         });
                     }
                     AfterSleep::Returns | AfterSleep::Waits => {}
@@ -1720,20 +1724,23 @@ pub(crate) async fn call(
             // What's wrong with the microphone, for the dock to say.
             let silence = capture.as_ref().and_then(Capture::silence);
             let struggling = capture.as_ref().is_some_and(Capture::struggling);
+            let clipping = capture.as_ref().is_some_and(Capture::clipping);
             // Or with the devices chosen, which others stand in for.
             let away = (
                 capture.as_ref().is_some_and(Capture::away),
                 speakers.as_ref().is_some_and(Speakers::away),
             );
-            if (silence, struggling, away)
+            if (silence, struggling, clipping, away)
                 != (
                     state.silence,
                     state.struggling,
+                    state.clipping,
                     (state.microphone_away, state.speakers_away),
                 )
             {
                 state.silence = silence;
                 state.struggling = struggling;
+                state.clipping = clipping;
                 (state.microphone_away, state.speakers_away) = away;
                 snapshots.send_replace(state.clone());
             }
@@ -2381,7 +2388,8 @@ pub(crate) async fn call(
                             | Report::Finished
                             | Report::Quality { .. }
                             | Report::Receiving { .. }
-                            | Report::Screen { .. },
+                            | Report::Screen { .. }
+                            | Report::Rehearsed(_),
                         ) => {}
                         Some(Report::Clipped { path, error }) => clipped(state, path, error),
                         Some(Report::Ended { error }) => {
@@ -2555,7 +2563,8 @@ pub(crate) async fn call(
                             | Report::Opened { .. }
                             | Report::Needs { .. }
                             | Report::Finished
-                            | Report::Screen { .. },
+                            | Report::Screen { .. }
+                            | Report::Rehearsed(_),
                         )) => {}
                         WatchEvent::Report(None) => stop = Some(None),
                     }
@@ -2710,7 +2719,10 @@ pub(crate) async fn call(
                         moving = Moving::to_channel();
                     }
                     // Moved while the computer slept: it comes back there.
-                    Live::VoiceMoved { guild: moved, server: next } if moved == guild && woke.is_some() => server = next,
+                    Live::VoiceMoved { guild: moved, server: next } if moved == guild && woke.is_some() => {
+                        moving.named = moving.moved.then(|| next.clone());
+                        server = next;
+                    }
                     // Discord moved the call to another voice server: the
                     // call carries on there.
                     Live::VoiceMoved { guild: moved, server: next } if moved == guild => {

@@ -33,12 +33,12 @@ use backcord_core::layout_file::{LAST, NOTED};
 mod disk;
 mod voice;
 
-pub(crate) use disk::seal_kept;
 pub use disk::{
-    Recovered, finish_notes, flush, flush_all, forget, keep_lock, store, store_in, store_now,
-    sysplus_hold, sysplus_unheld, take_recovered,
+    Recovered, finish_notes, flush, flush_all, forget, keep_lock, on_unsaved, store, store_in,
+    store_now, sysplus_hold, sysplus_unheld, take_recovered,
 };
-pub use voice::{ChosenSound, InputMode, InputProfile, SoundPreset, Voice};
+pub(crate) use disk::{seal_kept, snapshot};
+pub use voice::{ChosenSound, InputMode, InputProfile, RankedDevice, SoundPreset, Voice};
 
 /// A voice channel to join again, and whose.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -128,6 +128,9 @@ pub struct Layout {
     /// when they were last kept (`keep_uses`).
     #[serde(skip)]
     pub auto_purges_kept: u64,
+    /// The file as it was read, until the window opens.
+    #[serde(skip)]
+    pub found: Option<disk::Found>,
     /// The version whose settings this person counts as having met, and
     /// the NEW settings they have looked at; see `backcord_core::new_tags`.
     pub first_version: Option<String>,
@@ -216,6 +219,10 @@ pub struct Layout {
     pub members_width: Option<f32>,
     /// How wide the thread beside the channel was dragged.
     pub aside_width: Option<f32>,
+    /// Side by Side (`split.rs`): the conversation kept beside the open one,
+    /// by room id, and how wide it was dragged; unset, half the column.
+    pub split_chat_room: Option<String>,
+    pub split_chat_width: Option<f32>,
     /// How wide the expression picker's edge was dragged; kept as
     /// `gif_picker_width` once, which `Layout::kept` still reads.
     pub picker_width: Option<f32>,
@@ -535,6 +542,10 @@ pub struct Prefs {
     pub role_colours: u8,
     pub underline_links: Option<bool>,
     pub switch_marks: Option<bool>,
+    /// Accessibility's Color-blind mode and Easy-reading font (`access.rs`);
+    /// each off unless turned on.
+    pub colour_blind: Option<bool>,
+    pub easy_font: Option<bool>,
     pub group_space: Option<u8>,
     /// The lists' density and how long notifications show, by their places
     /// in `access.rs`; messages that notify read aloud; and the places
@@ -734,6 +745,9 @@ pub struct Prefs {
     pub gpu_low_power: Option<bool>,
     /// Trim Memory When Away: after five quiet minutes, memory goes back.
     pub trim_memory: Option<bool>,
+    /// Settings Backup's daily copy (`settings/backup/copies.rs`): on
+    /// unless turned off.
+    pub settings_copies: Option<bool>,
     /// Custom App Icon: the picture's path, from the next start.
     pub custom_icon: Option<String>,
     pub close_to_tray: Option<bool>,
@@ -805,6 +819,11 @@ pub struct Prefs {
     pub app_lock: Option<bool>,
     /// Security: Private Bookmarks, kept on this computer, encrypted.
     pub private_bookmarks: Option<bool>,
+    /// Chat: Search on This PC, Pin for Me and Bookmark Folders (off unless
+    /// turned on).
+    pub search_here: Option<bool>,
+    pub pin_for_me: Option<bool>,
+    pub bookmark_folders: Option<bool>,
     /// Security: OpSec Autocorrect, for what's sent.
     pub opsec: Option<bool>,
     /// Security: Encrypted Archives, in Modify Attachment.
@@ -931,6 +950,10 @@ pub struct Prefs {
     pub user_voice_show: Option<bool>,
     /// Channel Gallery: Gallery in conversations' menus.
     pub channel_gallery: Option<bool>,
+    /// Media Wall: its row in conversations' menus.
+    pub media_wall: Option<bool>,
+    /// What did I miss: its button on the bar over unread messages.
+    pub missed_panel: Option<bool>,
     /// Auto Translate: on, and the channels and DMs it translates, by room id.
     pub auto_translate: Option<bool>,
     pub auto_translate_rooms: Vec<String>,
@@ -939,6 +962,8 @@ pub struct Prefs {
     pub chatwin: Option<bool>,
     pub chatwin_restore: Option<bool>,
     pub chatwin_on_top: Option<bool>,
+    /// Side by Side (`split.rs`): Open beside in conversations' menus.
+    pub split_chat: Option<bool>,
     /// Floating Notes: on, and each conversation's notes by its room id.
     pub floating_notes: Option<bool>,
     pub notes_by_room: std::collections::HashMap<String, String>,
@@ -1497,6 +1522,9 @@ pub struct Prefs {
     /// The release whose banner over the conversation was dismissed.
     pub dismissed_update: Option<String>,
     pub announced_update: Option<String>,
+    /// The version that installed a newer one here, by its tag, for Go back
+    /// one version (`updates/go_back.rs`).
+    pub ran_before: Option<String>,
     /// The message and server plug-ins (`settings/pages/server_plugins.rs`).
     pub auto_jump_to_message: Option<bool>,
     pub dead_members: Option<bool>,
@@ -1690,6 +1718,7 @@ impl Layout {
         use backcord_core::application::Action;
         vec![
             Action::ShowProfilePanel(!self.profile_panel_hidden),
+            Action::KeepSplit(self.split_chat_room.clone()),
             Action::HideBlocked(self.hide_blocked),
             Action::SkipCallPrompt(self.skip_call_prompt),
             Action::SkipSwitchPrompt(self.skip_switch_prompt),

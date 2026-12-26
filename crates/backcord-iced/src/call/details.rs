@@ -20,6 +20,7 @@
 //! second of the call's clock.
 
 use backcord_core::{
+    stream_limit::{self, Limit},
     trace_route::Trace,
     voice::{LinkStats, Place, Section},
 };
@@ -159,16 +160,18 @@ fn tiles_read(app: &App) -> bool {
 /// What the stage's tiles draw of the details with no tile pointed at: the
 /// size of each picture coming in, by which one that came smaller is told,
 /// and this account's live screen's notices, as the network and the encoder
-/// give them.
+/// give them, with what limits its quality where that shows.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct Glance {
     videos: Vec<(String, bool, u32, u32)>,
     sending: Option<(bool, bool)>,
+    limit: Option<Limit>,
 }
 
 impl Glance {
-    fn of(stats: &LinkStats) -> Self {
+    fn of(stats: &LinkStats, limits: bool) -> Self {
         Self {
+            limit: limits.then(|| limit_of(stats)).flatten(),
             videos: stats
                 .incoming
                 .iter()
@@ -180,6 +183,11 @@ impl Glance {
                 .map(|stream| (held_back(stream), on_the_cpu(stream))),
         }
     }
+}
+
+/// What limits this account's live screen now, if anything does.
+fn limit_of(stats: &LinkStats) -> Option<Limit> {
+    stream_limit::limit(stats.stream.as_ref()?, &stats.timings)
 }
 
 /// The network's estimate is well under what the live screen aims for.
@@ -195,9 +203,10 @@ fn on_the_cpu(stream: &backcord_core::voice::StreamStats) -> bool {
     words::encoder(&stream.engine).ends_with("on the CPU")
 }
 
-/// The call whose details show, and what the tiles drew of them last.
+/// The call whose details show, what the tiles drew of them last, and
+/// whether they say what limits the live screen.
 #[derive(Clone, Hash)]
-struct Reading(backcord_core::voice::Link, Option<Glance>);
+struct Reading(backcord_core::voice::Link, Option<Glance>, bool);
 
 /// Each second the details are read again, while they or the signal's
 /// tooltip show ([`link_shown`]). Where only the stage's tiles read them,
@@ -207,14 +216,19 @@ pub fn seconds(app: &App) -> iced::Subscription<Message> {
     let every = iced::time::every(std::time::Duration::from_secs(1));
     let details = &app.call.details;
     let figures = app.call.popup == Some(Popup::Link) || details.pointed;
+    let limits = app.layout.voice.stream_limit_line;
     match &app.client.state().voice.link {
         Some(link) if !figures && app.call.pointed.is_none() => every
             .with(Reading(
                 link.clone(),
-                details.stats.as_ref().map(Glance::of),
+                details
+                    .stats
+                    .as_ref()
+                    .map(|stats| Glance::of(stats, limits)),
+                limits,
             ))
-            .filter_map(|(Reading(link, drawn), _)| {
-                (drawn.as_ref() != Some(&Glance::of(&link.read())))
+            .filter_map(|(Reading(link, drawn, limits), _)| {
+                (drawn.as_ref() != Some(&Glance::of(&link.read(), limits)))
                     .then_some(Message::Call(Event::Second))
             }),
         _ => every.map(|_| Message::Call(Event::Second)),
@@ -338,6 +352,28 @@ pub fn sending_info(app: &App) -> Option<(String, Vec<&'static str>)> {
         notices.push(NO_HARDWARE);
     }
     Some((said, notices))
+}
+
+/// What limits this account's live screen now, where Settings show it; a
+/// viewer's device only while someone watches.
+pub fn sending_limit(app: &App) -> Option<Limit> {
+    if !app.layout.voice.stream_limit_line {
+        return None;
+    }
+    let sharing = app.client.state().voice.sharing.as_ref()?;
+    limit_of(app.call.details.stats.as_ref()?)
+        .filter(|limit| *limit != Limit::Viewers || !sharing.viewers.is_empty())
+}
+
+/// The line that says so on the live screen's tile.
+pub fn limit_words(limit: Limit) -> &'static str {
+    use backcord_iced_kit::i18n::tr;
+    match limit {
+        Limit::Processor => tr("Limited by the processor"),
+        Limit::GraphicsCard => tr("Limited by the graphics card"),
+        Limit::Line => tr("Limited by your connection"),
+        Limit::Viewers => tr("Limited by a viewer's device"),
+    }
 }
 
 /// What this account's live screen says while the network's estimate
@@ -1882,7 +1918,7 @@ mod tests {
     #[test]
     fn only_what_the_tiles_draw_changes_a_glance() {
         let stats = |height, fps, estimate| {
-            Glance::of(&LinkStats {
+            let stats = LinkStats {
                 incoming: vec![IncomingVideo {
                     user: "bob".into(),
                     stream: true,
@@ -1902,7 +1938,8 @@ mod tests {
                     ..Default::default()
                 }),
                 ..Default::default()
-            })
+            };
+            Glance::of(&stats, false)
         };
         let drawn = stats(720, 30, 6000);
         assert_eq!(stats(720, 28, 5900), drawn, "figures no tile shows");

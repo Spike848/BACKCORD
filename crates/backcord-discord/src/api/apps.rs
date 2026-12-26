@@ -98,7 +98,7 @@ impl Api {
             .send()
             .await?;
         let status = response.status();
-        let body = response.bytes().await?;
+        let body = crate::file_fetch::read(response, crate::file_fetch::ANSWER).await?;
         anyhow::ensure!(status.is_success(), "Discord refused the token: {status}");
         serde_json::from_slice(&body).context("could not understand Discord's answer")
     }

@@ -83,6 +83,18 @@ pub fn command(
         }
         return;
     }
+    if let Command::Discord(DiscordCommand::SearchKept {
+        place,
+        query,
+        sort,
+        rooms,
+    }) = command
+    {
+        if let Ok(discord) = discord {
+            super::kept_search::search(discord, channels, (place, query, sort), &rooms, events);
+        }
+        return;
+    }
     if let Command::Discord(DiscordCommand::RenderAgain) = command {
         if let Ok(discord) = discord {
             for channel in channels.open.iter_mut().chain(channels.aside.iter_mut()) {
@@ -1084,6 +1096,7 @@ pub fn live(
     if let Ok(event) = &event {
         super::logger::observe(event, discord, channels, events);
         super::send_trail::observe(event, discord);
+        super::kept_search::observe(event, discord, channels);
     }
     if let Ok(Live::ActivityFeedStale { refresh_after_ms }) = &event {
         let wait = discord.activity_feed_stale_wait(*refresh_after_ms);

@@ -13,12 +13,14 @@ use std::{
 };
 
 use backcord_core::{chat::Alert, runtime::BackgroundRuntime};
-use backcord_iced::{Heard, Offered, Tell, TrayChoice, UpdateChoices, UpdateStatus, UpdatesShown};
+use backcord_iced::{
+    Earlier, Heard, Leaving, Offered, Tell, TrayChoice, UpdateChoices, UpdateStatus, UpdatesShown,
+};
 
 use crate::{
     keybinds, paste,
     update::{
-        self, Outcome, Release, Version,
+        self, Outcome, Release, Version, go_back,
         install::{self, Prepared, Progress, Stage},
     },
 };
@@ -52,6 +54,8 @@ struct Updating {
     install_error: String,
     /// An update that is ready for `main` to finish once the window closes.
     prepared: Option<Prepared>,
+    /// The release installing or prepared is an earlier one, gone back to.
+    going_back: bool,
 }
 
 /// An update being downloaded.
@@ -832,6 +836,76 @@ fn install_offer(release: &Release) -> (bool, String) {
     }
 }
 
+/// The release to go back to among `found`, or why there's none here.
+fn earlier_in(choices: &UpdateChoices, found: &[Release]) -> Result<go_back::Earlier, String> {
+    let build = crate::build_info::current();
+    let current = Version::parse(build.version()).ok_or("This build's version doesn't read.")?;
+    go_back::earlier(
+        found,
+        &current,
+        build.channel(),
+        choices.ran_before.as_deref(),
+        |release| install::target(release).map(|target| target.asset().size),
+    )
+}
+
+impl Shell {
+    /// Downloads `release` and checks it, an update or, going `back`, an
+    /// earlier one: the same way for both.
+    fn start_install(
+        &self,
+        mut updating: std::sync::MutexGuard<'_, Updating>,
+        release: Release,
+        back: bool,
+    ) {
+        updating.install_error.clear();
+        updating.going_back = back;
+        let started = install::target(&release)
+            .and_then(|target| update::client().map(|client| (target, client)));
+        let (target, client) = match started {
+            Ok(started) => started,
+            Err(why) => {
+                updating.install_error = why;
+                drop(updating);
+                self.tell(Heard::Updates);
+                return;
+            }
+        };
+        let progress = Arc::new(Progress::default());
+        let (runtime, shared, tell) = (
+            self.runtime.clone(),
+            self.updates.clone(),
+            self.tell.get().cloned(),
+        );
+        let part = target.part(&progress);
+        let reading = progress.clone();
+        updating.install = Some(self.runtime.spawn(async move {
+            let result = install::prepare(&runtime, &client, &release, &target, reading).await;
+            let mut updating = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            updating.installing = None;
+            match result {
+                Ok(prepared) => {
+                    tracing::info!(?prepared, "the update is ready; restarting to finish it");
+                    updating.prepared = Some(prepared);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the update failed");
+                    updating.install_error = error;
+                }
+            }
+            drop(updating);
+            if let Some(tell) = tell {
+                tell(Heard::Updates);
+            }
+        }));
+        updating.installing = Some(Installing { progress, part });
+        drop(updating);
+        self.tell(Heard::Updates);
+    }
+}
+
 impl backcord_iced::Updates for Shell {
     fn look(&self) {
         let mut updating = self.lock_updates();
@@ -870,6 +944,9 @@ impl backcord_iced::Updates for Shell {
             manager: update::source().manager().unwrap_or_default().to_owned(),
             install_error: updating.install_error.clone(),
             installing: updating.installing.is_some() || updating.prepared.is_some(),
+            can_go_back: crate::build_info::current().channel()
+                != crate::build_info::Channel::Development
+                && update::source().manager().is_none(),
             ..UpdatesShown::default()
         };
         shown.status = match &updating.found {
@@ -941,7 +1018,7 @@ impl backcord_iced::Updates for Shell {
     }
 
     fn install(&self, choices: &UpdateChoices) {
-        let mut updating = self.lock_updates();
+        let updating = self.lock_updates();
         if updating.installing.is_some() || updating.prepared.is_some() {
             return;
         }
@@ -951,50 +1028,53 @@ impl backcord_iced::Updates for Shell {
         let Some(Outcome::Available(release)) = outcome(choices, found) else {
             return;
         };
-        updating.install_error.clear();
-        let started = install::target(&release)
-            .and_then(|target| update::client().map(|client| (target, client)));
-        let (target, client) = match started {
-            Ok(started) => started,
-            Err(why) => {
-                updating.install_error = why;
+        self.start_install(updating, release, false);
+    }
+
+    fn earlier(&self, choices: &UpdateChoices) -> Option<Result<Earlier, String>> {
+        let updating = self.lock_updates();
+        let Some(Ok(found)) = &updating.found else {
+            return None;
+        };
+        Some(earlier_in(choices, found).map(|earlier| Earlier {
+            unread: go_back::unread_by(&earlier.release.version),
+            tag: earlier.release.tag,
+            ran_here: earlier.ran_here,
+            megabytes: earlier.size.div_ceil(1_000_000),
+        }))
+    }
+
+    fn go_back(&self, tag: &str, choices: &UpdateChoices) {
+        let mut updating = self.lock_updates();
+        if updating.installing.is_some() || updating.prepared.is_some() {
+            return;
+        }
+        let Some(Ok(found)) = &updating.found else {
+            return;
+        };
+        match earlier_in(choices, found) {
+            // Another look may have changed the list since the question.
+            Ok(earlier) if earlier.release.tag == tag => {
+                tracing::info!(tag, "going back to an earlier version, as asked");
+                self.start_install(updating, earlier.release, true);
+            }
+            other => {
+                updating.install_error = other
+                    .err()
+                    .unwrap_or_else(|| "The releases changed meanwhile. Try again.".to_owned());
                 drop(updating);
                 self.tell(Heard::Updates);
-                return;
             }
-        };
-        let progress = Arc::new(Progress::default());
-        let (runtime, shared, tell) = (
-            self.runtime.clone(),
-            self.updates.clone(),
-            self.tell.get().cloned(),
-        );
-        let part = target.part(&progress);
-        let reading = progress.clone();
-        updating.install = Some(self.runtime.spawn(async move {
-            let result = install::prepare(&runtime, &client, &release, &target, reading).await;
-            let mut updating = shared
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            updating.installing = None;
-            match result {
-                Ok(prepared) => {
-                    tracing::info!(?prepared, "the update is ready; restarting to finish it");
-                    updating.prepared = Some(prepared);
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "the update failed");
-                    updating.install_error = error;
-                }
-            }
-            drop(updating);
-            if let Some(tell) = tell {
-                tell(Heard::Updates);
-            }
-        }));
-        updating.installing = Some(Installing { progress, part });
-        drop(updating);
-        self.tell(Heard::Updates);
+        }
+    }
+
+    fn leaving(&self) -> Option<Leaving> {
+        let updating = self.lock_updates();
+        updating.prepared.as_ref()?;
+        Some(Leaving {
+            tag: format!("v{}", crate::build_info::current().version()),
+            back: updating.going_back,
+        })
     }
 
     fn cancel(&self) {

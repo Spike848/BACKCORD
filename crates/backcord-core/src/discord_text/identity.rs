@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use backcord_discord::service::Discord;
+use backcord_discord::{file_fetch, service::Discord};
 
 use super::*;
 use crate::chat::{PickedPicture, ProfileChange};
@@ -19,6 +19,8 @@ const TRIES: usize = 200;
 const PFP_SEARCH: &str = "dox pfp";
 /// Pictures tried before falling back to the one drawn here.
 const PFP_TRIES: usize = 3;
+/// The most read of one, far more than its 736 pixel copy takes.
+const PFP_LARGEST: usize = 32 * 1024 * 1024;
 /// The avatar's side, in pixels.
 const PFP_SIDE: u32 = 512;
 /// Pinterest answers its search to a browser.
@@ -38,17 +40,16 @@ async fn pinterest_search(client: &reqwest::Client) -> anyhow::Result<Vec<String
         "https://www.pinterest.com/resource/BaseSearchResource/get/",
         [("source_url", source.as_str()), ("data", &data.to_string())],
     )?;
-    let answer: serde_json::Value = client
+    let answer = client
         .get(url)
         .header("Accept", "application/json")
         .header("X-Requested-With", "XMLHttpRequest")
         .header("X-Pinterest-PWS-Handler", "www/search/[scope].js")
         .send()
         .await?
-        .error_for_status()?
-        .bytes()
-        .await
-        .map(|bytes| serde_json::from_slice(&bytes))??;
+        .error_for_status()?;
+    let answer = file_fetch::read(answer, file_fetch::ANSWER).await?;
+    let answer: serde_json::Value = serde_json::from_slice(&answer)?;
     let data = &answer["resource_response"]["data"];
     let results = data["results"].as_array().or_else(|| data.as_array());
     let found: Vec<String> = results
@@ -84,13 +85,8 @@ async fn pinterest_avatar() -> anyhow::Result<Vec<u8>> {
     for _ in 0..PFP_TRIES {
         let Some(url) = urls.pop() else { break };
         let picture = async {
-            let bytes = client
-                .get(&url)
-                .send()
-                .await?
-                .error_for_status()?
-                .bytes()
-                .await?;
+            let answer = client.get(&url).send().await?.error_for_status()?;
+            let bytes = file_fetch::read(answer, PFP_LARGEST).await?;
             // Decoding and resizing are slow work, kept off the async workers.
             tokio::task::spawn_blocking(move || {
                 let square = image::load_from_memory(&bytes)?.resize_to_fill(

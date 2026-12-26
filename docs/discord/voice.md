@@ -619,6 +619,13 @@ each runs on them with a state of its own, 0.3 MiB, and they go
 with the last one. Each voice's network is kept a minute after it was last heard,
 since Discord sends nothing while someone is quiet.
 
+Past eight DeepFilterNet networks, a new voice gets RNNoise's. It does sooner
+where the processor can't keep up (`Strain`): once all of the noise reduction
+takes over 5 ms of each 20 ms, over about a second, and until it hasn't for a
+minute. Voices that have DeepFilterNet keep it, and one that came meanwhile
+keeps RNNoise until it's forgotten, as changing networks is heard. Stereo
+stays stereo either way.
+
 Each voice goes through the noise reduction, the high-pass, the gate, the
 compressor, the de-esser, then the limiter, all in `VoiceEffects` in `discord_audio.rs`, and a voice not heard
 for a second is forgotten. Someone's menu in a voice channel has "Bypass

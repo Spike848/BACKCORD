@@ -28,7 +28,14 @@ AppPublisher=BACKCORD
 AppPublisherURL=https://github.com/Spike848/BACKCORD
 AppSupportURL=https://github.com/Spike848/BACKCORD/issues
 AppUpdatesURL=https://github.com/Spike848/BACKCORD/releases
+AppCopyright=Released into the public domain (the Unlicense)
+; What Explorer and antivirus programs read of the installer's own file.
 VersionInfoVersion={#VersionNumber}
+VersionInfoCompany=BACKCORD
+VersionInfoDescription=BACKCORD Setup
+VersionInfoProductName=BACKCORD
+VersionInfoProductTextVersion={#AppVersion}
+VersionInfoOriginalFileName=BACKCORD-{#AppVersion}{#FileSuffix}-windows-x64-setup.exe
 ; Per user: %LOCALAPPDATA%\Programs\BACKCORD, with no UAC prompt.
 PrivilegesRequired=lowest
 DefaultDirName={autopf}\BACKCORD

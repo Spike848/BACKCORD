@@ -1,5 +1,6 @@
-//! Pop Out Chat's card on Plugins and the settings its gear opens: its
-//! switches, kept in `layout.json`. What it does is `crate::chatwin`.
+//! Pop Out Chat's card on Plugins and the settings its gear opens, and Side
+//! by Side's card: their switches, kept in `layout.json`. What they do is
+//! `crate::chatwin` and `crate::split`.
 
 use backcord_iced_kit::i18n::tr;
 use iced::Element;
@@ -21,6 +22,8 @@ pub enum Setting {
     Restore(bool),
     /// A conversation's first window stays on top.
     OnTop(bool),
+    /// Side by Side: Open beside in conversations' menus.
+    Split(bool),
 }
 
 /// Makes a change and keeps it.
@@ -39,23 +42,39 @@ pub fn change(setting: Setting, cx: &mut Cx<'_>) {
             prefs.chatwin_on_top = Some(on);
             ("chatwin_on_top", on)
         }
+        Setting::Split(on) => {
+            prefs.split_chat = Some(on);
+            ("split_chat", on)
+        }
     };
     cx.keep(key, on);
 }
 
 const ABOUT: &str = "Adds Open in New Window to the menu of a channel, DM, group or thread, and a button to the chat's header: the conversation opens in a window of its own, which remembers its size and place. Ctrl+Shift+click in the sidebar, or Shift+middle click, opens one too.";
 
-/// Its card on Plugins: its name, what it does, whether it's on, what
+const SPLIT: &str = "Adds Open beside to the menu of a channel or DM: it shows beside the open one, a channel with its server's others and a DM with your other DMs, with its own scroll, message and reply. Drag the edge between them. In a small window it waits until there's room.";
+
+/// Their cards on Plugins, each: its name, what it does, whether it's on, what
 /// flips it, and the settings its gear opens.
-pub fn cards(prefs: &Prefs) -> [(&'static str, &'static str, bool, Pref, Option<Extra>); 1] {
+pub fn cards(prefs: &Prefs) -> [(&'static str, &'static str, bool, Pref, Option<Extra>); 2] {
     let on = crate::chatwin::on(prefs);
-    [(
-        tr("Pop Out Chat"),
-        tr(ABOUT),
-        on,
-        Pref::ChatWin(Setting::On(!on)),
-        Some(Extra::ChatWin),
-    )]
+    let split = crate::split::on(prefs);
+    [
+        (
+            tr("Pop Out Chat"),
+            tr(ABOUT),
+            on,
+            Pref::ChatWin(Setting::On(!on)),
+            Some(Extra::ChatWin),
+        ),
+        (
+            tr("Side by Side"),
+            tr(SPLIT),
+            split,
+            Pref::ChatWin(Setting::Split(!split)),
+            None,
+        ),
+    ]
 }
 
 /// Its settings: the windows opened again at the start, and Stay on Top

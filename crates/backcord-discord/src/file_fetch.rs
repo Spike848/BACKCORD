@@ -27,11 +27,35 @@ pub enum Unread {
     Failed(reqwest::Error),
 }
 
+/// Without the address, which can hold a key.
+impl std::fmt::Display for Unread {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLarge => formatter.write_str("the answer is too large"),
+            Self::Failed(error) if error.is_timeout() => formatter.write_str("the answer stopped"),
+            Self::Failed(_) => formatter.write_str("the answer broke off"),
+        }
+    }
+}
+
+impl std::error::Error for Unread {}
+
+/// The most read of a service's JSON answer, as [`read`]'s limit: far more
+/// than the largest of a music or a media server's.
+pub const ANSWER: usize = 8 * 1024 * 1024;
+
+/// The most read of an answer that says why something was refused.
+pub const REFUSAL: usize = 64 * 1024;
+
 /// An answer's body, up to `limit` bytes as unpacked: a server that sends
 /// more, or without end, is left there rather than kept in memory.
 pub async fn read(mut answer: reqwest::Response, limit: usize) -> Result<Vec<u8>, Unread> {
     let mut bytes = Vec::new();
-    while let Some(chunk) = answer.chunk().await.map_err(Unread::Failed)? {
+    while let Some(chunk) = answer
+        .chunk()
+        .await
+        .map_err(|error| Unread::Failed(error.without_url()))?
+    {
         if bytes.len() + chunk.len() > limit {
             return Err(Unread::TooLarge);
         }
@@ -43,35 +67,46 @@ pub async fn read(mut answer: reqwest::Response, limit: usize) -> Result<Vec<u8>
 /// What [get] says of a 404.
 pub const NOT_FOUND: &str = "It isn't there.";
 
+/// For the tests of those that read answers.
+#[cfg(test)]
+pub(crate) use tests::{endless, ends};
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// A server on this computer that never stops sending: its answer.
-    async fn endless() -> reqwest::Response {
+    /// A request to a server on this computer whose answer, with `status`,
+    /// never stops coming.
+    pub(crate) async fn endless(status: &'static str) -> reqwest::RequestBuilder {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = [0; 4096];
             let _ = socket.read(&mut request).await;
-            let head = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n";
-            let mut sent = socket.write_all(head).await;
+            let head = format!("HTTP/1.1 {status}\r\nConnection: close\r\n\r\n");
+            let mut sent = socket.write_all(head.as_bytes()).await;
             while sent.is_ok() {
                 sent = socket.write_all(&[b'a'; 4096]).await;
             }
         });
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let asked = client.get(format!("http://{address}/"));
-        asked.send().await.unwrap()
+        client.get(format!("http://{address}/"))
+    }
+
+    /// What `reading` such an answer comes to, which it must.
+    pub(crate) async fn ends<T>(reading: impl Future<Output = T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(20), reading)
+            .await
+            .expect("it's left at the limit")
     }
 
     #[tokio::test]
     async fn an_answer_without_end_is_left_at_the_limit() {
-        let read = read(endless().await, 64 * 1024);
-        let read = tokio::time::timeout(std::time::Duration::from_secs(20), read).await;
-        assert!(matches!(read, Ok(Err(Unread::TooLarge))));
+        let answer = endless("200 OK").await.send().await.unwrap();
+        let read = ends(read(answer, 64 * 1024)).await;
+        assert!(matches!(read, Err(Unread::TooLarge)));
     }
 }

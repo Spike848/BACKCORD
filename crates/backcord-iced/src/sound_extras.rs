@@ -11,7 +11,7 @@ use std::{
 };
 
 use backcord_core::{application::Action, sounds::Sound};
-use backcord_iced_kit::i18n::{t, tr};
+use backcord_iced_kit::i18n::{t, tf, tr};
 use iced::Task;
 
 use crate::app::{App, Message};
@@ -25,6 +25,36 @@ pub const PACK_SAID: &str = "~pack_said";
 /// What a place's sound is kept under, before its id: the file's name in
 /// the data folder's sounds, a bar, and the name it was chosen by.
 pub const SOUND: &str = "sound:";
+/// A person's id under this is the place of their join sound: what plays
+/// as they come into the call this account is in.
+const JOIN: &str = "join:";
+/// What a join sound of BACKCORD's own starts with, in place of a file's
+/// name; one of [`JOIN_SOUNDS`]' keys follows.
+const OWN: char = '=';
+/// The sounds of BACKCORD's that may tell someone's joining: how each is
+/// kept, and what it announces elsewhere.
+const JOIN_SOUNDS: [(&str, Sound, &str); 8] = [
+    (
+        "viewer_join",
+        Sound::ViewerJoin,
+        "Someone starts watching a stream",
+    ),
+    (
+        "stream_start",
+        Sound::StreamStart,
+        "Someone starts streaming",
+    ),
+    ("camera_on", Sound::CameraOn, "Turning your camera on"),
+    (
+        "activity_start",
+        Sound::ActivityStart,
+        "An Activity starting",
+    ),
+    ("moved", Sound::Moved, "Being moved to another channel"),
+    ("message", Sound::Message, "A message"),
+    ("mention", Sound::Mention, "A mention"),
+    ("unmute", Sound::Unmute, "Unmuting"),
+];
 /// A pack's mark, and the most one may weigh.
 const PACK_MARK: &str = "backcord_sound_pack";
 const PACK_LARGEST: u64 = 96 * 1024 * 1024;
@@ -46,6 +76,9 @@ pub enum Event {
     SoundCopied(String, Option<Result<crate::layout::ChosenSound, String>>),
     SoundPlay(String),
     SoundClear(String),
+    /// Someone's join sound is one of BACKCORD's, by its key in
+    /// [`JOIN_SOUNDS`].
+    SoundUse(String, String),
     /// Its pack: write one, read one, what was read (each place and what
     /// it keeps), and what to say of either.
     PackExport,
@@ -67,6 +100,9 @@ pub struct State {
     look_due: Option<Instant>,
     /// Taskbar Call Buttons: what the desktop was last told.
     thumbar: Option<Option<Thumbar>>,
+    /// Place Sounds: the call and the others in it, while someone has a
+    /// join sound.
+    in_call: Option<(String, Vec<String>)>,
 }
 
 fn on(prefs: &Prefs, plugin: SoundExtras) -> bool {
@@ -109,6 +145,16 @@ pub fn crop(prefs: &Prefs, stream: bool, camera: bool) -> Option<f32> {
 
 // Place Sounds.
 
+/// The sound of BACKCORD's kept as `file`, and its name; none for a
+/// file's.
+fn own_sound(file: &str) -> Option<(Sound, &'static str)> {
+    let key = file.strip_prefix(OWN)?;
+    JOIN_SOUNDS
+        .iter()
+        .find(|(kept, ..)| *kept == key)
+        .map(|(_, sound, name)| (*sound, tr(name)))
+}
+
 /// The sounds chosen: each place's id, its file and the name it had.
 pub fn place_sounds(prefs: &Prefs) -> Vec<(&str, &str, &str)> {
     prefs
@@ -116,6 +162,7 @@ pub fn place_sounds(prefs: &Prefs) -> Vec<(&str, &str, &str)> {
         .iter()
         .filter_map(|(key, kept)| {
             let (file, name) = kept.split_once('|')?;
+            let name = own_sound(file).map_or(name, |(_, name)| name);
             Some((key.strip_prefix(SOUND)?, file, name))
         })
         .collect()
@@ -126,7 +173,7 @@ fn sound_file(prefs: &Prefs, root: &Path, id: &str) -> Option<PathBuf> {
     let kept = prefs.mq7_text.get(&format!("{SOUND}{id}"))?;
     let (file, _) = kept.split_once('|')?;
     // A name only: nothing outside the sounds' folder.
-    (!file.is_empty() && !file.contains(['/', '\\']) && file != "..")
+    (!file.is_empty() && !file.starts_with(OWN) && !file.contains(['/', '\\']) && file != "..")
         .then(|| root.join(backcord_core::sounds::FOLDER).join(file))
 }
 
@@ -183,9 +230,89 @@ pub fn play_for(app: &App, room: &str, sound: Sound) -> bool {
     true
 }
 
+/// Whether anyone has a join sound of their own.
+fn has_joins(prefs: &Prefs) -> bool {
+    on(prefs, SoundExtras::PlaceSounds)
+        && prefs.mq7_text.keys().any(|key| {
+            key.strip_prefix(SOUND)
+                .is_some_and(|id| id.starts_with(JOIN))
+        })
+}
+
+/// Follows who's in the call, and gives the one who came into it since the
+/// last look and has a join sound; those there as this account joined
+/// didn't. Nothing is followed while nobody has one.
+pub fn joined(app: &mut App) -> Option<String> {
+    if !has_joins(&app.layout.prefs) {
+        app.sound_extras.in_call = None;
+        return None;
+    }
+    let voice = &app.client.state().voice;
+    let Some(room) = voice.room.as_ref().filter(|_| voice.active()) else {
+        app.sound_extras.in_call = None;
+        return None;
+    };
+    let here: Vec<String> = voice
+        .participants
+        .iter()
+        .filter(|one| !one.local && one.connected)
+        .map(|one| one.person.clone())
+        .collect();
+    let before = app
+        .sound_extras
+        .in_call
+        .replace((room.clone(), here.clone()))
+        .filter(|(before, _)| before == room);
+    let (_, before) = before?;
+    here.into_iter().find(|person| {
+        !before.contains(person)
+            && app
+                .layout
+                .prefs
+                .mq7_text
+                .contains_key(&format!("{SOUND}{JOIN}{person}"))
+    })
+}
+
+/// Plays `person`'s join sound, as loud as the usual one and only when that
+/// one would be heard.
+pub fn play_join(app: &App, person: &str) {
+    if crate::call::audible(app, Sound::Join) {
+        play_place(app, &format!("{JOIN}{person}"), Sound::Join);
+    }
+}
+
+/// Plays what the place `id` keeps, as loud as `like`, which plays in place
+/// of a file that won't.
+fn play_place(app: &App, id: &str, like: Sound) {
+    let prefs = &app.layout.prefs;
+    let root = app.client.root();
+    let own = prefs
+        .mq7_text
+        .get(&format!("{SOUND}{id}"))
+        .and_then(|kept| own_sound(kept.split_once('|')?.0));
+    let (file, sound) = match own {
+        Some((sound, _)) => (app.layout.voice.sound_file(root, sound), sound),
+        None => match sound_file(prefs, root, id) {
+            Some(file) => (Some(file), like),
+            None => return,
+        },
+    };
+    backcord_core::sounds::play(
+        root,
+        file,
+        sound,
+        app.layout.voice.sound_gain(like),
+        app.client.state().voice.speaker.as_deref(),
+    );
+}
+
 /// What the place `id` is called: a server's or a channel's name, a
-/// friend's, else the id.
+/// friend's, else the id; someone's join sound says so.
 pub fn place_name(state: &backcord_core::application::AppState, id: &str) -> String {
+    if let Some(person) = id.strip_prefix(JOIN) {
+        return tf("{} (joining a call)", &[place_name(state, person)]);
+    }
     if let Some(server) = state.servers.iter().find(|server| server.id == id) {
         return server.name.clone();
     }
@@ -239,6 +366,57 @@ pub fn sound_rows(prefs: &Prefs, id: &str) -> Vec<MenuRow> {
     }]
 }
 
+/// The row for `person`'s join sound in their menu: a file, one of
+/// BACKCORD's sounds, hear it, or go back to the usual one.
+pub fn join_rows(prefs: &Prefs, person: &str) -> Vec<MenuRow> {
+    if !on(prefs, SoundExtras::PlaceSounds) || person.is_empty() || person.contains('|') {
+        return Vec::new();
+    }
+    let id = format!("{JOIN}{person}");
+    let kept = prefs
+        .mq7_text
+        .get(&format!("{SOUND}{id}"))
+        .and_then(|kept| kept.split_once('|'));
+    let own = kept.and_then(|(file, _)| own_sound(file));
+    let row = |label: &'static str, act: &str| {
+        MenuRow::plain(MenuAct::SoundExtrasSound, label).key(format!("{id}|{act}"))
+    };
+    let mut submenu = vec![row(tr("Choose a File…"), "pick")];
+    submenu.extend(
+        JOIN_SOUNDS
+            .iter()
+            .enumerate()
+            .map(|(index, (key, sound, name))| MenuRow {
+                separated: index == 0,
+                check: if own.is_some_and(|(own, _)| own == *sound) {
+                    crate::controls::Check::Current
+                } else {
+                    crate::controls::Check::None
+                },
+                ..row(tr(name), &format!("{OWN}{key}"))
+            }),
+    );
+    submenu.push(MenuRow {
+        separated: true,
+        disabled: kept.is_none(),
+        ..row(tr("Play"), "play")
+    });
+    submenu.push(MenuRow {
+        disabled: kept.is_none(),
+        ..row(tr("Usual Sound"), "clear")
+    });
+    vec![MenuRow {
+        subtitle: kept
+            .map(|(_, name)| own.map_or_else(|| name.to_owned().into(), |own| own.1.into())),
+        submenu,
+        ..MenuRow::new(
+            MenuAct::SoundExtrasSound,
+            tr("Join Sound"),
+            crate::pictures::Icon::Music,
+        )
+    }]
+}
+
 /// A row of that submenu was chosen: `key` is the place's id, a bar and
 /// what to do.
 pub fn menu_act(app: &mut App, key: &str, focus: Task<Message>) -> Task<Message> {
@@ -249,6 +427,7 @@ pub fn menu_act(app: &mut App, key: &str, focus: Task<Message>) -> Task<Message>
         "pick" => Event::SoundPick(id.to_owned()),
         "play" => Event::SoundPlay(id.to_owned()),
         "clear" => Event::SoundClear(id.to_owned()),
+        act if act.starts_with(OWN) => Event::SoundUse(id.to_owned(), act[1..].to_owned()),
         _ => return focus,
     };
     Task::batch([focus, update(app, event)])
@@ -583,6 +762,7 @@ pub fn thumbar_clicked(app: &mut App, button: ThumbarButton) -> Task<Message> {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::CameraReset => {
+            crate::settings::backup::copies::before_reset(app.client.root());
             put(app, plugins::EXPOSURE, String::new());
             put(app, plugins::SATURATION, String::new());
             plugins::apply(&app.layout.prefs);
@@ -626,17 +806,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
         Event::SoundPlay(id) => {
-            let root = app.client.root();
-            if let Some(file) = sound_file(&app.layout.prefs, root, &id)
-                && crate::call::audible(app, Sound::Message)
-            {
-                backcord_core::sounds::play(
-                    root,
-                    Some(file),
-                    Sound::Message,
-                    app.layout.voice.sound_gain(Sound::Message),
-                    app.client.state().voice.speaker.as_deref(),
-                );
+            let like = if id.starts_with(JOIN) {
+                Sound::Join
+            } else {
+                Sound::Message
+            };
+            if crate::call::audible(app, like) {
+                play_place(app, &id, like);
+            }
+            Task::none()
+        }
+        Event::SoundUse(id, key) => {
+            if let Some((_, _, name)) = JOIN_SOUNDS.iter().find(|(kept, ..)| *kept == key) {
+                clear_sound(app, &id);
+                put(app, &format!("{SOUND}{id}"), format!("{OWN}{key}|{name}"));
             }
             Task::none()
         }
@@ -801,6 +984,48 @@ mod tests {
         assert_eq!(rows[0].subtitle.as_deref(), Some("a.mp3"));
         assert_eq!(rows[0].submenu.len(), 3);
         assert!(sound_rows(&prefs, "p9")[0].submenu[1].disabled);
+    }
+
+    /// Someone's join sound is kept beside their notification sound: a file,
+    /// or one of BACKCORD's, which is no file of the sounds' folder.
+    #[test]
+    fn a_join_sound_is_a_file_or_one_of_backcords() {
+        let root = Path::new("/data");
+        let mut prefs = Prefs::default();
+        assert!(join_rows(&prefs, "7").is_empty(), "off");
+        prefs
+            .mq7_on
+            .insert(SoundExtras::PlaceSounds.key().into(), true);
+        assert!(!has_joins(&prefs));
+        prefs
+            .mq7_text
+            .insert(format!("{SOUND}{JOIN}7"), "=mention|A mention".into());
+        assert!(has_joins(&prefs));
+        assert_eq!(sound_for(&prefs, root, Some("7"), "c", None), None);
+        assert_eq!(sound_file(&prefs, root, "join:7"), None);
+        assert_eq!(own_sound("=mention").map(|own| own.0), Some(Sound::Mention));
+        assert!(own_sound("=nothing").is_none() && own_sound("a.mp3").is_none());
+        let rows = join_rows(&prefs, "7");
+        assert_eq!(rows[0].subtitle.as_deref(), Some("A mention"));
+        let current: Vec<&str> = rows[0]
+            .submenu
+            .iter()
+            .filter(|row| row.check == crate::controls::Check::Current)
+            .map(|row| row.key.as_str())
+            .collect();
+        assert_eq!(current, ["join:7|=mention"]);
+        prefs
+            .mq7_text
+            .insert(format!("{SOUND}{JOIN}7"), "chosen-1.mp3|hi.mp3".into());
+        assert!(sound_file(&prefs, root, "join:7").is_some());
+        assert_eq!(
+            join_rows(&prefs, "7")[0].subtitle.as_deref(),
+            Some("hi.mp3")
+        );
+        // Each is kept as the core names it, and named as in Notifications.
+        for (key, sound, _) in JOIN_SOUNDS {
+            assert_eq!(serde_json::json!(sound), key);
+        }
     }
 
     #[test]

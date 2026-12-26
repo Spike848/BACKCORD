@@ -152,3 +152,20 @@ mod tests {
         assert_eq!(read(&b"{\"a\":1}"[..], 7).unwrap(), b"{\"a\":1}");
     }
 }
+
+/// Broken data for what's kept compressed. See broken.rs.
+#[cfg(test)]
+mod broken_data {
+    use super::*;
+    use crate::broken::{MIB, throw};
+
+    #[test]
+    fn broken_data_packed_files_do_not_read() {
+        let mut packing = Packing::new(Vec::new()).unwrap();
+        packing.write_all(&b"kept words ".repeat(3000)).unwrap();
+        let samples = vec![packing.finish().unwrap(), b"{\"a\":1}".to_vec()];
+        throw("packed files", samples, 256 * MIB, |data| {
+            let _ = read(data, data.len() as u64);
+        });
+    }
+}

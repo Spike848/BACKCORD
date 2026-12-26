@@ -1,6 +1,6 @@
 //! Accessibility, as Discord's page: reduced motion and high contrast
-//! (the system's own choice until one is made), saturation, where role
-//! colours show, the space between groups of messages and in the lists, the text's size and
+//! (the system's own choice until one is made), saturation, Color-blind mode,
+//! the easy-reading font, where role colours show, the space between groups of messages and in the lists, the text's size and
 //! the zoom, links always underlined and marks on the switches. What each
 //! does is `crate::access`'s.
 
@@ -32,6 +32,8 @@ pub enum Setting {
     NoticeTime(usize),
     UnderlineLinks(bool),
     SwitchMarks(bool),
+    ColourBlind(bool),
+    EasyFont(bool),
     /// Notifications' "Read notifications aloud", and "Recent conversations
     /// in the taskbar's menu".
     SpeakNotifications(bool),
@@ -125,6 +127,16 @@ pub(super) fn set(setting: Setting, cx: &mut Cx<'_>) {
         Setting::SwitchMarks(on) => {
             prefs.switch_marks = Some(on);
             cx.keep("switch_marks", on);
+        }
+        Setting::ColourBlind(on) => {
+            prefs.colour_blind = Some(on);
+            cx.keep("colour_blind", on);
+            shown.extend([Shown::Theme, Shown::Rows, Shown::Roster, Shown::Lists]);
+        }
+        Setting::EasyFont(on) => {
+            prefs.easy_font = Some(on);
+            cx.keep("easy_font", on);
+            shown.extend([Shown::Theme, Shown::Rows, Shown::Roster, Shown::Lists]);
         }
     }
     access::apply(&cx.layout.prefs);
@@ -245,6 +257,18 @@ impl<'a> Page<'a> {
                 marks,
                 |on| Pref::Access(Setting::SwitchMarks(on)),
             ),
+            self.flip(
+                tr("Color-blind mode"),
+                tr("Online, Idle, Do Not Disturb and lines of code added or removed take colours that differ with any kind of colour blindness, and a status written as a dot takes its shape."),
+                prefs.colour_blind == Some(true),
+                |on| Pref::Access(Setting::ColourBlind(on)),
+            ),
+            self.flip(
+                tr("Easy-reading font"),
+                tr("The window's text in Open Sans, with open letters that are hard to mix up. It comes with BACKCORD; the Terminal theme keeps its own font."),
+                prefs.easy_font == Some(true),
+                |on| Pref::Access(Setting::EasyFont(on)),
+            ),
             form::rule(theme),
             form::group([
                 form::heading(theme, tr("TEXT SIZE")),
@@ -298,6 +322,7 @@ impl<'a> Page<'a> {
                     tr("The whole window, larger or smaller. Ctrl and +, - or 0 do the same anywhere. Until you change it, it follows Windows' Text size; Automatic goes back to that."),
                 ),
             ]),
+            self.page_reset(crate::settings::Section::Accessibility),
         ])
     }
 }

@@ -87,8 +87,10 @@ fake of it, no sound device and no camera.
 - `server.rs` is a voice server on loopback: the voice gateway's version 8 as
   far as two people need it, and a UDP relay between them, with one transport
   key for all and DAVE off. It forwards a camera only to those who asked. It
-  can close someone's connections with one of Discord's codes, stop hearing
-  them, or damage a viewer's next frames past what a resend repairs.
+  can close someone's connections with one of Discord's codes, drop them
+  without a word and let them resume, stop hearing them, damage a viewer's
+  next frames past what a resend repairs, or hold a viewer's video up and let
+  it all go at once.
 - `line.rs` is each person's internet line, which loses, delays and reorders
   datagrams by seeded dice, or is cut.
 - `person.rs` is a person: a tone for a voice, a camera or a stream of
@@ -98,11 +100,46 @@ fake of it, no sound device and no camera.
 
 Its tests talk both ways, over good lines and bad ones, move the call to
 another server, change the network under it, turn a camera off and on and
-start a stream again a hundred times each, and lose a still screen's picture
-twice. They wait for things to happen, for up to 20 s, and never measure how
-long they took. The pictures are no real video: what a tile shows after a
+start a stream again a hundred times each, lose a still screen's picture
+twice, and let an old camera's keyframes come late, after it was turned off
+and on. They wait for things to happen, for up to 20 s, and never measure how
+long they took, but for the practice call below. The pictures are no real video: what a tile shows after a
 camera went off and on is tested in `discord_video.rs` of the core, with
 real H264.
+
+### The practice call
+
+`practice.rs` there is one long call that tests itself, in a process of its
+own. Each round starts and ends with nobody in it, over lines that lose 2% of
+the datagrams, reorder as many, and delay each by 15 to 30 ms. Two people
+talk and film; a camera and a stream go off and on; an old keyframe comes
+late; one leaves and joins again; a socket drops and is resumed; the voice
+server changes; a moderator moves someone; a computer sleeps for 2 s (the
+call's thread stands still while the others' datagrams go on coming); and
+another device takes an account over. It fails when:
+
+- a voice isn't heard within 5 s of any of these;
+- someone is heard twice at once, or alike in both ears (the microphone is
+  sent widened);
+- a new picture never shows, or an old one shows after it;
+- after a round, the heap holds over 1 MiB more than after the first (it
+  settles about 500 KiB above, after some twenty long rounds), or more files and sockets (2; on Windows 16 handles) or threads are left.
+
+The normal tests run four rounds of 25 cameras and 25 streams, in about 50 s.
+`scripts/practice-call [MINUTES]` runs rounds of a hundred each for as long as
+asked, an hour by default, then the other half for as long again:
+`a_practice_call_goes_on_whatever_discord_does` in the core's
+`discord_voice/tests.rs`, a whole call against `testing/fake_discord.ts`. There
+Discord's gateway takes part: the voice server drops the call, moves it and
+gives its session up (4006), a moderator moves it to another channel and back,
+the first time while the call still comes back from the five minutes the clock
+says the computer slept, Bob's camera goes on and off, and another device takes the call over, which ends it without an error. Nobody
+may be listed twice. `scripts/test-fake-discord` runs one round of it.
+
+The report, a row per round, goes in `target/practice-call/DATE.md`, with the
+tests' output beside it; the script exits with 1 when a round goes wrong.
+`BACKCORD_PRACTICE_MINUTES` and `BACKCORD_PRACTICE_REPORT` are what it sets for
+the tests.
 
 `tests/labels.rs` reads the window's and the kit's sources for each literal
 `tr("...")` label and fails for one with no line in

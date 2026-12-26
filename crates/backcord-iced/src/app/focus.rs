@@ -9,6 +9,9 @@
 //! A control pressed with a key keeps the keys, unless what it opened is
 //! over it, which then has them; once that closes they come back to it.
 //!
+//! In a screen with a list of pages F6 and Shift+F6 go between the list, at
+//! the page open, and the first control of that page in view.
+//!
 //! In the window itself F6 and Shift+F6 go among its parts ([`next_place`]):
 //! its lists' rows, which the up and down arrows step through, the messages
 //! (`timeline/keys.rs`), the composer, and its buttons (the header's, the
@@ -209,6 +212,13 @@ pub fn next_place(app: &mut App, forward: bool) -> Task<Message> {
     }
 }
 
+/// F6 in a screen with a list of pages: from the list to the page's first
+/// control in view, and from anywhere else to the page open in the list. A
+/// dialog with no pages has one part, so nothing moves.
+pub fn other_part() -> Task<Message> {
+    go(Way::Part)
+}
+
 /// The row after the one with the keys in one of the window's lists, or the
 /// one before.
 pub fn step_list(list: Listed, forward: bool) -> Task<Message> {
@@ -271,16 +281,19 @@ enum Way {
     Message(bool),
     /// To the control whose last press with a key was this one.
     Home(u64),
+    /// Between a screen's list of pages and the page.
+    Part,
 }
 
 /// A field or a control met: its place among all the window's, and the
 /// scrollable to move, by its place among them, with how far down to go,
-/// for one out of its view; what it is and when it was last pressed with a
+/// for one out of its view; the scrollable it's in; what it is and when it was last pressed with a
 /// key, for a control.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Field {
     index: usize,
     scroll: Option<(usize, f32)>,
+    within: Option<usize>,
     role: Option<Role>,
     pressed: u64,
 }
@@ -405,6 +418,32 @@ impl Find {
         next.copied()
     }
 
+    /// The first control in view of the page beside a screen's list of pages,
+    /// from the list; else the page open in the list. The page is what
+    /// scrolls apart from the list: its header's buttons aren't in it.
+    fn part_target(&self) -> Option<Field> {
+        let scope = self.scopes.last()?;
+        let fields = &scope.fields;
+        let last = fields.iter().rposition(Field::page)?;
+        let next = if scope.focused.is_some_and(|at| fields[at].page()) {
+            let list = fields[last].within;
+            let after = &fields[last + 1..];
+            let page = |field: &&Field| field.within.is_some() && field.within != list;
+            after
+                .iter()
+                .filter(page)
+                .find(|field| field.scroll.is_none())
+                .or_else(|| after.iter().find(page))
+                .or(after.first())
+        } else {
+            fields
+                .iter()
+                .find(|field| field.page() && field.chosen())
+                .or_else(|| fields.iter().find(|field| field.page()))
+        };
+        next.copied()
+    }
+
     /// The field to go to: of the last scope, or under a popup with none
     /// (a list of suggestions), of the one it opened from.
     fn target(&self) -> Option<Field> {
@@ -414,6 +453,7 @@ impl Find {
             Way::RowEnd(_, true) => return self.rows.last().copied(),
             Way::Button(to) => return self.button_target(to),
             Way::Message(forward) => return self.button_target(Some(forward)),
+            Way::Part => return self.part_target(),
             Way::Next | Way::Before | Way::Down | Way::Up | Way::Leave | Way::Back => {}
         }
         let scope = self
@@ -436,7 +476,8 @@ impl Find {
             | Way::RowEnd(..)
             | Way::Button(_)
             | Way::Message(_)
-            | Way::Home(_) => return None,
+            | Way::Home(_)
+            | Way::Part => return None,
             // One of the window's own has them: the title bar's, a panel's.
             Way::Back if self.held.is_some() => return None,
             Way::Back => {
@@ -565,21 +606,22 @@ impl Operation for Find {
             return;
         }
         // The innermost scrollable it's in: the last met that holds it.
-        let scroll = self
+        let view = self
             .views
             .iter()
             .rev()
-            .find(|view| view.content.contains(bounds.center()))
-            .and_then(|view| {
-                let top = bounds.y - view.bounds.y;
-                let seen =
-                    top >= view.offset && top + bounds.height <= view.offset + view.bounds.height;
-                let middle = top + (bounds.height - view.bounds.height) / 2.0;
-                (!seen).then_some((view.index, middle.max(0.0)))
-            });
+            .find(|view| view.content.contains(bounds.center()));
+        let scroll = view.and_then(|view| {
+            let top = bounds.y - view.bounds.y;
+            let seen =
+                top >= view.offset && top + bounds.height <= view.offset + view.bounds.height;
+            let middle = top + (bounds.height - view.bounds.height) / 2.0;
+            (!seen).then_some((view.index, middle.max(0.0)))
+        });
         let field = Field {
             index,
             scroll,
+            within: view.map(|view| view.index),
             role: said.map(|(role, _)| role),
             pressed: said.map_or(0, |(_, pressed)| pressed),
         };
@@ -607,6 +649,7 @@ impl Operation for Find {
         let nowhere = Field {
             index: usize::MAX,
             scroll: None,
+            within: None,
             role: None,
             pressed: 0,
         };
@@ -1155,6 +1198,52 @@ mod tests {
         assert_eq!(goes(Way::Down, 3), Some(1), "round to the first");
         assert_eq!(goes(Way::Up, 1), Some(3), "round to the last");
         assert_eq!(goes(Way::Down, 4), None, "a switch isn't one of them");
+    }
+
+    /// In Settings F6 did nothing, so no ring showed; Tab alone went round.
+    #[test]
+    fn f6_goes_between_a_screens_pages_and_the_page() {
+        // A search, three pages with the second chosen in a list that
+        // scrolls, the header's Close, and the page's two switches.
+        let goes = |on: usize| {
+            let mut find = Find::new(Way::Part);
+            let view = |index, y| View {
+                index,
+                bounds: Rectangle::new(Point::new(0.0, y), Size::new(100.0, 20.0)),
+                content: Rectangle::new(Point::new(0.0, y), Size::new(100.0, 20.0)),
+                offset: 0.0,
+            };
+            let met = |find: &mut Find, y, role, focused| {
+                let mut said = Said {
+                    words: "Go".into(),
+                    role,
+                    pressed: 0,
+                };
+                find.custom(None, at(y), &mut said);
+                find.focusable(None, at(y), &mut Typed(focused));
+            };
+            find.container(Some(&Id::new(DIMMED)), at(0.0));
+            find.focusable(None, at(0.0), &mut Typed(on == 0));
+            find.views.push(view(0, 100.0));
+            for page in 1..4 {
+                let selected = page == 2;
+                met(&mut find, 100.0, Role::Page { selected }, on == page);
+            }
+            met(&mut find, 200.0, Role::Button, on == 4);
+            find.views.push(view(1, 300.0));
+            met(&mut find, 300.0, Role::Switch(true), on == 5);
+            met(&mut find, 300.0, Role::Switch(true), on == 6);
+            find.target().map(|field| field.index)
+        };
+        assert_eq!(goes(9), Some(2), "none had the keys: the page open");
+        assert_eq!(goes(0), Some(2));
+        assert_eq!(goes(2), Some(5), "past the header");
+        assert_eq!(goes(3), Some(5), "from any page of the list");
+        assert_eq!(goes(6), Some(2), "and back");
+        let mut plain = Find::new(Way::Part);
+        plain.container(Some(&Id::new(DIMMED)), at(0.0));
+        control(&mut plain, Role::Button, true, 0);
+        assert_eq!(plain.target(), None, "a dialog with no pages");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! What Settings' Accessibility changes in how things are drawn: links
-//! always underlined, marks on the switches, and colours less saturated.
+//! always underlined, marks on the switches, colours less saturated, and
+//! greens in a colour that's told from red without seeing either.
 //! One for each thread, as the window updates and draws on one, so each
 //! window test has its own.
 
@@ -10,6 +11,7 @@ use iced::Color;
 thread_local! {
     static UNDERLINE_LINKS: Cell<bool> = const { Cell::new(false) };
     static SWITCH_MARKS: Cell<bool> = const { Cell::new(false) };
+    static COLOUR_SAFE: Cell<bool> = const { Cell::new(false) };
     /// Percent of the colours' own saturation.
     static SATURATION: Cell<u8> = const { Cell::new(100) };
 }
@@ -31,6 +33,16 @@ pub fn set_switch_marks(on: bool) {
 
 pub fn switch_marks() -> bool {
     SWITCH_MARKS.get()
+}
+
+/// Colour-blind mode: what's green or red to tell two things apart takes
+/// colours that differ to every eye.
+pub fn set_colour_safe(on: bool) {
+    COLOUR_SAFE.set(on);
+}
+
+pub fn colour_safe() -> bool {
+    COLOUR_SAFE.get()
 }
 
 /// How saturated the theme's and the roles' colours are, 0 to 100.

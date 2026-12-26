@@ -17,7 +17,7 @@ pub(super) fn set_aside_folder(login: &str) -> Option<PathBuf> {
 /// The files that are one login's alone, beside the account's. Switch
 /// Accounts sets them aside, a refreshed login relabels them and unlinking
 /// deletes them, so a file left out of here is lost.
-fn login_files() -> [Option<PathBuf>; 20] {
+fn login_files() -> [Option<PathBuf>; 21] {
     [
         file(),
         account_latest_file(),
@@ -34,6 +34,7 @@ fn login_files() -> [Option<PathBuf>; 20] {
         mutual_scanner_file(),
         mutual_scanner_latest_file(),
         private_bookmarks_file(),
+        bookmark_shelf_file(),
         secret_chats_file(),
         scheduled_messages_file(),
         badge_farm_file(),

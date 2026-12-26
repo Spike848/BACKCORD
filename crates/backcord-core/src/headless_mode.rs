@@ -15,11 +15,14 @@ use std::{
 
 use anyhow::{Context, bail};
 use serde::Serialize;
-use tokio::sync::{Notify, mpsc::UnboundedReceiver};
+use tokio::sync::{
+    Notify,
+    mpsc::{UnboundedReceiver, unbounded_channel},
+};
 
 use crate::{
     app_lock_file,
-    application::{Action, Application, Effect},
+    application::{Action, AppState, Application, Effect, ServerWipeInput, WipeInput},
     backend::Backend,
     chat::Event,
     folder_mirror, irc_bridge,
@@ -81,6 +84,85 @@ pub struct Status {
     pub notice: String,
     pub irc: String,
     pub mirror: String,
+    /// Bulk Actions' deletions of the account's own messages, which go on
+    /// here from where the window left them; none while there's no run.
+    pub delete_dms: Option<Deletion>,
+    pub delete_in_servers: Option<Deletion>,
+}
+
+/// One of the deletions the panel shows and stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deleting {
+    Dms,
+    InServers,
+}
+
+impl Deleting {
+    /// The action its Stop is, the same as the window's.
+    fn stop(self) -> Action {
+        match self {
+            Self::Dms => Action::WipeDms(WipeInput::Stop),
+            Self::InServers => Action::WipeServers(ServerWipeInput::Stop),
+        }
+    }
+}
+
+/// How far a deletion is, in chats or servers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Deletion {
+    pub total: usize,
+    pub done: usize,
+    pub deleted: u32,
+    /// Asked to stop, which it does after the message going on.
+    pub stopping: bool,
+    pub ended: bool,
+    /// Why it stopped early, with some left to go on with.
+    pub error: Option<String>,
+}
+
+impl Deletion {
+    /// Whether there's something to stop: a run going on, or one paused.
+    pub fn stops(&self) -> bool {
+        !self.stopping && (!self.ended || self.error.is_some())
+    }
+}
+
+impl Status {
+    /// Takes in how the session is.
+    fn show(&mut self, state: &AppState) {
+        self.online = state.online;
+        self.account = state
+            .account_name
+            .clone()
+            .or_else(|| state.account_username.clone())
+            .unwrap_or_default();
+        self.rooms = state.rooms.len();
+        self.notice = state.notice.clone().unwrap_or_default();
+        self.delete_dms = state.wipe_dms.as_ref().map(|run| Deletion {
+            total: run.total,
+            done: run.done,
+            deleted: run.deleted,
+            stopping: run.stopping,
+            ended: run.ended,
+            error: run.error.clone(),
+        });
+        self.delete_in_servers = state.wipe_servers.run.as_ref().map(|run| Deletion {
+            total: run.total,
+            done: run.done,
+            deleted: run.deleted,
+            stopping: run.stopping,
+            ended: run.ended,
+            error: run.error.clone(),
+        });
+    }
+
+    /// Whether a deletion is going on.
+    fn deletes(&self) -> bool {
+        [&self.delete_dms, &self.delete_in_servers]
+            .into_iter()
+            .flatten()
+            .any(|run| !run.ended)
+    }
 }
 
 /// The panel's address: 127.0.0.1 unless the setting names another.
@@ -143,6 +225,7 @@ pub fn run(runtime: Arc<BackgroundRuntime>, root: PathBuf, asked: &Asked) -> any
         ..Status::default()
     }));
     let stop = Arc::new(Notify::new());
+    let (stop_run, stopped_runs) = unbounded_channel();
     let mut services = Vec::new();
     if prefs.is_on(outside_window_prefs::IRC) {
         irc_bridge::set_rules(prefs.text(outside_window_prefs::IRC_RULES));
@@ -173,12 +256,12 @@ pub fn run(runtime: Arc<BackgroundRuntime>, root: PathBuf, asked: &Asked) -> any
                 "BACKCORD headless: the panel listens beyond this machine without encryption; anyone on the way can read its key"
             );
         }
-        let panel = crate::headless_panel::Panel::new(status.clone(), key, stop.clone());
+        let panel = crate::headless_panel::Panel::new(status.clone(), key, stop.clone(), stop_run);
         services.push(runtime.spawn(crate::headless_panel::serve(address, Arc::new(panel))));
     }
     eprintln!("BACKCORD headless: connecting; Ctrl+C stops it.");
     let running = runtime.clone();
-    runtime.block_on(async move { session(running, root, status, stop).await });
+    runtime.block_on(async move { session(running, root, status, stop, stopped_runs).await });
     drop(services);
     Ok(())
 }
@@ -190,6 +273,7 @@ async fn session(
     root: PathBuf,
     status: Arc<Mutex<Status>>,
     stop: Arc<Notify>,
+    mut stopped_runs: UnboundedReceiver<Deleting>,
 ) {
     let mut app = Application::default();
     app.keep_relationship_alerts_in(&root);
@@ -203,6 +287,7 @@ async fn session(
     link.execute(&mut app, effects);
     let mut again: Option<tokio::time::Instant> = None;
     let mut told_online = false;
+    let mut told_deleting = false;
     loop {
         tokio::select! {
             event = next(&mut link.events) => match event {
@@ -218,17 +303,16 @@ async fn session(
                         );
                     }
                     let mut shown = status.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    shown.online = state.online;
-                    shown.account = state
-                        .account_name
-                        .clone()
-                        .or_else(|| state.account_username.clone())
-                        .unwrap_or_default();
-                    shown.rooms = state.rooms.len();
+                    shown.show(state);
                     shown.events += 1;
-                    shown.notice = state.notice.clone().unwrap_or_default();
                     shown.irc = irc_bridge::status();
                     shown.mirror = folder_mirror::status();
+                    if shown.deletes() && !told_deleting {
+                        told_deleting = true;
+                        eprintln!(
+                            "BACKCORD headless: deleting your messages goes on from where it stopped. Stop it for good on the panel (--panel PORT)"
+                        );
+                    }
                 }
                 None => {
                     app.stopped();
@@ -244,6 +328,15 @@ async fn session(
                 again = None;
                 let effects = app.dispatch(Action::Restore);
                 link.execute(&mut app, effects);
+            }
+            // Without a panel nobody asks, and this arm rests.
+            Some(run) = stopped_runs.recv() => {
+                let effects = app.dispatch(run.stop());
+                link.execute(&mut app, effects);
+                status
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .show(&app.state);
             }
             _ = tokio::signal::ctrl_c() => break,
             () = stop.notified() => break,
@@ -331,6 +424,46 @@ mod tests {
         let mut arguments = strings(&["--preview"]);
         assert_eq!(take(&mut arguments), Ok(None));
         assert!(take(&mut strings(&["--headless", "--panel", "nope"])).is_err());
+    }
+
+    /// It went on by itself with nothing here to show or stop it.
+    #[test]
+    fn a_deletion_shows_how_far_it_is_and_whether_it_stops() {
+        let mut app = Application::default();
+        let mut status = Status::default();
+        status.show(&app.state);
+        assert_eq!(status.delete_in_servers, None);
+        assert!(!status.deletes());
+        app.state.wipe_servers.run = Some(crate::application::ServersRun {
+            total: 5,
+            done: 2,
+            deleted: 40,
+            ..Default::default()
+        });
+        status.show(&app.state);
+        assert!(status.deletes());
+        assert!(
+            status
+                .delete_in_servers
+                .as_ref()
+                .is_some_and(Deletion::stops)
+        );
+        // Its Stop is the window's own.
+        assert!(matches!(
+            Deleting::InServers.stop(),
+            Action::WipeServers(ServerWipeInput::Stop)
+        ));
+        assert!(matches!(
+            Deleting::Dms.stop(),
+            Action::WipeDms(WipeInput::Stop)
+        ));
+        let run = app.state.wipe_servers.run.as_mut().expect("the run");
+        run.stopping = true;
+        status.show(&app.state);
+        let run = status.delete_in_servers.clone().expect("the run");
+        assert_eq!((run.done, run.total, run.deleted), (2, 5, 40));
+        assert!(run.stopping && !run.stops());
+        assert_eq!(status.delete_dms, None);
     }
 
     #[test]

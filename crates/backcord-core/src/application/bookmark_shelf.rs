@@ -1,0 +1,288 @@
+//! The folders of the inbox's Bookmarks and Pin for Me, off until their
+//! switches in Settings › Chat: which folder each bookmark is in, and the
+//! messages pinned on top of a chat for this account alone. Both are kept on
+//! this computer only, encrypted (`backcord_discord::cache`'s
+//! `BookmarkShelf`), and Discord hears of neither. A pin is a copy of the
+//! message as it was, as a Private Bookmark is.
+
+use super::{bookmarks::inbox_line, *};
+use crate::chat::Bookmark;
+
+/// The most messages Pin for Me pins in one chat.
+const PINS_FOR_ME: usize = 50;
+/// The most folders, and the longest name of one, in characters.
+const BOOKMARK_FOLDERS: usize = 50;
+pub const FOLDER_NAME: usize = 32;
+
+/// The folders and pins of this account, as this computer keeps them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shelf {
+    /// The folders' names, in the order they were made.
+    pub folders: Vec<String>,
+    /// The bookmarks in a folder: their item, and its name.
+    placed: Vec<(String, String)>,
+    /// The messages pinned, the latest first.
+    pins: Vec<Bookmark>,
+    /// The account they were read for.
+    read_for: Option<String>,
+}
+
+/// What's asked of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShelfInput {
+    /// Read them, unless they were for this account; `again` as another
+    /// window may have changed them.
+    Read { again: bool },
+    /// Pin the message `item` of a chat on screen, or unpin it.
+    Pin { item: String, pinned: bool },
+    /// Make a folder, with the bookmark `item` in it.
+    NewFolder { name: String, item: Option<String> },
+    /// Take a folder away; its bookmarks stay, in none.
+    DeleteFolder(String),
+    /// Put a bookmark in a folder, or in none.
+    Place {
+        item: String,
+        folder: Option<String>,
+    },
+}
+
+/// A change to them, the same here and on disk, which another window may
+/// have changed since.
+enum Change {
+    Pin(Box<Bookmark>),
+    Unpin(String),
+    NewFolder(String, Option<String>),
+    DeleteFolder(String),
+    Place(String, Option<String>),
+}
+
+impl Shelf {
+    /// The folder the bookmark `item` is in.
+    pub fn folder_of(&self, item: &str) -> Option<&str> {
+        self.placed
+            .iter()
+            .rev()
+            .find(|(placed, _)| placed == item)
+            .map(|(_, folder)| folder.as_str())
+    }
+
+    /// Whether the message `item` is pinned.
+    pub fn pinned(&self, item: &str) -> bool {
+        self.pins.iter().any(|pin| pin.item == item)
+    }
+
+    fn change(&mut self, change: &Change) {
+        match change {
+            Change::Pin(pin) => {
+                self.pins.retain(|known| known.item != pin.item);
+                self.pins.insert(0, Bookmark::clone(pin));
+            }
+            Change::Unpin(item) => self.pins.retain(|known| known.item != *item),
+            Change::NewFolder(name, item) => {
+                if !self.folders.contains(name) {
+                    self.folders.push(name.clone());
+                }
+                if let Some(item) = item {
+                    self.place(item, Some(name));
+                }
+            }
+            Change::DeleteFolder(name) => {
+                self.folders.retain(|folder| folder != name);
+                self.placed.retain(|(_, folder)| folder != name);
+            }
+            Change::Place(item, folder) => self.place(item, folder.as_deref()),
+        }
+    }
+
+    fn place(&mut self, item: &str, folder: Option<&str>) {
+        self.placed.retain(|(placed, _)| placed != item);
+        if let Some(folder) = folder.filter(|folder| self.folders.iter().any(|one| one == folder)) {
+            self.placed.push((item.to_owned(), folder.to_owned()));
+        }
+    }
+
+    #[cfg(feature = "discord")]
+    fn from_kept(kept: backcord_discord::cache::BookmarkShelf) -> Self {
+        let mut pins: Vec<Bookmark> = Vec::with_capacity(kept.pins.len());
+        // Two logins' joined may have one twice.
+        for pin in kept.pins {
+            if !pins.iter().any(|known| known.item == pin.item) {
+                pins.push(super::bookmarks::private_bookmark(pin));
+            }
+        }
+        pins.sort_by_key(|pin| std::cmp::Reverse(pin.saved_at));
+        let mut folders: Vec<String> = Vec::with_capacity(kept.folders.len());
+        for folder in kept.folders {
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        Self {
+            folders,
+            placed: kept.placed,
+            pins,
+            read_for: None,
+        }
+    }
+
+    #[cfg(feature = "discord")]
+    fn kept(self) -> backcord_discord::cache::BookmarkShelf {
+        backcord_discord::cache::BookmarkShelf {
+            folders: self.folders,
+            placed: self.placed,
+            pins: self
+                .pins
+                .iter()
+                .map(super::bookmarks::private_kept)
+                .collect(),
+        }
+    }
+}
+
+impl AppState {
+    /// Whether the folders and pins are still to be read for this account.
+    pub fn shelf_unread(&self) -> bool {
+        !self.preview
+            && self.discord_user.is_some()
+            && self.bookmarks.shelf.read_for != self.discord_user
+    }
+
+    /// Pin for Me's messages of `room`, the latest pinned first. In the chat
+    /// on screen, one that belongs among the messages loaded and isn't there
+    /// any more, as it was deleted or is hidden, stays out.
+    pub fn pins_for_me(&self, room: &str) -> Vec<&Bookmark> {
+        let here = self.selected.as_deref() == Some(room);
+        let order = |message: &Arc<ChatMessage>| discord::item_order(&message.item);
+        let loaded = here
+            .then(|| {
+                let first = self.messages.iter().find_map(order)?;
+                let last = self.messages.iter().rev().find_map(order)?;
+                Some(first..=last)
+            })
+            .flatten();
+        self.bookmarks
+            .shelf
+            .pins
+            .iter()
+            .filter(|pin| pin.room == room)
+            .filter(|pin| {
+                let (Some(loaded), Some(at)) = (&loaded, discord::item_order(&pin.item)) else {
+                    return true;
+                };
+                !loaded.contains(&at)
+                    || self.messages.iter().any(|message| message.item == pin.item)
+            })
+            .collect()
+    }
+
+    /// Whether a message's menu offers Pin for Me, or its undoing: on those
+    /// it offers Bookmark Message on.
+    pub fn pins_message_for_me(&self, item: &str) -> bool {
+        self.bookmarks.shelf.pinned(item) || self.bookmarks_message(item)
+    }
+}
+
+impl Application {
+    /// Does what's asked of the bookmarks' folders and Pin for Me.
+    pub(super) fn shelf(&mut self, input: ShelfInput) -> Vec<Effect> {
+        let again = matches!(input, ShelfInput::Read { again: true });
+        self.read_shelf(again);
+        let change = match input {
+            ShelfInput::Read { .. } => return vec![],
+            ShelfInput::Pin {
+                item,
+                pinned: false,
+            } => Change::Unpin(item),
+            ShelfInput::Pin { item, pinned: true } => {
+                let state = &self.state;
+                let (Some(room), Some(message), true) = (
+                    state.room_of(&item).cloned(),
+                    state.message(&item),
+                    state.bookmarks_message(&item),
+                ) else {
+                    return vec![];
+                };
+                let pins = &state.bookmarks.shelf.pins;
+                if pins.iter().filter(|pin| pin.room == room).count() >= PINS_FOR_ME {
+                    self.state.notice =
+                        Some("You can pin at most 50 messages for yourself in a chat.".into());
+                    return vec![];
+                }
+                Change::Pin(Box::new(Bookmark {
+                    message: Some(inbox_line(&room, message)),
+                    room,
+                    item,
+                    saved_at: crate::clock::now_ms(),
+                    due_at: None,
+                }))
+            }
+            ShelfInput::NewFolder { name, item } => {
+                let name: String = name.trim().chars().take(FOLDER_NAME).collect();
+                let name = name.trim_end().to_owned();
+                let folders = &self.state.bookmarks.shelf.folders;
+                // One there already, however it's written, takes the bookmark.
+                let known = folders
+                    .iter()
+                    .find(|folder| folder.to_lowercase() == name.to_lowercase())
+                    .cloned();
+                if name.is_empty() || (known.is_none() && folders.len() >= BOOKMARK_FOLDERS) {
+                    return vec![];
+                }
+                Change::NewFolder(known.unwrap_or(name), item)
+            }
+            ShelfInput::DeleteFolder(name) => Change::DeleteFolder(name),
+            ShelfInput::Place { item, folder } => Change::Place(item, folder),
+        };
+        self.change_shelf(&change);
+        vec![]
+    }
+
+    /// Reads them from disk for this account, once, or `again`.
+    fn read_shelf(&mut self, again: bool) {
+        if self.state.preview || !(again || self.state.shelf_unread()) {
+            return;
+        }
+        // Another account's never show in this one.
+        if self.state.shelf_unread() {
+            self.state.bookmarks.shelf = Shelf::default();
+        }
+        // What couldn't be read stays as it is here, and is tried again as
+        // the inbox's Bookmarks opens.
+        #[cfg(feature = "discord")]
+        if backcord_discord::cache::keeps_files()
+            && let Some(kept) = backcord_discord::cache::read_bookmark_shelf()
+        {
+            self.state.bookmarks.shelf = Shelf::from_kept(kept);
+        }
+        self.state
+            .bookmarks
+            .shelf
+            .read_for
+            .clone_from(&self.state.discord_user);
+    }
+
+    /// Makes `change` here and on disk, to what the disk has now.
+    fn change_shelf(&mut self, change: &Change) {
+        self.state.bookmarks.shelf.change(change);
+        #[cfg(feature = "discord")]
+        if !self.state.preview && backcord_discord::cache::keeps_files() {
+            let kept = backcord_discord::cache::change_bookmark_shelf(|kept| {
+                let mut shelf = Shelf::from_kept(std::mem::take(kept));
+                shelf.change(change);
+                *kept = shelf.kept();
+            });
+            match kept {
+                Some(kept) => {
+                    self.state.bookmarks.shelf = Shelf {
+                        read_for: self.state.discord_user.clone(),
+                        ..Shelf::from_kept(kept)
+                    };
+                }
+                None => {
+                    self.state.notice =
+                        Some("Couldn't keep this on your computer. Try again.".into());
+                }
+            }
+        }
+    }
+}

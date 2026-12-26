@@ -329,8 +329,10 @@ fn the_signal_opens_the_connections_details_with_their_tabs() {
                 lost: Some(3),
                 round_trip_ms: Some(48),
                 lowest_ms: Some(40),
+                ..Default::default()
             }),
             privacy_code: Some("999998888877777666665555544444".into()),
+            ..Default::default()
         }),
         incoming: vec![voice::IncomingVideo {
             user: "8".into(),

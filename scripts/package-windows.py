@@ -105,6 +105,29 @@ def compile_installer(package, version, flavour, output):
     return output / f"BACKCORD-{version}{FLAVOURS[flavour]['suffix']}-windows-x64-setup.exe"
 
 
+def identity_problems(contents, version):
+    """What the executable leaves out of who made it and what it is: its
+    version resource, its header's checksum and date, all from build.rs."""
+    problems = []
+    start = contents.find("VS_VERSION_INFO".encode("utf-16-le"))
+    resource = contents[start:start + 4096] if start >= 0 else b""
+    for key, value in {"CompanyName": "BACKCORD", "ProductName": "BACKCORD", "FileDescription": "BACKCORD",
+                       "OriginalFilename": "BACKCORD.exe", "ProductVersion": version,
+                       "FileVersion": version, "LegalCopyright": ""}.items():
+        # A value follows its key, both ended by a zero and padded to four bytes.
+        at = resource.find(f"{key}\0".encode("utf-16-le"))
+        said = resource[at + 2 * len(key) + 2:].lstrip(b"\0") if at >= 0 else b""
+        if not said.startswith(value.encode("utf-16-le")) or not said:
+            problems.append(f"its version resource has no {key} {value}".rstrip())
+    header = struct.unpack_from("<I", contents, 60)[0]
+    date = struct.unpack_from("<I", contents, header + 8)[0]
+    if date < 1577836800:  # 2020: 1980 is the Nix shell's stand-in.
+        problems.append("its header has no real date")
+    if struct.unpack_from("<I", contents, header + 24 + 64)[0] == 0:
+        problems.append("its header has no checksum")
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, default=ROOT / "target" / TARGET / "release/BACKCORD.exe")
@@ -141,7 +164,6 @@ def main():
     # tell which one is there.
     if (b"/matrix-rust-sdk-" in contents) != (args.flavour == "full"):
         raise SystemExit(f"{executable} isn't the {args.flavour} flavour; run scripts/build-windows {args.flavour}")
-    del contents
     # Only the packages this flavour's features build.
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", TARGET,
@@ -149,6 +171,9 @@ def main():
         cwd=ROOT, timeout=180,
     ))
     version = next(package["version"] for package in metadata["packages"] if package["name"] == "backcord")
+    if problems := identity_problems(contents, version):
+        raise SystemExit(f"{executable}: {'; '.join(problems)}. Build it with scripts/build-windows")
+    del contents
     output.mkdir(parents=True, exist_ok=True)
     base = f"BACKCORD-{version}{flavour['suffix']}"
     archive_path = output / f"{base}-windows-x64.zip"

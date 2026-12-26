@@ -214,6 +214,21 @@ impl Application {
         }
     }
 
+    /// Lets go of the pictures at `urls` now, but those on screen, and calls
+    /// off the downloads of those that haven't come: nothing will show them.
+    pub(super) fn let_go_or_call_off(&mut self, urls: Vec<String>) -> Vec<Effect> {
+        let called_off: Vec<String> = urls
+            .iter()
+            .filter(|url| {
+                self.requested_pictures.contains(*url) && !self.state.pictures.contains_key(*url)
+            })
+            .cloned()
+            .collect();
+        self.let_go_emoji.extend(called_off.iter().cloned());
+        self.let_go_unless_shown(urls);
+        Self::call_off_pictures(called_off)
+    }
+
     /// The pictures asked for that never came are asked for again: one asked
     /// of a backend that was ending, or before Discord was linked, was lost,
     /// and the account's own avatar stayed missing after a switch.
@@ -544,6 +559,12 @@ impl Application {
                     .flat_map(|aside| pictures_on_screen(&self.state, aside, true, false)),
             )
             .chain(roles.iter().filter_map(|role| role.icon.as_deref()))
+            .chain(
+                self.state
+                    .media_wall
+                    .iter()
+                    .flat_map(|wall| wall.near.iter().map(String::as_str)),
+            )
             .map(str::to_owned)
             .collect();
         // A card's or the open server's large pictures go with them; see

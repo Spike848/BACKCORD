@@ -72,6 +72,7 @@ fn choice_fold(choice: MenuChoice, kind: &str) -> Fold {
     match choice {
         C::OpenInNewTab
         | C::OpenInNewWindow
+        | C::OpenBeside
         | C::MarkRead
         | C::Invite
         | C::JoinVoice

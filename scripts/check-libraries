@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Looks Cargo.lock's crates up in the RustSec advisories, as scripts/check does
+# on its way: exits 0 with no known hole, 1 with one, 3 where cargo-audit
+# isn't installed (scripts/check says so and goes on). Builds nothing.
+# `.cargo/audit.toml` lists the advisories let through, each with why.
+# Arguments go to cargo-audit, such as --no-fetch, which uses the advisories
+# downloaded before, or --json.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+if ! command -v cargo-audit >/dev/null; then
+  echo "scripts/check-libraries: cargo-audit isn't installed, so nothing was checked." >&2
+  echo "Install it with: cargo install --locked cargo-audit" >&2
+  exit 3
+fi
+exec cargo-audit audit "$@"

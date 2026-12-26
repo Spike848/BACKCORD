@@ -66,6 +66,13 @@ as the switch is turned on, as the window comes to the front and as Windows
 says one of its settings changed (`WM_SETTINGCHANGE`), never on a timer.
 Auto Theme Switcher, which goes by the clock, goes before it.
 
+Both turn the theme softly (`App::turn_theme_softly`, the kit's
+`widgets/veil.rs`): a veil of the new theme's chat colour comes down over the
+window (160 ms), the theme turns behind it, which draws the window again once
+as ever, and the veil lifts (240 ms). It turns at once with Reduce motion on,
+while the window can't be seen and while App Lock is shut; a theme chosen by
+hand shows at once, and one chosen under the veil stays.
+
 All but Discord Light are dark, in this order on Themes, BACKDOOR first, each card with its
 name and a line about it (`BuiltIn::description`, translated). The card
 has room for four lines of it at its narrowest, enough for every

@@ -1140,13 +1140,18 @@ fn stage_tile(
     // and codec while the pointer is on it.
     let mut notes: Vec<String> = Vec::new();
     let mut info: Option<String> = None;
+    let mut limit = None;
     let mut tile = match slot {
         Slot::OwnScreen => {
             let sharing = voice.sharing.as_ref();
             let live = sharing.is_some_and(|sharing| sharing.phase == SharePhase::Live);
             if live && let Some((said, held)) = super::details::sending_info(app) {
+                limit = super::details::sending_limit(app);
+                // The line says the same, quietly.
+                let told = limit == Some(backcord_core::stream_limit::Limit::Line);
                 notes = held
                     .into_iter()
+                    .filter(|notice| !told || *notice != super::details::NETWORK_REDUCING)
                     .map(|notice| backcord_iced_kit::i18n::tr(notice).to_owned())
                     .collect();
                 info = pointed.then_some(said);
@@ -1370,7 +1375,12 @@ fn stage_tile(
             tile
         }
     };
-    if let Some(corner) = tile_notes(app, notes, info) {
+    let said = limit
+        .map(|limit| super::details::limit_words(limit).to_owned())
+        .into_iter()
+        .chain(info)
+        .collect();
+    if let Some(corner) = tile_notes(app, notes, said) {
         tile = tile.top_left(corner);
     }
     if full {
@@ -1486,13 +1496,14 @@ fn stage_tile(
 const REDUCED: &str = "Reduced quality";
 
 /// A tile's notices, each in the danger's colour on the glass, and under
-/// them its size, frame rate and codec in white, in its top left corner.
+/// them, in white, what limits the live screen and its size, frame rate and
+/// codec, in its top left corner.
 fn tile_notes<'a>(
     app: &App,
     notes: Vec<String>,
-    info: Option<String>,
+    said: Vec<String>,
 ) -> Option<Element<'a, Message>> {
-    if notes.is_empty() && info.is_none() {
+    if notes.is_empty() && said.is_empty() {
         return None;
     }
     let warning = app.theme.danger;
@@ -1509,7 +1520,7 @@ fn tile_notes<'a>(
     let lines = notes
         .into_iter()
         .map(|note| glass(note, warning))
-        .chain(info.map(|info| glass(info, Color::WHITE)));
+        .chain(said.into_iter().map(|line| glass(line, Color::WHITE)));
     Some(iced::widget::Column::with_children(lines).spacing(4).into())
 }
 

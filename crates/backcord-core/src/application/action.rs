@@ -118,6 +118,18 @@ pub enum Action {
     /// Show a Discord thread beside the open channel, as its link in a
     /// message does; anything else opens as [`Action::Open`] does.
     OpenAside(String),
+    /// Side by Side: keep this conversation beside the open one, where
+    /// [`AppState::can_split`] says it may be.
+    OpenBeside(String),
+    /// The conversation the last start kept beside, as the window opens: it
+    /// waits, folded, until the window says there's room.
+    KeepSplit(Option<String>),
+    /// Whether the window has no room for the conversation kept beside, or
+    /// may not show it.
+    FoldSplit(bool),
+    /// Whether the mention being written is in the composer beside.
+    MentionBeside(bool),
+    /// Close what shows beside; the conversation kept there is let go of.
     CloseAside,
     /// Show the thread beside the open channel in place of it.
     ExpandAside,
@@ -731,9 +743,23 @@ pub enum Action {
     SearchPage(u32),
     /// Search again in this order, from the first page.
     SearchSort(chat::SearchSort),
+    /// Search on This PC: look for what's searched among the messages kept
+    /// on disk of these rooms, the ones that may show.
+    SearchKept(Vec<String>),
     /// Show the results from people this account blocked or ignores, or
     /// hide them again.
     ShowHiddenResults(bool),
+    /// Open the media wall of a Discord conversation, by its room id, or
+    /// close it.
+    OpenMediaWall(String),
+    CloseMediaWall,
+    /// Show one kind of file alone on it.
+    MediaWallKind(WallKind),
+    /// Load the wall's next page, or the one that failed again.
+    MoreMediaWall,
+    /// The tiles near its view, by their small copies' addresses, the
+    /// nearest first: the others' pictures go.
+    MediaWallNear(Vec<String>),
     /// Open the picker that adds friends to the selected DM, look among
     /// them, choose a friend or unchoose them, add those chosen, or close it.
     OpenAddPeople,
@@ -988,6 +1014,8 @@ pub enum Action {
         item: String,
         saved: bool,
     },
+    /// The bookmarks' folders and Pin for Me, kept on this computer.
+    Shelf(ShelfInput),
     /// Ask before leaving a Discord server, by its server id, or a group
     /// DM, by its room id; tick or untick leaving the group without telling
     /// its other members; leave the one asked about; or stay.

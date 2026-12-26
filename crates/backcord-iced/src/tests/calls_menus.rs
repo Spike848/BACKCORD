@@ -520,6 +520,7 @@ fn switching_with_only_the_systems_dialog_opens_it_with_no_menu() {
         notify: false,
         in_server: true,
         glancing: None,
+        trial: Default::default(),
     };
     assert!(share(true, true, &[]).dialog_alone());
     assert!(
@@ -581,6 +582,7 @@ fn go_lives_gear_offers_hiding_the_preview_and_telling_friends() {
             notify: false,
             in_server,
             glancing: None,
+            trial: Default::default(),
         });
         app.call.popup = Some(Popup::Share);
     };
@@ -595,6 +597,120 @@ fn go_lives_gear_offers_hiding_the_preview_and_telling_friends() {
         !shows(&app, "Notify my friends in the server"),
         "a DM's stream tells nobody"
     );
+}
+
+/// Go Live's window as it opens in a call, with a screen to share.
+fn going_live(app: &mut App) {
+    use crate::call::popups::Share;
+    app.call.share = Some(Share {
+        screens: vec![("Entire screen".into(), None)],
+        windows: vec![],
+        cameras: vec![],
+        sources: vec![backcord_core::stream_worker::Source::Display(1)],
+        dialog: false,
+        pick: 0,
+        quality: Default::default(),
+        switching: false,
+        tab: crate::call::popups::share::ShareTab::Screens,
+        gear: false,
+        notify: false,
+        in_server: false,
+        glancing: None,
+        trial: Default::default(),
+    });
+    app.call.popup = Some(Popup::Share);
+}
+
+/// Game, Film and Text choose the whole quality with a click, and nothing
+/// until then; the pointer's choice stays.
+#[test]
+fn go_lives_presets_choose_the_whole_quality() {
+    use backcord_core::voice::{Resolution, StreamQuality};
+    let (mut app, _folder, _) = in_call();
+    going_live(&mut app);
+    let quality = |app: &App| app.call.share.as_ref().expect("the window").quality;
+    assert_eq!(quality(&app), StreamQuality::default());
+    app.call.share.as_mut().unwrap().quality.cursor = false;
+    for (name, resolution, fps, high_quality, shown) in [
+        ("Game", Resolution::P1080, 60, false, "Game"),
+        ("Film", Resolution::P1080, 30, true, "1080p · 30 fps"),
+        ("Text", Resolution::Source, 15, true, "Screenshare"),
+    ] {
+        interact(&mut app, |ui| {
+            ui.click(name).expect("the preset");
+        });
+        assert_eq!(
+            quality(&app),
+            StreamQuality {
+                resolution,
+                fps,
+                high_quality,
+                cursor: false,
+            }
+        );
+        assert!(shows(&app, shown), "{name}");
+    }
+    app.call.share.as_mut().unwrap().switching = true;
+    assert!(!shows(&app, "Game"), "a switch keeps the stream's quality");
+}
+
+/// "Try the encoder" says how fast it went, for the quality it was tried
+/// at alone: an answer of another is let go, and so is one shown once the
+/// quality changes.
+#[test]
+fn trying_the_encoder_says_what_it_can_do() {
+    use crate::call::{ShareEvent, popups::share::Trial};
+    use backcord_core::stream_worker::Rehearsal;
+    let (mut app, _folder, _) = in_call();
+    going_live(&mut app);
+    assert!(shows(&app, "Try the encoder"));
+    let send = |app: &mut App, event| {
+        let _ = crate::call::update(app, Event::Share(event));
+    };
+    let made = |fps| {
+        Ok(Rehearsal {
+            engine: "x264".into(),
+            codec: "H264".into(),
+            width: 1920,
+            height: 1080,
+            fps,
+        })
+    };
+    let of = (app.call.listings, 0, voice::StreamQuality::default());
+    send(&mut app, ShareEvent::Rehearsed(of, made(90)));
+    let trial = &app.call.share.as_ref().unwrap().trial;
+    assert!(matches!(trial, Trial::Untried), "nobody asked");
+    for (fps, words) in [
+        (
+            90,
+            "With a test picture, x264 on the CPU made 90 fps at 1920×1080: enough for 30 fps.",
+        ),
+        (
+            31,
+            "With a test picture, x264 on the CPU made 31 fps at 1920×1080: little room over 30 fps while the computer is busy.",
+        ),
+        (
+            20,
+            "With a test picture, x264 on the CPU made 20 fps at 1920×1080: too few for 30 fps. Choose a lower quality.",
+        ),
+    ] {
+        send(&mut app, ShareEvent::Rehearse);
+        assert!(shows(&app, "Trying the encoder…"));
+        let other = voice::StreamQuality { fps: 60, ..of.2 };
+        send(&mut app, ShareEvent::Rehearsed((of.0, 0, other), made(1)));
+        assert!(shows(&app, "Trying the encoder…"), "another quality's");
+        send(&mut app, ShareEvent::Rehearsed(of, made(fps)));
+        assert!(shows(&app, words), "{words}");
+    }
+    send(&mut app, ShareEvent::Fps(60));
+    assert!(matches!(
+        app.call.share.as_ref().unwrap().trial,
+        Trial::Untried
+    ));
+    send(&mut app, ShareEvent::Rehearse);
+    let of = (of.0, 0, app.call.share.as_ref().unwrap().quality);
+    send(&mut app, ShareEvent::Rehearsed(of, Err("no memory".into())));
+    assert!(shows(&app, "The encoder couldn't be tried: no memory"));
 }
 
 #[test]
@@ -895,6 +1011,64 @@ fn a_headset_plugged_in_is_offered_and_switched_to() {
     listed(&mut app, start.0, start.1);
     listed(&mut app, plugged.0, plugged.1);
     assert!(!shows(&app, "Switch Input + Output"), "not suggested again");
+}
+
+/// With the microphones ranked, the best one present is taken as devices
+/// come and go, with no question for them; the speakers, not ranked, are
+/// still asked about.
+#[test]
+fn ranked_devices_are_taken_without_a_question() {
+    use crate::{call::new_device::Event as Suggestion, layout::RankedDevice};
+    use backcord_core::{Endpoint, Endpoints};
+    let (mut app, _folder) = preview();
+    let device = |id: &str, name: &str| Endpoint {
+        id: id.into(),
+        name: name.into(),
+        card: Some(if id.starts_with("arctis") { "5" } else { "1" }.into()),
+        hardware: None,
+    };
+    let ranked = |id: &str, name: &str| RankedDevice {
+        id: id.into(),
+        name: name.into(),
+    };
+    app.layout.voice.microphone_order = vec![
+        ranked("arctis-mic", "Arctis 7 Mono"),
+        ranked("desk", "Desk Mic"),
+    ];
+    let listed = |app: &mut App, microphones: &[Endpoint], speakers: &[Endpoint]| {
+        let _ = app.update(crate::app::Message::Call(Event::NewDevice(
+            Suggestion::Listed(Endpoints {
+                microphones: microphones.to_vec(),
+                speakers: speakers.to_vec(),
+            }),
+        )));
+        app.client.state().voice.microphone.clone()
+    };
+    let microphones = [
+        device("desk", "Desk Mic"),
+        device("arctis-mic", "Arctis 7 Mono"),
+    ];
+    let speakers = [
+        device("speakers", "Speakers"),
+        device("arctis-out", "Arctis 7 Analog Stereo"),
+    ];
+    let desk = listed(&mut app, &microphones[..1], &speakers[..1]);
+    assert_eq!(desk.as_deref(), Some("desk"));
+    let headset = listed(&mut app, &microphones, &speakers);
+    assert_eq!(headset.as_deref(), Some("arctis-mic"));
+    assert!(shows(&app, "Switch Output"), "the speakers have no order");
+    assert!(!shows(&app, "Switch Input"), "the microphones have one");
+    let _ = crate::call::update(&mut app, Event::NewDevice(Suggestion::Dismiss));
+    // One chosen by hand stays while nothing comes or goes.
+    app.client
+        .dispatch(Action::Voice(voice::Command::Microphone("desk".into())));
+    let kept = listed(&mut app, &microphones, &speakers);
+    assert_eq!(kept.as_deref(), Some("desk"));
+    // Unplugged, the next of the order; plugged again, the first.
+    let _ = listed(&mut app, &microphones[..1], &speakers[..1]);
+    let back = listed(&mut app, &microphones, &speakers[..1]);
+    assert_eq!(back.as_deref(), Some("arctis-mic"));
+    assert!(!shows(&app, "Switch Input"));
 }
 
 /// Turning the camera on asks "Ready to video chat?" first, its preview

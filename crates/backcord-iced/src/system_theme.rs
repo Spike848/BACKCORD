@@ -6,7 +6,13 @@
 //! asked as BACKCORD's window comes to the front and as it says one of its
 //! settings changed, never on a timer.
 
-use crate::{app::App, layout::Prefs, themes::Themes};
+use iced::Task;
+
+use crate::{
+    app::{App, Message},
+    layout::Prefs,
+    themes::Themes,
+};
 
 /// The themes shown before one of that kind was.
 const LIGHT: &str = "discord-light";
@@ -59,24 +65,25 @@ pub fn kept(prefs: &Prefs) -> [(&'static str, serde_json::Value); 3] {
 }
 
 /// The window came to the front: shows the other theme if Windows turned
-/// since.
-pub fn follow(app: &mut App) {
+/// since, softly.
+pub fn follow(app: &mut App) -> Task<Message> {
     if app.layout.prefs.theme_system != Some(true) {
-        return;
+        return Task::none();
     }
     let Some(dark) = crate::desktop::desktop().dark_apps() else {
-        return;
+        return Task::none();
     };
     let was = app.layout.prefs.theme_system_dark;
     let next = turn(&mut app.layout.prefs, &app.themes, dark);
     if app.layout.prefs.theme_system_dark == was {
-        return;
+        return Task::none();
     }
     for (key, value) in kept(&app.layout.prefs) {
         crate::layout::store(app.client.root(), key, value);
     }
-    if let Some(id) = next {
-        app.turn_theme(&id);
+    match next {
+        Some(id) => app.turn_theme_softly(&id),
+        None => Task::none(),
     }
 }
 

@@ -1,16 +1,11 @@
 //! Image Text (OCR)'s reading of a picture's text, by what this system
-//! has: Windows' own reader (Windows.Media.Ocr, through Windows
-//! PowerShell, which every Windows 10 and 11 has), or the `tesseract`
-//! program elsewhere. The picture is a file on this PC; nothing leaves it.
+//! has: Windows' own reader (Windows.Media.Ocr, `windows_ocr`), or the
+//! `tesseract` program elsewhere. The picture is a file on this PC; nothing
+//! leaves it.
 
-use std::{
-    path::Path,
-    process::{Command, Stdio},
-};
-
-/// The script that asks Windows' reader, written beside the picture.
-#[cfg(windows)]
-const SCRIPT: &str = include_str!("image_text.ps1");
+use std::path::Path;
+#[cfg(not(windows))]
+use std::process::{Command, Stdio};
 
 /// What kind of picture `bytes` are, by how they start, as a file's
 /// extension; none for what the readers don't take.
@@ -52,6 +47,7 @@ pub fn tidy(text: &str) -> String {
 }
 
 /// Runs a reader: its text, or `failed`; `missing` when it isn't there.
+#[cfg(not(windows))]
 fn run(command: &mut Command, missing: &str, failed: &str) -> Result<String, String> {
     let output = command
         .stdin(Stdio::null())
@@ -74,35 +70,12 @@ fn run(command: &mut Command, missing: &str, failed: &str) -> Result<String, Str
 /// It waits for the reader: call it off the window's thread.
 #[cfg(windows)]
 pub fn read(image: &Path, language: &str) -> Result<String, String> {
-    use std::os::windows::process::CommandExt;
-    /// No console window flashes.
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let script = image.with_extension("ps1");
-    std::fs::write(&script, SCRIPT)
-        .map_err(|_| "Could not write to the temporary folder.".to_owned())?;
-    let mut command = Command::new(backcord_core::system_program::powershell());
-    command
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-        ])
-        .arg(&script)
-        .arg("-Path")
-        .arg(image);
-    if !language.is_empty() {
-        command.args(["-Lang", language]);
-    }
-    command.creation_flags(CREATE_NO_WINDOW);
-    let text = run(
-        &mut command,
-        "Windows PowerShell wasn't found to read the text.",
-        "Windows couldn't read the text of this image.",
-    );
-    std::fs::remove_file(&script).ok();
-    text
+    backcord_core::windows_ocr::read(image, language)
+        .map(|text| tidy(&text))
+        .map_err(|error| {
+            tracing::debug!(%error, "the text reader failed");
+            "Windows couldn't read the text of this image.".to_owned()
+        })
 }
 
 /// The text of the picture in the file `image`, read in `language`

@@ -3,7 +3,8 @@
 //! Windows, its own switch on, or no input at all), with the way to put it
 //! right, the microphone or the speakers chosen went away and the default
 //! ones stand in, or DeepFilterNet is too much for this computer, with RNNoise
-//! instead. Dismiss puts one away for the rest of the call, unless
+//! instead; and, where chosen in Voice & video, the voice sent keeps
+//! distorting. Never a sound. Dismiss puts one away for the rest of the call, unless
 //! something else goes wrong. The call's microphone finds both out
 //! (`backcord_core::discord_audio::Capture`).
 
@@ -38,6 +39,8 @@ pub enum Notice {
     },
     /// DeepFilterNet keeps falling behind.
     Struggling,
+    /// The voice sent keeps reaching full scale, and distorts.
+    Clipping,
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +61,7 @@ pub fn shown(voice: &State, dismissed: Option<Notice>) -> Option<Notice> {
             speakers: voice.speakers_away,
         },
         _ if voice.struggling => Notice::Struggling,
+        _ if voice.clipping && !voice.muted => Notice::Clipping,
         _ => return None,
     };
     (voice.active() && dismissed != Some(notice)).then_some(notice)
@@ -151,6 +155,11 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 tr("Use RNNoise"),
                 Message::Call(CallEvent::Suppressor(Suppressor::RNNoise)),
             )),
+        ),
+        Notice::Clipping => (
+            tr("Your voice is too loud, and distorts.").into(),
+            tr("Turn your microphone down, here or in Windows, or speak a little further from it."),
+            Some((tr("Visit Windows settings"), send(Event::SoundSettings))),
         ),
     };
     let mut body = column![text(said).size(14).color(theme.text)].spacing(4);

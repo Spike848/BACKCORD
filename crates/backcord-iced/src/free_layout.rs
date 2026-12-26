@@ -146,6 +146,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             };
         }
         Event::Reset => {
+            crate::settings::backup::copies::before_reset(&root);
             prefs.ui_rail_right = None;
             prefs.ui_sidebar_right = None;
             prefs.ui_card_top = None;

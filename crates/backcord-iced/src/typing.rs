@@ -666,6 +666,7 @@ mod tests {
     /// drawn, one whose picture hasn't come left out.
     #[test]
     fn still_emojis_wave_with_no_whole_frame() {
+        crate::tests::install_fonts();
         use crate::widgets::parts::rehearsal::Rehearsal;
 
         let mut window = Rehearsal::default();
@@ -701,6 +702,7 @@ mod tests {
     /// the window drawn.
     #[test]
     fn animated_emojis_play_with_no_whole_frame() {
+        crate::tests::install_fonts();
         use iced::Point;
 
         use crate::{animated::Players, widgets::parts::rehearsal::Rehearsal};

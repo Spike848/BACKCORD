@@ -329,9 +329,27 @@ pub fn plugin_client(listed: bool) -> reqwest::ClientBuilder {
 pub struct WebWay {
     /// What to add to the browser's arguments, with a space before it: none
     /// for a straight connection.
-    pub arguments: String,
+    arguments: String,
     /// The door it goes through, which closes with the last view.
-    _door: Option<Arc<Door>>,
+    door: Option<Arc<Door>>,
+}
+
+/// WebView2's switches as wry gives them, less its own turning SmartScreen
+/// off: Windows' check of the pages a view opens stays on.
+const WEB_FEATURES: &str = "--disable-features=msWebOOUI,msPdfOOUI";
+
+impl WebWay {
+    /// The browser's arguments for a view that connects this way, with its
+    /// `own`. Through the proxy SmartScreen is off: it asks Microsoft about
+    /// each page, and nothing says it asks through the proxy.
+    pub fn browser_arguments(&self, own: &str) -> String {
+        let smart_screen = if self.door.is_some() {
+            ",msSmartScreenProtection"
+        } else {
+            ""
+        };
+        format!("{WEB_FEATURES}{smart_screen} {own}{}", self.arguments)
+    }
 }
 
 /// The way a web view opened now connects: straight, or through the proxy,
@@ -347,7 +365,7 @@ pub fn web_way() -> io::Result<WebWay> {
     let Some(proxy) = proxy() else {
         return Ok(WebWay {
             arguments: String::new(),
-            _door: None,
+            door: None,
         });
     };
     let mut open = OPEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -361,7 +379,7 @@ pub fn web_way() -> io::Result<WebWay> {
     };
     Ok(WebWay {
         arguments: web_arguments(door.port),
-        _door: Some(door),
+        door: Some(door),
     })
 }
 
@@ -1251,7 +1269,24 @@ mod tests {
         );
         let connect = || std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port));
         let held = connect().unwrap();
-        drop(door);
+        // SmartScreen checks a view's pages, but never around the proxy.
+        let straight = WebWay {
+            arguments: String::new(),
+            door: None,
+        };
+        assert_eq!(
+            straight.browser_arguments("--own"),
+            "--disable-features=msWebOOUI,msPdfOOUI --own"
+        );
+        let through = WebWay {
+            arguments: web_arguments(port),
+            door: Some(Arc::new(door)),
+        };
+        let arguments = through.browser_arguments("--own");
+        assert!(arguments.starts_with(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --own --proxy-server="
+        ));
+        drop(through);
         assert!(connect().is_err());
         drop(held);
     }

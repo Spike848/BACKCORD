@@ -217,6 +217,10 @@ pub fn open_person_menu(
     rows.extend(crate::server_plugins::person_rows(app, user));
     // Place Sounds: their own notification sound.
     rows.extend(crate::sound_extras::sound_rows(&app.layout.prefs, user));
+    // And what plays as they join this account's call.
+    if crate::account::whose(app.client.state()) != Some(user) {
+        rows.extend(crate::sound_extras::join_rows(&app.layout.prefs, user));
+    }
     // LarpCord: their profile, imported or saved.
     rows.extend(crate::larpcord::person_rows(app, user));
     // Context Larp: its joke actions.
@@ -1248,6 +1252,7 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
     match choice {
         MenuChoice::OpenInNewTab
         | MenuChoice::OpenInNewWindow
+        | MenuChoice::OpenBeside
         | MenuChoice::MarkRead
         | MenuChoice::JoinVoice
         | MenuChoice::JoinQuietly

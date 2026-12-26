@@ -90,6 +90,8 @@ pub struct Channels {
     pub(super) drafts: super::drafts::Drafts,
     /// The messages waiting to be sent, kept on disk.
     pub(super) waiting: super::waiting::Keeper,
+    /// Search on This PC's looks through the messages kept on disk.
+    pub(super) kept: Arc<super::kept_search::Kept>,
 }
 
 /// How long after a channel closed what it held goes back to the system.

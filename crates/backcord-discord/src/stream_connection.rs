@@ -588,6 +588,13 @@ impl StreamSender {
             .or(offers.first().copied())
     }
 
+    /// Whether Discord chose a codec under the most wanted one offered, as
+    /// it does while someone watching can't decode that.
+    pub fn chose_lesser(&self) -> bool {
+        let chosen = *lock(&self.shared.chosen);
+        lesser(chosen, &lock(&self.shared.offers))
+    }
+
     /// What the stream sent so far, and what viewers asked of it.
     pub fn sent(&self) -> SentSoFar {
         let load = |count: &AtomicU64| count.load(Ordering::Relaxed);
@@ -618,6 +625,11 @@ impl StreamSender {
             self.shared.offers_changed.store(true, Ordering::Relaxed);
         }
     }
+}
+
+/// Whether `chosen` is one of `offers`, most wanted first, but not the first.
+fn lesser(chosen: Option<Codec>, offers: &[Codec]) -> bool {
+    chosen.is_some_and(|chosen| offers.iter().skip(1).any(|&offered| offered == chosen))
 }
 
 /// A stream's video sent since it started, as [`StreamSender::sent`] says:
@@ -1892,6 +1904,16 @@ async fn receiving(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_codec_under_the_best_offered_is_a_lesser_one() {
+        let offers = [Codec::Av1, Codec::H265, Codec::H264];
+        assert!(!lesser(None, &offers), "Discord hasn't said");
+        assert!(!lesser(Some(Codec::Av1), &offers));
+        assert!(lesser(Some(Codec::H264), &offers));
+        assert!(!lesser(Some(Codec::H264), &[Codec::H264]), "all it offered");
+        assert!(!lesser(Some(Codec::Av1), &[Codec::H264]), "withdrawn");
+    }
+
     #[test]
     fn a_stream_shows_the_quality_chosen_not_what_it_sends() {
         let mut streamer = Streamer::default();

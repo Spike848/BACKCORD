@@ -158,7 +158,7 @@ struct Captured {
     /// How far into itself a video file is, in milliseconds.
     place: u64,
     /// The last picture of a screen or window, while nobody sees the preview
-    /// ([`Sink::draw_hidden`]).
+    /// or its tile may still grow ([`Sink::draw_hidden`]).
     hidden: Option<I420Buffer>,
     /// When a camera last gave a picture, or has to by; none for the rest,
     /// which give none while nothing moves.
@@ -442,16 +442,16 @@ impl Capture {
                     let mut picture = backcord_discord::timing::time("convert", || {
                         picture_sent(&frame, max_width, max_height, &mut scratch)
                     });
-                    let (taken, unseen) = {
+                    let (taken, kept) = {
                         let mut sink = into.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         let taken = sink.frame(&mut picture, captured);
-                        (taken, sink.writer.unseen())
+                        (taken, sink.keeps(&picture))
                     };
                     match taken {
                         Ok(()) => seen.size = Some((picture.width(), picture.height())),
                         Err(error) => seen.failed = Some(format!("{error:#}")),
                     }
-                    seen.hidden = unseen.then_some(picture);
+                    seen.hidden = kept.then_some(picture);
                 }
                 // While the dialog is open, or between frames.
                 Err(CaptureError::Temporary) => {}

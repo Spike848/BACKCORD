@@ -62,9 +62,8 @@ const PAGE: &str = "https://backcord.localhost/";
 /// The log's name for these, under BACKCORD's own, which the log keeps
 /// (the binary's own name isn't).
 const LOG: &str = "backcord::web_video";
-/// WebView2's switches, as wry's own, which any given here replace.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-    --autoplay-policy=no-user-gesture-required";
+/// WebView2's switch beside every view's (`WebWay::browser_arguments`).
+const BROWSER_ARGS: &str = "--autoplay-policy=no-user-gesture-required";
 /// What any other address of it gives.
 const NONE: &[u8] = &[];
 /// The id of the hook on BACKCORD's window that follows its moves.
@@ -158,7 +157,7 @@ pub fn open(window: &dyn backcord_iced::Window, page: WebPage) -> bool {
             false,
         )
         .with_autoplay(true)
-        .with_additional_browser_args(format!("{BROWSER_ARGS}{}", way.arguments))
+        .with_additional_browser_args(way.browser_arguments(BROWSER_ARGS))
         .with_focused(false)
         .with_background_color((0, 0, 0, 255))
         .with_bounds(Rect {

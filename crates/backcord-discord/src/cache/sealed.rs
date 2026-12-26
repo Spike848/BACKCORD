@@ -384,3 +384,36 @@ mod tests {
         }
     }
 }
+
+/// Broken data for the encrypted files. See broken.rs.
+#[cfg(test)]
+mod broken_data {
+    use super::*;
+    use crate::broken::{MIB, throw};
+
+    /// Only the file as it was sealed opens, but for its login's hash, which
+    /// is in the clear.
+    #[test]
+    fn broken_data_sealed_files_do_not_open() {
+        let key = new_key();
+        let sample = |length: usize| {
+            let mut sealing = seal(Vec::new(), &key, &"a".repeat(LOGIN)).unwrap();
+            sealing.write_all(&vec![7; length]).unwrap();
+            sealing.finish().unwrap()
+        };
+        let samples = vec![sample(0), sample(300), sample(CHUNK + 5)];
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("file");
+        throw("sealed files", samples, 4 * MIB, move |data| {
+            std::fs::write(&file, data).unwrap();
+            is_sealed(&file);
+            let _ = owner(&file);
+            if let Ok((_, mut opening)) = open(&file, &key) {
+                let mut plain = Vec::new();
+                if opening.read_to_end(&mut plain).is_ok() {
+                    assert!(plain.iter().all(|&byte| byte == 7), "what was sealed");
+                }
+            }
+        });
+    }
+}

@@ -18,6 +18,7 @@ use backcord_discord::network;
 mod line;
 mod person;
 mod picture;
+mod practice;
 mod server;
 
 use line::{Line, Rough};
@@ -45,6 +46,22 @@ fn until(what: &str, mut check: impl FnMut() -> bool) {
         assert!(started.elapsed() < PATIENCE, "gave up waiting until {what}");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Runs the test `name` in a process of its own, with `environment`, and
+/// says so; in that process, which `mark` tells, it does nothing.
+fn alone(name: &str, mark: &str, environment: &[(&str, &str)]) -> bool {
+    if std::env::var_os(mark).is_some() {
+        return false;
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture", "--include-ignored"])
+        .env(mark, "1")
+        .envs(environment.iter().copied())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status}");
+    true
 }
 
 /// Waits until `listener` heard `frames` more of 20 ms of `speaker`.
@@ -163,18 +180,11 @@ fn a_move_to_another_server_keeps_sound_and_camera() {
 /// one, naming a fake that isn't there and that nothing here asks for.
 #[test]
 fn a_change_of_network_brings_sound_and_camera_back() {
-    const ALONE: &str = "BACKCORD_VOICE_BENCH_NETWORK";
-    if std::env::var_os(ALONE).is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "a_change_of_network_brings_sound_and_camera_back",
-            ])
-            .env(ALONE, "1")
-            .env("BACKCORD_DISCORD_TEST_SERVER", "http://127.0.0.1:9")
-            .status()
-            .unwrap();
-        assert!(status.success(), "{status}");
+    if alone(
+        "a_change_of_network_brings_sound_and_camera_back",
+        "BACKCORD_VOICE_BENCH_NETWORK",
+        &[("BACKCORD_DISCORD_TEST_SERVER", "http://127.0.0.1:9")],
+    ) {
         return;
     }
     let server = VoiceServer::start();
@@ -284,4 +294,25 @@ fn a_still_screens_picture_lost_twice_is_asked_for_again() {
     until("the changed screen shows", || viewer.screen.past(before));
     assert_eq!(server.stats().spoiled, 2);
     viewer.screen.check();
+}
+
+/// A camera's pictures held up on the way, its last keyframe among them, all
+/// coming at once after it was turned off and on: more than 32 in a row
+/// behind the new camera's were taken for a camera numbering anew, and the old
+/// pictures played over the new.
+#[test]
+fn an_old_cameras_late_pictures_never_show_over_the_new_ones() {
+    let server = VoiceServer::start();
+    let mut ann = Person::join(&server, ANN, BOB, Line::good());
+    let bob = Person::join(&server, BOB, ANN, Line::good());
+    // Something always goes through the server.
+    ann.say(440.0);
+    ann.film();
+    until_shown(&bob);
+    practice::an_old_keyframe_comes_late(&server, &mut ann, &bob);
+    // Past the time a missing packet is waited for.
+    std::thread::sleep(Duration::from_millis(500));
+    until_shown(&bob);
+    ann.check();
+    bob.check();
 }

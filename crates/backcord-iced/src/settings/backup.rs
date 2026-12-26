@@ -20,7 +20,11 @@
 //! off, and stays as it is here until its switch is on ([`Asked`]). It
 //! writes `layout.json` and restarts BACKCORD, which reads them all as it
 //! starts.
+//!
+//! The copies BACKCORD keeps by itself, a day's and those before a restore
+//! or a Reset, are [`copies`]'s; they're listed here, each to be put back.
 
+pub(crate) mod copies;
 pub(super) mod rules;
 
 use std::{
@@ -60,6 +64,8 @@ pub const LEFT_OUT: &[&str] = &[
     "lost_call",
     "hushed",
     "channel_tabs",
+    // The conversation Side by Side keeps beside the open one.
+    "split_chat_room",
     "placement",
     "channels",
     "reactions",
@@ -68,10 +74,15 @@ pub const LEFT_OUT: &[&str] = &[
     // Remember Reading Position's rooms and messages.
     "mq2_places",
     "ignored_devices",
+    // This computer's microphones and speakers, by their ids.
+    "microphone_order",
+    "speaker_order",
     "stage_welcomed",
     "skipped_update",
     "dismissed_update",
     "announced_update",
+    // The version this computer ran before.
+    "ran_before",
     // When Auto Delete was last turned on or off here.
     "auto_delete_since",
     "auto_bump_last",
@@ -388,7 +399,9 @@ fn sound_files(settings: &Map<String, Value>) -> Vec<String> {
         .into_iter()
         .flatten()
         .filter(|(key, _)| key.starts_with(crate::sound_extras::SOUND))
-        .filter_map(|(_, kept)| Some(kept.as_str()?.split_once('|')?.0));
+        .filter_map(|(_, kept)| Some(kept.as_str()?.split_once('|')?.0))
+        // A join sound of BACKCORD's own is no file.
+        .filter(|file| !file.starts_with('='));
     let mut files: Vec<String> = settings
         .get("sound_presets")
         .and_then(Value::as_array)
@@ -880,7 +893,7 @@ pub fn apply(root: &Path, restore: &Restore, chosen: &BTreeSet<usize>) -> Result
     // Said now: the restart that follows would only show the old settings.
     if !layout::flush(root) {
         return Err(tr(
-            "BACKCORD couldn't write its settings file. Check that the disk has room, then try again.",
+            "BACKCORD couldn't write its settings file yet. Check that the disk has room: it tries again by itself, so the change may still come.",
         )
         .to_owned());
     }
@@ -953,6 +966,13 @@ pub struct State {
     pub restore: Option<std::sync::Arc<Restore>>,
     /// The places in [`Restore::asked`] of what was turned on to be taken.
     pub chosen: BTreeSet<usize>,
+    /// The copies kept here, the newest first.
+    pub copies: Vec<copies::Kept>,
+    /// The one asked about, and why what's set now is copied first: to
+    /// restore it, or to undo the last change.
+    pub asked: Option<(copies::Kept, copies::Why)>,
+    /// One is being put back.
+    pub restoring: bool,
 }
 
 /// What's done in Settings Backup.
@@ -968,6 +988,13 @@ pub enum Event {
     Take(usize),
     Apply,
     Cancel,
+    /// The copies kept here, listed.
+    Listed(Vec<copies::Kept>),
+    /// A copy to put back, asked first (none: not after all).
+    Ask(Option<(copies::Kept, copies::Why)>),
+    /// The copy asked about put back, then how that went.
+    PutBack,
+    Restored(Result<(), String>),
 }
 
 fn message(event: Event) -> crate::app::Message {
@@ -1010,7 +1037,10 @@ impl super::Settings {
                     return iced::Task::none();
                 };
                 let chosen = std::mem::take(&mut self.backup.chosen);
-                match apply(&root, &restore, &chosen) {
+                // What's set now is copied first, to undo it by.
+                let applied =
+                    copies::before_import(&root).and_then(|()| apply(&root, &restore, &chosen));
+                match applied {
                     Ok(()) => cx.request(crate::ctx::Request::Restart),
                     Err(error) => {
                         self.backup.note =
@@ -1019,9 +1049,55 @@ impl super::Settings {
                 }
             }
             Event::Cancel => self.backup.restore = None,
+            Event::Listed(copies) => self.backup.copies = copies,
+            Event::Ask(asked) => {
+                self.backup.note = None;
+                self.backup.asked = asked.filter(|_| !self.backup.restoring);
+            }
+            Event::PutBack => {
+                if let Some((kept, why)) = self.backup.asked.take() {
+                    self.backup.restoring = true;
+                    return restore_task(root, kept, why);
+                }
+            }
+            Event::Restored(Ok(())) => cx.request(crate::ctx::Request::Restart),
+            Event::Restored(Err(error)) => {
+                self.backup.restoring = false;
+                self.backup.note =
+                    Some(format!("{}: {error}", tr("Could not restore the settings")));
+                return list_task(root);
+            }
         }
         iced::Task::none()
     }
+}
+
+/// Lists the copies kept in the data folder `root`.
+pub(super) fn list_task(root: std::path::PathBuf) -> iced::Task<crate::app::Message> {
+    iced::Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || copies::list(&root))
+                .await
+                .unwrap_or_default()
+        },
+        |copies| message(Event::Listed(copies)),
+    )
+}
+
+/// Puts a copy back, off the window's thread.
+fn restore_task(
+    root: std::path::PathBuf,
+    kept: copies::Kept,
+    why: copies::Why,
+) -> iced::Task<crate::app::Message> {
+    iced::Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || copies::restore(&root, kept, why))
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()))
+        },
+        |done| message(Event::Restored(done)),
+    )
 }
 
 /// Asks where to save the backup, and writes it there.
@@ -1078,11 +1154,90 @@ fn import_task(root: std::path::PathBuf) -> iced::Task<crate::app::Message> {
     )
 }
 
-/// Settings Backup on Advanced: Export and Import, and a backup read with
-/// what it changes, Apply and Cancel.
+/// The copies kept here: Undo for the last restore or Reset, each copy by
+/// its day with Restore, and the question before one is put back.
+fn copies_view<'a>(
+    theme: &crate::theme::Theme,
+    state: &State,
+) -> Vec<iced::Element<'a, crate::app::Message>> {
+    use crate::{
+        controls::{Kind, action},
+        form,
+    };
+    use iced::widget::text;
+    let press = |event: Event| (!state.restoring).then(|| message(event));
+    let mut parts: Vec<iced::Element<'a, crate::app::Message>> = vec![
+        text(tr("Copies kept on this computer"))
+            .size(14)
+            .font(crate::fonts::BOLD)
+            .color(theme.text)
+            .into(),
+    ];
+    if state.copies.is_empty() {
+        parts.push(form::note(
+            theme,
+            tr("There are none yet. One is made each day, and before each restore or reset."),
+        ));
+    }
+    if let Some(undo) = copies::undoes(&state.copies) {
+        let label = if undo.why == copies::Why::Reset {
+            tr("Undo the last reset")
+        } else {
+            tr("Undo the last restore")
+        };
+        let asks = press(Event::Ask(Some((undo, copies::Why::Undo))));
+        parts.push(form::buttons([action(theme, label, Kind::Plain, asks)
+            .small()
+            .into()]));
+    }
+    // Before the list, so it's seen whichever copy was picked.
+    if let Some((kept, _)) = state.asked {
+        parts.push(
+            text(t(format!("Put back the settings of {}?", kept.when())))
+                .size(14)
+                .font(crate::fonts::BOLD)
+                .color(theme.text)
+                .into(),
+        );
+        parts.push(form::note(
+            theme,
+            tr(
+                "The settings you have now are copied first, so you can undo this. Passwords, keys, App Lock and the programs BACKCORD starts stay as they are, and nothing that deletes messages by itself is turned on. BACKCORD restarts, leaving any call.",
+            ),
+        ));
+        parts.push(form::buttons([
+            action(
+                theme,
+                tr("Restore and restart"),
+                Kind::Primary,
+                press(Event::PutBack),
+            )
+            .small()
+            .into(),
+            action(theme, tr("Cancel"), Kind::Plain, press(Event::Ask(None)))
+                .small()
+                .into(),
+        ]));
+    }
+    for kept in &state.copies {
+        let asks = press(Event::Ask(Some((*kept, copies::Why::Restore))));
+        parts.push(form::beside(
+            text(format!("{} · {}", kept.when(), tr(kept.why.words())))
+                .size(14)
+                .color(theme.text),
+            action(theme, tr("Restore"), Kind::Plain, asks).small(),
+        ));
+    }
+    parts
+}
+
+/// Settings Backup on Advanced: Export and Import, a backup read with what
+/// it changes, Apply and Cancel, and the copies kept here with `daily`, their
+/// switch.
 pub fn view<'a>(
     theme: &crate::theme::Theme,
     state: &'a State,
+    daily: iced::Element<'a, crate::app::Message>,
 ) -> iced::Element<'a, crate::app::Message> {
     use crate::{
         controls::{Kind, action},
@@ -1205,6 +1360,8 @@ pub fn view<'a>(
             ]));
         }
     }
+    parts.push(daily);
+    parts.extend(copies_view(theme, state));
     form::group(parts)
 }
 

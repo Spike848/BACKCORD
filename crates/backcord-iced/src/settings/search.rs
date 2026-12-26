@@ -1164,6 +1164,21 @@ const ENTRIES: &[Entry] = &[
         "MIC TEST",
         "microphone check hear myself prova microfono sentirmi",
     ),
+    advanced(
+        Section::Voice,
+        "DEVICE ORDER",
+        "rank priority plugged headset automatic switch audio ordine dispositivi priorità cuffie automatico",
+    ),
+    advanced(
+        Section::Voice,
+        "HEAR THE DIFFERENCE",
+        "compare record noise suppression deepfilternet rnnoise confronta registra rumore",
+    ),
+    advanced(
+        Section::Voice,
+        "Tell me when my voice distorts",
+        "clipping too loud microphone hint distorsione satura microfono troppo alto",
+    ),
     entry(Section::Voice, "CAMERA", "webcam video videocamera"),
     entry(
         Section::Voice,
@@ -1179,6 +1194,11 @@ const ENTRIES: &[Entry] = &[
         Section::Voice,
         "Show Stream Previews",
         "thumbnail go live anteprime dirette",
+    ),
+    entry(
+        Section::Voice,
+        "Show what limits my stream",
+        "quality cpu gpu upload network viewers bitrate qualità rete processore scheda video",
     ),
     entry(
         Section::Voice,
@@ -1299,6 +1319,21 @@ const ENTRIES: &[Entry] = &[
         "utm privacy url tracciamento",
     ),
     entry(
+        Section::Messages,
+        "Search on This PC",
+        "offline find kept cached messages cerca messaggi senza connessione",
+    ),
+    entry(
+        Section::Messages,
+        "Pin for Me",
+        "private pin message top fissa messaggio per me",
+    ),
+    entry(
+        Section::Messages,
+        "Bookmark Folders",
+        "inbox saved messages organize cartelle segnalibri",
+    ),
+    entry(
         Section::Notifications,
         "Show desktop notifications",
         "toast popup alerts banner windows avvisi popup",
@@ -1404,6 +1439,16 @@ const ENTRIES: &[Entry] = &[
         Section::Accessibility,
         "Show marks on switches",
         "toggle icons colorblind interruttori simboli daltonici",
+    ),
+    entry(
+        Section::Accessibility,
+        "Color-blind mode",
+        "colour blindness daltonic deuteranopia protanopia tritanopia status shapes red green daltonismo rosso verde stato",
+    ),
+    entry(
+        Section::Accessibility,
+        "Easy-reading font",
+        "dyslexia readable legible typeface open sans dislessia leggibile carattere",
     ),
     entry(
         Section::Accessibility,
@@ -1653,6 +1698,11 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Section::Keybinds,
+        "KEYBOARD SHORTCUTS",
+        "keyboard combos keys hotkeys list elenco tasti scorciatoie combinazioni",
+    ),
+    entry(
+        Section::Keybinds,
         "Add a Keybind",
         "shortcut hotkey push to talk mute deafen global keys scorciatoia tasti rapidi muto cuffie",
     ),
@@ -1724,6 +1774,11 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Section::Advanced,
+        "STORAGE",
+        "disk space size clean delete cache clips logs crash spazio disco pulisci elimina occupa registri",
+    ),
+    entry(
+        Section::Advanced,
         "CONNECTION",
         "ping gateway offline reconnect session connessione rete sessione",
     ),
@@ -1732,6 +1787,16 @@ const ENTRIES: &[Entry] = &[
         Section::Advanced,
         "FOLDERS",
         "logs data cache open registri dati",
+    ),
+    entry(
+        Section::Advanced,
+        "SETTINGS BACKUP",
+        "export import restore undo copy copies esporta importa ripristina annulla copia copie",
+    ),
+    entry(
+        Section::Advanced,
+        "Copy the settings every day",
+        "backup automatic daily restore undo reset copia automatica giornaliera ripristina annulla",
     ),
     entry(
         Section::Advanced,
@@ -1789,6 +1854,11 @@ const ENTRIES: &[Entry] = &[
         "auto update aggiornamento automatico",
     ),
     entry(Section::About, "Update nightlies", "beta preview anteprima"),
+    entry(
+        Section::About,
+        "Go back one version",
+        "downgrade previous older rollback precedente vecchia",
+    ),
     entry(Section::About, "Copy version", "build number numero"),
     entry(
         Section::Discord,

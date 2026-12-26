@@ -362,8 +362,10 @@ impl<'a> Page<'a> {
             return;
         }
         let word = tr("DELETE");
+        // One over the other, as Delete all DMs': beside the button the word
+        // had no room.
         options.push(
-            row![
+            column![
                 iced::widget::text_input(
                     &t(format!("Type {word} to confirm")),
                     &self.s.servers_word
@@ -380,7 +382,6 @@ impl<'a> Page<'a> {
                 ),
             ]
             .spacing(8)
-            .align_y(Alignment::Center)
             .into(),
         );
     }

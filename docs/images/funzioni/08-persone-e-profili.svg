@@ -59,13 +59,13 @@
   <rect x="12" y="210" width="1176" height="78" fill="#171112"/>
   <text x="52" y="243" class="n">Ruoli in tempo reale</text><text x="362" y="243" class="d">Il profilo aperto mostra subito un ruolo dato o tolto, a te o agli altri, e un ruolo</text><text x="362" y="266" class="d">rinominato o ricolorato, senza riaprirlo.</text>
   <rect x="12" y="288" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="332" class="n">Modifica profilo</text><text x="362" y="332" class="d">Profilo principale e profilo di server, con anteprima.</text>
+  <text x="52" y="321" class="n">Modifica profilo</text><text x="362" y="321" class="d">Profilo principale e profilo di server, con anteprima; bacheca dei giochi con commento</text><text x="362" y="344" class="d">e tag.</text>
   <rect x="12" y="366" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="399" class="n">Amici</text><text x="362" y="399" class="d">Richieste, link di amicizia, note, privacy, segnalazioni e ricerca tra gli account</text><text x="362" y="422" class="d">bloccati.</text>
+  <text x="52" y="399" class="n">Amici</text><text x="362" y="399" class="d">Richieste, persone che potresti conoscere aggiornate dal vivo, link di amicizia, note,</text><text x="362" y="422" class="d">privacy, segnalazioni e ricerca tra gli account bloccati.</text>
   <rect x="12" y="444" width="1176" height="78" fill="#100d0e"/>
   <text x="52" y="488" class="n">Dove è online</text><text x="362" y="488" class="d">Le piattaforme da cui le persone sono collegate.</text>
   <rect x="12" y="522" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="566" class="n">Più account</text><text x="362" y="566" class="d">Cambi account al volo, fino a 20 salvati, e li apri in finestre separate.</text>
+  <text x="52" y="555" class="n">Più account</text><text x="362" y="555" class="d">Cambi account al volo, fino a 20 salvati, e li apri in finestre separate; tornando su</text><text x="362" y="578" class="d">uno ritrovi il canale dov'eri, e se l'accesso è scaduto lo rifai dalla lista.</text>
   <rect x="12" y="600" width="1176" height="78" fill="#100d0e"/>
   <text x="52" y="633" class="n">Espandi sempre i ruoli</text><text x="362" y="633" class="d">I profili mostrano subito tutti i ruoli di una persona, senza il +N che apre gli</text><text x="362" y="656" class="d">altri.</text>
   <rect x="12" y="678" width="1176" height="78" fill="#171112"/>
@@ -111,7 +111,7 @@
   <rect x="12" y="2307" width="1176" height="101" fill="#171112"/>
   <text x="52" y="2340" class="n">I Remember You</text><text x="362" y="2340" class="d">Conserva su questo PC tutte le persone e tutti i server che il tuo account ha avuto</text><text x="362" y="2363" class="d">tra amici, DM e server, con i loro nomi, nel caso uno vada perso: le sue impostazioni</text><text x="362" y="2386" class="d">li elencano.</text>
   <rect x="12" y="2408" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2441" class="n">Better Image Editor</text><text x="362" y="2441" class="d">Un nuovo avatar o banner viene inquadrato prima di essere applicato: trascinalo,</text><text x="362" y="2464" class="d">ingrandiscilo e viene ritagliato nella forma giusta.</text>
+  <text x="52" y="2441" class="n">Better Image Editor</text><text x="362" y="2441" class="d">Cambiando avatar o banner si riapre l'ultima immagine scelta, inquadrata come l'avevi</text><text x="362" y="2464" class="d">lasciata, per ogni profilo.</text>
   <rect x="12" y="2486" width="1176" height="78" fill="#171112"/>
   <text x="52" y="2519" class="n">Unlocked Avatar Zoom</text><text x="362" y="2519" class="d">Inquadrando un nuovo avatar o banner lo zoom arriva fino a 12 volte invece di 3, per</text><text x="362" y="2542" class="d">prendere una piccola parte di un'immagine grande.</text>
   <rect x="12" y="2564" width="1176" height="78" fill="#100d0e"/>
@@ -146,10 +146,10 @@
   <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
     <path d="M31 170 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 237 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 326 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 315 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 393 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 482 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 560 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 549 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 627 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 716 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 783 l5 -8 l5 8 l-5 8Z"/>

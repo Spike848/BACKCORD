@@ -1105,7 +1105,11 @@ impl<'a> View<'a> {
                 ));
             }
             terminal_row = Some(
-                row![crate::terminal::words("● ", 15.0, dot), lines].align_y(Alignment::Center),
+                row![
+                    crate::terminal::words(crate::terminal::status_mark(look.presence), 15.0, dot),
+                    lines
+                ]
+                .align_y(Alignment::Center),
             );
         } else {
             let mut made = Person::new(face, name_line);

@@ -610,6 +610,7 @@ mod tests {
 
     #[test]
     fn a_bodys_width_is_its_longest_lines() {
+        crate::tests::install_fonts();
         let lay = |text: &str| crate::markdown::parse(text, &[], 0, "item", |_| true);
         let short = body_width(&lay("hello"), 14.0);
         assert!(short > 20.0 && short < 60.0, "{short}");

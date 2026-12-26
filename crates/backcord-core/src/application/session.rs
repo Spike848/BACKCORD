@@ -363,7 +363,13 @@ impl Application {
         if let Some(search) = self.state.search.as_mut().filter(|search| search.loading) {
             search.loading = false;
             search.indexing = false;
+            search.kept.loading = false;
             search.error = Some(STOPPED.into());
+        }
+        if let Some(wall) = self.state.media_wall.as_mut().filter(|wall| wall.loading) {
+            wall.loading = false;
+            wall.indexing = false;
+            wall.error = Some(STOPPED.into());
         }
         if let Some(pins) = self
             .state
@@ -697,6 +703,8 @@ impl Application {
         state.pinned = kept.pinned;
         state.dm_folders = kept.dm_folders;
         state.profile_panel = kept.profile_panel;
+        state.split = kept.split;
+        state.split_folded = kept.split_folded;
         state.hide_blocked = kept.hide_blocked;
         state.skip_call_prompt = kept.skip_call_prompt;
         state.skip_switch_prompt = kept.skip_switch_prompt;

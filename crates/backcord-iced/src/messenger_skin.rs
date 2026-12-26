@@ -28,9 +28,12 @@ use crate::{
     friends::sections::FriendGroup,
     fun_extras::{Event, NUDGE},
     layout::Prefs,
-    pictures::Icon,
+    pictures::{Icon, Mark},
     settings::fun_extras_page::{self as plugins, FunExtras},
-    widgets::press::{Listed, Role, press},
+    widgets::{
+        Pic,
+        press::{Listed, Role, press},
+    },
 };
 
 /// Someone on the list.
@@ -300,19 +303,32 @@ pub fn buddy_list(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
             if let Some(line) = buddy.line.clone().filter(|line| !line.is_empty()) {
                 words = words.push(elide(line).size(12).color(faint));
             }
-            let face = row![
-                container(text(""))
+            // In Colour-blind mode the status's own shape, as on an avatar.
+            let shape = backcord_iced_kit::access::colour_safe()
+                .then(|| {
+                    let presence = match buddy.presence {
+                        // The phone's picture is taller than wide.
+                        Some(Presence::Online | Presence::Mobile) => Presence::Online,
+                        other => other.unwrap_or(Presence::Offline),
+                    };
+                    cx.mark(Mark::Dot(presence, crate::theme::rgb(theme.sidebar)))
+                })
+                .flatten();
+            let status: Element<'_, Message> = match shape {
+                Some(shape) => Pic::square(shape, 14.0).into(),
+                None => container(text(""))
                     .width(10)
                     .height(10)
                     .style(move |_| container::Style {
                         background: Some(colour.into()),
                         border: iced::Border::default().rounded(5.0),
                         ..Default::default()
-                    }),
-                words.width(Length::Fill),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center);
+                    })
+                    .into(),
+            };
+            let face = row![status, words.width(Length::Fill)]
+                .spacing(8)
+                .align_y(Alignment::Center);
             let opens = Message::FunExtras(Event::Buddy {
                 user: buddy.user.clone(),
                 room: buddy.room.clone(),

@@ -15,7 +15,7 @@ use crate::{
     fonts,
     picker::{self, Target},
     theme::Theme,
-    widgets::{Anchor, Place, ghost::shuts, motion::Kind},
+    widgets::{Anchor, Place, ghost::shuts, motion::Kind, veil},
 };
 
 use super::{
@@ -42,11 +42,30 @@ fn settles_in(left: Duration) -> Task<Message> {
     crate::after(left, Message::Shell(crate::shell::Event::ThemeSettles))
 }
 
+/// A theme turning by itself, under a veil ([`App::turn_theme_softly`]).
+pub struct ThemeVeil {
+    veil: veil::Veil,
+    /// The theme chosen as it began, and the one to show, by id.
+    from: String,
+    next: String,
+}
+
+/// The veil's next step once it's still, with a few frames to spare.
+fn veil_in(moves: Duration) -> Task<Message> {
+    const SPARE: Duration = Duration::from_millis(60);
+    crate::after(
+        moves + SPARE,
+        Message::Shell(crate::shell::Event::ThemeVeil),
+    )
+}
+
 impl App {
     pub fn view(&self) -> Element<'_, Message> {
         // On a desktop that isn't shown, or with the display off, what moves
         // redraws for nobody.
-        backcord_iced_kit::widgets::unseen::unseen(self.whole(), self.shell.unseen)
+        use backcord_iced_kit::widgets::{unseen::unseen, veil::veiled};
+        let whole = veiled(self.whole(), self.theme_veil.as_ref().map(|turn| turn.veil));
+        unseen(whole, self.shell.unseen)
     }
 
     fn whole(&self) -> Element<'_, Message> {
@@ -423,6 +442,12 @@ impl App {
         }
         if let Some(gallery) = crate::gallery::view(self) {
             layers = layers.push(self.popup(L(Layer::Gallery), gallery));
+        }
+        if let Some(panel) = crate::missed::view(self) {
+            layers = layers.push(self.popup(L(Layer::Missed), panel));
+        }
+        if let Some(wall) = crate::media_wall::view(self) {
+            layers = layers.push(self.popup(L(Layer::MediaWall), wall));
         }
         if let Some(dialog) = crate::status::dialog_view(&self.status, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::StatusEditor), dialog));
@@ -833,15 +858,72 @@ impl App {
         true
     }
 
+    /// [`Self::turn_theme`] under a veil of the new theme's chat colour,
+    /// for a theme that changes while someone may be looking: the window is
+    /// drawn again once, while the veil covers it. At once where nothing
+    /// moves or nobody sees it.
+    pub fn turn_theme_softly(&mut self, id: &str) -> Task<Message> {
+        let covered = self.shell.unseen || self.lock.locked;
+        if covered || !veil::moves() {
+            self.theme_veil = None;
+            self.turn_theme(id);
+            return Task::none();
+        }
+        let Some(theme) = self.themes.find(id) else {
+            return Task::none();
+        };
+        match &mut self.theme_veil {
+            // Another hour's or Windows' again, under the same veil.
+            Some(turn) if !turn.veil.lifting() => {
+                turn.next = theme.id;
+                Task::none()
+            }
+            Some(_) => {
+                self.turn_theme(id);
+                Task::none()
+            }
+            None => {
+                self.theme_veil = Some(ThemeVeil {
+                    veil: veil::Veil::falls(crate::access::theme_ground(&theme)),
+                    from: self.themes.chosen_id().to_owned(),
+                    next: theme.id,
+                });
+                veil_in(veil::FALLS)
+            }
+        }
+    }
+
+    /// The veil is down: the theme turns behind it and it lifts; or it's
+    /// up, and goes.
+    pub fn move_veil(&mut self) -> Task<Message> {
+        let Some(turn) = self.theme_veil.take() else {
+            return Task::none();
+        };
+        if turn.veil.lifting() {
+            return Task::none();
+        }
+        // Another theme chosen by hand meanwhile stays.
+        if self.themes.chosen_id() == turn.from {
+            self.turn_theme(&turn.next);
+        }
+        self.theme_veil = Some(ThemeVeil {
+            veil: turn.veil.lifts(),
+            ..turn
+        });
+        veil_in(veil::LIFTS)
+    }
+
     /// The face of the text the theme shown takes: Discord Phoenix's own,
-    /// or BACKCORD's. Every theme draws the same icons.
+    /// or BACKCORD's, or Accessibility's easy-reading one. Every theme draws
+    /// the same icons.
     pub fn take_look(&self) {
         crate::terminal::set_active(crate::terminal::on(&self.theme));
         crate::theme_kits::set_icon_pack(crate::theme_kits::icon_pack(&self.theme.id));
         crate::icon_skins::apply_pack(&self.layout.prefs);
         // Retro Discord's face, while its theme is shown (`retro_discord.rs`).
         choose_face(
-            crate::retro_discord::face(&self.layout.prefs, &self.theme.id)
+            crate::access::face(&self.layout.prefs, &self.theme.id)
+                .or_else(|| crate::retro_discord::face(&self.layout.prefs, &self.theme.id))
                 .unwrap_or_else(|| fonts::UiFace::of_theme(&self.theme.id)),
         );
     }
@@ -938,6 +1020,7 @@ impl App {
         self.make_lists();
         self.popovers.forget_laid();
         crate::search::forget_found(self);
+        crate::missed::forget_found(self);
         crate::forum::forget_guidelines(self);
         self.drafts.starter = None;
     }

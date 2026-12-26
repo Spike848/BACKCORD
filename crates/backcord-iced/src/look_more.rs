@@ -513,6 +513,12 @@ fn qr_content(picture: &image::GrayImage, wanted: impl Fn(&str) -> bool) -> Opti
 
 /// Whether Password Protect locks the open room for `app` now.
 fn locked(app: &App) -> bool {
+    let room = app.client.state().selected_room();
+    room.is_some_and(|room| locks_room(app, room))
+}
+
+/// Whether Password Protect locks `room` for `app` now.
+pub fn locks_room(app: &App, room: &backcord_core::chat::ChatRoom) -> bool {
     let prefs = &app.layout.prefs;
     if prefs.app_lock_password_hash.is_none() {
         return false;
@@ -521,10 +527,6 @@ fn locked(app: &App) -> bool {
     if places.is_empty() {
         return false;
     }
-    let state = app.client.state();
-    let Some(room) = state.selected_room() else {
-        return false;
-    };
     if app.look.more.unlocked.as_deref() == Some(room.id.as_str()) {
         return false;
     }

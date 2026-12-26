@@ -250,6 +250,9 @@ pub enum Event {
     LongMinimized(u32),
     /// A moment after a drag that changes the theme ([`App::settle_theme`]).
     ThemeSettles,
+    /// The veil over a theme's turn is down, or up again
+    /// ([`App::move_veil`]).
+    ThemeVeil,
 }
 
 /// The windows that were open as the GPU was lost.
@@ -443,6 +446,8 @@ impl App {
         }
         let lost = tell.clone();
         iced_wgpu::on_device_lost(move || lost(Heard::GpuLost));
+        let unsaved = tell.clone();
+        crate::layout::on_unsaved(move |are| unsaved(Heard::SettingsUnsaved(are)));
         self.shell.tell = Some(tell);
         // The taskbar's menu asked a BACKCORD that wasn't running: it only
         // opens.
@@ -715,6 +720,7 @@ impl App {
             Event::CloseLost => self.close_lost(),
             Event::OpenLost => self.open_lost(),
             Event::ThemeSettles => self.settle_theme(),
+            Event::ThemeVeil => self.move_veil(),
             Event::LongMinimized(sized) => match self.shell.window {
                 // Its picture asked for while it has no pixels, which the
                 // vendored renderer takes for giving back what it holds.
@@ -897,9 +903,9 @@ impl App {
     /// animations, contrast theme and text size are asked for again, and
     /// followed where the person chose nothing here.
     fn system_changed(&mut self) -> Task<Message> {
-        crate::system_theme::follow(self);
+        let turned = crate::system_theme::follow(self);
         if !crate::access::reread() {
-            return Task::none();
+            return turned;
         }
         crate::access::apply(&self.layout.prefs);
         let zoomed = if self.layout.zoom.is_none() {
@@ -907,7 +913,7 @@ impl App {
         } else {
             Task::none()
         };
-        Task::batch([zoomed, self.changed(crate::ctx::Pref::Theme)])
+        Task::batch([turned, zoomed, self.changed(crate::ctx::Pref::Theme)])
     }
 
     /// Tells a screen reader which conversation opened, as the window's
@@ -950,6 +956,15 @@ impl App {
                 Task::none()
             }
             Heard::GpuLost => self.gpu_lost(),
+            Heard::SettingsUnsaved(unsaved) => {
+                let notice = Some(crate::layout::Recovered::Unsaved);
+                if unsaved {
+                    self.shell.settings_notice = notice;
+                } else if self.shell.settings_notice == notice {
+                    self.shell.settings_notice = None;
+                }
+                Task::none()
+            }
             Heard::Tray(TrayChoice::Open) => {
                 self.shell.token = desktop::desktop().tray_token();
                 self.open_window()

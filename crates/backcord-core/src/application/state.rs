@@ -503,7 +503,11 @@ impl AppState {
         let sender = |message: &&Arc<ChatMessage>| {
             message.sender == user || discord::sender_user(&message.sender) == Some(user)
         };
-        if let Some(message) = self.messages.iter().rev().find(sender) {
+        let beside = self
+            .aside
+            .iter()
+            .flat_map(|aside| aside.messages.iter().rev());
+        if let Some(message) = self.messages.iter().rev().chain(beside).find(sender) {
             return Some(ChatMember {
                 bot: false,
                 id: user.to_owned(),
@@ -606,21 +610,36 @@ impl AppState {
             .cloned()
             .collect();
         let mut candidates = Vec::new();
+        // A DM beside another has people of its own, and nobody of the open
+        // one's; a channel beside another shares its server's.
+        let beside = self
+            .aside_room()
+            .filter(|room| self.mention_beside && room.direct)
+            .zip(self.aside.as_ref());
         let listed = self
             .members
             .iter()
             .flatten()
             .flat_map(|members| members.iter());
-        let people = listed.chain(&self.found_members).map(|member| {
-            (
-                member.id.as_str(),
-                &member.name,
-                member.username.as_ref(),
-                &member.avatar,
-                member.color,
-            )
+        let people = listed
+            .chain(&self.found_members)
+            .filter(|_| beside.is_none())
+            .map(|member| {
+                (
+                    member.id.as_str(),
+                    &member.name,
+                    member.username.as_ref(),
+                    &member.avatar,
+                    member.color,
+                )
+            });
+        let person = beside.and_then(|(room, _)| {
+            let person = room.person.as_deref()?;
+            Some((person, &room.name, None, &room.avatar, None))
         });
-        let authors = self.messages.iter().map(|message| {
+        let people = people.chain(person);
+        let messages = beside.map_or(&self.messages, |(_, aside)| &aside.messages);
+        let authors = messages.iter().map(|message| {
             (
                 message.sender.as_str(),
                 &message.author,
@@ -655,7 +674,8 @@ impl AppState {
                 voice: false,
             });
         }
-        candidates.extend(self.mention_groups.iter().map(|group| Candidate {
+        let groups = self.mention_groups.iter().filter(|_| beside.is_none());
+        candidates.extend(groups.map(|group| Candidate {
             name: group.name.clone(),
             username: None,
             mention: group.mention.clone(),

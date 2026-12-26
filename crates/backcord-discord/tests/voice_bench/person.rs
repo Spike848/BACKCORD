@@ -66,12 +66,15 @@ fn finish<T>(work: impl Future<Output = T>) -> T {
         .block_on(async { tokio::time::timeout(PATIENCE, work).await.expect("in time") })
 }
 
-/// What someone heard of someone else: the 20 ms with a voice in them, and
-/// how often the sound crossed zero in those.
+/// What someone heard of someone else: the 20 ms with a voice in them, how
+/// often the sound crossed zero in those, how many weren't the same in both
+/// ears, and how many came while another voice of theirs already played.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Heard {
     pub frames: u32,
     crossings: u32,
+    pub stereo: u32,
+    pub doubled: u32,
 }
 
 impl Heard {
@@ -90,12 +93,30 @@ const VOICE: u16 = 2000;
 struct Ears {
     heard: Mutex<HashMap<u64, Heard>>,
     ended: Mutex<Vec<String>>,
+    /// Until when their computer sleeps.
+    asleep: Mutex<Option<Instant>>,
+}
+
+/// Whether the two ears hear `samples` apart, by a twentieth or more.
+fn apart(samples: &[i16]) -> bool {
+    let (mut all, mut between) = (0u64, 0u64);
+    for pair in samples.chunks_exact(2) {
+        all += u64::from(pair[0].unsigned_abs()) + u64::from(pair[1].unsigned_abs());
+        between += u64::from(pair[0].abs_diff(pair[1]));
+    }
+    between * 20 > all
 }
 
 impl Listener for Ears {
     fn tick(&self, voices: &[(u64, &[i16])]) {
+        // The call's own thread stands still, as all of a sleeping
+        // computer's do.
+        let until = lock(&self.asleep).take();
+        if let Some(until) = until {
+            sleep(until.saturating_duration_since(Instant::now()));
+        }
         let mut all = lock(&self.heard);
-        for (user, samples) in voices {
+        for (at, (user, samples)) in voices.iter().enumerate() {
             if samples.iter().all(|sample| sample.unsigned_abs() < VOICE) {
                 continue;
             }
@@ -107,6 +128,9 @@ impl Listener for Ears {
             let heard = all.entry(*user).or_default();
             heard.frames += 1;
             heard.crossings += crossings as u32;
+            heard.stereo += u32::from(apart(samples));
+            let twice = voices[..at].iter().any(|(other, _)| other == user);
+            heard.doubled += u32::from(twice);
         }
     }
 
@@ -235,8 +259,9 @@ pub struct Person {
     microphone: Microphone,
     saying: Option<Worker>,
     filming: Option<Worker>,
-    /// The number of their last film.
-    films: u32,
+    /// The number of their last film; who comes back goes on from it, as the
+    /// others' screens expect.
+    pub films: u32,
     // The call goes before its screen's worker, which ends with it.
     call: Call,
     _watching: Worker,
@@ -318,6 +343,22 @@ impl Person {
     pub fn move_to(&mut self, server: &VoiceServer) {
         let assigned = server.join(self.user, &self.line);
         finish(self.call.move_to(&assigned, CHANNEL)).expect("the move");
+    }
+
+    /// Their computer sleeps for `time`: the call's thread does nothing,
+    /// while what the others send goes on coming.
+    pub fn sleep(&self, time: Duration) {
+        *lock(&self.ears.asleep) = Some(Instant::now() + time);
+    }
+
+    /// Waits until Discord ended their connection, which the call has said
+    /// once, and forgets it.
+    pub fn sent_off(&self) {
+        crate::until("the call says it was sent off", || {
+            !lock(&self.ears.ended).is_empty()
+        });
+        let ended = std::mem::take(&mut *lock(&self.ears.ended));
+        assert_eq!(ended.len(), 1, "{ended:?}");
     }
 
     /// What they heard of `user` so far.

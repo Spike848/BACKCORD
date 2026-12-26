@@ -35,9 +35,10 @@ pub fn burns(theme: &crate::theme::Theme) -> bool {
 }
 
 /// `rgb`, a green that's the same in every theme, as [`seen`] draws it;
-/// Backdoor's orange in its place there.
+/// Backdoor's orange in its place there, and Colour-blind mode's blue while
+/// it's on.
 pub fn green(theme: &crate::theme::Theme, rgb: u32) -> Color {
-    if burns(theme) {
+    if burns(theme) || crate::access::colour_safe() {
         good(theme)
     } else {
         seen(theme, rgb)

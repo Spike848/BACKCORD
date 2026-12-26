@@ -904,6 +904,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::batch([refresh(app), app.sync()]);
         }
         Event::Reset => {
+            crate::settings::backup::copies::before_reset(app.client.root());
             let account = app.larpcord.account.clone();
             app.layout.prefs.larpcord_profiles.remove(&account);
             keep_profiles(app);

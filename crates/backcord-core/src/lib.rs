@@ -125,6 +125,8 @@ pub mod name_search;
 pub mod network;
 pub mod new_tags;
 pub mod noise;
+#[cfg(feature = "discord")]
+pub mod noise_trial;
 pub mod office;
 pub mod opsec;
 pub mod picture;
@@ -154,6 +156,15 @@ pub mod boomerang;
 pub mod bot_manager;
 #[cfg(feature = "discord")]
 pub mod botlogin;
+#[cfg(test)]
+#[path = "../../backcord-discord/src/broken.rs"]
+#[allow(
+    dead_code,
+    reason = "backcord-discord's file, of which these tests need a part"
+)]
+mod broken;
+#[cfg(test)]
+mod broken_readers;
 pub mod browser_share;
 pub mod camera_image;
 #[cfg(feature = "discord")]
@@ -205,7 +216,10 @@ pub mod plugin_url;
 #[cfg(feature = "discord")]
 pub mod plugins;
 pub mod priority_ducking;
+pub mod problem_report;
 pub mod process_memory;
+#[cfg(any(windows, test))]
+mod process_tree;
 pub mod profile_music;
 pub mod push_to_talk;
 pub mod quests;
@@ -214,6 +228,8 @@ pub mod quiet_call;
 #[cfg(feature = "discord")]
 pub mod recorder;
 pub mod regex_tester;
+#[cfg(windows)]
+pub mod registry;
 pub mod relationship_alerts;
 #[cfg(feature = "discord")]
 pub mod ring;
@@ -238,6 +254,7 @@ pub mod startup_integrity;
 pub mod still;
 #[cfg(feature = "discord")]
 pub mod stream_audio;
+pub mod stream_limit;
 #[cfg(feature = "discord")]
 pub mod stream_media;
 #[cfg(feature = "discord")]
@@ -278,6 +295,8 @@ pub mod volume;
 mod wanted;
 pub mod watch_alerts;
 pub mod web_video;
+#[cfg(windows)]
+pub mod windows_ocr;
 pub mod youtube_ad_block;
 pub mod zoom;
 

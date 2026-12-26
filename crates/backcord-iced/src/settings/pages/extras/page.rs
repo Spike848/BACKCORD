@@ -420,6 +420,23 @@ impl<'a> Page<'a> {
         if let Some(error) = &plugin.error {
             card = card.push(text(t(error.clone())).size(13).color(theme.danger_text));
         }
+        // What an update added, which turning it on allows.
+        if let Some(more) = &plugin.asks_more {
+            let asked: Vec<&str> = more
+                .permissions
+                .iter()
+                .map(|permission| tr(permission.describe()))
+                .chain(more.sites.iter().map(String::as_str))
+                .collect();
+            card = card.push(
+                text(tr(
+                    "It asks for more than you allowed it, so it's off. Turning it on allows it:",
+                ))
+                .size(13)
+                .color(theme.text),
+            );
+            card = card.push(text(asked.join(", ")).size(13).color(theme.text));
+        }
         // Remove deletes its files, so it asks first, in the card.
         if self.s.plugin_leaving.as_deref() == Some(plugin.id.as_str()) {
             card = card

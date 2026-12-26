@@ -71,6 +71,63 @@ pub(crate) fn preview() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Takes from this process, a stream worker about to play a video someone
+/// sent, the right to change anything on this computer, as [`preview`] does:
+/// FFmpeg reads the file from then on. The frames file it writes must be open
+/// already; the lanes of a shared screen's sound, which it may open later, are
+/// marked for it ([`let_low_write`]). On Windows; elsewhere, and where Windows
+/// doesn't let it, it plays with BACKCORD's own rights.
+pub(crate) fn play() {
+    #[cfg(windows)]
+    if let Err(error) = low_integrity() {
+        tracing::warn!(%error, "playing a video at BACKCORD's own integrity");
+    }
+}
+
+/// Lets a worker that lowered itself ([`play`]) open the file at `path`, one
+/// this process just made to share with it, to write.
+#[cfg(windows)]
+pub(crate) fn let_low_write(path: &std::path::Path) -> windows::core::Result<()> {
+    use windows::{
+        Win32::Security::{
+            ACE_FLAGS, ACL, ACL_REVISION, AddMandatoryAce, InitializeAcl,
+            InitializeSecurityDescriptor, LABEL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+            SECURITY_DESCRIPTOR, SetFileSecurityW, SetSecurityDescriptorSacl,
+        },
+        core::HSTRING,
+    };
+    /// `SECURITY_DESCRIPTOR_REVISION` and `SYSTEM_MANDATORY_LABEL_NO_WRITE_UP`.
+    const REVISION: u32 = 1;
+    const NO_WRITE_UP: u32 = 1;
+    let mut identifier = low()?;
+    // The list's head, its one entry's and the longest identifier: 84 bytes,
+    // aligned as a list is.
+    let mut list = [0u32; 32];
+    let acl = list.as_mut_ptr().cast::<ACL>();
+    let mut descriptor = SECURITY_DESCRIPTOR::default();
+    let described = PSECURITY_DESCRIPTOR(std::ptr::from_mut(&mut descriptor).cast());
+    // SAFETY: the identifier, the list and the descriptor that points at it
+    // outlive every call, and the list's size is given.
+    unsafe {
+        InitializeAcl(acl, size_of_val(&list) as u32, ACL_REVISION)?;
+        AddMandatoryAce(
+            acl,
+            ACL_REVISION,
+            ACE_FLAGS(0),
+            NO_WRITE_UP,
+            PSID(identifier.as_mut_ptr().cast()),
+        )?;
+        InitializeSecurityDescriptor(described, REVISION)?;
+        SetSecurityDescriptorSacl(described, true, Some(acl.cast_const()), false)?;
+        SetFileSecurityW(
+            &HSTRING::from(path.as_os_str()),
+            LABEL_SECURITY_INFORMATION,
+            described,
+        )
+        .ok()
+    }
+}
+
 /// Puts this process in a job of its own, with at most `memory` bytes; it
 /// starts no other process if `alone`, and else those it starts are outside
 /// the job. The job lasts as long as the process, with no handle left open to
@@ -123,6 +180,52 @@ fn job(memory: usize, alone: bool) -> windows::core::Result<()> {
     }
 }
 
+/// Low integrity's identifier, in as much room as one takes at most
+/// (`SECURITY_MAX_SID_SIZE`, 68 bytes), aligned as one is.
+#[cfg(windows)]
+fn low() -> windows::core::Result<[u32; 17]> {
+    use windows::Win32::Security::{CreateWellKnownSid, PSID, WinLowLabelSid};
+    let mut identifier = [0u32; 17];
+    let mut size = size_of_val(&identifier) as u32;
+    let sid = PSID(identifier.as_mut_ptr().cast());
+    // SAFETY: the identifier's memory outlives the call, at the size given.
+    unsafe { CreateWellKnownSid(WinLowLabelSid, None, Some(sid), &mut size) }?;
+    Ok(identifier)
+}
+
+/// Lowers `token` to low integrity.
+///
+/// # Safety
+///
+/// `token` must be a live token, open to adjust its defaults.
+#[cfg(windows)]
+unsafe fn lower(token: windows::Win32::Foundation::HANDLE) -> windows::core::Result<()> {
+    use windows::Win32::Security::{
+        GetLengthSid, PSID, SID_AND_ATTRIBUTES, SetTokenInformation, TOKEN_MANDATORY_LABEL,
+        TokenIntegrityLevel,
+    };
+    /// `SE_GROUP_INTEGRITY`.
+    const INTEGRITY: u32 = 0x20;
+    let mut identifier = low()?;
+    let sid = PSID(identifier.as_mut_ptr().cast());
+    let label = TOKEN_MANDATORY_LABEL {
+        Label: SID_AND_ATTRIBUTES {
+            Sid: sid,
+            Attributes: INTEGRITY,
+        },
+    };
+    // SAFETY: the label and its identifier outlive the call, at the size
+    // given; the token is live, as the caller promises.
+    unsafe {
+        SetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            std::ptr::from_ref(&label).cast(),
+            size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetLengthSid(sid),
+        )
+    }
+}
+
 /// Lowers this process to low integrity, as a browser's page runs: Windows
 /// keeps it from writing to the person's files, the registry and other
 /// programs. What it has open already stays open.
@@ -130,43 +233,88 @@ fn job(memory: usize, alone: bool) -> windows::core::Result<()> {
 fn low_integrity() -> windows::core::Result<()> {
     use windows::Win32::{
         Foundation::{CloseHandle, HANDLE},
-        Security::{
-            CreateWellKnownSid, GetLengthSid, PSID, SID_AND_ATTRIBUTES, SetTokenInformation,
-            TOKEN_ADJUST_DEFAULT, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel,
-            WinLowLabelSid,
-        },
+        Security::{TOKEN_ADJUST_DEFAULT, TOKEN_QUERY},
         System::Threading::{GetCurrentProcess, OpenProcessToken},
     };
-    /// `SE_GROUP_INTEGRITY`.
-    const INTEGRITY: u32 = 0x20;
-    // As large as an identifier gets (`SECURITY_MAX_SID_SIZE`, 68 bytes),
-    // aligned as one is.
-    let mut identifier = [0u32; 17];
-    let mut size = size_of_val(&identifier) as u32;
-    let sid = PSID(identifier.as_mut_ptr().cast());
-    // SAFETY: the identifier's memory outlives its uses, at the size given;
-    // the token is this function's, closed once.
+    let mut token = HANDLE::default();
+    // SAFETY: the token is this function's, closed once.
     unsafe {
-        CreateWellKnownSid(WinLowLabelSid, None, Some(sid), &mut size)?;
-        let label = TOKEN_MANDATORY_LABEL {
-            Label: SID_AND_ATTRIBUTES {
-                Sid: sid,
-                Attributes: INTEGRITY,
-            },
-        };
-        let mut token = HANDLE::default();
         OpenProcessToken(
             GetCurrentProcess(),
             TOKEN_ADJUST_DEFAULT | TOKEN_QUERY,
             &mut token,
         )?;
-        let lowered = SetTokenInformation(
-            token,
-            TokenIntegrityLevel,
-            std::ptr::from_ref(&label).cast(),
-            size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetLengthSid(sid),
-        );
+        let lowered = lower(token);
         let _ = CloseHandle(token);
         lowered
+    }
+}
+
+/// What `work` gives when this thread alone does it at low integrity, as a
+/// lowered worker would, the test's process keeping its own.
+#[cfg(all(test, windows))]
+pub(crate) fn at_low<T>(work: impl FnOnce() -> T) -> T {
+    use windows::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        Security::{
+            DuplicateTokenEx, ImpersonateLoggedOnUser, RevertToSelf, SecurityImpersonation,
+            TOKEN_ADJUST_DEFAULT, TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY,
+            TokenImpersonation,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    let (mut own, mut lowered) = (HANDLE::default(), HANDLE::default());
+    // SAFETY: both tokens are this function's, each closed once, after the
+    // thread has let go of the one it took on.
+    unsafe {
+        OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &mut own)
+            .expect("this process's token");
+        DuplicateTokenEx(
+            own,
+            TOKEN_ADJUST_DEFAULT | TOKEN_IMPERSONATE | TOKEN_QUERY,
+            None,
+            SecurityImpersonation,
+            TokenImpersonation,
+            &mut lowered,
+        )
+        .expect("a copy of it");
+        lower(lowered).expect("lowered");
+        ImpersonateLoggedOnUser(lowered).expect("taken on");
+        let done = work();
+        RevertToSelf().expect("given back");
+        let _ = CloseHandle(lowered);
+        let _ = CloseHandle(own);
+        done
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::fs::{File, OpenOptions};
+
+    /// What a video's worker may still do once lowered, and no longer.
+    #[test]
+    fn a_lowered_worker_reads_files_and_changes_none_but_those_left_to_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let (kept, shared) = (folder.path().join("kept"), folder.path().join("shared"));
+        std::fs::write(&kept, "a").unwrap();
+        std::fs::write(&shared, "a").unwrap();
+        let_low_write(&shared).unwrap();
+        let write = |path: &std::path::Path| OpenOptions::new().read(true).write(true).open(path);
+        let mut before = write(&kept).unwrap();
+        let (reads, writes, makes, left, held) = at_low(|| {
+            (
+                File::open(&kept).is_ok(),
+                write(&kept).is_ok(),
+                File::create(folder.path().join("made")).is_ok(),
+                write(&shared).is_ok(),
+                std::io::Write::write_all(&mut before, b"b").is_ok(),
+            )
+        });
+        assert!(reads, "it reads the video");
+        assert!(!writes && !makes, "it changes nothing of the person's");
+        assert!(left, "it opens what's left to it");
+        assert!(held, "what it had open stays open");
     }
 }

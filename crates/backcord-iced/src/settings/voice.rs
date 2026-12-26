@@ -31,6 +31,8 @@ use iced::{
 };
 use iced_wgpu::swap::Shape;
 
+pub(crate) mod comforts;
+
 use super::{Drop, Event as SettingsEvent, Page, Settings};
 use crate::{
     app::{App, Message},
@@ -286,6 +288,8 @@ pub struct Voice {
     /// The applications playing, while attenuation's list of them is open:
     /// none in it until the system names them.
     pub attenuated: Option<Vec<String>>,
+    /// Hear the difference's recording, once asked for.
+    pub trial: Option<backcord_core::noise_trial::Trial>,
     /// Reset Voice Settings asks before it does.
     pub resetting: bool,
     /// Entrance sounds: the server chosen ("All servers" first), and the
@@ -315,6 +319,8 @@ pub enum Event {
     /// Show Stream Previews, on or off: whether this account's streams send
     /// Discord a preview.
     StreamPreviews(bool),
+    /// Show what limits my stream, on or off.
+    StreamLimit(bool),
     /// Advanced mode, showing BACKCORD's own audio extras, on or off.
     Advanced(bool),
     MicTest,
@@ -322,6 +328,15 @@ pub enum Event {
     Silence,
     /// The mic test's Visit Windows settings.
     SoundSettings,
+    /// The order of the microphones, or the speakers, changed.
+    Order(Drop, comforts::Order),
+    /// Hear the difference: records the microphone, plays it through one of
+    /// [`SUPPRESSORS`] or stops it, and lets go of it.
+    RecordTrial,
+    PlayTrial(usize),
+    ForgetTrial,
+    /// The dock says when the microphone sent distorts, or not.
+    ClipHint(bool),
     Volume(bool, u32, bool),
     /// The echo reduction chosen: off, normal or strong.
     Echo(usize),
@@ -445,6 +460,14 @@ impl Settings {
             cx.dispatch(Action::Voice(Command::Deafen(true)));
         }
         self.voice.testing = true;
+        // The recording to compare stays, silent; one going on ends.
+        match &self.voice.trial {
+            Some(trial) if trial.state() == backcord_core::noise_trial::State::Recording => {
+                self.voice.trial = None;
+            }
+            Some(trial) => trial.stop(),
+            None => {}
+        }
         // Started again, to play back.
         self.voice.gate = None;
         self.meter_gate(cx);
@@ -469,6 +492,7 @@ impl Settings {
     /// microphone back into a call that hears. Only a change ends it: the
     /// deafening the test asked for comes back from the backend later.
     pub fn voice_sync(&mut self, cx: &mut Cx<'_>) {
+        self.trial_sync(cx);
         // Hardening may stop allowing the microphone while it's open: allowed
         // for a while, or in a call that ended.
         if backcord_core::hardening::mic_refusal(cx.state().voice.active()).is_some() {
@@ -496,6 +520,7 @@ impl Settings {
     pub fn rest_devices(&mut self, cx: &mut Cx<'_>) {
         self.end_mic_test(cx);
         self.voice.gate = None;
+        self.voice.trial = None;
         if self.voice.camera.take().is_some() {
             self.voice.tries = self.voice.tries.wrapping_add(1);
         }
@@ -568,6 +593,15 @@ impl Settings {
                     .and_then(GateMeter::silence);
             }
             Event::SoundSettings => crate::browser::open_sound_settings(),
+            Event::Order(drop, change) => Self::order_devices(drop, change, cx),
+            Event::RecordTrial => self.record_trial(cx),
+            Event::PlayTrial(index) => self.play_trial(index, cx),
+            Event::ForgetTrial => self.voice.trial = None,
+            Event::ClipHint(on) => {
+                voice.clip_hint = on;
+                backcord_core::volume::set_clip_hint(on);
+                crate::layout::store(&root, "clip_hint", on);
+            }
             Event::Advanced(on) => {
                 // Only what shows changes: the extras keep working as set.
                 cx.layout.prefs.voice_advanced = Some(on);
@@ -592,6 +626,10 @@ impl Settings {
             Event::StreamPreviews(shown) => {
                 cx.dispatch(Action::HideStreamPreviews(!shown));
                 return;
+            }
+            Event::StreamLimit(on) => {
+                voice.stream_limit_line = on;
+                crate::layout::store(&root, "stream_limit_line", on);
             }
             Event::CameraPreview(on) => {
                 voice.camera_preview = Some(on);
@@ -886,6 +924,7 @@ impl Settings {
             Event::AskReset(ask) => self.voice.resetting = ask,
             Event::Reset => {
                 self.voice.resetting = false;
+                super::backup::copies::before_reset(&root);
                 voice.reset();
                 voice.apply();
                 for key in crate::layout::Voice::RESET {
@@ -1279,8 +1318,27 @@ impl<'a> Page<'a> {
                 .icon(Icon::Refresh, 16, crate::theme::rgb(theme.secondary)),
         )
         .into()]));
+        if advanced {
+            parts.push(self.device_order());
+        }
         if backcord_core::discord_audio::AVAILABLE {
             parts.push(self.mic_test());
+            if advanced {
+                parts.push(self.hear_difference());
+                if linked {
+                    parts.push(
+                        switch(
+                            backcord_iced_kit::i18n::tr("Tell me when my voice distorts"),
+                            voice.clip_hint,
+                            Some(voice_message(Event::ClipHint(!voice.clip_hint))),
+                        )
+                        .description(backcord_iced_kit::i18n::tr(
+                            "In a Discord call, a note by the call's controls says when your microphone keeps coming through too loud. Never a sound, and you can put it away.",
+                        ))
+                        .view(self.cx.look),
+                    );
+                }
+            }
         }
         // Under the test: push to talk's keys or the sensitivity, then the
         // soundboard.
@@ -1369,6 +1427,18 @@ impl<'a> Page<'a> {
                 )
                 .description(backcord_iced_kit::i18n::tr(
                     "Allows others to see a preview of your stream before they join.",
+                ))
+                .view(self.cx.look)
+            },
+            {
+                let on = self.cx.layout.voice.stream_limit_line;
+                form::switch(
+                    backcord_iced_kit::i18n::tr("Show what limits my stream"),
+                    on,
+                    Some(voice_message(Event::StreamLimit(!on))),
+                )
+                .description(backcord_iced_kit::i18n::tr(
+                    "While you stream, your screen's tile says what holds its quality back: the processor, the graphics card, your connection or a viewer's device. Nothing shows while nothing does.",
                 ))
                 .view(self.cx.look)
             },
@@ -2676,6 +2746,7 @@ mod tests {
     /// drawn, whichever colours they reach.
     #[test]
     fn the_microphones_meters_draw_only_themselves() {
+        crate::tests::install_fonts();
         let inks = GateInks {
             live: Color::WHITE,
             loud: Color::WHITE,

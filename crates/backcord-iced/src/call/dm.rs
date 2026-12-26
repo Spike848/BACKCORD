@@ -630,6 +630,7 @@ mod tests {
     /// drawn, and stands still where moving pictures do.
     #[test]
     fn a_ringing_calls_ring_pulses_with_no_whole_frame() {
+        crate::tests::install_fonts();
         use super::{Color, Pulse, Space};
         use crate::widgets::parts::rehearsal::Rehearsal;
 

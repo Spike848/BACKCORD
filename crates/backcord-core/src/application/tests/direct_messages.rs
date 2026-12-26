@@ -1120,6 +1120,75 @@ fn a_dms_pins_load_when_shown_and_close_with_the_conversation() {
     );
 }
 
+/// Search on This PC: what this computer has shows until Discord's page
+/// comes, and stays when it doesn't; an older search's never does.
+#[test]
+#[cfg(feature = "discord")]
+fn what_this_computer_has_shows_until_discords_results_come() {
+    let mut app = discord_dms(vec![]);
+    let dm = "discord:@me:30".to_owned();
+    app.dispatch(Action::SelectRoom(dm.clone()));
+    let hit = |n: u32| chat::SearchHit {
+        room: "discord:@me:30".into(),
+        message: message(&format!("d:{n}"), false),
+        thread: None,
+    };
+    let kept = |query: &str, hits: Vec<chat::SearchHit>| Event::FoundKept {
+        place: "discord:@me:30".into(),
+        query: query.into(),
+        sort: chat::SearchSort::Newest,
+        total: hits.len() as u32,
+        hits,
+        words: "trip".into(),
+    };
+    let found = |result| Event::Found {
+        place: "discord:@me:30".into(),
+        query: "trip".into(),
+        sort: chat::SearchSort::Newest,
+        offset: 0,
+        result,
+    };
+    app.dispatch(Action::Search("trip".into()));
+    let search = app.state.search.as_ref().unwrap();
+    assert!(!search.shows_kept(), "not asked");
+    assert!(matches!(
+        app.dispatch(Action::SearchKept(vec![dm.clone()])).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::SearchKept { place, query, rooms, .. }))]
+            if *place == dm && query == "trip" && *rooms == [dm.clone()]
+    ));
+    assert!(
+        app.dispatch(Action::SearchKept(vec![dm.clone()]))
+            .is_empty(),
+        "once a search"
+    );
+    app.apply(kept("old", vec![hit(1)]));
+    assert!(app.state.search.as_ref().unwrap().kept.hits.is_empty());
+    app.apply(kept("trip", vec![hit(1), hit(2)]));
+    let search = app.state.search.as_ref().unwrap();
+    assert!(search.shows_kept() && !search.kept.loading);
+    assert_eq!((search.kept.total, search.kept.hits.len()), (2, 2));
+    // Offline: Discord's answer is an error, and what's here stays.
+    app.apply(found(Err("offline".into())));
+    assert!(app.state.search.as_ref().unwrap().shows_kept());
+
+    // Asked again, Discord's page takes its place.
+    app.dispatch(Action::Search("trip".into()));
+    app.dispatch(Action::SearchKept(vec![dm]));
+    app.apply(found(Ok(chat::Searched::Page {
+        total: 1,
+        hits: vec![hit(9)],
+        words: "trip".into(),
+        indexing_older: false,
+    })));
+    app.apply(kept("trip", vec![hit(1)]));
+    let search = app.state.search.as_ref().unwrap();
+    assert!(!search.shows_kept());
+    assert!(search.kept.hits.is_empty(), "too late");
+    // With no room that may show, nothing is looked through.
+    app.dispatch(Action::Search("plans".into()));
+    assert!(app.dispatch(Action::SearchKept(vec![])).is_empty());
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn a_dm_search_loads_its_results_a_page_at_a_time() {

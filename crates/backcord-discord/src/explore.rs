@@ -156,10 +156,10 @@ async fn read_page(source: usize) -> Result<Vec<Listed>> {
     if !status.is_success() {
         bail!("DISBOARD answered {status}");
     }
-    let html = response
-        .text()
+    let html = crate::file_fetch::read(response, crate::file_fetch::ANSWER)
         .await
         .context("couldn't read DISBOARD's page")?;
+    let html = String::from_utf8_lossy(&html);
     let listed = parse(&html);
     if listed.is_empty() && html.len() < 200 && html.contains("1015") {
         bail!(SLOW_DOWN);
@@ -187,8 +187,7 @@ pub async fn widget_invite(guild: &str) -> Result<Option<String>> {
     if !response.status().is_success() {
         bail!("Discord answered {}", response.status());
     }
-    let body = response
-        .bytes()
+    let body = crate::file_fetch::read(response, crate::file_fetch::ANSWER)
         .await
         .context("couldn't read Discord's answer")?;
     let answer: Value =

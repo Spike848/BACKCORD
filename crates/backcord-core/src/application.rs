@@ -26,6 +26,7 @@ mod auto_purge;
 mod backy;
 mod badge_directory;
 mod billing;
+mod bookmark_shelf;
 mod bookmarks;
 mod boosts;
 mod browse;
@@ -66,6 +67,7 @@ mod limits;
 mod link_cards;
 mod link_prompts;
 mod linked;
+mod media_wall;
 mod members;
 mod membership;
 mod message_asks;
@@ -137,6 +139,7 @@ pub use auto_purge::AutoPurgeInput;
 pub use badge_directory::{BadgeDirectory, BadgesOpen};
 pub use badge_farm::{BadgeFarmState, FarmInput};
 pub use billing::{Billing, BillingInput, BillingNotice, BillingQuestion, OrderDialog, OrderStage};
+pub use bookmark_shelf::{FOLDER_NAME, Shelf, ShelfInput};
 pub use bookmarks::{Bookmarks, CustomReminder, ReminderAction, ReminderChoice, reminder_near};
 pub use boosts::BoostsPage;
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
@@ -182,6 +185,7 @@ pub use limits::{Disabled, FORWARD_FROM_AGE_RESTRICTED, FORWARD_TO_AGE_RESTRICTE
 pub use link_cards::{EventCard, MessageCard, QuestCard};
 pub use link_prompts::{EventPrompt, GiftPrompt, OAuthPrompt, permission_names};
 pub use linked::{Linked, LinkedInput, Unlink};
+pub use media_wall::{MediaWall, WallKind};
 pub use members::{BAN_HISTORY, LONGEST_TIMEOUT, RoleChoice, TIMEOUT_TIMES, timeout_length};
 #[cfg(all(feature = "discord", any(test, feature = "test-fixtures")))]
 pub use members::{member_server, with_clubs};
@@ -314,9 +318,9 @@ pub use action::Action;
 pub use dialogs::{
     AddFriend, AddPeople, ClearAfter, Compose, DiscordLink, DmScreen, Editing, FIELD_REQUIRED,
     FORWARD_LIMIT, Forwarding, GROUP_INVITE_AGE, GROUP_LIMIT, HistoryPlace, INVALID_LOGIN, Inbox,
-    KEYWORD_HITS, LINK_BROKE, Navigation, NewDm, NoteLoad, PersonAsk, PersonDialog, Pins,
-    ProfileTab, ProfileView, QrLink, REQUIRED_AGREEMENTS, REQUIRED_PASSWORD, RoleView, SEARCH_PAGE,
-    SEARCH_PAGES, Saving, Search, StatusEditor, Viewer,
+    KEYWORD_HITS, KeptSearch, LINK_BROKE, Navigation, NewDm, NoteLoad, PersonAsk, PersonDialog,
+    Pins, ProfileTab, ProfileView, QrLink, REQUIRED_AGREEMENTS, REQUIRED_PASSWORD, RoleView,
+    SEARCH_PAGE, SEARCH_PAGES, Saving, Search, StatusEditor, Viewer,
 };
 use picture_wants::{
     KEPT_EMOJI_BYTES, KEPT_PICTURE_BYTES, KEPT_PICTURES, is_custom_emoji, nearby_timeline,
@@ -878,8 +882,16 @@ pub struct AppState {
     rooms_at: std::sync::Mutex<RoomsAt>,
     /// The selected voice channel shows its chat in place of its call.
     pub voice_chat: bool,
-    /// A Discord thread shown beside the selected channel.
+    /// A Discord thread shown beside the selected channel, or the
+    /// conversation of [`Self::split`].
     pub aside: Option<aside::Aside>,
+    /// Side by Side: the conversation kept beside the open one, by its room
+    /// id, whether or not it shows now (application/aside.rs).
+    pub split: Option<String>,
+    /// The window has no room for it, or may not show it: it waits.
+    pub split_folded: bool,
+    /// The word a mention is suggested for is in the composer beside.
+    pub mention_beside: bool,
     pub room_ready: bool,
     pub messages: Arc<Vec<Arc<ChatMessage>>>,
     /// The selected room's joined members, by role and then name; `None` while loading.
@@ -973,6 +985,9 @@ pub struct AppState {
     /// to it, each while it's open.
     pub pins: Option<Pins>,
     pub search: Option<Search>,
+    /// A conversation's pictures, videos and files over the window, while
+    /// its media wall is open.
+    pub media_wall: Option<MediaWall>,
     /// The open Discord channel's list of its threads.
     pub threads: Option<ThreadList>,
     /// The Discord forum on screen.
@@ -1586,6 +1601,7 @@ impl Application {
             Action::SetDraft(_) | Action::SetEditText(_) | Action::MentionQuery(_)
         );
         let mut effects = self.dispatch_action(action);
+        effects.extend(self.settle_split());
         effects.extend(self.send_pending_message());
         effects.extend(self.show_panel_profile());
         if !composing {
@@ -1640,6 +1656,7 @@ impl Application {
         {
             effects.extend(self.dispatch(Action::OpenAside(room)));
         }
+        effects.extend(self.settle_split());
         effects.extend(self.send_pending_message());
         effects.extend(self.show_panel_profile());
         effects.extend(self.refresh_profiles(profiles::REFRESH_AFTER));

@@ -435,6 +435,9 @@ static int open_decoder(struct backcord_video *video, const AVCodecParameters *p
       Dav1dSettings settings;
       dav1d_default_settings(&settings);
       settings.n_threads = (int)threads;
+      /* One picture at a time, its rows on all threads: with two at once, a
+       * damaged file had dav1d wait for ever for a picture nobody decoded. */
+      settings.max_frame_delay = 1;
       settings.frame_size_limit = (unsigned)MAX_SIDE * MAX_SIDE;
       video->decoder = DECODER_DAV1D;
       return dav1d_open(&video->dav1d, &settings) < 0 ? FAILED : 0;

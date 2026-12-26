@@ -3,7 +3,7 @@
 
 use super::{shows, start};
 use crate::{
-    account_lock::{self, TOLD, Told},
+    account_lock::{self, TOLD, Told, Whose},
     app::{App, Message},
     app_lock::{Event as Lock, armed},
     chatwin::LockSet,
@@ -64,6 +64,7 @@ fn an_accounts_window_goes_by_the_main_ones_app_lock() {
     let mut app = start(&folder, true);
     assert!(app.lock.locked, "it starts locked");
     assert!(shows(&app, "BACKCORD is locked"));
+    assert!(shows(&app, Whose::Main.words()), "whose password it asks");
     write(&mut app, "wrong one");
     assert!(app.lock.locked);
     write(&mut app, MAIN);
@@ -116,6 +117,7 @@ fn an_accounts_window_that_cant_read_the_main_ones_lock_starts_shut() {
     std::fs::write(main.path().join("layout.json"), "{broken").expect("written");
     let mut app = start(&folder, true);
     assert!(app.lock.locked);
+    assert!(shows(&app, Whose::Unread.words()), "what to do");
     write(&mut app, MAIN);
     assert!(app.lock.locked);
     keep(&main, Some(&hash(MAIN)));
@@ -131,6 +133,7 @@ fn an_accounts_window_with_its_own_password_keeps_to_it() {
     keep(&folder, Some(&hash(OTHER)));
     let mut app = start(&folder, true);
     assert!(app.lock.locked && !account_lock::borrows());
+    assert!(shows(&app, Whose::Own.words()));
     tell(&mut app, Told::Unlock(set(true, &first)));
     tell(&mut app, Told::Set(set(false, &first)));
     write(&mut app, MAIN);

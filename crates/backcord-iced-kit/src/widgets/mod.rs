@@ -118,6 +118,7 @@ pub mod tile_motion;
 pub mod turn;
 pub mod unroll;
 pub mod unseen;
+pub mod veil;
 mod zoom;
 
 pub use self::{

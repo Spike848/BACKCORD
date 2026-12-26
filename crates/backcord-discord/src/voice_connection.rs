@@ -1415,3 +1415,51 @@ mod tests {
         assert!(discovered(&answer).is_err());
     }
 }
+
+/// Broken data for the voice gateway's messages. See broken.rs.
+#[cfg(test)]
+mod broken_data {
+    use super::*;
+    use crate::broken::{MIB, throw, throw_json};
+
+    #[test]
+    fn broken_data_binary_voice_messages_are_refused() {
+        let mut found = vec![0, 2, 0, 70, 0, 0, 0, 1];
+        found.extend(b"203.0.113.9");
+        found.resize(72, 0);
+        found.extend([0x1f, 0x90]);
+        // After the sequence number: the external sender, proposals, a
+        // commit and a welcome.
+        let mut samples = vec![found];
+        samples.extend([25u8, 27, 29, 30].map(|op| [&[0, 9, op, 0, 4][..], &[7; 60]].concat()));
+        // A group that waits for its welcome meets what does read.
+        let mut dave = crate::dave::Dave::new(1, 2);
+        dave.start(1);
+        throw("voice binary", samples, 16 * MIB, move |data| {
+            let _ = discovered(data);
+            if let Ok((_, event)) = binary(data) {
+                dave.handle(event);
+            }
+        });
+    }
+
+    #[test]
+    fn broken_data_voice_messages_are_refused() {
+        let samples = vec![
+            json!({"op": 11, "d": {"user_ids": ["1", "2"]}}),
+            json!({"op": 13, "d": {"user_id": "2"}}),
+            json!({"op": 21, "d": {"transition_id": 1, "protocol_version": 1}}),
+            json!({"op": 22, "d": {"transition_id": 1}}),
+            json!({"op": 24, "d": {"epoch": 1, "protocol_version": 1}}),
+        ];
+        let mut dave = crate::dave::Dave::new(1, 2);
+        throw_json("voice json", samples, 16 * MIB, move |value| {
+            let op = value["op"].as_u64().unwrap_or(11);
+            announced(op, &value["d"]);
+            if let Some(event) = dave_json(op, &value["d"]) {
+                departed(&event);
+                dave.handle(event);
+            }
+        });
+    }
+}

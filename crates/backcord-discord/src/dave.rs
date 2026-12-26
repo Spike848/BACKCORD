@@ -1030,6 +1030,72 @@ mod tests {
         other
     }
 
+    /// Frames of a member of the group, damaged on their way: dropped, but
+    /// for those as they were sent. See broken.rs.
+    #[test]
+    fn broken_data_frames_of_a_member_do_not_open() {
+        use crate::broken::{MIB, throw};
+        let (mut dave, mut friend) = encrypted_call(true);
+        let video = [&[0, 0, 0, 1, 0x65][..], &[9; 400]].concat();
+        let samples = vec![
+            friend.encrypt_opus(b"friend's voice").unwrap().into_owned(),
+            friend
+                .encrypt(MediaType::VIDEO, Codec::H264, &video)
+                .unwrap()
+                .into_owned(),
+        ];
+        throw("dave frames of a member", samples, 4 * MIB, move |data| {
+            for opened in [dave.decrypt_opus(10, data), dave.decrypt(10, data.to_vec())]
+                .into_iter()
+                .flatten()
+            {
+                // H264's start codes may come back longer than they went.
+                assert!(opened == b"friend's voice" || opened.ends_with(&[9; 400]));
+            }
+        });
+    }
+
+    /// What builds the group, damaged: the group already there stays.
+    #[test]
+    fn broken_data_group_messages_are_refused() {
+        use crate::broken::{MIB, throw};
+        use serenity_voice_model::payload::{
+            DaveMlsAnnounceCommitTransition, DaveMlsExternalSender, DaveMlsProposals,
+            DaveMlsWelcome,
+        };
+        few_threads();
+        let server = Server::new();
+        let mut dave = Dave::new(20, 77);
+        dave.recognise(10);
+        let package = key_package(&dave.start(1));
+        let samples = vec![
+            server.external_sender(),
+            server.propose_add(&package, 77),
+            [&[0, 1, 0, 1, 8][..], &77u64.to_be_bytes(), &[0; 40]].concat(),
+        ];
+        // tls_codec sets aside the length a message claims, 1 GiB at most,
+        // and gives it back untouched as the bytes aren't there.
+        let most = (1024 + 32) * MIB;
+        throw("dave group messages", samples, most, move |data| {
+            let data = data.to_vec();
+            dave.handle(Event::from(DaveMlsExternalSender {
+                external_sender: data.clone(),
+            }));
+            dave.handle(Event::from(DaveMlsProposals {
+                operation_type: DaveMlsProposalsOperationType::Append,
+                proposals: data.clone(),
+            }));
+            dave.handle(Event::from(DaveMlsAnnounceCommitTransition {
+                transition_id: 1,
+                commit_message: data.clone(),
+            }));
+            dave.handle(Event::from(DaveMlsWelcome {
+                transition_id: 1,
+                welcome: data,
+            }));
+        });
+    }
+
     /// The last one without DAVE left: the others' frames, still in the
     /// clear until each switches, play on while the call's group forms and
     /// for a moment after.

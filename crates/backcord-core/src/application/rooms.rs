@@ -12,6 +12,9 @@ pub enum MenuChoice {
     /// Open in New Window: a conversation in a window of its own (Pop Out
     /// Chat). The window adds it, as the windows are its own.
     OpenInNewWindow,
+    /// Open beside: a conversation kept beside the open one (Side by Side).
+    /// The window adds it, as it knows whether there's room.
+    OpenBeside,
     MarkRead,
     JoinVoice,
     /// Join Without Entrance Sound: a Discord server's voice channel, when
@@ -121,6 +124,9 @@ pub enum MenuChoice {
     AutoTranslateOn,
     /// Channel Gallery: the conversation's pictures and videos in a grid.
     Gallery,
+    /// Media Wall: every picture, video and file of the conversation, by
+    /// month.
+    MediaWall,
     /// Icon Export: a server's custom emoji copied as a Markdown list.
     CopyEmojiList,
     AutoTranslateOff,
@@ -1355,8 +1361,19 @@ impl Application {
                 .rooms
                 .iter()
                 .any(|room| room.id == id && self.state.in_scope(room));
-        let mut effects = if changes { self.close_aside() } else { vec![] };
+        // A conversation kept beside (Side by Side) stays, unless it's the
+        // one that opens; `settle_split` hides it where it has no place.
+        let stays = self.state.split_shown() && self.state.split.as_ref() != Some(&id);
+        let mut effects = if changes && !stays {
+            self.close_aside()
+        } else {
+            vec![]
+        };
         if changes {
+            if stays {
+                self.pending_aside = None;
+                self.first_message = None;
+            }
             // As in Discord's client, a failed control's line goes with
             // the channel.
             self.state.interaction_failed = None;

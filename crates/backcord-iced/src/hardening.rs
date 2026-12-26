@@ -521,6 +521,7 @@ pub fn update(page: &mut Page, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
             }
         }
         Event::Reset(list) => {
+            crate::settings::backup::copies::before_reset(cx.client.root());
             set(Setting::List(list, None), cx);
             if let Some(editor) = page.editors.get_mut(list.at()) {
                 *editor = text_editor::Content::with_text(&list.text(&cx.layout.prefs));
@@ -873,34 +874,13 @@ fn windows_browsers() -> Vec<Browser> {
                 .iter()
                 .flat_map(|place| folders.iter().map(move |folder| folder.join(place)))
                 .find(|path| path.is_file())
-                .or_else(|| app_path.and_then(registered));
+                .or_else(|| app_path.and_then(backcord_core::registry::app_path));
             found.map(|path| Browser {
                 name: (*name).to_owned(),
                 path,
             })
         })
         .collect()
-}
-
-/// The program the registry's App Paths name for `exe`, the machine's or
-/// the user's.
-#[cfg(windows)]
-fn registered(exe: &str) -> Option<PathBuf> {
-    use std::os::windows::process::CommandExt;
-    const NO_WINDOW: u32 = 0x0800_0000;
-    ["HKLM", "HKCU"].iter().find_map(|root| {
-        let key = format!(r"{root}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
-        let output = std::process::Command::new(backcord_core::system_program::system("reg.exe"))
-            .args(["query", &key, "/ve"])
-            .creation_flags(NO_WINDOW)
-            .output()
-            .ok()?;
-        let said = String::from_utf8_lossy(&output.stdout);
-        let line = said.lines().find(|line| line.contains("REG_SZ"))?;
-        let path = line.split("REG_SZ").nth(1)?.trim().trim_matches('"');
-        let path = PathBuf::from(path);
-        path.is_file().then_some(path)
-    })
 }
 
 /// The browsers offered, by name, and their programs' names on `PATH`.

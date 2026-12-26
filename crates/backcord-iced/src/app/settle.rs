@@ -316,6 +316,8 @@ impl App {
         crate::chatwin::tell_proof(self);
         // How the account was left muted, for a call begun in one of them.
         crate::chatwin::tell_hushed(self);
+        // Side by Side: the conversation beside folds away or comes back.
+        tasks.push(crate::split::settle(self));
         // An update that waited for the call to end finishes now.
         if self.update_waits && !crate::updates::in_call(self.client.state()) {
             self.update_waits = false;
@@ -464,6 +466,9 @@ impl App {
                     task = self.move_theme(shown);
                 } else {
                     self.show_theme(shown);
+                    // The easy-reading face turned on or off in the same
+                    // colours.
+                    self.take_look();
                     // The window's backdrop and blur set again with it, as
                     // the theme or Glass blur changed.
                     task = crate::look_extras::material_task(self);

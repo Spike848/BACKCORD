@@ -54,6 +54,9 @@ pub struct Played {
 
 impl Default for Rehearsal {
     fn default() -> Self {
+        // One test loading them halfway through another's changes its widths.
+        #[cfg(test)]
+        crate::testing::install_fonts();
         WINDOWS_HERE.set(WINDOWS_HERE.get() + 1);
         pictures::install(Painter {
             begins,

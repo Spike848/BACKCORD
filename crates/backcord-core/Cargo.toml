@@ -144,8 +144,13 @@ zbus = { version = "5.19", default-features = false, features = ["async-io", "bl
 windows = { version = "0.62", features = [
     "Foundation",
     "Foundation_Collections",
+    # A picture's text, read by Windows (windows_ocr.rs).
+    "Globalization",
+    "Graphics",
+    "Graphics_Imaging",
     "Media",
     "Media_Control",
+    "Media_Ocr",
     "Storage",
     "Storage_Streams",
     "Win32_Foundation",

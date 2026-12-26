@@ -461,3 +461,33 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&plain).unwrap(), "[{\"a\":");
     }
 }
+
+/// Broken data for the encrypted logs. See broken.rs.
+#[cfg(test)]
+mod broken_data {
+    use super::*;
+    use crate::broken::{MIB, throw};
+
+    /// The entries up to the damage read, and nothing that wasn't written.
+    #[test]
+    fn broken_data_logs_read_up_to_the_damage() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("1").join("@gus_6").join("day.sealed");
+        for entry in ["first", "second", "third"] {
+            append(&log, &LogKey::from([1; 32]), entry.as_bytes()).unwrap();
+        }
+        let samples = vec![std::fs::read(&log).unwrap()];
+        let broken = folder.path().join("broken");
+        throw("entry logs", samples, 4 * MIB, move |data| {
+            std::fs::write(&broken, data).unwrap();
+            let mut entries = Vec::new();
+            let _ = read(&broken, &LogKey::from([1; 32]), |entry| {
+                entries.push(entry.to_vec());
+            });
+            let whole = [&b"first"[..], b"second", b"third"];
+            assert!(entries.iter().zip(whole).all(|(read, whole)| read == whole));
+            assert!(entries.len() <= whole.len());
+            let _ = entries_of(data);
+        });
+    }
+}

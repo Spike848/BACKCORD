@@ -226,10 +226,11 @@ uses the tools already installed otherwise. `scripts/check --fast`
 builds with the `fast` profile, as local work does. It runs, in order:
 formatting; `scripts/check-doc-links`, which fails on a Markdown link to a
 missing file or heading; the tests of `testing/usage_report.py`, which reads
-what BACKCORD and another client used; `cargo audit`, which looks `Cargo.lock`'s crates up
+what BACKCORD and another client used; `scripts/check-libraries`, which has `cargo audit` look `Cargo.lock`'s crates up
 in the RustSec advisories, only where [cargo-audit](https://crates.io/crates/cargo-audit)
 is installed (it fetches the advisories; `.cargo/audit.toml` lists those let
-through, each with why); Clippy with warnings denied and the tests for the
+through, each with why; run by itself it exits 3 where cargo-audit is missing,
+and hands its arguments on, such as `--no-fetch`); Clippy with warnings denied and the tests for the
 whole workspace; a build; and the smoke test, which runs
 `target/<profile>/BACKCORD` from that build. These build the default features,
 the release's: the window with Discord (see [Networks](#networks)).
@@ -381,7 +382,9 @@ nextest`, in the development shell, runs them side by side, eight at a time
 it, `cargo test` runs them one after another in about a minute. The script then
 runs backcord-core's Discord tests against one fake, and
 `crates/backcord-discord/tests/fake_env.rs` against a fake that runs the example
-environment.
+environment. `scripts/practice-call [MINUTES]` repeats a call through all that
+can happen to it, and writes a report
+([the practice call](client/tests.md#the-practice-call)).
 
 `--env PATH` replaces the fake's built-in content with an environment, for
 demos, promo recordings and screenshots. An environment is a JSON file, or a
@@ -425,6 +428,35 @@ Inno Setup 7.1.0 under Wine. The first run downloads Inno Setup's installer,
 pinned by SHA-256, and installs it into its own Wine prefix in
 `.local/windows/inno-setup`, under `xvfb-run`, since it opens windows even
 when silent. `--no-installer` makes only the ZIP.
+
+### The same build byte by byte
+
+Two builds of one commit aren't promised to be the same file, and nothing
+checks it. What already doesn't change them: the compiler (`rust-toolchain.toml`),
+the crates (`Cargo.lock`, `--locked`), the tools of the Nix shell
+(`nix/flake.lock`), the folders' names (`scripts/release-env`), and the commit
+and date the program says, which are Git's and not the clock's
+(`build.rs`). What still can:
+
+- The date in the executable's header. `lld-link` is given the commit's;
+  outside a checkout, and with a native `link.exe`, it's the build's own.
+- C and C++ made outside this repository's build. The Nix shell pins the
+  libwebrtc archive; another one in `LK_CUSTOM_WEBRTC` is another program. The
+  MSVC runtime and SDK are those `cargo xwin` downloads, whose version nothing
+  here pins.
+- The machine's own flags and compilers: `CC`, `CFLAGS` and `RUSTFLAGS` set by
+  hand, and a build without `scripts/release-env`, which leaves its folders in.
+- The packages: the ZIP holds its files' times, and Inno Setup's installer its
+  own. The AppImage's filesystem is packed with fixed times and owners, so the
+  same files give the same image.
+- A signature, made with a key and at a time: compare what's under it.
+
+To compare two builds, make both from clean `target` folders at one commit, then
+`cmp -l a.exe b.exe | wc -l` counts the bytes apart, and
+[diffoscope](https://diffoscope.org) says where they are. The program itself is
+the one to compare, not its ZIP or installer.
+
+### Folders in the binaries
 
 Binaries people download name no folder of the machine that built them.
 Rust embeds source paths for panic messages, and C's `__FILE__` reaches

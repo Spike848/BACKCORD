@@ -68,6 +68,43 @@ minimized, and from the first of these on every 30 s while there's something
 to give back, down to every 2 minutes at rest. Nothing in use is paged out,
 and it runs on a thread of its own.
 
+## What the program says of itself
+
+Explorer, SmartScreen and antivirus programs read who made a file and what it
+asks for before it runs, and take one that says nothing for a worse one.
+`backcord.exe` carries:
+
+- A version resource, `packaging/windows/version.rc`, whose version
+  `build.rs` fills in from `Cargo.toml`: company, product, description,
+  version, original name, licence and the source's address. A nightly is
+  marked as a prerelease.
+- A manifest that asks for no administrator's rights (`asInvoker`), names
+  Windows 10 and 11 as what it's made for and draws at each screen's own
+  scale (`PerMonitorV2`), as winit asks for the window anyway.
+- A header with its checksum (the linker's `/RELEASE`) and a real date: the
+  commit's, or the build's own outside a checkout. The Nix shell's
+  `SOURCE_DATE_EPOCH` made it 1980.
+
+`scripts/package-windows.py` refuses an executable without that version
+resource, checksum or date (`identity_problems`). The installer names itself
+the same way (`VersionInfo…` in `backcord.iss`). Nothing is packed or hidden, and nothing
+may be: what helps against a mistaken alarm is a program that says what it
+is, does things through Windows itself rather than through scripts, and,
+once there's a certificate, is signed.
+
+BACKCORD reads the registry, ends a bot's programs and reads a picture's text
+through Windows' own calls (`registry.rs`, `process_tree.rs` and
+`windows_ocr.rs` in `backcord-core`). It still starts Windows' own programs,
+each only as the person uses what needs it: PowerShell for speech, whose
+32-bit voices (Loquendo's) a 64-bit program can't load, `tracert` and `ping`
+for Trace Route, Explorer to show a folder, and `cmd` for Bot Manager's
+command lines and to run an update's installer.
+
+SmartScreen checks the pages of the web views (Activities, captchas, a
+card's video), unless a proxy or tunnel is on: it asks Microsoft about each
+page, and nothing says it would ask through the proxy
+(`WebWay::browser_arguments`).
+
 ## First two-machine check
 
 With Alice signed in on Linux and Bob on Windows:
@@ -131,6 +168,11 @@ the window through a temporary file both processes map. Windows won't delete
 a mapped file, so there BACKCORD creates it with `FILE_FLAG_DELETE_ON_CLOSE` and
 `FILE_ATTRIBUTE_TEMPORARY`, which keeps it in memory while it fits, and
 Windows removes it once both processes close it. On Linux it's still unlinked once the worker has it open.
+
+A worker playing a message's video lowers itself to low integrity once it has
+that file open (`confine::play`), so it can't write to the person's files; the
+file that takes its sound to a shared screen is marked for it
+(`confine::let_low_write`).
 
 Windows has no screen sharing dialog for BACKCORD to use, so the share menu
 lists what there is to share above the resolution: the screens as pictures, two

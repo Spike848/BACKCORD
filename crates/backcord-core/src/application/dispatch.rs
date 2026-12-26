@@ -161,7 +161,21 @@ impl Application {
             Action::ShowVoiceChat(chat) => self.show_voice_chat(chat),
             Action::GoToCall => self.go_to_call(),
             Action::OpenAside(id) => self.open_aside(id),
-            Action::CloseAside => self.close_aside(),
+            Action::OpenBeside(id) => self.open_beside(id),
+            Action::KeepSplit(room) => {
+                self.state.split = room;
+                self.state.split_folded = true;
+                vec![]
+            }
+            Action::FoldSplit(folded) => {
+                self.state.split_folded = folded;
+                vec![]
+            }
+            Action::MentionBeside(beside) => {
+                self.state.mention_beside = beside;
+                vec![]
+            }
+            Action::CloseAside => self.leave_aside(),
             Action::ExpandAside => self.expand_aside(),
             Action::AsideEarlier => self.aside_earlier(),
             Action::SetAsideDraft(body) => match self.state.aside.as_ref() {
@@ -670,12 +684,18 @@ impl Application {
             Action::SearchTab(query) => self.search_tab(query),
             Action::SearchPage(page) => self.search_page(page),
             Action::SearchSort(sort) => self.search_sort(sort),
+            Action::SearchKept(rooms) => self.search_kept(rooms),
             Action::ShowHiddenResults(shown) => {
                 if let Some(search) = &mut self.state.search {
                     search.show_hidden = shown;
                 }
                 vec![]
             }
+            Action::OpenMediaWall(room) => self.open_media_wall(room),
+            Action::CloseMediaWall => self.close_media_wall(),
+            Action::MediaWallKind(kind) => self.media_wall_kind(kind),
+            Action::MoreMediaWall => self.more_media_wall(),
+            Action::MediaWallNear(near) => self.media_wall_near(near),
             Action::OpenAddPeople => self.open_add_people(),
             Action::AddPeopleQuery(query) => {
                 if let Some(picker) = &mut self.state.add_people {
@@ -845,6 +865,7 @@ impl Application {
             }
             Action::LoadBookmarks => self.load_bookmarks(),
             Action::Bookmark { item, saved } => self.bookmark(item, saved),
+            Action::Shelf(input) => self.shelf(input),
             Action::Reminder(action) => self.reminder_action(action),
             Action::CloseChannelDialog => {
                 // Saving, it waits for Discord's answer, which names no
