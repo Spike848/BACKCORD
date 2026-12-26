@@ -856,10 +856,34 @@ impl Animated<'_> {
         swaps::Name::Player(Rc::as_ptr(&self.players.0) as usize, self.key())
     }
 
+    /// Its frames as they fall due, for what paints them itself in a part of
+    /// its window ([`crate::widgets::parts`]) and asks for them through
+    /// [`Self::step`]; none before that made its player, or while it's
+    /// covered.
+    pub(crate) fn frames(&self) -> Option<Rc<dyn swaps::Source>> {
+        let key = self.key();
+        let playing = self.players.playing.borrow();
+        let plays = playing
+            .get(&key)
+            .is_some_and(|entry| entry.player.is_some());
+        if !plays || self.covered {
+            return None;
+        }
+        Some(Rc::new(Played {
+            players: Rc::downgrade(&self.players.0),
+            key,
+        }))
+    }
+
     /// A redraw at `now`, laid out at `origin`: the frame that fell due is
     /// made, and when the next falls due is said. One out of `viewport`, or
     /// covered, makes nothing and asks for nothing.
-    fn step(&self, origin: Point, viewport: &Rectangle, now: Instant) -> Option<Instant> {
+    pub(crate) fn step(
+        &self,
+        origin: Point,
+        viewport: &Rectangle,
+        now: Instant,
+    ) -> Option<Instant> {
         // Rows built in the margin around the viewport don't play.
         let bounds = self.at + Vector::new(origin.x, origin.y);
         if self.covered || !bounds.intersects(viewport) {

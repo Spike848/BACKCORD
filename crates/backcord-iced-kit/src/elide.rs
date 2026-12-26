@@ -230,7 +230,8 @@ struct State {
     /// When its gradient began to flow, and how far through a run it is.
     began: Option<Instant>,
     phase: f32,
-    /// Its words, as what lights them has them painted alone.
+    /// Its words, painted alone as what lights them turns, or as their
+    /// gradient flows.
     key: parts::Key,
 }
 
@@ -293,6 +294,24 @@ fn baseline(paragraph: &Paragraph) -> f32 {
 }
 
 impl State {
+    /// Its letters, the text at `x` and cut at `clip`: how far along it
+    /// each one's middle is (0 to 1), and where it shows.
+    fn letters(&self, x: f32, clip: Rectangle) -> Vec<(f32, Rectangle)> {
+        let width = self.width.max(1.0);
+        let runs = self.shown.buffer().layout_runs();
+        runs.flat_map(|run| run.glyphs)
+            .filter_map(|glyph| {
+                let along = ((glyph.x + glyph.w / 2.0) / width).clamp(0.0, 1.0);
+                let part = Rectangle {
+                    x: x + glyph.x,
+                    width: glyph.w,
+                    ..clip
+                };
+                Some((along, part.intersection(&clip)?))
+            })
+            .collect()
+    }
+
     /// What lines in its font at its size share.
     fn plain(&self) -> Plain {
         let known = PLAINS.with_borrow(|plains| {
@@ -449,6 +468,12 @@ fn along_stops(stops: &[Color], along: f32) -> Color {
 fn flowed(along: f32, phase: f32) -> f32 {
     let at = (along + 2.0 * phase) % 2.0;
     if at > 1.0 { 2.0 - at } else { at }
+}
+
+/// How far through a run (0 to 1) a gradient that `began` to flow is `now`.
+fn phase_at(began: Instant, now: Instant) -> f32 {
+    let run = now.saturating_duration_since(began).as_secs_f32() / FLOW.as_secs_f32();
+    run.fract()
 }
 
 /// How much of the text shaped in `whole` fits in `room`, read from its
@@ -625,9 +650,8 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
         // letters keep their shape, only their inks change.
         let now = crate::widgets::motion::frame_time(*now);
         let began = *state.began.get_or_insert(now);
-        let run = now.saturating_duration_since(began).as_secs_f32() / FLOW.as_secs_f32();
-        state.phase = run.fract();
-        crate::widgets::each_frame(shell, event);
+        state.phase = phase_at(began, now);
+        crate::widgets::each_part_frame(&state.key, shell, event);
     }
 
     fn draw(
@@ -720,6 +744,30 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             } else {
                 renderer.fill_paragraph(&state.shown, at, ink, clip);
             }
+        } else if let Some(began) = state.began.filter(|_| parts::drawn_alone(&state.key)) {
+            // Flowing, its letters' inks alone are drawn again.
+            let (words, at) = (Held::new(&state.shown), iced::Point::new(x, y));
+            let (stops, alpha) = (self.stops.clone(), self.color.a);
+            let letters = state.letters(x, clip);
+            let inked = move |phase: f32| -> Vec<Shape> {
+                let letter = |(along, part): &(f32, Rectangle)| {
+                    let ink = Color {
+                        a: alpha,
+                        ..along_stops(&stops, flowed(*along, phase))
+                    };
+                    Shape::Text(words.clone(), at, ink, *part)
+                };
+                letters.iter().map(letter).collect()
+            };
+            parts::draw(&state.key, renderer, inked(state.phase), || {
+                std::rc::Rc::new(move |now| {
+                    let (now, due) = crate::widgets::part_frame(now);
+                    parts::Painted {
+                        shapes: inked(phase_at(began, now)),
+                        due: Some(due),
+                    }
+                })
+            });
         } else if let Some(tinted) = state.tinted.as_ref().filter(|tinted| {
             // As its colours flow each frame has others, and while it fades,
             // or is kept to fade once it's gone, the GPU's renderer takes
@@ -732,23 +780,12 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
         } else {
             // Each glyph in the colour where its middle falls, the text drawn
             // again clipped across to it.
-            let width = state.width.max(1.0);
-            for run in state.shown.buffer().layout_runs() {
-                for glyph in run.glyphs {
-                    let along = ((glyph.x + glyph.w / 2.0) / width).clamp(0.0, 1.0);
-                    let ink = Color {
-                        a: self.color.a,
-                        ..along_stops(&self.stops, flowed(along, state.phase))
-                    };
-                    let part = Rectangle {
-                        x: x + glyph.x,
-                        width: glyph.w,
-                        ..clip
-                    };
-                    if let Some(part) = part.intersection(&clip) {
-                        renderer.fill_paragraph(&state.shown, iced::Point::new(x, y), ink, part);
-                    }
-                }
+            for (along, part) in state.letters(x, clip) {
+                let ink = Color {
+                    a: self.color.a,
+                    ..along_stops(&self.stops, flowed(along, state.phase))
+                };
+                renderer.fill_paragraph(&state.shown, iced::Point::new(x, y), ink, part);
             }
         }
         // Each part lit: the text drawn again in its ink, clipped across to
@@ -830,6 +867,41 @@ mod tests {
             }
             assert!((last - along).abs() < 1e-3, "a run ends where it began");
         }
+    }
+
+    /// A flowing name's letters take their new inks with nothing else of the
+    /// window drawn.
+    #[test]
+    fn a_flowing_gradient_draws_only_its_letters() {
+        use std::time::Duration;
+
+        use iced::{Color, window::RedrawRequest};
+        use iced_wgpu::swap::Shape;
+
+        use crate::widgets::parts::rehearsal::Rehearsal;
+
+        crate::testing::install_fonts();
+        let name = elide("Riley")
+            .size(16)
+            .gradient(vec![Color::WHITE, Color::BLACK])
+            .flowing(true);
+        let mut window = Rehearsal::default();
+        let drawn = window.draws::<()>(name, Size::new(200.0, 50.0), None);
+        assert_eq!(drawn.whole, RedrawRequest::Wait, "never the whole window");
+        assert!(drawn.parts.is_some());
+        let mut changed = 0;
+        for frame in 1..=20 {
+            let now = drawn.now + Duration::from_millis(16) * frame;
+            let (new, next) = window.frame(now).expect("no whole frame");
+            assert!(next.is_some(), "it goes on");
+            for letters in &new {
+                changed += 1;
+                assert_eq!(letters.len(), "Riley".len());
+                let words = |shape: &Shape| matches!(shape, Shape::Text(..));
+                assert!(letters.iter().all(words));
+            }
+        }
+        assert!(changed > 10, "{changed} of 20 frames moved it");
     }
 
     /// A list's row that comes into view shapes its own words: where its

@@ -241,7 +241,9 @@ fn hosts(text: &str) -> impl Iterator<Item = String> + '_ {
         if let Ok(url) = url::Url::parse(&link)
             && let Some(host) = url.host_str()
         {
-            hosts.push(host.trim_start_matches("www.").to_ascii_lowercase());
+            // `scam.example.` is the same site, written whole.
+            let host = host.trim_end_matches('.').trim_start_matches("www.");
+            hosts.push(host.to_ascii_lowercase());
         }
     }
     hosts.into_iter()
@@ -267,6 +269,12 @@ mod tests {
         )
         .collect();
         assert_eq!(hosts, ["free-nitro.test", "a.scam.example"]);
+    }
+
+    #[test]
+    fn a_dot_after_the_site_doesnt_hide_it() {
+        let hosts: Vec<String> = hosts("https://www.scam.example./claim").collect();
+        assert_eq!(hosts, ["scam.example"]);
     }
 
     #[test]

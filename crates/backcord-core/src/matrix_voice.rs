@@ -367,7 +367,31 @@ async fn connected(
         // BACKCORD joins only encrypted rooms' calls, whose media LiveKit
         // encrypts frame by frame with the call's keys.
         state.end_to_end = true;
+        let mut sleep = crate::clock::SleepWatch::begin();
         loop {
+            // A call slept through goes on, but muted and not filming, as a
+            // Discord one: nobody may be at the microphone any more. The
+            // checks below bring the loop here within seconds of waking.
+            if sleep.slept() {
+                tracing::info!("the computer slept through the call; it goes on muted");
+                // Its track is muted first, so a device that doesn't stop
+                // is no reason to end the call.
+                if let Err(error) = set_muted(&call, &audio, &mut microphone, true).await {
+                    tracing::warn!(%error, "the microphone didn't stop after the computer slept");
+                    state.error = Some(error.to_string());
+                }
+                state.muted = true;
+                state.unmute_on_undeafen = false;
+                if state.camera_phase != CameraPhase::Off {
+                    opening = None;
+                    if let Some(filming) = &mut filming {
+                        filming.pause();
+                        crate::voice::trim_after_call();
+                    }
+                    state.camera_phase = CameraPhase::Off;
+                }
+                told = true;
+            }
             // In push-to-talk the microphone's track is off while the key is
             // up: it sends silence, so nobody hears it or sees it speak, and
             // others don't see it muted. Muting turns it off on its own.
@@ -458,7 +482,8 @@ async fn connected(
                 .filter_map(|(person, id)| Some((id?, person.user_id.clone())))
                 .collect();
             set_volumes(&call, &users, &mut volumes_set);
-            let warning = participants.iter().find_map(|person| person.problem.as_ref().map(|problem| format!("{}: {problem}", person.user)));
+            let warning = participants.iter().find_map(|person| person.problem.as_ref().map(|problem| format!("{}: {problem}", person.user)))
+                .or_else(|| sleep.says(state.phase == Phase::Connected, state.muted).map(str::to_owned));
             if told || participants != state.participants || warning != state.warning {
                 state.participants = participants;
                 state.warning = warning;

@@ -11,6 +11,7 @@
 //! doesn't get it.
 
 use std::{
+    collections::VecDeque,
     fmt::Write as _,
     net::SocketAddr,
     path::Path,
@@ -21,7 +22,7 @@ use backcord_discord::api::Api;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::Notify,
+    sync::{Notify, oneshot},
 };
 
 use crate::headless_mode::Status;
@@ -32,6 +33,8 @@ pub const KEY_FILE: &str = "mr4-panel.key";
 const LARGEST: usize = 64 * 1024;
 /// How long a request may take to come, and its answer to go.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+/// The most connections still sending their request at once.
+const READING: usize = 64;
 
 /// What the panel shows and acts on.
 pub struct Panel {
@@ -464,10 +467,18 @@ pub async fn serve(address: SocketAddr, panel: Arc<Panel>) {
         .and_then(Api::new)
         .ok()
         .map(Arc::new);
+    accept(&listener, &panel, api.as_ref()).await;
+}
+
+/// Answers each connection until dropped, with at most [`READING`] still
+/// sending their request.
+async fn accept(listener: &TcpListener, panel: &Arc<Panel>, api: Option<&Arc<Api>>) {
+    let mut reading = Reading::default();
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
-                tokio::spawn(answer(stream, panel.clone(), api.clone()));
+                let cut = reading.admit();
+                tokio::spawn(answer(stream, panel.clone(), api.cloned(), cut));
             }
             // A connection reset before it was taken, or no descriptor
             // left: the panel goes on.
@@ -476,6 +487,26 @@ pub async fn serve(address: SocketAddr, panel: Arc<Panel>) {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             }
         }
+    }
+}
+
+/// The connections still sending their request, the oldest first.
+#[derive(Default)]
+struct Reading(VecDeque<oneshot::Sender<()>>);
+
+impl Reading {
+    /// Takes one more; past [`READING`] the oldest is closed, rather than the
+    /// new one refused: a program that opens many and says nothing can't keep
+    /// the person's own browser out. What this gives ends when it's closed,
+    /// and is dropped once the request came.
+    fn admit(&mut self) -> oneshot::Receiver<()> {
+        self.0.retain(|open| !open.is_closed());
+        while self.0.len() >= READING {
+            self.0.pop_front();
+        }
+        let (open, cut) = oneshot::channel();
+        self.0.push_back(open);
+        cut
     }
 }
 
@@ -503,10 +534,19 @@ async fn read_request(stream: &mut TcpStream) -> Option<Request> {
     }
 }
 
-async fn answer(mut stream: TcpStream, panel: Arc<Panel>, api: Option<Arc<Api>>) {
+async fn answer(
+    mut stream: TcpStream,
+    panel: Arc<Panel>,
+    api: Option<Arc<Api>>,
+    cut: oneshot::Receiver<()>,
+) {
     // All of it in time, not each piece: one sent a byte at a time would
     // hold the connection for ever.
-    let Ok(Some(request)) = tokio::time::timeout(PATIENCE, read_request(&mut stream)).await else {
+    let request = tokio::select! {
+        request = tokio::time::timeout(PATIENCE, read_request(&mut stream)) => request,
+        _ = cut => return,
+    };
+    let Ok(Some(request)) = request else {
         return;
     };
     let answer = match route(&panel, &request) {
@@ -669,12 +709,53 @@ mod tests {
         let room = "discord:1:panel-secret";
         crate::security::test_encrypted_messages(true);
         crate::security::told_secret_chat(room, Some("a shared secret".into()), true);
-        answer(stream, Arc::new(panel), Some(api)).await;
+        let (_open, cut) = oneshot::channel();
+        answer(stream, Arc::new(panel), Some(api), cut).await;
         crate::security::told_secret_chat(room, None, false);
         crate::security::test_encrypted_messages(false);
         let mut said = String::new();
         browser.read_to_string(&mut said).await.expect("read");
         assert!(said.contains("go%20encrypted"), "{said}");
+    }
+
+    /// Another program that opens connections and says nothing.
+    #[tokio::test]
+    async fn silent_connections_dont_keep_the_browser_out() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bound");
+        let address = listener.local_addr().expect("an address");
+        let panel = Arc::new(panel());
+        let serving = tokio::spawn(async move { accept(&listener, &panel, None).await });
+        let mut silent = Vec::new();
+        for _ in 0..READING {
+            silent.push(TcpStream::connect(address).await.expect("connected"));
+        }
+        let mut browser = TcpStream::connect(address).await.expect("connected");
+        let asked = b"GET / HTTP/1.1\r\n\r\n";
+        browser.write_all(asked).await.expect("sent");
+        let mut said = String::new();
+        let patience = std::time::Duration::from_secs(10);
+        let read = tokio::time::timeout(patience, browser.read_to_string(&mut said));
+        read.await.expect("in time").expect("read");
+        assert!(said.contains("403 Forbidden"), "{said}");
+        // The oldest was closed for it, long before its time ran out.
+        let mut byte = [0];
+        let closed = tokio::time::timeout(patience, silent[0].read(&mut byte)).await;
+        assert!(matches!(closed, Ok(Ok(0) | Err(_))), "{closed:?}");
+        serving.abort();
+    }
+
+    #[tokio::test]
+    async fn only_those_still_sending_count() {
+        let mut reading = Reading::default();
+        let mut first = reading.admit();
+        // Their requests came.
+        for _ in 0..READING * 2 {
+            drop(reading.admit());
+        }
+        assert!(first.try_recv() == Err(oneshot::error::TryRecvError::Empty));
+        let _kept: Vec<_> = (0..READING).map(|_| reading.admit()).collect();
+        assert!(first.try_recv() == Err(oneshot::error::TryRecvError::Closed));
+        assert_eq!(reading.0.len(), READING);
     }
 
     #[test]

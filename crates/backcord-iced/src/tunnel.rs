@@ -272,11 +272,6 @@ pub fn notice(prefs: &Prefs) -> Option<(String, bool)> {
     (discord::direct() && wanted(prefs)).then(|| (tr(DIRECT).to_owned(), false))
 }
 
-/// Whether [`notice`] has something to say.
-pub fn shows(prefs: &Prefs) -> bool {
-    asks() || slow() || discord::network_closed().is_some() || (discord::direct() && wanted(prefs))
-}
-
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     if let Event::Opened(opened) = &event {
         crate::system_tools::tunnel_opened(&mut app.layout.prefs, opened);

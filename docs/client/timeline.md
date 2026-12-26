@@ -57,7 +57,8 @@ Over the timeline, and under the header of a voice channel's call
 preview's "Local preview: sample data" line, the note that the GPU
 couldn't start, Matrix's verification while
 the device isn't trusted, and the core's notice (`AppState::notice`) with
-Dismiss.
+Dismiss. Their words wrap in a narrow window; `banners::height` lays them out
+at the call's width, so its stage leaves them the room they take.
 
 The timeline (`timeline/`: its rows' looks, the view, scrolling and clocks each a file; one message's content in `message/`: its embeds, attachments, reaction chips and hover bar each a file) groups
 messages as Discord does: the same person (a bot's or webhook's messages, also under the same
@@ -496,7 +497,11 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
   without asking. A site whose name has letters outside ASCII, some of
   which look just like others, asks even when nothing masks it: the
   question names it as browsers look it up (`xn--…`), with a warning in
-  red, and it's trusted by that name.
+  red, and it's trusted by that name. So does a web address with a login
+  before its site (`https://discord.com@evil.example`), and an app's or a
+  site's link to another program (`steam:`, `mailto:`), which names its
+  scheme and has nothing to trust: Block unsafe links refuses logins and
+  other programs' links, with no question, while it's on.
 - A file saved goes under a name made safe for every system
   (`backcord_core::saved_files::safe_name`: no control or hidden
   characters, nothing a path can't hold, no name Windows keeps for a

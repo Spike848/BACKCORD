@@ -43,7 +43,7 @@ pub mod stage;
 pub mod stage_channel;
 pub mod viewing;
 
-use std::{cell::Cell, sync::Arc};
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use backcord_core::{
     application::Action,
@@ -241,7 +241,7 @@ pub struct Call {
     pub tested: bool,
     /// The microphone's level while the input menu shows it, read as
     /// its meter is drawn.
-    pub meter: Option<InputMeter>,
+    pub meter: Option<Rc<InputMeter>>,
     /// The input menu's mic test: the microphone played back as a call
     /// sends it, and whether the test deafened the call, to undeafen.
     pub mic_test: Option<backcord_core::discord_audio::GateMeter>,
@@ -835,7 +835,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 // The level follows the microphone chosen.
                 app.call.meter = crate::hardening::mic_refused(app)
                     .is_none()
-                    .then(|| InputMeter::start(Some(&id)));
+                    .then(|| Rc::new(InputMeter::start(Some(&id))));
             }
             // So does the mic test, and the speakers.
             if app.call.mic_test.is_some() {

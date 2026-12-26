@@ -6,6 +6,8 @@ use iced::{
     widget::{Space, button, column, container, row, stack, text},
 };
 
+use iced_wgpu::swap::Shape;
+
 use super::look::{ActivityLook, Inks, clock};
 use crate::{
     app::Message,
@@ -14,7 +16,7 @@ use crate::{
     looks::Status,
     people::StatusInk,
     style::rounded,
-    widgets::{Pic, press::key_button},
+    widgets::{Gauge, Pic, paced, part_gauge, part_text, parts, press::key_button},
 };
 
 /// The large picture, the small one on its ring, and where the ring sits.
@@ -29,35 +31,39 @@ fn now_seconds() -> u64 {
 }
 
 /// A song's bar: its `track` across `bounds`, `share` of it filled with
-/// `ink`, both round at their ends.
-fn progress(
-    renderer: &mut crate::widgets::Renderer,
-    bounds: Rectangle,
-    share: f32,
-    track: Color,
-    ink: Color,
-) {
-    use iced::advanced::{Renderer as _, renderer::Quad};
-    let round = crate::style::round(bounds.height / 2.0);
-    renderer.fill_quad(
-        Quad {
+/// `ink`, both round at their ends: two quads always, as a part has.
+fn progress(bounds: Rectangle, share: f32, track: Color, ink: Color) -> Vec<Shape> {
+    let quad = |bounds: Rectangle, ink: Color| {
+        let quad = iced::advanced::renderer::Quad {
             bounds,
-            border: round,
+            border: crate::style::round(bounds.height / 2.0),
             ..Default::default()
-        },
-        track,
-    );
+        };
+        Shape::Quad(quad, ink.into())
+    };
     let width = bounds.width * share.clamp(0.0, 1.0);
-    if width > 0.0 {
-        renderer.fill_quad(
-            Quad {
-                bounds: Rectangle { width, ..bounds },
-                border: round,
-                ..Default::default()
-            },
-            ink,
-        );
-    }
+    let ink = if width > 0.0 { ink } else { Color::TRANSPARENT };
+    vec![
+        quad(bounds, track),
+        quad(Rectangle { width, ..bounds }, ink),
+    ]
+}
+
+/// How often an activity's times move.
+const SECOND: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// A song's bar, filled as far as `share` says, read again each second with
+/// nothing else of the window drawn.
+fn song_bar<'a>(share: impl Fn() -> f32 + 'static, track: Color, ink: Color) -> Gauge<'a> {
+    let share = std::rc::Rc::new(share);
+    part_gauge(SECOND, move |bounds| -> parts::Paint {
+        let share = std::rc::Rc::clone(&share);
+        std::rc::Rc::new(move |now: std::time::Instant| parts::Painted {
+            shapes: progress(bounds, share(), track, ink),
+            due: Some(now + paced(SECOND)),
+        })
+    })
+    .height(3)
 }
 
 /// An activity's card; its times move as the clock does.
@@ -133,8 +139,8 @@ pub fn activity_card_view<'a>(
             lines = lines.push(crate::elide::elide(line.as_str()).size(14).color(inks.ink2));
         }
     }
-    // Its times move by themselves, each second: no message, no view.
-    let second = std::time::Duration::from_secs(1);
+    // Its times move by themselves, each second: no message, no view, and
+    // nothing else of the window drawn.
     match (activity.start, activity.end) {
         // A song, with its start and end, shows how far it's got on a
         // bar, with how long it is either side.
@@ -146,15 +152,14 @@ pub fn activity_card_view<'a>(
             } else {
                 ctx.look.theme.raised
             };
-            let ink = inks.ink;
-            let filled = crate::widgets::gauge(second, move |renderer, bounds| {
-                let share = played() as f32 / length.max(1) as f32;
-                progress(renderer, bounds, share, track, ink);
-            })
-            .height(3);
+            let share = move || played() as f32 / length.max(1) as f32;
+            let filled = song_bar(share, track, inks.ink);
             lines = lines.push(
                 row![
-                    crate::widgets::live_text(second, move || clock(played()))
+                    // The bar stays where it is, whichever its figures are.
+                    part_text(SECOND, move || clock(played()))
+                        .figures()
+                        .leading()
                         .size(12)
                         .color(inks.ink2),
                     filled,
@@ -166,24 +171,26 @@ pub fn activity_card_view<'a>(
         }
         (Some(start), _) => {
             lines = lines.push(
-                crate::widgets::live_text(second, move || {
+                part_text(SECOND, move || {
                     backcord_iced_kit::i18n::t(format!(
                         "{} elapsed",
                         clock(now_seconds().saturating_sub(start))
                     ))
                 })
+                .filling(0.0)
                 .size(12)
                 .color(inks.ink3),
             );
         }
         (None, Some(end)) => {
             lines = lines.push(
-                crate::widgets::live_text(second, move || {
+                part_text(SECOND, move || {
                     backcord_iced_kit::i18n::t(format!(
                         "{} left",
                         clock(end.saturating_sub(now_seconds()))
                     ))
                 })
+                .filling(0.0)
                 .size(12)
                 .color(inks.ink3),
             );
@@ -374,4 +381,43 @@ fn activity_art<'a>(
         }
     }
     container(pictures).width(LARGE).height(LARGE).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use iced::window::RedrawRequest;
+
+    use super::*;
+    use crate::widgets::parts::rehearsal::Rehearsal;
+
+    /// A song goes on with nothing else of the window drawn: its bar and how
+    /// long it's played, whatever its figures are.
+    #[test]
+    fn a_song_draws_only_its_bar_and_its_clock() {
+        let played = Rc::new(Cell::new(0));
+        let (bar, words) = (played.clone(), played.clone());
+        let row: Element<'_, Message> = row![
+            part_text(SECOND, move || clock(words.get()))
+                .figures()
+                .leading()
+                .size(12),
+            song_bar(move || bar.get() as f32 / 200.0, Color::BLACK, Color::WHITE),
+        ]
+        .into();
+        let mut window = Rehearsal::default();
+        let drawn = window.draws(row, Size::new(300.0, 20.0), None);
+        assert_eq!(drawn.whole, RedrawRequest::Wait, "never the whole window");
+        assert_eq!(drawn.parts, Some(drawn.now + SECOND));
+        // A song goes on for minutes with no whole frame to look after it.
+        assert!(!parts::moves(window.id()));
+        for second in 1..=120_u32 {
+            played.set(u64::from(second));
+            let now = drawn.now + SECOND * second;
+            let (new, next) = window.frame(now).expect("no whole frame");
+            assert_eq!(next, Some(now + SECOND));
+            assert_eq!(new.len(), 2, "the clock and the bar at {second} s");
+        }
+    }
 }

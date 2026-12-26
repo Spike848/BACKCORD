@@ -641,7 +641,11 @@ impl Application {
                 failures,
                 stopped,
             } => self.paced_done(kind, done, total, &failures, stopped),
-            Event::ClosedFound { hits, ended } => self.closed_found(hits, ended),
+            Event::ClosedFound {
+                hits,
+                missed,
+                ended,
+            } => self.closed_found(hits, missed, ended),
             Event::ExpressionsCopied { added, failed } => self.expressions_copied(added, failed),
             Event::GroupMemberChanged { room, user, result } => {
                 self.group_member_changed(room, user, result);

@@ -270,6 +270,9 @@ pub async fn translate(service: &Service, text: &str, target: &str) -> Result<Tr
     result
 }
 
+/// The most read of a service's answer.
+const MOST: usize = 1024 * 1024;
+
 /// Sends `request`: its answer's status and body.
 async fn send(request: &Request) -> Result<(u16, String), Failure> {
     let local = reqwest::Url::parse(&request.url)
@@ -293,8 +296,13 @@ async fn send(request: &Request) -> Result<(u16, String), Failure> {
     };
     let answer = asked.send().await.map_err(failed)?;
     let status = answer.status().as_u16();
-    let body = answer.text().await.map_err(failed)?;
-    Ok((status, body))
+    let body = crate::file_fetch::read(answer, MOST)
+        .await
+        .map_err(|unread| match unread {
+            crate::file_fetch::Unread::TooLarge => Failure::Unreadable,
+            crate::file_fetch::Unread::Failed(error) => failed(error),
+        })?;
+    Ok((status, String::from_utf8_lossy(&body).into_owned()))
 }
 
 /// Whether `host` is this computer.
@@ -567,6 +575,16 @@ mod tests {
         assert_eq!(
             translate(&libre(&format!("http://127.0.0.1:{port}"), ""), "x", "en").await,
             Err(Failure::Unreachable)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_too_large_isnt_read() {
+        let long: &'static str = format!(r#"{{"translatedText":"{}"}}"#, "a".repeat(MOST)).leak();
+        let (url, _) = fake_libre((200, long)).await;
+        assert_eq!(
+            translate(&libre(&url, ""), "x", "en").await,
+            Err(Failure::Unreadable)
         );
     }
 }

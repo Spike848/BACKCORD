@@ -43,12 +43,16 @@ const MOST_ENDS: usize = 256;
 
 type Id = [u8; ID];
 
-/// The files added to in this run, each with its id and its end: while it
-/// still ends there, the next entry goes on without reading it through.
-static ENDS: Mutex<Option<HashMap<PathBuf, (Id, u64)>>> = Mutex::new(None);
+/// A file's id, its end, and the key it was added to with.
+type End = (Id, u64, LogKey);
+
+/// The files added to in this run, each with its id, its end and the key it
+/// was added to with: while it still ends there, the next entry of that key
+/// goes on without reading it through.
+static ENDS: Mutex<Option<HashMap<PathBuf, End>>> = Mutex::new(None);
 
 /// The key logs are sealed with: that of the cache's other files.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LogKey(Key);
 
 impl From<Key> for LogKey {
@@ -198,10 +202,11 @@ fn append_to(part: &Path, key: &LogKey, entry: &[u8]) -> std::io::Result<bool> {
     } else {
         let known = lock(&ENDS)
             .as_ref()
-            .and_then(|ends| ends.get(part).copied())
-            .filter(|(_, end)| *end == size);
+            .and_then(|ends| ends.get(part))
+            .filter(|(_, end, of)| *end == size && of == key)
+            .map(|(id, ..)| *id);
         let id = match known {
-            Some((id, _)) if starts_as(&mut log, &id)? => id,
+            Some(id) if starts_as(&mut log, &id)? => id,
             _ => {
                 log.seek(SeekFrom::Start(0))?;
                 match walk(&mut BufReader::new(&mut log), size, key, |_| {})? {
@@ -223,7 +228,7 @@ fn append_to(part: &Path, key: &LogKey, entry: &[u8]) -> std::io::Result<bool> {
     if ends.len() >= MOST_ENDS {
         ends.clear();
     }
-    ends.insert(part.to_owned(), (id, size + data.len() as u64));
+    ends.insert(part.to_owned(), (id, size + data.len() as u64, key.clone()));
     Ok(true)
 }
 
@@ -388,8 +393,8 @@ mod tests {
         ];
         assert_eq!(entries(&log, &key(1)), (all.clone(), true));
         assert_eq!(entries(&log, &key(2)), (vec![], false));
-        // Another key's entry goes beside, and takes nothing away.
-        forget_ends();
+        // Another key's entry goes beside, and takes nothing away, also when
+        // the key changed in this run.
         append(&log, &key(2), b"other").unwrap();
         assert_eq!(entries(&log, &key(1)), (all, true));
         let beside = log.with_file_name("day-1.sealed");

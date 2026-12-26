@@ -2,7 +2,11 @@
 //! BACKCORD's logo on the window, the taskbar and the tray, from the next
 //! start. It's read once as BACKCORD starts (`load`), square, 256 pixels.
 
-use std::{path::Path, sync::OnceLock};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock, PoisonError},
+    thread::JoinHandle,
+};
 
 /// The picture as straight RGBA, and its side.
 pub struct Icon {
@@ -12,18 +16,33 @@ pub struct Icon {
 
 static ICON: OnceLock<Option<Icon>> = OnceLock::new();
 
+/// The thread reading it, until it's first asked for.
+static READING: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
 /// The side it's kept at.
 const SIDE: u32 = 256;
 
-/// Reads the icon at `path`, the one chosen in Settings, if any, once.
+/// Reads the icon at `path`, the one chosen in Settings, if any, once, beside
+/// the rest of the start: it's the person's own file, a photo of any size.
 pub(crate) fn load(path: Option<&str>) {
-    ICON.get_or_init(|| match read(Path::new(path?)) {
-        Ok(icon) => Some(icon),
-        Err(why) => {
-            tracing::warn!(why, "Custom App Icon's picture wasn't taken");
-            None
-        }
-    });
+    let Some(path) = path.map(PathBuf::from) else {
+        return;
+    };
+    let reads = std::thread::Builder::new()
+        .name("backcord-app-icon".into())
+        .spawn(move || {
+            ICON.get_or_init(|| match read(&path) {
+                Ok(icon) => Some(icon),
+                Err(why) => {
+                    tracing::warn!(why, "Custom App Icon's picture wasn't taken");
+                    None
+                }
+            });
+        });
+    match reads {
+        Ok(reads) => *READING.lock().unwrap_or_else(PoisonError::into_inner) = Some(reads),
+        Err(error) => tracing::warn!(%error, "Custom App Icon's picture wasn't read"),
+    }
 }
 
 /// The picture at `path`, cut square about its centre and sized to [`SIDE`].
@@ -47,8 +66,15 @@ pub(crate) fn read(path: &Path) -> Result<Icon, String> {
     Ok(Icon { pixels, side: SIDE })
 }
 
-/// The icon chosen, while one is.
+/// The icon chosen, while one is; waits for it while it's being read.
 pub fn custom_icon() -> Option<&'static Icon> {
+    {
+        // Held meanwhile, so whoever else asks waits too.
+        let mut reading = READING.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(reading) = reading.take() {
+            reading.join().ok();
+        }
+    }
     ICON.get().and_then(Option::as_ref)
 }
 

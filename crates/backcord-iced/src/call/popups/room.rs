@@ -5,7 +5,7 @@
 //! `backcord_core::room` places their voices.
 
 use iced::{
-    Alignment, Color, Element, Length, Point,
+    Alignment, Element, Length, Point,
     widget::{Space, column, container, mouse_area, stack, text},
 };
 
@@ -202,29 +202,25 @@ pub(super) fn room_menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .copied()
             .unwrap_or_default();
         let held = dragged == Some(person.person.as_str());
-        let (live, light) = (theme.live, person.speaking.clone());
-        let face = container(ctx.avatar(
+        // In the accent while it's held, else green as they speak, which has
+        // the ring alone drawn again.
+        let (ink, lamp) = if held {
+            (accent, backcord_iced_kit::tile::Lamp::default())
+        } else {
+            (theme.live, crate::call::lights::lamp(&person.speaking))
+        };
+        let ring = backcord_iced_kit::tile::Ring::new(2.0, FACE / 2.0, Some((ink, ink))).lamp(lamp);
+        let avatar = ctx.avatar(
             person.avatar.as_deref(),
             &person.user,
             FACE - 4.0,
             (FACE - 4.0) / 2.0,
             1.0,
-        ))
-        .center(FACE)
-        .style(move |_| container::Style {
-            border: iced::Border {
-                color: if held {
-                    accent
-                } else if crate::call::lights::drawn(&light) {
-                    live
-                } else {
-                    Color::TRANSPARENT
-                },
-                width: 2.0,
-                radius: (FACE / 2.0).into(),
-            },
-            ..Default::default()
-        });
+        );
+        let face = stack![
+            container(ring).width(FACE).height(FACE),
+            container(avatar).center(FACE),
+        ];
         let face = iced::widget::tooltip(
             mouse_area(face)
                 .on_press(room_message(RoomEvent::Take(person.person.clone())))
@@ -282,4 +278,38 @@ pub(super) fn room_menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     container(rows.padding(8).align_x(Alignment::Start))
         .width(ROOM_WIDTH)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use backcord_core::{
+        application::Action,
+        voice::{self, Light},
+    };
+
+    use super::*;
+    use crate::widgets::parts::rehearsal::Rehearsal;
+
+    /// Someone who speaks has only the ring round their face drawn again.
+    #[test]
+    fn who_speaks_draws_only_the_ring_round_their_face() {
+        let (mut app, _folder) = crate::tests::preview();
+        app.client.dispatch(Action::SelectRoom("lounge".into()));
+        let _ = app.sync();
+        let light = Light::from(false);
+        let people = &mut app.client.app.state.voice.participants;
+        let mut bob = people[0].clone();
+        bob.person = "bob".into();
+        bob.local = false;
+        bob.speaking = light.clone();
+        people.push(bob);
+        let mut window = Rehearsal::default();
+        let menu = room_menu(app.ctx());
+        let drawn = window.draws(menu, iced::Size::new(ROOM_WIDTH, 500.0), None);
+        for on in [true, false] {
+            voice::turn([(&light, on)]);
+            let (new, _) = window.frame(drawn.now).expect("no whole frame");
+            assert_eq!(new.len(), 1, "their ring");
+        }
+    }
 }

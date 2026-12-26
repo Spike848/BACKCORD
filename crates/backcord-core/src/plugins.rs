@@ -877,6 +877,30 @@ fn field(table: &Table, key: &str) -> String {
     }
 }
 
+/// Bounds `string.find` and `string.split`, run before the sandbox closes.
+/// Patterns stop at the deadline by themselves, as Luau asks the interrupt at
+/// each step; a plain search never does, so one for a megabytes-long text
+/// would hold every plug-in for minutes. Refused past as many bytes to
+/// compare as take about a second.
+pub(crate) const BOUNDED_SEARCH: &str = r#"
+-- Locals, all of them: a plug-in can give these functions other globals.
+local find, split, type, error = string.find, string.split, type, error
+local function bounded(text, wanted)
+    if type(text) == "string" and type(wanted) == "string"
+        and (#text - #wanted) * #wanted > 2 ^ 32 then
+        error("the text is too long to search for one this long", 3)
+    end
+end
+string.find = function(text, wanted, ...)
+    bounded(text, wanted)
+    return find(text, wanted, ...)
+end
+string.split = function(text, by)
+    bounded(text, by)
+    return split(text, by)
+end
+"#;
+
 impl Vm {
     fn start(
         root: &Path,
@@ -891,7 +915,9 @@ impl Vm {
         let deadline = Arc::new(Mutex::new(None));
         let lua = Lua::new();
         let made = Self::api(&lua, root, id, manifest, permissions, &outputs, &deadline);
-        let made = made.and_then(|()| lua.sandbox(true));
+        let made = made
+            .and_then(|()| lua.load(BOUNDED_SEARCH).set_name("=backcord").exec())
+            .and_then(|()| lua.sandbox(true));
         made.map_err(|error| error.to_string())?;
         let vm = Self {
             lua,
@@ -2119,6 +2145,43 @@ mod tests {
         assert!(error.contains("took too long"), "{error}");
         // No files without Full Access.
         assert!(plugin("assert(backcord.fs == nil)", &[]).is_ok());
+    }
+
+    #[test]
+    fn a_slow_search_doesnt_hold_the_other_plugins() {
+        let started = Instant::now();
+        // A pattern that backtracks almost for ever.
+        let slow = r#"string.find(string.rep("a", 5000), "a*a*a*a*a*a*b")"#;
+        let error = plugin(slow, &[]).err().unwrap();
+        assert!(error.contains("took too long"), "{error}");
+        // Plain text of megabytes in as much, which Luau can't stop.
+        for search in [
+            "string.find(text, wanted, 1, true)",
+            "text:find(wanted)",
+            "text:split(wanted)",
+            // Nor by taking away what the bound is made of.
+            "if setfenv then pcall(setfenv, string.find, {type = function() return '' end}) end \
+             text:find(wanted)",
+        ] {
+            let code = format!(
+                r#"
+                local text = string.rep("a", 4000000)
+                local wanted = string.rep("a", 2000000) .. "b"
+                {search}
+                "#
+            );
+            let error = plugin(&code, &[]).err().unwrap();
+            assert!(error.contains("too long to search"), "{search}: {error}");
+        }
+        assert!(started.elapsed() < Duration::from_secs(30));
+        // The rest works as Luau's own.
+        let code = r#"
+            local from, to, word = ("see abc"):find("(%a+)$")
+            assert(from == 5 and to == 7 and word == "abc")
+            assert(("a.b"):find(".", 2, true) == 2)
+            assert(("a,b"):split()[2] == "b" and #("a b c"):split(" ") == 3)
+        "#;
+        plugin(code, &[]).map(|_| ()).unwrap();
     }
 
     /// Files: its own folder alone, read and written; nothing outside it,

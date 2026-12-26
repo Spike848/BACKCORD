@@ -1,0 +1,613 @@
+//! What the plug-ins keep: the message log, the send trail and the others'
+//! ledgers.
+
+use super::*;
+
+/// What changed of the account since [`file`] was last written.
+pub(super) fn account_latest_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-account-latest.json"))
+}
+
+pub(super) fn message_log_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-message-log.json"))
+}
+
+/// The entries logged since [`message_log_file`] was last written.
+pub(super) fn message_log_latest_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-message-log-latest.json"))
+}
+
+/// Stalking's logs, beside the account cache: a folder for each account,
+/// their entries sealed ([`entry_log`]); see `backcord_core::stalking`.
+pub fn stalking_folder() -> Option<PathBuf> {
+    Some(file()?.with_file_name("Stalking"))
+}
+
+pub(super) fn message_log_folder() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-message-log"))
+}
+
+/// Whether a linked login's files are read and kept now: its folder is
+/// known and its key read.
+pub fn keeps_files() -> bool {
+    file().is_some() && current_key().is_some() && current_login().is_some()
+}
+
+/// Message Logger's log for this login, as [`keep_message_log`] kept it.
+/// It reads the disk, so the async side calls it off its threads.
+pub fn message_log<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&message_log_file()?, "the message log")
+}
+
+/// The newest entries of Message Logger's log for this login, as
+/// [`keep_message_log_latest`] kept them. It reads the disk, as
+/// [`message_log`] does.
+pub fn message_log_latest<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(
+        &message_log_latest_file()?,
+        "the message log's newest entries",
+    )
+}
+
+/// Keeps `file` whole for this login, encrypted, and deletes `latest`, what
+/// changed since it was last written, which it has; none deletes both.
+/// Whether it's kept.
+fn keep_whole(
+    file: Option<PathBuf>,
+    latest: Option<PathBuf>,
+    value: Option<&impl Serialize>,
+    what: &str,
+) -> bool {
+    let (Some(file), Some(latest)) = (file, latest) else {
+        return false;
+    };
+    let Some(value) = value else {
+        // Only a login whose files are read: without its key nothing was
+        // read, and "none" would delete what it kept.
+        let _ = delete_mine(&latest);
+        let _ = delete_mine(&file);
+        return true;
+    };
+    let Some(owner) = Owner::now().filter(|_| keeps_files()) else {
+        return false;
+    };
+    if let Err(error) = write_sealed(&file, value) {
+        tracing::warn!(%error, "could not keep {what}");
+        return false;
+    }
+    // Only now, so a crash in between loses none: what reads them tells what
+    // is in both. After a switch the one in place is another account's.
+    let _swapping = lock(&SWAPPING);
+    if owner.here() {
+        let _ = delete_mine_held(&latest);
+    }
+    true
+}
+
+/// Keeps `file`, what changed since its whole was last written
+/// ([`keep_whole`]), encrypted; none deletes it.
+fn keep_latest(file: Option<PathBuf>, value: Option<&impl Serialize>, what: &str) {
+    let Some(file) = file else {
+        return;
+    };
+    let Some(value) = value else {
+        let _ = delete_mine(&file);
+        return;
+    };
+    if let Err(error) = write_sealed(&file, value) {
+        tracing::warn!(%error, "could not keep {what}");
+    }
+}
+
+/// How long writing the message log waits for another BACKCORD that is.
+const MESSAGE_LOG_WAIT: Duration = Duration::from_secs(1);
+
+/// Another BACKCORD is still writing the message log.
+#[derive(Debug)]
+pub struct MessageLogBusy;
+
+/// Waits for the message log to be this process's to write, until the file
+/// it returns is dropped: a chat window is another BACKCORD on this folder
+/// and login. None when nothing is kept or the system can't say.
+///
+/// # Errors
+///
+/// When another has it for longer: a slow disk takes seconds to write.
+pub fn hold_message_log() -> Result<Option<std::fs::File>, MessageLogBusy> {
+    let Some(file) = message_log_file().filter(|_| keeps_files()) else {
+        return Ok(None);
+    };
+    match hold_file(&file.with_extension("lock"), MESSAGE_LOG_WAIT) {
+        Ok(held) => Ok(Some(held)),
+        Err(std::fs::TryLockError::WouldBlock) => Err(MessageLogBusy),
+        Err(std::fs::TryLockError::Error(_)) => Ok(None),
+    }
+}
+
+/// When a file was last written and its length: another one after a write.
+pub type Written = Option<(std::time::SystemTime, u64)>;
+
+/// The whole message log and its newest entries as they're on disk for this
+/// login, which tells a writing by another BACKCORD from none.
+pub fn message_log_written() -> [Written; 2] {
+    [message_log_file(), message_log_latest_file()].map(|file| printed(&mine(&file?)))
+}
+
+/// Keeps Message Logger's whole log for this login, encrypted, and deletes
+/// the newest entries kept apart, which it has; none deletes both. Whether
+/// it's kept.
+pub fn keep_message_log(log: Option<&impl Serialize>) -> bool {
+    keep_whole(
+        message_log_file(),
+        message_log_latest_file(),
+        log,
+        "the message log",
+    )
+}
+
+/// Keeps the entries logged since the whole log was last written
+/// ([`keep_message_log`]), encrypted; none deletes them.
+pub fn keep_message_log_latest(entries: Option<&impl Serialize>) {
+    keep_latest(
+        message_log_latest_file(),
+        entries,
+        "the message log's newest entries",
+    );
+}
+
+pub(super) fn send_trail_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-send-trail.json"))
+}
+
+/// Backy Scanner's Send Trail for this login: the messages this account
+/// sent while it recorded, as [`keep_send_trail`] kept them. It reads the
+/// disk, so the async side calls it off its threads.
+pub fn send_trail<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&send_trail_file()?, "the send trail")
+}
+
+/// The records added since [`send_trail_file`] was last written.
+pub(super) fn send_trail_latest_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-send-trail-latest.json"))
+}
+
+/// Send Trail's newest records, as [`keep_send_trail_latest`] kept them.
+pub fn send_trail_latest<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(
+        &send_trail_latest_file()?,
+        "the send trail's newest records",
+    )
+}
+
+/// Keeps the whole Send Trail for this login, encrypted, in place of the
+/// newest records kept apart too; none deletes both. Whether it's kept.
+pub fn keep_send_trail(trail: Option<&impl Serialize>) -> bool {
+    keep_whole(
+        send_trail_file(),
+        send_trail_latest_file(),
+        trail,
+        "the send trail",
+    )
+}
+
+/// Keeps the records added since the whole trail was last written,
+/// encrypted; none deletes them.
+pub fn keep_send_trail_latest(records: Option<&impl Serialize>) {
+    keep_latest(
+        send_trail_latest_file(),
+        records,
+        "the send trail's newest records",
+    );
+}
+
+pub(super) fn presence_lab_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-presence-lab.json"))
+}
+
+/// Backy Scanner's Presence Lab for this login, as [`keep_presence_lab`]
+/// kept it. It reads the disk, so callers read it off the async threads.
+pub fn presence_lab<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&presence_lab_file()?, "the presence lab")
+}
+
+/// What changed since [`presence_lab_file`] was last written.
+pub(super) fn presence_lab_latest_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-presence-lab-latest.json"))
+}
+
+/// What Presence Lab changed since it was last written whole, as
+/// [`keep_presence_lab_latest`] kept it.
+pub fn presence_lab_latest<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(
+        &presence_lab_latest_file()?,
+        "the presence lab's latest changes",
+    )
+}
+
+/// Keeps the whole Presence Lab for this login, encrypted, in place of what
+/// changed since too; none deletes both. Whether it's kept.
+pub fn keep_presence_lab(lab: Option<&impl Serialize>) -> bool {
+    keep_whole(
+        presence_lab_file(),
+        presence_lab_latest_file(),
+        lab,
+        "the presence lab",
+    )
+}
+
+/// Keeps what Presence Lab changed since it was last written whole,
+/// encrypted.
+pub fn keep_presence_lab_latest(changes: &impl Serialize) {
+    keep_latest(
+        presence_lab_latest_file(),
+        Some(changes),
+        "the presence lab's latest changes",
+    );
+}
+
+pub(super) fn badge_farm_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-badge-farm.json"))
+}
+
+/// BadgeFarmer's ledger for this login, as [`keep_badge_farm`] kept it. It
+/// reads the disk, so callers read it off the async threads.
+pub fn badge_farm<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&badge_farm_file()?, "BadgeFarmer's ledger")
+}
+
+/// Keeps BadgeFarmer's ledger for this login, encrypted.
+pub fn keep_badge_farm(ledger: &impl Serialize) {
+    let Some(file) = badge_farm_file() else {
+        return;
+    };
+    if let Err(error) = write_sealed(&file, ledger) {
+        tracing::warn!(%error, "could not keep BadgeFarmer's ledger");
+    }
+}
+
+pub(super) fn mutual_scanner_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-mutual-scanner.json"))
+}
+
+/// Backy Scanner's Mutual Scanner for this login, as
+/// [`keep_mutual_scanner`] kept it. It reads the disk, so callers read it
+/// off the async threads.
+pub fn mutual_scanner<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&mutual_scanner_file()?, "the mutual scanner")
+}
+
+/// What changed since [`mutual_scanner_file`] was last written.
+pub(super) fn mutual_scanner_latest_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-mutual-scanner-latest.json"))
+}
+
+/// What Mutual Scanner changed since it was last written whole, as
+/// [`keep_mutual_scanner_latest`] kept it.
+pub fn mutual_scanner_latest<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(
+        &mutual_scanner_latest_file()?,
+        "the mutual scanner's latest changes",
+    )
+}
+
+/// Keeps the whole Mutual Scanner for this login, encrypted, in place of
+/// what changed since too; none deletes both. Whether it's kept.
+pub fn keep_mutual_scanner(kept: Option<&impl Serialize>) -> bool {
+    keep_whole(
+        mutual_scanner_file(),
+        mutual_scanner_latest_file(),
+        kept,
+        "the mutual scanner",
+    )
+}
+
+/// Keeps what Mutual Scanner changed since it was last written whole,
+/// encrypted.
+pub fn keep_mutual_scanner_latest(changes: &impl Serialize) {
+    keep_latest(
+        mutual_scanner_latest_file(),
+        Some(changes),
+        "the mutual scanner's latest changes",
+    );
+}
+
+pub(super) fn scheduled_messages_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-scheduled-messages.json"))
+}
+
+/// Scheduled Messages' queue for this login, as [`keep_scheduled_messages`]
+/// kept it.
+pub fn scheduled_messages<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&scheduled_messages_file()?, "the scheduled messages")
+}
+
+/// [`scheduled_messages`], none kept being an empty queue, or none when there
+/// may be some that can't be read now.
+pub fn read_scheduled_messages<T: DeserializeOwned + Default>() -> Option<T> {
+    let read = scheduled_messages();
+    if read.is_none() && scheduled_messages_file().is_some_and(|file| unread(&mine(&file))) {
+        return None;
+    }
+    Some(read.unwrap_or_default())
+}
+
+/// Keeps Scheduled Messages' queue for this login, encrypted; none
+/// deletes the file.
+pub fn keep_scheduled_messages(queue: Option<&impl Serialize>) {
+    let Some(file) = scheduled_messages_file() else {
+        return;
+    };
+    let Some(queue) = queue else {
+        // Only a login whose files are read: without its key nothing was
+        // read, and "none" would delete what it kept.
+        let _ = delete_mine(&file);
+        return;
+    };
+    if let Err(error) = write_sealed(&file, queue) {
+        tracing::warn!(%error, "could not keep the scheduled messages");
+    }
+}
+
+/// Who has the scheduled messages of an account ([`hold_scheduled`]), or a
+/// big deletion of its own ([`crate::wipe_queue`]).
+#[derive(Debug)]
+pub enum ScheduledHold {
+    /// This process, until the file is dropped; none where the system
+    /// can't say, and then nobody is known to have them.
+    Here(Option<std::fs::File>),
+    /// Another BACKCORD on this folder.
+    Elsewhere,
+}
+
+/// Takes the scheduled messages of the account `user` for this process: of
+/// several BACKCORDs on one folder, one keeps and sends them.
+pub fn hold_scheduled(user: &str) -> ScheduledHold {
+    // The account's own, as two windows may be on two accounts.
+    match file()
+        .map(|file| file.with_file_name(format!("discord-scheduled-{}.lock", &hash(user)[..16])))
+    {
+        Some(file) => hold_now(&file),
+        None => ScheduledHold::Here(None),
+    }
+}
+
+/// Takes the lock `file` for this process if no other BACKCORD has it.
+pub(crate) fn hold_now(file: &Path) -> ScheduledHold {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let Ok(lock) = open_in_folder(&options, file) else {
+        return ScheduledHold::Here(None);
+    };
+    match lock.try_lock() {
+        Ok(()) => ScheduledHold::Here(Some(lock)),
+        Err(std::fs::TryLockError::WouldBlock) => ScheduledHold::Elsewhere,
+        Err(std::fs::TryLockError::Error(error)) => {
+            tracing::warn!(%error, "could not tell whether another BACKCORD has a file");
+            ScheduledHold::Here(None)
+        }
+    }
+}
+
+/// Keeps a file of a message Message Logger logged, encrypted, as `name`
+/// (digits and `-` alone) in its folder, or, where another account kept its
+/// own of the same message, with a number after it; the name it was kept as.
+pub fn keep_logged_file(name: &str, data: &[u8]) -> Option<String> {
+    /// The most names tried: one for each account here that logged it.
+    const NAMES: usize = 100;
+    let folder = message_log_folder().filter(|_| logged_name(name) && keeps_files())?;
+    let name = std::iter::once(name.to_owned())
+        .chain((1..NAMES).map(|more| format!("{name}-{more}")))
+        .find(|name| {
+            let file = folder.join(name);
+            !file.exists() || this_logins(&file)
+        })?;
+    let kept = write_sealed_with(&folder.join(&name), false, |sealing| {
+        sealing.write_all(data)?;
+        Ok(())
+    });
+    if let Err(error) = kept {
+        tracing::warn!(%error, "could not keep a logged message's file");
+        return None;
+    }
+    Some(name)
+}
+
+/// A file [`keep_logged_file`] kept, as it was.
+pub fn logged_file(name: &str) -> Option<Vec<u8>> {
+    let folder = message_log_folder().filter(|_| logged_name(name))?;
+    let mut data = Vec::new();
+    open_sealed(&folder.join(name))
+        .ok()?
+        .read_to_end(&mut data)
+        .ok()?;
+    Some(data)
+}
+
+/// The names of the logged files written less than `within` ago, whoever's:
+/// another BACKCORD on this folder may not have named them in the log yet.
+pub fn new_logged_files(within: Duration) -> Vec<String> {
+    let Some(folder) = message_log_folder().filter(|_| keeps_files()) else {
+        return Vec::new();
+    };
+    std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let written = entry.metadata().and_then(|kept| kept.modified());
+            written.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < within))
+        })
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
+/// A name [`keep_logged_file`] gives: no path in it.
+fn logged_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'-')
+}
+
+/// Whether `file` is sealed as the linked login's. One that can't be read
+/// now isn't known to be.
+fn this_logins(file: &Path) -> bool {
+    current_login().is_some_and(|login| sealed::owner(file).is_ok_and(|owner| owner == login))
+}
+
+/// Deletes this login's logged files not named in `kept`, then the oldest
+/// until those left take at most `size` bytes; the names of those left, or
+/// none when that can't be told now. One that can't be read now, as while an
+/// antivirus holds it, is left, or its entry would forget it and the next
+/// look delete it. Those `waiting` neither go nor count: the log on disk still
+/// names them.
+pub fn retain_logged_files(
+    kept: &std::collections::HashSet<String>,
+    waiting: &std::collections::HashSet<String>,
+    size: u64,
+) -> Option<Vec<String>> {
+    let folder = message_log_folder().filter(|_| keeps_files())?;
+    let entries = match std::fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(vec![]),
+        Err(error) => {
+            tracing::warn!(%error, "could not look at the logged messages' files");
+            return None;
+        }
+    };
+    let login = current_login()?;
+    let mut held = Vec::new();
+    let mut left = Vec::new();
+    for entry in entries {
+        // The rest of the folder isn't known.
+        let entry = entry.ok()?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if waiting.contains(&name) {
+            continue;
+        }
+        let path = entry.path();
+        match sealed::owner(&path) {
+            Ok(owner) if owner == login => {}
+            Err(error) if passing(&error) => {
+                if kept.contains(&name) {
+                    held.push(name);
+                }
+                continue;
+            }
+            // Another account's, kept with its log until it's switched back
+            // to, or damaged.
+            _ => continue,
+        }
+        if !kept.contains(&name) {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
+        match entry
+            .metadata()
+            .and_then(|metadata| Ok((metadata.modified()?, metadata.len())))
+        {
+            Ok((modified, length)) => left.push((modified, length, name, path)),
+            Err(_) => held.push(name),
+        }
+    }
+    let mut total: u64 = left.iter().map(|(_, length, ..)| length).sum();
+    left.sort();
+    let mut at = 0;
+    while total > size && at < left.len() {
+        if std::fs::remove_file(&left[at].3).is_ok() {
+            total -= left[at].1;
+        }
+        at += 1;
+    }
+    left.drain(..at);
+    let left = left.into_iter().map(|(_, _, name, _)| name);
+    Some(left.chain(held).collect())
+}
+
+/// Empties Message Logger's log for this login, and deletes what waits to go
+/// back into it ([`take_back`]) and its files: the person emptied it. Whether an
+/// empty one is in its place: with none there, another window on this log
+/// writes its own whole again, what was cleared with it. One that couldn't be
+/// written over is deleted.
+pub fn clear_message_log() -> bool {
+    if !keeps_files() {
+        return false;
+    }
+    let emptied = keep_message_log(Some(&[(); 0]));
+    {
+        let _swapping = lock(&SWAPPING);
+        let latest = message_log_latest_file().map(|file| (file, true));
+        let whole = message_log_file().map(|file| (file, !emptied));
+        for (file, gone) in [whole, latest].into_iter().flatten() {
+            let kept = gone.then(|| mine(&file));
+            for kept in beside(&file).into_iter().chain(kept) {
+                if this_logins(&kept) {
+                    delete_kept(&kept);
+                    lock(&UNREAD).remove(&kept);
+                }
+            }
+        }
+    }
+    let none = std::collections::HashSet::new();
+    retain_logged_files(&none, &none, 0);
+    emptied
+}
+
+/// What's kept whole in one file and, as it changes, only what changed since
+/// in another ([`keep_whole`], [`keep_latest`]). A BACKCORD before 1.9.9 knows
+/// the first alone, so the changes go into it as BACKCORD closes or leaves the
+/// account, and at the next start when it couldn't.
+#[derive(Clone, Copy, Debug)]
+pub enum Halves {
+    MessageLog,
+    SendTrail,
+    PresenceLab,
+    MutualScanner,
+}
+
+impl Halves {
+    /// The whole one's file and the changes'.
+    fn files(self) -> Option<[PathBuf; 2]> {
+        let (whole, latest) = match self {
+            Self::MessageLog => (message_log_file(), message_log_latest_file()),
+            Self::SendTrail => (send_trail_file(), send_trail_latest_file()),
+            Self::PresenceLab => (presence_lab_file(), presence_lab_latest_file()),
+            Self::MutualScanner => (mutual_scanner_file(), mutual_scanner_latest_file()),
+        };
+        Some([whole?, latest?])
+    }
+
+    /// Whether all this login kept in them is there as they were read, the
+    /// whole one and the changes, each of which gave something or not
+    /// (`read`): not when one is there and didn't read, whatever the reason,
+    /// nor while part waits beside to go back in ([`take_back`]).
+    pub fn all_read(self, read: [bool; 2]) -> bool {
+        self.files().is_none_or(|files| {
+            files.into_iter().zip(read).all(|(file, read)| {
+                let kept = mine(&file);
+                let known = read
+                    || match sealed::owner(&kept) {
+                        Ok(owner) => current_login().is_some_and(|login| login != owner),
+                        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+                    };
+                known && !unread(&kept) && !beside(&file).iter().any(|waiting| this_logins(waiting))
+            })
+        })
+    }
+
+    /// Whether the whole one was written after the changes, which go as it's
+    /// written: by a BACKCORD that doesn't know them, then.
+    pub fn whole_is_newer(self) -> bool {
+        let Some([whole, latest]) = self.files() else {
+            return false;
+        };
+        match (printed(&mine(&whole)), printed(&mine(&latest))) {
+            (Some((whole, _)), Some((latest, _))) => whole > latest,
+            _ => false,
+        }
+    }
+}

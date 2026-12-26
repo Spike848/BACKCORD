@@ -199,7 +199,9 @@ Changes, marked `BACKCORD port` in the source:
   shows. Only the texts that came since, or that the edges cut when the rest
   were prepared, are prepared, in a renderer of their own (`Slot::edge`); all
   are again once those are more than a third, or when a text in view changed,
-  went or moved otherwise. Texts that overlap stay together, in their order.
+  went or moved otherwise. Texts that overlap stay together, in their order;
+  one that changes under a text drawn as prepared has that one prepared with
+  it (`under`), as the edges' renderer is drawn last.
   A step that isn't whole pixels prepares all, as before. A text the last
   frame didn't draw the same is prepared with those at the edges, so a label
   whose colour changes on each frame is prepared alone, whether its list

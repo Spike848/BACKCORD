@@ -503,7 +503,8 @@ async fn picture(
                 .flatten()
         }
         Err(error) => {
-            tracing::debug!(%error, %url, "could not download a GIF");
+            let url = backcord_discord::safe_fetch::logged(url);
+            tracing::debug!(%error, url, "could not download a GIF");
             None
         }
     }

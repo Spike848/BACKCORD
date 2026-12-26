@@ -1,7 +1,8 @@
 //! RPC's WebSocket server on 127.0.0.1, the first free port of 6463 to
 //! 6472, as Discord's client serves it: discord.com's pages open invites,
 //! templates and channels here ("Open in app"), and an application's own
-//! sites, which it names in its `rpc_origins`, talk to it as a program does.
+//! sites, which it names in its `rpc_origins`, talk to it as a program does
+//! once they authenticated (`session::stranger`).
 //! See https://docs.discord.food/topics/rpc#websocket-transport.
 
 use std::net::Ipv4Addr;

@@ -9,7 +9,7 @@
 //! fade and the slide take Phoenix's times only with Phoenix animations
 //! on ([`super::motion::phoenix`]); else they're there at once. The cubes
 //! and the picture's fade always move: they cost a redraw a frame only
-//! while they show.
+//! while they show, and the cubes one of their own part alone ([`parts`]).
 //!
 //! What fades does it with the alpha of each quad or picture it draws. All
 //! of it is drawn at the frame's own time ([`super::motion::draw_time`]),
@@ -19,6 +19,7 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -30,10 +31,12 @@ use iced::{
     },
     mouse,
 };
+use iced_wgpu::swap::Shape;
 
 use super::{
     At, Hooks, Inner, Renderer, Stateless, Wrap,
     motion::{draw_time, next_frame, redraw, shown},
+    parts,
 };
 use crate::renderer::{self as window_renderer, Recording, faded};
 
@@ -108,9 +111,12 @@ struct Placeholder {
     radius: f32,
 }
 
-/// When the placeholder first showed.
+/// When the placeholder first showed, and its part of the window.
 #[derive(Default)]
-struct Since(Option<Instant>);
+struct Waits {
+    since: Option<Instant>,
+    key: parts::Key,
+}
 
 impl<M> Widget<M, Theme, Renderer> for Placeholder {
     fn size(&self) -> Size<Length> {
@@ -118,11 +124,11 @@ impl<M> Widget<M, Theme, Renderer> for Placeholder {
     }
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Since>()
+        tree::Tag::of::<Waits>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Since::default())
+        tree::State::new(Waits::default())
     }
 
     fn layout(
@@ -146,13 +152,13 @@ impl<M> Widget<M, Theme, Renderer> for Placeholder {
         viewport: &Rectangle,
     ) {
         if let Some(now) = redraw(event) {
-            let since = tree.state.downcast_mut::<Since>();
-            since.0.get_or_insert(now);
+            let waits = tree.state.downcast_mut::<Waits>();
+            waits.since.get_or_insert(now);
             // The cubes go round while it shows, with every frame of the
-            // screen, or at the pace Game Mode allows, as the flames do;
-            // scrolled out of view, they ask for none.
+            // screen, or at the pace Game Mode allows, as the flames do, and
+            // alone; scrolled out of view, they ask for none.
             if viewport.intersects(&layout.bounds()) {
-                super::each_frame(shell, event);
+                super::each_part_frame(&waits.key, shell, event);
             }
         }
     }
@@ -168,37 +174,46 @@ impl<M> Widget<M, Theme, Renderer> for Placeholder {
         _viewport: &Rectangle,
     ) {
         let now = draw_time();
-        let since = tree.state.downcast_ref::<Since>().0.unwrap_or(now);
-        let shown = shown(since, now, placeholder_fade());
+        let Waits { since, key } = tree.state.downcast_ref::<Waits>();
+        let since = since.unwrap_or(now);
+        let (ground, accent, radius) = (self.ground, self.accent, self.radius);
         let bounds = layout.bounds();
-        let faded = |color: Color| Color {
-            a: color.a * shown,
-            ..color
-        };
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds,
-                border: iced::Border::default().rounded(self.radius),
-                ..Default::default()
-            },
-            faded(self.ground),
-        );
-        let turn = now.saturating_duration_since(since).as_secs_f32() / CUBES_TURN.as_secs_f32();
-        let middle = bounds.center();
-        for (place, side) in cubes(turn) {
-            let at = Point::new(
-                middle.x + place.x - side / 2.0,
-                middle.y + place.y - side / 2.0,
-            );
-            renderer.fill_quad(
-                renderer::Quad {
-                    bounds: Rectangle::new(at, Size::new(side, side)),
-                    border: iced::Border::default().rounded(1.0),
+        // The ground, and each cube over it.
+        let shapes = move |now: Instant| {
+            let shown = shown(since, now, placeholder_fade());
+            let square = |bounds: Rectangle, radius: f32, color: Color| {
+                let quad = renderer::Quad {
+                    bounds,
+                    border: iced::Border::default().rounded(radius),
                     ..Default::default()
-                },
-                faded(self.accent),
-            );
-        }
+                };
+                let faded = Color {
+                    a: color.a * shown,
+                    ..color
+                };
+                Shape::Quad(quad, faded.into())
+            };
+            let turn =
+                now.saturating_duration_since(since).as_secs_f32() / CUBES_TURN.as_secs_f32();
+            let middle = bounds.center();
+            let [one, other] = cubes(turn).map(|(place, side)| {
+                let at = Point::new(
+                    middle.x + place.x - side / 2.0,
+                    middle.y + place.y - side / 2.0,
+                );
+                square(Rectangle::new(at, Size::new(side, side)), 1.0, accent)
+            });
+            vec![square(bounds, radius, ground), one, other]
+        };
+        parts::draw(key, renderer, shapes(now), || {
+            Rc::new(move |frame: Instant| {
+                let (now, due) = super::part_frame(frame);
+                parts::Painted {
+                    shapes: shapes(now),
+                    due: Some(due),
+                }
+            })
+        });
     }
 }
 
@@ -673,6 +688,29 @@ mod tests {
         // Between corners they're smaller, and a whole turn comes back.
         assert!(cubes(0.125)[0].1 < CUBE);
         assert_eq!(cubes(1.0)[0].0, a.0);
+    }
+
+    /// A camera on its way draws its tile again alone, frame after frame.
+    #[test]
+    fn the_cubes_go_round_with_nothing_else_drawn() {
+        use iced::window::RedrawRequest;
+
+        let tile = placeholder::<()>(Color::BLACK, Color::WHITE, 8.0);
+        let mut window = parts::rehearsal::Rehearsal::default();
+        let drawn = window.draws(tile, Size::new(160.0, 90.0), None);
+        assert_eq!(drawn.whole, RedrawRequest::Wait, "never the whole window");
+        assert!(drawn.parts.is_some());
+        let mut changed = 0;
+        for step in 1..=20 {
+            let now = drawn.now + Duration::from_millis(16) * step;
+            let (new, next) = window.frame(now).expect("no whole frame");
+            for shapes in &new {
+                changed += 1;
+                assert_eq!(shapes.len(), 3, "the ground and the two cubes");
+            }
+            assert!(next.is_some(), "round and round");
+        }
+        assert!(changed > 15, "{changed} of 20 frames moved them");
     }
 
     #[test]

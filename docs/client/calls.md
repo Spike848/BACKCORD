@@ -65,9 +65,12 @@ The call's views and what they do are in `call/`.
   state a call publishes: the ring, the glow and the voice rows read it as
   they're drawn (`call::lights::lamp`), so a change only redraws the windows
   that showed it (`call::lights::follow`), with no view built; with the GPU
-  only the rings, glows and names are painted again, unless the window also
-  shows a light in another way (a ring in two colours, a camera's own ring,
-  the voice popup, the overlay), which has it drawn whole. The tile keeps
+  only the rings (in two colours too), glows and names are painted again, in
+  Room mode's popup and the overlay as well, unless the window also shows the
+  camera of someone it lights, whose picture's corners are cut another way
+  while it's lit, which has it drawn whole: patches over the corners would
+  have every frame of every camera draw eight pictures more, to save a few
+  whole draws a second. The tile keeps
   the theme's corners. At its foot, as Phoenix's, the name sits in a pill
   of dark glass as wide as it (`tile::chip`: 32 px high, its words 16 px, 12 px in
   from the tile's edges, 8 px on one under 160 px tall), on every tile, camera and
@@ -128,7 +131,7 @@ The call's views and what they do are in `call/`.
   `widgets/tile_motion.rs`): a camera whose first frame hasn't come is a
   placeholder in the theme's raised ground with two accent cubes going
   round its middle, a turn every 1.2 s, redrawn with every frame of the
-  screen, only while it shows; its
+  screen, alone and only while it shows; its
   first frame fades in over it in 155 ms, eased out (`Video::fade_from`,
   each image's own alpha).
   The fade and the wheel's zoom are kept by the video's source

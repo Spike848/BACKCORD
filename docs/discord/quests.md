@@ -7,11 +7,12 @@ describes it, and nothing more. No progress is ever made up: a video counts
 only as far as it really played here, and a game only as Discord's own client
 would report it.
 
-Code: `backcord-discord/src/service/quests.rs` and the requests in `api.rs`;
+Code: `backcord-discord/src/service/quests.rs` and the requests in
+`api/shopping.rs`;
 `backcord-core/src/quests.rs` (what a quest is, read from Discord's JSON, and
 `VideoWatch`); `discord_text/quests.rs` (the page's asks and the heartbeat
 driver); `application/quests.rs` (the page's state); the window's
-`server_dialogs/quests.rs` and the rail's tile in `rail.rs`.
+`server_dialogs/quests.rs` and the rail's tile in `rail/items.rs`.
 
 ## The page
 

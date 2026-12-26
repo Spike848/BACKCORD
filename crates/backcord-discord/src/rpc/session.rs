@@ -26,7 +26,8 @@ use crate::{
 pub(super) enum Access {
     /// One of discord.com's pages: only to open its links here.
     Browser,
-    /// A program on this computer, or a site its application names.
+    /// A program on this computer, or a site its application names, which
+    /// may little until it authenticated ([`stranger`]).
     App,
 }
 
@@ -49,6 +50,25 @@ impl From<anyhow::Error> for Refusal {
     fn from(error: anyhow::Error) -> Self {
         Self::new(4000, error.to_string())
     }
+}
+
+/// Whether a client is a web page that isn't Discord's and hasn't
+/// authenticated: any application can name any site in its `rpc_origins`,
+/// so it isn't told whose account this is, nor who asks to join its game,
+/// and sets no activity.
+fn stranger(page: Option<&str>, authenticated: bool) -> bool {
+    !authenticated && page.is_some_and(|page| !super::web::discord_origin(page))
+}
+
+/// The user READY names: the account's, or for a [`stranger`] nobody's, of
+/// the same shape, so a page that reads it goes on.
+fn ready_user(stranger: bool, id: Option<&str>, name: Option<&str>) -> Value {
+    let (id, name) = if stranger {
+        (Some("0"), Some("user"))
+    } else {
+        (id, name)
+    };
+    json!({"id": id, "username": name, "discriminator": "0", "avatar": null, "bot": false})
 }
 
 const INVALID_COMMAND: u32 = 4002;
@@ -83,7 +103,8 @@ pub(super) struct Session {
     name: String,
     /// The web page it is, by its origin; none for a program.
     page: Option<String>,
-    /// What the token the client authenticated with allows.
+    /// Whether it authenticated, and what its token allows.
+    authenticated: bool,
     scopes: Vec<String>,
     assets: Option<Assets>,
     images: Assets,
@@ -123,6 +144,7 @@ impl Session {
             client,
             name,
             page,
+            authenticated: false,
             scopes: Vec::new(),
             assets: None,
             images: Assets::new(),
@@ -145,8 +167,11 @@ impl Session {
                 snapshot.status == crate::service::Status::Online,
                 "Discord is not connected"
             );
-            json!({"id": snapshot.user_id, "username": snapshot.account.as_ref().map(|a| a.name.as_str()),
-                "discriminator": "0", "avatar": null, "bot": false})
+            ready_user(
+                self.stranger(),
+                snapshot.user_id.as_deref(),
+                snapshot.account.as_ref().map(|a| a.name.as_str()),
+            )
         };
         transport
             .send(&json!({"cmd":"DISPATCH", "evt":"READY", "nonce":null,
@@ -241,7 +266,10 @@ impl Session {
                 INVALID_PERMISSIONS,
                 format!("{cmd} isn't allowed from this page"),
             )),
-            (Access::App, "SET_ACTIVITY") => self.set_activity(args).await,
+            (Access::App, "SET_ACTIVITY") => match self.known() {
+                Ok(()) => self.set_activity(args).await,
+                Err(refusal) => Err(refusal),
+            },
             (Access::App, "AUTHORIZE") => match self.authorize(args) {
                 Ok(answer) => {
                     self.authorizing = Some((nonce.clone(), answer));
@@ -313,6 +341,21 @@ impl Session {
             )),
         };
         Some(reply(cmd, nonce, result))
+    }
+
+    fn stranger(&self) -> bool {
+        stranger(self.page.as_deref(), self.authenticated)
+    }
+
+    /// Refuses a [`stranger`].
+    fn known(&self) -> Result<(), Refusal> {
+        if self.stranger() {
+            return Err(Refusal::new(
+                INVALID_PERMISSIONS,
+                "A web page must authenticate first",
+            ));
+        }
+        Ok(())
     }
 
     /// Whether the client authenticated with one of these scopes.
@@ -540,6 +583,7 @@ impl Session {
         {
             return Err(invalid());
         }
+        self.authenticated = true;
         self.scopes = answer["scopes"]
             .as_array()
             .map(|scopes| {
@@ -569,6 +613,10 @@ impl Session {
             _ if needs_channel => self.may(&VOICE_READ)?,
             "VOICE_SETTINGS_UPDATE" => self.may(&VOICE_READ)?,
             "VOICE_CHANNEL_SELECT" => self.may(&["rpc"])?,
+            // Leaving them needs nothing.
+            "ACTIVITY_JOIN" | "ACTIVITY_SPECTATE" | "ACTIVITY_JOIN_REQUEST" if on => {
+                self.known()?;
+            }
             "ACTIVITY_JOIN" | "ACTIVITY_SPECTATE" | "ACTIVITY_JOIN_REQUEST" => {}
             _ => {
                 return Err(Refusal::new(
@@ -898,4 +946,33 @@ async fn answered(waiting: &mut Option<(Value, Answer)>) -> (Value, Result<Strin
     };
     let answer = answer.await.unwrap_or_else(|_| Err(CLOSED.to_owned()));
     (nonce.clone(), answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_site_that_hasnt_authenticated_is_a_stranger() {
+        assert!(stranger(Some("https://fixture.example"), false));
+        assert!(stranger(Some("https://discord.com.evil.example"), false));
+        assert!(!stranger(Some("https://fixture.example"), true));
+        assert!(!stranger(Some("https://streamkit.discord.com"), false));
+        assert!(!stranger(None, false), "a program");
+    }
+
+    #[test]
+    fn a_stranger_is_told_of_nobody_in_the_same_shape() {
+        let told = ready_user(false, Some("42"), Some("alice"));
+        assert_eq!(told["id"], "42");
+        assert_eq!(told["username"], "alice");
+        let nobody = ready_user(true, Some("42"), Some("alice"));
+        assert!(!nobody.to_string().contains("42"), "{nobody}");
+        assert!(!nobody.to_string().contains("alice"), "{nobody}");
+        let keys = |user: &Value| -> Vec<String> {
+            user.as_object().expect("a user").keys().cloned().collect()
+        };
+        assert_eq!(keys(&nobody), keys(&told));
+        assert!(nobody["id"].is_string() && nobody["username"].is_string());
+    }
 }

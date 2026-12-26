@@ -198,7 +198,7 @@ out of its history (`copy_secret`).
   switch, the Voice gate, in dB, and the Voice compressor's switch (see
   [voice](../discord/voice.md#voice-limiter)); Discord's mic test (Let's check), which runs the
   gate's meter with playback and lights its notches to the level, with
-  Discord's captions (read as they're drawn), saying why it hears nothing
+  Discord's captions (read as they're drawn, each a part of its own), saying why it hears nothing
   with Visit Windows settings under Windows' own mute, and the call's deafening
   while it runs (see [Voice](../voice.md#microphone-test)); the camera's
   preview, filmed only while Test video
@@ -800,7 +800,9 @@ See [Server Boosts and gifts](../discord/README.md#server-boosts-and-gifts).
 
 ## Plugins
 
-Plugins (`pages/extras.rs`), the first page of the column's PLUGINS group,
+Plugins (`pages/extras.rs`: its cards in `extras/cards.rs`, the page in
+`extras/page.rs`, the gears' dialogs in `extras/dialogs.rs` and beside it),
+the first page of the column's PLUGINS group,
 has a card for each feature, its switch with what it does and its
 own choices under it while it's on, each kept in `layout.json`. The cards
 are in sections, in this order: Writing and sending, Messages and chat,
@@ -1405,8 +1407,10 @@ the `FunExtras` layer, over Settings.
   cookie of that run for a random path of that run, where the panel is, and
   the forms another word of the run; neither the key nor a cookie for the
   whole address goes to other programs' pages on the same computer. A new
-  start asks for the key again.
-- **Custom Plugins** (at Plugins' foot, `pages/extras.rs`): Load Plugin,
+  start asks for the key again. At most 64 connections wait for their
+  request at once: past those the oldest is closed, so a program that opens
+  many can't keep the browser out.
+- **Custom Plugins** (at Plugins' foot, `pages/extras/page.rs`): Load Plugin,
   Remove, and Install in the playground and in Plugin from URL write and
   delete the plug-in's files off the window's thread. Remove asks first, in
   the card. Meanwhile the page

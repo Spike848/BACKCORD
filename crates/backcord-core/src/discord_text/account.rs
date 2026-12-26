@@ -2120,6 +2120,7 @@ fn search_closed(
     let Ok(discord) = discord else {
         let _ = events.send(Event::ClosedFound {
             hits: Vec::new(),
+            missed: channels.len(),
             ended: true,
         });
         return;
@@ -2145,31 +2146,38 @@ fn search_closed(
                     &|| {},
                 )
                 .await;
-            let hits: Vec<ClosedHit> = match searched {
-                Ok(backcord_discord::service::Searched::Found(page)) => page
-                    .messages
-                    .iter()
-                    .map(|message| ClosedHit {
-                        channel: channel.clone(),
-                        id: message.id.clone(),
-                        author: message.author.clone(),
-                        content: message.content.clone(),
-                        at: backcord_discord::message::snowflake_ms(&message.id),
-                    })
-                    .collect(),
-                Ok(_) => Vec::new(),
+            let hits: Option<Vec<ClosedHit>> = match searched {
+                Ok(backcord_discord::service::Searched::Found(page)) => Some(
+                    page.messages
+                        .iter()
+                        .map(|message| ClosedHit {
+                            channel: channel.clone(),
+                            id: message.id.clone(),
+                            author: message.author.clone(),
+                            content: message.content.clone(),
+                            at: backcord_discord::message::snowflake_ms(&message.id),
+                        })
+                        .collect(),
+                ),
+                // Discord is still indexing it.
+                Ok(_) => None,
                 Err(error) => {
                     tracing::warn!(error = format!("{error:#}"), "could not search a closed DM");
-                    Vec::new()
+                    None
                 }
             };
             if stopped() {
                 return;
             }
-            let _ = events.send(Event::ClosedFound { hits, ended: false });
+            let _ = events.send(Event::ClosedFound {
+                missed: usize::from(hits.is_none()),
+                hits: hits.unwrap_or_default(),
+                ended: false,
+            });
         }
         let _ = events.send(Event::ClosedFound {
             hits: Vec::new(),
+            missed: 0,
             ended: true,
         });
     });

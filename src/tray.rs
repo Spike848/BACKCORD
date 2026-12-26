@@ -501,8 +501,11 @@ mod windows {
         data: NOTIFYICONDATAW,
         /// The notification area shows it.
         added: bool,
-        /// With each badge, in [`super::Badge::ALL`]'s order.
+        /// With each badge, in [`super::Badge::ALL`]'s order; null until
+        /// it's first shown, as most starts show one or two.
         icons: [HICON; 4],
+        /// How many pixels across they are.
+        size: u32,
         shown: Shown,
         chosen: super::Chosen,
     }
@@ -547,7 +550,8 @@ mod windows {
                 }
                 TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
                 let size = GetSystemMetrics(SM_CXSMICON).clamp(16, 256) as u32;
-                let icons = super::Badge::ALL.map(|badge| icon(size, badge));
+                let mut icons = [std::ptr::null_mut(); super::Badge::ALL.len()];
+                icons[super::Badge::None.index()] = icon(size, super::Badge::None);
                 let mut data = NOTIFYICONDATAW {
                     cbSize: size_of::<NOTIFYICONDATAW>() as u32,
                     hWnd: window,
@@ -568,6 +572,7 @@ mod windows {
                     data,
                     added,
                     icons,
+                    size,
                     shown: Shown::default(),
                     chosen,
                 }));
@@ -583,7 +588,12 @@ mod windows {
             let data = ICON.with_borrow_mut(|icon| {
                 let icon = icon.as_mut()?;
                 icon.shown = shown;
-                icon.data.hIcon = icon.icons[super::Badge::of(shown).index()];
+                let badge = super::Badge::of(shown);
+                let picture = &mut icon.icons[badge.index()];
+                if picture.is_null() {
+                    *picture = self::icon(icon.size, badge);
+                }
+                icon.data.hIcon = *picture;
                 Some(icon.data)
             });
             let Some(data) = data else { return };
@@ -604,7 +614,7 @@ mod windows {
         fn drop(&mut self) {
             if let Some(icon) = ICON.take() {
                 notify(NIM_DELETE, &icon.data);
-                for picture in icon.icons {
+                for picture in icon.icons.into_iter().filter(|made| !made.is_null()) {
                     // SAFETY: the pictures are this tray's, and no longer shown.
                     unsafe { DestroyIcon(picture) };
                 }

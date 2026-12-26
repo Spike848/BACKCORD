@@ -375,6 +375,10 @@ static EXIT: std::sync::Mutex<Exit> = std::sync::Mutex::new(Exit::Closed);
 /// saved. One of tens of megabytes takes a fraction of it.
 const LAST_SAVE: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// How long it waits at most for the call it was in to be left: Discord's
+/// takes a fraction of it, a Matrix one's a few web requests.
+const LAST_CALL: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub(crate) fn exit_for(exit: Exit) {
     *EXIT
         .lock()
@@ -438,7 +442,6 @@ pub fn run(
     video::install();
     swaps::install();
     frames::install();
-    fonts::install(TWEMOJI);
     EXECUTOR
         .set(runtime.block_on(async { tokio::runtime::Handle::current() }))
         .ok();
@@ -453,6 +456,8 @@ pub fn run(
     } else if restore {
         client.dispatch(Action::Restore);
     }
+    // Beside the account's files, which are being read from here on.
+    fonts::install(TWEMOJI);
     let test_size = test_size();
     let size = test_size.unwrap_or(SIZE);
     // iced calls `boot` once; the client goes into the window then. It runs
@@ -520,6 +525,8 @@ pub fn run(
         sync::keep_lost_call(&root);
     }
     save_last();
+    // The app is gone, and leaves the call on a thread of its own.
+    backcord_core::voice::finish_calls(LAST_CALL);
     // A chat window is opened again on the CPU by the main one.
     if on_the_cpu && sync::hand_on_lost_call() {
         tracing::error!("this chat window lost the GPU; the main window opens it on the CPU");
@@ -548,6 +555,7 @@ pub fn run(
 pub fn save_last() {
     status_plugins::keep_last();
     layout::flush_all();
+    layout::finish_notes();
     system_tools::finish_copy();
     chatwin::flush();
     backcord_core::backcord_discord::name_history::flush();
@@ -563,6 +571,8 @@ pub fn save_last() {
     // The account too, saved off this thread. Nobody waits for it but the
     // process.
     backcord_core::backcord_discord::cache::finish_saving(LAST_SAVE);
+    // Last, as it may wait for a busy disk.
+    backcord_core::stalking::flush();
 }
 
 /// The size the private test display asks for.

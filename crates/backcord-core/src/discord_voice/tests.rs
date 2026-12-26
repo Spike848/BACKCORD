@@ -77,6 +77,33 @@ async fn a_stream_watched_again_outlives_the_last_ones_end() {
 
 /// Back in a new gateway session, Discord watches nothing: every stream is
 /// asked for again. Resumed, only one cut off meanwhile is.
+/// What Discord said while the computer slept may be read only once the call
+/// is back: it's told apart from what comes after, also when some was missed.
+#[tokio::test]
+async fn events_from_before_the_call_came_back_are_told_apart() {
+    let (sender, mut live) = tokio::sync::broadcast::channel(4);
+    for event in 1..=2 {
+        sender.send(event).expect("heard");
+    }
+    let mut old = live.len();
+    sender.send(3).expect("heard");
+    assert_eq!(next_live(&mut live, &mut old).await, Some((1, true)));
+    assert_eq!(next_live(&mut live, &mut old).await, Some((2, true)));
+    assert_eq!(next_live(&mut live, &mut old).await, Some((3, false)));
+
+    sender.send(4).expect("heard");
+    old = live.len();
+    for event in 5..=9 {
+        sender.send(event).expect("heard");
+    }
+    assert_eq!(
+        next_live(&mut live, &mut old).await,
+        None,
+        "some were missed"
+    );
+    assert_eq!(next_live(&mut live, &mut old).await, Some((6, false)));
+}
+
 #[test]
 fn streams_are_asked_for_again_once_the_gateway_is_back() {
     for (asking, shown) in [(false, false), (true, false), (false, true), (true, true)] {

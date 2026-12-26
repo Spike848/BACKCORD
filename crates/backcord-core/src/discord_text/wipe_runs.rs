@@ -2,8 +2,8 @@
 //! runs start one after another, stop, and keep what they have left.
 //!
 //! One BACKCORD at a time runs an account's job, and a Stop in any window
-//! ends it: it deletes the run's file, which the run looks for every
-//! [`LOOK`] (`backcord_discord::wipe_queue`). The core calls
+//! ends it: it deletes the run's file and leaves a mark, which the run looks
+//! for every [`LOOK`] (`backcord_discord::wipe_queue`). The core calls
 //! [`Runs::stop`] itself, beside the command it sends, as a command waits
 //! while the backend starts again.
 
@@ -97,6 +97,11 @@ impl Runs {
         }
         if !keep {
             self.files.clear(user);
+            // One going on in another window hears of it, also when its
+            // file couldn't be written.
+            if self.list().is_empty() {
+                self.files.tell_stop(user);
+            }
         }
     }
 
@@ -135,6 +140,7 @@ impl Runs {
     /// disk already, and was stopped meanwhile if it isn't any more.
     pub(super) fn begin(&self, user: &str, queue: &impl Serialize, resumed: bool, stop: &Stop) {
         stop.kept.store(resumed, Ordering::Relaxed);
+        self.files.forget_stop(user);
         self.save(user, Some(queue), stop);
     }
 
@@ -170,11 +176,13 @@ impl Runs {
         }
     }
 
-    /// Stops the run if another window deleted its file.
+    /// Stops the run if another window deleted its file, or says so.
     pub(super) fn look(&self, user: &str, stop: &Stop) {
         let _saving = self.saving();
-        if stop.kept.load(Ordering::Relaxed) && !self.files.kept(user) {
+        let gone = stop.kept.load(Ordering::Relaxed) && !self.files.kept(user);
+        if gone || self.files.told_stop(user) {
             stop.tell();
+            self.files.forget_stop(user);
         }
     }
 
@@ -257,6 +265,29 @@ mod tests {
         let late = Stop::default();
         there.begin("1", &[1], true, &late);
         assert!(late.told());
+    }
+
+    /// With a full disk the run has no file: another window's Stop reaches
+    /// it all the same, and doesn't touch the next one.
+    #[test]
+    fn a_run_that_could_not_be_kept_hears_another_windows_stop() {
+        let folder = tempfile::tempdir().unwrap();
+        let (here, _) = runs(&folder);
+        let (there, _) = runs(&folder);
+        let stop = here.join();
+        there.stop("1", false);
+        here.begin("1", &[1], false, &stop);
+        here.look("1", &stop);
+        assert!(!stop.told(), "an old stop isn't for it");
+        stop.kept.store(false, Ordering::Relaxed);
+        there.stop("1", false);
+        here.look("1", &stop);
+        assert!(stop.told());
+        here.leave(&stop);
+        let next = here.join();
+        here.begin("1", &[1], false, &next);
+        here.look("1", &next);
+        assert!(!next.told());
     }
 
     #[test]

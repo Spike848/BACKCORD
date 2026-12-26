@@ -19,6 +19,10 @@ share and no tests: `preview` and `start` make the window, `interact` runs a
 simulator over it, and `shows`, `present`, `last` and `right_click` find and
 click what it draws.
 
+The call's tests and Settings' are too many for one file: `calls.rs` and
+`settings.rs` hold what their files share (`in_call`, `open`, `stored`), and
+`calls_tiles.rs`, `settings_voice.rs` and the others named so take a theme each.
+
 What to know when writing one:
 
 - Tests find widgets by their text or their id, as iced has no accessible

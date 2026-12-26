@@ -156,7 +156,8 @@ fn fastest() -> Option<String> {
         .ok()?;
     runtime.block_on(async {
         let answer = client.get(LIST).send().await.ok()?;
-        let answer: Value = serde_json::from_slice(&answer.bytes().await.ok()?).ok()?;
+        let read = backcord_discord::file_fetch::read(answer, 4 * 1024 * 1024);
+        let answer: Value = serde_json::from_slice(&read.await.ok()?).ok()?;
         let mut asked = tokio::task::JoinSet::new();
         for host in listed(&answer) {
             let client = client.clone();

@@ -57,7 +57,7 @@ off should cost nothing: no timer, no request, no redraw
    `mod <name>;` in `lib.rs`.
 4. Add its line to `plugin_batches!`, where its cards should show. The tools'
    cards come right before Small Tools' and the purges' right before
-   Automation's (`plugin_cards` in `extras.rs`). The names of its two maps
+   Automation's (`plugin_cards` in `extras/cards.rs`). The names of its two maps
    are saved in `layout.json`: never change them once released, and add them
    to `tests/plugin_batches.rs`, which holds them.
 

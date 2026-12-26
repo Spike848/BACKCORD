@@ -411,27 +411,22 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .iter()
         .filter(|person| prefs.users.shows(&person.speaking))
     {
-        let (live, light) = (theme.live, person.speaking.clone());
-        let face = container(ctx.avatar(
+        // Their ring round their avatar, drawn again alone as they speak.
+        let across = size + 4.0;
+        let ring =
+            backcord_iced_kit::tile::Ring::new(2.0, across / 2.0, Some((theme.live, theme.live)))
+                .lamp(crate::call::lights::lamp(&person.speaking));
+        let avatar = ctx.avatar(
             person.avatar.as_deref(),
             &person.user,
             size,
             size / 2.0,
             1.0,
-        ))
-        .padding(2)
-        .style(move |_| container::Style {
-            border: Border {
-                color: if crate::call::lights::drawn(&light) {
-                    live
-                } else {
-                    Color::TRANSPARENT
-                },
-                width: 2.0,
-                radius: (size / 2.0 + 2.0).into(),
-            },
-            ..container::Style::default()
-        });
+        );
+        let face = iced::widget::stack![
+            container(ring).width(across).height(across),
+            container(avatar).padding(2),
+        ];
         let mut line = row![face].spacing(8).align_y(Alignment::Center);
         if prefs.names.shows(&person.speaking) {
             line = line.push(

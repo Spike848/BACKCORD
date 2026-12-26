@@ -1,7 +1,7 @@
 //! The links in the emails Discord sends around signing in and account
 //! recovery, and what each carries: the token that goes to its endpoint in
-//! `api.rs`. Discord's own client opens them: `/authorize-ip` (a login from
-//! a new location), `/one-time-login` (a login without a password),
+//! `api/sign_in.rs`. Discord's own client opens them: `/authorize-ip` (a login
+//! from a new location), `/one-time-login` (a login without a password),
 //! `/reset` (a forgotten password), `/revert` (an email that was changed)
 //! and `/report-review` (asking for a second look at a report). The token is
 //! in the fragment (`#token=...`) or the query (`?token=...`). See

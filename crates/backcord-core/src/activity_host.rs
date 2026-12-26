@@ -655,8 +655,8 @@ impl Bridge {
             2 => {
                 tracing::info!(
                     application = %self.launch.application,
-                    code = %payload["code"],
-                    message = %payload["message"],
+                    code = %printable(&payload["code"].to_string(), 40),
+                    message = %printable(&payload["message"].to_string(), 400),
                     "an Activity asked to close"
                 );
                 deliver(None);
@@ -700,13 +700,9 @@ impl Bridge {
         let launch = &self.launch;
         // The page's console errors, which SCRIPT already answered.
         if cmd == "CAPTURE_LOG" && payload["nonce"].is_null() {
-            let line: String = args["message"]
-                .as_str()
-                .unwrap_or_default()
-                .chars()
-                .take(400)
-                .collect();
-            tracing::info!(application = %launch.application, %line, "an Activity's console");
+            let line = printable(args["message"].as_str().unwrap_or_default(), 400);
+            // An Activity can write there without end.
+            tracing::debug!(application = %launch.application, %line, "an Activity's console");
             return;
         }
         tracing::info!(application = %launch.application, command = ?cmd, "an Activity asked");
@@ -1034,9 +1030,33 @@ impl Drop for Bridge {
     }
 }
 
+/// What a page wrote, for the log: at most `most` characters, with a space
+/// for each that breaks a line, drives a terminal or shows nothing.
+fn printable(text: &str, most: usize) -> String {
+    text.chars()
+        .take(most)
+        .map(|c| {
+            if c.is_control() || crate::links::hidden(c) || matches!(c, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_page_logs_is_one_short_line() {
+        assert_eq!(
+            printable("a\n2026 ERROR fake\u{1b}[31m\u{202e}b\u{2028}c", 400),
+            "a 2026 ERROR fake [31m b c"
+        );
+        assert_eq!(printable(&"è".repeat(500), 400).chars().count(), 400);
+    }
 
     #[test]
     fn reads_the_location_and_the_code() {

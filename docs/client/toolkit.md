@@ -39,7 +39,10 @@ asks for its next frame through `swaps::asks`; one that holds its child's
 redraws back runs it within `iced_runtime::pictures::without`. A widget whose
 own quads or pictures move (Flaming buttons, the eyes' glow, Backy, a super
 reaction's ring, the typing line, the Dynamic Island's glow, a ringing call's
-pulse, what plays' bar, a field's caret, the rings of those speaking) draws them with `widgets::parts` of the kit,
+pulse, what plays' bar, a song's on a profile, a field's caret, the rings of
+those speaking, the microphone's level in the input menu and in Voice's
+settings, a flowing name's letters, the bones of what loads, a camera's cubes)
+draws them with `widgets::parts` of the kit,
 and they're replaced the same way; Animated Background's shader is given its
 new time (`swaps::drew_shader`). A part must paint as many shapes of the same
 kinds each time, what doesn't show transparent, or the window is drawn whole;
@@ -48,8 +51,10 @@ that changes by itself is a part too: `widgets::part_text` reads its words on a
 timer, and `widgets::told_text` only as whoever changes them asks the window
 for its pictures (`pictures::ask`), as the title bar's readout does. The same
 words present nothing. Words of another width lay the window out again, unless
-the text keeps room for its widest (`room_for`) or takes all there is
-(`filling`). `widgets::live_text`, which may borrow from the view, has the
+the text keeps room for its widest (`room_for`), for as many figures as it
+shows, whichever they are (`figures`, the call timers; `leading` has the text
+at that room's left), or takes all there is (`filling`). Its colour may be read
+with its words (`part_ink`). `widgets::live_text`, which may borrow from the view, has the
 window drawn whole each time. A part due
 within half a frame of the screen goes with the frame being made. So does a
 picture due up to 6 ms later (`swaps::EARLY`), once its frame is decoded and

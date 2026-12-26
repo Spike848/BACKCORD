@@ -54,6 +54,10 @@ pub struct MassActions {
     pub query: String,
     pub searching: bool,
     pub found: Vec<ClosedHit>,
+    /// The search ended, and how many of the DMs it couldn't look in: one
+    /// Discord hasn't indexed yet isn't one without such words.
+    pub searched: bool,
+    pub missed: usize,
 }
 
 /// A message found in a closed DM.
@@ -145,7 +149,10 @@ impl Application {
                     dialog.confirm = None;
                 }
             }
-            MassInput::Query(query) => dialog.query = query,
+            MassInput::Query(query) => {
+                dialog.query = query;
+                dialog.searched = false;
+            }
             MassInput::Search => {
                 let query = dialog.query.trim().to_owned();
                 let channels = dialog.package.clone().unwrap_or_default();
@@ -154,6 +161,8 @@ impl Application {
                 }
                 dialog.searching = true;
                 dialog.found.clear();
+                dialog.searched = false;
+                dialog.missed = 0;
                 return vec![Effect::Backend(Command::Discord(
                     DiscordCommand::SearchClosed { channels, query },
                 ))];
@@ -264,12 +273,15 @@ impl Application {
         vec![]
     }
 
-    /// Some of what searching the closed DMs found, and whether it ended.
-    pub(super) fn closed_found(&mut self, hits: Vec<ClosedHit>, ended: bool) {
+    /// Some of what searching the closed DMs found, how many more of them it
+    /// couldn't look in, and whether it ended.
+    pub(super) fn closed_found(&mut self, hits: Vec<ClosedHit>, missed: usize, ended: bool) {
         if let Some(dialog) = self.state.mass_actions.as_mut() {
             dialog.found.extend(hits);
+            dialog.missed += missed;
             if ended {
                 dialog.searching = false;
+                dialog.searched = true;
             }
         }
     }
@@ -289,6 +301,8 @@ impl Application {
                 dialog.query = was.query;
                 dialog.searching = was.searching;
                 dialog.found = was.found;
+                dialog.searched = was.searched;
+                dialog.missed = was.missed;
             }
             dialog.ended = Some((done, failed));
             self.state.mass_actions = Some(dialog);

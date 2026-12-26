@@ -75,8 +75,44 @@ pub fn main_of(root: &Path) -> Option<&Path> {
         .flatten()
 }
 
+/// App Lock's settings in `root`. Damaged ones are read as the window there
+/// will put them back, so the password still opens it: from Startup
+/// Integrity Check's copy or the last start's, with what was noted since
+/// over it. Only a lock is taken from there: a copy without one may be older
+/// than the password.
 fn kept_in(root: &Path) -> io::Result<Kept> {
-    layout_file::peek(root).map(|layout| Kept::of(&layout))
+    let read = layout_file::peek(root);
+    // Lost, the file comes back from Startup Integrity Check's copy alone.
+    let lost = read.is_ok() && matches!(root.join(LAYOUT).try_exists(), Ok(false));
+    let damaged = matches!(&read, Err(error) if error.kind() == io::ErrorKind::InvalidData);
+    if !lost && !damaged {
+        return read.map(|layout| Kept::of(&layout));
+    }
+    let object = |bytes: Vec<u8>| {
+        serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .filter(Value::is_object)
+    };
+    let put_back = crate::startup_integrity::verified_copy(root, LAYOUT)
+        .and_then(object)
+        .or_else(|| {
+            let last = damaged.then(|| std::fs::read(root.join(LAST)).ok())?;
+            last.and_then(object)
+        })
+        .map(|mut layout| {
+            let noted = std::fs::read(root.join(NOTED)).ok().and_then(object);
+            if let Some(Value::Object(noted)) = noted {
+                for (key, value) in noted {
+                    layout[key.as_str()] = value;
+                }
+            }
+            Kept::of(&layout)
+        })
+        .filter(Kept::armed);
+    match put_back {
+        Some(kept) => Ok(kept),
+        None => read.map(|layout| Kept::of(&layout)),
+    }
 }
 
 /// Whether `folder`, whose settings aren't a layout, ever had a password:
@@ -126,6 +162,8 @@ pub fn over(root: &Path, usual: &[PathBuf]) -> Option<Over> {
                 });
             }
             Ok(_) => root = main,
+            // Whether or not it had a password: the main window, which
+            // repairs them, opens this one.
             Err(error) => {
                 tracing::warn!(%error, "the main window's App Lock can't be read; this one starts locked");
                 return Some(Over {
@@ -219,6 +257,13 @@ struct Tries {
     until: u64,
 }
 
+fn keep_tries(folder: &Path, tries: Tries) -> io::Result<()> {
+    let bytes = serde_json::to_vec(&tries).map_err(io::Error::other)?;
+    let beside = folder.join(format!("{TRIES}.tmp"));
+    std::fs::write(&beside, bytes)?;
+    std::fs::rename(&beside, folder.join(TRIES))
+}
+
 fn tries(folder: &Path) -> Tries {
     std::fs::read(folder.join(TRIES))
         .ok()
@@ -227,12 +272,23 @@ fn tries(folder: &Path) -> Tries {
 }
 
 /// How long until `folder`'s App Lock takes a password again, if it waits:
-/// never longer than its wait, whatever became of the clock.
+/// never longer than its wait, whatever became of the clock. Where the clock
+/// was set back since, that wait begins now and is kept so, or it would
+/// begin again at every look and the right password never be taken.
 pub fn wait_left(folder: &Path) -> Option<Duration> {
     let tries = tries(folder);
-    let left = tries.until.checked_sub(crate::clock::now_ms())?;
+    let now = crate::clock::now_ms();
+    let left = Duration::from_millis(tries.until.checked_sub(now)?);
     let longest = wait_after(tries.failures)?;
-    Some(Duration::from_millis(left).min(longest)).filter(|left| !left.is_zero())
+    if left > longest {
+        let until = now.saturating_add(u64::try_from(longest.as_millis()).unwrap_or(u64::MAX));
+        if let Err(error) = keep_tries(folder, Tries { until, ..tries }) {
+            tracing::warn!(%error, "App Lock's wait can't be set right by the clock");
+            // It can't be waited out, so the right password is taken now.
+            return None;
+        }
+    }
+    Some(left.min(longest)).filter(|left| !left.is_zero())
 }
 
 /// Counts a wrong password for `folder`'s App Lock, on top of those it has
@@ -244,14 +300,7 @@ pub fn count_try(folder: &Path, known: u32) -> u32 {
     let wait = wait_after(failures).unwrap_or_default();
     let until =
         crate::clock::now_ms().saturating_add(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX));
-    let kept = serde_json::to_vec(&Tries { failures, until })
-        .map_err(io::Error::other)
-        .and_then(|bytes| {
-            let beside = folder.join(format!("{TRIES}.tmp"));
-            std::fs::write(&beside, bytes)?;
-            std::fs::rename(&beside, folder.join(TRIES))
-        });
-    if let Err(error) = kept {
+    if let Err(error) = keep_tries(folder, Tries { failures, until }) {
         tracing::warn!(%error, "a wrong App Lock password is counted only until BACKCORD ends");
     }
     failures
@@ -322,14 +371,43 @@ mod tests {
         keep(&usual[0], "{broken");
         assert!(over(&other, &usual).is_none(), "never set");
         std::fs::write(usual[0].join(LAST), LOCKED).expect("written");
-        assert!(over(&other, &usual).expect("shut").set.is_none());
-        std::fs::remove_file(usual[0].join(LAST)).expect("gone");
+        assert_eq!(
+            hash(over(&other, &usual)).as_deref(),
+            Some("a"),
+            "the last copy's password opens it"
+        );
+        std::fs::write(usual[0].join(LAST), r#"{"app_lock":false}"#).expect("written");
+        assert!(over(&other, &usual).is_none(), "turned off");
+        // Set, or set anew, since that copy.
+        std::fs::write(usual[0].join(NOTED), LOCKED).expect("written");
+        assert_eq!(hash(over(&other, &usual)).as_deref(), Some("a"));
+        std::fs::remove_file(usual[0].join(NOTED)).expect("gone");
         keep(&usual[0], r#"{"app_lock_password_hash":"a","#);
+        assert!(
+            over(&other, &usual).expect("shut").set.is_none(),
+            "an older copy without a lock opens nothing"
+        );
+        std::fs::remove_file(usual[0].join(LAST)).expect("gone");
         assert!(over(&other, &usual).expect("shut").set.is_none());
         // There, but not a file that reads.
         std::fs::remove_file(usual[0].join(LAYOUT)).expect("gone");
         std::fs::create_dir(usual[0].join(LAYOUT)).expect("in its place");
         assert!(over(&other, &usual).expect("shut").set.is_none());
+    }
+
+    /// The window puts the integrity check's copy back over a lost file, and
+    /// locks: so must what goes by its lock.
+    #[test]
+    fn a_lost_file_goes_by_the_integrity_checks_copy() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let usual = [folder.path().join("usual")];
+        let other = folder.path().join("other");
+        keep(&usual[0], LOCKED);
+        crate::startup_integrity::back_up(&usual[0], LAYOUT).expect("copied");
+        std::fs::remove_file(usual[0].join(LAYOUT)).expect("gone");
+        assert_eq!(hash(over(&other, &usual)).as_deref(), Some("a"));
+        crate::startup_integrity::forget(&usual[0], LAYOUT);
+        assert!(over(&other, &usual).is_none(), "a new folder's");
     }
 
     #[test]
@@ -395,6 +473,9 @@ mod tests {
         )
         .expect("written");
         assert_eq!(wait_left(folder), Some(Duration::from_secs(15)));
+        // And that wait runs out: it isn't begun again at each look.
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(wait_left(folder).is_some_and(|left| left < Duration::from_secs(15)));
         forget_tries(folder);
         assert_eq!(wait_left(folder), None);
         assert_eq!(count_try(folder, 0), 1);

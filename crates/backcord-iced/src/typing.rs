@@ -32,6 +32,7 @@ use iced_wgpu::swap::Shape;
 use crate::{
     app::Message,
     fonts::MEDIUM,
+    swaps::{Source, Step},
     widgets::{
         At, Hooks, Inner, Wrap,
         parts::{self, Painted},
@@ -303,27 +304,15 @@ impl Widget<Message, Theme, Renderer> for Emojis<'_> {
         if !self.plays || !layout.bounds().intersects(viewport) {
             return;
         }
-        // They're painted alone while each is one picture: an animated one's
-        // next frame has the window drawn whole, and their wave with it.
-        let still = self
-            .pictures
-            .iter()
-            .all(|picture| matches!(picture, EmojiFace::Still(_)));
-        if self.animation != TypingAnimation::None {
-            let next = crate::video::next_frame(*now);
-            if still {
-                parts::asks(&state.key, shell, *now, next);
-            } else {
-                shell.request_redraw_at(next);
+        // They're painted alone, the animated ones' frames with their wave.
+        let mut next = wave_due(self.animation, *now);
+        for picture in &self.pictures {
+            if let EmojiFace::Moving(moving) = picture {
+                next = sooner(next, moving.step(layout.position(), viewport, *now));
             }
         }
-        for picture in &self.pictures {
-            if let EmojiFace::Moving(moving) = picture
-                && let Some(due) =
-                    crate::piece::Moving::redraw(moving, layout.position(), viewport, *now)
-            {
-                shell.request_redraw_at(due);
-            }
+        if let Some(due) = next {
+            parts::asks(&state.key, shell, *now, window::RedrawRequest::At(due));
         }
     }
 
@@ -354,15 +343,56 @@ impl Widget<Message, Theme, Renderer> for Emojis<'_> {
         let (animation, bounds, clip) = (self.animation, layout.bounds(), *viewport);
         let shapes = emojis_at(&faces, animation, bounds, clip, turned);
         parts::draw(&state.key, renderer, shapes, || {
+            let frames: Vec<Option<Rc<dyn Source>>> = self
+                .pictures
+                .iter()
+                .map(|picture| match picture {
+                    EmojiFace::Still(_) => None,
+                    EmojiFace::Moving(moving) => moving.frames(),
+                })
+                .collect();
             Rc::new(move |now| {
                 let turned = degrees(crate::video::loop_time(now), EMOJIS_WAVE);
+                let mut due = wave_due(animation, now);
+                let mut faces = faces.clone();
+                for (face, frames) in faces.iter_mut().zip(&frames) {
+                    let Some(frames) = frames else {
+                        continue;
+                    };
+                    match frames.step(now) {
+                        Step::Next(next) => due = sooner(due, next),
+                        Step::Whole => {
+                            return Painted {
+                                shapes: Vec::new(),
+                                due: None,
+                            };
+                        }
+                    }
+                    if let Some(frame) = frames.shown() {
+                        *face = Some(frame);
+                    }
+                }
                 Painted {
                     shapes: emojis_at(&faces, animation, bounds, clip, turned),
-                    due: parts::due(now, crate::video::next_frame(now)),
+                    due,
                 }
             })
         });
     }
+}
+
+/// When emojis that move as `animation` says, drawn at `now`, are drawn
+/// next; never for those that stand.
+fn wave_due(animation: TypingAnimation, now: Instant) -> Option<Instant> {
+    if animation == TypingAnimation::None {
+        return None;
+    }
+    parts::due(now, crate::video::next_frame(now))
+}
+
+/// The earlier of the two, if either is.
+fn sooner(one: Option<Instant>, other: Option<Instant>) -> Option<Instant> {
+    one.into_iter().chain(other).min()
 }
 
 /// The emojis whose pictures are there, in `bounds` and shown within `clip`,
@@ -665,6 +695,67 @@ mod tests {
             assert!(next.is_some(), "they go on");
         }
         assert!(drawn(TypingAnimation::None).is_none());
+    }
+
+    /// Several animated emojis play, waving or standing, with nothing else of
+    /// the window drawn.
+    #[test]
+    fn animated_emojis_play_with_no_whole_frame() {
+        use iced::Point;
+
+        use crate::{animated::Players, widgets::parts::rehearsal::Rehearsal};
+        let gif = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testing/fixtures/gifs/hello.gif"
+        );
+        let picture = |side: u32| {
+            let gif = std::path::Path::new(gif);
+            let picture = backcord_core::chat::decode_picture_at(gif, side, side);
+            std::sync::Arc::new(picture.expect("decoded"))
+        };
+        let pictures = [picture(60), picture(40)];
+        let size = Size::new(EMOJI, EMOJI);
+        let within = Rectangle::with_size(Size::new(100.0, 40.0));
+        for animation in [TypingAnimation::Wave, TypingAnimation::None] {
+            let players = Players::default();
+            players.begin();
+            let moving = pictures.each_ref().map(|picture| {
+                let at = Rectangle::with_size(size);
+                players.animated(picture, size, at, true).forever()
+            });
+            players.end();
+            // Each has its first frame, made on another thread.
+            let started = Instant::now();
+            while moving.iter().any(|moving| moving.frame().is_none()) {
+                for moving in &moving {
+                    let _ = moving.step(Point::ORIGIN, &within, Instant::now());
+                }
+                assert!(started.elapsed() < Duration::from_secs(5), "they came");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let emojis = Emojis {
+                pictures: moving.map(EmojiFace::Moving).into(),
+                animation,
+                plays: true,
+            };
+            let mut window = Rehearsal::default();
+            let drawn = window.draws(emojis, within.size(), None);
+            assert_eq!(drawn.whole, window::RedrawRequest::Wait);
+            assert!(drawn.parts.is_some(), "they ask for their next frame");
+            let mut frames = [(); 2].map(|()| std::collections::HashSet::new());
+            let started = Instant::now();
+            while frames.iter().any(|seen| seen.len() < 3) {
+                let (new, next) = window.frame(Instant::now()).expect("no whole frame");
+                assert!(next.is_some(), "they go on");
+                for shape in new.iter().flat_map(|shapes| shapes.iter().enumerate()) {
+                    if let (at, Shape::Image(image, ..)) = shape {
+                        frames[at].insert(image.handle.id());
+                    }
+                }
+                assert!(started.elapsed() < Duration::from_secs(5), "each plays");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 
     #[test]

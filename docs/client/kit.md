@@ -275,8 +275,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   reads as it's drawn (a meter) and a line of text read so (a clock),
   each drawn again every so often while it's in view, with no message; a
   gauge asked for more than ten times a second, with every frame of the
-  screen (`widgets::each_frame`, which also moves the fires and a flowing
-  name).
+  screen (`widgets::each_frame`; `each_part_frame` moves the fires and a
+  flowing name so, each alone).
   `Rows::measured` lays rows out at their content's height and hands the
   heights that differ to the app with no message, apart from those below
   the view of someone reading earlier messages. `Rows::push_gliding` and
@@ -318,7 +318,7 @@ and the app uses them with its one `Message`, so nothing is mapped:
   which the voice list's speaking avatars use too) and its glow
   (`style::glows`), both shown only while their `tile::Lamp` is lit, which
   is asked as they're drawn, and told whether they're painted again alone
-  (`widgets::parts`), as all but a ring in two colours are, chips at its corners, `glass_button`s over the video
+  (`widgets::parts`), as they are where the GPU draws, chips at its corners, `glass_button`s over the video
   and `pill`s.
 - `viewer::Viewer`: something shown large over the whole window on a
   ground (a title bar with its buttons and a `subtitle`, the content
@@ -348,7 +348,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   that loads, in place of a blank or a spinner (messages, a profile's
   tabs, the member list). A soft light passes over the bones while they're
   in view, for 20 seconds at most, a new shade in each of the screen's frames
-  (a few a second in Game Mode); with Reduce motion they're still.
+  (a few a second in Game Mode), each bone drawn again alone
+  (`widgets::parts`); with Reduce motion they're still.
 - `widgets::motion`'s clock: what moves by `motion`, `come`, `ghost`,
   `blend`, `turn`, `skeleton`, `rail_motion`, `tile_motion`, `flames`,
   `Rows`, `marquee`, `Autoscroll` or a list's wheel, a smooth caret and a

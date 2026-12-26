@@ -7,11 +7,11 @@ does: a **Shop** row under Friends and Requests at the top of the DM list.
 
 | Layer | File |
 | --- | --- |
-| Discord's API and its answers | `crates/backcord-discord/src/shop.rs`, `api.rs` (`shop_catalog`, `orbs_balance`, `payment_sources`, `purchase_preview`, `purchase`, `redeem_orbs`, `gift_recipient`), `service.rs` (`shop`, `buy`, `redeem_orbs`) |
+| Discord's API and its answers | `crates/backcord-discord/src/shop.rs`, `api/shopping.rs` (`shop_catalog`, `orbs_balance`, `payment_sources`, `purchase_preview`, `purchase`, `redeem_orbs`, `gift_recipient`), `service/shopping.rs` (`shop`, `buy`, `redeem_orbs`) |
 | The core's commands and answers | `crates/backcord-core/src/chat/shop.rs` (`ShopAsk`, `ShopAnswer`), `discord_text/shop.rs` |
 | The Shop's state | `crates/backcord-core/src/application/shop.rs` (`AppState::shop`, `ShopInput`) |
 | The screen, details and checkout | `crates/backcord-iced/src/shop.rs` |
-| Tests | `backcord-discord/tests/fake_server/account.rs` (`buys_from_the_shop_once_at_the_price_it_showed`), `application/tests/shop.rs` (the pictures in view kept while it shows; the catalog read ahead; the moving versions), `backcord-discord/src/cache.rs` (the kept catalog's expiry), `backcord-iced/src/pictures.rs` and `animated.rs` (thrifty players and their reels; players resting out of view), `backcord-iced/src/tests/shop.rs` (only the cards in view built, and playing; a card's picture made once and kept through filters; the checkout's words inside it in a narrow window, in English and Italian); the fake Discord's `--- Shop ---` section in `testing/fake_discord.ts`, whose `POST /_control/shop-large?delay=MS` makes it sell 240 products with moving pictures and `GET /_control/shop-pictures` lists the pictures in the order they were asked for |
+| Tests | `backcord-discord/tests/fake_server/account.rs` (`buys_from_the_shop_once_at_the_price_it_showed`), `application/tests/shop.rs` (the pictures in view kept while it shows; the catalog read ahead; the moving versions), `backcord-discord/src/cache/pickers.rs` (the kept catalog's expiry), `backcord-iced/src/pictures.rs` and `animated.rs` (thrifty players and their reels; players resting out of view), `backcord-iced/src/tests/shop.rs` (only the cards in view built, and playing; a card's picture made once and kept through filters; the checkout's words inside it in a narrow window, in English and Italian); the fake Discord's `--- Shop ---` section in `testing/fake_discord.ts`, whose `POST /_control/shop-large?delay=MS` makes it sell 240 products with moving pictures and `GET /_control/shop-pictures` lists the pictures in the order they were asked for |
 
 ## What it reads
 

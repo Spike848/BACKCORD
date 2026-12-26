@@ -393,6 +393,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     crate::layout::store(app.client.root(), "app_lock_after", after);
                 }
             }
+            crate::layout::keep_lock(app.client.root());
             Task::none()
         }
         // The main window's is turned off there.
@@ -402,6 +403,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if known {
                 app.layout.prefs.app_lock = Some(false);
                 crate::layout::store(app.client.root(), "app_lock", false);
+                crate::layout::keep_lock(app.client.root());
             }
             wait
         }

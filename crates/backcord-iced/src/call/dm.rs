@@ -81,8 +81,9 @@ pub fn dm_panel_height(app: &App, below_header: f32) -> f32 {
 pub fn dm_call_view(app: &App) -> Option<Element<'_, Message>> {
     let room = dm_call_shown(app)?;
     // The banners show under the header too, as the stage's size has them.
-    let below_header =
-        app.window.height - crate::header::HEIGHT - 1.0 - crate::banners::height(app.ctx());
+    let width = crate::conversation::chat_right(app) - crate::free_layout::left_width(&app.layout);
+    let banners = crate::banners::height(app.ctx(), width);
+    let below_header = app.window.height - crate::header::HEIGHT - 1.0 - banners;
     let height = dm_panel_height(app, below_header);
     let body = if crate::call::stage::voice_here(app) {
         crate::call::stage::call_panel(app)

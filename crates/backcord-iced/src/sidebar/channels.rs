@@ -1255,6 +1255,7 @@ impl<'a> super::View<'a> {
         {
             face = face.push(
                 crate::call::dock::call_clock(started)
+                    .figures()
                     .size(12)
                     .color(faded(theme.muted, opacity)),
             );

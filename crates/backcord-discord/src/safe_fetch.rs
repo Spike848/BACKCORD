@@ -42,11 +42,22 @@ pub fn public(address: IpAddr) -> bool {
         }
         IpAddr::V6(v6) => {
             let parts = v6.segments();
-            // An IPv4 address inside: mapped, or a network with IPv6 alone
-            // reaching IPv4 sites through NAT64.
-            if v6.to_ipv4_mapped().is_some() || parts[..6] == [0x0064, 0xff9b, 0, 0, 0, 0] {
-                let [a, b] = parts[6].to_be_bytes();
-                let [c, d] = parts[7].to_be_bytes();
+            // An IPv4 address inside, which the request may end at: mapped,
+            // the old "compatible" form (`::a.b.c.d`), a network with IPv6
+            // alone reaching IPv4 sites through NAT64, or 6to4.
+            let inside = if v6.to_ipv4_mapped().is_some()
+                || parts[..6] == [0, 0, 0, 0, 0, 0]
+                || parts[..6] == [0x0064, 0xff9b, 0, 0, 0, 0]
+            {
+                Some((parts[6], parts[7]))
+            } else if parts[0] == 0x2002 {
+                Some((parts[1], parts[2]))
+            } else {
+                None
+            };
+            if let Some((high, low)) = inside {
+                let [a, b] = high.to_be_bytes();
+                let [c, d] = low.to_be_bytes();
                 return public(IpAddr::from([a, b, c, d]));
             }
             !(v6.is_loopback()
@@ -55,6 +66,8 @@ pub fn public(address: IpAddr) -> bool {
                 || (parts[0] & 0xfe00) == 0xfc00
                 || (parts[0] & 0xffc0) == 0xfe80
                 || (parts[0] & 0xffc0) == 0xfec0
+                // Teredo: a tunnel to someone's computer, never a site's.
+                || (parts[0] == 0x2001 && parts[1] == 0)
                 || (parts[0] == 0x2001 && parts[1] == 0x0db8)
                 || (parts[0] == 0x0064 && parts[1] == 0xff9b))
         }
@@ -66,6 +79,51 @@ pub fn public(address: IpAddr) -> bool {
 /// an address without one.
 pub fn ascii_host(address: &str) -> Option<String> {
     Url::parse(address).ok()?.host_str().map(str::to_owned)
+}
+
+/// What the log says of a picture's or a file's address: its host and what
+/// it is, never the address itself. An attachment's is signed, so whoever
+/// reads the log could open it, and an embed's names the page it came from.
+pub fn logged(address: &str) -> String {
+    /// Discord's CDN's folders.
+    const KINDS: [&str; 20] = [
+        "app-assets",
+        "app-icons",
+        "assets",
+        "attachments",
+        "avatar-decoration-presets",
+        "avatars",
+        "badge-icons",
+        "banners",
+        "channel-icons",
+        "clan-badges",
+        "discovery-splashes",
+        "embed",
+        "emojis",
+        "ephemeral-attachments",
+        "external",
+        "guilds",
+        "icons",
+        "role-icons",
+        "splashes",
+        "stickers",
+    ];
+    let Some(url) = Url::parse(address)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+    else {
+        return "no web address".to_owned();
+    };
+    let host = url.host_str().unwrap_or_default();
+    let discords = ["discordapp.com", "discordapp.net", "discord.com"]
+        .iter()
+        .any(|own| host == *own || host.strip_suffix(own).is_some_and(|sub| sub.ends_with('.')));
+    let folder = url.path_segments().and_then(|mut parts| parts.next());
+    let kind = KINDS
+        .into_iter()
+        .find(|kind| discords && folder == Some(*kind))
+        .unwrap_or("other");
+    format!("{host} ({kind})")
 }
 
 /// Whether `url` may be asked for, as far as it says itself: its host is a
@@ -232,6 +290,11 @@ mod tests {
             "::ffff:10.0.0.1",
             "64:ff9b::10.0.0.1",
             "64:ff9b:1::1",
+            "::10.0.0.1",
+            "::127.0.0.1",
+            "2002:7f00:1::1",
+            "2002:c0a8:101::1",
+            "2001:0:4136:e378:8000:63bf:3f57:fefe",
         ] {
             assert!(!public(private.parse().unwrap()), "{private}");
         }
@@ -240,8 +303,32 @@ mod tests {
             "2606:4700::1111",
             "::ffff:140.82.112.6",
             "64:ff9b::140.82.112.6",
+            "2002:8c52:7006::1",
+            "2001:4860:4860::8888",
         ] {
             assert!(public(out.parse().unwrap()), "{out}");
+        }
+    }
+
+    #[test]
+    fn the_log_has_an_addresss_host_and_kind_alone() {
+        for (address, said) in [
+            (
+                "https://cdn.discordapp.com/attachments/1/2/secret.png?ex=a&is=b&hm=c",
+                "cdn.discordapp.com (attachments)",
+            ),
+            (
+                "https://images-ext-1.discordapp.net/external/h4sh/https/private.example/a.png",
+                "images-ext-1.discordapp.net (external)",
+            ),
+            (
+                "https://me:pass@files.example/attachments/x?key=1#y",
+                "files.example (other)",
+            ),
+            ("file:///home/me/face.png", "no web address"),
+            ("", "no web address"),
+        ] {
+            assert_eq!(logged(address), said);
         }
     }
 

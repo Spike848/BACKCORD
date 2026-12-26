@@ -154,6 +154,69 @@ pub fn slept_through(before: Look, now: Look) -> bool {
     since.saturating_sub(awake) >= LONG_SLEEP
 }
 
+/// What a call that comes back muted after a sleep says.
+pub const BACK_MUTED: &str = "The computer went to sleep. You're back in the call, muted.";
+
+/// How long it says so, unless unmuted sooner.
+pub const BACK_MUTED_SAID: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Notices that the computer slept through a call whose connection comes
+/// back on its own (a Matrix one), and what the call then says.
+#[derive(Debug)]
+pub struct SleepWatch {
+    looked: Look,
+    /// It slept, and the call hasn't said so for long enough yet.
+    tells: bool,
+    /// Since when the call says so.
+    said: Option<std::time::Instant>,
+}
+
+impl SleepWatch {
+    /// Watches from now on.
+    pub fn begin() -> Self {
+        Self {
+            looked: look(),
+            tells: false,
+            said: None,
+        }
+    }
+
+    /// Whether the computer slept a minute or more since last asked.
+    pub fn slept(&mut self) -> bool {
+        self.slept_by(look())
+    }
+
+    fn slept_by(&mut self, now: Look) -> bool {
+        let slept = slept_through(std::mem::replace(&mut self.looked, now), now);
+        if slept {
+            self.tells = true;
+            self.said = None;
+        }
+        slept
+    }
+
+    /// What the call says of it: that it's back, once `connected`, for as
+    /// long as it's `muted` and a minute at most.
+    pub fn says(&mut self, connected: bool, muted: bool) -> Option<&'static str> {
+        self.says_at(connected, muted, std::time::Instant::now())
+    }
+
+    fn says_at(
+        &mut self,
+        connected: bool,
+        muted: bool,
+        now: std::time::Instant,
+    ) -> Option<&'static str> {
+        self.tells &= muted;
+        if !self.tells || !connected {
+            return None;
+        }
+        let since = *self.said.get_or_insert(now);
+        self.tells = now.saturating_duration_since(since) < BACK_MUTED_SAID;
+        self.tells.then_some(BACK_MUTED)
+    }
+}
+
 /// The sleep the tests pretended, in milliseconds.
 static PRETENDED: AtomicU64 = AtomicU64::new(0);
 
@@ -490,6 +553,35 @@ mod tests {
         };
         assert!(after(3600, 1) && after(60, 0));
         assert!(!after(3600, 3600) && !after(20, 1) && !after(0, 1));
+    }
+
+    #[test]
+    fn a_call_slept_through_says_its_back_muted_once_connected_for_a_minute() {
+        let seconds = std::time::Duration::from_secs;
+        let mut watch = SleepWatch {
+            looked: (seconds(100), seconds(50)),
+            tells: false,
+            said: None,
+        };
+        let now = std::time::Instant::now();
+        assert!(!watch.slept_by((seconds(110), seconds(60))), "awake");
+        assert_eq!(watch.says_at(true, true, now), None);
+        assert!(watch.slept_by((seconds(3710), seconds(61))));
+        assert!(!watch.slept_by((seconds(3715), seconds(66))), "said once");
+        assert_eq!(watch.says_at(false, true, now), None, "not back yet");
+        let back = now + seconds(20);
+        assert_eq!(watch.says_at(true, true, back), Some(BACK_MUTED));
+        assert_eq!(
+            watch.says_at(true, true, back + seconds(59)),
+            Some(BACK_MUTED)
+        );
+        assert_eq!(watch.says_at(true, true, back + seconds(60)), None);
+        assert_eq!(watch.says_at(true, true, back + seconds(61)), None);
+        // Unmuted, it's no longer so, nor muted again.
+        assert!(watch.slept_by((seconds(9000), seconds(70))));
+        assert_eq!(watch.says_at(true, true, back), Some(BACK_MUTED));
+        assert_eq!(watch.says_at(true, false, back), None);
+        assert_eq!(watch.says_at(true, true, back), None);
     }
 
     #[test]

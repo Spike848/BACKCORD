@@ -271,7 +271,7 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   at the size they come.
   A still picture (JPEG, or a WebP or PNG that says it doesn't move) decodes
   as soon as it's downloaded, its file written meanwhile, and until that ends
-  whoever asks for it gets it from memory (`keep_picture` in `cache.rs`, up to
+  whoever asks for it gets it from memory (`keep_picture` in `cache/pictures.rs`, up to
   8 MiB at once). One that moves waits for its file, as its frames are read
   from there.
   Files of 64 KiB or less go in `small/`, the rest in `large/`, each with
@@ -745,7 +745,7 @@ BACKCORD is back, rather than showing an error.
   `:__:` and `:_name_:` too (`parse_among`), nor in the plain text of quotes
   and notifications (`chat::held_names`), where a name's own marks are
   escaped (`Names::render`). A tag in code, or after a backslash, shows as typed
-  (`read_tags` in `backcord-discord/src/message.rs`). Headings (`#` to `###`),
+  (`read_tags` in `backcord-discord/src/message/text.rs`). Headings (`#` to `###`),
   subtext (`-# `), quotes (`> ` lines, or `>>> ` and the rest) and code fenced
   by three backticks are blocks that `blocks.rs` in `backcord-core` splits out
   by Discord's rules, read from its web client, before anything else changes

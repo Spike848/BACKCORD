@@ -20,12 +20,15 @@ pub const LAST: &str = "layout.json.last";
 /// antivirus, may hold it for a moment: it's tried again before that's an
 /// error.
 pub fn bytes_on_disk(root: &Path) -> io::Result<Option<Vec<u8>>> {
+    bytes_of(&root.join(LAYOUT))
+}
+
+fn bytes_of(path: &Path) -> io::Result<Option<Vec<u8>>> {
     const TRIES: u32 = 5;
     const BETWEEN: Duration = Duration::from_millis(20);
-    let path = root.join(LAYOUT);
     let mut tried = 1;
     loop {
-        match std::fs::read(&path) {
+        match std::fs::read(path) {
             Ok(bytes) => return Ok(Some(bytes)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) if tried >= TRIES => return Err(error),
@@ -39,14 +42,13 @@ pub fn bytes_on_disk(root: &Path) -> io::Result<Option<Vec<u8>>> {
 
 /// A data folder's settings, only read: an empty layout for a missing
 /// file, and [`io::ErrorKind::InvalidData`] for one that isn't a layout,
-/// which stays where it is.
+/// which stays where it is. What was noted since is read as stubbornly: it
+/// may be a password just set.
 pub fn peek(root: &Path) -> io::Result<Value> {
     let bytes = bytes_on_disk(root)?.unwrap_or_else(|| b"{}".to_vec());
     let mut layout = object(&bytes)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "layout.json isn't a layout"))?;
-    let noted = std::fs::read(root.join(NOTED))
-        .ok()
-        .and_then(|bytes| object(&bytes));
+    let noted = bytes_of(&root.join(NOTED))?.and_then(|bytes| object(&bytes));
     if let Some(Value::Object(noted)) = noted {
         for (key, value) in noted {
             layout[key.as_str()] = value;

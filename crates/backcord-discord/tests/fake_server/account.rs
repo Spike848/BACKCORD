@@ -1862,7 +1862,19 @@ async fn opens_links_and_authorizes_apps_over_websocket_rpc() {
         "https://fixture.example",
     )
     .await;
-    assert_eq!(receive(&mut app).await.unwrap()["evt"], "READY");
+    // The page isn't told whose account this is until it authenticates, and
+    // sets no activity.
+    let ready = receive(&mut app).await.unwrap();
+    assert_eq!(ready["evt"], "READY");
+    assert_eq!(ready["data"]["user"]["id"], "0");
+    assert_eq!(ready["data"]["user"]["username"], "user");
+    for early in [
+        json!({"cmd":"SET_ACTIVITY","nonce":"e1","args":{"pid":1,"activity":{"details":"x"}}}),
+        json!({"cmd":"SUBSCRIBE","evt":"ACTIVITY_JOIN_REQUEST","nonce":"e2"}),
+    ] {
+        let refused = command(&mut app, early).await;
+        assert_eq!(refused["data"]["code"], 4006, "{refused}");
+    }
     let unauthenticated = command(
         &mut app,
         json!({"cmd":"GET_SELECTED_VOICE_CHANNEL","nonce":"3"}),
@@ -1885,6 +1897,12 @@ async fn opens_links_and_authorizes_apps_over_websocket_rpc() {
         authenticated["data"]["user"]["id"].as_str(),
         snapshot.user_id.as_deref()
     );
+    let cleared = command(
+        &mut app,
+        json!({"cmd":"SET_ACTIVITY","nonce":"5b","args":{"pid":1,"activity":null}}),
+    )
+    .await;
+    assert!(cleared["evt"].is_null(), "{cleared}");
     let selected = command(
         &mut app,
         json!({"cmd":"GET_SELECTED_VOICE_CHANNEL","nonce":"6"}),

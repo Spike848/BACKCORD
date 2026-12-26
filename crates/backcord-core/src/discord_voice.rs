@@ -81,6 +81,27 @@ fn slept_since(looked: Look) -> bool {
     slept_through(looked, look())
 }
 
+/// The next event, and whether it's one of the `old` that were waiting when
+/// the call came back after a sleep: they tell of the call before it.
+async fn next_live<T: Clone>(
+    live: &mut tokio::sync::broadcast::Receiver<T>,
+    old: &mut usize,
+) -> Option<(T, bool)> {
+    use tokio::sync::broadcast::error::RecvError;
+    match live.recv().await {
+        Ok(event) => {
+            let before = *old > 0;
+            *old = old.saturating_sub(1);
+            Some((event, before))
+        }
+        Err(RecvError::Lagged(missed)) => {
+            *old = old.saturating_sub(usize::try_from(missed).unwrap_or(usize::MAX));
+            None
+        }
+        Err(RecvError::Closed) => None,
+    }
+}
+
 /// How long a call the computer slept through has to come back: less than its
 /// connection waits to be told where to go (`call_connection.rs`).
 const WAKE_GRACE: Duration = Duration::from_secs(80);
@@ -92,9 +113,9 @@ const WAKE_CALL: Duration = Duration::from_secs(10);
 /// How long after a failed try to come back the next one is.
 const WAKE_RETRY: Duration = Duration::from_secs(5);
 /// How long the call says it's back muted, unless unmuted sooner.
-const WAKE_SAID: Duration = Duration::from_secs(60);
+const WAKE_SAID: Duration = crate::clock::BACK_MUTED_SAID;
 /// What it says.
-const BACK_MUTED: &str = "The computer went to sleep. You're back in the call, muted.";
+const BACK_MUTED: &str = crate::clock::BACK_MUTED;
 
 /// A call the computer slept through, until it's back.
 struct Waking {
@@ -1456,6 +1477,8 @@ pub(crate) async fn call(
         let mut looked = look();
         // The computer slept through the call, which isn't back yet.
         let mut woke: Option<Waking> = None;
+        // Events from before the call came back after that, still unread.
+        let mut old_events = 0;
         // Since when the call says it's back muted.
         let mut back_said: Option<std::time::Instant> = None;
         loop {
@@ -2547,7 +2570,7 @@ pub(crate) async fn call(
                     }
                     snapshots.send_replace(state.clone());
                 }
-                Ok(event) = live.recv(), if following.is_none() => match event {
+                Some((event, old)) = next_live(&mut live, &mut old_events), if following.is_none() => match event {
                     Live::SoundboardSounds { guild, sounds } => soundboard.set_server(guild, sounds),
                     Live::SoundboardSound(sound) => soundboard.changed(sound),
                     Live::SoundboardSoundDeleted { guild, sound } => soundboard.deleted(&guild, &sound),
@@ -2624,8 +2647,9 @@ pub(crate) async fn call(
                     }
                     // Someone such as a moderator disconnected this account:
                     // the call ends now, not once the connection drops. After a
-                    // sleep it's Discord giving up on the sleeper instead.
-                    Live::VoiceLeft { guild: left } if left == guild && woke.is_none() => {
+                    // sleep it's Discord giving up on the sleeper instead,
+                    // which may be read only once the call is back.
+                    Live::VoiceLeft { guild: left } if left == guild && woke.is_none() && !old => {
                         // Said before the loop saw to the sleep.
                         if slept_since(looked) {
                             continue;
@@ -2773,7 +2797,11 @@ pub(crate) async fn call(
                             on_server.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&server.endpoint);
                             dropped = false;
                             moving = Moving::default();
-                            if woke.take().is_some() && state.muted && alarm_said.is_none() {
+                            let slept = woke.take().is_some();
+                            if slept {
+                                old_events = live.len();
+                            }
+                            if slept && state.muted && alarm_said.is_none() {
                                 state.warning = Some(BACK_MUTED.to_owned());
                                 back_said = Some(std::time::Instant::now());
                             }

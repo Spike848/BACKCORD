@@ -923,6 +923,22 @@ fn follow(
         .then_some((by, edges))
 }
 
+/// BACKCORD port: whether one of the texts at `edges`, which are in order and
+/// drawn after all the others, belongs under one of those: a label that
+/// changes in a window that's still, with other letters over it.
+fn under(marks: &[Option<Mark>], edges: &[usize]) -> bool {
+    edges.iter().any(|&at| {
+        marks[at].is_some_and(|mark| {
+            // Rows that only touch don't overlap, whatever rounding says.
+            let area = mark.area.shrink(ROUNDING);
+            marks.iter().enumerate().skip(at + 1).any(|(over, other)| {
+                other.is_some_and(|other| other.area.intersects(&area))
+                    && edges.binary_search(&over).is_err()
+            })
+        })
+    })
+}
+
 /// BACKCORD port: a group's texts wholly in `seen`, and the others. Texts
 /// that overlap, as a name's outline and its letters do, stay together, so
 /// they're still drawn in their order. One the last frame didn't draw the
@@ -1085,6 +1101,7 @@ fn plan(
         && kept.since == since
         && let Some((by, edges)) = follow(&kept.whole, text, &marks, seen)
         && edges.len() * 3 <= text.len()
+        && !under(&marks, &edges)
         && !(place.roomy && arrived(kept, text, &marks, &edges, seen))
     {
         return (Plan::Moved { by, edges }, marks);
@@ -2094,6 +2111,54 @@ mod tests {
             split(&marks, &[true, true, false, true, true], seen, true),
             (vec![], vec![0, 1, 2, 3, 4], vec![])
         );
+    }
+
+    /// BACKCORD port: a text that changes under another one stays under it,
+    /// and from the next frame on is prepared with it alone.
+    #[test]
+    fn a_text_that_changes_stays_under_the_one_over_it() {
+        let rows: Vec<_> = (0..12).map(|_| words("aa", 14.0)).collect();
+        let over = words("aa", 14.0);
+        let at = |paragraph: &Paragraph, y: f32| Text::Paragraph {
+            paragraph: paragraph.downgrade(),
+            position: Point::new(8.0, y),
+            color: Color::WHITE,
+            clip_bounds: Rectangle::INFINITE,
+            transformation: Transformation::IDENTITY,
+        };
+        // The label is the third row; what lies over it is drawn last.
+        let window = |label: &Paragraph, y: f32| {
+            let mut text = scrolled(&rows, list(), 0.0);
+            text[2] = at(label, y);
+            text.push(at(&over, 300.0));
+            text
+        };
+        let labels: Vec<_> = (0..5).map(|_| words("bb", 14.0)).collect();
+        let mut kept = None;
+        // Changing beside it, it's alone but for the first row, which is
+        // at the layer's edge.
+        for label in &labels[..3] {
+            let _ = frame(&mut kept, &window(label, 80.0), list());
+        }
+        let text = window(&labels[3], 80.0);
+        let (beside, _) = plan(kept.as_ref(), &text, list(), SINCE);
+        assert_eq!(
+            beside,
+            Plan::Moved {
+                by: (0, 0),
+                edges: vec![0, 2]
+            }
+        );
+        // Then under it.
+        let text = window(&labels[3], 305.0);
+        let (first, _) = plan(kept.as_ref(), &text, list(), SINCE);
+        let Plan::Split { edges, .. } = first else {
+            panic!("the one over it was left under: {first:?}");
+        };
+        assert_eq!(edges, vec![0, 2, 12]);
+        let _ = frame(&mut kept, &text, list());
+        let text = window(&labels[4], 305.0);
+        assert_eq!(frame(&mut kept, &text, list()), 3);
     }
 
     /// Lines, 100 of them, and their height.

@@ -17,6 +17,7 @@ use std::{
 use backcord_discord::{
     marked::{ChannelMarks, MarkedChannel, MarkedServer},
     ready::{Access, PRIVATE},
+    safe_fetch::logged,
     service::{Conversation, Discord, Snapshot, VoiceMember},
 };
 #[cfg(feature = "discord")]
@@ -2415,7 +2416,7 @@ impl PictureLoads {
             .await
         {
             Some(kept) => {
-                tracing::trace!(url = %pending.url, bytes = kept.len(), "read a Discord picture from cache");
+                tracing::trace!(url = %logged(&pending.url), bytes = kept.len(), "read a Discord picture from cache");
                 (kept, Some(reading))
             }
             None => {
@@ -2440,7 +2441,7 @@ impl PictureLoads {
                     Ok(data) => {
                         if pending.events().is_some() {
                             tracing::debug!(
-                                url = %pending.url,
+                                url = %logged(&pending.url),
                                 bytes = data.len(),
                                 ms = asked.elapsed().as_millis() as u64,
                                 "downloaded a picture shown"
@@ -2464,7 +2465,7 @@ impl PictureLoads {
             }
         };
         if pending.events().is_none() {
-            tracing::debug!(url = %pending.url, bytes = data.len(), "prefetched a picture");
+            tracing::debug!(url = %logged(&pending.url), bytes = data.len(), "prefetched a picture");
             return;
         }
         let buffer = match buffer {
@@ -2517,7 +2518,7 @@ impl PictureLoads {
         match decoded {
             Ok(Some(picture)) => pending.show(picture),
             _ => {
-                tracing::info!(url = %pending.url, bytes = data_len, "could not decode a Discord picture");
+                tracing::info!(url = %logged(&pending.url), bytes = data_len, "could not decode a Discord picture");
                 locked(&self.failed).insert(pending.url.clone());
             }
         }
@@ -2727,9 +2728,9 @@ async fn download(
                     locked(backoff).failed(started, Instant::now());
                 }
                 if retryable && tries < PICTURE_TRIES {
-                    tracing::debug!(%error, %url, tries, "will download a Discord picture again");
+                    tracing::debug!(%error, url = %logged(url), tries, "will download a Discord picture again");
                 } else {
-                    tracing::info!(%error, %url, "could not download a Discord picture");
+                    tracing::info!(%error, url = %logged(url), "could not download a Discord picture");
                     return Err(!retryable);
                 }
             }

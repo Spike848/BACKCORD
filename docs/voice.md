@@ -273,6 +273,13 @@ desktop apps), and maybe in use by another app otherwise. Choosing another camer
 same way, after the old one closes. Listing the cameras looks at the devices
 once, rather than once for each camera listed.
 
+After the computer slept for a minute or more, a Matrix call that goes on is
+muted, as a [Discord one](discord/voice.md), with the camera off and deafened
+left as it was (`clock::SleepWatch`, looked at on each turn of the call, so
+within five seconds of waking), and the dock says so for a minute or until
+unmuted. One that ended meanwhile starts muted when joined again
+(`call::mute_after_sleep`).
+
 In a Matrix call, BACKCORD publishes the camera to LiveKit as a simulcast VP8
 track, asking for 1280×720, so each receiver can take the layer its tile needs.
 Each picture goes to WebRTC through `capture_i420`, a BACKCORD patch to

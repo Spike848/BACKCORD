@@ -939,6 +939,8 @@ pub enum Event {
     },
     ClosedFound {
         hits: Vec<crate::application::ClosedHit>,
+        /// How many of the DMs couldn't be looked in.
+        missed: usize,
         ended: bool,
     },
     /// Whether Discord took a [`DiscordCommand::RemoveFromGroup`] or

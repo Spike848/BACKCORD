@@ -43,6 +43,8 @@ use backcord_discord::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::runtime::{Busy, Working};
+
 /// How long after Discord connects a presence heard of someone with none
 /// known only notes it: those a session starts with tell nothing.
 pub const SETTLE_MS: u64 = 15_000;
@@ -1231,8 +1233,18 @@ static LAST: Mutex<Option<Weak<Snapshot>>> = Mutex::new(None);
 static ME: Mutex<Option<String>> = Mutex::new(None);
 /// Counts the entries written, so the page reads the logs again only then.
 static VERSION: AtomicU64 = AtomicU64::new(0);
+/// The entries waiting for the writer, for [`flush`].
+static ENTRIES: Busy = Busy::new();
 /// The writer's line, started with the first entry.
-static WRITER: Mutex<Option<mpsc::Sender<(PathBuf, Entry)>>> = Mutex::new(None);
+static WRITER: Mutex<Option<mpsc::Sender<(PathBuf, Entry, Working)>>> = Mutex::new(None);
+
+/// Waits as BACKCORD ends for the log entries on their way to the disk, a
+/// second at most: the writer's thread would end with it.
+pub fn flush() {
+    if !ENTRIES.wait(std::time::Duration::from_secs(1)) {
+        tracing::warn!("Stalking's last log entries took too long to write");
+    }
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -1424,10 +1436,11 @@ fn keep(out: Out) {
     };
     let mut writer = lock(&WRITER);
     let sender = writer.get_or_insert_with(|| {
-        let (sender, written) = mpsc::channel::<(PathBuf, Entry)>();
+        let (sender, written) = mpsc::channel::<(PathBuf, Entry, Working)>();
         std::thread::spawn(move || {
             static NO_KEY: Once = Once::new();
-            for (folder, entry) in written {
+            // Each counts as written once its turn here ends.
+            for (folder, entry, _writing) in written {
                 // Never in the clear instead.
                 let Some(key) = LogKey::kept() else {
                     NO_KEY.call_once(|| {
@@ -1444,7 +1457,7 @@ fn keep(out: Out) {
         sender
     });
     for entry in out.logs {
-        let _ = sender.send((folder.clone(), entry));
+        let _ = sender.send((folder.clone(), entry, ENTRIES.begin()));
     }
 }
 

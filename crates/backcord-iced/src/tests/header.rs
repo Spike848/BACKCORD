@@ -1111,6 +1111,38 @@ fn a_site_whose_letters_pass_for_anothers_asks_even_unmasked() {
     assert!(app.leaving.is_none(), "trusted by that name");
 }
 
+/// With Block unsafe links off, an address with a login in it and another
+/// program's link open once asked; on, both are refused with no question.
+#[test]
+fn a_login_and_another_programs_link_ask_with_block_unsafe_links_off() {
+    use crate::dialogs::Event;
+    use backcord_core::{hardening::set_block_unsafe_links, links::labelled};
+    let (mut app, _folder) = preview();
+    let login = "https://discord.com@evil.example/";
+    let steam = labelled("Play", "steam://run/1");
+    set_block_unsafe_links(false);
+    let _ = crate::links::follow_link(&mut app, login, iced::Point::ORIGIN);
+    assert_eq!(app.leaving.as_deref(), Some(login), "asked unmasked");
+    assert!(shows(&app, "Trust evil.example links from now on"));
+    let _ = app.update(Message::Dialog(Event::Leave(false)));
+    let _ = crate::links::follow_link(&mut app, &steam, iced::Point::ORIGIN);
+    assert_eq!(app.leaving.as_deref(), Some("steam://run/1"));
+    assert!(shows(&app, "steam:"));
+    assert!(!shows(&app, "Trust steam: links from now on"));
+    let _ = app.update(Message::Dialog(Event::TrustSite));
+    let _ = app.update(Message::Dialog(Event::Leave(true)));
+    assert!(app.layout.trusted_domains.is_empty(), "names no site");
+    // One of BACKCORD's own from a stranger opens nothing and asks nothing.
+    let own = labelled("Copy", "backcord:copy/x");
+    let _ = crate::links::follow_link(&mut app, &own, iced::Point::ORIGIN);
+    assert!(app.leaving.is_none());
+    set_block_unsafe_links(true);
+    for link in [login, steam.as_str()] {
+        let _ = crate::links::follow_link(&mut app, link, iced::Point::ORIGIN);
+        assert!(app.leaving.is_none(), "refused at once: {link}");
+    }
+}
+
 /// Tab goes to a Filters dialog's list, and among the choices it opens.
 #[test]
 fn tab_reaches_the_choices_of_the_filters_dialog() {

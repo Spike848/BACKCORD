@@ -22,18 +22,54 @@ pub fn shows(text: &str, dest: &str) -> bool {
 }
 
 /// The address a masked link marked with [`LEAVE`] goes to, when it's one
-/// BACKCORD opens.
+/// BACKCORD may open: with Block unsafe links off, also one with a login in it
+/// or another program's, but never one of BACKCORD's own.
 pub fn masked(link: &str) -> Option<&str> {
-    link.strip_prefix(LEAVE).filter(|link| openable(link))
+    link.strip_prefix(LEAVE)
+        .filter(|link| !owned(link) && crate::hardening::link_refusal(link, false).is_none())
+}
+
+/// Whether `link` is one of BACKCORD's own, which only BACKCORD writes.
+fn owned(link: &str) -> bool {
+    scheme(link).eq_ignore_ascii_case("backcord")
+}
+
+/// What `link` starts with, as `https` or `steam`; empty without any.
+pub fn scheme(link: &str) -> &str {
+    link.trim().split_once(':').map_or("", |(scheme, _)| scheme)
+}
+
+/// Whether `link` is a web page's, whatever else is in it.
+pub fn web(link: &str) -> bool {
+    let scheme = scheme(link);
+    scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+}
+
+/// Whether a web address has a name or password before its site, as
+/// `https://discord.com@evil.example`, which goes to `evil.example`.
+pub fn has_login(link: &str) -> bool {
+    web(link)
+        && link.split_once(':').is_some_and(|(_, rest)| {
+            rest.trim_start_matches(['/', '\\'])
+                .split(['/', '?', '#'])
+                .next()
+                .is_some_and(|authority| authority.contains('@'))
+        })
 }
 
 /// Where something of a stranger's wording that opens `url` leads, such as
 /// an app's button or an embed's title: `url` marked to ask first, as a
 /// masked link does, unless `label` is that address or it's Discord's own.
+/// One BACKCORD never opens stays as it is, and is refused when clicked.
 pub fn labelled(label: &str, url: &str) -> String {
+    let asks = || {
+        crate::hardening::link_refusal(url, false).is_none()
+            && !shows(label, url)
+            && !scheme(url).eq_ignore_ascii_case("discord")
+            && !(openable(url) && discords(url))
+    };
     // Nothing of a stranger's is one of BACKCORD's own links.
-    let own = url.starts_with("backcord:");
-    if own || (openable(url) && !shows(label, url) && !discords(url)) {
+    if owned(url) || asks() {
         format!("{LEAVE}{url}")
     } else {
         url.to_owned()
@@ -734,6 +770,37 @@ mod tests {
         assert_eq!(labelled("App", "discord://-/apps"), "discord://-/apps");
         // One of BACKCORD's own links does nothing from a stranger.
         assert_eq!(masked(&labelled("Copy", "backcord:copy/x")), None);
+        assert_eq!(masked(&labelled("Copy", "BACKCORD:copy/x")), None);
+        // A login before the site, and other programs' links, ask too: with
+        // Block unsafe links off they open.
+        for url in [
+            "https://discord.com@evil.example/",
+            "https://me@discord.com/",
+            "steam://run/1",
+            "mailto:a@b.example",
+        ] {
+            assert_eq!(masked(&labelled("Rules", url)), Some(url));
+            assert!(!asks(url, url), "{url} is shown in full");
+        }
+        // What never opens isn't asked about.
+        for url in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "C:\\x.exe",
+            "https://evil.example/\u{202e}moc",
+        ] {
+            assert_eq!(labelled("Rules", url), url);
+            assert_eq!(masked(&format!("{LEAVE}{url}")), None);
+        }
+    }
+
+    #[test]
+    fn a_login_in_a_web_address_is_found() {
+        assert!(has_login("https://discord.com@evil.example/"));
+        assert!(has_login("HTTP://a:b@evil.example"));
+        assert!(has_login("https:a@evil.example"));
+        assert!(!has_login("https://example.com/a@b?c=@d#@e"));
+        assert!(!has_login("mailto:a@b.example"));
     }
 
     #[test]

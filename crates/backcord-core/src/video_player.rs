@@ -1199,6 +1199,14 @@ const CUT: f64 = 0.95;
 /// The shape of its Kaiser window: 80 dB down past the cut.
 const KAISER: f64 = 8.0;
 
+/// Input frames for each output frame of sound at `rate`. A file can say any
+/// rate, up to billions, and the filter's size and the output's go with it:
+/// past those sound has, it's taken as the nearest, and plays wrong rather than
+/// fill the memory.
+fn step(rate: u32) -> f64 {
+    f64::from(rate.clamp(1_000, 768_000)) / f64::from(RATE)
+}
+
 /// Turns sound of any rate and channels into [`RATE`] stereo, through a
 /// windowed sinc filter, which keeps music's treble where drawing lines between
 /// the samples dulled it and added pitches of its own. Sound at [`RATE`]
@@ -1220,7 +1228,7 @@ impl Resampler {
     pub(crate) fn new(rate: u32, channels: usize) -> Self {
         Self {
             channels,
-            step: f64::from(rate) / f64::from(RATE),
+            step: step(rate),
             input: Vec::new(),
             position: 0.0,
             filter: Vec::new(),
@@ -1261,7 +1269,7 @@ impl Resampler {
     /// Takes sound at `rate` with `channels` from now on, as a file's
     /// decoder can change them partway.
     pub(crate) fn follow(&mut self, rate: u32, channels: usize) {
-        let step = f64::from(rate) / f64::from(RATE);
+        let step = step(rate);
         if rate > 0 && step != self.step {
             self.step = step;
             self.filter.clear();
@@ -1357,6 +1365,17 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    #[test]
+    fn a_rate_no_sound_has_doesnt_fill_the_memory() {
+        let mut fast = Resampler::new(i32::MAX as u32, 1);
+        fast.run(&[0.5; 64]);
+        assert!(fast.filter.len() < 1_000_000, "{}", fast.filter.len());
+        let mut slow = Resampler::new(48_000, 1);
+        slow.follow(1, 1);
+        assert!(slow.run(&[0.5; 1024]).len() < 200_000);
+        assert_eq!(step(48_000), 1.0);
+    }
 
     #[test]
     fn resamples_to_48_khz_stereo() {

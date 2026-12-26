@@ -254,7 +254,8 @@ Each part of the window has its module:
   `switcher` (with `palette`, the command palette's commands), `bot_modal`;
 - calls: `call` (with `stage`, `dock`, `details`, `popups`, `dm`,
   `corner`);
-- settings: `settings` (with `pages`, `voice`, `appearance`, `keybinds`,
+- settings: `settings` (with `events`, what each of its events does, `view`,
+  its card and column, `pages`, `voice`, `appearance`, `keybinds`,
   `updates`), `server_settings` (with `profile`, `roles`, `people`,
   `moderation`, `expressions`, `ownership`), `channel_settings`;
 - the window: `shell`, `window_bar` and `desktop` (the desktop's
@@ -265,7 +266,8 @@ Each part of the window has its module:
   check).
 
 `themes` makes the kit's theme from the core's palette, and `layout`
-holds what's kept in `layout.json`.
+holds what's kept in `layout.json` (`layout/voice.rs` Voice's part,
+`layout/disk.rs` how the file is read and written).
 `app` holds the window's state and what each message does (its
 messages in `app::message`, what it listens to in `app::subscription`, the
 layers the view stacks in `app::view`); `sync.rs` takes in what changed
@@ -510,5 +512,5 @@ smaller scale, as a section of Settings rather than a screen of its own
 - Its view is `Page::keybinds_page`, built from `form` and `controls`
   with the theme's colours and named widths (`ACTION_WIDTH`,
   `KEYS_WIDTH`).
-- `tests/settings.rs`'s `keybinds_are_added_chosen_recorded_and_removed`
+- `tests/settings_voice.rs`'s `keybinds_are_added_chosen_recorded_and_removed`
   goes through it as a person would and reads what `layout.json` kept.

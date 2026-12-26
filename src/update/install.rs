@@ -745,18 +745,10 @@ pub fn name_for_version(start: impl FnOnce(&Path) -> std::io::Result<()>) -> boo
     started.is_ok()
 }
 
-/// Removes the program a portable update put aside, once the old BACKCORD
-/// that ran from it has ended: tried for a few seconds, in the background.
-pub fn remove_old_program() {
-    let Some(folder) = std::env::current_exe()
-        .ok()
-        .and_then(|program| program.parent().map(Path::to_path_buf))
-    else {
-        return;
-    };
-    // `.backcord-old.exe`, and those named for the process that moved
-    // aside when it couldn't be removed.
-    let olds: Vec<PathBuf> = std::fs::read_dir(&folder)
+/// The programs updates put aside in `folder`: `.backcord-old.exe`, and
+/// those named for the process that moved aside when it couldn't be removed.
+fn old_programs(folder: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
@@ -769,14 +761,24 @@ pub fn remove_old_program() {
                         || (name.starts_with(".backcord-old-") && name.ends_with(".exe"))
                 })
         })
-        .collect();
-    if olds.is_empty() {
+        .collect()
+}
+
+/// Removes the program a portable update put aside, once the old BACKCORD
+/// that ran from it has ended: tried for a few seconds, in the background.
+pub fn remove_old_program() {
+    let Some(folder) = std::env::current_exe()
+        .ok()
+        .and_then(|program| program.parent().map(Path::to_path_buf))
+    else {
         return;
-    }
+    };
     let _ = std::thread::Builder::new()
         .name("backcord-old-program".into())
         .spawn(move || {
-            for old in olds {
+            // The start doesn't wait for the look: a portable program is
+            // often in a downloads folder of thousands of files.
+            for old in old_programs(&folder) {
                 for _ in 0..40 {
                     match std::fs::remove_file(&old) {
                         Ok(()) => break,

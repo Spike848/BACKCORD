@@ -205,8 +205,26 @@ mod tests {
             assert_eq!(new.len(), 2, "the ring and its glow");
             assert_eq!(asked(window.id()), Some(Ask::Pictures), "of the next");
         }
-        // One in two colours has the window drawn whole.
+        // One in two colours too.
+        forgets(window.id());
         let _ = window.draws(view(Color::BLACK), size, None);
+        assert_eq!(asked(window.id()), Some(Ask::Pictures));
+        // A border in a container's style isn't a part: the window is drawn
+        // whole for it, whatever else follows the light.
+        let own = light.clone();
+        let edged = iced::widget::container(view(Color::BLACK)).style(move |_| {
+            let color = if super::drawn(&own) {
+                Color::WHITE
+            } else {
+                Color::BLACK
+            };
+            iced::widget::container::Style {
+                text_color: Some(color),
+                ..Default::default()
+            }
+        });
+        let edged: Element<'static, ()> = edged.into();
+        let _ = window.draws(edged, size, None);
         assert_eq!(asked(window.id()), Some(Ask::Whole));
         forgets(window.id());
     }

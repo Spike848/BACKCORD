@@ -228,6 +228,7 @@ impl<'a> super::View<'a> {
             face = face.push(
                 container(
                     crate::call::dock::clock(since)
+                        .figures()
                         .size(12)
                         .color(faded(theme.muted, opacity)),
                 )

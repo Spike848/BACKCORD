@@ -18,8 +18,8 @@ pub const COPY_LINK: &str = "backcord:copy/";
 
 /// A link in the timeline's text was clicked: a spoiler shows, a
 /// mention or author opens their card, a jump goes to its message, a
-/// web address opens in the browser (a masked one, or one whose site looks
-/// like another, once asked).
+/// web address opens in the browser (a masked one, one with a login in it, or
+/// one whose site looks like another, once asked).
 pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> {
     if let Some((item, index)) = backcord_core::spoiler::target(link) {
         app.timeline
@@ -117,15 +117,32 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
         };
     }
     // A masked link, whose words aren't where it goes, asks first.
-    // So does any whose site's letters could pass for another's. One to a
-    // site trusted from that question opens at once.
-    let asks = backcord_core::links::masked(link).or_else(|| {
-        (backcord_core::links::openable(link) && backcord_core::links::lookalike(link))
-            .then_some(link)
+    // So does any whose site's letters could pass for another's, or with a
+    // login before its site. One to a site trusted from that question opens
+    // at once.
+    use backcord_core::{hardening, links};
+    let target = links::masked(link);
+    if target.is_none() && link.starts_with(links::LEAVE) {
+        // Marked by a stranger's words, and nothing that opens.
+        crate::browser::refuse(
+            backcord_iced_kit::i18n::tr("BACKCORD only opens web, mail and Discord links.")
+                .to_owned(),
+        );
+        return Task::none();
+    }
+    let asks = target.or_else(|| {
+        let odd = links::has_login(link) || (links::openable(link) && links::lookalike(link));
+        odd.then_some(link)
     });
     if let Some(target) = asks {
-        let host = backcord_core::links::ascii_host(target);
-        if app.layout.trusted_domains.contains(&host) {
+        // What is refused anyway says why at once, with no question.
+        let refused = hardening::link_refusal(target, hardening::block_unsafe_links()).is_some();
+        let trusted = links::web(target)
+            && app
+                .layout
+                .trusted_domains
+                .contains(&links::ascii_host(target));
+        if refused || trusted {
             return use_link(app, target, LinkUse::Open);
         }
         app.leaving = Some(target.to_owned());

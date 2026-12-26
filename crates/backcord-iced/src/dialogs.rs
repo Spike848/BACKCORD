@@ -407,23 +407,28 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
 }
 
 /// The question before following a masked link (one whose words aren't
-/// where it goes) or one whose site's letters could pass for another's:
-/// where it goes, by the name browsers look up, Go back and Visit site.
-/// Escape goes back, Enter visits.
+/// where it goes), one with a login in it, or one whose site's letters could
+/// pass for another's: where it goes, by the name browsers look up, Go back and
+/// Visit site. Another program's link, as `steam:`, names no site: its scheme
+/// shows, and there's nothing to trust. Escape goes back, Enter visits.
 pub fn leaving_view<'a>(
     link: Option<&'a str>,
     trust: bool,
     cx: Ctx<'a>,
 ) -> Option<Element<'a, Message>> {
     let link = link?;
+    let web = backcord_core::links::web(link);
     let written = backcord_core::links::host(link);
-    let host = if written.is_ascii() {
+    let host = if !web {
+        format!("{}:", backcord_core::links::scheme(link))
+    } else if written.is_ascii() {
         written.to_owned()
     } else {
         backcord_core::links::ascii_host(link)
     };
     let trusts = backcord_iced_kit::i18n::t(format!("Trust {host} links from now on"));
-    let lookalike: Option<Element<'a, Message>> = backcord_core::links::lookalike(link).then(|| {
+    let lookalike = web && backcord_core::links::lookalike(link);
+    let lookalike: Option<Element<'a, Message>> = lookalike.then(|| {
         text(backcord_iced_kit::i18n::tr(
             "This site's name has letters that can pass for others. Check that it's the site you expect.",
         ))
@@ -433,6 +438,29 @@ pub fn leaving_view<'a>(
     });
     let theme = cx.look.theme;
     let sunken = theme.sunken;
+    let trust_row: Option<Element<'a, Message>> = web.then(|| {
+        crate::widgets::press::key_row(
+            trusts.clone(),
+            crate::widgets::press::Role::Switch(trust),
+            theme.text,
+            Some(Message::Dialog(Event::TrustSite)),
+            iced::widget::button(
+                row![
+                    cx.look.checkbox(trust, false),
+                    text(trusts)
+                        .size(14)
+                        .color(theme.secondary)
+                        .width(Length::Fill),
+                ]
+                .spacing(10)
+                .align_y(iced::Alignment::Center),
+            )
+            .padding(0)
+            .width(Length::Fill)
+            .on_press(Message::Dialog(Event::TrustSite))
+            .style(|_, _| iced::widget::button::Style::default()),
+        )
+    });
     let body = column![
         text(backcord_iced_kit::i18n::tr("Leaving BACKCORD"))
             .size(18)
@@ -460,27 +488,7 @@ pub fn leaving_view<'a>(
         .max_height(160)
         .width(Length::Fill)
         .style(move |_| crate::style::rounded(sunken, 6)),
-        crate::widgets::press::key_row(
-            trusts.clone(),
-            crate::widgets::press::Role::Switch(trust),
-            theme.text,
-            Some(Message::Dialog(Event::TrustSite)),
-            iced::widget::button(
-                row![
-                    cx.look.checkbox(trust, false),
-                    text(trusts)
-                        .size(14)
-                        .color(theme.secondary)
-                        .width(Length::Fill),
-                ]
-                .spacing(10)
-                .align_y(iced::Alignment::Center),
-            )
-            .padding(0)
-            .width(Length::Fill)
-            .on_press(Message::Dialog(Event::TrustSite))
-            .style(|_, _| iced::widget::button::Style::default()),
-        ),
+        trust_row,
         row![
             Space::new().width(Length::Fill),
             action(
@@ -491,7 +499,7 @@ pub fn leaving_view<'a>(
             ),
             action(
                 theme,
-                backcord_iced_kit::i18n::tr("Visit site"),
+                backcord_iced_kit::i18n::tr(if web { "Visit site" } else { "Open Link" }),
                 Kind::Primary,
                 Some(Message::Dialog(Event::Leave(true)))
             ),
@@ -557,7 +565,7 @@ pub fn leave(app: &mut App, visit: bool) -> Task<Message> {
     if let Some(link) = app.leaving.take()
         && visit
     {
-        if trust {
+        if trust && backcord_core::links::web(&link) {
             let host = backcord_core::links::ascii_host(&link);
             if !host.is_empty() && app.layout.trusted_domains.insert(host) {
                 crate::layout::store(

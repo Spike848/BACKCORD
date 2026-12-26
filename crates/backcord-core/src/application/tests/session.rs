@@ -279,6 +279,27 @@ fn a_dm_that_couldnt_start_rings_nobody_later() {
     assert!(app.pending_message.is_none());
 }
 
+/// A closed DM Discord hasn't indexed yet counted as one without the words.
+#[test]
+fn closed_dms_that_couldnt_be_searched_are_counted() {
+    let mut app = connected();
+    app.state.mass_actions = Some(MassActions {
+        searching: true,
+        query: "trip".into(),
+        ..MassActions::default()
+    });
+    for (missed, ended) in [(1, false), (0, false), (1, false), (0, true)] {
+        app.apply(Event::ClosedFound {
+            hits: Vec::new(),
+            missed,
+            ended,
+        });
+    }
+    let dialog = app.state.mass_actions.as_ref().expect("open");
+    assert!(dialog.searched && !dialog.searching);
+    assert_eq!(dialog.missed, 2);
+}
+
 #[test]
 fn the_backend_stopping_ends_bulk_actions_and_an_export() {
     let mut app = connected();

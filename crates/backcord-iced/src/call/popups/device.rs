@@ -2,9 +2,10 @@
 //! and on the input side the microphone's level (`InputLevel`) and noise
 //! suppression.
 
+use std::rc::Rc;
+
 use crate::widgets::scroll_view;
 use backcord_core::{
-    meter::InputMeter,
     noise::Suppressor,
     voice::{self},
 };
@@ -12,6 +13,7 @@ use iced::{
     Alignment, Color, Element, Length, Padding,
     widget::{column, container, row, text},
 };
+use iced_wgpu::swap::Shape;
 
 use crate::call::Event;
 use crate::{
@@ -36,20 +38,14 @@ pub(super) const METER_EVERY: std::time::Duration = std::time::Duration::from_mi
 
 /// The level's segments across `bounds`, those up to `level` (0 to 1) `lit`,
 /// the rest `line`: 3 px apart, corners of 2 px.
-pub(super) fn segments(
-    renderer: &mut crate::widgets::Renderer,
-    bounds: iced::Rectangle,
-    level: f32,
-    line: Color,
-    lit: Color,
-) {
-    use iced::advanced::{Renderer as _, renderer::Quad};
+fn segments(bounds: iced::Rectangle, level: f32, line: Color, lit: Color) -> Vec<Shape> {
+    use iced::advanced::renderer::Quad;
     const GAP: f32 = 3.0;
     let width = (bounds.width - GAP * (SEGMENTS - 1) as f32) / SEGMENTS as f32;
-    for segment in 0..SEGMENTS {
-        let on = (segment as f32 + 0.5) / SEGMENTS as f32 <= level;
-        renderer.fill_quad(
-            Quad {
+    (0..SEGMENTS)
+        .map(|segment| {
+            let on = (segment as f32 + 0.5) / SEGMENTS as f32 <= level;
+            let quad = Quad {
                 bounds: iced::Rectangle {
                     x: bounds.x + segment as f32 * (width + GAP),
                     width,
@@ -57,10 +53,34 @@ pub(super) fn segments(
                 },
                 border: crate::style::round(2),
                 ..Default::default()
-            },
-            if on { lit } else { line },
-        );
-    }
+            };
+            let ink = if on { lit } else { line };
+            Shape::Quad(quad, ink.into())
+        })
+        .collect()
+}
+
+/// The segments, of what `level` reads, drawn again alone as it goes: with
+/// every frame of the screen, or each [`METER_EVERY`] with Reduce motion,
+/// or less in Game Mode.
+fn level_meter<'a>(
+    level: impl Fn() -> f32 + 'static,
+    line: Color,
+    lit: Color,
+) -> crate::widgets::Gauge<'a> {
+    use crate::widgets::{game_mode, motion::reduce_motion, paced, parts};
+    let level = Rc::new(level);
+    crate::widgets::part_gauge(METER_EVERY, move |bounds| -> parts::Paint {
+        let level = Rc::clone(&level);
+        Rc::new(move |now: std::time::Instant| parts::Painted {
+            shapes: segments(bounds, level(), line, lit),
+            due: Some(if reduce_motion() || game_mode() {
+                now + paced(METER_EVERY)
+            } else {
+                now
+            }),
+        })
+    })
 }
 
 /// A device menu's rows and the chosen one's: without a choice, voice uses
@@ -429,18 +449,19 @@ pub(super) fn input_level<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> 
     } else {
         (theme.line, theme.live)
     };
-    // Read as it's drawn, twenty times a second: no message, no view.
-    let meter = ctx.call.meter.as_ref();
-    let segments = crate::widgets::gauge(METER_EVERY, move |renderer, bounds| {
-        let level = meter.map_or(0.0, InputMeter::level);
-        segments(renderer, bounds, level, line, lit);
-    })
-    .height(10);
+    // Read as it's drawn: no message, no view. Not kept by what's drawn, so
+    // the microphone is let go of as the menu closes, drawn again or not.
+    let meter = ctx.call.meter.as_ref().map(Rc::downgrade);
+    let level = move || {
+        let meter = meter.as_ref().and_then(std::rc::Weak::upgrade);
+        meter.map_or(0.0, |meter| meter.level())
+    };
+    let segments = level_meter(level, line, lit).height(10);
     let note = if !backcord_core::meter::AVAILABLE {
         Some(backcord_iced_kit::i18n::tr(
             "The level meter isn't available on this system yet.",
         ))
-    } else if ctx.call.meter.as_ref().is_some_and(InputMeter::failed) {
+    } else if ctx.call.meter.as_ref().is_some_and(|meter| meter.failed()) {
         Some(backcord_iced_kit::i18n::tr(
             "BACKCORD can't read this microphone. Check that it's connected, or choose another.",
         ))
@@ -491,4 +512,36 @@ pub(super) fn input_level<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> 
         );
     }
     level.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use iced::{Size, window::RedrawRequest};
+
+    use super::*;
+    use crate::widgets::parts::rehearsal::Rehearsal;
+
+    /// The microphone's level moves with nothing else of the window drawn,
+    /// and a level that stays has nothing presented.
+    #[test]
+    fn the_microphones_level_draws_only_its_segments() {
+        let level = Rc::new(Cell::new(0.0));
+        let read = Rc::clone(&level);
+        let meter = level_meter(move || read.get(), Color::BLACK, Color::WHITE).height(10);
+        let mut window = Rehearsal::default();
+        let meter: Element<'static, Message> = meter.into();
+        let drawn = window.draws(meter, Size::new(240.0, 20.0), None);
+        assert_eq!(drawn.whole, RedrawRequest::Wait, "never the whole window");
+        let (new, next) = window.frame(drawn.now).expect("no whole frame");
+        assert!(new.is_empty() && next.is_some(), "as it was");
+        level.set(0.5);
+        let (new, _) = window.frame(drawn.now).expect("no whole frame");
+        assert_eq!(new.len(), 1);
+        assert_eq!(new[0].len(), SEGMENTS);
+        let white = iced::Background::Color(Color::WHITE);
+        let lit = |shape: &&Shape| matches!(shape, Shape::Quad(_, ink) if *ink == white);
+        assert_eq!(new[0].iter().filter(lit).count(), SEGMENTS / 2);
+    }
 }

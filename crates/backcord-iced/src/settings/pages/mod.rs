@@ -1335,6 +1335,7 @@ impl Settings {
             Pref::AppLock(on) => {
                 prefs.app_lock = Some(on);
                 cx.keep("app_lock", on);
+                crate::layout::keep_lock(cx.client.root());
             }
             Pref::AppLockAfter(index) => {
                 prefs.app_lock_after = Some(index);

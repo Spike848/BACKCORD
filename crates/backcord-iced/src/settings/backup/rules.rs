@@ -1116,10 +1116,15 @@ pub fn plugin_name(key: &str, inner: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    /// The fields `layout.json` keeps of `name`, a struct of `layout.rs`,
-    /// but for the plug-in batches' maps, which their list adds.
+    /// The fields `layout.json` keeps of `name`, a struct of `layout.rs` or
+    /// `layout/voice.rs`, but for the plug-in batches' maps, which their list adds.
     fn kept(name: &str) -> Vec<String> {
-        let source = include_str!("../../layout.rs").replace('\r', "");
+        let source = [
+            include_str!("../../layout.rs"),
+            include_str!("../../layout/voice.rs"),
+        ]
+        .concat()
+        .replace('\r', "");
         let start = format!("\npub struct {name} {{\n");
         let body = source.split_once(&start).expect("the struct").1;
         let body = body.split_once("\n}\n").expect("its end").0;

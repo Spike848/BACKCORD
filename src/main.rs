@@ -858,11 +858,19 @@ fn again(arguments: &[String], safe: bool) -> Vec<String> {
 /// `layout.json` keeps it.
 #[cfg(feature = "desktop")]
 fn multiple_windows(root: &std::path::Path) -> bool {
-    std::fs::read(root.join("layout.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|layout| layout.get("multiple_windows")?.as_bool())
-        .unwrap_or(false)
+    std::fs::read(root.join("layout.json")).is_ok_and(|bytes| allows_more(&bytes))
+}
+
+/// Whether `layout` allows more than one. Only that key is taken from it, as
+/// the window reads the whole again: it has themes, notes and lists.
+#[cfg(feature = "desktop")]
+fn allows_more(layout: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Windows {
+        multiple_windows: Option<bool>,
+    }
+    serde_json::from_slice::<Windows>(layout)
+        .is_ok_and(|windows| windows.multiple_windows == Some(true))
 }
 
 #[cfg(not(feature = "desktop"))]
@@ -990,6 +998,24 @@ mod tests {
             .iter()
             .map(|&argument| argument.to_owned())
             .collect()
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn more_windows_only_where_the_settings_say_so() {
+        assert!(allows_more(
+            br#"{"theme": {"a": [1]}, "multiple_windows": true, "z": null}"#
+        ));
+        for layout in [
+            r#"{"multiple_windows": false}"#,
+            r#"{"multiple_windows": null}"#,
+            r#"{"multiple_windows": "yes"}"#,
+            r#"{"theme": "sakura"}"#,
+            "[]",
+            "",
+        ] {
+            assert!(!allows_more(layout.as_bytes()), "{layout}");
+        }
     }
 
     #[cfg(feature = "desktop")]

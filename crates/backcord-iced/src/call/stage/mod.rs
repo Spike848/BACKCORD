@@ -138,22 +138,26 @@ pub fn stage_size(app: &App) -> Size {
         };
         return Size::new(app.window.width - chat, app.window.height);
     }
-    // The banners show under the header too.
-    let below_header = app.window.height - header::HEIGHT - 1.0 - crate::banners::height(app.ctx());
     // Free Layout's navigation at the right stands beside it there.
     let window_right = app.window.width - crate::free_layout::right_width(&app.layout);
-    let (right, height) = if voice_chat_shown(app) {
-        (window_right - voice_chat_width(app), below_header)
+    let above_messages = !voice_chat_shown(app) && !voice_selected(app);
+    let right = if voice_chat_shown(app) {
+        window_right - voice_chat_width(app)
     } else if voice_selected(app) {
-        (window_right, below_header)
+        window_right
     } else {
         // Above a DM's messages, beside its profile panel.
-        (
-            crate::conversation::chat_right(app),
-            crate::call::dm::dm_panel_height(app, below_header),
-        )
+        crate::conversation::chat_right(app)
     };
     let width = right - crate::free_layout::left_width(&app.layout);
+    // The banners show under the header too, as wide.
+    let banners = crate::banners::height(app.ctx(), width);
+    let below_header = app.window.height - header::HEIGHT - 1.0 - banners;
+    let height = if above_messages {
+        crate::call::dm::dm_panel_height(app, below_header)
+    } else {
+        below_header
+    };
     // A stage's bar and audience take their part.
     let stage = crate::call::stage_channel::height(app);
     Size::new(width, (height - CONTROLS - stage).max(0.0))
@@ -897,11 +901,13 @@ fn join_view(app: &App) -> Element<'_, Message> {
             .filter(|room| !room.people.is_empty())
             .and_then(|room| room.voice_started)
     {
-        panel = panel.push(
-            crate::call::dock::call_clock(started)
-                .size(14)
-                .color(theme.secondary),
-        );
+        // In the middle of room that any clock fits in: its words change
+        // width each second, and nothing is laid out again for it.
+        let clock = crate::call::dock::call_clock(started)
+            .filling(0.5)
+            .size(14)
+            .color(theme.secondary);
+        panel = panel.push(container(clock).width(120));
     }
     let encrypted = state.preview
         || state

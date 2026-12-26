@@ -24,6 +24,11 @@ use crate::plugins::{LINE, STORE, STORE_DEPTH, fits, head};
 pub const PERMISSIONS: [&str; 4] = ["read", "send", "gateway", "full_access"];
 /// How long one call may run, as for a real plug-in.
 const CALL_LIMIT: Duration = Duration::from_millis(250);
+/// How long the calls of one press may take together: they run on the
+/// window's thread, which stands still meanwhile.
+const PRESS_LIMIT: Duration = Duration::from_secs(1);
+/// The most timers at once, as a plugin has (`plugins.rs`).
+const TIMERS: usize = 1000;
 /// How much memory it may hold.
 const MEMORY_LIMIT: usize = 64 << 20;
 /// The console's lines kept.
@@ -212,7 +217,10 @@ impl Sandbox {
         sandbox.api().map_err(|error| error.to_string())?;
         sandbox
             .lua
-            .sandbox(true)
+            .load(crate::plugins::BOUNDED_SEARCH)
+            .set_name("=backcord")
+            .exec()
+            .and_then(|()| sandbox.lua.sandbox(true))
             .map_err(|error| error.to_string())?;
         let chunk = sandbox.lua.load(code).set_name("@playground/main.lua");
         *lock(&sandbox.deadline) = Some(Instant::now() + CALL_LIMIT * 4);
@@ -363,6 +371,14 @@ impl Sandbox {
                     } else {
                         seconds.max(0.0)
                     };
+                    if lock(&timers).len() >= TIMERS {
+                        push(
+                            &lines,
+                            Kind::Error,
+                            format!("a timer left out: more than {TIMERS} at once"),
+                        );
+                        return Ok(());
+                    }
                     let function = lua.create_registry_value(function)?;
                     push(
                         &lines,
@@ -529,6 +545,19 @@ impl Sandbox {
         }
     }
 
+    /// Whether a press that began at `since` has taken all its time; says so.
+    fn spent(&self, since: Instant) -> bool {
+        let spent = since.elapsed() >= PRESS_LIMIT;
+        if spent {
+            push(
+                &self.lines,
+                Kind::Error,
+                "stopped here: together they took too long",
+            );
+        }
+        spent
+    }
+
     fn handlers(&self, event: &str) -> Vec<Function> {
         self.lua
             .named_registry_value::<Table>("backcord_handlers")
@@ -622,14 +651,21 @@ impl Sandbox {
             .serialize_none_to_null(false)
             .serialize_unit_to_null(false);
         let mut heard = false;
+        let since = Instant::now();
         if self.has("read") {
             for handler in self.handlers(fake.event()) {
+                if heard && self.spent(since) {
+                    return;
+                }
                 heard = true;
                 self.guarded(|lua| handler.call::<()>(lua.to_value_with(&data, options)?));
             }
         }
         if self.has("gateway") {
             for handler in self.handlers("gateway") {
+                if heard && self.spent(since) {
+                    return;
+                }
                 heard = true;
                 self.guarded(|lua| {
                     handler.call::<()>((fake.gateway(), lua.to_value_with(&data, options)?))
@@ -686,7 +722,13 @@ impl Sandbox {
             push(&self.lines, Kind::Note, "(no timers)");
         }
         let mut kept = Vec::new();
-        for (key, seconds, repeat) in timers {
+        let (since, mut spent) = (Instant::now(), false);
+        for (at, (key, seconds, repeat)) in timers.into_iter().enumerate() {
+            spent = spent || (at > 0 && self.spent(since));
+            if spent {
+                kept.push((key, seconds, repeat));
+                continue;
+            }
             push(&self.lines, Kind::Note, format!("→ timer ({seconds} s)"));
             if let Ok(function) = self.lua.registry_value::<Function>(&key) {
                 self.guarded(|_| function.call::<()>(()));
@@ -698,6 +740,7 @@ impl Sandbox {
         // Those it set while running, after those kept.
         let mut timers = lock(&self.timers);
         kept.append(&mut timers);
+        kept.truncate(TIMERS);
         *timers = kept;
     }
 
@@ -865,6 +908,19 @@ mod tests {
         let lines = texts(&mut sandbox);
         assert!(lines.contains(&"once".to_owned()) && lines.contains(&"again".to_owned()));
         assert_eq!(sandbox.timers(), 1);
+    }
+
+    /// Its calls run on the window's thread: many slow timers together can't
+    /// hold it, and those left keep waiting.
+    #[test]
+    fn many_slow_timers_do_not_hold_the_window() {
+        let code = "for _ = 1, 1005 do backcord.every(1, function() while true do end end) end";
+        let mut sandbox = Sandbox::start(code, &perms(&[])).expect("it runs");
+        assert_eq!(sandbox.timers(), TIMERS);
+        let since = Instant::now();
+        sandbox.fire_timers();
+        assert!(since.elapsed() < PRESS_LIMIT * 5);
+        assert_eq!(sandbox.timers(), TIMERS);
     }
 
     #[test]

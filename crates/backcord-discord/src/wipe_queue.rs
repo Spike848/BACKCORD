@@ -6,7 +6,8 @@
 //!
 //! Several BACKCORDs may share the folder: one at a time runs an account's
 //! job ([`Files::hold`]), and any of them stops it by deleting its file
-//! ([`Files::clear`]), which the run looks for ([`Files::kept`]).
+//! ([`Files::clear`]), which the run looks for ([`Files::kept`]), and leaving
+//! a mark ([`Files::tell_stop`]), for a run that couldn't be kept.
 
 use std::{
     path::{Path, PathBuf},
@@ -68,11 +69,20 @@ impl Files {
         cache::hold_file(&file.with_extension("lock"), WAIT).ok()
     }
 
+    /// Whether `file` holds a run: one emptied, as it couldn't be deleted,
+    /// doesn't. It does when the system can't say.
+    fn holds(file: &Path) -> bool {
+        match std::fs::metadata(file) {
+            Ok(there) => there.len() > 0,
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
+
     /// What `user`'s last run left, if it didn't end.
     pub fn read(&self, user: &str) -> Option<Vec<u8>> {
         let file = self.file(user)?;
         match self.job {
-            Job::Dms => std::fs::read(file).ok(),
+            Job::Dms => std::fs::read(file).ok().filter(|queue| !queue.is_empty()),
             Job::Servers => cache::read_owned(&file, user),
         }
     }
@@ -106,7 +116,7 @@ impl Files {
             return false;
         };
         let changing = Self::changing(&file);
-        if !file.try_exists().unwrap_or(true) {
+        if !Self::holds(&file) {
             return false;
         }
         // Without the lock it could be deleted before the write, which
@@ -120,19 +130,65 @@ impl Files {
     /// Whether a run's file is still there; so it is when the system can't
     /// say.
     pub fn kept(&self, user: &str) -> bool {
-        self.file(user)
-            .is_some_and(|file| file.try_exists().unwrap_or(true))
+        self.file(user).is_some_and(|file| Self::holds(&file))
     }
 
     /// Forgets `user`'s run, whichever BACKCORD's: it ended, or was stopped.
+    /// One left there would go on at the next start, so a file another
+    /// program holds, as a virus scanner does, is tried again and at last
+    /// emptied.
     pub fn clear(&self, user: &str) {
-        if let Some(file) = self.file(user) {
-            let _changing = Self::changing(&file);
-            if let Err(error) = std::fs::remove_file(file)
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                tracing::warn!(%error, "could not forget what a deletion had left");
+        let Some(file) = self.file(user) else {
+            return;
+        };
+        let _changing = Self::changing(&file);
+        if Self::remove(&file).is_err()
+            && let Err(error) = std::fs::write(&file, b"")
+        {
+            tracing::warn!(%error, "could not forget what a deletion had left");
+        }
+    }
+
+    /// Deletes `file`, trying again while another program holds it.
+    fn remove(file: &Path) -> std::io::Result<()> {
+        let mut left = 4;
+        loop {
+            match std::fs::remove_file(file) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(_) if left > 0 => {
+                    left -= 1;
+                    std::thread::sleep(Duration::from_millis(30));
+                }
+                done => return done,
             }
+        }
+    }
+
+    fn mark(&self, user: &str) -> Option<PathBuf> {
+        Some(self.file(user)?.with_extension("stop"))
+    }
+
+    /// Tells a run of `user`'s in another BACKCORD to stop, even one that
+    /// couldn't be kept and so has no file to miss.
+    pub fn tell_stop(&self, user: &str) {
+        if let Some(mark) = self.mark(user)
+            && let Err(error) = std::fs::write(mark, b"")
+        {
+            tracing::warn!(%error, "could not tell another window's deletion to stop");
+        }
+    }
+
+    /// Whether [`Self::tell_stop`] was called since [`Self::forget_stop`].
+    pub fn told_stop(&self, user: &str) -> bool {
+        self.mark(user)
+            .is_some_and(|mark| mark.try_exists().unwrap_or(false))
+    }
+
+    pub fn forget_stop(&self, user: &str) {
+        if let Some(mark) = self.mark(user)
+            && let Err(error) = Self::remove(&mark)
+        {
+            tracing::warn!(%error, "a deletion's stop stays told");
         }
     }
 
@@ -182,6 +238,11 @@ mod tests {
         there.clear("1");
         assert!(!here.kept("1"));
         assert!(!here.update("1", b"none"));
+        assert_eq!(here.read("1"), None);
+        // A file that can only be emptied is a run stopped all the same.
+        assert!(here.begin("1", b"two"));
+        std::fs::write(there.file("1").unwrap(), b"").unwrap();
+        assert!(!here.kept("1") && !here.update("1", b"one"));
         assert_eq!(here.read("1"), None);
     }
 

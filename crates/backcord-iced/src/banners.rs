@@ -4,13 +4,19 @@
 
 use backcord_core::application::{Action, FULL_VOICE_NOTICE, SpotWait};
 use iced::{
-    Alignment, Element, Length,
+    Alignment, Element, Length, Size,
+    advanced::{graphics::text::Version, layout::Limits, widget::Tree},
     widget::{container, row, text},
+};
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    hash::{DefaultHasher, Hash, Hasher},
 };
 
 use crate::{
     app::{App, Message},
-    controls::{Kind, action},
+    controls::{self, Kind},
     fonts::MEDIUM,
     pictures::Icon,
     style::fill,
@@ -45,31 +51,92 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Me
     .flatten()
 }
 
-/// How tall the lines `view` shows are together, about: the preview's
-/// note is a line of 14 px text, the others a line of 15 px beside their
-/// button. The call's stage leaves them room.
-pub fn height(ctx: crate::ctx::Ctx<'_>) -> f32 {
-    let preview = if ctx.state.preview { 34.0 } else { 0.0 };
-    let others = [
-        crate::tunnel::shows(&ctx.layout.prefs),
-        offline(ctx.state).is_some(),
-        gpu_banner(ctx).is_some(),
-        ctx.settings_notice.is_some(),
-        crash_banner(ctx).is_some(),
-        crate::signin::verify_banner(ctx).is_some(),
-        // Told without building them: their words are made and translated.
-        ctx.app.required_action().is_some(),
-        update_banner(ctx).is_some(),
-        view_as_banner(ctx).is_some(),
-        notice_banner(ctx).is_some(),
-        ctx.state.paced.is_some(),
-        spot_banner(ctx).is_some(),
-        crate::sysplus_safe::shows_banner(ctx),
-    ]
-    .into_iter()
-    .filter(|shown| *shown)
-    .count();
-    preview + others as f32 * 42.0
+/// The room the call's stage leaves the preview's note, a line of 14 px
+/// text, and each other line, one of 16 px beside its button; more for one
+/// whose words wrap ([`height`]).
+const NOTE: f32 = 34.0;
+const LINE: f32 = 42.0;
+
+/// What [`height`] was worked out for: what the lines say, how many they
+/// are, their width, and the fonts loaded then.
+type Laid = (u64, usize, f32, Version);
+
+thread_local! {
+    /// The words of the lines built since [`height`] began, and their
+    /// buttons', hashed.
+    static SAID: RefCell<DefaultHasher> = RefCell::new(DefaultHasher::new());
+    /// The last height worked out: it's asked for many times for each view,
+    /// and as the pointer moves, and the lines seldom change.
+    static LAST: RefCell<Option<(Laid, f32)>> = const { RefCell::new(None) };
+    /// Lays the lines out, and draws nothing.
+    static MEASURES: iced::Renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(
+        crate::fonts::REGULAR,
+        iced::Pixels(16.0),
+    ));
+}
+
+fn said(words: &str) {
+    SAID.with_borrow_mut(|hasher| words.hash(hasher));
+}
+
+/// How tall the lines `view` shows are together, `width` wide: laid out
+/// as the window lays them out, since their words wrap where it's narrow.
+/// The call's stage leaves them room.
+pub fn height(ctx: crate::ctx::Ctx<'_>, width: f32) -> f32 {
+    SAID.set(DefaultHasher::new());
+    let mut lines: Vec<Element<'_, Message>> = view(ctx).collect();
+    if lines.is_empty() {
+        return 0.0;
+    }
+    // Matrix's own line says the same in one language.
+    said(backcord_iced_kit::i18n::tr("Dismiss"));
+    let version = iced::advanced::graphics::text::font_system()
+        .read()
+        .expect("font system")
+        .version();
+    let hash = SAID.with_borrow(Hasher::finish);
+    let laid: Laid = (hash, lines.len(), width, version);
+    // Safe Mode's line is made elsewhere, and its words aren't heard here.
+    let heard = !crate::sysplus_safe::shows_banner(ctx);
+    if heard
+        && let Some((last, height)) = LAST.with_borrow(|last| *last)
+        && last == laid
+    {
+        return height;
+    }
+    let limits = Limits::new(Size::ZERO, Size::new(width.max(1.0), f32::INFINITY));
+    let height = MEASURES.with(|renderer| {
+        lines
+            .iter_mut()
+            .enumerate()
+            .map(|(place, line)| {
+                let mut tree = Tree::new(&*line);
+                let node = line.as_widget_mut().layout(&mut tree, renderer, &limits);
+                let least = if place == 0 && ctx.state.preview {
+                    NOTE
+                } else {
+                    LINE
+                };
+                node.size().height.max(least)
+            })
+            .sum()
+    });
+    if heard {
+        LAST.set(Some((laid, height)));
+    }
+    height
+}
+
+/// A line's button, its label heard by [`height`].
+fn action<'a>(
+    theme: &crate::theme::Theme,
+    label: impl Into<Cow<'a, str>>,
+    kind: Kind,
+    message: Option<Message>,
+) -> controls::Action<'a, Message> {
+    let label = label.into();
+    said(&label);
+    controls::action(theme, label, kind, message)
 }
 
 /// That nothing connects, as the proxy or tunnel that is on can't be used,
@@ -551,6 +618,8 @@ fn line<'a>(
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let raised = theme.raised;
+    let words = words.into_fragment();
+    said(&words);
     container(
         row![
             ctx.look.glyph(icon, 18, theme.accent),

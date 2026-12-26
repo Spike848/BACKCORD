@@ -366,7 +366,7 @@ brightness under a veil of the chat's ground, drawn the same way. While
 moving pictures don't play (`pictures::plays`) the dots stand level, the
 words hold still, and neither asks for frames. Someone typing alone with a
 custom typing indicator has their three emojis in the dots' place (`Emojis`),
-16 px each, an animated one playing, rising in a wave, swelling in a pulse or rocking for a ring, each a
+16 px each, an animated one playing in the same part (`Animated::frames`), rising in a wave, swelling in a pulse or rocking for a ring, each a
 little after the one before, and their word in the line ("Sam is yapping...",
 `AppState::typing_styles`). Under a message of one's own that didn't go:
 Discord's "Processing (2/5)..." while Discord gives its files their
@@ -488,8 +488,8 @@ Bypass Slowmode, Manage Messages or Manage Channels, as Discord decides),
 the composer's foot shows a clock and "Slowmode is enabled.", its tooltip
 Discord's "Members can send one message every …". A message sent there
 starts the countdown in its place (`m:ss`, which counts by itself each
-second, `widgets::part_text`; the window hears only once it's over, or each
-second while Send Queue holds messages, whose rows count too), and Enter sends nothing until it ends, as Discord's
+second, `widgets::part_text`, as Send Queue's do at the foot and under each
+message held, `composer::counting`; the window hears only once it's over), and Enter sends nothing until it ends, as Discord's
 composer holds it; app commands aren't held. The countdown is the window's
 (`Composer::slow_until`) and starts only for the channel's own composer. A
 message that didn't go starts none: once Discord refuses it the countdown

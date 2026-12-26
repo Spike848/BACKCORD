@@ -141,6 +141,18 @@ it. A `layout.json` that isn't a JSON object is set aside
 as `layout.json.unread` and that copy put back, or, without one, BACKCORD
 starts with the defaults (`layout::recover`); a banner says which, until
 dismissed (`banners::settings_banner`). A missing file is a fresh start.
+A start does side by side what doesn't need the rest (`lib.rs`'s `run`): the
+graphics driver starts, the saved account's files are read while the fonts
+load and the settings apply, and Custom App Icon's picture, a file of any
+size, is read on a thread of its own, waited for by the first that draws it.
+What an update left is looked for on another, and the tray's icons with a
+badge are made as each is first shown.
+
+As it ends, its window gone, BACKCORD writes what changed last (`save_last`:
+the layout, the drafts, the logs, the entries Stalking's writer still has,
+the account for a second at most), then waits up to two seconds for the call
+it was in to be left (`voice::finish_calls`), which puts back the volume of
+the applications turned down for it.
 The smaller files kept for single features (Word Suggestions, Idle Games,
 Message Statistics, the friend alerts, the plug-ins', the chat windows', the
 call devices, Share Permissions) go through `backcord_discord::kept_file`: a

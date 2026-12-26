@@ -12,10 +12,11 @@ whole path.
    `silent`) is only in Discord's web bundle; see the area doc for what
    BACKCORD already matches.
 2. **The call and the state, in `crates/backcord-discord`.** The request
-   goes in `src/api.rs`, wrapped by a method on `Discord` in
-   `src/service.rs`. Anything the UI shows from the gateway is a field of
-   `Snapshot` (`src/service.rs`), filled by the tracker
-   (`src/service/tracker.rs`), with a test in the tracker's `mod tests`.
+   goes in its area's file in `src/api/`, wrapped by a method on `Discord`
+   in its area's file in `src/service/`. Anything the UI shows from the
+   gateway is a field of `Snapshot` (`src/service.rs`), filled by the
+   tracker (`src/service/tracker.rs` and `tracker/`), with a test in the
+   `mod tests` of the file that fills it.
 3. **The fake.** Give `testing/fake_discord.ts` the route, in Discord's
    shape, and the gateway event it dispatches. Record what the client sent
    in a list that a `GET /_control/...` route returns, and describe both in

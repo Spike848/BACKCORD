@@ -15,16 +15,21 @@
 //! shows, or the mic test plays the microphone back through it) and the
 //! push-to-talk key's recording.
 
+use std::rc::{Rc, Weak};
+
 use backcord_core::{
     application::{Action, AppState},
+    discord_audio::GateMeter,
     noise::{Strength, Suppressor},
     picture::Feed,
     voice::Command,
 };
 use iced::{
     Alignment, Color, Element, Length,
+    advanced::renderer::Quad,
     widget::{column, container, row, text},
 };
+use iced_wgpu::swap::Shape;
 
 use super::{Drop, Event as SettingsEvent, Page, Settings};
 use crate::{
@@ -228,6 +233,16 @@ pub const CAMERA_TEST: &str = "camera:settings";
 const PREVIEW: (u32, u32) = (400, 225);
 /// How often the gate's meter is drawn anew while it shows.
 const METER_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// What `read` says of the gate's meter: read again as it is while it
+/// `runs`, and with none asking for nothing.
+fn gate_words<'a>(runs: bool, read: impl Fn() -> String + 'static) -> crate::widgets::LiveText<'a> {
+    if runs {
+        crate::widgets::part_text(METER_EVERY, read)
+    } else {
+        crate::widgets::told_text(read)
+    }
+}
 /// How often the mic test's meter is drawn anew: each frame at 60 Hz, as
 /// the voice it plays back moves.
 const MIC_TEST_EVERY: std::time::Duration = std::time::Duration::from_millis(16);
@@ -251,7 +266,7 @@ pub struct Voice {
     pub camera: Option<(backcord_core::camera::Preview, Feed)>,
     /// The Discord gate's meter while its slider shows or the mic test
     /// runs, read as it's drawn.
-    pub gate: Option<backcord_core::discord_audio::GateMeter>,
+    pub gate: Option<Rc<GateMeter>>,
     /// The mic test: the microphone, as a call's processing leaves it,
     /// played back through the speakers.
     pub testing: bool,
@@ -404,11 +419,11 @@ impl Settings {
         match (wanted, self.voice.gate.is_some()) {
             (true, false) => {
                 let voice = &cx.state().voice;
-                self.voice.gate = Some(backcord_core::discord_audio::GateMeter::start(
+                self.voice.gate = Some(Rc::new(GateMeter::start(
                     voice.microphone.as_deref(),
                     voice.speaker.as_deref(),
                     self.voice.testing,
-                ));
+                )));
             }
             (false, true) => self.voice.gate = None,
             _ => {}
@@ -548,9 +563,9 @@ impl Settings {
                 self.voice.silence = self
                     .voice
                     .gate
-                    .as_ref()
+                    .as_deref()
                     .filter(|_| self.voice.testing)
-                    .and_then(backcord_core::discord_audio::GateMeter::silence);
+                    .and_then(GateMeter::silence);
             }
             Event::SoundSettings => crate::browser::open_sound_settings(),
             Event::Advanced(on) => {
@@ -2114,9 +2129,9 @@ impl<'a> Page<'a> {
         // Studio mode keeps to the one set: music isn't the room's noise.
         let studio = voice.studio_voice;
         let finds = voice.finds_sensitivity() && !studio;
-        // The gate's level and whether it sends, read as they're drawn,
-        // twenty times a second: no message, no view.
-        let gate = settings.voice.gate.as_ref();
+        // The gate's level and whether it sends, read as they're drawn: no
+        // message, no view, and nothing else of the window drawn.
+        let gate = heard(settings.voice.gate.as_ref());
         let inks = GateInks {
             live: theme.live,
             loud: theme.loud,
@@ -2124,28 +2139,44 @@ impl<'a> Page<'a> {
             field: theme.field,
         };
         let mark = theme.text;
-        let meter = crate::widgets::gauge(METER_EVERY, move |renderer, bounds| {
-            let level = gate.map_or(-100.0, |gate| gate.level().max(-100.0));
-            gate_level(renderer, bounds, level, inks);
-            // Where the sensitivity found stands, in the handle's place.
-            if finds && let Some(gate) = gate {
-                gate_mark(renderer, bounds, gate.sensitivity(), mark);
+        let level = {
+            let gate = gate.clone();
+            move |bounds: iced::Rectangle| {
+                let gate = gate.upgrade();
+                let level = gate.as_ref().map_or(-100.0, |gate| gate.level());
+                let mut shapes = gate_level(bounds, level.max(-100.0), inks);
+                // Where the sensitivity found stands, in the handle's place.
+                if finds {
+                    let found = gate.map(|gate| gate.sensitivity());
+                    shapes.push(gate_mark(bounds, found, mark));
+                }
+                shapes
             }
-        })
-        .height(18);
-        let sending = move || gate.is_some_and(backcord_core::discord_audio::GateMeter::sending);
+        };
+        let meter = heard_meter(METER_EVERY, false, level)
+            .held(settings.voice.gate.is_none())
+            .height(18);
+        let sending = {
+            let gate = gate.clone();
+            move || gate.upgrade().is_some_and(|gate| gate.sending())
+        };
         let (live, muted) = (theme.live, theme.muted);
-        let sending_line = crate::widgets::live_text(METER_EVERY, move || {
-            if sending() {
+        let sends = sending.clone();
+        // Without a meter nothing changes them.
+        let runs = settings.voice.gate.is_some();
+        let sending_line = gate_words(runs, move || {
+            if sends() {
                 backcord_iced_kit::i18n::tr("Sending")
             } else {
                 backcord_iced_kit::i18n::tr("Not sending")
             }
             .to_owned()
         })
+        // The longer of the two, so the other lays nothing out.
+        .room_for(backcord_iced_kit::i18n::tr("Not sending"))
         .size(14)
         .font(SEMIBOLD)
-        .ink(move || if sending() { live } else { muted });
+        .part_ink(move || if sending() { live } else { muted });
         let knob = theme.text;
         let track = iced::widget::slider(0..=80u32, (decibels + 80) as u32, |value| {
             voice_message(Event::Sensitivity(value, false))
@@ -2208,12 +2239,15 @@ impl<'a> Page<'a> {
         // The level the gate opens at: the one found as it moves, or the
         // one set.
         let shown: Element<'a, Message> = if finds {
-            crate::widgets::live_text(METER_EVERY, move || {
-                let found = gate.map_or(backcord_core::noise::DEFAULT_SENSITIVITY, |gate| {
-                    gate.sensitivity()
-                });
+            gate_words(runs, move || {
+                let found = gate
+                    .upgrade()
+                    .map_or(backcord_core::noise::DEFAULT_SENSITIVITY, |gate| {
+                        gate.sensitivity()
+                    });
                 format!("{found:.0} dB")
             })
+            .figures()
             .size(14)
             .font(SEMIBOLD)
             .color(theme.text)
@@ -2309,20 +2343,25 @@ impl<'a> Page<'a> {
         let settings = self.s;
         let theme = self.cx.look.theme;
         let testing = settings.voice.testing;
-        let gate = settings.voice.gate.as_ref().filter(|_| testing);
+        let running = settings.voice.gate.as_ref().filter(|_| testing);
+        let gate = heard(running);
         let (lit, unlit) = (theme.live, theme.button_default);
-        let meter = crate::widgets::gauge(MIC_TEST_EVERY, move |renderer, bounds| {
-            let level = gate.map_or(-100.0, |gate| gate.level().max(-100.0));
-            notches(renderer, bounds, level, lit, unlit);
-        })
+        let level = {
+            let gate = gate.clone();
+            move |bounds: iced::Rectangle| {
+                let level = gate.upgrade().map_or(-100.0, |gate| gate.level());
+                notches(bounds, level.max(-100.0), lit, unlit)
+            }
+        };
         // It plays back the voice heard now, the window in front or not.
-        .steady()
-        .height(24);
-        let microphone = microphone_name(&self.cx.state.voice);
+        let meter = heard_meter(MIC_TEST_EVERY, true, level)
+            .held(running.is_none())
+            .height(24);
+        let microphone = microphone_name(&self.cx.state.voice).to_owned();
         // Discord's captions, the failures first.
         let said = move || -> (std::borrow::Cow<'static, str>, &'static str, bool) {
             let tr = |english| backcord_iced_kit::i18n::tr(english).into();
-            match gate {
+            match gate.upgrade() {
                 None => ("".into(), "", false),
                 Some(gate) if gate.failed() => (
                     tr("BACKCORD can't read this microphone."),
@@ -2338,21 +2377,30 @@ impl<'a> Page<'a> {
                 Some(gate) => match gate.silence() {
                     Some(why) => {
                         let (said, advice) =
-                            crate::call::microphone_notice::silence_words(why, microphone);
+                            crate::call::microphone_notice::silence_words(why, &microphone);
                         (said, advice, true)
                     }
                     None => (tr("Playing back your beautiful voice"), "", false),
                 },
             }
         };
+        let said = Rc::new(said);
+        let (words, advises) = (Rc::clone(&said), Rc::clone(&said));
+        let words = move || words().0.into_owned();
+        // With no test on there's nothing to say, nor to wait for.
+        let caption = if running.is_some() {
+            crate::widgets::part_text(METER_EVERY, words)
+        } else {
+            crate::widgets::told_text(words)
+        };
         // Trouble reads in the text's colour, the playing back quieter.
-        let trouble = move || said().2;
         let (text_ink, quiet) = (theme.text, theme.muted);
-        let caption = crate::widgets::live_text(METER_EVERY, move || said().0.into_owned())
+        let caption = caption
             .size(12)
             .font(SEMIBOLD)
-            .ink(move || if trouble() { text_ink } else { quiet });
-        let advice = crate::widgets::live_text(METER_EVERY, move || said().1.to_owned())
+            .part_ink(move || if said().2 { text_ink } else { quiet });
+        // It changes only with the caption, which has the window laid out.
+        let advice = crate::widgets::told_text(move || advises().1.to_owned())
             .size(12)
             .color(quiet);
         // Discord's link under a notice of Windows' own mute.
@@ -2443,33 +2491,56 @@ pub(crate) fn microphone_name(voice: &backcord_core::voice::State) -> &str {
 
 /// The mic test's meter: notches across `bounds`, lit up to the
 /// microphone's `level` (dB, -100 to 0), as Discord's.
-fn notches(
-    renderer: &mut crate::widgets::Renderer,
-    bounds: iced::Rectangle,
-    level: f32,
-    lit: Color,
-    unlit: Color,
-) {
-    use iced::advanced::{Renderer as _, renderer::Quad};
+fn notches(bounds: iced::Rectangle, level: f32, lit: Color, unlit: Color) -> Vec<Shape> {
     const WIDTH: f32 = 4.0;
     const GAP: f32 = 4.0;
     let count = ((bounds.width + GAP) / (WIDTH + GAP)).floor().max(1.0) as usize;
     let shown = ((level + 100.0) / 100.0).clamp(0.0, 1.0);
-    for index in 0..count {
+    let notch = |index: usize| {
         let on = (index as f32 + 0.5) / count as f32 <= shown;
-        renderer.fill_quad(
-            Quad {
-                bounds: iced::Rectangle {
-                    x: bounds.x + index as f32 * (WIDTH + GAP),
-                    width: WIDTH,
-                    ..bounds
-                },
-                border: iced::border::rounded(2),
-                ..Default::default()
+        let quad = Quad {
+            bounds: iced::Rectangle {
+                x: bounds.x + index as f32 * (WIDTH + GAP),
+                width: WIDTH,
+                ..bounds
             },
-            if on { lit } else { unlit },
-        );
-    }
+            border: iced::border::rounded(2),
+            ..Default::default()
+        };
+        let ink = if on { lit } else { unlit };
+        Shape::Quad(quad, ink.into())
+    };
+    (0..count).map(notch).collect()
+}
+
+/// The gate's meter for what reads it as it's drawn: only while it runs, as
+/// nothing drawn keeps the microphone open.
+fn heard(gate: Option<&Rc<GateMeter>>) -> Weak<GateMeter> {
+    gate.map_or_else(Weak::new, Rc::downgrade)
+}
+
+/// A meter of the `shapes` in its bounds, drawn again alone with every frame
+/// of the screen, or each `every` with Reduce motion or, unless it's
+/// `steady`, less in Game Mode.
+fn heard_meter<'a>(
+    every: std::time::Duration,
+    steady: bool,
+    shapes: impl Fn(iced::Rectangle) -> Vec<Shape> + 'static,
+) -> crate::widgets::Gauge<'a> {
+    use crate::widgets::{game_mode, motion::reduce_motion, paced, parts};
+    let shapes = Rc::new(shapes);
+    let meter = crate::widgets::part_gauge(every, move |bounds| -> parts::Paint {
+        let shapes = Rc::clone(&shapes);
+        Rc::new(move |now: std::time::Instant| {
+            let wait = if steady { every } else { paced(every) };
+            let timed = reduce_motion() || (!steady && game_mode());
+            parts::Painted {
+                shapes: shapes(bounds),
+                due: Some(if timed { now + wait } else { now }),
+            }
+        })
+    });
+    if steady { meter.steady() } else { meter }
 }
 
 fn voice_message(event: Event) -> Message {
@@ -2487,14 +2558,8 @@ struct GateInks {
 }
 
 /// The gate's `level` (dB, -80 to 0): an 8 px bar across the middle of
-/// `bounds`.
-fn gate_level(
-    renderer: &mut crate::widgets::Renderer,
-    bounds: iced::Rectangle,
-    level: f32,
-    inks: GateInks,
-) {
-    use iced::advanced::{Renderer as _, renderer::Quad};
+/// `bounds`, its ground and its three colours, those it doesn't reach clear.
+fn gate_level(bounds: iced::Rectangle, level: f32, inks: GateInks) -> Vec<Shape> {
     let at = |decibels: f32| ((decibels + 80.0) / 80.0).clamp(0.0, 1.0);
     let (orange, red, shown) = (at(-18.0), at(-6.0), at(level));
     let bar = iced::Rectangle {
@@ -2502,50 +2567,46 @@ fn gate_level(
         height: 8.0,
         ..bounds
     };
-    let mut fill = |from: f32, to: f32, color: Color| {
-        if to > from {
-            renderer.fill_quad(
-                Quad {
-                    bounds: iced::Rectangle {
-                        x: bar.x + from * bar.width,
-                        width: (to - from) * bar.width,
-                        ..bar
-                    },
-                    ..Default::default()
-                },
-                color,
-            );
-        }
+    let fill = |from: f32, to: f32, color: Color| {
+        let quad = Quad {
+            bounds: iced::Rectangle {
+                x: bar.x + from * bar.width,
+                width: (to - from).max(0.0) * bar.width,
+                ..bar
+            },
+            ..Default::default()
+        };
+        let ink = if to > from { color } else { Color::TRANSPARENT };
+        Shape::Quad(quad, ink.into())
     };
-    fill(0.0, 1.0, inks.field);
-    fill(0.0, shown.min(orange), inks.live);
-    fill(orange, shown.min(red), inks.loud);
-    fill(red, shown, inks.danger);
+    vec![
+        fill(0.0, 1.0, inks.field),
+        fill(0.0, shown.min(orange), inks.live),
+        fill(orange, shown.min(red), inks.loud),
+        fill(red, shown, inks.danger),
+    ]
 }
 
 /// A line across `bounds` at `level` (dB, -80 to 0), where the gate's
-/// slider would have its handle.
-fn gate_mark(
-    renderer: &mut crate::widgets::Renderer,
-    bounds: iced::Rectangle,
-    level: f32,
-    ink: Color,
-) {
-    use iced::advanced::{Renderer as _, renderer::Quad};
+/// slider would have its handle; clear with none.
+fn gate_mark(bounds: iced::Rectangle, level: Option<f32>, ink: Color) -> Shape {
     const WIDTH: f32 = 3.0;
-    let at = ((level + 80.0) / 80.0).clamp(0.0, 1.0);
-    renderer.fill_quad(
-        Quad {
-            bounds: iced::Rectangle {
-                x: bounds.x + at * (bounds.width - WIDTH),
-                width: WIDTH,
-                ..bounds
-            },
-            border: iced::border::rounded(1.5),
-            ..Default::default()
+    let at = ((level.unwrap_or(-80.0) + 80.0) / 80.0).clamp(0.0, 1.0);
+    let quad = Quad {
+        bounds: iced::Rectangle {
+            x: bounds.x + at * (bounds.width - WIDTH),
+            width: WIDTH,
+            ..bounds
         },
-        ink,
-    );
+        border: iced::border::rounded(1.5),
+        ..Default::default()
+    };
+    let ink = if level.is_some() {
+        ink
+    } else {
+        Color::TRANSPARENT
+    };
+    Shape::Quad(quad, ink.into())
 }
 
 /// The servers an entrance sound can be chosen for: every server (none),
@@ -2598,4 +2659,66 @@ const LIMIT_STEPS: u32 = 40;
 /// The ceiling the voice limiter's slider stands for, in dBFS: 0 for off.
 fn limit_db(value: u32) -> i8 {
     (value.min(LIMIT_STEPS) as i32 - LIMIT_STEPS as i32) as i8
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use iced::{Background, Size, window::RedrawRequest};
+
+    use super::*;
+    use crate::widgets::parts::rehearsal::Rehearsal;
+
+    /// The gate's meter and the mic test's go with nothing else of the window
+    /// drawn, whichever colours they reach.
+    #[test]
+    fn the_microphones_meters_draw_only_themselves() {
+        let inks = GateInks {
+            live: Color::WHITE,
+            loud: Color::WHITE,
+            danger: Color::WHITE,
+            field: Color::BLACK,
+        };
+        let lit = |shapes: &[Shape]| {
+            let white = Background::Color(Color::WHITE);
+            let on = |shape: &&Shape| matches!(shape, Shape::Quad(_, ink) if *ink == white);
+            shapes.iter().filter(on).count()
+        };
+        for steady in [false, true] {
+            let level = Rc::new(Cell::new(-100.0));
+            let read = level.clone();
+            let shapes = move |bounds: iced::Rectangle| {
+                let level = read.get();
+                if steady {
+                    return notches(bounds, level, Color::WHITE, Color::BLACK);
+                }
+                let mut shapes = gate_level(bounds, level, inks);
+                let found = (level > -50.0).then_some(-40.0);
+                shapes.push(gate_mark(bounds, found, Color::WHITE));
+                shapes
+            };
+            let meter: Element<'static, Message> =
+                heard_meter(METER_EVERY, steady, shapes).height(18).into();
+            let mut window = Rehearsal::default();
+            let drawn = window.draws(meter, Size::new(200.0, 18.0), None);
+            assert_eq!(drawn.whole, RedrawRequest::Wait, "never the whole window");
+            let (new, next) = window.frame(drawn.now).expect("no whole frame");
+            assert!(new.is_empty() && next.is_some(), "as it was");
+            level.set(-3.0);
+            let (new, _) = window.frame(drawn.now).expect("no whole frame");
+            assert_eq!(new.len(), 1);
+            // The three colours and the mark, or nearly all the notches.
+            assert_eq!(lit(&new[0]), if steady { 24 } else { 4 });
+            level.set(-32.0);
+            let (new, _) = window.frame(drawn.now).expect("no whole frame");
+            assert_eq!(lit(&new[0]), if steady { 17 } else { 2 });
+        }
+    }
+
+    /// A meter reads the microphone, and doesn't keep it open.
+    #[test]
+    fn what_is_drawn_reads_no_meter_that_is_gone() {
+        assert!(heard(None).upgrade().is_none());
+    }
 }

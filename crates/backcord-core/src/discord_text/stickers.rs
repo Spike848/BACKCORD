@@ -115,7 +115,8 @@ async fn sticker_picture(discord: &Discord, url: &str) -> Option<Picture> {
     let data = match discord.download(url, MAX_STICKER_BYTES).await {
         Ok(data) => data,
         Err(error) => {
-            tracing::debug!(%error, %url, "could not download a sticker");
+            let url = backcord_discord::safe_fetch::logged(url);
+            tracing::debug!(%error, url, "could not download a sticker");
             return None;
         }
     };

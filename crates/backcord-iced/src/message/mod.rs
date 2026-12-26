@@ -1753,6 +1753,8 @@ fn delivery_line<'a>(
 ) -> Option<Element<'a, Message>> {
     use crate::composer::Event;
     let theme = ctx.look.theme;
+    // Queued, how long until it goes, which counts by itself.
+    let mut left = None;
     let (words, retry, cancel) = match message.delivery {
         chat::Delivery::Sent => return None,
         chat::Delivery::Behind => (
@@ -1762,14 +1764,14 @@ fn delivery_line<'a>(
         ),
         chat::Delivery::Sending if message.attachments.is_empty() => return None,
         chat::Delivery::Sending => (upload_words(message), false, true),
-        chat::Delivery::Queued(until) => (
-            backcord_iced_kit::i18n::t(format!(
+        chat::Delivery::Queued(until) => {
+            let words = backcord_iced_kit::i18n::tr(
                 "Queued. Discord asked to wait; it goes by itself in {}.",
-                crate::composer::time_left(until)
-            )),
-            false,
-            true,
-        ),
+            );
+            let (before, after) = words.split_once("{}").unwrap_or((words, ""));
+            left = Some((until, after.to_owned()));
+            (before.trim_end().to_owned(), false, true)
+        }
         chat::Delivery::Waiting => (
             backcord_iced_kit::i18n::tr(
                 "Not sent yet. BACKCORD sends it when the connection returns.",
@@ -1812,6 +1814,10 @@ fn delivery_line<'a>(
     })]
     .spacing(4)
     .align_y(Alignment::Center);
+    if let Some((until, after)) = left {
+        let counts = crate::composer::counting(until, String::new(), after).leading();
+        line = line.push(counts.color(theme.muted));
+    }
     if let Some(chat::UploadStage::Uploading { percent }) = message
         .upload
         .filter(|_| message.delivery == chat::Delivery::Sending)

@@ -1,6 +1,7 @@
 # Rail and sidebar
 
-The rail (`rail.rs`) holds, from the top: the DM home (the logo; its
+The rail (`rail.rs`: what it holds is worked out in `rail/items.rs`, drawn in
+`rail/view.rs`, the DM home's picture in `rail/home_icon.rs`) holds, from the top: the DM home (the logo; its
 badge counts DM mentions and friend
 requests), the DMs with unread messages, a line, then the Favorites'
 star while they hold anything or are open (Discord's star on the raised
@@ -380,7 +381,8 @@ its glow take the person's profile colours, lit as neon, instead of green
 [themes](../themes.md#speaking-lights-in-profile-colours)). The account card's own ring, while the microphone carries voice, takes them too.
 
 Open folders, folded categories and Developer Mode (which shows Copy ID)
-are kept in the data folder's `layout.json` (`layout.rs`), and so is what
+are kept in the data folder's `layout.json` (`layout.rs`, read and
+written in `layout/disk.rs`), and so is what
 the core counts of this device's use, handed back to it as the window
 opens (`Layout::remember`, `Layout::keep_uses`): each server's channel
 last open, which a click on the server opens again, how often each

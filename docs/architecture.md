@@ -37,10 +37,19 @@ module per part of the desktop, which `desktop.rs` hands the window as its
 `Desktop`.
 
 The Discord connection is `crates/backcord-discord/src/service.rs`, with its
-parts in `service/`: `tracker.rs` keeps the account's servers, voice, DMs,
-friends and settings current from gateway events, `publisher.rs` sends out
-snapshots of it, and `member_lists.rs` keeps the member lists beside
-channels. The service publishes an `Arc<Snapshot>` on a watch channel;
+parts in `service/`: `tracker.rs` and `tracker/` keep the account's servers,
+voice, DMs, friends and settings current from gateway events, `publisher.rs`
+sends out snapshots of it, and `member_lists.rs` keeps the member lists
+beside channels. The methods of `Discord` the core calls are by area
+(`messages.rs`, `searching.rs`, `purging.rs`, `app_commands.rs`,
+`channels.rs`, `servers.rs`, `people.rs`, `profiles.rs`, `own_account.rs`,
+`calls.rs` and so on), as are the requests of `api.rs` in `api/`, where
+`failures.rs` has what a refusal means and `files.rs` the uploads and
+downloads. `message.rs` parses a message; `message/` has the names
+(`names.rs`), the notices, the pictures' addresses and the text. `cache.rs`
+keeps it all on disk, with its parts in `cache/`. Each module starts with
+`use super::*` and gives its siblings what they need through its parent. The
+service publishes an `Arc<Snapshot>` on a watch channel;
 at most one goes each 16 ms, or each 250 ms while the window is minimized or
 in the tray and only a server's unread marks or member counts changed
 (`Publisher::counted`): notifications, calls, DMs and all else keep their pace.

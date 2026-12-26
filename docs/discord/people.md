@@ -432,7 +432,7 @@ threads](servers.md#a-channels-list-of-threads).
   the answer's `threads`, with its channel beside it. Discord indexes
   a DM or a server the first time it's searched, answering 202 with code
   110000; as its client does, BACKCORD waits the `Retry-After` header's whole
-  seconds (5 s without one), asks again with `attempts=N`, and after a
+  seconds (5 s without one, 60 s at most a time), asks again with `attempts=N`, and after a
   sixth 202 stops and shows that Discord is still indexing.
   `doing_deep_historical_index` on a page says older messages are still
   being indexed.
@@ -1771,6 +1771,14 @@ another version closes with 4004, another encoding with 4005.
   is kept ten minutes, and one not found a minute for pages; pages make at
   most ten lookups a minute (`rpc::Lookups`), and WebSockets take at most 8 of
   the 16 places, so a page can't keep games out.
+
+Any application can name any site in its `rpc_origins`, so a page that isn't
+Discord's is a stranger until it authenticates (`session::stranger`): READY
+names nobody (id `0`, username `user`, in the shape of a real one), and
+SET_ACTIVITY and SUBSCRIBE to the ACTIVITY_ events get 4006. AUTHENTICATE
+answers with the account, and all of it works from then on. Programs, on the
+socket or the WebSocket, and Discord's own sites that an application names,
+are told the account in READY and set their activity at once.
 
 Every application, on the socket or the WebSocket, may also:
 

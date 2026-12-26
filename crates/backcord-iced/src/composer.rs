@@ -326,7 +326,7 @@ pub enum Event {
     Voice(crate::voice_note::Event),
     /// "Your message is too long.": Upload as File (true), or Back.
     TooLong(bool),
-    /// A second of a slowmode's countdown.
+    /// A slowmode's countdown is over.
     SlowTick,
     /// The locked thread's notice's Open or Unlock, by its room id.
     ChangeThread(String, backcord_core::application::MenuChoice),
@@ -1869,6 +1869,20 @@ fn mm_ss(left: std::time::Duration) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
+/// How long until `until`, which counts by itself with nothing built and
+/// nothing else of the window drawn, `before` and `after` round it.
+pub(crate) fn counting<'a>(
+    until: std::time::SystemTime,
+    before: String,
+    after: String,
+) -> crate::widgets::LiveText<'a> {
+    crate::widgets::part_text(std::time::Duration::from_secs(1), move || {
+        format!("{before}{}{after}", time_left(until))
+    })
+    .figures()
+    .size(14)
+}
+
 /// Send Queue's mark: a clock, how many messages wait and how long until
 /// the first goes; the tooltip says why.
 fn queue_mark<'a>(
@@ -1878,21 +1892,12 @@ fn queue_mark<'a>(
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let ink = theme.muted;
-    let words = format!(
-        "{} · {}",
-        backcord_iced_kit::i18n::t(format!("{count} queued")),
-        time_left(until)
-    );
+    let queued = backcord_iced_kit::i18n::t(format!("{count} queued"));
+    let counts = counting(until, format!("{queued} · "), String::new());
     tooltip(
-        row![
-            ctx.look.glyph(Icon::Clock, 14, ink),
-            text(words)
-                .size(14)
-                .color(ink)
-                .wrapping(text::Wrapping::None),
-        ]
-        .spacing(4)
-        .align_y(Alignment::Center),
+        row![ctx.look.glyph(Icon::Clock, 14, ink), counts.color(ink),]
+            .spacing(4)
+            .align_y(Alignment::Center),
         controls::tip(
             theme,
             backcord_iced_kit::i18n::tr(
@@ -2696,5 +2701,34 @@ pub fn writing<'a>(ctx: crate::ctx::Ctx<'a>, which: Writing) -> &'a field::Draft
         Writing::Aside => &ctx.drafts.aside,
         Writing::NewThread => &ctx.drafts.first,
         Writing::NewPost => &ctx.forum_post.body,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use iced::{Size, window::RedrawRequest};
+
+    use super::*;
+    use crate::widgets::parts::rehearsal::Rehearsal;
+
+    /// Send Queue's countdown goes on with no message and nothing else of the
+    /// window drawn.
+    #[test]
+    fn a_queues_countdown_draws_only_its_words() {
+        let until = SystemTime::now() + Duration::from_secs(90);
+        let words = counting(until, "2 queued · ".to_owned(), String::new());
+        let words: Element<'static, Message> = words.into();
+        let mut window = Rehearsal::default();
+        let drawn = window.draws(words, Size::new(200.0, 20.0), None);
+        assert_eq!(drawn.whole, RedrawRequest::Wait, "never the whole window");
+        let second = Duration::from_secs(1);
+        assert_eq!(drawn.parts, Some(drawn.now + second));
+        std::thread::sleep(second + Duration::from_millis(50));
+        let now = drawn.now + second;
+        let (new, next) = window.frame(now).expect("no whole frame");
+        assert_eq!(new.len(), 1, "a second less");
+        assert_eq!(next, Some(now + second));
     }
 }

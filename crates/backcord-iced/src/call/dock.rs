@@ -243,7 +243,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         && call_timer(&ctx.layout.prefs)
         && let Some((_, since)) = &ctx.call.since
     {
-        top = top.push(clock(*since).size(14).color(theme.secondary));
+        top = top.push(clock(*since).figures().size(14).color(theme.secondary));
     }
     let mut ends = row![].spacing(4).align_y(Alignment::Center);
     let discord = voice.room.as_deref().is_some_and(|room| {

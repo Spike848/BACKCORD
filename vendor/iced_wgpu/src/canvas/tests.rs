@@ -628,7 +628,12 @@ impl Screen {
         }
     }
 
+    /// With all its letters, as the first frame after a rest has: one that
+    /// follows another at once may leave some it never drew before for the
+    /// next (`LETTERS_A_FRAME`), as many as the PC is slow, and then isn't
+    /// to be compared with one drawn after it.
     fn present(self, renderer: &mut Renderer, ground: Color) -> Vec<u8> {
+        renderer.presented = None;
         on_screen(renderer, self, ground)
     }
 }
@@ -787,6 +792,64 @@ fn a_frame_on_the_canvas_is_the_whole_frame() {
     }
 }
 
+/// Letters a frame had no time to make come in the next ones, over the
+/// canvas's places too, though all they are told is that a picture moved.
+#[test]
+#[ignore = "starts the graphics card, which the tests never do by themselves"]
+fn letters_left_out_of_a_frame_come_in_the_next() {
+    use crate::core::image::Renderer as _;
+
+    static LEFT_OUT: AtomicU32 = AtomicU32::new(0);
+    crate::on_unfinished(|| {
+        let _ = LEFT_OUT.fetch_add(1, Ordering::Relaxed);
+    });
+    let mut kept = renderer(true);
+    let mut random = Random(13);
+    let all: String = ('!'..='~').chain('\u{a1}'..='\u{17f}').collect();
+    let clip = Rectangle::with_size(WINDOW);
+    // Letters of a size not drawn before, all of them to be made.
+    let shapes = |size: f32| -> Arc<[Shape]> {
+        let words = crate::ghost::Held::new(&letters(&all, size));
+        let at = Point::new(4.0, 60.0);
+        Arc::new([Shape::Text(words, at, Color::WHITE, clip)])
+    };
+    let mut picture = random.picture();
+    let at = Rectangle::new(Point::new(20.0, 70.0), Size::new(24.0, 24.0));
+    kept.reset(clip);
+    kept.draw_image(core::Image::new(&picture), at, at);
+    let number = swap::draw_part(&mut kept, &shapes(20.0));
+    for _ in 0..=FIRST {
+        let _ = presented(&mut kept, 1.0, Color::BLACK);
+    }
+    let screen = Screen::of(1.0);
+    let mut cut = 0;
+    for round in 0..20 {
+        let size = 20.5 + round as f32 * 0.5;
+        swap::next_parts([(number, shapes(size))]);
+        let start = Instant::now();
+        let shown = loop {
+            let _ = LEFT_OUT.swap(0, Ordering::Relaxed);
+            // At once after the last, with no more time than the app's.
+            let shown = on_screen(&mut kept, screen, Color::BLACK);
+            if LEFT_OUT.load(Ordering::Relaxed) == 0 {
+                break shown;
+            }
+            cut += 1;
+            assert!(start.elapsed() < Duration::from_secs(20), "never all");
+            let new = random.picture();
+            swap::next(HashMap::from([(picture.id(), new.clone())]));
+            picture = new;
+        };
+        let anew = whole(&mut kept, 1.0, Color::BLACK);
+        let width = WINDOW.width as usize;
+        if let Some(differs) = differs(&shown, &anew, width) {
+            panic!("round {round}: {differs}");
+        }
+    }
+    println!("{cut} frames without some letters, {:?}", drawn());
+    assert!(cut > 0, "every frame had time for all its letters");
+}
+
 /// A picture that comes from its thread frames after it's drawn shows on the
 /// canvas too, though nothing says it changed.
 #[test]
@@ -818,10 +881,14 @@ fn a_picture_that_comes_late_is_drawn() {
     assert!(shown == whole(&mut kept, 1.0, Color::BLACK));
 }
 
-/// A still window's canvas goes, and comes back with what moves.
+/// A still window's canvas goes, and comes back with what moves. A frame of
+/// a picture that moved keeps it; one that changed nothing, long after the
+/// last, is no more than a caret's blink (`Pace::blinks`), and doesn't.
 #[test]
 #[ignore = "starts the graphics card, which the tests never do by themselves"]
 fn the_canvas_goes_when_nothing_moves() {
+    use crate::core::image::Renderer as _;
+
     let mut kept = renderer(true);
     let holds = |renderer: &Renderer| {
         let canvas = renderer.canvas.as_ref().expect("a canvas");
@@ -830,6 +897,9 @@ fn the_canvas_goes_when_nothing_moves() {
     let mut random = Random(5);
     let scene = Scene::new(&mut random, false);
     let _ = scene.draw(&mut kept);
+    let picture = random.picture();
+    let at = Rectangle::new(Point::new(20.0, 20.0), Size::new(50.0, 50.0));
+    kept.draw_image(core::Image::new(&picture), at, at);
     let first = presented(&mut kept, 1.0, scene.ground);
     assert!(!holds(&kept), "one frame isn't worth it");
     for _ in 0..4 {
@@ -837,11 +907,15 @@ fn the_canvas_goes_when_nothing_moves() {
     }
     assert!(holds(&kept));
     std::thread::sleep(KEPT / 2);
-    assert!(presented(&mut kept, 1.0, scene.ground) == first);
+    swap::next(HashMap::from([(picture.id(), random.picture())]));
+    let second = presented(&mut kept, 1.0, scene.ground);
+    assert!(second != first, "the picture moved");
     std::thread::sleep(KEPT * 3 / 4);
     assert!(holds(&kept), "used since");
-    std::thread::sleep(KEPT);
-    assert!(!holds(&kept));
+    let first = second;
+    assert!(presented(&mut kept, 1.0, scene.ground) == first);
+    std::thread::sleep(KEPT / 2);
+    assert!(!holds(&kept), "that frame changed nothing");
     for _ in 0..FIRST {
         assert!(presented(&mut kept, 1.0, scene.ground) == first);
     }

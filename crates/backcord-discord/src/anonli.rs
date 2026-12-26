@@ -107,13 +107,12 @@ async fn call(method: reqwest::Method, url: &str, key: &str, body: Value) -> Res
         .await
         .map_err(|_| "BACKCORD couldn't reach Anon.li. Check your connection.".to_owned())?;
     let status = response.status();
-    let bytes = response
-        .bytes()
+    let bytes = crate::file_fetch::read(response, 16 * 1024 * 1024)
         .await
-        .map_err(|_| "Anon.li's answer didn't come.".to_owned())?;
-    if bytes.len() > 16 * 1024 * 1024 {
-        return Err("Anon.li's answer was too large.".into());
-    }
+        .map_err(|unread| match unread {
+            crate::file_fetch::Unread::TooLarge => "Anon.li's answer was too large.".to_owned(),
+            crate::file_fetch::Unread::Failed(_) => "Anon.li's answer didn't come.".to_owned(),
+        })?;
     let answer: Value = if bytes.is_empty() {
         json!({})
     } else {

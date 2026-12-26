@@ -160,6 +160,8 @@ acceso, un nome che solo la rete locale conosce non si trova.
 
 - Ogni chiamata a un plugin può durare al massimo 250 ms (il tempo
   passato su file e rete non conta): oltre, si ferma con "took too long".
+- `string.find` e `string.split` danno errore se cercano un testo enorme in
+  uno enorme (oltre 4 GB di confronti, come 2 MB in 4 MB).
 - 64 MB di memoria per plugin.
 - Al massimo 512 richieste in attesa (messaggi, reazioni, notifiche, timer,
   comandi) in una chiamata, 1000 timer e 200 comandi per plugin.

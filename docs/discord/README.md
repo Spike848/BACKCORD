@@ -550,9 +550,9 @@ a card that waits for ever.
 ## Sign-in and account recovery
 
 What Discord asks for besides the password, all without a login
-(`discord_link.rs`, the `Api` calls in `crates/backcord-discord/src/api.rs`, the
-links' parsing in `recovery.rs`, the screens in `signin/recover.rs`). Each
-answer is a phase of `DiscordLink`; the person answers with
+(`discord_link.rs`, the `Api` calls in
+`crates/backcord-discord/src/api/sign_in.rs`, the links' parsing in
+`recovery.rs`, the screens in `signin/recover.rs`). Each answer is a phase of `DiscordLink`; the person answers with
 `Action::DiscordStep`, which the core turns into a `LinkStep` for the task.
 
 - **Wrong login or password.** `POST /auth/login`'s form error says it, as

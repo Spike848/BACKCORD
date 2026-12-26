@@ -1192,6 +1192,20 @@ impl Drop for Controller {
     }
 }
 
+/// The calls going on, for [`finish_calls`].
+static CALLS: crate::runtime::Busy = crate::runtime::Busy::new();
+
+/// Waits as BACKCORD ends, its window gone, for the call it was in to be
+/// left, `within` at most. The voice worker leaves it on a thread of its
+/// own: ended before that, BACKCORD left the applications it had turned down
+/// for the call as low as they were, and a Matrix call's others saw this
+/// account stay in it for minutes.
+pub fn finish_calls(within: std::time::Duration) {
+    if !CALLS.wait(within) {
+        tracing::warn!("the call took too long to leave as BACKCORD closed");
+    }
+}
+
 async fn worker(
     calls: Calls,
     mut commands: mpsc::UnboundedReceiver<Command>,
@@ -1202,6 +1216,7 @@ async fn worker(
     while let Some(command) = commands.recv().await {
         match command {
             Command::Join(id) => {
+                let _calling = CALLS.begin();
                 // Chosen in another window since, the call uses them here too.
                 Chosen::refresh(remembered.as_deref(), &mut state);
                 state.error = None;

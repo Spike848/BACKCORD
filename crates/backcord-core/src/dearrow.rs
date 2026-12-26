@@ -167,7 +167,8 @@ fn run(asks: mpsc::Receiver<String>) {
             if !response.status().is_success() {
                 return Some(Value::Null);
             }
-            serde_json::from_slice::<Value>(&response.bytes().await.ok()?).ok()
+            let read = backcord_discord::file_fetch::read(response, 1024 * 1024);
+            serde_json::from_slice::<Value>(&read.await.ok()?).ok()
         });
         match answer {
             Some(answer) => keep(&id, branded_title(&answer)),

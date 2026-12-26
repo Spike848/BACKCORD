@@ -499,6 +499,8 @@ async fn connected_session(
     tracker.beside(shared.beside.as_ref().map(|(_, thread)| thread.as_str()));
     let mut snapshot = tracker.snapshot();
     snapshot.keep_spotify(&shared.snapshots.borrow());
+    // Before it's published: an index asked for right as it is, is new.
+    let begun = std::time::Instant::now();
     shared.snapshots.send_replace(Arc::new(snapshot));
     crate::startup::published();
     trim_once_settled();
@@ -507,7 +509,7 @@ async fn connected_session(
     let _ = shared
         .live
         .send(Live::CommandIndexStale(crate::commands::Stale::Before(
-            std::time::Instant::now(),
+            begun,
         )));
     let quiet = tracker.next_quiet(now_ms());
     let mut session = Session {

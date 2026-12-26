@@ -756,7 +756,8 @@ async fn download_preview(
                 tries += 1;
             }
             Err(error) => {
-                tracing::debug!(%error, %url, "could not download a preview");
+                let url = backcord_discord::safe_fetch::logged(url);
+                tracing::debug!(%error, url, "could not download a preview");
                 return None;
             }
         }

@@ -1,21 +1,26 @@
 //! The shapes of what's on its way, shown while it loads: [`bone`]s where
 //! its pictures and words will be, a soft light passing over them all from
 //! left to right. The light is a colour per bone, worked out from where it
-//! stands and when, so it costs a quad each; it passes only while the bones
-//! are in view, stops for good after [`TIRED`] (what's late by then may
-//! never come), and with Reduce motion never starts.
+//! stands and when, so it costs a quad each, drawn again alone ([`parts`]);
+//! it passes only while the bones are in view, stops for good after
+//! [`TIRED`] (what's late by then may never come), and with Reduce motion
+//! never starts.
 
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use iced::{
     Color, Element, Length, Rectangle, Size,
     advanced::{
-        Clipboard, Layout, Renderer as _, Shell, Widget, layout, mouse, renderer,
+        Clipboard, Layout, Shell, Widget, layout, mouse, renderer,
         widget::{Tree, tree},
     },
 };
+use iced_wgpu::swap::Shape;
 
-use super::{Renderer, motion};
+use super::{Renderer, motion, parts};
 use crate::theme::Theme;
 
 /// How long the light takes from one pass to the next, and how far apart two
@@ -60,9 +65,12 @@ struct Bone {
     radius: f32,
 }
 
-/// When it first showed.
+/// When it first showed, and its part of the window.
 #[derive(Default)]
-struct Since(Option<Instant>);
+struct Shown {
+    since: Option<Instant>,
+    key: parts::Key,
+}
 
 /// Whether the light passes over what has shown since `since`.
 fn passes(since: Instant, now: Instant) -> bool {
@@ -93,11 +101,11 @@ impl<M> Widget<M, iced::Theme, Renderer> for Bone {
     }
 
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Since>()
+        tree::Tag::of::<Shown>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Since::default())
+        tree::State::new(Shown::default())
     }
 
     fn layout(
@@ -121,13 +129,10 @@ impl<M> Widget<M, iced::Theme, Renderer> for Bone {
         viewport: &Rectangle,
     ) {
         if let Some(now) = motion::redraw(event) {
-            let since = *tree.state.downcast_mut::<Since>().0.get_or_insert(now);
+            let shown = tree.state.downcast_mut::<Shown>();
+            let since = *shown.since.get_or_insert(now);
             if passes(since, now) && viewport.intersects(&layout.bounds()) {
-                if super::game_mode() {
-                    shell.request_redraw_at(Instant::now() + super::paced(Duration::ZERO));
-                } else {
-                    motion::next_frame(shell, event);
-                }
+                super::each_part_frame(&shown.key, shell, event);
             }
         }
     }
@@ -143,23 +148,31 @@ impl<M> Widget<M, iced::Theme, Renderer> for Bone {
         _viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
-        let now = motion::draw_time();
-        let lit = tree
-            .state
-            .downcast_ref::<Since>()
-            .0
-            .map_or(0.0, |since| light(since, now, bounds.x));
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds,
-                border: iced::Border::default().rounded(self.radius),
-                ..Default::default()
-            },
-            Color {
-                a: self.rest.a + (self.lit.a - self.rest.a) * lit,
-                ..self.rest
-            },
-        );
+        let Shown { since, key } = tree.state.downcast_ref::<Shown>();
+        let (since, rest, lit) = (*since, self.rest, self.lit);
+        let quad = renderer::Quad {
+            bounds,
+            border: iced::Border::default().rounded(self.radius),
+            ..Default::default()
+        };
+        let shapes = move |now: Instant| {
+            let light = since.map_or(0.0, |since| light(since, now, bounds.x));
+            let ink = Color {
+                a: rest.a + (lit.a - rest.a) * light,
+                ..rest
+            };
+            vec![Shape::Quad(quad, ink.into())]
+        };
+        parts::draw(key, renderer, shapes(motion::draw_time()), || {
+            Rc::new(move |frame: Instant| {
+                let (now, due) = super::part_frame(frame);
+                parts::Painted {
+                    shapes: shapes(now),
+                    // It rests with the window drawn whole.
+                    due: since.filter(|since| passes(*since, now)).map(|_| due),
+                }
+            })
+        });
     }
 }
 
@@ -182,5 +195,41 @@ mod tests {
         assert_eq!(light(since, quarter, 0.0), 0.0, "still");
         assert!(!passes(since, quarter), "and asks for no frame");
         motion::set_reduce_motion(false);
+    }
+
+    /// The light passes with nothing else of the window drawn, each bone by
+    /// itself, until it rests, which the window is drawn whole for.
+    #[test]
+    fn the_light_draws_only_the_bones_again() {
+        use iced::window::RedrawRequest;
+
+        let theme = Theme::new("test", true);
+        let row = || -> Element<'static, ()> {
+            face_row(&theme, 32.0, 16.0, &[(80.0, 12.0), (120.0, 12.0)]).into()
+        };
+        let size = Size::new(300.0, 100.0);
+        let mut window = parts::rehearsal::Rehearsal::default();
+        let drawn = window.draws(row(), size, None);
+        assert_eq!(drawn.whole, RedrawRequest::Wait, "never the whole window");
+        assert!(drawn.parts.is_some(), "the bones ask for themselves");
+        // Frame by frame, as a screen has them: the animations' clock takes a
+        // long wait for a stop, not for time gone by.
+        let frame = Duration::from_millis(16);
+        let (mut now, end) = (drawn.now, drawn.now + TIRED * 2);
+        let mut together = 0;
+        let rested = loop {
+            now += frame;
+            let Some((new, next)) = window.frame(now) else {
+                break true;
+            };
+            assert!(new.iter().all(|shapes| shapes.len() == 1));
+            assert!(next.is_some(), "and they go on");
+            together = together.max(new.len());
+            if now > end {
+                break false;
+            }
+        };
+        assert_eq!(together, 3, "the face and its two lines");
+        assert!(rested, "it rests");
     }
 }

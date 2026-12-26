@@ -31,13 +31,13 @@ Every cargo command runs inside the dev shell: `nix develop path:./nix --command
 
   `Command` lives in `crates/backcord-core/src/chat.rs`, `Event` in `chat/event.rs`. `chat/message.rs` has `ChatMessage`, the row the timeline draws.
 - **Discord, end to end:**
-  - `crates/backcord-discord` parses Discord's JSON. Message parsing is in `message.rs`, the HTTP API in `api.rs`, the gateway state in `service.rs` and `service/`.
+  - `crates/backcord-discord` parses Discord's JSON. Message parsing is in `message.rs` and `message/`, the HTTP API in `api.rs` and `api/`, the gateway state in `service.rs` and `service/`, what's kept on disk in `cache.rs` and `cache/`. Each of those files holds the shared types; the code is in the module of its area.
   - An open channel lives in `backcord-core/src/discord_text/open_channel.rs`, which turns Discord messages into `ChatMessage`s (`render`).
   - Background lookups finish as `discord_text::Done` variants, which `commands.rs` handles.
   - A new field on a message usually touches all four: the parser, `ChatMessage`, `render` and the view.
 - **Window modules:** each area of `crates/backcord-iced/src` has its own `Event`, `update` and `view`, and the view only reads.
   - Right-click menus are built in `menus.rs` (messages), `person_menu.rs`, `place_menus.rs` and `picks.rs` (people picked with Ctrl). Messages picked with Ctrl are handled in `timeline/picks.rs`.
-  - Settings are saved per field in `layout.rs` and applied at startup in `play_volumes`.
+  - Settings are saved per field in `layout.rs` and applied at startup in `play_volumes` (`layout/voice.rs`).
 - **Audio settings** are process-wide atomics in `backcord-core/src/volume.rs`, which the audio threads read on every frame.
   - People's voices go through `discord_audio.rs`: high-pass, gate, compressor, limiter, pitch.
   - The microphone's stereo effects are in `backcord-discord/src/spatial.rs`. Opus settings are in `call_connection.rs` and `opus.rs`.

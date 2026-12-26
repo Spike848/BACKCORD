@@ -432,9 +432,9 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
 /// gradient ring is drawn as its straight sides filled with the gradient
 /// and its rounded top and foot in thin bands, each cut to its height and
 /// in the colour there. Quiet (no colours) it draws nothing but keeps its
-/// place. It takes no event. One colour's ring is a part of the window that
-/// its lamp has painted alone ([`parts`]); one of two is drawn with the whole
-/// window, as its bands each take a layer, which a quiet one does without.
+/// place. It takes no event. It's a part of the window that its lamp has
+/// painted alone ([`parts`]), one of two colours in as many pieces as it has
+/// bands and sides, each band in a layer of its own.
 pub struct Ring {
     width: f32,
     radius: f32,
@@ -458,10 +458,16 @@ impl Ring {
         self
     }
 
-    /// Its one colour, if it has one.
-    fn plain(&self) -> Option<Color> {
-        self.colours
-            .and_then(|(top, bottom)| (top == bottom).then_some(top))
+    /// Draws a piece of it, as part of what `key` is: `shapes`, lit or not.
+    fn piece(
+        &self,
+        key: &parts::Key,
+        renderer: &mut iced::Renderer,
+        lit: bool,
+        shapes: impl Fn(bool) -> Vec<Shape> + 'static,
+    ) {
+        let now = shapes(lit);
+        parts::draw(key, renderer, now, || follows(&self.lamp, shapes));
     }
 }
 
@@ -481,6 +487,20 @@ fn ring_quad(
         },
         ..Default::default()
     }
+}
+
+/// A straight side of a gradient ring, `bounds` filled from `upper` down to
+/// `lower`, transparent while it isn't `lit`.
+fn side_quad(bounds: iced::Rectangle, (upper, lower): (Color, Color), lit: bool) -> Shape {
+    let ink = |color: Color| if lit { color } else { Color::TRANSPARENT };
+    let linear = iced::gradient::Linear::new(iced::Degrees(180.0))
+        .add_stop(0.0, ink(upper))
+        .add_stop(1.0, ink(lower));
+    let quad = iced::advanced::renderer::Quad {
+        bounds,
+        ..Default::default()
+    };
+    Shape::Quad(quad, iced::Background::Gradient(linear.into()))
 }
 
 /// The height of the bands a gradient ring's rounded ends are drawn in.
@@ -510,7 +530,7 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Ring {
         _shell: &mut iced::advanced::Shell<'_, M>,
         viewport: &iced::Rectangle,
     ) {
-        if self.plain().is_some() && layout.bounds().intersects(viewport) {
+        if self.colours.is_some() && layout.bounds().intersects(viewport) {
             follow(tree.state.downcast_ref(), &self.lamp, event);
         }
     }
@@ -540,31 +560,30 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Ring {
         if !bounds.intersects(viewport) {
             return;
         }
+        let Some((top, bottom)) = self.colours else {
+            return;
+        };
         let (width, radius) = (self.width, self.radius);
-        if let Some(color) = self.plain() {
-            let key = tree.state.downcast_ref::<parts::Key>();
-            let alone = parts::drawn_alone(key);
-            let lit = self.lamp.lit_for(alone);
-            if !lit && !alone {
-                return;
-            }
-            let shapes = move |lit: bool| {
+        let key = tree.state.downcast_ref::<parts::Key>();
+        let alone = parts::drawn_alone(key);
+        let lit = self.lamp.lit_for(alone);
+        if !lit && !alone {
+            return;
+        }
+        let ring = |renderer: &mut iced::Renderer, color: Color| {
+            self.piece(key, renderer, lit, move |lit| {
                 vec![if lit {
                     let quad = ring_quad(bounds, width, radius, color);
                     Shape::Quad(quad, Color::TRANSPARENT.into())
                 } else {
                     unlit(bounds)
                 }]
-            };
-            parts::draw(key, renderer, shapes(lit), || follows(&self.lamp, shapes));
+            });
+        };
+        if top == bottom {
+            ring(renderer, top);
             return;
         }
-        let Some((top, bottom)) = self.colours.filter(|_| self.lamp.lit()) else {
-            return;
-        };
-        let ring = |renderer: &mut iced::Renderer, color: Color| {
-            renderer.fill_quad(ring_quad(bounds, width, radius, color), Color::TRANSPARENT);
-        };
         // The colour `y` px down.
         let at = |y: f32| {
             let t = ((y - bounds.y) / bounds.height).clamp(0.0, 1.0);
@@ -607,18 +626,15 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Ring {
                 at(bounds.y + bounds.height - end),
             );
             for x in [bounds.x, bounds.x + bounds.width - self.width] {
-                crate::widgets::gradient_quad(
-                    renderer,
-                    iced::Rectangle {
-                        x,
-                        y,
-                        width: self.width,
-                        height: side,
-                    },
-                    0.0,
-                    180.0,
-                    &[(0.0, upper), (1.0, lower)],
-                );
+                let bounds = iced::Rectangle {
+                    x,
+                    y,
+                    width,
+                    height: side,
+                };
+                self.piece(key, renderer, lit, move |lit| {
+                    vec![side_quad(bounds, (upper, lower), lit)]
+                });
             }
         }
     }
@@ -1166,7 +1182,8 @@ mod tests {
     }
 
     /// Someone starts and stops speaking: their ring, its glow and their
-    /// name are painted again, and nothing else of the window is.
+    /// name are painted again, and nothing else of the window is, their ring
+    /// in one colour or two.
     #[test]
     fn who_speaks_redraws_only_the_rings() {
         use crate::widgets::parts::rehearsal::Rehearsal;
@@ -1207,9 +1224,50 @@ mod tests {
         }
         assert!(alone.get(), "none has the window drawn whole");
 
-        // A ring in two colours is drawn with the window, and says so.
-        let _ = window.draws(view(Color::WHITE), size, None);
-        assert!(!alone.get());
+        // A ring in two colours too: eight bands (four at its top, four at
+        // its foot), all of it round at this size.
+        on.set(false);
+        let quiet = window.draws(view(Color::WHITE), size, None);
+        assert_eq!((quiet.whole, quiet.parts), (RedrawRequest::Wait, None));
+        for speaks in [true, false, true] {
+            on.set(speaks);
+            let (new, next) = window.frame(quiet.now).expect("no whole frame");
+            assert_eq!((new.len(), next), (8 + 2, None), "bands, glow and name");
+        }
+        assert!(alone.get(), "none has the window drawn whole");
+    }
+
+    /// A tile's ring in two colours has straight sides too: they light and go
+    /// out in their place, as the gradients they are.
+    #[test]
+    fn a_ring_in_two_colours_lights_its_sides_alone() {
+        use crate::widgets::parts::rehearsal::Rehearsal;
+        use std::{cell::Cell, rc::Rc};
+
+        let on = Rc::new(Cell::new(false));
+        let read = Rc::clone(&on);
+        let ring = Ring::new(2.0, 8.0, Some((Color::WHITE, Color::BLACK)))
+            .lamp(Lamp::told(move |_| read.get()));
+        let tile: Element<'static, ()> = container(ring).width(160).height(90).into();
+        let mut window = Rehearsal::default();
+        let quiet = window.draws(tile, Size::new(200.0, 100.0), None);
+        let sides = |new: &[std::sync::Arc<[Shape]>]| {
+            new.iter()
+                .flat_map(|shapes| shapes.iter())
+                .filter(|shape| matches!(shape, Shape::Quad(_, iced::Background::Gradient(_))))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let mut seen = Vec::new();
+        for speaks in [true, false] {
+            on.set(speaks);
+            let (new, _) = window.frame(quiet.now).expect("no whole frame");
+            // Three bands at each end, and the two sides.
+            assert_eq!(new.len(), 3 + 3 + 2);
+            seen.push(sides(&new));
+        }
+        assert_eq!(seen[0].len(), 2);
+        assert!(seen[0] != seen[1], "lit, then not");
     }
 
     /// A themed tile keeps its shape as its person starts and stops

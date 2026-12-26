@@ -2,7 +2,7 @@
 //! (with the microphone's level and noise suppression), the share menu, the
 //! soundboard; and someone's voice menu, their volumes over their rows.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, rc::Rc};
 
 use backcord_core::{meter::InputMeter, voice::Command};
 use iced::{
@@ -65,7 +65,7 @@ pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
                 let microphone = app.client.state().voice.microphone.clone();
                 app.call.meter = crate::hardening::mic_refused(app)
                     .is_none()
-                    .then(|| InputMeter::start(microphone.as_deref()));
+                    .then(|| Rc::new(InputMeter::start(microphone.as_deref())));
             }
             app.call.popup = Some(popup);
         }
