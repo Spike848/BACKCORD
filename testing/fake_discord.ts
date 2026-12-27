@@ -1214,7 +1214,7 @@ function takeMove() {
   return { goes, after, headers };
 }
 /** The people of POST /_control/voice-crowd, by id, and their channels. */
-const crowd: string[] = [];
+const voiceCrowd: string[] = [];
 const CROWD = "1400000000000000109";
 const HALL = "1400000000000000108";
 const auditLog: { action: string; user: string; reason: string | null }[] = [];
@@ -3102,7 +3102,7 @@ function guildChannels(): GuildChannel[] {
     channel(LOUNGE, "Lounge", 2, 1, CATEGORY),
     channel(CREATE_ROOM, "Create Room", 2, 2, CATEGORY),
     ...(roomMade ? [channel(ALICES_ROOM, "Alice's room", 2, 3, CATEGORY)] : []),
-    ...(crowd.length ? [channel(CROWD, "Crowd", 2, 5, CATEGORY), channel(HALL, "Hall", 2, 6, CATEGORY)] : []),
+    ...(voiceCrowd.length ? [channel(CROWD, "Crowd", 2, 5, CATEGORY), channel(HALL, "Hall", 2, 6, CATEGORY)] : []),
     ...(stageMade ? [channel(TOWN_HALL, "Town Hall", 13, 4, CATEGORY)] : []),
     ...rooms.map((id, n) => channel(id, `room-${n + 1}`, 0, 2 + n, CATEGORY)),
     ...madeChannels.values(),
@@ -14158,16 +14158,16 @@ const server = Bun.serve<SocketData>({
     if (req.method === "POST" && path === "/_control/voice-crowd") {
       const count = Number(await req.text());
       const made = () => guild().channels.filter((made) => made.id === CROWD || made.id === HALL);
-      for (const user of crowd) {
+      for (const user of voiceCrowd) {
         const before = voice.get(user);
         voice.delete(user);
         moved(user, before, origin);
       }
       for (const gone of made()) dispatch("CHANNEL_DELETE", gone);
-      crowd.length = 0;
-      for (let at = 0; at < count; at++) crowd.push(String(1400000000000100000n + BigInt(at)));
+      voiceCrowd.length = 0;
+      for (let at = 0; at < count; at++) voiceCrowd.push(String(1400000000000100000n + BigInt(at)));
       for (const channel of made()) dispatch("CHANNEL_CREATE", channel);
-      crowd.forEach((id, at) => {
+      voiceCrowd.forEach((id, at) => {
         userById.set(id, { id, username: `crowd${at}`, global_name: `Crowd ${at}`, avatar: null });
         voice.set(id, { guild: GUILD, channel: CROWD, self_mute: false, self_deaf: false, session: `voice-crowd-${at}` });
         moved(id, undefined, origin);
