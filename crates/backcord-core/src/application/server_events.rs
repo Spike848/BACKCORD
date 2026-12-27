@@ -17,6 +17,9 @@ use super::{
     polls::UNSENT,
 };
 
+/// How many events' forms are kept that Discord hasn't taken: past it, the
+/// oldest goes.
+const MOST_SENT: usize = 8;
 /// How many occurrences of a recurring event "Events in series" lists.
 pub const SERIES_SHOWN: usize = 5;
 /// The form's steps for a whole event, as Discord's: Location, Event Info
@@ -41,8 +44,9 @@ pub struct EventsDialog {
     pub page: EventsPage,
     /// The list is being asked of Discord, for the counts.
     pub loading: bool,
-    /// A change is on its way.
+    /// A change is on its way, and its number.
     pub busy: bool,
+    pub ask: u64,
     /// The event whose Interested button was pressed, until Discord answers.
     pub marking: Option<String>,
     /// The RSVP picker a recurring event's Interested or Mark as Not
@@ -51,6 +55,20 @@ pub struct EventsDialog {
     pub error: Option<String>,
     /// The event whose Add to Calendar choices show.
     pub calendar: Option<String>,
+}
+
+/// An event's form on its way to Discord, kept through its dialog closing
+/// or showing another page: refused, it comes back with what was written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventSent {
+    /// The server, by its id.
+    pub server: String,
+    /// The number its answer comes with.
+    pub ask: u64,
+    pub form: Box<EventForm>,
+    /// Why Discord refused it, once it did and the form wasn't showing: the
+    /// server's Events dialog opens on it.
+    pub refused: Option<String>,
 }
 
 /// What Discord's RSVP picker asks of a recurring event: "I am interested
@@ -230,7 +248,7 @@ impl EventsDialog {
 
     /// Holds back what would drop a form with something written in it, the
     /// first time since it was, saying so. One on its way to Discord isn't
-    /// held.
+    /// held: [`EventSent`] keeps it.
     fn held(&mut self) -> bool {
         let written = matches!(&self.page, EventsPage::Form(form) if form.written);
         if self.busy || !written || self.error.as_deref() == Some(UNSENT) {
@@ -238,6 +256,13 @@ impl EventsDialog {
         }
         self.error = Some(UNSENT.to_owned());
         true
+    }
+
+    /// Shows an event's form again, with why Discord refused it.
+    fn bring_back(&mut self, mut form: Box<EventForm>, error: String) {
+        form.confirming = false;
+        self.page = EventsPage::Form(form);
+        self.error = Some(error);
     }
 
     /// No answer can come any more: what was asked fails with why, and an
@@ -358,6 +383,7 @@ impl Application {
                         _ => EventsPage::List,
                     };
                 });
+                self.show_refused();
                 return vec![];
             }
             EventsAction::Next => {
@@ -464,18 +490,18 @@ impl Application {
                         end: exception.end,
                     },
                 );
-                self.edit_events(|dialog| {
-                    dialog.busy = true;
-                    dialog.error = None;
-                });
+                let ask = self.dialog_sends();
                 EventsCommand::Occurrence {
                     guild,
                     event,
                     original,
                     change,
+                    ask,
                 }
             }
             EventsAction::ConfirmCancel | EventsAction::ConfirmEnd => {
+                // As `dialog_sends` counts it, once it's sure to go.
+                let ask = self.event_asks + 1;
                 let command = match (confirm_cancel, &dialog.page) {
                     (
                         true,
@@ -491,6 +517,7 @@ impl Application {
                             canceled: true,
                             ..OccurrenceChange::default()
                         }),
+                        ask,
                     },
                     (
                         true,
@@ -502,21 +529,20 @@ impl Application {
                         guild,
                         event: event.clone(),
                         status: 4,
+                        ask,
                     },
                     (false, EventsPage::End(event)) => EventsCommand::Status {
                         guild,
                         event: event.clone(),
                         status: 3,
+                        ask,
                     },
                     _ => return vec![],
                 };
                 if dialog.busy {
                     return vec![];
                 }
-                self.edit_events(|dialog| {
-                    dialog.busy = true;
-                    dialog.error = None;
-                });
+                self.dialog_sends();
                 command
             }
             EventsAction::ToggleInterest(id) | EventsAction::NotInterested(id) => {
@@ -661,10 +687,7 @@ impl Application {
                     if self.state.preview {
                         return vec![];
                     }
-                    self.edit_events(|dialog| {
-                        dialog.busy = true;
-                        dialog.error = None;
-                    });
+                    let ask = self.keep_event_sent();
                     return vec![Effect::Backend(Command::Discord(DiscordCommand::Events(
                         EventsCommand::Occurrence {
                             guild,
@@ -675,6 +698,7 @@ impl Application {
                                 start: Some(times.0),
                                 end: times.1,
                             }),
+                            ask,
                         },
                     )))];
                 }
@@ -698,14 +722,12 @@ impl Application {
                 if self.state.preview {
                     return vec![];
                 }
-                self.edit_events(|dialog| {
-                    dialog.busy = true;
-                    dialog.error = None;
-                });
+                let ask = self.keep_event_sent();
                 EventsCommand::Save {
                     guild,
                     event,
                     draft: Box::new(draft),
+                    ask,
                 }
             }
             EventsAction::Start(id) | EventsAction::End(id) | EventsAction::Cancel(id)
@@ -752,8 +774,8 @@ impl Application {
                 if dialog.busy {
                     return vec![];
                 }
-                self.edit_events(|dialog| dialog.busy = true);
-                EventsCommand::Delete { guild, event }
+                let ask = self.dialog_sends();
+                EventsCommand::Delete { guild, event, ask }
             }
         };
         if self.state.preview {
@@ -803,11 +825,14 @@ impl Application {
         }
         self.state.event_starting = startable;
         let guild = server.strip_prefix("discord:").unwrap_or(server).to_owned();
+        self.event_asks += 1;
+        self.event_start_ask = self.event_asks;
         vec![Effect::Backend(Command::Discord(DiscordCommand::Events(
             EventsCommand::Status {
                 guild,
                 event,
                 status: 2,
+                ask: self.event_asks,
             },
         )))]
     }
@@ -850,11 +875,13 @@ impl Application {
         let mut effects = Vec::new();
         if end && !self.state.preview {
             let guild = ask.server.strip_prefix("discord:").unwrap_or(&ask.server);
+            self.event_asks += 1;
             effects.push(Effect::Backend(Command::Discord(DiscordCommand::Events(
                 EventsCommand::Status {
                     guild: guild.to_owned(),
                     event: ask.event,
                     status: 3,
+                    ask: self.event_asks,
                 },
             ))));
         }
@@ -933,15 +960,26 @@ impl Application {
     }
 
     fn event_status(&mut self, guild: String, event: String, status: u8) -> EventsCommand {
-        self.edit_events(|dialog| {
-            dialog.busy = true;
-            dialog.error = None;
-        });
+        let ask = self.dialog_sends();
         EventsCommand::Status {
             guild,
             event,
             status,
+            ask,
         }
+    }
+
+    /// The dialog sends a change and waits for its answer, whose number this
+    /// is.
+    fn dialog_sends(&mut self) -> u64 {
+        self.event_asks += 1;
+        let ask = self.event_asks;
+        self.edit_events(|dialog| {
+            dialog.busy = true;
+            dialog.ask = ask;
+            dialog.error = None;
+        });
+        ask
     }
 
     fn edit_events(&mut self, change: impl FnOnce(&mut EventsDialog)) {
@@ -950,8 +988,137 @@ impl Application {
         }
     }
 
-    /// Opens the dialog on a server's list, and asks Discord for the
-    /// counts and this account's interest.
+    /// The form showing goes to Discord, and is kept until it's taken; its
+    /// number.
+    fn keep_event_sent(&mut self) -> u64 {
+        let ask = self.dialog_sends();
+        if let Some(dialog) = &self.state.events_dialog
+            && let EventsPage::Form(form) = &dialog.page
+        {
+            let sent = &mut self.state.event_sent;
+            sent.push(EventSent {
+                server: dialog.server.clone(),
+                ask,
+                form: form.clone(),
+                refused: None,
+            });
+            let over = sent.len().saturating_sub(MOST_SENT);
+            sent.drain(..over);
+        }
+        ask
+    }
+
+    /// The change numbered `ask` wasn't taken, for `error`. An event's form
+    /// may still show, waiting for it; closed or left since, it's kept for
+    /// [`Self::show_refused`].
+    fn event_refused(&mut self, ask: u64, error: &str) {
+        let sent = &mut self.state.event_sent;
+        let Some(at) = sent
+            .iter()
+            .position(|sent| sent.ask == ask && sent.refused.is_none())
+        else {
+            return;
+        };
+        let showing = self.state.events_dialog.as_ref().is_some_and(|dialog| {
+            dialog.server == sent[at].server
+                && dialog.busy
+                && dialog.ask == ask
+                && matches!(dialog.page, EventsPage::Form(_))
+        });
+        if showing {
+            sent.remove(at);
+        } else {
+            sent[at].refused = Some(error.to_owned());
+        }
+    }
+
+    /// Shows the oldest event Discord refused of the open dialog's server
+    /// again, over the pages a form leaves for; its number. One waits while
+    /// another form shows or a change is on its way, whose answer changes
+    /// the page.
+    pub(super) fn show_refused(&mut self) -> Option<u64> {
+        let dialog = self.state.events_dialog.as_mut()?;
+        if dialog.busy || !matches!(dialog.page, EventsPage::List | EventsPage::Series(_)) {
+            return None;
+        }
+        let at = self
+            .state
+            .event_sent
+            .iter()
+            .position(|sent| sent.refused.is_some() && sent.server == dialog.server)?;
+        let sent = self.state.event_sent.remove(at);
+        dialog.bring_back(sent.form, sent.refused.unwrap_or_default());
+        Some(sent.ask)
+    }
+
+    /// No answer can come any more to the events sent.
+    pub(super) fn event_sent_stopped(&mut self) {
+        let waiting: Vec<u64> = self
+            .state
+            .event_sent
+            .iter()
+            .filter(|sent| sent.refused.is_none())
+            .map(|sent| sent.ask)
+            .collect();
+        for ask in waiting {
+            self.event_refused(ask, STOPPED);
+        }
+    }
+
+    /// Discord answered the change numbered `ask`: only what asked for it
+    /// takes the answer.
+    fn event_changed(&mut self, guild: &str, ask: u64, result: Result<(), String>) {
+        match &result {
+            Ok(()) => self.state.event_sent.retain(|sent| sent.ask != ask),
+            Err(error) => {
+                self.event_refused(ask, error);
+                // Start Event in the channel list can be pressed again.
+                if ask == self.event_start_ask {
+                    self.state.event_starting = None;
+                }
+            }
+        }
+        let asked = self
+            .state
+            .events_dialog
+            .as_mut()
+            .filter(|dialog| dialog.busy && dialog.ask == ask && dialog.guild() == guild);
+        let own = asked.is_some();
+        if let Some(dialog) = asked {
+            dialog.busy = false;
+            match &result {
+                Ok(()) => {
+                    // One occurrence's change goes back to its series.
+                    dialog.page = match std::mem::replace(&mut dialog.page, EventsPage::List) {
+                        EventsPage::Series(event) => EventsPage::Series(event),
+                        EventsPage::Form(form) if form.occurrence.is_some() => {
+                            EventsPage::Series(form.editing.clone().unwrap_or_default())
+                        }
+                        EventsPage::Cancel {
+                            event,
+                            occurrence: Some(_),
+                        } => EventsPage::Series(event),
+                        _ => EventsPage::List,
+                    };
+                    dialog.error = None;
+                }
+                Err(error) => dialog.error = Some(error.clone()),
+            }
+        }
+        let shown = self.show_refused();
+        // Asked from the channel list, on leaving a call, or in a dialog
+        // closed since: no dialog says it.
+        if let Err(error) = result
+            && !own
+            && shown != Some(ask)
+        {
+            self.state.notice = Some(error);
+        }
+    }
+
+    /// Opens the dialog on a server's list, or on the event Discord refused
+    /// since it was closed, and asks Discord for the counts and this
+    /// account's interest.
     fn open_events(&mut self, server: String) -> Vec<Effect> {
         if !self.state.discord_online && !self.state.preview {
             return vec![];
@@ -961,6 +1128,7 @@ impl Application {
             page: EventsPage::List,
             loading: !self.state.preview,
             busy: false,
+            ask: 0,
             marking: None,
             rsvp: None,
             error: None,
@@ -968,6 +1136,7 @@ impl Application {
         };
         let guild = dialog.guild().to_owned();
         self.state.events_dialog = Some(dialog);
+        self.show_refused();
         if self.state.preview {
             return vec![];
         }
@@ -977,27 +1146,15 @@ impl Application {
     }
 
     pub(super) fn events_answered(&mut self, answer: EventsAnswer) -> Vec<Effect> {
-        if let EventsAnswer::Changed {
-            guild,
-            event,
-            result: Err(error),
-        } = &answer
-        {
-            // Start Event in the channel list can be pressed again.
-            self.state
-                .event_starting
-                .take_if(|(starting, _)| Some(&*starting) == event.as_ref());
-            // Asked from there, on leaving a call, or in a dialog closed
-            // since: it has no dialog to show in.
-            if self
-                .state
-                .events_dialog
-                .as_ref()
-                .is_none_or(|dialog| dialog.guild() != guild)
-            {
-                self.state.notice = Some(error.clone());
+        let answer = match answer {
+            EventsAnswer::Changed {
+                guild, ask, result, ..
+            } => {
+                self.event_changed(&guild, ask, result);
+                return vec![];
             }
-        }
+            answer => answer,
+        };
         let Some(dialog) = self.state.events_dialog.as_mut() else {
             return vec![];
         };
@@ -1019,29 +1176,6 @@ impl Application {
                         Ok(found) => *people = Some(found),
                         Err(error) => dialog.error = Some(error),
                     }
-                }
-            }
-            EventsAnswer::Changed { guild, result, .. } if guild == dialog.guild() => {
-                // What the dialog open before this one asked leaves its page.
-                let asked = std::mem::take(&mut dialog.busy);
-                match result {
-                    Ok(()) if !asked => {}
-                    Ok(()) => {
-                        // One occurrence's change goes back to its series.
-                        dialog.page = match std::mem::replace(&mut dialog.page, EventsPage::List) {
-                            EventsPage::Series(event) => EventsPage::Series(event),
-                            EventsPage::Form(form) if form.occurrence.is_some() => {
-                                EventsPage::Series(form.editing.clone().unwrap_or_default())
-                            }
-                            EventsPage::Cancel {
-                                event,
-                                occurrence: Some(_),
-                            } => EventsPage::Series(event),
-                            _ => EventsPage::List,
-                        };
-                        dialog.error = None;
-                    }
-                    Err(error) => dialog.error = Some(error),
                 }
             }
             EventsAnswer::Rsvp { event, result } => {

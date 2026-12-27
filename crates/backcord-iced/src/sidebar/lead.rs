@@ -489,6 +489,26 @@ mod tests {
     }
 
     #[test]
+    fn a_live_stage_shows_first_at_a_servers_top() {
+        let head = SideHeader {
+            server: Some("discord:10".into()),
+            live: Some(("discord:10:14".into(), "Town news".into())),
+            events: Some(1),
+            ..Default::default()
+        };
+        let rows = lead_rows(&head);
+        assert_eq!(
+            rows[1],
+            SideRow::LiveStage {
+                room: "discord:10:14".into(),
+                label: "Live stage · Town news".into(),
+            }
+        );
+        assert_eq!(rows[2].key(), "events");
+        assert_eq!(rows[1].height(), rows[2].height());
+    }
+
+    #[test]
     fn channels_and_roles_and_browse_channels_never_both_show() {
         let head = SideHeader {
             server: Some("discord:10".into()),

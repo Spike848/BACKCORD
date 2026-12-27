@@ -1200,6 +1200,7 @@ fn a_calls_sound_becomes_the_entrance_sound() {
     }));
     app.state.discord_user = Some("1".into());
     app.state.voice.soundboard = Some(std::sync::Arc::from([SoundGroup {
+        through_mic: Vec::new(),
         name: "Lounge".into(),
         server: Some("10".into()),
         sounds: vec![SoundChoice {

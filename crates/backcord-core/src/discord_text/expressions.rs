@@ -212,7 +212,7 @@ pub(super) fn command(
             },
             Err(action) => Event::StickersChanged {
                 server,
-                form: !matches!(action, StickerAction::Delete(_)),
+                form: sticker_form(&action),
                 result: why,
                 stickers: None,
             },
@@ -233,7 +233,7 @@ pub(super) fn command(
                 }
             }
             Err(action) => {
-                let form = !matches!(action, StickerAction::Delete(_));
+                let form = sticker_form(&action);
                 let result = sticker(&discord, &guild, action).await;
                 Event::StickersChanged {
                     server,
@@ -316,8 +316,17 @@ async fn emoji(discord: &Discord, guild: &str, action: EmojiAction) -> Result<()
     })
 }
 
+/// Whether a sticker's form waits for the answer to `action`.
+fn sticker_form(action: &StickerAction) -> bool {
+    matches!(
+        action,
+        StickerAction::Upload { .. } | StickerAction::Edit { .. }
+    )
+}
+
 async fn sticker(discord: &Discord, guild: &str, action: StickerAction) -> Result<(), String> {
     let result = match action {
+        StickerAction::Reload => Ok(()),
         StickerAction::Upload { form, file } => {
             let filename = match file.mime {
                 "image/gif" => "sticker.gif",

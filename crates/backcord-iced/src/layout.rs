@@ -252,6 +252,9 @@ pub struct Layout {
     /// Each place's searches, newest first, by server or DM id, as
     /// Discord's box keeps them (`search_popout::HISTORY`).
     pub search_history: HashMap<String, Vec<String>>,
+    /// The apps' commands each account used here, by its id: each one's id
+    /// and when, the oldest first, for the picker's Frequently Used.
+    pub command_uses: BTreeMap<String, Vec<(String, u64)>>,
     /// How loud voice messages and sound files sent play, from 0 to 1
     /// (unset, fully), and whether they're muted; their players share it.
     pub audio_volume: Option<f32>,
@@ -1824,6 +1827,14 @@ impl Layout {
                 .map(|used| KeptSticker::of(&used.sticker, used.uses))
                 .collect();
             store(root, "sticker_uses", &self.sticker_uses);
+        }
+        let commands = app.commands_used_here();
+        if let Some(user) = app.state.discord_user.as_deref()
+            && !commands.is_empty()
+            && self.command_uses.get(user).map(Vec::as_slice) != Some(commands)
+        {
+            self.command_uses.insert(user.to_owned(), commands.to_vec());
+            store(root, "command_uses", &self.command_uses);
         }
         let favorites = app.sticker_favorites();
         if favorites.len() != self.sticker_favorites.len()

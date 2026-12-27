@@ -45,6 +45,47 @@ async fn joins_and_leaves_threads_as_discords_client_does() {
     );
 }
 
+/// A closed thread can't be joined as it is: joining it opens it first.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn joins_a_closed_thread_by_opening_it() {
+    let fixture = Fixture::start("joins_a_closed_thread_by_opening_it").await;
+    let discord = &fixture.discord;
+    let book_club = |snapshot: &Snapshot| {
+        snapshot.servers[0]
+            .threads
+            .iter()
+            .find(|thread| thread.name == "Book club")
+            .and_then(|thread| {
+                let details = thread.thread.as_deref()?;
+                Some((thread.id.clone(), details.archived, details.joined))
+            })
+    };
+    discord.view(&fixture.guild, Some(&fixture.general));
+    let (id, ..) =
+        book_club(&*snapshot_where(discord, |snapshot| book_club(snapshot).is_some()).await)
+            .unwrap();
+    discord
+        .set_thread_state(&id, Some(true), None)
+        .await
+        .unwrap();
+    assert!(
+        discord
+            .join_thread(&id, true, "Context Menu")
+            .await
+            .is_err(),
+        "Discord refuses it closed"
+    );
+    discord
+        .join_closed_thread(&id, "Context Menu")
+        .await
+        .unwrap();
+    snapshot_where(discord, |snapshot| {
+        book_club(snapshot).is_some_and(|(_, archived, joined)| !archived && joined)
+    })
+    .await;
+}
+
 /// Locking a thread, closing it, then opening and unlocking it at once, as
 /// Discord's client does from the thread's menu.
 #[tokio::test(flavor = "multi_thread")]

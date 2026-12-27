@@ -212,10 +212,14 @@ const SHOWN: usize = 200;
 
 /// I Remember You's dialog: who and which servers it kept, those no longer
 /// among this account's friends, DMs and servers first.
-pub fn dialog<'a>(ctx: Ctx<'a>) -> (&'a str, &'a str, Vec<Element<'a, Message>>) {
+/// None is `kept` while it's being read.
+pub fn dialog<'a>(
+    ctx: Ctx<'a>,
+    kept: Option<&plus::Memory>,
+) -> (&'a str, &'a str, Vec<Element<'a, Message>>) {
     let theme = ctx.look.theme;
     let state = ctx.state;
-    let memory = plus::memory();
+    let about = tr(Switch::RememberYou.card().1);
     let person_here = |id: &str| {
         state.discord_friends.iter().any(|friend| friend == id)
             || state
@@ -236,6 +240,10 @@ pub fn dialog<'a>(ctx: Ctx<'a>) -> (&'a str, &'a str, Vec<Element<'a, Message>>)
             tr("Turn it on to start keeping them: what's already kept stays."),
         ));
     }
+    let Some(memory) = kept else {
+        parts.push(form::note(theme, tr("Reading…")));
+        return (tr("I Remember You"), about, parts);
+    };
     for (heading, kept, here) in [
         (
             tr("PEOPLE: {count}"),
@@ -260,11 +268,7 @@ pub fn dialog<'a>(ctx: Ctx<'a>) -> (&'a str, &'a str, Vec<Element<'a, Message>>)
             parts.push(form::note(theme, line(remembered, id, here)));
         }
     }
-    (
-        tr("I Remember You"),
-        tr(Switch::RememberYou.card().1),
-        parts,
-    )
+    (tr("I Remember You"), about, parts)
 }
 
 /// A remembered person's or server's line: name, username and id, and

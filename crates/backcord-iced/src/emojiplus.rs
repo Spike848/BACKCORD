@@ -286,8 +286,8 @@ pub fn sync(app: &mut App) -> Task<Message> {
     let prefs = &app.layout.prefs;
     // A theme with emoji of its own draws them, unless another set is
     // chosen.
-    let pack =
-        chosen(prefs).or_else(|| crate::theme_kits::emoji(&app.theme.id).map(Chosen::Styled));
+    let look = crate::theme_kits::look_of(app, &app.theme.id);
+    let pack = chosen(prefs).or_else(|| crate::theme_kits::emoji(look).map(Chosen::Styled));
     if pack != app.look.emojiplus.pack {
         app.look.emojiplus.pack.clone_from(&pack);
         match pack {

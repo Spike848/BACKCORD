@@ -18,8 +18,13 @@ use std::{
     time::Duration,
 };
 
-use backcord_discord::{cache, message::Message};
+use backcord_discord::{
+    cache::{self, FilesOf, Halves},
+    message::Message,
+};
 use serde::{Deserialize, Serialize};
+
+use crate::left_account::Turns;
 
 /// The most records kept: the oldest go first.
 pub const MOST: usize = 20_000;
@@ -348,13 +353,13 @@ enum Part {
 }
 
 impl Part {
-    /// Writes it; whether it's kept.
-    fn keep(&self) -> bool {
+    /// Writes it among the files of the login `of`; whether it's kept.
+    fn keep(&self, of: &FilesOf) -> bool {
         match self {
-            Self::Whole(records) => cache::keep_send_trail(Some(records)),
+            Self::Whole(records) => Halves::SendTrail.keep_whole(records, of),
             Self::Latest(records) => {
-                cache::keep_send_trail_latest((!records.is_empty()).then_some(records));
-                true
+                let latest = (!records.is_empty()).then_some(records);
+                Halves::SendTrail.keep_latest(latest, of)
             }
         }
     }
@@ -441,8 +446,11 @@ static STORE: Mutex<Store> = Mutex::new(Store {
     },
     owner: None,
 });
-/// Held by the one writing, so an older one never lands last.
-static WRITING: Mutex<()> = Mutex::new(());
+/// Whose turn it is to write the trail, and what the accounts left had to.
+static TURNS: Turns<(Part, FilesOf)> = Turns::new(
+    |(part, of)| part.keep(of),
+    |(_, first), (_, then)| first.same_login(then),
+);
 /// The account whose trail was asked to be read.
 static ASKED: Mutex<Option<String>> = Mutex::new(None);
 /// Counts the trail's changes, so the window reads it again only then.
@@ -488,7 +496,7 @@ pub fn start_reading(me: &str) {
     }
     *asked = Some(me.to_owned());
     let me = me.to_owned();
-    std::thread::spawn(move || load(&me));
+    backcord_discord::threads::on_its_own("backcord-trail-read", move || load(&me));
 }
 
 /// Whether what was read for `me` since `session` is still what `asked` wants,
@@ -506,21 +514,22 @@ pub(crate) fn still_asked(asked: &mut Option<String>, me: &str, session: u64, no
 }
 
 /// Writes the trail and lets go of it, as BACKCORD leaves its account: a
-/// write still waiting would keep it as the next account's.
+/// write still waiting would keep it as the next account's. It's written on
+/// another thread, as that account's whoever is linked by then.
 pub(crate) fn leave_account() {
     // First, so one still being read isn't put here after.
     *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    let writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let left = {
         let mut store = store();
         let trail = std::mem::take(&mut store.trail);
         store.owner.take().map(|_| trail)
     };
-    if let Some(mut trail) = left {
+    if let Some(mut trail) = left
+        && let Some(of) = FilesOf::now()
+    {
         trail.fold();
-        trail.part().keep();
+        TURNS.leave((trail.part(), of), "backcord-trail-left");
     }
-    drop(writing);
     VERSION.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -537,8 +546,10 @@ fn load(me: &str) {
     if read_for(me) || !cache::keeps_files() {
         return;
     }
+    // Left and signed in again: what was still to write is read too.
+    drop(TURNS.turn());
     let (whole, latest) = (cache::send_trail(), cache::send_trail_latest());
-    let all = cache::Halves::SendTrail.all_read([whole.is_some(), latest.is_some()]);
+    let all = Halves::SendTrail.all_read([whole.is_some(), latest.is_some()]);
     let kept = Trail::read(whole.unwrap_or_default(), latest.unwrap_or_default());
     {
         let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -586,11 +597,12 @@ pub fn clear() {
         ..Trail::default()
     };
     VERSION.fetch_add(1, Ordering::Relaxed);
-    if cache::keeps_files() {
-        std::thread::spawn(|| {
+    if let Some(of) = FilesOf::now() {
+        backcord_discord::threads::on_its_own("backcord-trail-clear", move || {
             {
-                let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-                cache::keep_send_trail(None::<&()>);
+                let _writing = TURNS.turn();
+                TURNS.let_go_of(&of);
+                Halves::SendTrail.delete(&of);
                 // Those recorded meanwhile may have been written, and gone.
                 store().trail.rewrite = true;
             }
@@ -606,11 +618,14 @@ fn changed() {
         return;
     }
     if !SAVING.swap(true, Ordering::AcqRel) {
-        std::thread::spawn(|| {
+        let started = backcord_discord::threads::on_its_own("backcord-trail-save", || {
             std::thread::sleep(SAVE_AFTER);
             SAVING.store(false, Ordering::Release);
             write();
         });
+        if !started {
+            SAVING.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -629,16 +644,29 @@ fn write() {
 /// to write all of it when some is only written apart, and nothing otherwise,
 /// but for a change `waiting`.
 fn save(fold: bool, waiting: bool) {
-    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-    let part = {
+    let _writing = TURNS.turn();
+    let (part, of, owner) = {
         let mut store = store();
         if store.owner.is_none() || (fold && !store.trail.fold() && !waiting) {
             return;
         }
-        store.trail.part()
+        // Whose it is, while it's the store's: left from here on, it's still
+        // written as that login's.
+        let Some(of) = FilesOf::now() else {
+            return;
+        };
+        (store.trail.part(), of, store.owner.clone())
     };
-    if !part.keep() {
-        store().trail.rewrite = true;
+    if part.keep(&of) {
+        TURNS.let_go_of(&of);
+        return;
+    }
+    let mut store = store();
+    if store.owner == owner {
+        store.trail.rewrite = true;
+    } else {
+        // Left meanwhile, nobody else has it any more.
+        TURNS.put_back((part, of), "backcord-trail-left");
     }
 }
 

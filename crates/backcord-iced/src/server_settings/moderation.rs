@@ -5,6 +5,8 @@
 //! Bans lists the server's bans a page at a time, found by username or id,
 //! a ban's dialog lifting it.
 
+use std::collections::HashMap;
+
 use crate::widgets::scroll_view;
 use backcord_core::{
     application::{
@@ -36,7 +38,7 @@ use crate::{
     pictures::Icon,
     popover::{Popover, Side, Width},
     style::{faded, rounded, seen},
-    sync::Scroll,
+    sync::{MARGIN, Scroll},
     theme::Theme,
     widgets::{
         At, Hooks, Inner, Rows, Wrap,
@@ -129,6 +131,10 @@ const LEVELS_DIALOG: f32 = 480.0;
 /// An empty state's disc, and those beside it.
 const EMPTY_DISC: f32 = 96.0;
 const EMPTY_SIDE: f32 = 44.0;
+/// An audit row's height with a title of one line, until it's measured, and
+/// the gap under each.
+const AUDIT_ROW: f32 = 70.0;
+const AUDIT_GAP: f32 = 8.0;
 /// How near its end the audit list loads older entries.
 const NEAR_END: f32 = 8.0;
 /// Room at a search field's end for its glass or its X.
@@ -159,11 +165,57 @@ pub fn ban_pictures(page: &BansPage, scroll: Option<Scroll>, height: f32) -> Vec
         .collect()
 }
 
+/// Audit Log's list: only the rows in view and a little beyond are built,
+/// as Load More grows it to thousands, each at the height it was measured
+/// at, by its row's id.
+#[derive(Debug, Default)]
+pub(super) struct AuditList {
+    /// The part of the list its rows were last built for, once scrolled.
+    pub scroll: Option<Scroll>,
+    pub heights: HashMap<u64, f32>,
+}
+
+impl AuditList {
+    /// Where each row starts, by its id, then where the last ends.
+    fn tops(&self, rows: impl Iterator<Item = u64>) -> Vec<f32> {
+        let mut next = 0.0;
+        let mut tops = vec![next];
+        for id in rows {
+            next += self
+                .heights
+                .get(&id)
+                .copied()
+                .unwrap_or(AUDIT_ROW + AUDIT_GAP);
+            tops.push(next);
+        }
+        tops
+    }
+
+    /// The part to build for, in a window `height` tall.
+    fn part(&self, height: f32) -> Scroll {
+        self.scroll.unwrap_or(Scroll::new(height))
+    }
+
+    /// The rows to build for `part`, from the first to before the last.
+    fn in_view(tops: &[f32], part: Scroll) -> (usize, usize) {
+        let Some((total, starts)) = tops.split_last() else {
+            return (0, 0);
+        };
+        // One scrolled further than its rows reach is at their end.
+        let offset = part.offset.min((total - part.height).max(0.0));
+        let first = tops[1..].partition_point(|end| *end < offset - MARGIN);
+        let last = starts.partition_point(|top| *top <= offset + part.height + MARGIN);
+        (first.min(last), last)
+    }
+}
+
 /// Round what a list holds: sends `ask` once it's scrolled down to its
-/// end. Told by the list's own place rather than its `on_scroll`, whose
-/// message for every step made the whole page again as it scrolled.
+/// end, and where it is once that nears the end of the part `built`. Told
+/// by the list's own place rather than its `on_scroll`, whose message for
+/// every step made the whole page again as it scrolled.
 struct NearEnd {
     ask: Option<Message>,
+    built: Scroll,
 }
 
 /// How far down the list was at the last event.
@@ -184,7 +236,17 @@ impl Hooks<Message> for NearEnd {
         child.update(shell);
         let from = at.viewport.y - at.bounds.y;
         let down = state.0.replace(from).is_some_and(|before| from > before);
-        let end = at.bounds.height - at.viewport.height;
+        let height = at.viewport.height;
+        let (over, under) = (self.built.offset, self.built.offset + self.built.height);
+        if height > 0.0 && (from < over - MARGIN / 2.0 || from + height > under + MARGIN / 2.0) {
+            // Said once until the rows are built anew.
+            self.built = Scroll {
+                offset: from,
+                height,
+            };
+            shell.publish(message(Event::AuditSeen(self.built)));
+        }
+        let end = at.bounds.height - height;
         if down
             && from >= end - NEAR_END
             && let Some(ask) = self.ask.take()
@@ -1396,10 +1458,28 @@ impl<'a> View<'a> {
                 ),
             )
         } else {
-            let mut rows = column![].spacing(8).width(Length::Fill);
-            for index in 0..page.rows.len() {
-                rows = rows.push(self.audit_row(page, index));
+            let list = &self.s.audit;
+            let part = list.part(self.cx.look.window.height);
+            let tops = list.tops(page.rows.iter().map(|row| row.id));
+            let (first, last) = AuditList::in_view(&tops, part);
+            // Read from the top: a row measured taller moves those after it.
+            let mut built = Rows::new(tops[page.rows.len()]).measured(
+                |heights| message(Event::AuditMeasured(heights)),
+                Default::default(),
+                Some(0),
+            );
+            for index in first..last {
+                built.push(
+                    page.rows[index].id,
+                    tops[index],
+                    tops[index + 1] - tops[index],
+                    container(self.audit_row(page, index)).padding(Padding {
+                        bottom: AUDIT_GAP,
+                        ..Padding::ZERO
+                    }),
+                );
             }
+            let mut rows = column![built].width(Length::Fill);
             if page.older_failed {
                 rows = rows.push(self.unsent_line(
                     "Discord didn't send the older entries.",
@@ -1423,7 +1503,7 @@ impl<'a> View<'a> {
             // One that failed waits for Try Again, not for the scroll.
             let wants = page.older && !fetching && !page.older_failed;
             let ask = wants.then(|| audit(AuditInput::More));
-            scroll_view(Wrap::new(rows, NearEnd { ask }))
+            scroll_view(Wrap::new(rows, NearEnd { ask, built: part }))
                 .height(Length::Fill)
                 .into()
         };
@@ -1940,7 +2020,32 @@ fn tr_lines(english: &'static str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::audit_own;
+    use super::{AUDIT_GAP, AUDIT_ROW, AuditList, audit_own};
+    use crate::sync::Scroll;
+
+    /// However many entries were loaded, only those in view are built, each
+    /// at its measured height.
+    #[test]
+    fn a_long_audit_log_builds_only_the_rows_in_view() {
+        let mut list = AuditList::default();
+        let tops = list.tops(0..5000);
+        let (first, last) = AuditList::in_view(&tops, list.part(800.0));
+        assert!(first == 0 && last < 30, "{first}..{last}");
+        let part = Scroll {
+            offset: tops[2000],
+            height: 800.0,
+        };
+        let (first, last) = AuditList::in_view(&tops, part);
+        assert!(first < 2000 && last > 2005 && last - first < 40);
+        // Scrolled past what a shorter list has, its end shows.
+        let short = list.tops(0..3);
+        assert_eq!(AuditList::in_view(&short, part), (0, 3));
+        assert_eq!(AuditList::in_view(&list.tops(0..0), part), (0, 0));
+
+        list.heights.insert(1, 200.0);
+        let row = AUDIT_ROW + AUDIT_GAP;
+        assert_eq!(list.tops(0..3), [0.0, row, row + 200.0, row * 2.0 + 200.0]);
+    }
 
     /// The words Audit Log's says in bold are in the table, in the form
     /// the log reads, and the space some have there doesn't show.

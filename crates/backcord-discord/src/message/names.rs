@@ -751,6 +751,12 @@ impl Names {
             .wrapping_add(crate::local_names::generation())
     }
 
+    /// As [`Self::version_in`], with how many people are known, since
+    /// someone new may show by name where they showed without.
+    pub fn state_in(&self, guild: &str) -> (u64, usize) {
+        (self.version_in(guild), self.seen.len())
+    }
+
     /// As [`Self::version`], for what the servers people in `members`
     /// belong to show, each counted once per (server, user) given: users'
     /// own changes, and those servers' members', not others'.

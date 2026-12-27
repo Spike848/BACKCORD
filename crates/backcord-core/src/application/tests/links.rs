@@ -935,6 +935,45 @@ fn the_server_guide_opens_its_channels() {
     assert!(done(&sent) && app.state.guide_task.is_none());
 }
 
+/// What a server asks, its guide, an event's link and the cards under
+/// messages don't wait for good once the backend stopped.
+#[test]
+#[cfg(feature = "discord")]
+fn the_backend_stopping_ends_what_a_servers_dialogs_and_link_cards_wait_for() {
+    use crate::application::{EventCard, MessageCard};
+    let mut app = discord_server();
+    app.dispatch(Action::OpenMembership("discord:10".into()));
+    app.dispatch(Action::OpenServerGuide("discord:10".into()));
+    app.dispatch(Action::OpenEventLink {
+        guild: "10".into(),
+        event: "11".into(),
+    });
+    app.state
+        .event_cards
+        .insert("11".into(), EventCard::Loading);
+    app.state
+        .message_cards
+        .insert("700".into(), MessageCard::Loading);
+    app.stopped();
+    let membership = app.state.membership.as_ref().unwrap();
+    assert!(!membership.loading);
+    assert_eq!(membership.error.as_deref(), Some(STOPPED));
+    let guide = app.state.server_guide.as_ref().unwrap();
+    assert!(!guide.loading);
+    assert_eq!(guide.error.as_deref(), Some(STOPPED));
+    let event = app.state.scheduled_event.as_ref().unwrap();
+    assert!(!event.resolving && !event.marking);
+    assert_eq!(event.error.as_deref(), Some(STOPPED));
+    // The links are asked about again as they show.
+    assert!(app.state.event_cards.is_empty() && app.state.message_cards.is_empty());
+
+    // Asked as a server was joined, it never showed: it goes unsaid.
+    let mut app = discord_server();
+    app.ask_membership("discord:10".into(), false, false);
+    app.stopped();
+    assert!(app.state.membership.is_none());
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn an_unknown_invite_says_so() {

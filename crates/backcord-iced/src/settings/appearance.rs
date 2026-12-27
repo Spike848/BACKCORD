@@ -4,6 +4,8 @@
 //! among the person's own themes, Cancel puts the theme from before back),
 //! and the profile switches. See docs/themes.md.
 
+use std::sync::Arc;
+
 use backcord_core::{
     application::Action,
     theme::{self as palette, Custom},
@@ -153,8 +155,9 @@ pub enum Event {
     /// A theme file: picked to import, its text (none when no file was
     /// picked); the chosen theme to export, and what came of it.
     Import,
-    /// A file picked to import: its name and its text.
+    /// A file to import: its name and its text; and one picked, read.
     Imported(Option<(String, String)>),
+    Read(Option<Arc<ThemeFile>>),
     Export,
     Exported(Option<String>),
     /// Themes' colours: a swatch clicked (none closes its palette), the
@@ -292,7 +295,13 @@ impl Settings {
         match event {
             Event::Import => return import_theme(),
             Event::Export => return export_theme(cx),
-            Event::Imported(text) => return self.imported_theme(text, cx),
+            Event::Imported(text) => {
+                let file = text.map(|(name, text)| ThemeFile::read(&name, &text));
+                return self.imported_theme(file, cx);
+            }
+            Event::Read(file) => {
+                return self.imported_theme(file.map(Arc::unwrap_or_clone), cx);
+            }
             Event::Blend(event) => self.blend_event(event, cx),
             // A built-in theme looks as it was made: the rest of Themes
             // goes back to how it first was, or to the theme's own look.
@@ -378,16 +387,10 @@ impl Settings {
     /// Adds the themes in an imported file among the person's own, and
     /// chooses the last: one theme as Export writes it, a list of them, or
     /// a whole `layout.json`.
-    fn imported_theme(
-        &mut self,
-        text: Option<(String, String)>,
-        cx: &mut Cx<'_>,
-    ) -> iced::Task<Message> {
-        let Some(text) = text else {
+    fn imported_theme(&mut self, file: Option<ThemeFile>, cx: &mut Cx<'_>) -> iced::Task<Message> {
+        let Some(ThemeFile { themes, look }) = file else {
             return iced::Task::none();
         };
-        let (file_name, text) = text;
-        let themes = palette::import(&text, &file_name);
         if themes.is_empty() {
             self.theme_note =
                 Some(backcord_iced_kit::i18n::tr("This file is not a BACKCORD theme.").to_owned());
@@ -417,10 +420,6 @@ impl Settings {
             backcord_iced_kit::i18n::tr("Theme imported:"),
             names.join(", ")
         ));
-        // The look Export wrote beside the colours, if the file has it.
-        let look = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}'))
-            .ok()
-            .and_then(|mut value| value.get_mut("appearance").map(serde_json::Value::take));
         let Some(look) = look else {
             return iced::Task::none();
         };
@@ -457,13 +456,14 @@ impl Settings {
             crate::set_rounds(u32::from(percent));
             cx.keep("round", percent);
         }
-        crate::backdrop::look_import(cx.client.root(), &look)
+        crate::backdrop::look_import(cx.themes.chosen_id(), look)
     }
 
     fn theme_change(&mut self, event: Event, cx: &mut Cx<'_>) {
         match event {
             Event::Import
             | Event::Imported(_)
+            | Event::Read(_)
             | Event::Export
             | Event::Exported(_)
             | Event::Blend(_) => {}
@@ -806,7 +806,27 @@ impl Settings {
     }
 }
 
-/// Asks for a theme file to import; its text follows.
+/// A theme file, read: the themes in it, and the look Export wrote beside
+/// the colours, if it has it.
+#[derive(Clone, Debug)]
+pub struct ThemeFile {
+    themes: Vec<Custom>,
+    look: Option<serde_json::Value>,
+}
+
+impl ThemeFile {
+    /// Reads `text`, a file's named `name`. With its pictures in it one may
+    /// weigh dozens of MiB: a picked one is read off the window's thread.
+    pub fn read(name: &str, text: &str) -> Self {
+        let themes = palette::import(text, name);
+        let look = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}'))
+            .ok()
+            .and_then(|mut value| value.get_mut("appearance").map(serde_json::Value::take));
+        Self { themes, look }
+    }
+}
+
+/// Asks for a theme file to import; what it holds follows.
 fn import_theme() -> iced::Task<Message> {
     iced::Task::perform(
         async {
@@ -817,17 +837,21 @@ fn import_theme() -> iced::Task<Message> {
                 .await?;
             // A theme is a few kilobytes: a bigger file isn't one.
             // With its background and icon pictures in it, a few dozen MiB.
-            const MOST: usize = 160 << 20;
-            let bytes = file.read().await;
-            if bytes.len() > MOST {
-                return Some((file.file_name(), String::new()));
-            }
-            Some((
-                file.file_name(),
-                String::from_utf8_lossy(&bytes).into_owned(),
-            ))
+            const MOST: u64 = 160 << 20;
+            let (name, path) = (file.file_name(), file.path().to_owned());
+            tokio::task::spawn_blocking(move || {
+                let size = std::fs::metadata(&path).map_or(0, |file| file.len());
+                let bytes = if size > MOST {
+                    Vec::new()
+                } else {
+                    std::fs::read(&path).unwrap_or_default()
+                };
+                Arc::new(ThemeFile::read(&name, &String::from_utf8_lossy(&bytes)))
+            })
+            .await
+            .ok()
         },
-        |text| theme_message(Event::Imported(text)),
+        |file| theme_message(Event::Read(file)),
     )
 }
 
@@ -861,9 +885,7 @@ fn export_theme(cx: &Cx<'_>) -> iced::Task<Message> {
             crate::backdrop::look_export(&cx.layout.prefs),
         );
     }
-    let Ok(json) = serde_json::to_string_pretty(&value) else {
-        return iced::Task::none();
-    };
+    let pictures = crate::backdrop::LookPictures::of(&cx.layout.prefs);
     let stem: String = custom
         .name
         .chars()
@@ -887,12 +909,30 @@ fn export_theme(cx: &Cx<'_>) -> iced::Task<Message> {
                 .add_filter("BACKCORD", &["json"])
                 .save_file()
                 .await?;
-            Some(match crate::small_tools::write_whole(file.path(), json) {
-                Ok(()) => format!(
-                    "{} {}",
-                    backcord_iced_kit::i18n::tr("Theme exported to"),
-                    file.path().display()
-                ),
+            // The background's picture may be large: read, and all of it
+            // written, off the window's thread.
+            let path = file.path().to_owned();
+            let written = tokio::task::spawn_blocking(move || {
+                let lacks = pictures.put_in(&mut value["appearance"]);
+                let json = serde_json::to_string_pretty(&value).map_err(std::io::Error::other)?;
+                crate::small_tools::write_whole(&path, json).map(|()| lacks)
+            })
+            .await
+            .unwrap_or_else(|error| Err(std::io::Error::other(error)));
+            Some(match written {
+                Ok(lacks) => {
+                    let mut note = format!(
+                        "{} {}",
+                        backcord_iced_kit::i18n::tr("Theme exported to"),
+                        file.path().display()
+                    );
+                    // What the file goes without, which can't be seen in it.
+                    if let Some(lacks) = lacks {
+                        note.push_str(". ");
+                        note.push_str(backcord_iced_kit::i18n::tr(lacks));
+                    }
+                    note
+                }
                 Err(error) => format!(
                     "{}: {error}",
                     backcord_iced_kit::i18n::tr("Could not export the theme")

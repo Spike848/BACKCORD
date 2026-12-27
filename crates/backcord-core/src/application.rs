@@ -171,8 +171,8 @@ pub use family::{Family, FamilyInput};
 pub use favorites::{FAVORITE_CATEGORY, FAVORITE_CATEGORY_NAME, FAVORITES, FavoriteChange};
 pub use for_you::ForYouInput;
 pub use forum::{
-    FORUM_TAG_NAME, FORUM_TAGS, ForumInfo, ForumPost, ForumPosts, ForumSort, ForumTagsEditor,
-    ForumTagsInput, ForumView, ForumViewChange,
+    FORUM_TAG_NAME, FORUM_TAGS, ForumInfo, ForumPost, ForumPosts, ForumSeen, ForumSort,
+    ForumTagsEditor, ForumTagsInput, ForumView, ForumViewChange, ShownForum,
 };
 pub use gifs::{
     AskedPicture, GifPicker, GifPicture, GifView, favorite_gifs_file, read_favorite_gifs_file,
@@ -247,8 +247,8 @@ pub use security::{
 };
 pub use server_events::{
     EVENT_DESCRIPTION_LIMIT, EVENT_EXTERNAL, EVENT_LOCATION_LIMIT, EVENT_NAME_LIMIT, EVENT_STAGE,
-    EVENT_STEPS, EVENT_UPCOMING, EVENT_VOICE, EndEventAsk, EventField, EventForm, EventsAction,
-    EventsDialog, EventsPage, RsvpAsk, SERIES_SHOWN, local_date_time,
+    EVENT_STEPS, EVENT_UPCOMING, EVENT_VOICE, EndEventAsk, EventField, EventForm, EventSent,
+    EventsAction, EventsDialog, EventsPage, RsvpAsk, SERIES_SHOWN, local_date_time,
 };
 pub use server_settings::{
     ADD_MEMBERS_LIMIT, AFK_TIMEOUTS, AUDIT_ACTIONS, AUDIT_PAGE, AUTOMOD_PRESETS, AUTOMOD_TIMEOUTS,
@@ -286,7 +286,7 @@ pub use shop::{
     BILLING_PAGE, Checkout, CheckoutStage, Shop, ShopFilter, ShopInput, ShopPay, ShopSection,
     ShopSort,
 };
-pub use slash::{CommandDraft, CommandRow, OptionDraft};
+pub use slash::{BUILT_IN_SECTION, CommandDraft, CommandRow, FREQUENT_SECTION, OptionDraft};
 pub use staff::{AuthorFacts, Staff};
 pub use stage::{
     CallStage, LiveStage, STAGE_TOPIC_LIMIT, StageInput, StagePerson, StageRole, StageState,
@@ -305,6 +305,8 @@ pub use wipe_servers::{
     CountedServer, MissedWhy, ServerCounts, ServerFilter, ServerMiss, ServerPlan, ServerQueue,
     ServerReport, ServerWipeInput, ServersRun, ServersWipe,
 };
+#[cfg(feature = "discord")]
+pub(crate) use {bookmark_shelf::kept_shelf, bookmarks::kept_privately};
 
 mod action;
 mod alerts;
@@ -513,6 +515,8 @@ pub struct AppState {
     pub scheduled_event: Option<EventDialog>,
     /// A server's Events dialog, while it's open.
     pub events_dialog: Option<EventsDialog>,
+    /// The events sent from it, the oldest first, until Discord takes them.
+    pub event_sent: Vec<EventSent>,
     /// Create a server, while it's open.
     pub new_server: Option<NewServerDialog>,
     /// The gift a clicked gift link opened, while its dialog is open.
@@ -1006,7 +1010,7 @@ pub struct AppState {
     /// The open Discord channel's list of its threads.
     pub threads: Option<ThreadList>,
     /// The Discord forum on screen.
-    pub forum: Option<ForumView>,
+    pub forum: Option<ShownForum>,
     /// The "New Thread" form beside the open Discord channel.
     pub new_thread: Option<NewThread>,
     /// The forms for a post in Discord forums, one a forum, kept while
@@ -1317,6 +1321,10 @@ pub struct Application {
     /// last report sent: an earlier one's answer isn't for the dialog open.
     invite_asks: u64,
     report_asks: u64,
+    /// The number of the last change to an event sent, and of Start Event's
+    /// in the channel list: an answer is for what sent it alone.
+    event_asks: u64,
+    event_start_ask: u64,
     /// The server whose tag's card opened last: only its answer is kept.
     tag_asked: Option<String>,
     /// What Relationship Notifier compares each snapshot with.
@@ -1638,6 +1646,7 @@ impl Application {
             effects.extend(self.request_link_cards());
         }
         self.note_own_removals(&effects);
+        self.settle_behind(&mut effects);
         self.sendguard_keep(&mut effects);
         self.settle_unfinished_edit();
         let unfinished = self.note_unfinished(&effects);
@@ -1647,6 +1656,7 @@ impl Application {
 
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
         let mut effects = self.apply_event(event);
+        self.settle_behind(&mut effects);
         self.sendguard_keep(&mut effects);
         // A server just made opens once it lists.
         effects.extend(self.open_made_server());

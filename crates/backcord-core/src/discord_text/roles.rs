@@ -440,9 +440,9 @@ pub(super) async fn save(
             discord.save_roles(guild, &positions, role)
         })
         .await?;
-    Ok(ServerSettingsPage::Roles(page(
-        discord.roles_page(guild).await?,
-    )))
+    let roles =
+        super::server_settings::after_saving(LIST_AGAIN, || discord.roles_page(guild)).await?;
+    Ok(ServerSettingsPage::Roles(page(roles)))
 }
 
 /// Roles as Discord sent them.

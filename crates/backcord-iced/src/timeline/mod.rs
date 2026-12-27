@@ -544,6 +544,13 @@ pub enum Event {
     /// An app's slash command a row names, by its name: written in the
     /// composer for its list to find, once the composer's text may go.
     UseCommand(String),
+    /// The command a message answers, clicked: the message's item, the
+    /// command as its line names it, and by the name the composer takes.
+    UsedCommand {
+        item: String,
+        name: String,
+        slash: String,
+    },
     /// Publish under an announcement just written, by its item; or, with
     /// none, Don't show again.
     PublishBump(Option<String>),
@@ -827,9 +834,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::layout::store(app.client.root(), "publish_bump_hidden", true);
             Task::none()
         }
+        Event::UsedCommand { item, name, slash } => {
+            crate::menus::open_used(app, &item, &name, &slash)
+        }
         Event::UseCommand(name) => {
-            // With something written, Discord's client asks first.
-            if !app.composer.draft.text().trim().is_empty() {
+            // With something written, Discord's client asks first; a
+            // command half written is, its option empty or not.
+            if !app.composer.draft.text().trim().is_empty()
+                || app.client.state().command_draft().is_some()
+            {
                 app.client.dispatch(Action::AskAboutMessage {
                     item: String::new(),
                     ask: backcord_core::application::MessageAsk::UseCommand(name),

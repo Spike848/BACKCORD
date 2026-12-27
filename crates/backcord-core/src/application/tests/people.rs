@@ -511,6 +511,54 @@ fn security_actions_keep_an_endless_pause() {
     );
 }
 
+/// Invites enabled again show so at once, without waiting for GUILD_UPDATE.
+#[test]
+fn an_endless_pause_ends_with_discords_answer() {
+    let now = crate::clock::now_ms() / 1000;
+    let mut app = invites_open(GuildSettings {
+        features: vec!["COMMUNITY".into(), "INVITES_DISABLED".into()],
+        ..GuildSettings::default()
+    });
+    assert!(invites(&app).paused(now));
+    let mut answer = |result| {
+        app.dispatch(Action::Invites(InviteInput::Security));
+        app.apply(Event::ServerPaused {
+            server: SERVER.into(),
+            result: Ok(result),
+        });
+        invites(&app).clone()
+    };
+    let page = answer((None, None));
+    assert!(!page.paused(now) && page.settings.features == ["COMMUNITY"]);
+    let page = answer((Some(u64::MAX), None));
+    assert!(page.paused(now) && page.settings.has("INVITES_DISABLED"));
+    assert_eq!(page.settings.invites_paused_until, None);
+}
+
+/// An older answer to the same search, asked again after a change, isn't
+/// taken for the newer one's.
+#[test]
+fn members_asked_the_same_twice_take_the_last_answer() {
+    let mut app = discord_server();
+    listing(&mut app, vec![member(1002, 20), member(1001, 10)], Some(2));
+    let first = searched(&app.members_again()).cloned().unwrap();
+    let second = searched(&app.members_again()).cloned().unwrap();
+    assert_eq!(first, second);
+    app.apply(Event::MembersFound {
+        server: SERVER.into(),
+        query: first,
+        result: Ok((vec![member(1002, 20), member(1001, 10)], Some(2))),
+    });
+    assert!(members(&app).fetching(), "the newer is still to come");
+    app.apply(Event::MembersFound {
+        server: SERVER.into(),
+        query: second,
+        result: Ok((vec![member(1002, 20)], Some(1))),
+    });
+    assert!(!members(&app).fetching());
+    assert_eq!(members(&app).members.len(), 1);
+}
+
 /// Pausing DMs too leaves a pause on invites its own end, until a time is
 /// picked.
 #[test]
@@ -689,6 +737,46 @@ fn prune_counts_then_prunes() {
     assert_eq!(page.notice.as_deref(), Some("Pruned 2 members"));
 }
 
+/// A role ticked in Prune that this account may no longer give isn't in
+/// its list any more: it's never sent, and Prune waits for a new count.
+#[test]
+fn prune_never_sends_a_role_it_no_longer_shows() {
+    let mut app = discord_server();
+    listing(&mut app, vec![member(1001, 10)], Some(1));
+    app.dispatch(Action::Members(MemberInput::PruneOpen));
+    app.dispatch(Action::Members(MemberInput::PruneRole("30".into())));
+    let counted = |roles: &[&str], count| Event::Pruned {
+        server: SERVER.into(),
+        days: 7,
+        roles: roles.iter().map(|&role| role.into()).collect(),
+        prune: false,
+        result: Ok(Some(count)),
+    };
+    app.apply(counted(&["30"], 9));
+    let dialog = members(&app).prune.as_ref().unwrap();
+    assert_eq!((dialog.roles.len(), dialog.count), (1, Some(9)));
+
+    // Helpers goes above Mods, this account's highest role.
+    change_server(&mut app, |server| {
+        server.put_role(
+            &serde_json::json!({"id": "30", "name": "Helpers", "position": 5,
+                                "permissions": "0"}),
+        );
+    });
+    let dialog = members(&app).prune.as_ref().unwrap();
+    assert!(dialog.roles.is_empty() && dialog.count.is_none());
+    let confirm = || Action::Members(MemberInput::PruneConfirm);
+    assert!(app.dispatch(confirm()).is_empty(), "not before the count");
+    app.apply(counted(&["30"], 9));
+    assert!(app.dispatch(confirm()).is_empty(), "nor on the old one");
+    app.apply(counted(&[], 2));
+    assert!(matches!(
+        app.dispatch(confirm()).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Prune { roles, prune: true, .. }))]
+            if roles.is_empty()
+    ));
+}
+
 /// The backend stopping, or starting anew, answers nothing it was asked.
 /// Waiting on it, Select Members by List took nothing but Cancel, and Prune,
 /// while it kicked, not even that.
@@ -740,6 +828,44 @@ fn select_by_list_and_prune_can_be_tried_again_once_the_backend_goes() {
         let again = app.dispatch(Action::Members(MemberInput::PruneConfirm));
         assert_eq!(again.len(), 1, "it's asked again");
     }
+}
+
+#[test]
+fn a_timeout_only_the_search_found_goes_once_its_removed() {
+    use crate::chat::MemberChange;
+    let mut timed_out = member(500, 1);
+    timed_out.timed_out_until = crate::clock::now_ms() + 60_000;
+    let remove = || Action::ChangeMember {
+        place: SERVER.into(),
+        user: "500".into(),
+        change: MemberChange::Timeout {
+            until_ms: None,
+            reason: String::new(),
+        },
+    };
+
+    let mut app = granting(permission::MODERATE_MEMBERS);
+    app.dispatch(Action::OpenModView {
+        place: SERVER.into(),
+        user: "500".into(),
+    });
+    app.apply(Event::ModViewLoaded {
+        server: SERVER.into(),
+        user: "500".into(),
+        member: Ok(Some(timed_out.clone())),
+        messages: Err("no".into()),
+    });
+    assert!(app.timed_out_until(SERVER, "500").is_some());
+    assert_eq!(app.dispatch(remove()).len(), 1);
+    assert_eq!(app.timed_out_until(SERVER, "500"), None);
+
+    // Members' list, which only a new search changes. Time Out Members alone
+    // doesn't open a server's settings.
+    let mut app = granting(permission::MODERATE_MEMBERS | permission::MANAGE_NICKNAMES);
+    listing(&mut app, vec![timed_out], Some(1));
+    assert!(app.timed_out_until(SERVER, "500").is_some());
+    assert_eq!(app.dispatch(remove()).len(), 1);
+    assert_eq!(app.timed_out_until(SERVER, "500"), None);
 }
 
 #[test]

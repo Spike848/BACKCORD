@@ -297,6 +297,14 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     if active && let Some(sharing) = &voice.sharing {
         dock = dock.push(sharing_line(ctx, voice, sharing));
     }
+    // On a stage, its topic and this account's place there, or the
+    // invitation to answer.
+    if active && let Some(stage) = super::stage_channel::dock_line(ctx) {
+        dock = dock.push(container(stage).padding(Padding {
+            left: LEAD,
+            ..Padding::ZERO
+        }));
+    }
     // VC Panel Settings: the volumes and devices, under the call's line.
     if active && ctx.layout.prefs.vc_panel_settings.unwrap_or(false) {
         dock = dock.push(panel_settings(ctx));
@@ -318,12 +326,13 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     {
         let mut buttons = row![].spacing(8);
         let when = |message: Message| ready.then_some(message);
-        // A stage with more on it than its server's video stages take:
-        // no camera or stream may start, as Discord's says.
-        let video_full = ctx.app.call_stage().is_some_and(|stage| stage.video_full);
-        let full_words = backcord_iced_kit::i18n::tr(
-            "This Stage has reached its audience limit for Video Stages. To enable Video and Go Live, upgrade to the next Boost level.",
-        );
+        // On a stage no camera or stream may start from the audience, or
+        // with more on it than its server's video stages take, as
+        // Discord's says.
+        let refused = ctx
+            .app
+            .stage_video_refused()
+            .map(backcord_iced_kit::i18n::tr);
         // With Flaming buttons, each in its fire, its icon light on the
         // dark ground; golden while on, crimson while it stops a stream.
         let flame = |tone, key| ctx.flames.map(|moving| Flame::new(tone, moving).seed(key));
@@ -340,8 +349,8 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         let hides = |key| crate::settings::look_plugins::panel_hides(&ctx.layout.prefs, key);
         if voice.can_film && !hides("panel_hide_camera") {
             let on = voice.camera_phase != voice::CameraPhase::Off;
-            let label = if video_full && !on {
-                full_words
+            let label = if let Some(why) = refused.filter(|_| !on) {
+                why
             } else if voice.camera_phase == voice::CameraPhase::Starting {
                 backcord_iced_kit::i18n::tr("Starting camera...")
             } else if on {
@@ -356,7 +365,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 label,
                 on,
                 theme,
-                when(Message::Call(Event::Open(Popup::Camera))).filter(|_| on || !video_full),
+                when(Message::Call(Event::Open(Popup::Camera))).filter(|_| on || refused.is_none()),
                 flame(tone(on), 1),
             )));
         }
@@ -380,14 +389,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         } else if can_share && !hides("panel_hide_share") {
             buttons = buttons.push(ctx.spot(controls::dock_button(
                 face(Icon::ScreenShare, false),
-                if video_full {
-                    full_words
-                } else {
-                    backcord_iced_kit::i18n::tr("Share your screen")
-                },
+                refused.unwrap_or_else(|| backcord_iced_kit::i18n::tr("Share your screen")),
                 false,
                 theme,
-                when(Message::Call(Event::Open(Popup::Share))).filter(|_| !video_full),
+                when(Message::Call(Event::Open(Popup::Share))).filter(|_| refused.is_none()),
                 flame(Tone::Rest, 2),
             )));
         }

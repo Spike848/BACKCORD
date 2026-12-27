@@ -273,6 +273,7 @@ impl Application {
             .invite
             .take_if(|open| open.server == place || open.room == place);
         state.events_dialog.take_if(|open| open.server == place);
+        state.event_sent.retain(|sent| sent.server != place);
         state
             .channel_dialog
             .take_if(|open| !open.saving && open.server == place);
@@ -359,15 +360,23 @@ impl Application {
         }
     }
 
-    /// The stage's topic dialog and its last error go with the call, and the
-    /// dialog changing a live stage's topic as the stage ends.
+    /// The stage's topic dialog, its last error and what Discord hasn't
+    /// answered go with the call, or as it moves to another stage; the
+    /// dialog changing a live stage's topic and End Stage's question go as
+    /// the stage ends.
     pub(super) fn end_stage_asks(&mut self) {
-        if self.state.stage.editor.is_none() && self.state.stage.error.is_none() {
+        let kept = &self.state.stage;
+        if kept.editor.is_none() && kept.error.is_none() && !kept.ending && kept.waiting.is_empty()
+        {
             return;
         }
         match self.call_stage() {
             None => self.state.stage = StageState::default(),
+            Some(stage) if kept.room.as_ref().is_some_and(|room| *room != stage.room) => {
+                self.state.stage = StageState::default();
+            }
             Some(stage) if stage.topic.is_none() => {
+                self.state.stage.ending = false;
                 self.state
                     .stage
                     .editor

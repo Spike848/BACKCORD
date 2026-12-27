@@ -1,11 +1,11 @@
 //! Bulk actions on many picked things go to Discord as paced jobs
 //! ([`DiscordCommand::Paced`]): the messages picked with Ctrl deleted, the
 //! people picked in voice moved, muted, deafened or disconnected, Voice
-//! Chat Utilities' "… All". A banner says how far the one going on is, with
+//! Chat Utilities' "… All", Mute All Servers. A banner says how far the one going on is, with
 //! Stop, and the notice after it how many went and why the rest didn't.
 
 use super::*;
-use crate::chat::{MemberChange, PacedKind, PacedStep};
+use crate::chat::{MemberChange, Muting, NotificationChange, PacedKind, PacedStep};
 
 /// The paced job going on, as its banner shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,8 +20,8 @@ pub struct PacedRun {
 const REASONS_SHOWN: usize = 3;
 
 /// The step of a paced job `command` would be, and its kind: a Discord
-/// message's deletion, or a change to a member made from a menu, which no
-/// dialog waits on.
+/// message's deletion, a change to a member made from a menu, which no
+/// dialog waits on, or a server muted or unmuted.
 pub fn paced_step(command: &Command) -> Option<(PacedKind, PacedStep)> {
     match command {
         Command::Delete { room, item, scrub } if Network::of(room) == Network::Discord => Some((
@@ -55,6 +55,17 @@ pub fn paced_step(command: &Command) -> Option<(PacedKind, PacedStep)> {
                 },
             ))
         }
+        Command::Discord(DiscordCommand::Notifications {
+            place,
+            change: change @ NotificationChange::Mute(_),
+            ..
+        }) if discord::parse_server(place).is_some() => Some((
+            PacedKind::Servers,
+            PacedStep::Notify {
+                server: place.clone(),
+                change: *change,
+            },
+        )),
         _ => None,
     }
 }
@@ -72,6 +83,7 @@ fn summary(
         PacedKind::Delete => "messages deleted",
         PacedKind::Move => "members moved",
         PacedKind::Members => "members changed",
+        PacedKind::Servers => "servers changed",
     };
     let mut reasons: Vec<(&str, usize)> = Vec::new();
     for why in failures {
@@ -153,6 +165,26 @@ impl Application {
             effects.extend(self.delete_now(item));
         }
         self.pace(effects)
+    }
+
+    /// The Discord servers Mute All Servers mutes for good, or with
+    /// `Muting::Off` unmutes: those not so already. One muted only for a
+    /// while is muted for good too.
+    pub fn servers_to_mute(&self, muting: Muting) -> Vec<String> {
+        self.state
+            .servers
+            .iter()
+            .filter(|server| Network::of(&server.id) == Network::Discord)
+            .filter(|server| {
+                let known = self.notifications(&server.id);
+                let muted = known.map_or(server.muted, |own| own.muted);
+                match muting {
+                    Muting::Off => muted,
+                    _ => !muted || known.is_some_and(|own| own.muted_until.is_some()),
+                }
+            })
+            .map(|server| server.id.clone())
+            .collect()
     }
 
     /// Stop on the banner: the job going on stops, and those waiting.
@@ -268,6 +300,35 @@ mod tests {
             summary(PacedKind::Delete, 3, 9, &[], true),
             "Stopped: 3 of 9 messages deleted."
         );
+    }
+
+    #[test]
+    fn servers_muted_together_go_as_one_job_and_a_channel_as_it_was() {
+        let mut app = Application::default();
+        let mute = |place: &str| {
+            Effect::Backend(Command::Discord(DiscordCommand::Notifications {
+                place: place.into(),
+                change: NotificationChange::Mute(Muting::Always),
+                flags: None,
+            }))
+        };
+        let sent = app.pace(vec![
+            mute("discord:10"),
+            mute("discord:10:11"),
+            mute("discord:50"),
+        ]);
+        assert!(matches!(
+            sent.as_slice(),
+            [
+                Effect::Backend(Command::Discord(DiscordCommand::Notifications { place, .. })),
+                Effect::Backend(Command::Discord(DiscordCommand::Paced {
+                    kind: PacedKind::Servers,
+                    steps,
+                })),
+            ] if place == "discord:10:11" && steps.len() == 2
+        ));
+        app.paced_done(PacedKind::Servers, 2, 2, &[], false);
+        assert_eq!(app.state.notice.as_deref(), Some("2 of 2 servers changed."));
     }
 
     #[test]

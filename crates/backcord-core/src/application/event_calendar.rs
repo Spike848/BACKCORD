@@ -25,7 +25,7 @@ pub struct Occurrence {
 /// that one for an event that doesn't repeat), with its exceptions.
 pub fn occurrences(event: &ServerEvent, count: usize) -> Vec<Occurrence> {
     let length = event.end.map(|end| end - event.start);
-    starts(event.start, event.repeat, count)
+    starts(event.start, event.repeat, event.repeat_shift, count)
         .into_iter()
         .map(|original| {
             let id = occurrence_id(original);
@@ -46,8 +46,9 @@ pub fn occurrences(event: &ServerEvent, count: usize) -> Vec<Occurrence> {
 }
 
 /// The starts the series gives, in Unix seconds, from `start` on, on
-/// Discord's calendar (UTC).
-fn starts(start: i64, repeat: EventRepeat, count: usize) -> Vec<i64> {
+/// Discord's calendar (UTC), which is `shift` days ahead of the one its
+/// weekdays or weekends are of.
+fn starts(start: i64, repeat: EventRepeat, shift: i8, count: usize) -> Vec<i64> {
     use chrono::{Datelike, Days, Months, NaiveDate};
     let Some(first) = chrono::DateTime::from_timestamp(start, 0).map(|time| time.naive_utc())
     else {
@@ -59,7 +60,9 @@ fn starts(start: i64, repeat: EventRepeat, count: usize) -> Vec<i64> {
         EventRepeat::Never => return vec![start],
         EventRepeat::Daily | EventRepeat::Weekdays | EventRepeat::Weekends => {
             Box::new(day.iter_days().filter(move |date| {
-                let weekday = date.weekday().num_days_from_monday();
+                let weekday = (date.weekday().num_days_from_monday() + 7)
+                    .wrapping_add_signed(-i32::from(shift))
+                    % 7;
                 match repeat {
                     EventRepeat::Weekdays => weekday < 5,
                     EventRepeat::Weekends => weekday >= 5,
@@ -108,6 +111,8 @@ pub struct EventCalendar {
     pub start: i64,
     pub end: i64,
     pub repeat: EventRepeat,
+    /// As the event's own `repeat_shift`.
+    pub repeat_shift: i8,
 }
 
 impl Application {
@@ -141,6 +146,7 @@ impl Application {
             start: event.start,
             end: event.end.unwrap_or(event.start + 3600),
             repeat: event.repeat,
+            repeat_shift: event.repeat_shift,
         })
     }
 }
@@ -200,8 +206,13 @@ pub fn event_ics(event: &EventCalendar, now: i64) -> String {
 fn rrule(event: &EventCalendar) -> Option<String> {
     use chrono::Datelike;
     let day = chrono::DateTime::from_timestamp(event.start, 0)?;
-    let weekday =
-        ["MO", "TU", "WE", "TH", "FR", "SA", "SU"][day.weekday().num_days_from_monday() as usize];
+    const DAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+    let weekday = DAYS[day.weekday().num_days_from_monday() as usize];
+    let shifted = |days: std::ops::Range<usize>| {
+        days.map(|day| DAYS[(day + 7).wrapping_add_signed(isize::from(event.repeat_shift)) % 7])
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     Some(match event.repeat {
         EventRepeat::Never => return None,
         EventRepeat::Weekly => format!("FREQ=WEEKLY;BYDAY={weekday}"),
@@ -209,8 +220,8 @@ fn rrule(event: &EventCalendar) -> Option<String> {
         EventRepeat::Monthly => format!("FREQ=MONTHLY;BYDAY={}{weekday}", day.day0() / 7 + 1),
         EventRepeat::Yearly => "FREQ=YEARLY".into(),
         EventRepeat::Daily => "FREQ=DAILY".into(),
-        EventRepeat::Weekdays => "FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR".into(),
-        EventRepeat::Weekends => "FREQ=DAILY;BYDAY=SA,SU".into(),
+        EventRepeat::Weekdays => format!("FREQ=DAILY;BYDAY={}", shifted(0..5)),
+        EventRepeat::Weekends => format!("FREQ=DAILY;BYDAY={}", shifted(5..7)),
     })
 }
 
@@ -282,7 +293,7 @@ mod tests {
             (start + 2 * week + 3600, Some(start + 2 * week + 7200))
         );
         let days = |repeat| {
-            starts(start, repeat, 3)
+            starts(start, repeat, 0, 3)
                 .into_iter()
                 .map(|time| (time - start) / 86_400)
                 .collect::<Vec<_>>()
@@ -295,6 +306,13 @@ mod tests {
         // The first Tuesday of February and March 2030.
         assert_eq!(days(EventRepeat::Monthly), [0, 35, 63]);
         assert_eq!(days(EventRepeat::Yearly), [0, 365, 730]);
+        // Made where it is already the next day: Monday to Friday there are
+        // Sunday to Thursday here, so Friday the 4th is skipped.
+        let shifted: Vec<i64> = starts(start, EventRepeat::Weekdays, -1, 4)
+            .into_iter()
+            .map(|time| (time - start) / 86_400)
+            .collect();
+        assert_eq!(shifted, [0, 1, 2, 5]);
     }
 
     #[test]
@@ -307,6 +325,7 @@ mod tests {
             start: 1_893_492_000,
             end: 1_893_495_600,
             repeat: EventRepeat::EveryOtherWeek,
+            repeat_shift: 0,
         };
         let google = calendar_link(CalendarSite::Google, &event);
         assert!(google.starts_with("https://calendar.google.com/calendar/render?action=TEMPLATE&text=Quiz%20night&dates=20300101T100000Z/20300101T110000Z"), "{google}");
@@ -325,5 +344,20 @@ mod tests {
         assert!(file.contains("DESCRIPTION:Bring a pen\\, please\\; thanks\\n\\nhttps://"));
         assert!(file.contains("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU"));
         assert!(file.ends_with("END:VEVENT\r\nEND:VCALENDAR\r\n"));
+        let weekdays = |repeat, repeat_shift| {
+            rrule(&EventCalendar {
+                repeat,
+                repeat_shift,
+                ..event.clone()
+            })
+        };
+        assert_eq!(
+            weekdays(EventRepeat::Weekdays, 0).as_deref(),
+            Some("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR")
+        );
+        assert_eq!(
+            weekdays(EventRepeat::Weekends, -1).as_deref(),
+            Some("FREQ=DAILY;BYDAY=FR,SA")
+        );
     }
 }

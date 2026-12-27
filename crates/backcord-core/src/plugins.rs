@@ -789,7 +789,7 @@ fn drained(
     let kept = Arc::new(Mutex::new(Vec::new()));
     let Some(mut pipe) = pipe else { return kept };
     let held = kept.clone();
-    std::thread::spawn(move || {
+    backcord_discord::threads::on_its_own("backcord-plugin-pipe", move || {
         let _reading = reading;
         let mut some = [0; 8192];
         while let Ok(count @ 1..) = pipe.read(&mut some) {

@@ -8,11 +8,12 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use backcord_core::{
     application::{Action, AppState, PersonAsk},
-    chat::{ChatMessage, Event as CoreEvent},
+    chat::{ChatMessage, Command, Event as CoreEvent},
     saved_files::safe_name,
     security::file_warning,
 };
@@ -21,6 +22,7 @@ use iced::{
     Border, Color, Element, Task,
     widget::{operation, text, text_editor},
 };
+use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{
     app::{App, Message},
@@ -95,8 +97,16 @@ thread_local! {
     /// Auto-Save Files: the messages looked at, the names of the files being
     /// saved, and when BACKCORD started watching, in seconds.
     static SEEN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
-    static SAVING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static SAVING: Saving = Saving::default();
     static SINCE: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The names of the files being saved: the thread that names them adds them,
+/// the window's takes them off.
+type Saving = Arc<Mutex<Vec<String>>>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn now() -> u64 {
@@ -215,18 +225,14 @@ fn free_path(folder: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> PathBu
 /// The most messages Auto-Save Files remembers it looked at.
 const MOST_SEEN: usize = 65_536;
 
-/// The files of `messages` Auto-Save Files saves under `folder`: those of
-/// other people's messages sent since `since` and not looked at before,
-/// each with its place in its person's folder. A program, a document with
-/// macros and a name that hides what it is stay for the person to save.
-fn to_save(
-    messages: &[std::sync::Arc<ChatMessage>],
-    folder: &Path,
+/// Those of `messages` whose files Auto-Save Files saves: other people's,
+/// sent since `since` and not looked at before.
+fn unseen(
+    messages: &[Arc<ChatMessage>],
     since: u64,
     seen: &mut HashSet<String>,
-    taken: impl Fn(&Path) -> bool,
-) -> Vec<(String, usize, PathBuf)> {
-    let mut files: Vec<(String, usize, PathBuf)> = Vec::new();
+) -> Vec<Arc<ChatMessage>> {
+    let mut fresh = Vec::new();
     for message in messages {
         if message.own
             || message.deleted
@@ -242,6 +248,21 @@ fn to_save(
             seen.retain(|item| messages.iter().any(|shown| shown.item == *item));
         }
         seen.insert(message.item.clone());
+        fresh.push(message.clone());
+    }
+    fresh
+}
+
+/// The files of `messages` Auto-Save Files saves under `folder`, each with
+/// its place in its person's folder. A program, a document with macros and a
+/// name that hides what it is stay for the person to save.
+fn to_save(
+    messages: &[Arc<ChatMessage>],
+    folder: &Path,
+    taken: impl Fn(&Path) -> bool,
+) -> Vec<(String, usize, PathBuf)> {
+    let mut files: Vec<(String, usize, PathBuf)> = Vec::new();
+    for message in messages {
         let person = folder.join(safe_name(&message.author, "_"));
         for (index, attachment) in message.attachments.iter().enumerate() {
             // What runs, or hides what it is, is never saved unasked.
@@ -257,46 +278,90 @@ fn to_save(
     files
 }
 
-/// Auto-Save Files: what the core is asked once it has taken `event` in, a
-/// save for each file that came with a DM's or group DM's new messages.
-pub fn arrived(state: &AppState, event: &CoreEvent) -> Vec<Action> {
+/// Messages of a DM or group DM that came with files, for Auto-Save Files.
+pub struct Arrived {
+    room: String,
+    messages: Vec<Arc<ChatMessage>>,
+    folder: PathBuf,
+    saving: Saving,
+}
+
+impl Arrived {
+    /// Has `backend` save the files, once each has its place: on a thread of
+    /// its own, as the folder may be on a disk that sleeps or a server that
+    /// doesn't answer, which the window would wait for.
+    pub fn save(self, backend: UnboundedSender<Command>) {
+        let started = std::thread::Builder::new()
+            .name("backcord-autosave".into())
+            .spawn(move || self.place(&backend));
+        if let Err(error) = started {
+            tracing::warn!(%error, "Auto-Save Files couldn't start");
+        }
+    }
+
+    fn place(self, backend: &UnboundedSender<Command>) {
+        // One at a time, or two would give their files the same name.
+        let _placing = lock(&PLACING);
+        // One still downloading has its name taken too.
+        let taken = |path: &Path| {
+            path.exists()
+                || lock(&self.saving)
+                    .iter()
+                    .any(|name| path.file_name().is_some_and(|file| file == name.as_str()))
+        };
+        for (item, index, path) in to_save(&self.messages, &self.folder, taken) {
+            let (Some(person), Some(name)) = (path.parent(), path.file_name()) else {
+                continue;
+            };
+            if let Err(error) = std::fs::create_dir_all(person) {
+                tracing::warn!(%error, "Auto-Save Files couldn't make a person's folder");
+                continue;
+            }
+            let name = name.to_string_lossy().into_owned();
+            lock(&self.saving).push(name);
+            let room = self.room.clone();
+            // It fails only as BACKCORD or its account goes.
+            backend
+                .send(Command::SaveAttachment {
+                    room,
+                    item,
+                    index,
+                    path,
+                })
+                .ok();
+        }
+    }
+}
+
+/// Held while files are given their places.
+static PLACING: Mutex<()> = Mutex::new(());
+
+/// Auto-Save Files: the new messages with files `event` brings to a DM or
+/// group DM, to be saved once the core has taken it in.
+pub fn arrived(state: &AppState, event: &CoreEvent) -> Option<Arrived> {
     let CoreEvent::Timeline { room, messages } = event else {
-        return Vec::new();
+        return None;
     };
     let config = text_extras::config();
-    let Some(folder) = config.autosave.as_deref() else {
-        return Vec::new();
-    };
+    let folder = config.autosave.as_deref()?;
     if state.preview
         || !state
             .rooms
             .iter()
             .any(|each| each.id == *room && each.direct)
     {
-        return Vec::new();
+        return None;
     }
     if SINCE.get() == 0 {
         SINCE.set(now());
     }
-    // One still downloading has its name taken too.
-    let taken = |path: &Path| {
-        path.exists()
-            || SAVING.with_borrow(|saving| {
-                saving
-                    .iter()
-                    .any(|name| path.file_name().is_some_and(|file| file == name.as_str()))
-            })
-    };
-    let files = SEEN.with_borrow_mut(|seen| to_save(messages, folder, SINCE.get(), seen, taken));
-    files
-        .into_iter()
-        .filter_map(|(item, index, path)| {
-            std::fs::create_dir_all(path.parent()?).ok()?;
-            let name = path.file_name()?.to_string_lossy().into_owned();
-            SAVING.with_borrow_mut(|saving| saving.push(name));
-            Some(Action::SaveAttachment { item, index, path })
-        })
-        .collect()
+    let fresh = SEEN.with_borrow_mut(|seen| unseen(messages, SINCE.get(), seen));
+    (!fresh.is_empty()).then(|| Arrived {
+        room: room.clone(),
+        messages: fresh,
+        folder: folder.to_owned(),
+        saving: SAVING.with(Arc::clone),
+    })
 }
 
 /// Auto-Save Files starts watching, so that only what comes from now on is
@@ -317,7 +382,8 @@ pub fn quiet(event: &CoreEvent) -> bool {
     let CoreEvent::Saved { name, result, .. } = event else {
         return false;
     };
-    let listed = SAVING.with_borrow_mut(|saving| {
+    let listed = SAVING.with(|saving| {
+        let mut saving = lock(saving);
         let at = saving.iter().position(|saved| saved == name);
         at.map(|at| saving.swap_remove(at)).is_some()
     });
@@ -727,8 +793,6 @@ pub fn origin_tag<'a>(badge: String) -> Element<'a, Message> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use backcord_core::chat::Attachment;
 
     use super::*;
@@ -740,10 +804,10 @@ mod tests {
             name: "cat.png".into(),
             result,
         };
-        SAVING.with_borrow_mut(|saving| saving.push("cat.png".into()));
+        SAVING.with(|saving| lock(saving).push("cat.png".into()));
         assert!(!quiet(&saved(Err("Disk full"))), "the failure is told of");
         assert!(!quiet(&saved(Ok(()))), "a save by hand is told of");
-        SAVING.with_borrow_mut(|saving| saving.push("cat.png".into()));
+        SAVING.with(|saving| lock(saving).push("cat.png".into()));
         assert!(quiet(&saved(Ok(()))), "an auto-save isn't");
     }
 
@@ -838,7 +902,8 @@ mod tests {
         ];
         let mut seen = HashSet::new();
         let folder = Path::new("/base");
-        let files = to_save(&messages, folder, 100, &mut seen, |path| {
+        let fresh = unseen(&messages, 100, &mut seen);
+        let files = to_save(&fresh, folder, |path| {
             path == Path::new("/base/Ann_Bob__/a (2).png")
         });
         let person = folder.join("Ann_Bob__");
@@ -850,6 +915,50 @@ mod tests {
             ]
         );
         // The same messages again, as a timeline comes again: nothing more.
-        assert!(to_save(&messages, folder, 100, &mut seen, |_| false).is_empty());
+        assert!(unseen(&messages, 100, &mut seen).is_empty());
+    }
+
+    /// The window looked for a free name and made the person's folder
+    /// itself: with the folder on a disk that slept or a server that was
+    /// gone, it froze as a file came.
+    #[test]
+    fn a_folder_that_doesnt_answer_never_holds_the_window() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = Attachment {
+            name: "cat.png".into(),
+            url: Some(Arc::from("https://cdn.discordapp.com/x")),
+            ..Default::default()
+        };
+        let saving = Saving::default();
+        let arrived = |item: &str| Arrived {
+            room: "discord:@me:5".into(),
+            messages: vec![Arc::new(ChatMessage {
+                item: item.into(),
+                author: "Ann".into(),
+                attachments: vec![file.clone()],
+                ..ChatMessage::default()
+            })],
+            folder: folder.path().to_owned(),
+            saving: saving.clone(),
+        };
+        let (backend, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        // The folder doesn't answer.
+        let waiting = lock(&PLACING);
+        arrived("1").save(backend.clone());
+        arrived("2").save(backend);
+        assert!(asked.try_recv().is_err(), "it came back before that");
+        drop(waiting);
+        let mut names = Vec::new();
+        while let Some(command) = asked.blocking_recv() {
+            let Command::SaveAttachment { room, path, .. } = command else {
+                panic!("not a save");
+            };
+            assert_eq!(room, "discord:@me:5");
+            assert_eq!(path.parent(), Some(folder.path().join("Ann").as_path()));
+            assert!(folder.path().join("Ann").is_dir());
+            names.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+        assert_eq!(names, ["cat.png", "cat (2).png"]);
+        assert_eq!(*lock(&saving), names);
     }
 }

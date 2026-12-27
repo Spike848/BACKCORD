@@ -30,6 +30,7 @@ fn soundboard_open() -> (App, tempfile::TempDir) {
                 sound("1", "Crème Brûlée", "", Some("10")),
                 sound("2", "Quack", "🦆", Some("10")),
             ],
+            through_mic: Vec::new(),
             server: Some("10".into()),
         },
         voice::SoundGroup {
@@ -38,6 +39,7 @@ fn soundboard_open() -> (App, tempfile::TempDir) {
                 sound("3", "Airhorn", "📯", None),
                 sound("4", "Toot", "🎺", None),
             ],
+            through_mic: Vec::new(),
             server: None,
         },
     ];
@@ -71,6 +73,7 @@ fn the_soundboard_names_the_servers_top_sounds() {
         voice::SoundGroup {
             name: voice::TOP_SOUNDS.into(),
             sounds: vec![groups[0].sounds[1].clone()],
+            through_mic: Vec::new(),
             server: None,
         },
     );
@@ -395,6 +398,44 @@ fn the_echo_says_who_played_the_sound() {
     );
 }
 
+/// Muted, a sound Soundboard Everywhere plays through the microphone can't
+/// be played, so it isn't counted as played either, and the board says
+/// why; the others play as ever.
+#[test]
+fn muted_the_soundboard_says_which_sounds_wait_for_the_microphone() {
+    use crate::call::popups::soundboard::first_match;
+    const WHY: &str = "Unmute yourself to play the faded sounds.";
+    let (mut app, _folder) = soundboard_open();
+    let mut groups = app
+        .client
+        .state()
+        .voice
+        .soundboard
+        .as_deref()
+        .unwrap()
+        .to_vec();
+    groups[0].through_mic = vec!["2".into()];
+    let voice = &mut app.client.app.state.voice;
+    voice.soundboard = Some(std::sync::Arc::from(groups));
+    voice.deafened = false;
+    voice.muted = true;
+    let plays = |app: &App, name: &str| {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        ui.click(name).expect("the sound");
+        ui.into_messages()
+            .any(|message| matches!(message, crate::app::Message::Call(Event::Play(_))))
+    };
+    assert!(shows(&app, WHY));
+    assert!(!plays(&app, "Quack") && plays(&app, "Airhorn"));
+    app.call.board_query.reset("quack");
+    assert_eq!(first_match(app.ctx()), None, "nor with Enter");
+    app.call.board_query.reset("");
+    app.client.app.state.voice.muted = false;
+    assert!(!shows(&app, WHY));
+    assert!(plays(&app, "Quack"));
+}
+
 /// The soundboard open on `servers` servers of 40 sounds each, named
 /// "Noise {server}-{sound}".
 fn many_sounds(servers: usize) -> (App, tempfile::TempDir) {
@@ -414,6 +455,7 @@ fn many_sounds(servers: usize) -> (App, tempfile::TempDir) {
                     added_by: None,
                 })
                 .collect(),
+            through_mic: Vec::new(),
             server: Some(server.to_string()),
         })
         .collect();

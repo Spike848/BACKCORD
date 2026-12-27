@@ -227,6 +227,177 @@ fn a_color_theme_goes_with_an_exported_look() {
     assert!(app.theme.chat.a < 0.01);
 }
 
+/// What `task` tells the background.
+fn told(task: iced::Task<Message>) -> Vec<crate::backdrop::Event> {
+    use iced::futures::StreamExt;
+    let Some(mut actions) = iced_runtime::task::into_stream(task) else {
+        return Vec::new();
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(async {
+        let mut told = Vec::new();
+        while let Some(action) = actions.next().await {
+            if let iced_runtime::Action::Output(Message::Backdrop(event)) = action {
+                told.push(event);
+            }
+        }
+        told
+    })
+}
+
+/// A look with a background of `bytes`, imported with the theme showing and
+/// decoded: the message that has it written.
+fn look_read(app: &mut crate::app::App, bytes: &[u8]) -> crate::backdrop::Event {
+    use crate::backdrop::{self, base64};
+    let theme = app.themes.chosen_id().to_owned();
+    let look = serde_json::json!({
+        "backdrop": { "type": "png", "data": base64(bytes) },
+        "home_icon": { "type": "exe", "data": base64(b"no picture") },
+        "backdrop_x": 20,
+        "backdrop_opacity": 40,
+    });
+    let asked = told(backdrop::look_import(&theme, look)).remove(0);
+    told(backdrop::update(app, asked)).remove(0)
+}
+
+/// Importing a theme with its background decoded and wrote the picture on
+/// the window's thread: a large one froze the window.
+#[test]
+fn an_imported_looks_pictures_are_written_off_the_windows_thread() {
+    use crate::backdrop::{self, Event as Backdrop};
+    let (mut app, folder) = preview();
+    let picture = folder.path().join("backdrop.png");
+    let read = look_read(&mut app, b"cat");
+    let writing = backdrop::update(&mut app, read);
+    assert!(!picture.exists(), "not there and then");
+    let placed = told(writing).remove(0);
+    assert!(!picture.exists(), "not before it's known to be the newest");
+    let shown = told(backdrop::update(&mut app, placed));
+    assert_eq!(std::fs::read(&picture).expect("there"), b"cat");
+    assert!(!folder.path().join("home-icon.exe").exists());
+    assert_eq!(late_files(folder.path()), 0);
+    assert_eq!(shown.len(), 3);
+    let has = |wanted: fn(&Backdrop) -> bool| shown.iter().any(wanted);
+    assert!(has(|event| matches!(event, Backdrop::Picked(Some(Ok(_))))));
+    assert!(has(|event| matches!(
+        event,
+        Backdrop::Focus(Some(20), None)
+    )));
+    assert!(has(|event| matches!(event, Backdrop::Opacity(40, true))));
+}
+
+/// A large import still being read took the place of what was chosen since:
+/// a theme, or a background.
+#[test]
+fn a_choice_made_since_wins_over_a_late_import() {
+    use crate::{
+        backdrop::{self, Event as Backdrop},
+        settings::{ThemeEvent, appearance_event, colour_themes::Event as Blend},
+    };
+    let (mut app, folder) = preview();
+    // A theme is chosen in Settings, which take no choice while closed.
+    open(&mut app, Section::Appearance);
+    let picture = folder.path().join("backdrop.png");
+    // Another theme.
+    let read = look_read(&mut app, b"late");
+    let other = match app.themes.chosen_id() {
+        "discord" => "backdoor",
+        _ => "discord",
+    };
+    let _ = app.update(appearance_event(ThemeEvent::Choose(other.into())));
+    assert_eq!(app.themes.chosen_id(), other);
+    assert!(told(backdrop::update(&mut app, read)).is_empty());
+    // A color theme over the same one.
+    let read = look_read(&mut app, b"late");
+    let _ = app.update(appearance_event(ThemeEvent::Blend(Blend::Ready(3))));
+    assert!(app.layout.prefs.colour_theme.is_some());
+    assert!(told(backdrop::update(&mut app, read)).is_empty());
+    assert!(!picture.exists());
+    // A background, while the import's was about to be written.
+    let picked = || Backdrop::Picked(Some(Ok(picture.to_string_lossy().into_owned())));
+    let _ = backdrop::update(&mut app, picked());
+    let read = look_read(&mut app, b"late");
+    let writing = backdrop::update(&mut app, read);
+    std::fs::write(&picture, b"chosen").expect("the picture");
+    let _ = backdrop::update(&mut app, picked());
+    let placed = told(writing).remove(0);
+    assert!(told(backdrop::update(&mut app, placed)).is_empty());
+    assert_eq!(std::fs::read(&picture).expect("there"), b"chosen");
+}
+
+/// How many pictures of an imported look wait in `root` to take their place.
+fn late_files(root: &std::path::Path) -> usize {
+    std::fs::read_dir(root)
+        .expect("the folder")
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("look-"))
+        .count()
+}
+
+/// What's chosen while an import's picture is being written stays, with the
+/// background it had: the import had put its own there by then, so a DM icon
+/// reset meanwhile left the background naming a file that was gone.
+#[test]
+fn a_choice_made_as_an_import_is_written_keeps_its_background() {
+    use crate::{
+        backdrop::{self, Event as Backdrop},
+        settings::{ThemeEvent, appearance_event, colour_themes::Event as Blend},
+    };
+    let (mut app, folder) = preview();
+    // A color theme is chosen in Settings, which take no choice while closed.
+    open(&mut app, Section::Appearance);
+    let root = folder.path();
+    let written = |app: &mut App, bytes: &[u8]| {
+        let read = look_read(app, bytes);
+        let placed = told(backdrop::update(app, read)).remove(0);
+        assert_eq!(late_files(root), 1, "written beside");
+        placed
+    };
+    let mine = root.join("backdrop.jpg");
+    std::fs::write(&mine, b"mine").expect("a picture");
+    let picked = Backdrop::Picked(Some(Ok(mine.to_string_lossy().into_owned())));
+    let _ = backdrop::update(&mut app, picked);
+    let keeps = |app: &App, file: &std::path::Path, bytes: &[u8]| {
+        let named = app.layout.prefs.backdrop.as_deref().expect("a background");
+        assert_eq!(std::path::Path::new(named), file);
+        assert_eq!(std::fs::read(file).expect("there"), bytes);
+        assert_eq!(late_files(root), 0, "nothing left over");
+    };
+    // The DM home's icon put back.
+    let placed = written(&mut app, b"late");
+    let _ = backdrop::update(&mut app, Backdrop::ResetIcon);
+    assert!(told(backdrop::update(&mut app, placed)).is_empty());
+    keeps(&app, &mine, b"mine");
+    // A color theme.
+    let placed = written(&mut app, b"late");
+    let _ = app.update(appearance_event(ThemeEvent::Blend(Blend::Ready(3))));
+    assert!(told(backdrop::update(&mut app, placed)).is_empty());
+    assert!(app.layout.prefs.colour_theme.is_some());
+    keeps(&app, &mine, b"mine");
+    let _ = app.update(appearance_event(ThemeEvent::Blend(Blend::Clear)));
+    assert!(app.layout.prefs.colour_theme.is_none());
+    // Another import, which is the one that shows.
+    let placed = written(&mut app, b"first");
+    let read = look_read(&mut app, b"second");
+    assert!(told(backdrop::update(&mut app, placed)).is_empty());
+    keeps(&app, &mine, b"mine");
+    let placed = told(backdrop::update(&mut app, read)).remove(0);
+    for event in told(backdrop::update(&mut app, placed)) {
+        let _ = backdrop::update(&mut app, event);
+    }
+    keeps(&app, &root.join("backdrop.png"), b"second");
+    assert!(!mine.exists(), "the one before went");
+    // Another theme.
+    let placed = written(&mut app, b"late");
+    app.themes.custom.push(light());
+    assert!(app.choose_theme("custom:1"));
+    assert!(told(backdrop::update(&mut app, placed)).is_empty());
+    assert_eq!(late_files(root), 0);
+}
+
 /// Themes lists Discord's four looks apart from the others.
 #[test]
 fn discords_themes_have_a_section_of_their_own() {
@@ -1204,6 +1375,106 @@ fn the_era_themes_show_their_wallpaper_through_glass() {
     assert!(!crate::theme_kits::keeps("y2k") && crate::theme_kits::keeps("windows-xp"));
     assert!(app.choose_theme("backdoor"));
     assert!((app.theme.sidebar.a - 1.0).abs() < f32::EPSILON);
+}
+
+/// A colour of an era theme changed makes a copy of the person's own, which
+/// keeps its wallpaper, icons, emoji and face; so does the editor's copy.
+#[test]
+fn a_copy_of_an_era_theme_keeps_its_look() {
+    use crate::settings::{ThemeEvent, appearance_event};
+    use backcord_iced_kit::{fonts::UiFace, icons::Pack};
+    let (mut app, _folder) = preview();
+    crate::theme_kits::make_now(app.client.root(), "windows-xp");
+    assert!(app.choose_theme("windows-xp"));
+    let whole = |app: &App| {
+        assert!(crate::theme_kits::backdrop(app).is_some(), "its wallpaper");
+        assert!(app.theme.sidebar.a < 1.0, "the lists are glass");
+        assert_eq!(crate::theme_kits::icon_pack_now(), Some(Pack::Glossy));
+        assert_eq!(crate::app::CHOSEN_FACE.get(), UiFace::Xp);
+        // The emoji go by the same name.
+        let look = crate::theme_kits::look_of(app, &app.theme.id);
+        assert_eq!(look, "windows-xp");
+    };
+    whole(&app);
+    open(&mut app, Section::Appearance);
+    let accent = backcord_core::theme::Theme::NAMES
+        .iter()
+        .position(|name| *name == "accent")
+        .expect("accent");
+    let _ = app.update(appearance_event(ThemeEvent::QuickPick(Some(accent))));
+    let _ = app.update(appearance_event(ThemeEvent::QuickHsv([0.3, 0.5, 0.5])));
+    assert!(app.theme.id.starts_with("custom:"), "{}", app.theme.id);
+    whole(&app);
+    let _ = app.update(appearance_event(ThemeEvent::New));
+    assert_eq!(app.theme.id, "editing");
+    whole(&app);
+}
+
+/// A copy of Discord Phoenix or Terminal keeps its face, icons and emoji
+/// too, in Colours, in the editor and imported: they went by the theme's own
+/// id, which a copy hasn't, and only the era themes' looked further.
+#[test]
+fn a_copy_of_phoenix_or_terminal_keeps_its_look() {
+    use crate::settings::{ThemeEvent, appearance::ThemeFile, appearance_event};
+    use backcord_iced_kit::{fonts::UiFace, icons::Pack};
+    for (id, face, pack) in [
+        ("discord", UiFace::Figtree, None),
+        ("terminal", UiFace::Mono, Some(Pack::Pixel)),
+        ("backdoor", UiFace::DmSans, None),
+    ] {
+        let (mut app, _folder) = preview();
+        assert!(app.choose_theme(id));
+        let whole = |app: &App| {
+            assert_eq!(crate::app::CHOSEN_FACE.get(), face, "{id}");
+            assert_eq!(crate::theme_kits::icon_pack_now(), pack, "{id}");
+            assert_eq!(crate::theme_kits::look_of(app, &app.theme.id), id);
+        };
+        whole(&app);
+        open(&mut app, Section::Appearance);
+        let accent = backcord_core::theme::Theme::NAMES
+            .iter()
+            .position(|name| *name == "accent")
+            .expect("accent");
+        let _ = app.update(appearance_event(ThemeEvent::QuickPick(Some(accent))));
+        let _ = app.update(appearance_event(ThemeEvent::QuickHsv([0.3, 0.5, 0.5])));
+        assert!(app.theme.id.starts_with("custom:"), "{}", app.theme.id);
+        whole(&app);
+        let _ = app.update(appearance_event(ThemeEvent::New));
+        assert_eq!(app.theme.id, "editing");
+        whole(&app);
+        let _ = app.update(appearance_event(ThemeEvent::Cancel));
+        // A picked file comes read, its colours and its look.
+        assert!(app.choose_theme("frost-blue"));
+        let text = format!(
+            r##"{{"name": "Mine", "base": "{id}", "colours": {{"accent": "#12ab34"}},
+            "appearance": {{"round": 40}}}}"##
+        );
+        let file = std::sync::Arc::new(ThemeFile::read("mine.json", &text));
+        let _ = app.update(appearance_event(ThemeEvent::Read(Some(file))));
+        assert_eq!(app.theme.accent, crate::style::hex(0x12ab34));
+        assert_eq!(app.layout.prefs.round, Some(40));
+        whole(&app);
+    }
+}
+
+/// A theme that turns by itself (the hour, Windows' mode) while another is
+/// edited waits for the editor to close, rather than taking the edited one
+/// out of sight; one chosen by hand shows at once.
+#[test]
+fn a_theme_turning_by_itself_leaves_the_edited_one_shown() {
+    use crate::settings::{ThemeEvent, appearance_event};
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Appearance);
+    let _ = app.update(appearance_event(ThemeEvent::New));
+    let _ = app.update(appearance_event(ThemeEvent::Dark(false)));
+    let edited = app.theme.clone();
+    assert!(app.turn_theme("discord"));
+    assert!(app.theme == edited, "still the one edited");
+    let _ = app.update(appearance_event(ThemeEvent::Cancel));
+    assert_eq!(app.theme.id, "discord", "then the one it turned to");
+    let _ = app.update(appearance_event(ThemeEvent::New));
+    assert!(app.choose_theme("frost-blue"));
+    assert_eq!(app.theme.id, "frost-blue");
 }
 
 /// In the Terminal theme the profile beside a DM is plain lines: the name,

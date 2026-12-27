@@ -108,7 +108,7 @@ impl<'a> Page<'a> {
         );
         options.push(form::note(
             theme,
-            tr("Discord updates the badges 24 to 48 hours after the time is counted. Keep \"Share your detected activity\" on in Activity Privacy, \"Use data to personalize my Discord experience\" on in Data & Privacy, and your status anything but Invisible."),
+            tr("Discord updates the badges 24 to 48 hours after the time is counted. Keep \"Share the game you play\" on in Registered Games, \"Use data to personalize my Discord experience\" on in Data & Privacy, and your status anything but Invisible."),
         ));
 
         if let Some((reached, words)) = &farm.ended {

@@ -1203,6 +1203,90 @@ fn private_bookmarks_follow_what_another_window_did() {
     assert!(!bookmarks.private.contains("d:1"));
 }
 
+/// The bookmarks this computer keeps were read on the window's thread, which
+/// waited for a file another program held.
+#[test]
+#[cfg(feature = "discord")]
+fn kept_bookmarks_come_later_and_lose_nothing_done_meanwhile() {
+    let general = "discord:10:21";
+    let kept = |items: &[&str]| -> Vec<chat::Bookmark> {
+        let one = |item: &&str| chat::Bookmark {
+            room: general.into(),
+            item: (*item).into(),
+            saved_at: 1,
+            due_at: None,
+            message: None,
+        };
+        items.iter().map(one).collect()
+    };
+    let asked = |effect: &Effect| match effect {
+        Effect::Backend(Command::Discord(
+            DiscordCommand::KeptBookmarks(number) | DiscordCommand::KeptShelf(number),
+        )) => *number,
+        _ => panic!("no read of the disk"),
+    };
+    let mut app = discord_server();
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom(general.into()));
+    app.apply(window(general, chat::Direction::Latest, true));
+    app.apply(Event::Timeline {
+        room: general.into(),
+        messages: timeline(discord_messages(100..=105, &[])),
+    });
+
+    // Two reads: the first's answer, late, isn't taken.
+    let first = asked(&app.ask_private_bookmarks());
+    let second = asked(&app.ask_private_bookmarks());
+    let came = |app: &mut Application, number, items: &[&str]| {
+        app.apply(Event::KeptBookmarks {
+            number,
+            kept: Some(kept(items)),
+        })
+    };
+    assert!(came(&mut app, first, &["d:7"]).is_empty());
+    assert!(!app.state.bookmarked("d:7"));
+    // One saved before the answer isn't in it: it stays, and the disk is read
+    // again.
+    crate::security::test_private_bookmarks(true);
+    app.dispatch(Action::Bookmark {
+        item: "d:103".into(),
+        saved: true,
+    });
+    crate::security::test_private_bookmarks(false);
+    let effects = came(&mut app, second, &["d:8"]);
+    assert!(app.state.bookmarked("d:103"));
+    assert_eq!(effects.len(), 1);
+    came(&mut app, asked(&effects[0]), &["d:8", "d:103"]);
+    assert!(app.state.bookmarked("d:103") && app.state.bookmarked("d:8"));
+    // What couldn't be read leaves them.
+    let number = asked(&app.ask_private_bookmarks());
+    app.apply(Event::KeptBookmarks { number, kept: None });
+    assert!(app.state.bookmarked("d:8"));
+
+    // The folders the same.
+    let folder = |name: &str| {
+        Action::Shelf(ShelfInput::NewFolder {
+            name: name.into(),
+            item: None,
+        })
+    };
+    app.dispatch(folder("Trips"));
+    let trips = app.state.bookmarks.shelf.clone();
+    let number = asked(&app.ask_shelf());
+    app.dispatch(folder("Work"));
+    let effects = app.apply(Event::KeptShelf {
+        number,
+        kept: Some(trips.clone()),
+    });
+    assert_eq!(app.state.bookmarks.shelf.folders, ["Trips", "Work"]);
+    let number = asked(&effects[0]);
+    app.apply(Event::KeptShelf {
+        number,
+        kept: Some(trips),
+    });
+    assert_eq!(app.state.bookmarks.shelf.folders, ["Trips"]);
+}
+
 /// Pin for Me and the bookmarks' folders: Discord hears of neither.
 #[test]
 #[cfg(feature = "discord")]

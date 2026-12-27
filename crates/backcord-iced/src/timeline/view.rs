@@ -782,13 +782,8 @@ fn direct_welcome<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         use backcord_core::application::Relation;
         let relate = |relate| Some(Message::Profile(Profile::Relate(person.to_owned(), relate)));
         let primary = |words, press| {
-            button_face(
-                words,
-                theme.accent,
-                theme.accent_hover,
-                theme.on_accent,
-                press,
-            )
+            let (rest, lit, ink) = theme.accent_face();
+            button_face(words, rest, lit, ink, press)
         };
         let secondary = |words, press| button_face(words, rest, theme.active, theme.text, press);
         // Discord's buttons by how this account stands with them: a
@@ -964,7 +959,7 @@ pub(super) fn unread_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
         &ctx.lanes.timeline.messages[index..],
         state.detached,
     ));
-    let ink = theme.on_accent;
+    let ink = theme.accent_ink();
     let named = label.clone();
     let jump = button(
         container(
@@ -1101,7 +1096,7 @@ pub(super) fn present_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> 
         .style(crate::controls::lit_style(Some(rest), lit, 8.0))
         .by_keys(label, ink)
     };
-    let main = (theme.accent, theme.accent_hover, theme.on_accent);
+    let main = theme.accent_face();
     let mut face = row![].spacing(15).align_y(Alignment::Center);
     // The buttons leave the words no room in a narrow conversation.
     let room = if older && back { BOTH_WAYS } else { ONE_WAY };

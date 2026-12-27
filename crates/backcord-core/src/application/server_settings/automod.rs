@@ -267,9 +267,15 @@ impl AutomodPage {
 
     /// Takes in the rules as they now stand, changed elsewhere. A form
     /// nothing was written in shows its rule anew, or closes with it; a
-    /// written one stays, to make the rule again if it was deleted.
+    /// written one keeps what was written and follows in the rest, and
+    /// stays, to make the rule again if it was deleted.
     pub(super) fn follow(&mut self, rules: Vec<AutomodRule>) {
         let written = self.edited();
+        let was = self
+            .form
+            .as_deref()
+            .and_then(|form| self.rule(form.editing.as_deref()?))
+            .map(AutomodForm::edit);
         let gone = |id: &str| rules.iter().all(|rule| rule.id != id);
         self.menu.take_if(|id| gone(id));
         self.picking = self.menu.is_some();
@@ -290,11 +296,13 @@ impl AutomodPage {
         };
         match now {
             Some(now) if !written => *form = now,
-            // Its switch, and what the form can't show, aren't written.
-            Some(now) if form.editing.is_some() => {
-                form.enabled = now.enabled;
-                form.others = now.others;
-            }
+            Some(now) if form.editing.is_some() => match was {
+                Some(was) => form.follow(&was, now),
+                None => {
+                    form.enabled = now.enabled;
+                    form.others = now.others;
+                }
+            },
             Some(_) => {}
             None if written => {
                 form.editing = None;
@@ -535,6 +543,65 @@ impl AutomodForm {
         form.exempt_roles.clone_from(&rule.exempt_roles);
         form.exempt_channels.clone_from(&rule.exempt_channels);
         form
+    }
+
+    /// Takes from the rule as it's `now` all that was left as it `was`:
+    /// Save sends the whole rule, and would undo what changed elsewhere.
+    fn follow(&mut self, was: &Self, now: Self) {
+        fn take<T: PartialEq>(mine: &mut T, was: &T, now: T) {
+            if *mine == *was {
+                *mine = now;
+            }
+        }
+        let [keywords, allowed] = now.whole;
+        if self.keywords == was.keywords {
+            self.keywords = now.keywords;
+            self.whole[0] = keywords;
+        }
+        if self.allowed == was.allowed {
+            self.allowed = now.allowed;
+            self.whole[1] = allowed;
+        }
+        take(&mut self.name, &was.name, now.name);
+        take(&mut self.regex, &was.regex, now.regex);
+        take(&mut self.presets, &was.presets, now.presets);
+        take(
+            &mut self.mention_limit,
+            &was.mention_limit,
+            now.mention_limit,
+        );
+        take(
+            &mut self.raid_protection,
+            &was.raid_protection,
+            now.raid_protection,
+        );
+        take(&mut self.block, &was.block, now.block);
+        take(
+            &mut self.block_message,
+            &was.block_message,
+            now.block_message,
+        );
+        take(&mut self.alert, &was.alert, now.alert);
+        take(
+            &mut self.alert_channel,
+            &was.alert_channel,
+            now.alert_channel,
+        );
+        take(&mut self.timeout, &was.timeout, now.timeout);
+        take(
+            &mut self.timeout_seconds,
+            &was.timeout_seconds,
+            now.timeout_seconds,
+        );
+        take(&mut self.exempt_roles, &was.exempt_roles, now.exempt_roles);
+        take(
+            &mut self.exempt_channels,
+            &was.exempt_channels,
+            now.exempt_channels,
+        );
+        // Its switch, and what the form can't show, aren't written.
+        self.enabled = now.enabled;
+        self.others = now.others;
     }
 
     /// Takes a change: whether it was the form's to take (none for Save
@@ -871,10 +938,20 @@ mod tests {
 
         write(&mut page, AutomodText::Name, "Mine");
         renamed.enabled = false;
-        page.follow(vec![renamed]);
+        renamed.keywords = vec!["spam".into(), "one, two".into()];
+        renamed.exempt_roles = vec!["20".into()];
+        renamed.actions.push(AutomodAction::Alert {
+            channel: "11".into(),
+        });
+        page.follow(vec![renamed.clone()]);
         let kept = form(&page);
         assert_eq!(kept.name, "Mine");
         assert!(!kept.rule().enabled, "its switch follows");
+        // So does all that wasn't written, which saving would undo.
+        let saved = kept.rule();
+        assert_eq!(saved.keywords, renamed.keywords);
+        assert_eq!(saved.exempt_roles, renamed.exempt_roles);
+        assert_eq!(saved.actions, renamed.actions);
 
         // Deleted elsewhere, what was written may make it again.
         page.follow(vec![]);

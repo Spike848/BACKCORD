@@ -39,7 +39,7 @@ pub(super) fn quality_picker<'a>(
     let chip = |label: String, chosen: bool, press: Message| -> Element<'a, Message> {
         let (accent, on_accent, raised, hover, ink) = (
             theme.accent,
-            theme.on_accent,
+            theme.accent_ink(),
             theme.raised,
             theme.hover,
             theme.text,

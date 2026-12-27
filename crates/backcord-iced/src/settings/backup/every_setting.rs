@@ -27,6 +27,7 @@ const SAMPLES: &[(&str, &str)] = &[
         r#"{"width": 1000, "height": 700, "maximized": false}"#,
     ),
     ("sticker_uses", r#"[{"id": "1"}]"#),
+    ("command_uses", r#"{"1": [["2", 3]]}"#),
     ("sticker_favorites", r#"[{"id": "1"}]"#),
     ("keybinds", r#"[{"id": 1}]"#),
     ("clips", r#"{"enabled": true}"#),

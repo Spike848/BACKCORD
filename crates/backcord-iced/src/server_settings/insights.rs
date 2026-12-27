@@ -76,7 +76,7 @@ impl<'a> View<'a> {
         let mut tabs = row![].spacing(form::TIGHT);
         for tab in InsightsTab::ALL {
             let (ground, lit, ink) = if tab == page.tab {
-                (theme.accent, theme.accent_hover, theme.on_accent)
+                theme.accent_face()
             } else {
                 (theme.button_default, theme.button_default_hover, theme.text)
             };

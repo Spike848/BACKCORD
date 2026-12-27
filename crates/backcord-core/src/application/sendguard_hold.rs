@@ -357,6 +357,9 @@ impl Application {
         if !aside && (self.state.command_draft().is_some() || self.state.slash_query().is_some()) {
             return self.send();
         }
+        if aside && let Some(effects) = self.holds_beside(&room) {
+            return effects;
+        }
         if !self.state.can_send_in(&room) {
             return vec![];
         }

@@ -169,14 +169,12 @@ pub use texts::{
     secret_chats, secret_chats_in, secret_chats_locked, waiting,
 };
 pub use tool_logs::{
-    Halves, MessageLogBusy, ScheduledHold, Written, change_scheduled_soon, clear_message_log,
-    hold_message_log, hold_scheduled, keep_badge_farm, keep_logged_file, keep_message_log,
-    keep_message_log_latest, keep_mutual_scanner, keep_mutual_scanner_latest, keep_presence_lab,
-    keep_presence_lab_latest, keep_scheduled_soon, keep_send_trail, keep_send_trail_latest,
-    keeps_files, logged_file, message_log, message_log_latest, message_log_written, mutual_scanner,
-    mutual_scanner_latest, new_logged_files, presence_lab, presence_lab_latest, read_badge_farm,
-    read_scheduled_messages, retain_logged_files, scheduled_messages, send_trail,
-    send_trail_latest, stalking_folder,
+    FilesOf, Halves, MessageLogBusy, ScheduledHold, Written, change_scheduled_soon,
+    clear_message_log, hold_message_log, hold_scheduled, keep_badge_farm, keep_logged_file,
+    keep_message_log, keep_message_log_latest, keep_scheduled_soon, keeps_files, logged_file,
+    message_log, message_log_latest, message_log_written, mutual_scanner, mutual_scanner_latest,
+    new_logged_files, presence_lab, presence_lab_latest, read_badge_farm, read_scheduled_messages,
+    retain_logged_files, scheduled_messages, send_trail, send_trail_latest, stalking_folder,
 };
 
 use std::{
@@ -231,8 +229,9 @@ use pictures::being_written;
 use pictures::{GIFS_SIZE, media, pictures, previews, prune, touch};
 pub(crate) use pictures::{keep_picture, picture};
 use sealed_files::{
-    commit, delete_mine, delete_mine_held, keep_for, move_file, open_sealed, pack, passing,
-    read_for, read_sealed, seal_beside, unread, write_sealed, write_sealed_held, write_sealed_with,
+    commit, delete_for, delete_mine, delete_mine_held, keep_for, move_file, open_sealed, pack,
+    passing, read_for, read_sealed, seal_beside, unread, write_sealed, write_sealed_held,
+    write_sealed_with,
 };
 #[cfg(test)]
 pub(crate) use sealed_files::{open_owned, seal_owned};
@@ -329,7 +328,7 @@ pub fn keep_in(file: PathBuf) {
             Some(profiles.clone()),
             message_log_folder(),
         ];
-        std::thread::spawn(move || {
+        crate::threads::on_its_own("backcord-tidy-cache", move || {
             for folder in written.into_iter().flatten() {
                 delete_partials(&folder, PARTIAL_AGE);
             }
@@ -580,6 +579,11 @@ pub(crate) struct Owner {
 }
 
 impl Owner {
+    /// Whether `other` is of the same login, refreshed since or not.
+    pub(crate) fn same_login(&self, other: &Self) -> bool {
+        self.session == other.session || self.login == other.login
+    }
+
     /// The session and login now, if one is linked.
     pub(crate) fn now() -> Option<Self> {
         let _swapping = lock(&SWAPPING);
@@ -615,11 +619,6 @@ impl Owner {
     /// Whether it's of the login linked now, refreshed since or not.
     fn linked(&self) -> bool {
         current_login().is_some_and(|login| login == self.login || self.here())
-    }
-
-    /// Whether `other` is of the same login.
-    pub(crate) fn same_login(&self, other: &Self) -> bool {
-        self.login == other.login
     }
 }
 
@@ -1012,6 +1011,33 @@ mod tests {
         keep_private_bookmarks(&[]);
         keep_scheduled_messages(None::<&Vec<String>>);
         on_not_kept(|_| {});
+    }
+
+    /// What a login's logs had still to write as it was left lands in its own
+    /// files, though another's are in place by then. Part of the test below.
+    fn what_an_account_left_is_written_as_its_own() {
+        let trail = Halves::SendTrail;
+        load("left one", Some(KEY));
+        let one = FilesOf::now().unwrap();
+        trail.keep_latest(Some(&["first"]), &one);
+        assert_eq!(send_trail_latest::<Vec<String>>().unwrap(), ["first"]);
+        load("left two", Some(KEY));
+        let two = FilesOf::now().unwrap();
+        assert!(one.same_login(&one.clone()) && !one.same_login(&two));
+        trail.keep_latest(Some(&["two's"]), &two);
+        assert!(trail.keep_whole(&["first", "last"], &one));
+        assert_eq!(send_trail::<Vec<String>>(), None, "not the next one's");
+        assert_eq!(send_trail_latest::<Vec<String>>().unwrap(), ["two's"]);
+        load("left one", Some(KEY));
+        assert_eq!(send_trail::<Vec<String>>().unwrap(), ["first", "last"]);
+        assert_eq!(send_trail_latest::<Vec<String>>(), None);
+        // Emptied as another's are in place: only its own go.
+        load("left two", Some(KEY));
+        trail.delete(&one);
+        assert_eq!(send_trail_latest::<Vec<String>>().unwrap(), ["two's"]);
+        trail.delete(&two);
+        load("left one", Some(KEY));
+        assert_eq!(send_trail::<Vec<String>>(), None);
     }
 
     /// A credential store that gives no key at the start lost what was written
@@ -1939,6 +1965,7 @@ mod tests {
         }
 
         what_is_kept_soon_stays_its_logins();
+        what_an_account_left_is_written_as_its_own();
         what_waits_for_the_key_is_kept_once_it_comes();
         a_late_key_leaves_another_backcords_lists_in_place();
         what_is_scheduled_before_the_queue_is_read_joins_it();

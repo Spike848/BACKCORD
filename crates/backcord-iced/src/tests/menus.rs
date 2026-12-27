@@ -508,6 +508,30 @@ fn a_submenu_opens_beside_its_row_and_follows_the_keys() {
     );
 }
 
+/// Mute All Servers goes as one paced job, not a request for each at once.
+#[test]
+fn muting_all_servers_goes_paced() {
+    let (mut app, _folder) = super::preview();
+    let mut core = member_server(&["30"]);
+    with_clubs(&mut core);
+    app.client.app = core;
+    let _ = app.sync();
+    app.client.sent.clear();
+    let mute = backcord_core::application::MenuChoice::MuteAllServers;
+    let _ = crate::place_menus::choose_place(&mut app, SERVER.into(), mute);
+    let jobs: Vec<usize> = app
+        .client
+        .sent
+        .iter()
+        .filter_map(|command| match command {
+            Command::Discord(DiscordCommand::Paced { steps, .. }) => Some(steps.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(jobs, [3]);
+    assert!(changes(&mut app).is_empty(), "none on its own");
+}
+
 #[test]
 fn a_members_roles_tick_in_place_and_invite_to_server_lists_the_servers() {
     let (mut app, _folder) = super::preview();

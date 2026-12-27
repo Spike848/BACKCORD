@@ -131,21 +131,26 @@ impl Kept {
     }
 
     /// The effect to play as `sku`, each layer with the one of its pictures
-    /// that `pick` chooses: the same one in each, as the client does.
+    /// that `pick` chooses: the same one in each, as the client does. A layer
+    /// kept with no picture, as a file changed or damaged may have, is left
+    /// out.
     pub fn effect(&self, sku: &str, pick: usize) -> Effect {
         Effect {
             sku: sku.to_owned(),
             layers: self
                 .layers
                 .iter()
-                .map(|layer| Layer {
-                    src: layer.sources[pick % layer.sources.len()].clone(),
-                    start: layer.start,
-                    duration: layer.duration,
-                    looped: layer.looped,
-                    loop_delay: layer.loop_delay,
-                    x: layer.x,
-                    y: layer.y,
+                .filter_map(|layer| {
+                    let chosen = pick.checked_rem(layer.sources.len())?;
+                    Some(Layer {
+                        src: layer.sources[chosen].clone(),
+                        start: layer.start,
+                        duration: layer.duration,
+                        looped: layer.looped,
+                        loop_delay: layer.loop_delay,
+                        x: layer.x,
+                        y: layer.y,
+                    })
                 })
                 .collect(),
             still: self.still.clone(),
@@ -255,5 +260,17 @@ mod tests {
             sources,
             ["https://x/a1.png", "https://x/b1.png", "https://x/c.png"]
         );
+    }
+
+    #[test]
+    fn a_kept_layer_without_a_picture_is_left_out() {
+        let kept: Kept = serde_json::from_value(json!({"still": null, "layers": [
+            {"sources": [], "start": 0, "duration": 1, "looped": false, "loop_delay": 0, "x": 0, "y": 0},
+            {"sources": ["https://x/a.png"], "start": 0, "duration": 1, "looped": false, "loop_delay": 0, "x": 0, "y": 0},
+        ]}))
+        .unwrap();
+        let effect = kept.effect("9", 3);
+        assert_eq!(effect.layers.len(), 1);
+        assert_eq!(effect.layers[0].src, "https://x/a.png");
     }
 }

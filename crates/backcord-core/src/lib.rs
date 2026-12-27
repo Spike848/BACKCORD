@@ -93,6 +93,7 @@ pub mod held;
 pub mod invisible_chat;
 pub mod keybinds;
 pub mod layout_file;
+mod left_account;
 pub mod links;
 pub mod logging;
 #[cfg(feature = "discord")]

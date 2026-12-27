@@ -251,7 +251,8 @@ fn a_host_is_told_their_event_is_coming_and_starts_it_from_there() {
         &EventsCommand::Status {
             guild: "10".into(),
             event: "50".into(),
-            status: 2
+            status: 2,
+            ask: app.event_asks,
         }
     );
     // Pressed again before it starts, it asks nothing more; refused, it says
@@ -266,6 +267,7 @@ fn a_host_is_told_their_event_is_coming_and_starts_it_from_there() {
     app.apply(Event::Events(EventsAnswer::Changed {
         guild: "10".into(),
         event: Some("50".into()),
+        ask: app.event_asks,
         result: Err("no".into()),
     }));
     assert_eq!(app.state.notice.as_deref(), Some("no"));
@@ -294,6 +296,7 @@ fn nothing_else_changes_while_an_event_is_being_changed() {
     app.apply(Event::Events(EventsAnswer::Changed {
         guild: "10".into(),
         event: Some("50".into()),
+        ask: app.event_asks,
         result: Err("no".into()),
     }));
     let dialog = app.state.events_dialog.as_ref().unwrap();
@@ -490,12 +493,14 @@ fn events_are_made_and_changed_by_those_who_may() {
         &EventsCommand::Status {
             guild: "10".into(),
             event: "51".into(),
-            status: 3
+            status: 3,
+            ask: app.event_asks,
         }
     );
     app.apply(Event::Events(EventsAnswer::Changed {
         guild: "10".into(),
         event: Some("51".into()),
+        ask: app.event_asks,
         result: Ok(()),
     }));
 
@@ -545,6 +550,7 @@ fn events_are_made_and_changed_by_those_who_may() {
         guild,
         event,
         draft,
+        ..
     } = events_command(&effects)
     else {
         panic!("expected a save");
@@ -557,6 +563,7 @@ fn events_are_made_and_changed_by_those_who_may() {
     app.apply(Event::Events(EventsAnswer::Changed {
         guild: "10".into(),
         event: None,
+        ask: app.event_asks,
         result: Ok(()),
     }));
     assert_eq!(
@@ -571,6 +578,7 @@ fn events_are_made_and_changed_by_those_who_may() {
     app.apply(Event::Events(EventsAnswer::Changed {
         guild: "10".into(),
         event: None,
+        ask: app.event_asks,
         result: Ok(()),
     }));
     assert!(matches!(
@@ -584,7 +592,8 @@ fn events_are_made_and_changed_by_those_who_may() {
         events_command(&effects),
         &EventsCommand::Delete {
             guild: "10".into(),
-            event: "51".into()
+            event: "51".into(),
+            ask: app.event_asks,
         }
     );
 }
@@ -611,6 +620,7 @@ fn an_edit_keeps_the_repeat_rule_unless_it_or_the_start_changed() {
         app.apply(Event::Events(EventsAnswer::Changed {
             guild: "10".into(),
             event: Some("50".into()),
+            ask: app.event_asks,
             result: Ok(()),
         }));
         keeps
@@ -672,6 +682,7 @@ fn a_new_event_waits_for_a_change_on_its_way() {
     app.apply(Event::Events(EventsAnswer::Changed {
         guild: "10".into(),
         event: Some("50".into()),
+        ask: app.event_asks,
         result: Ok(()),
     }));
     app.dispatch(Action::Events(EventsAction::New));
@@ -749,6 +760,141 @@ fn an_event_being_written_is_held_back_once_as_its_dialog_closes() {
 }
 
 #[test]
+fn an_event_discord_refuses_comes_back_after_its_dialog_closed() {
+    let mut app = hosting(false);
+    let act = |app: &mut Application, action| app.dispatch(Action::Events(action));
+    let open = |app: &mut Application| act(app, EventsAction::Open("discord:10".into()));
+    let form = |app: &Application| match app.state.events_dialog.as_ref().map(|open| &open.page) {
+        Some(EventsPage::Form(form)) => Some(form.name.clone()),
+        _ => None,
+    };
+    let answer = |app: &mut Application, result| {
+        app.apply(Event::Events(EventsAnswer::Changed {
+            guild: "10".into(),
+            event: Some("50".into()),
+            ask: app.event_asks,
+            result,
+        }));
+    };
+    let send = |app: &mut Application| {
+        open(app);
+        act(app, EventsAction::Edit("50".into()));
+        act(
+            app,
+            EventsAction::Field(EventField::Name("Quiz night".into())),
+        );
+        assert_eq!(act(app, EventsAction::Save).len(), 1);
+    };
+    // Closed as it went: refused, the next opening shows it again.
+    send(&mut app);
+    act(&mut app, EventsAction::Close);
+    assert!(app.state.events_dialog.is_none());
+    answer(&mut app, Err("No.".into()));
+    assert!(app.state.events_dialog.is_none(), "nothing opens by itself");
+    open(&mut app);
+    assert_eq!(form(&app).as_deref(), Some("Quiz night"));
+    let error = |app: &Application| app.state.events_dialog.as_ref().unwrap().error.clone();
+    assert_eq!(error(&app).as_deref(), Some("No."));
+    // Back at the list as the answer comes, it returns there.
+    assert_eq!(act(&mut app, EventsAction::Save).len(), 1);
+    act(&mut app, EventsAction::Close);
+    open(&mut app);
+    assert_eq!(form(&app), None);
+    answer(&mut app, Err("Still no.".into()));
+    assert_eq!(form(&app).as_deref(), Some("Quiz night"));
+    // Still showing, it stays with the error, and nothing is kept twice.
+    assert_eq!(act(&mut app, EventsAction::Save).len(), 1);
+    answer(&mut app, Err("No again.".into()));
+    assert_eq!(form(&app).as_deref(), Some("Quiz night"));
+    assert!(app.state.event_sent.is_empty());
+    // Taken, it goes.
+    assert_eq!(act(&mut app, EventsAction::Save).len(), 1);
+    act(&mut app, EventsAction::Close);
+    answer(&mut app, Ok(()));
+    assert!(app.state.event_sent.is_empty());
+    open(&mut app);
+    assert_eq!(form(&app), None);
+}
+
+#[test]
+fn each_event_sent_waits_for_its_own_answer() {
+    let mut app = hosting(false);
+    let act = |app: &mut Application, action| app.dispatch(Action::Events(action));
+    let form = |app: &Application| match app.state.events_dialog.as_ref().map(|open| &open.page) {
+        Some(EventsPage::Form(form)) => Some(form.name.clone()),
+        _ => None,
+    };
+    let error = |app: &Application| app.state.events_dialog.as_ref().unwrap().error.clone();
+    let answer = |app: &mut Application, ask, result| {
+        app.apply(Event::Events(EventsAnswer::Changed {
+            guild: "10".into(),
+            event: Some("50".into()),
+            ask,
+            result,
+        }));
+    };
+    // Sends the event 50 with another name and closes; the request's number.
+    let send = |app: &mut Application, name: &str| {
+        act(app, EventsAction::Open("discord:10".into()));
+        act(app, EventsAction::Edit("50".into()));
+        act(app, EventsAction::Field(EventField::Name(name.into())));
+        let effects = act(app, EventsAction::Save);
+        let EventsCommand::Save { ask, .. } = events_command(&effects) else {
+            panic!("expected a save");
+        };
+        let ask = *ask;
+        act(app, EventsAction::Close);
+        ask
+    };
+    // Both refused, both come back, each with its text and why.
+    let first = send(&mut app, "First");
+    let second = send(&mut app, "Second");
+    assert_ne!(first, second);
+    answer(&mut app, second, Err("Not the second.".into()));
+    answer(&mut app, first, Err("Not the first.".into()));
+    act(&mut app, EventsAction::Open("discord:10".into()));
+    assert_eq!(form(&app).as_deref(), Some("First"));
+    assert_eq!(error(&app).as_deref(), Some("Not the first."));
+    // Dropped on purpose, the other shows.
+    act(&mut app, EventsAction::Back);
+    if form(&app).as_deref() == Some("First") {
+        act(&mut app, EventsAction::Back);
+    }
+    assert_eq!(form(&app).as_deref(), Some("Second"));
+    assert_eq!(error(&app).as_deref(), Some("Not the second."));
+    act(&mut app, EventsAction::Close);
+    act(&mut app, EventsAction::Close);
+    assert!(app.state.events_dialog.is_none() && app.state.event_sent.is_empty());
+
+    // Another request about the same event is refused: the edit still waits.
+    let edit = send(&mut app, "Third");
+    app.state.notice = None;
+    let effects = app.dispatch(Action::Events(EventsAction::StartFromPrompt {
+        server: "discord:10".into(),
+        event: "50".into(),
+    }));
+    let EventsCommand::Status { ask: start, .. } = events_command(&effects) else {
+        panic!("expected a start");
+    };
+    answer(&mut app, *start, Err("Not now.".into()));
+    assert_eq!(app.state.notice.as_deref(), Some("Not now."));
+    assert_eq!(app.state.event_starting, None);
+    act(&mut app, EventsAction::Open("discord:10".into()));
+    assert_eq!(form(&app), None, "the edit wasn't refused");
+    // Nor does the edit's answer end what the dialog asks now.
+    let effects = act(&mut app, EventsAction::Start("50".into()));
+    let EventsCommand::Status { ask: start, .. } = events_command(&effects) else {
+        panic!("expected a start");
+    };
+    answer(&mut app, edit, Err("Not the third.".into()));
+    assert!(app.state.events_dialog.as_ref().unwrap().busy);
+    assert_eq!(form(&app), None, "it waits for the other's answer");
+    answer(&mut app, *start, Ok(()));
+    assert_eq!(form(&app).as_deref(), Some("Third"));
+    assert_eq!(error(&app).as_deref(), Some("Not the third."));
+}
+
+#[test]
 fn one_event_of_a_series_is_changed_canceled_and_restored_and_the_series_asks() {
     let mut app = hosting(false);
     change_server(&mut app, |server| {
@@ -778,11 +924,13 @@ fn one_event_of_a_series_is_changed_canceled_and_restored_and_the_series_asks() 
                 canceled: true,
                 ..chat::OccurrenceChange::default()
             }),
+            ask: app.event_asks,
         }
     );
     app.apply(Event::Events(EventsAnswer::Changed {
         guild: "10".into(),
         event: Some("50".into()),
+        ask: app.event_asks,
         result: Ok(()),
     }));
     assert_eq!(
@@ -815,6 +963,7 @@ fn one_event_of_a_series_is_changed_canceled_and_restored_and_the_series_asks() 
     app.apply(Event::Events(EventsAnswer::Changed {
         guild: "10".into(),
         event: Some("50".into()),
+        ask: app.event_asks,
         result: Ok(()),
     }));
 
@@ -847,6 +996,7 @@ fn one_event_of_a_series_is_changed_canceled_and_restored_and_the_series_asks() 
     app.apply(Event::Events(EventsAnswer::Changed {
         guild: "10".into(),
         event: Some("50".into()),
+        ask: app.event_asks,
         result: Ok(()),
     }));
 

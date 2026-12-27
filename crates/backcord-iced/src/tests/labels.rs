@@ -87,6 +87,14 @@ fn every_label_has_its_italian() {
     );
 }
 
+/// What the core says by a name, without a `tr` to be found by.
+#[test]
+fn what_the_core_says_has_its_italian() {
+    assert!(backcord_iced_kit::i18n::known(
+        backcord_core::chat::VOICE_DOWN
+    ));
+}
+
 #[test]
 fn a_label_reads_as_rust_does() {
     assert_eq!(
@@ -224,5 +232,127 @@ fn a_template_reads_as_the_table_writes_it() {
             )) t(format!("a\u{2014}{}", b))"#
         ),
         ["{}, button", "{} of {all} \"{}\"", "a\u{2014}{}"]
+    );
+}
+
+/// The keys of `text`'s literals that `marked` picks and that neither
+/// `tf(` nor `format!(` takes at once, each with its line's number. Every
+/// quote is tried as an opening one: what follows a closing one is no key.
+fn filled_by_hand(text: &str, marked: impl Fn(&str) -> bool) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    for (at, _) in text.match_indices('"') {
+        let before = text[..at].trim_end();
+        if before.ends_with("tf(") || before.ends_with("format!(") {
+            continue;
+        }
+        if let Some(key) = as_written(&text[at + 1..])
+            && key.contains("{}")
+            && marked(&key)
+        {
+            found.push((before.lines().count(), key));
+        }
+    }
+    found
+}
+
+/// A literal after its opening quote, unescaped, its `{}`s as they are.
+fn as_written(literal: &str) -> Option<String> {
+    let mut made = String::new();
+    let mut chars = literal.chars().peekable();
+    loop {
+        match chars.next()? {
+            '"' => return Some(made),
+            '\\' => match chars.next()? {
+                'n' => made.push('\n'),
+                'u' => {
+                    let code: String = chars.by_ref().skip(1).take_while(|c| *c != '}').collect();
+                    made.extend(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32));
+                }
+                '\n' | '\r' => while chars.next_if(|c| c.is_whitespace()).is_some() {},
+                other => made.push(other),
+            },
+            c => made.push(c),
+        }
+    }
+}
+
+/// Whether `key`'s Italian has numbered places or forms ("{0}",
+/// "{0#ora|ore}"), which only `t` and `tf` can fill.
+fn numbered(key: &str) -> bool {
+    // A key itself gives its line, unfilled.
+    backcord_iced_kit::i18n::known(key)
+        && ["{0", "{1"]
+            .iter()
+            .any(|place| backcord_iced_kit::i18n::t(key).contains(place))
+}
+
+fn walk_filled(folder: &Path, found: &mut Vec<String>) {
+    /// Keys that reach `tf` or `format!` by a name, looked at one by one:
+    /// `message/reaction_chips.rs` and `composer.rs` pick a line for `tf`.
+    const LATER: [&str; 7] = [
+        "{} reacted by {}",
+        "{} reacted by {} and {}",
+        "{} reacted by {}, {}, and {}",
+        "{} reacted by {}, {}, {}, and {}",
+        "{} hours",
+        "{} minutes",
+        "{} seconds",
+    ];
+    for entry in std::fs::read_dir(folder).expect("the sources").flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if path.is_dir() {
+            if name != "tests" {
+                walk_filled(&path, found);
+            }
+        } else if path.extension().is_some_and(|ext| ext == "rs")
+            && name != "tests.rs"
+            // The lookup itself, whose own tests name keys.
+            && name != "i18n.rs"
+        {
+            let text = std::fs::read_to_string(&path).expect("a source");
+            for (line, key) in filled_by_hand(&text, numbered) {
+                if !LATER.contains(&key.as_str()) {
+                    found.push(format!("{}:{line}: {key:?}", path.display()));
+                }
+            }
+        }
+    }
+}
+
+/// A line with numbered places given to `tr` and filled by hand
+/// (`replace("{}", …)`) would show them: "{0} {0#ora|ore}".
+#[test]
+fn numbered_lines_are_filled_by_the_table() {
+    let _italian = backcord_iced_kit::i18n::italian_here();
+    assert!(numbered("{} hours") && !numbered("{} hour"));
+    let mut found = Vec::new();
+    for crate_dir in [
+        ".",
+        "../backcord-iced-kit",
+        "../backcord-core",
+        "../backcord-discord",
+    ] {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(crate_dir)
+            .join("src");
+        walk_filled(&src, &mut found);
+    }
+    assert!(
+        found.is_empty(),
+        "fill these with `tf`, or add them to LATER once looked at:\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn a_line_filled_by_hand_is_found() {
+    let text = r#"tf("{} a", w) t(format!(
+        "{} b")) tr("{} c").replace("{}", n)
+        pick("{} \"d\"") tr("e")"#;
+    let keys = |key: &str| key != "{}" && !key.contains('(');
+    assert_eq!(
+        filled_by_hand(text, keys),
+        [(2, "{} c".to_owned()), (3, "{} \"d\"".to_owned())]
     );
 }

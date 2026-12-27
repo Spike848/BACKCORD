@@ -304,7 +304,7 @@ pub fn message_content<'a>(
             reply_line(ctx, look, reply)
         });
     } else if let Some(used) = &message.used {
-        content = content.push(used_line(ctx, index, used));
+        content = content.push(used_line(ctx, index, &message.item, used));
     }
     if terminal && message.notice.is_none() {
         // endcord's: `[time] <name>` on a line of its own, the text set in
@@ -1065,6 +1065,8 @@ fn gutter<'a>(
             NoticeKind::Speaker => (Icon::Mic, theme.muted),
             NoticeKind::RaisedHand => (Icon::Hand, theme.muted),
             NoticeKind::Purchased => (Icon::Shop, theme.muted),
+            NoticeKind::Sticker => (Icon::Sticker, theme.muted),
+            NoticeKind::Poll => (Icon::ChartBar, theme.muted),
         };
         layers = layers.push(placed(
             ctx.look.glyph(icon, 16, ink),
@@ -1277,11 +1279,12 @@ fn said_before<'a>(
 }
 
 /// An app's answer's line: "Ann used /ping". The person opens their card;
-/// a slash command, where one may write, is written in the composer for
-/// its list to find.
+/// a slash command, where one may write, opens what it was used with, and
+/// Use Command, which writes it in the composer for its list to find.
 fn used_line<'a>(
     ctx: crate::ctx::Ctx<'a>,
     index: usize,
+    item: &str,
     used: &'a chat::UsedCommand,
 ) -> Element<'a, Message> {
     use crate::timeline::Event;
@@ -1315,7 +1318,11 @@ fn used_line<'a>(
         {
             button(command)
                 .padding(0)
-                .on_press(Message::Timeline(Event::UseCommand(slash.to_owned())))
+                .on_press(Message::Timeline(Event::UsedCommand {
+                    item: item.to_owned(),
+                    name: used.name.clone(),
+                    slash: slash.to_owned(),
+                }))
                 .style(controls::ink_style(theme.link, theme.text))
                 .by_keys(used.name.as_str(), theme.text)
         }

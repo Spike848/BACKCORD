@@ -102,10 +102,19 @@ pub struct Suggest {
     /// one Escape closed.
     time_word: Option<(usize, String)>,
     time_dismissed: Option<usize>,
-    /// The suggestion lit.
+    /// The suggestion lit, and whether the keys moved the light since the
+    /// list changed.
     index: usize,
+    pub moved: bool,
+    /// Where the pointer last was over the commands' list.
+    pub pointer: Option<iced::Point>,
     /// How far the app commands' list is scrolled, for the rows to build.
     pub command_offset: f32,
+    /// Where it goes on its own, the list as last worked out, and the pills
+    /// of the command being written.
+    pub going: Option<crate::commands::Going>,
+    pub listed: crate::commands::Listed,
+    pub pills: crate::commands::Pills,
 }
 
 /// What the core's mention suggestions come from: the word, the room,
@@ -169,16 +178,37 @@ impl MentionsFrom {
 }
 
 impl Suggest {
-    /// The light moves `step` rows among `count`, going round both ways.
+    /// The light moves `step` rows among `count`, going round both ways; a
+    /// page's worth stops at the ends.
     pub fn step(&mut self, step: i32, count: usize) {
         if count == 0 {
             return;
         }
+        self.moved = true;
+        let to = self.lit(count) as i64 + i64::from(step);
         let count = count as i64;
-        self.index = (self.lit(count as usize) as i64 + step as i64).rem_euclid(count) as usize;
+        let to = if step.abs() > 1 {
+            to.clamp(0, count - 1)
+        } else {
+            to.rem_euclid(count)
+        };
+        self.index = to as usize;
+    }
+
+    /// The keys' first move in a list with nothing lit: to its first row, or
+    /// up from it to its last.
+    pub fn begin(&mut self, step: i32, count: usize) {
+        self.moved = true;
+        self.index = if step < 0 { count.saturating_sub(1) } else { 0 };
     }
 
     pub fn set_index(&mut self, index: usize) {
+        self.index = index;
+        self.moved = false;
+    }
+
+    /// The pointer lit row `index`.
+    pub fn point_to(&mut self, index: usize) {
         self.index = index;
     }
 
@@ -212,7 +242,7 @@ impl Suggest {
 /// One list's rows: an app's commands or an option's values, mentions, or
 /// emoji.
 enum Shown<'a> {
-    Commands(Vec<backcord_core::application::CommandRow>, String),
+    Commands(std::rc::Rc<crate::commands::CommandList>),
     Mentions(&'a [mention::Candidate]),
     Emoji,
     /// Discord's timestamp formats for a `<t:` word.
@@ -251,7 +281,7 @@ fn time_of(typed: &str) -> u64 {
 /// How many suggestions show, for the arrows to go round.
 pub fn suggestion_count(app: &App) -> usize {
     match shown_suggestions(app.ctx()) {
-        Some(Shown::Commands(rows, _)) => rows.len(),
+        Some(Shown::Commands(list)) => list.rows.len(),
         Some(Shown::Mentions(found)) => found.len(),
         Some(Shown::Emoji) => {
             app.composer.suggest.emoji.len() + app.composer.suggest.stickers.len()
@@ -272,8 +302,9 @@ pub fn lit_words(app: &App) -> String {
         }
     };
     let words = match shown_suggestions(app.ctx()) {
-        Some(Shown::Commands(rows, _)) => rows
-            .get(suggest.lit(rows.len()))
+        Some(Shown::Commands(list)) => list
+            .rows
+            .get(suggest.lit(list.rows.len()))
             .map(|row| two(&row.name, &row.description)),
         Some(Shown::Mentions(found)) => found
             .get(suggest.lit(found.len()))
@@ -422,14 +453,18 @@ pub fn caret_moved(app: &mut App, which: Writing, text: &str, caret: usize) {
     // and opens again at its top.
     let state = app.client.state();
     if state.slash_query().is_none() && state.command_draft().is_none() {
+        app.composer.suggest.pointer = None;
         app.composer.suggest.command_offset = 0.0;
     }
 }
 
 /// Works the mention suggestions out again when what they come from
-/// changed; on each sync and as the caret moves.
+/// changed; on each sync and as the caret moves. The commands' list is worked
+/// out anew when it's next shown, and a new pill comes in.
 pub fn mentions_sync(app: &mut App) {
     let state = app.client.state();
+    app.composer.suggest.listed.forget();
+    app.composer.suggest.pills.follow(state.command_draft());
     if app.composer.suggest.mention_at.is_none() || state.mention_query.is_none() {
         app.composer.suggest.mentions.clear();
         app.composer.suggest.mentions_for = None;
@@ -485,11 +520,11 @@ pub fn dismiss_suggestions(app: &mut App) -> bool {
 pub fn choose_suggestion(app: &mut App, which: Writing) -> Task<Message> {
     let text = crate::composer::writing(app.ctx(), which).text();
     let (at, end, inserted) = match shown_suggestions(app.ctx()) {
-        Some(Shown::Commands(rows, _)) => {
-            if rows.is_empty() {
+        Some(Shown::Commands(list)) => {
+            if list.rows.is_empty() {
                 return Task::none();
             }
-            let lit = app.composer.suggest.lit(rows.len());
+            let lit = app.composer.suggest.lit(list.rows.len());
             app.composer.suggest.set_index(0);
             let top = crate::commands::list_to_top(app);
             app.client.dispatch(Action::PickCommand(lit));
@@ -678,7 +713,7 @@ fn custom(ctx: crate::ctx::Ctx<'_>, id: &str) -> Option<backcord_core::chat::Cus
 pub fn suggesting(ctx: crate::ctx::Ctx<'_>, which: Writing) -> bool {
     ctx.composer.suggest.field == which
         && match shown_suggestions(ctx) {
-            Some(Shown::Commands(rows, _)) => !rows.is_empty(),
+            Some(Shown::Commands(list)) => !list.rows.is_empty(),
             shown => shown.is_some(),
         }
 }
@@ -716,13 +751,13 @@ pub fn suggestions_view<'a>(
     let mut list = column![].padding(6);
     let fit = rows_fit(ctx, which);
     match shown_suggestions(ctx)? {
-        Shown::Commands(rows, heading) => {
-            list = crate::commands::command_list_view(
-                ctx,
-                &rows,
-                heading,
-                ctx.composer.suggest.lit(rows.len()),
-            );
+        Shown::Commands(commands) => {
+            let lit = if crate::commands::waits(ctx) {
+                usize::MAX
+            } else {
+                ctx.composer.suggest.lit(commands.rows.len())
+            };
+            list = crate::commands::command_list_view(ctx, &commands, lit);
         }
         Shown::Mentions(found) => {
             let lit = ctx.composer.suggest.lit(found.len());
@@ -884,13 +919,7 @@ pub fn suggestions_view<'a>(
             }
         }
     }
-    let (ground, edge) = (theme.raised, theme.edge);
-    Some(
-        container(list)
-            .width(Length::Fill)
-            .style(move |_| crate::style::panel(ground, edge, 8.0))
-            .into(),
-    )
+    Some(crate::commands::over_field(list, theme.raised, theme.edge))
 }
 
 /// Whether a list of suggestions shows over a field now.
@@ -903,8 +932,8 @@ fn shown_suggestions<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Shown<'a>> {
     // The `/` list over the composer comes first, and with a command
     // being written, it's the only one.
     if suggest.field == Writing::Draft {
-        if let Some((rows, heading)) = crate::commands::command_list(ctx) {
-            return Some(Shown::Commands(rows, heading));
+        if let Some(list) = crate::commands::command_list(ctx) {
+            return Some(Shown::Commands(list));
         }
         if ctx.state.command_draft().is_some() {
             return None;

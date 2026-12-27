@@ -321,6 +321,20 @@ mod tests {
         }
     }
 
+    /// Both ears go down and up by one gain, whichever is louder.
+    #[test]
+    fn the_expander_keeps_a_voice_where_it_is() {
+        let mut expander = Expander::default();
+        for at in 0..48_000 {
+            // From loud to under the level and back, twice a second.
+            let loud = if at / 12_000 % 2 == 0 { 8_000 } else { 400 };
+            let mut both = [loud, -loud / 4];
+            expander.process(&mut both, -30.0);
+            let [left, right] = both.map(i32::from);
+            assert!((left + 4 * right).abs() <= 3, "{left} and {right} at {at}");
+        }
+    }
+
     #[test]
     fn the_expander_turns_the_voice_down_and_up_gradually() {
         let mut expander = Expander::default();

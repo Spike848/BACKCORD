@@ -252,6 +252,9 @@ pub struct MembersPage {
     pub page_size: usize,
     /// What Discord is asked for.
     pub asking: Option<MembersQuery>,
+    /// All it was asked and hasn't answered, the same search twice too: an
+    /// older answer isn't the newer one's.
+    sent: Vec<MembersQuery>,
     /// Discord is indexing the server first.
     pub indexing: bool,
     /// What Discord didn't answer, and why, until it's asked again.
@@ -280,6 +283,7 @@ impl MembersPage {
             page: 0,
             page_size: MEMBER_PAGE_SIZES[0],
             asking: None,
+            sent: Vec::new(),
             indexing: false,
             failed: None,
             filters: MemberFilters::default(),
@@ -303,6 +307,20 @@ impl MembersPage {
         self.failed.as_ref().map(|(_, why)| why.as_str())
     }
 
+    /// An answer to `query` came: whether it's the one waited for.
+    pub(super) fn answered(&mut self, query: &MembersQuery) -> bool {
+        if let Some(at) = self.sent.iter().position(|sent| sent == query) {
+            self.sent.swap_remove(at);
+        }
+        self.asking.as_ref() == Some(query) && !self.sent.contains(query)
+    }
+
+    /// No answer can come any more.
+    pub(super) fn stopped(&mut self, why: String) {
+        self.sent.clear();
+        self.refused(why);
+    }
+
     /// Discord didn't send what was asked, which [`Self::retry`] asks for
     /// again.
     pub(super) fn refused(&mut self, why: String) {
@@ -319,6 +337,7 @@ impl MembersPage {
         }
         let (query, _) = self.failed.take()?;
         self.asking = Some(query.clone());
+        self.sent.push(query.clone());
         Some(query)
     }
 
@@ -573,6 +592,7 @@ impl MembersPage {
             filter: Box::new(self.filters.query(crate::clock::now_ms())),
         };
         self.asking = Some(query.clone());
+        self.sent.push(query.clone());
         self.failed = None;
         query
     }

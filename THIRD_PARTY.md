@@ -9,7 +9,11 @@ Licences of other parts kept apart: the icons in
 `crates/backcord-iced-kit/icons/` (`README.md` and `LICENSE` there), the
 fonts in `crates/backcord-iced-kit/fonts/`, the keyboard switch sounds in
 `crates/backcord-core/assets/keyboard-switches/CREDITS.md`, and
-`crates/backcord-core/src/facefinder.LICENSE`.
+`crates/backcord-core/src/facefinder.LICENSE`. Each patched crate in
+`vendor/` keeps its own beside its source, and what BACKCORD changes in it in
+its `README.backcord.md`: nnnoiseless, Low latency's noise reduction
+(RNNoise in Rust, https://github.com/jneem/nnnoiseless), is under the
+BSD-3-Clause licence, `vendor/nnnoiseless/COPYING`.
 
 ## Illegalcord plug-ins (Kamidere tools, Stalker, DiscordHardened, LarpCord)
 

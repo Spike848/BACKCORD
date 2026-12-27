@@ -558,6 +558,13 @@ impl Api {
         }
     }
 
+    /// The command a message answers, and what was given to it: see
+    /// <https://docs.discord.food/resources/message#get-message-interaction-data>.
+    pub async fn interaction_data(&self, channel: &str, message: &str) -> Result<Value> {
+        let path = format!("/channels/{channel}/messages/{message}/interaction-data");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// Votes for `answers` of a message's poll in place of this account's
     /// earlier vote; none takes the vote back.
     pub async fn vote(&self, channel: &str, message: &str, answers: &[u64]) -> Result<()> {

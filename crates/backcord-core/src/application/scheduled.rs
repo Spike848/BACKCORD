@@ -307,13 +307,13 @@ impl Application {
     /// The key of the account's files came late: the scheduled messages and
     /// the bookmarks kept are read now, rather than at the next snapshot, or
     /// as they're next opened, by when one may be due.
-    pub(super) fn files_key_came(&mut self) {
+    pub(super) fn files_key_came(&mut self) -> Vec<Effect> {
         #[cfg(feature = "discord")]
         {
             self.scheduled_hold.asked = None;
         }
         self.load_scheduled();
-        self.read_bookmarks_again();
+        self.read_bookmarks_again()
     }
 
     /// Takes the account's queue for this window before Discord connected, as
@@ -434,7 +434,8 @@ impl Application {
                 let (date, time) = local_at(at);
                 self.state.scheduled.dialog = Some(ScheduleDialog {
                     editing: None,
-                    text: self.state.draft().to_owned(),
+                    // Not a command's option: that's no message.
+                    text: self.state.draft_in(&room).to_owned(),
                     room,
                     place,
                     date,

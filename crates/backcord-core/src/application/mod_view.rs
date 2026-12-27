@@ -327,6 +327,34 @@ impl Application {
         }
     }
 
+    /// Forgets the timeout Discord's search found on a member, as it's
+    /// asked to end: no event changes that answer, and Mod View and Members
+    /// would show it until its time ran out. One the snapshot knows of
+    /// shows until GUILD_MEMBER_UPDATE ends it.
+    #[cfg(feature = "discord")]
+    pub(super) fn forget_found_timeout(&mut self, server: &str, user: &str) {
+        if let Some(shown) = self.state.mod_view.as_mut()
+            && shown.server == server
+            && shown.user == user
+            && let Fetched::Found(Some(member)) = &mut shown.member
+        {
+            member.timed_out_until = 0;
+        }
+        if let Some(settings) = self.state.server_settings.as_mut()
+            && settings.server == server
+            && let Some(SettingsPage::Members(page)) = settings.page.as_mut()
+        {
+            let MembersPage {
+                members, selected, ..
+            } = &mut **page;
+            for member in members.iter_mut().chain(selected) {
+                if member.person.id == user {
+                    member.timed_out_until = 0;
+                }
+            }
+        }
+    }
+
     /// What Mod View's buttons may do to its member, in the order they
     /// show: a message, their nickname, a timeout or its end, a kick, a
     /// ban, their id; as their menu offers them where it opened.

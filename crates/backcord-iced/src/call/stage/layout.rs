@@ -50,8 +50,8 @@ pub enum Slot {
 
 /// The participants the stage's tiles are of, which a [`Slot`]'s and a
 /// [`Pip::Camera`]'s index count in: on a Discord stage its speakers
-/// alone, who come before its audience: the audience shows under the
-/// tiles. This account comes first, so in the audience it's before the
+/// alone, who come before its audience: the audience, with whoever is
+/// invited and hasn't said yes, shows under the tiles. This account comes first, so in the audience it's before the
 /// speakers: they're the run that starts at the first of them.
 pub fn on_stage(voice: &voice::State) -> &[Participant] {
     if !voice.active() {
@@ -60,11 +60,11 @@ pub fn on_stage(voice: &voice::State) -> &[Participant] {
     let people = &voice.participants;
     let first = people
         .iter()
-        .position(|person| !person.audience)
+        .position(|person| !person.listens())
         .unwrap_or(people.len());
     let speakers = people[first..]
         .iter()
-        .take_while(|person| !person.audience)
+        .take_while(|person| !person.listens())
         .count();
     &people[first..first + speakers]
 }

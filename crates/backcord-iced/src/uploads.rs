@@ -324,7 +324,7 @@ const COPIES: [&str; 10] = [
 /// Takes away the old copies made to upload, whatever made them, as BACKCORD
 /// starts, off the window's thread.
 pub(crate) fn tidy_all() {
-    std::thread::spawn(|| {
+    backcord_core::backcord_discord::threads::on_its_own("backcord-tidy-copies", || {
         for folder in COPIES {
             tidy(&std::env::temp_dir().join(folder));
         }
@@ -574,6 +574,33 @@ fn file_option(app: &App, room: &str) -> Option<usize> {
 /// None where no such option is, for them to wait as usual.
 fn to_option(app: &mut App, room: &str, files: &[PathBuf]) -> Option<Task<Message>> {
     let index = file_option(app, room)?;
+    into_option(app, index, files)
+}
+
+/// The file chosen for option `index` of `command` (`CommandDraft::id`) in
+/// the option's own dialog, which goes to it as any other does; none takes
+/// off the one it has. Another command may be written by now: its option at
+/// that place doesn't take the file.
+pub fn option_file(app: &mut App, command: &str, index: usize, file: String) -> Task<Message> {
+    let state = app.client.state();
+    let takes = state
+        .command_draft()
+        .filter(|draft| draft.id() == command)
+        .and_then(|draft| Some((draft.serial, draft.options.get(index)?.is_attachment())));
+    let Some((serial, true)) = takes else {
+        return Task::none();
+    };
+    if file.is_empty() {
+        supersede(app, serial, index);
+        app.client
+            .dispatch(Action::SetCommandOption { index, value: file });
+        return app.sync();
+    }
+    into_option(app, index, &[PathBuf::from(file)]).unwrap_or_else(Task::none)
+}
+
+/// Gives option `index` of the command being written the first of `files`.
+fn into_option(app: &mut App, index: usize, files: &[PathBuf]) -> Option<Task<Message>> {
     let limit = app
         .client
         .state()
@@ -601,16 +628,21 @@ fn to_option(app: &mut App, room: &str, files: &[PathBuf]) -> Option<Task<Messag
         return Some(Task::none());
     }
     supersede(app, serial, index);
-    fill_option(app, index, first, several);
+    fill_option(app, (serial, index), first, several);
     Some(Task::batch([app.sync(), crate::composer::refocus(app)]))
 }
 
-/// Puts `file` in the option at `index` of the command being written, and
-/// says so when it came with `several`.
-fn fill_option(app: &mut App, index: usize, file: &std::path::Path, several: bool) {
-    let value = file.to_string_lossy().into_owned();
+/// Puts `file` in an option of a command being written, by the command's
+/// number and the option's place, and says so when it came with `several`.
+fn fill_option(
+    app: &mut App,
+    (command, index): (u64, usize),
+    file: &std::path::Path,
+    several: bool,
+) {
     app.client
-        .dispatch(Action::SetCommandOption { index, value });
+        .app
+        .set_command_file(command, index, file.to_path_buf());
     if several {
         app.client.app.state.notice = Some(
             backcord_iced_kit::i18n::tr("This option takes one file: only the first was added.")
@@ -689,7 +721,7 @@ fn option_shrunk(app: &mut App, number: u64, made: Option<PathBuf>) -> Task<Mess
         .is_some_and(|option| option.file == done.had);
     if waits {
         if let Some(made) = made {
-            fill_option(app, done.index, &made, done.several);
+            fill_option(app, (done.command, done.index), &made, done.several);
         } else {
             let refusal = chat::Refusal::TooLarge(done.limit);
             app.uploads.drop.refusal = Some((refusal.title().to_owned(), refusal.help()));
@@ -1134,7 +1166,8 @@ pub fn drop_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     if !dragging && ctx.uploads.drop.refusal.is_none() {
         return None;
     }
-    let ink = theme.on_accent;
+    let ground = if dragging { theme.accent } else { theme.danger };
+    let ink = crate::theme::ink_on(ground, theme.on_accent);
     let mut lines = column![container(ctx.look.glyph(Icon::File, 40, ink)).center_x(Length::Fill)]
         .spacing(8)
         .padding(Padding {
@@ -1215,7 +1248,6 @@ pub fn drop_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             },
             ..Default::default()
         });
-    let ground = if dragging { theme.accent } else { theme.danger };
     let card = container(framed)
         .padding(8)
         .width(CARD)

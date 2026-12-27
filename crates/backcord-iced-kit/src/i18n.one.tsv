@@ -1,0 +1,153 @@
+# English with a count of one: a key of i18n.tsv whose code has only the form
+# for several, and that key with both, as docs/client/languages.md says.
+{} characters remaining	{0} {0#character|characters} remaining
+{} characters left	{0} {0#character|characters} left
+{} characters too many	{0} {0#character|characters} too many
+{} uses left	{0} {0#use|uses} left
+Exported {} messages from {} to {}.	Exported {0} {0#message|messages} from {1} to {2}.
+Saved {} messages to {}	Saved {0} {0#message|messages} to {1}
+{} messages downloaded…	{0} {0#message|messages} downloaded…
+{} conversations picked	{0} {0#conversation|conversations} picked
+{} servers picked	{0} {0#server|servers} picked
+{} messages picked	{0} {0#message|messages} picked
+{} people picked	{0} {0#person|people} picked
+{} messages logged	{0} {0#message|messages} logged
+Used {} times	Used {0} {0#time|times}
+{} settings will change:	{0} {0#setting|settings} will change:
+Saved {} friends to {}	Saved {0} {0#friend|friends} to {1}
+{} user ids found in the file.	{0} user {0#id|ids} found in the file.
+{} mentions	{0} {0#mention|mentions}
+{} members	{0} {0#member|members}
+{} channels	{0} {0#channel|channels}
+{} online, {} members	{0} online, {1} {1#member|members}
+{} online · {} members	{0} online · {1} {1#member|members}
+{} members play it	{0} {0#member plays|members play} it
+{} members in common	{0} {0#member|members} in common
+{} boosts · {} boosters known	{0} {0#boost|boosts} · {1} {1#booster|boosters} known
+Saved {} members.	Saved {0} {0#member|members}.
+{} older sounds aren't shown.	{0} older {0#sound isn't|sounds aren't} shown.
+{} sounds exported.	{0} {0#sound|sounds} exported.
+{} sounds imported.	{0} {0#sound|sounds} imported.
+started again {} times	started again {0} {0#time|times}
+{} sessions in 14 days	{0} {0#session|sessions} in 14 days
+{} sessions logged	{0} {0#session|sessions} logged
+{} sessions	{0} {0#session|sessions}
+{} entries	{0} {0#entry|entries}
+{} people	{0} {0#person|people}
+{} people seen this week	{0} {0#person|people} seen this week
+{} matches	{0} {0#match|matches}
+{} matches in {}	{0} {0#match|matches} in {1}
+{} servers	{0} {0#server|servers}
+{} servers · {} mutual friends	{0} {0#server|servers} · {1} mutual {1#friend|friends}
+{} profiles known	{0} {0#profile|profiles} known
+{} runs	{0} {0#run|runs}
+{} targets	{0} {0#target|targets}
+{} files	{0} {0#file|files}
+[{} files]	[{0} {0#file|files}]
+Sent {} files	Sent {0} {0#file|files}
+{} in {} files	{0} in {1} {1#file|files}
+{} messages	{0} {0#message|messages}
+{} new messages	{0} new {0#message|messages}
+{} messages loaded	{0} {0#message|messages} loaded
+{} messages looked through	{0} {0#message|messages} looked through
+{} messages recorded	{0} {0#message|messages} recorded
+{} messages · {}%	{0} {0#message|messages} · {1}%
+{} files · {} characters a message on average	{0} {0#file|files} · {1} {1#character|characters} a message on average
+Busiest: {}:00 to {}:00, {} messages	Busiest: {0}:00 to {1}:00, {2} {2#message|messages}
+{} of {} messages with files looked through	{0} of {1} {1#message|messages} with files looked through
+{} protected messages were left out.	{0} protected {0#message was|messages were} left out.
+{} messages Discord wouldn't delete	{0} {0#message|messages} Discord wouldn't delete
+{}: {} messages Discord wouldn't delete, in {}	{0}: {1} {1#message|messages} Discord wouldn't delete, in {2}
+About {} messages to delete	About {0} {0#message|messages} to delete
+About {} people would be notified.	About {0} {0#person|people} would be notified.
+@{} has {} members.	@{0} has {1} {1#member|members}.
+@{} has at least {} members: only part of the member list is loaded.	@{0} has at least {1} {1#member|members}: only part of the member list is loaded.
+{} tracks this week	{0} {0#track|tracks} this week
+{} — {} lines	{0} — {1} {1#line|lines}
+{} lines	{0} {0#line|lines}
+{} results	{0} {0#result|results}
+{} results indexed so far. We’re still indexing older messages.	{0} {0#result|results} indexed so far. We’re still indexing older messages.
+Hide {} messages from blocked and ignored users	Hide {0} {0#message|messages} from blocked and ignored users
+We’ve hidden {} messages from users you’ve blocked and ignored.	We’ve hidden {0} {0#message|messages} from users you’ve blocked and ignored.
+{} would need {} parts; a message carries up to {} files.	{0} would need {1} {1#part|parts}; a message carries up to {2} files.
+{} items	{0} {0#item|items}
+{} keys	{0} {0#key|keys}
+{} seconds	{0} {0#second|seconds}
+{} minutes	{0} {0#minute|minutes}
+{} hours	{0} {0#hour|hours}
+It appears you've been by yourself in this call for more than {} minutes.	It appears you've been by yourself in this call for more than {0} {0#minute|minutes}.
+Cooldown! Boost cannot be moved for {} hours and {} minutes.	Cooldown! Boost cannot be moved for {0} {0#hour|hours} and {1} {1#minute|minutes}.
+Boosting this server will prevent transferring this Boost to another server for {} days.	Boosting this server will prevent transferring this Boost to another server for {0} {0#day|days}.
+Friends for {} days	Friends for {0} {0#day|days}
+Play {} for {} minutes with your Discord client open and win {}.	Play {0} for {1} {1#minute|minutes} with your Discord client open and win {2}.
+Stream {} to a friend for {} minutes and win {}.	Stream {0} to a friend for {1} {1#minute|minutes} and win {2}.
+just boosted the server {} times!	just boosted the server {0} {0#time|times}!
+Must be at least {} characters	Must be at least {0} {0#character|characters}
+Must be at most {} characters	Must be at most {0} {0#character|characters}
+{} must be at least {} characters.	{0} must be at least {1} {1#character|characters}.
+{} must be at most {} characters.	{0} must be at most {1} {1#character|characters}.
+{} takes up to {} files.	{0} takes up to {1} {1#file|files}.
+Up to {} participants	Up to {0} {0#participant|participants}
+{} ({} packets)	{0} ({1} {1#packet|packets})
+Assigned in READY; {} server experiments came as well. Discord names them only by their hash.	Assigned in READY; {0} server {0#experiment|experiments} came as well. Discord names them only by their hash.
+Leave {} servers	Leave {0} {0#server|servers}
+Click again to leave {} servers	Click again to leave {0} {0#server|servers}
+Delete my messages in {} chats and closed DMs	Delete my messages in {0} {0#chat|chats} and closed DMs
+Click again to delete them in {} DMs	Click again to delete them in {0} {0#DM|DMs}
+Looking for closed DMs: {} chats to check	Looking for closed DMs: {0} {0#chat|chats} to check
+{} of {} chats done, {} messages deleted	{0} of {1} {1#chat|chats} done, {2} {2#message|messages} deleted
+Last run: {} of {} chats done, {} messages deleted	Last run: {0} of {1} {1#chat|chats} done, {2} {2#message|messages} deleted
+{} of {} servers done, {} messages deleted	{0} of {1} {1#server|servers} done, {2} {2#message|messages} deleted
+Last run: {} of {} servers done, {} messages deleted	Last run: {0} of {1} {1#server|servers} done, {2} {2#message|messages} deleted
+Counting: {} of {} servers	Counting: {0} of {1} {1#server|servers}
+Delete all DMs paused: {} messages deleted	Delete all DMs paused: {0} {0#message|messages} deleted
+Delete all DMs stopped: {} messages deleted	Delete all DMs stopped: {0} {0#message|messages} deleted
+Delete all DMs done: {} messages deleted	Delete all DMs done: {0} {0#message|messages} deleted
+Delete my messages in servers paused: {} messages deleted	Delete my messages in servers paused: {0} {0#message|messages} deleted
+Delete my messages in servers stopped: {} messages deleted	Delete my messages in servers stopped: {0} {0#message|messages} deleted
+Delete my messages in servers done: {} messages deleted	Delete my messages in servers done: {0} {0#message|messages} deleted
+Finding the culprit: {} of {} suspected plugins are off. Does the problem still happen?	Finding the culprit: {0} of {1} suspected plugins {0#is|are} off. Does the problem still happen?
+{} emotes loaded: 7TV {}, BetterTTV {}, FrankerFaceZ {}.	{0} {0#emote|emotes} loaded: 7TV {1}, BetterTTV {2}, FrankerFaceZ {3}.
+{} fakes now. They're kept until this is turned off or BACKCORD closes, and are never sent.	{0} {0#fake|fakes} now. They're kept until this is turned off or BACKCORD closes, and are never sent.
+Gone {} · {} people · {} messages	Gone {0} · {1} {1#person|people} · {2} {2#message|messages}
+{} plugins on there; {} of BACKCORD's have their names: {}	{0} {0#plugin|plugins} on there; {1} of BACKCORD's {1#has its name|have their names}: {2}
+Quiet: {} of a core over {} min, {} times	Quiet: {0} of a core over {1} min, {2} {2#time|times}
+Sold for {} coins.	Sold for {0} {0#coin|coins}.
+{} coins, {} plants growing ({} ready), {} of {} fish caught	{0} {0#coin|coins}, {1} {1#plant|plants} growing ({2} ready), {3} of {4} fish caught
+{} ({} coins)	{0} ({1} {1#coin|coins})
+Mirroring {} channels in {}; {} files sent.	Mirroring {0} {0#channel|channels} in {1}; {2} {2#file|files} sent.
+{} log files couldn't be read whole: what they lack isn't in it.	{0} log {0#file|files} couldn't be read whole: what {0#it lacks|they lack} isn't in it.
+Read {} members, {} with their profiles.	Read {0} {0#member|members}, {1} with their profiles.
+Found {} members of about {}.	Found {0} {0#member|members} of about {1}.
+Found {} members.	Found {0} {0#member|members}.
+{} searches went unanswered.	{0} {0#search|searches} went unanswered.
+{} chats couldn't be searched. Discord may still be getting them ready: search again in a while.	{0} {0#chat|chats} couldn't be searched. Discord may still be getting {0#it|them} ready: search again in a while.
+Claimed {} new games. Discord updates the badge in a day or two.	Claimed {0} new {0#game|games}. Discord updates the badge in a day or two.
+Game Time: {} of {} · {} heartbeats · {}	Game Time: {0} of {1} · {2} {2#heartbeat|heartbeats} · {3}
+📎 {} attachments	📎 {0} {0#attachment|attachments}
+Delete the {} selected messages from Discord? The protected ones stay. This can't be undone.	Delete the {0} selected {0#message|messages} from Discord? The protected ones stay. This can't be undone.
+Henchmen are reacting… ({} accounts, {} emoji)	Henchmen are reacting… ({0} {0#account|accounts}, {1} emoji)
+Henchmen are taking their reactions back… ({} accounts, {} emoji)	Henchmen are taking their reactions back… ({0} {0#account|accounts}, {1} emoji)
+Used in {} servers	Used in {0} {0#server|servers}
+If you do not have access to any other methods, the button below will activate in {} seconds.	If you do not have access to any other methods, the button below will activate in {0} {0#second|seconds}.
+@everyone currently has {} risky permissions enabled	@everyone currently has {0} risky {0#permission|permissions} enabled
+{} of {} public channels are assignable through Questions and Default Channels.	{0} of {1} public {1#channel|channels} {0#is|are} assignable through Questions and Default Channels.
+Would write {} bytes to {}	Would write {0} {0#byte|bytes} to {1}
+{} of {} rules	{0} of {1} {1#rule|rules}
+{} of {} messages deleted.	{0} of {1} {1#message|messages} deleted.
+{} of {} messages deleted. Not done: {}	{0} of {1} {1#message|messages} deleted. Not done: {2}
+{} of {} members moved.	{0} of {1} {1#member|members} moved.
+{} of {} members moved. Not done: {}	{0} of {1} {1#member|members} moved. Not done: {2}
+{} of {} members changed.	{0} of {1} {1#member|members} changed.
+{} of {} servers changed.	{0} of {1} {1#server|servers} changed.
+{} of {} members changed. Not done: {}	{0} of {1} {1#member|members} changed. Not done: {2}
+{} of {} servers changed. Not done: {}	{0} of {1} {1#server|servers} changed. Not done: {2}
+Stopped: {} of {} messages deleted.	Stopped: {0} of {1} {1#message|messages} deleted.
+Stopped: {} of {} messages deleted. Not done: {}	Stopped: {0} of {1} {1#message|messages} deleted. Not done: {2}
+Stopped: {} of {} members moved.	Stopped: {0} of {1} {1#member|members} moved.
+Stopped: {} of {} members moved. Not done: {}	Stopped: {0} of {1} {1#member|members} moved. Not done: {2}
+Stopped: {} of {} members changed.	Stopped: {0} of {1} {1#member|members} changed.
+Stopped: {} of {} servers changed.	Stopped: {0} of {1} {1#server|servers} changed.
+Stopped: {} of {} members changed. Not done: {}	Stopped: {0} of {1} {1#member|members} changed. Not done: {2}
+Stopped: {} of {} servers changed. Not done: {}	Stopped: {0} of {1} {1#server|servers} changed. Not done: {2}
+{} of {} messages forwarded. {}	{0} of {1} {1#message|messages} forwarded. {2}

@@ -8,9 +8,9 @@
 //! (`backcord_core::gif_converter`).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -88,6 +88,9 @@ pub enum Event {
     FolderPage(usize),
     FolderChoose(PathBuf),
     FolderClose,
+    /// Image Folder: where the message's file of this place goes, or none
+    /// without its folder.
+    FolderSave(String, usize, Option<PathBuf>),
     /// GIF Converter: the file chosen for the room its dialog was opened in,
     /// and the GIF made of it for that room.
     GifPicked(String, Option<PathBuf>),
@@ -552,11 +555,31 @@ pub fn save_row(app: &App, rows: &mut Vec<MenuRow>, index: usize, video: bool) {
     }
 }
 
-/// A name for `name` in `folder` that no file there has: its own, or
-/// numbered before its extension.
-pub fn free_name(folder: &Path, name: &str) -> PathBuf {
+/// Where a file called `name` is saved in `folder`, none when that isn't
+/// there: a name no file has, nor one of the last given, which are still
+/// downloading. It asks the disk, so it's called off the window's thread.
+fn place_to_save(folder: &Path, name: &str) -> Option<PathBuf> {
+    /// The most names remembered as given.
+    const GIVEN_KEPT: usize = 32;
+    static GIVEN: Mutex<VecDeque<PathBuf>> = Mutex::new(VecDeque::new());
+    if !folder.is_dir() {
+        return None;
+    }
+    let mut given = GIVEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let path = name_not(folder, name, |path| {
+        given.iter().any(|given| given == path) || path.exists()
+    });
+    if given.len() >= GIVEN_KEPT {
+        given.pop_front();
+    }
+    given.push_back(path.clone());
+    Some(path)
+}
+
+/// `name` in `folder`, or numbered before its extension while `taken`.
+fn name_not(folder: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
     let whole = folder.join(name);
-    if !whole.exists() {
+    if !taken(&whole) {
         return whole;
     }
     let named = Path::new(name);
@@ -570,7 +593,7 @@ pub fn free_name(folder: &Path, name: &str) -> PathBuf {
             Some(extension) => folder.join(format!("{stem} ({count}).{extension}")),
             None => folder.join(format!("{stem} ({count})")),
         })
-        .find(|path| !path.exists())
+        .find(|path| !taken(path))
         .unwrap_or(whole)
 }
 
@@ -595,17 +618,17 @@ pub fn menu_act(
         else {
             return focus;
         };
-        if !folder.is_dir() {
-            app.client.dispatch(Action::Notice(
-                tr("Image Folder's folder isn't there: choose it again in its settings.")
-                    .to_owned(),
-            ));
-            return Task::batch([focus, app.sync()]);
-        }
-        let path = free_name(&folder, &name);
-        app.client
-            .dispatch(Action::SaveAttachment { item, index, path });
-        return Task::batch([focus, app.sync()]);
+        // A folder on another computer, or on a disk asleep, answers late.
+        let place = Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || place_to_save(&folder, &name))
+                    .await
+                    .ok()
+                    .flatten()
+            },
+            move |path| message(Event::FolderSave(item, index, path)),
+        );
+        return Task::batch([focus, place]);
     }
     match key {
         ROW_BUZZ => {
@@ -843,6 +866,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::FolderClose => {
             app.compose_extras.folder = None;
             crate::composer::refocus(app)
+        }
+        Event::FolderSave(item, index, Some(path)) => {
+            app.client
+                .dispatch(Action::SaveAttachment { item, index, path });
+            app.sync()
+        }
+        Event::FolderSave(_, _, None) => {
+            app.client.dispatch(Action::Notice(
+                tr("Image Folder's folder isn't there: choose it again in its settings.")
+                    .to_owned(),
+            ));
+            app.sync()
         }
         Event::GifPicked(_, None) => Task::none(),
         Event::GifPicked(room, Some(source)) => {
@@ -1083,13 +1118,11 @@ mod tests {
         found.sort();
         assert_eq!(found, ["a.png", "b.JPG", "c.gif"]);
         assert!(pictures_in(&folder.path().join("gone")).is_err());
-        assert_eq!(
-            free_name(folder.path(), "new.png"),
-            folder.path().join("new.png")
-        );
-        assert_eq!(
-            free_name(folder.path(), "a.png"),
-            folder.path().join("a (2).png")
-        );
+        let place = |name| place_to_save(folder.path(), name).unwrap();
+        assert_eq!(place("new.png"), folder.path().join("new.png"));
+        assert_eq!(place("a.png"), folder.path().join("a (2).png"));
+        // Still downloading, so not there yet: the next one went over it.
+        assert_eq!(place("new.png"), folder.path().join("new (2).png"));
+        assert_eq!(place_to_save(&folder.path().join("gone"), "a.png"), None);
     }
 }

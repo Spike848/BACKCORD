@@ -1005,7 +1005,7 @@ impl Drop for Bridge {
         let Some(location) = location_of(&launch.instance).map(str::to_owned) else {
             return;
         };
-        std::thread::spawn(move || {
+        backcord_discord::threads::on_its_own("backcord-activity-left", move || {
             let Some(session) = backcord_discord::activity::gateway_session() else {
                 return;
             };

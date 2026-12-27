@@ -23,8 +23,14 @@ pub struct Shelf {
     placed: Vec<(String, String)>,
     /// The messages pinned, the latest first.
     pins: Vec<Bookmark>,
-    /// The account they were read for.
+    /// The account they were read for, or are being.
     read_for: Option<String>,
+    /// They came from disk for it.
+    known: bool,
+    /// The number of the read on its way ([`super::bookmarks::next_read`]),
+    /// and whether they changed here since it was asked for.
+    asked: Option<u64>,
+    changed: bool,
 }
 
 /// What's asked of them.
@@ -70,6 +76,14 @@ impl Shelf {
     /// Whether the message `item` is pinned.
     pub fn pinned(&self, item: &str) -> bool {
         self.pins.iter().any(|pin| pin.item == item)
+    }
+
+    /// The read on its way doesn't come: the account's first is asked for
+    /// again.
+    pub(super) fn stopped(&mut self) {
+        if self.asked.take().is_some() && !self.known {
+            self.read_for = None;
+        }
     }
 
     fn change(&mut self, change: &Change) {
@@ -122,7 +136,7 @@ impl Shelf {
             folders,
             placed: kept.placed,
             pins,
-            read_for: None,
+            ..Self::default()
         }
     }
 
@@ -187,9 +201,9 @@ impl Application {
     /// Does what's asked of the bookmarks' folders and Pin for Me.
     pub(super) fn shelf(&mut self, input: ShelfInput) -> Vec<Effect> {
         let again = matches!(input, ShelfInput::Read { again: true });
-        self.read_shelf(again);
+        let read: Vec<Effect> = self.read_shelf(again).into_iter().collect();
         let change = match input {
-            ShelfInput::Read { .. } => return vec![],
+            ShelfInput::Read { .. } => return read,
             ShelfInput::Pin {
                 item,
                 pinned: false,
@@ -201,13 +215,13 @@ impl Application {
                     state.message(&item),
                     state.bookmarks_message(&item),
                 ) else {
-                    return vec![];
+                    return read;
                 };
                 let pins = &state.bookmarks.shelf.pins;
                 if pins.iter().filter(|pin| pin.room == room).count() >= PINS_FOR_ME {
                     self.state.notice =
                         Some("You can pin at most 50 messages for yourself in a chat.".into());
-                    return vec![];
+                    return read;
                 }
                 Change::Pin(Box::new(Bookmark {
                     message: Some(inbox_line(&room, message)),
@@ -227,7 +241,7 @@ impl Application {
                     .find(|folder| folder.to_lowercase() == name.to_lowercase())
                     .cloned();
                 if name.is_empty() || (known.is_none() && folders.len() >= BOOKMARK_FOLDERS) {
-                    return vec![];
+                    return read;
                 }
                 Change::NewFolder(known.unwrap_or(name), item)
             }
@@ -235,37 +249,70 @@ impl Application {
             ShelfInput::Place { item, folder } => Change::Place(item, folder),
         };
         self.change_shelf(&change);
-        vec![]
+        read
     }
 
-    /// Reads them from disk for this account, once, or `again`.
-    pub(super) fn read_shelf(&mut self, again: bool) {
+    /// Has them read from disk for this account, once, or `again`, off the
+    /// window's thread, which a file another program holds kept waiting.
+    /// [`Event::KeptShelf`] follows.
+    pub(super) fn read_shelf(&mut self, again: bool) -> Option<Effect> {
         if self.state.preview || !(again || self.state.shelf_unread()) {
-            return;
+            return None;
         }
         // Another account's never show in this one.
         if self.state.shelf_unread() {
             self.state.bookmarks.shelf = Shelf::default();
-        }
-        // What couldn't be read stays as it is here, and is tried again as
-        // the inbox's Bookmarks opens.
-        #[cfg(feature = "discord")]
-        if backcord_discord::cache::keeps_files()
-            && let Some(kept) = backcord_discord::cache::read_bookmark_shelf()
-        {
-            self.state.bookmarks.shelf = Shelf::from_kept(kept);
         }
         self.state
             .bookmarks
             .shelf
             .read_for
             .clone_from(&self.state.discord_user);
+        #[cfg(feature = "discord")]
+        if backcord_discord::cache::keeps_files() {
+            return Some(self.ask_shelf());
+        }
+        None
+    }
+
+    #[cfg(feature = "discord")]
+    pub(super) fn ask_shelf(&mut self) -> Effect {
+        let number = super::bookmarks::next_read();
+        let shelf = &mut self.state.bookmarks.shelf;
+        shelf.asked = Some(number);
+        shelf.changed = false;
+        Effect::Backend(Command::Discord(DiscordCommand::KeptShelf(number)))
+    }
+
+    /// They came from disk. What couldn't be read stays as it is here, and
+    /// is tried again as the inbox's Bookmarks opens.
+    #[cfg(feature = "discord")]
+    pub(super) fn shelf_came(&mut self, number: u64, kept: Option<Shelf>) -> Vec<Effect> {
+        let shelf = &mut self.state.bookmarks.shelf;
+        // Another account's, or an earlier read's.
+        if shelf.asked != Some(number) {
+            return vec![];
+        }
+        shelf.asked = None;
+        // A change made meanwhile may not be in what was read.
+        if shelf.changed {
+            return vec![self.ask_shelf()];
+        }
+        if let Some(kept) = kept {
+            *shelf = Shelf {
+                read_for: shelf.read_for.take(),
+                known: true,
+                ..kept
+            };
+        }
+        vec![]
     }
 
     /// Makes `change` here at once, and on disk soon, off the window's thread,
     /// to what the disk has by then; [`super::on_not_kept`] says when it can't.
     fn change_shelf(&mut self, change: &Change) {
         self.state.bookmarks.shelf.change(change);
+        self.state.bookmarks.shelf.changed = true;
         #[cfg(feature = "discord")]
         if !self.state.preview {
             let change = change.clone();
@@ -276,4 +323,12 @@ impl Application {
             });
         }
     }
+}
+
+/// The folders and pins on disk for the login now, or none when they can't be
+/// read. It reads the disk, and tries again for a while: never on the
+/// window's thread.
+#[cfg(feature = "discord")]
+pub(crate) fn kept_shelf() -> Option<Shelf> {
+    backcord_discord::cache::read_bookmark_shelf().map(Shelf::from_kept)
 }

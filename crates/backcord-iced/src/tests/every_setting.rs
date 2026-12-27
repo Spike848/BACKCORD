@@ -635,6 +635,7 @@ const ELSEWHERE: &[(&str, &[&str])] = &[
             "reactions",
             "sticker_uses",
             "search_history",
+            "command_uses",
             "mq2_places",
             "ignored_devices",
             "stage_welcomed",

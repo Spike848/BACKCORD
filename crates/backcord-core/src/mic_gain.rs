@@ -8,6 +8,10 @@ const FULL_SCALE: f32 = 32768.0;
 /// Raising never pushes a peak past this.
 const CEILING: f32 = 0.9 * FULL_SCALE;
 
+/// The fewest samples the gain comes down over once a voice gets too loud
+/// for it: 1 ms at 48 kHz.
+const SHORTEST_FALL: usize = 48;
+
 /// Sets LiveKit's calls' microphone to its volume too.
 pub fn install() {
     static INSTALL: std::sync::Once = std::sync::Once::new();
@@ -40,7 +44,25 @@ impl Default for MicGain {
 impl MicGain {
     /// Sets a block of about 10 ms to `volume`, a linear gain, in place.
     pub fn process(&mut self, samples: &mut [f32], volume: f32) {
+        let before = self.applied;
         let (from, to) = self.ramp(samples, volume);
+        if before > from {
+            // The last block's gain would lift a peak of this one too far.
+            // Starting at a lower one clicks, so it falls by the time the
+            // first such peak comes.
+            let peak = samples
+                .iter()
+                .position(|sample| sample.abs() * before > CEILING)
+                .unwrap_or(0);
+            let fall = peak.max(SHORTEST_FALL) as f32;
+            for (index, sample) in samples.iter_mut().enumerate() {
+                let gain = before + (to - before) * ((index + 1) as f32 / fall).min(1.0);
+                // A peak right at the start comes before the gain is down.
+                let most = CEILING.max(sample.abs());
+                *sample = (*sample * gain).clamp(-most, most);
+            }
+            return;
+        }
         let count = samples.len() as f32;
         for (index, sample) in samples.iter_mut().enumerate() {
             *sample *= from + (to - from) * (index + 1) as f32 / count;
@@ -85,5 +107,31 @@ mod tests {
         let mut gain = MicGain::default();
         gain.process(&mut halved, 0.5);
         assert!((halved[479] - 500.0).abs() < 1.0);
+    }
+
+    /// Someone at 200 % who gets loud: the gain dropped between two samples
+    /// as the loud block began, and each word's start clicked.
+    #[test]
+    fn a_boosted_voice_getting_loud_makes_no_step() {
+        let mut gain = MicGain::default();
+        let mut quiet = vec![1000.0; 480];
+        gain.process(&mut quiet, 2.0);
+        let mut rising: Vec<f32> = (0..480).map(|at| 1000.0 + 40.0 * at as f32).collect();
+        gain.process(&mut rising, 2.0);
+        let sent = [&quiet[479..], &rising[..]].concat();
+        for two in sent.windows(2) {
+            assert!((two[1] - two[0]).abs() < 100.0, "{two:?}");
+        }
+        assert!(sent.iter().all(|sample| *sample <= CEILING + 1.0));
+        // Loud from its first sample: it's held, and never past the ceiling.
+        let mut gain = MicGain { applied: 2.0 };
+        let mut loud = vec![20_000.0; 480];
+        gain.process(&mut loud, 2.0);
+        assert!(loud.iter().all(|sample| (*sample - CEILING).abs() < 1.0));
+        // A voice over the ceiling by itself is never turned down.
+        let mut gain = MicGain { applied: 2.0 };
+        let mut full = vec![32_000.0; 480];
+        gain.process(&mut full, 2.0);
+        assert!(full.iter().all(|sample| (*sample - 32_000.0).abs() < 1.0));
     }
 }

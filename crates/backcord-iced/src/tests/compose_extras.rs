@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use backcord_core::application::Action;
 
-use super::{at_top, change, interact, long_history, preview, scroll_up, shows};
+use super::{
+    a_picture_shown, at_top, bring, change, interact, long_history, preview, scroll_up, shows,
+};
 use crate::{
     app::{App, Message},
     compose_extras::{self, Event as ComposeExtrasEvent},
@@ -358,6 +360,45 @@ fn a_buzz_is_sent_from_a_dm_and_one_received_shakes_the_window() {
     change(&mut app, |state| state.notice = None);
     says(&mut app, "mq2-buzz-2", compose_extras::BUZZ);
     assert_eq!(app.client.state().notice, None);
+}
+
+/// The folder was looked for on the window's thread, which waited for a
+/// disk asleep or another computer's.
+#[test]
+fn a_picture_saved_to_image_folder_looks_for_it_off_the_windows_thread() {
+    let (mut app, folder) = preview();
+    a_picture_shown(&mut app);
+    let pictures = folder.path().join("pictures");
+    set(&mut app, Setting::On(ComposeExtras::ImageFolder, true));
+    let _ = app.update(Message::ComposeExtras(ComposeExtrasEvent::FolderPicked(
+        Some(pictures.clone()),
+    )));
+    let save = |app: &mut App| {
+        compose_extras::menu_act(app, "save/0", Some("i0".into()), iced::Task::none())
+    };
+    let notice = |app: &App| app.client.state().notice.clone();
+    let before = notice(&app);
+    let asked = save(&mut app);
+    assert_eq!(notice(&app), before, "nothing is known yet");
+    bring(&mut app, asked, |message| {
+        matches!(
+            message,
+            Message::ComposeExtras(ComposeExtrasEvent::FolderSave(item, 0, None)) if item == "i0"
+        )
+    });
+    assert_eq!(
+        notice(&app).as_deref(),
+        Some("Image Folder's folder isn't there: choose it again in its settings.")
+    );
+    std::fs::create_dir(&pictures).expect("the folder");
+    let asked = save(&mut app);
+    bring(&mut app, asked, |message| {
+        matches!(
+            message,
+            Message::ComposeExtras(ComposeExtrasEvent::FolderSave(_, 0, Some(path)))
+                if *path == pictures.join("a.png")
+        )
+    });
 }
 
 /// Image Folder's row in the + menu opens its dialog on the folder

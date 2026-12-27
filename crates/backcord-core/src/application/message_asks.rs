@@ -36,6 +36,9 @@ pub enum MessageAsk {
     /// Clear the composer's text for the command of this name, which a
     /// message's "used /name" offers; the item asked about is empty.
     UseCommand(String),
+    /// Leave the command being written for a bot's text command, this one,
+    /// from a person's menu; the item asked about is empty.
+    BotCommand(String),
     /// Let a program on this computer send game invites from the account:
     /// its question's id, and its application's id and name. The item asked
     /// about is empty.
@@ -119,7 +122,7 @@ impl Application {
             }
             MessageAsk::RemoveEmbeds => self.removes_embeds(&item),
             MessageAsk::Unpin => self.unpins(&item),
-            MessageAsk::UseCommand(_) => self
+            MessageAsk::UseCommand(_) | MessageAsk::BotCommand(_) => self
                 .state
                 .selected
                 .as_deref()
@@ -211,6 +214,9 @@ impl Application {
         if let MessageAsk::UseCommand(name) = ask {
             return self.slash_query_action(name);
         }
+        if let MessageAsk::BotCommand(command) = ask {
+            return self.write_bot_command(command);
+        }
         let allowed = match &ask {
             MessageAsk::RemoveEmbeds => self.removes_embeds(&item),
             _ => self.removes_reactions(&item),
@@ -227,6 +233,7 @@ impl Application {
                 MessageAsk::RemoveEmbeds => message.embeds.clear(),
                 MessageAsk::Unpin
                 | MessageAsk::UseCommand(_)
+                | MessageAsk::BotCommand(_)
                 | MessageAsk::GameInvites { .. }
                 | MessageAsk::Activity(_) => {}
             });
@@ -246,6 +253,7 @@ impl Application {
             MessageAsk::RemoveEmbeds => Command::SuppressEmbeds { room, item },
             MessageAsk::Unpin
             | MessageAsk::UseCommand(_)
+            | MessageAsk::BotCommand(_)
             | MessageAsk::GameInvites { .. }
             | MessageAsk::Activity(_) => {
                 return vec![];

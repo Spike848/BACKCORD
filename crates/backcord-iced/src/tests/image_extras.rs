@@ -466,3 +466,125 @@ fn image_markup_marks_a_waiting_picture_and_replaces_it() {
     assert_eq!(staged[0].description, "A blank sheet");
     assert_eq!(staged[1].name, "notes.txt");
 }
+
+/// Edit Image draws its small copy off the window's thread: the last one
+/// asked for shows, and an earlier one that comes late doesn't.
+#[test]
+fn edit_image_draws_off_the_windows_thread_and_shows_the_last() {
+    let (mut app, folder) = in_general(Vec::new());
+    let picture = Sheet::blank(200, 100)
+        .save(folder.path(), "shot.png")
+        .expect("a picture");
+    app.client.dispatch(Action::Stage(vec![picture.clone()]));
+    let _ = app.sync();
+    let _ = crate::image_markup::update(&mut app, Markup::Open(false, 0));
+    let copy = Some(Arc::new(Sheet::blank(200, 100)));
+    let first = crate::image_markup::update(&mut app, Markup::Opened(picture, copy));
+    assert!(shows(&app, "Loading…"), "not there and then");
+    let last = crate::image_markup::update(&mut app, Markup::Rotate);
+    let drawn = |message: &Message| {
+        matches!(
+            message,
+            Message::ImageExtras(ImageExtrasEvent::Markup(Markup::Redrawn(..)))
+        )
+    };
+    super::bring(&mut app, first, drawn);
+    assert!(shows(&app, "Loading…"), "it's the one from before the turn");
+    super::bring(&mut app, last, drawn);
+    assert!(!shows(&app, "Loading…"));
+    // Turned again, a drag over the copy from before would mark it askew.
+    let turned = crate::image_markup::update(&mut app, Markup::Rotate);
+    let drag = Markup::Drawn((0.0, 0.0), (0.5, 0.5));
+    let _ = crate::image_markup::update(&mut app, drag.clone());
+    let marks = |app: &App| app.image_extras.markup.as_ref().expect("open").marks.len();
+    assert_eq!(marks(&app), 0);
+    super::bring(&mut app, turned, drawn);
+    let _ = crate::image_markup::update(&mut app, drag);
+    assert_eq!(marks(&app), 1);
+}
+
+/// What's written in Modify Attachment and not saved goes with the picture
+/// Edit Image makes, and is there again when Edit Image is closed.
+#[test]
+fn editing_a_picture_keeps_what_modify_attachment_had_written() {
+    use crate::modify_attachment::Event as Modify;
+    let (mut app, folder) = in_general(Vec::new());
+    let picture = Sheet::blank(200, 100)
+        .save(folder.path(), "shot.png")
+        .expect("a picture");
+    app.client.dispatch(Action::Stage(vec![picture.clone()]));
+    let _ = app.sync();
+    let markup = |app: &mut App, event: Markup| {
+        let _ = app.update(Message::ImageExtras(ImageExtrasEvent::Markup(event)));
+    };
+    for event in [
+        Modify::Open(false, 0),
+        Modify::Name("holiday.png".into()),
+        Modify::Description("Us at the beach".into()),
+    ] {
+        let _ = app.update(Message::ModifyAttachment(event));
+    }
+    markup(&mut app, Markup::Open(false, 0));
+    assert!(app.modify_attachment.is_none(), "Edit Image takes over");
+    markup(&mut app, Markup::Close);
+    let back = app.modify_attachment.as_ref().expect("back");
+    assert_eq!(
+        (back.name.as_str(), back.description.as_str()),
+        ("holiday.png", "Us at the beach")
+    );
+    assert_eq!(app.client.state().staged()[0].description, "", "not saved");
+    markup(&mut app, Markup::Open(false, 0));
+    let shown = app.image_extras.markup.as_ref().expect("open");
+    assert_eq!(shown.name, "holiday.png", "what Save names it after");
+    let written = Sheet::blank(100, 100)
+        .save(&folder.path().join("out"), &shown.name)
+        .expect("written");
+    markup(&mut app, Markup::Saved(picture, Some(written.clone())));
+    assert!(app.modify_attachment.is_none(), "done");
+    let staged = app.client.state().staged();
+    assert_eq!(staged[0].path, written);
+    assert_eq!(staged[0].name, "holiday.png");
+    assert_eq!(staged[0].description, "Us at the beach");
+}
+
+/// A ZIP password typed before Edit Image is still there after it, on the
+/// edited picture: it was dropped, and the picture went unencrypted.
+#[test]
+fn editing_a_picture_keeps_the_zip_password_typed() {
+    use crate::modify_attachment::Event as Modify;
+    let (mut app, folder) = in_general(Vec::new());
+    let sheet = |name: &str| {
+        Sheet::blank(200, 100)
+            .save(folder.path(), name)
+            .expect("a picture")
+    };
+    let (picture, other) = (sheet("shot.png"), sheet("other.png"));
+    app.client
+        .dispatch(Action::Stage(vec![other, picture.clone()]));
+    let _ = app.sync();
+    for event in [
+        Modify::Open(false, 1),
+        Modify::Name("holiday.png".into()),
+        Modify::ZipPassword("correct horse".into()),
+    ] {
+        let _ = app.update(Message::ModifyAttachment(event));
+    }
+    let markup = |app: &mut App, event: Markup| {
+        let _ = app.update(Message::ImageExtras(ImageExtrasEvent::Markup(event)));
+    };
+    markup(&mut app, Markup::Open(false, 1));
+    assert!(app.modify_attachment.is_none(), "Edit Image takes over");
+    let written = Sheet::blank(100, 100)
+        .save(&folder.path().join("out"), "holiday.png")
+        .expect("written");
+    markup(&mut app, Markup::Saved(picture, Some(written.clone())));
+    let again = app.modify_attachment.as_ref().expect("open again");
+    assert_eq!(again.zip_password, "correct horse");
+    assert_eq!((again.index, again.name.as_str()), (1, "holiday.png"));
+    // Its file is the edited one: Encrypt as ZIP packs that.
+    let _ = app.update(Message::ModifyAttachment(Modify::Zip));
+    let staged = app.client.state().staged();
+    assert_eq!(staged[1].path, written);
+    assert!(staged[1].packing.is_some());
+    assert!(staged[0].packing.is_none());
+}

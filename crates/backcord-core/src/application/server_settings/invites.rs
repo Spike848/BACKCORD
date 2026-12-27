@@ -162,7 +162,18 @@ impl InvitesPage {
     pub(super) fn paused_now(&mut self, result: Result<(Option<u64>, Option<u64>), String>) {
         match result {
             Ok((invites, dms)) => {
-                self.settings.invites_paused_until = invites;
+                // A pause with no end is the server's INVITES_DISABLED, which
+                // any other answer took off: the page doesn't wait for
+                // GUILD_UPDATE to say so.
+                let forever = invites == Some(u64::MAX);
+                if forever != self.settings.has("INVITES_DISABLED") {
+                    let features = &mut self.settings.features;
+                    features.retain(|known| known != "INVITES_DISABLED");
+                    if forever {
+                        features.push("INVITES_DISABLED".to_owned());
+                    }
+                }
+                self.settings.invites_paused_until = invites.filter(|_| !forever);
                 self.settings.dms_paused_until = dms;
                 self.security = None;
             }

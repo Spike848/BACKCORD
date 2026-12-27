@@ -6,6 +6,10 @@ use super::*;
 /// DM pictures downloaded for the list. An account can have hundreds of
 /// DMs, and the ones further down keep their initials.
 const LISTED_PICTURES: usize = 150;
+/// The people of a voice channel or of the call whose pictures are asked for
+/// here, the call's speakers first: a stage may have thousands listening, and
+/// the window names those past these as they come near its view.
+pub(super) const CALL_PICTURES: usize = 150;
 /// Server icons and avatars kept beyond those on screen. One is 64 KB
 /// decoded, and the window keeps a copy of each it shows. The rail, the DMs
 /// listed, a member list and a timeline show a few hundred at most.
@@ -79,7 +83,8 @@ pub(super) fn open_server_banners(state: &AppState) -> Vec<String> {
 }
 
 /// The server icons and avatars on screen: the rail, the first DMs listed,
-/// the people in the listed voice channels, the call, `timeline` (with the
+/// the first [`CALL_PICTURES`] people in each listed voice channel and in the
+/// call, `timeline` (with the
 /// servers on its invites' cards) and the member list, profiles and people to start a DM with, with the server tags
 /// and role icons by their names. Without `list_avatars`, it leaves out
 /// those the UI's virtualized rows ask for; without `rooms`, the people in
@@ -414,7 +419,7 @@ pub(super) fn pictures_on_screen<'a>(
                 .then(|| state.scoped_rooms())
                 .into_iter()
                 .flatten()
-                .flat_map(|room| &room.people)
+                .flat_map(|room| room.people.iter().take(CALL_PICTURES))
                 .filter_map(|person| person.avatar.as_deref()),
         )
         .chain(
@@ -422,6 +427,7 @@ pub(super) fn pictures_on_screen<'a>(
                 .voice
                 .participants
                 .iter()
+                .take(CALL_PICTURES)
                 .filter_map(|person| person.avatar.as_deref()),
         )
         .chain(

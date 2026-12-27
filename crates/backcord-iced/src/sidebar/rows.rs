@@ -302,6 +302,12 @@ pub enum SideRow {
     LeadSpace,
     /// The line between the server's rows and its channels.
     LeadEnd,
+    /// A stage live now that this account isn't on, its topic: a press
+    /// joins its audience.
+    LiveStage {
+        room: String,
+        label: String,
+    },
     /// The server's events ("N Events"), as a row at the list's top.
     Events {
         label: String,
@@ -361,6 +367,7 @@ impl SideRow {
             SideRow::Screens { .. } => "screens".into(),
             SideRow::DmHeading => "dm-heading".into(),
             SideRow::Banner => "banner".into(),
+            SideRow::LiveStage { .. } => "live-stage".into(),
             SideRow::Events { .. } => "events".into(),
             SideRow::EventPrompt(prompt) => format!("event-prompt:{}", prompt.event),
             SideRow::ChannelsRoles => "channels-roles".into(),
@@ -394,7 +401,8 @@ impl SideRow {
             SideRow::Goal(_) => super::lead::GOAL,
             SideRow::LeadSpace => 4.0,
             SideRow::EventPrompt(_) => EVENT_PROMPT,
-            SideRow::Events { .. }
+            SideRow::LiveStage { .. }
+            | SideRow::Events { .. }
             | SideRow::ServerGuide
             | SideRow::ChannelsRoles
             | SideRow::Browse { .. }
@@ -449,6 +457,8 @@ pub struct SideHeader {
     /// How many scheduled events it has, while the events row shows: while
     /// it has some, or this account may schedule one, as Discord's.
     pub events: Option<usize>,
+    /// A stage live in it that this account isn't on: its room and topic.
+    pub live: Option<(String, String)>,
     /// The host's prompt for their event about to start, under the
     /// events row.
     pub prompt: Option<EventPrompt>,
@@ -500,6 +510,7 @@ pub fn side_header(app: &Application) -> SideHeader {
                             .settings_sections(id)
                             .contains(&SettingsSection::Members),
                     member_count: app.member_total(id),
+                    live: app.stage_to_hear(id),
                     prompt: event_prompt(app, id),
                     server_guide: online && app.server_guide(id),
                 }
@@ -677,7 +688,11 @@ pub fn sidebar(
     let mut rows = Vec::new();
     if direct {
         // Bot Accounts: friends, requests and the shop are a person's.
-        if state.discord_linked && !state.preview && !backcord_core::botlogin::active() {
+        // A Matrix invitation shows on the requests too, without Discord.
+        if (state.discord_linked || crate::friends::waiting(state) > 0)
+            && !state.preview
+            && !backcord_core::botlogin::active()
+        {
             rows.push(SideRow::Screens {
                 friends: state.dm_screen == Some(DmScreen::Friends),
                 requests: state.dm_screen == Some(DmScreen::Requests),
@@ -1176,8 +1191,8 @@ fn dm_place(state: &AppState, room: &str) -> (usize, usize) {
 }
 
 /// The rows at the top of a server's list, before its channels: room for
-/// its banner, its Boost Goal bar and a line, its events, Channels & Roles
-/// or Browse Channels, and Members, and a line. They scroll
+/// its banner, its Boost Goal bar and a line, a stage live now, its events,
+/// Channels & Roles or Browse Channels, and Members, and a line. They scroll
 /// with the channels.
 pub fn lead_rows(head: &SideHeader) -> Vec<SideRow> {
     let mut rows = Vec::new();
@@ -1191,6 +1206,12 @@ pub fn lead_rows(head: &SideHeader) -> Vec<SideRow> {
         rows.extend([SideRow::Goal(goal), SideRow::LeadLine]);
     }
     let first = rows.len();
+    if let Some((room, topic)) = &head.live {
+        rows.push(SideRow::LiveStage {
+            room: room.clone(),
+            label: format!("{} · {topic}", backcord_iced_kit::i18n::tr("Live stage")),
+        });
+    }
     if let Some(events) = head.events {
         let label = match events {
             0 => backcord_iced_kit::i18n::tr("Events").to_owned(),

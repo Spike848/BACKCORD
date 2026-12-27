@@ -163,7 +163,8 @@ its name, and under the one this account is in, where it may set it,
 status there, opens the status dialog on a click
 ([voice](../discord/voice.md#a-voice-channels-status)); a stage channel with a live stage has
 its card under its row (Live Now, its topic, who speaks and listens, Listen
-In; `App::make_lists` sets `Room::stage` from `Application::live_stage`); under the pointer, a card beside its row names who is there
+In; `App::make_lists` sets `Room::stage` from `Application::live_stage`), and
+one this account isn't on a row at the list's top (`SideRow::LiveStage`); under the pointer, a card beside its row names who is there
 (how many, who is live or filming, the first eight and how many more), put
 away by a click or its menu until the pointer leaves. A voice channel with a chat offers Open chat on its row under
 the pointer or while selected, which opens the chat beside the call

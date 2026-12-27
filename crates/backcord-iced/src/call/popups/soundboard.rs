@@ -315,6 +315,16 @@ pub(crate) fn sound_board<'a>(
             backcord_iced_kit::i18n::tr("Loading sounds..."),
         ));
     }
+    // Those Soundboard Everywhere would play, muted, are faded.
+    let muted = if extras && note.is_none() {
+        ctx.state.voice.muted_sounds()
+    } else {
+        Default::default()
+    };
+    let mut shown = groups.iter().flat_map(|listed| &listed.sounds);
+    if !muted.is_empty() && shown.any(|sound| muted.contains(sound.id.as_str())) {
+        top = top.push(muted_note(theme));
+    }
     let searching = search.is_some();
     let mut nothing = None;
     if let Some((field, none)) = search {
@@ -366,7 +376,8 @@ pub(crate) fn sound_board<'a>(
                 }
                 let mut pair = row![].spacing(6).align_y(Alignment::Center);
                 for (beside, sound) in line.sounds.into_iter().flatten().enumerate() {
-                    let press = note.is_none().then(|| chosen(sound));
+                    let may = note.is_none() && !muted.contains(sound.id.as_str());
+                    let press = may.then(|| chosen(sound));
                     let face = sound_button(ctx, sound, SOUND_CELL, press, extras);
                     let face: Element<'a, Message> = if keyed == Some(line.place + beside) {
                         iced::widget::stack![face, crate::picker::kit::ring(8.0, theme)].into()
@@ -401,6 +412,17 @@ pub(crate) fn sound_board<'a>(
         bottom: 10.0,
         ..Padding::ZERO
     })
+    .into()
+}
+
+/// Why some sounds are faded: they'd go through the microphone, which is
+/// muted.
+fn muted_note<'a>(theme: &crate::theme::Theme) -> Element<'a, Message> {
+    text(backcord_iced_kit::i18n::tr(
+        "Unmute yourself to play the faded sounds.",
+    ))
+    .size(14)
+    .color(theme.muted)
     .into()
 }
 
@@ -757,6 +779,10 @@ pub(super) fn quick_sounds<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message>
         );
     }
     let sounds = suggested(voice);
+    let muted = voice.muted_sounds();
+    if note.is_none() && sounds.iter().any(|sound| muted.contains(sound.id.as_str())) {
+        body = body.push(muted_note(theme));
+    }
     if sounds.is_empty() {
         body = body.push(crate::form::coming(
             theme,
@@ -767,9 +793,8 @@ pub(super) fn quick_sounds<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message>
     for pair in sounds.chunks(2) {
         let mut line = row![].spacing(6).align_y(Alignment::Center);
         for &sound in pair {
-            let press = note
-                .is_none()
-                .then(|| Message::Call(Event::Play(sound.id.clone())));
+            let may = note.is_none() && !muted.contains(sound.id.as_str());
+            let press = may.then(|| Message::Call(Event::Play(sound.id.clone())));
             line = line.push(sound_button(ctx, sound, cell, press, true));
         }
         body = body.push(line);
@@ -788,6 +813,7 @@ pub(crate) fn echoes<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
     }
     let theme = ctx.look.theme;
     let may = why_not(voice).is_none();
+    let muted = voice.muted_sounds();
     let offered = |id: &str| {
         voice
             .soundboard
@@ -839,8 +865,8 @@ pub(crate) fn echoes<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
                     .color(theme.text),
             );
         }
-        let press =
-            (may && offered(&sound.id)).then(|| Message::Call(Event::Play(sound.id.clone())));
+        let press = (may && offered(&sound.id) && !muted.contains(sound.id.as_str()))
+            .then(|| Message::Call(Event::Play(sound.id.clone())));
         let pill = crate::widgets::press::key_button(
             sound.name.as_str(),
             theme.text,
@@ -1119,7 +1145,7 @@ fn in_sight(groups: &[Listed<'_>], place: usize, scroll: f32) -> Option<f32> {
 }
 
 /// The sound Enter plays: the one the arrows chose, else the first the
-/// search lists; none with neither, or while none may play.
+/// search lists; none with neither, or while it may not play.
 pub(crate) fn first_match(ctx: crate::ctx::Ctx<'_>) -> Option<String> {
     let query = board_query(ctx.call);
     let keyed = board_keyed(ctx.call);
@@ -1127,12 +1153,10 @@ pub(crate) fn first_match(ctx: crate::ctx::Ctx<'_>) -> Option<String> {
         return None;
     }
     let shown = shown(ctx, &query);
-    if let Some(keyed) = keyed {
-        let mut sounds = shown.groups.iter().flat_map(|listed| &listed.sounds);
-        return sounds.nth(keyed).map(|sound| sound.id.clone());
-    }
-    let first = shown.groups.first()?.sounds.first()?;
-    Some(first.id.clone())
+    let mut sounds = shown.groups.iter().flat_map(|listed| &listed.sounds);
+    let sound = sounds.nth(keyed.unwrap_or(0))?;
+    let muted = ctx.state.voice.muted_sounds().contains(sound.id.as_str());
+    (!muted).then(|| sound.id.clone())
 }
 
 /// In the soundboard's search: Enter plays the sound the arrows chose, or

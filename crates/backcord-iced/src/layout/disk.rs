@@ -1497,12 +1497,17 @@ mod writing {
         mode(0o755);
         assert!(flush(root) || !pending().contains_key(root));
 
-        std::fs::write(root.join(LAYOUT), old).expect("the layout");
-        std::fs::remove_file(&beside).ok();
-        // Every write there says the disk is full.
-        symlink("/dev/full", &beside).expect("a full disk");
-        store(root, "zoom", 1.5);
-        assert!(write_waiting(Some(root)), "told as failed");
+        // The writer's own thread, woken by the first half, may be the one
+        // that meets the full disk, and takes it away with its failed write.
+        let failed = (0..20).any(|_| {
+            std::fs::write(root.join(LAYOUT), old).expect("the layout");
+            std::fs::remove_file(&beside).ok();
+            // Every write there says the disk is full.
+            symlink("/dev/full", &beside).expect("a full disk");
+            store(root, "zoom", 1.5);
+            write_waiting(Some(root))
+        });
+        assert!(failed, "told as failed");
         assert_eq!(on_disk(), old);
         // Gone with the write that failed.
         std::fs::remove_file(&beside).ok();

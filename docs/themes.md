@@ -53,7 +53,12 @@ presets' muted text is a little lighter than in their file. What a theme's
 colours alone don't give is worked out by the kit (`theme::legible`,
 `theme::faces`), a custom theme's too: a strong button whose words wouldn't
 read on it is deepened until they do, and a placeholder and the member
-list's headings are lifted.
+list's headings are lifted. Words on a ground that's the accent or the danger
+colour as it is (a lit chip, NEW, the unread bar, the red unsaved bar) take
+the theme's own ink where it reads there at 3:1, as bold words need (white on
+Discord's red stays white), else black or white (`theme::ink_on`,
+`Theme::accent_ink`): of the built-in themes, black on Windows XP's and Black
+Glass's accents.
 
 **Match Windows' light or dark** (`crates/backcord-iced/src/system_theme.rs`,
 off unless turned on, on Windows only, `theme_system` in `layout.json`)
@@ -162,7 +167,9 @@ towards white, or black in a light theme, only as far as it needs
 listed, as nothing draws with it. Each change shows at once in the window,
 and a small preview of just the part it paints shows over its row (see
 below). Save keeps the theme and chooses it; Cancel, leaving
-Themes or closing settings shows the theme from before. A saved theme's
+Themes or closing settings shows the theme from before. A theme that turns
+by itself meanwhile (the hour, Windows' mode, a song's colour) shows once
+the editor closes (`look_plugins::to_show`). A saved theme's
 card has a pencil that opens it again to rename, change or delete it;
 deleting the chosen one shows BACKDOOR. Closing the window to the
 [tray](tray.md) closes Settings, so it drops the unsaved edit too.
@@ -713,9 +720,15 @@ an `appearance` object with the rest of the look: `neon_glow`, `corners`,
 and `backdrop_y`, `menu_opacity`, `menu_blur`, the color theme as
 `colour_theme` (null when none is on), and the background and DM
 icon pictures themselves as `{ "type": "png", "data": "<base64>" }` (null
-when there's none). Import adds the theme and, when the file has
+when there's none). A picture over 64 MB, or one that can't be read, is
+left out, and the note that says where the theme went says so. Import adds
+the theme and, when the file has
 `appearance`, sets all of it: the pictures are written to the data folder
-as if chosen. A file up to 160 MiB is read; an older export with only the
+as if chosen, and show once they're there; the file is read and its
+pictures are written off the window's thread, under names of their own
+(`look-*`) until they take the places of the ones before. What's chosen
+meanwhile (a theme, a color theme, a background, an icon or another import) is
+newer and stays, with its files: the rest of the import is left out. A file up to 160 MiB is read; an older export with only the
 colours imports as before.
 
 ## Era themes
@@ -729,8 +742,9 @@ Y2K, Frutiger Aero, Windows XP and Windows 7 each bring more than colours
   data folder's `wallpapers` (Themes → Background → Wallpapers folder)
   goes over the built-in one. A veil of the theme's chat colour lies over
   it, thicker over a picture than over the painted ones, and the lists are
-  glass over that. The muted ink (a message's time, a list's heading) is as
-  much nearer the text's as it needs to read where the picture is white. A background picture
+  glass over that. The muted ink (a message's time, a list's heading), links,
+  mentions and the text in red are as much nearer the text's as they need to
+  read where the picture is white. A background picture
   chosen in Themes goes in its place. Only the one in use is kept in memory
   once Settings closes; while Settings is open, those tried stay at hand.
   Until a new one is made, off the window's thread, the one before it shows
@@ -743,6 +757,12 @@ Y2K, Frutiger Aero, Windows XP and Windows 7 each bring more than colours
   in Emoji Packs goes over the theme's; each is offered there too.
 - icons of their own: Y2K the 8-bit pack, as Terminal; XP glossy ones with
   a dark outline and a drop shadow; Aero bubbles; 7 glass.
+
+A copy of one (a colour changed in Colours, New theme, an imported theme
+whose `base` it is) keeps all four (`theme_kits::look_of`). So does a copy
+of any other built-in theme keep its face, icons, emoji and logo: Discord
+Phoenix's Figtree, Terminal's monospace face and 8-bit icons and emoji.
+Terminal's layout of plain lines is its own alone.
 
 Built-in wallpapers and painted ones are handed to the renderer in its
 own order (`paint::to_native`): on the CPU renderer they were drawn with

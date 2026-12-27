@@ -10,7 +10,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use backcord_iced_kit::widgets::frost::Glass;
@@ -92,6 +95,10 @@ pub struct Backdrop {
     moves: u64,
     icon_moves: u64,
     icon: Option<Moving>,
+    /// How many times a background or an icon was chosen or taken away, or a
+    /// look imported: an import begun before gives way to it. Counted as the file is chosen,
+    /// before it's copied, off the window's thread.
+    choices: Arc<AtomicU64>,
 }
 
 /// The picture as made: its file and blur, and its size.
@@ -161,6 +168,11 @@ pub enum Event {
     Focus(Option<u8>, Option<u8>),
     /// An imported look's color theme, after its picture.
     ColourTheme(backcord_core::theme::blend::Blend),
+    /// A look imported with the theme of this id: its pictures decoded, then
+    /// written beside where they go, each if there was one.
+    LookImport(String, Arc<serde_json::Value>),
+    LookRead(Import, Arc<LookBytes>),
+    LookPlaced(Import, Arc<LookFiles>),
     /// Performance's "Blur effects": every blur off, or each on again.
     BlurEffects(bool),
     /// Back on a built-in theme: no background but the theme's own, the
@@ -1105,13 +1117,16 @@ fn refresh(app: &mut App) {
     app.show_theme(solid);
 }
 
-/// The theme the window's settings dress: the one under a color theme,
-/// which is dressed in it again.
+/// The theme the window's settings dress: the one under a color theme, or
+/// under Nitro Client Themes' or Wallpaper Colours' tint, which is dressed
+/// in it again: from what's already tinted it would drift at each step.
 fn under(app: &App) -> crate::theme::Theme {
     app.backdrop
         .blend
         .as_ref()
-        .map_or(&app.theme_solid, |blend| blend.base())
+        .map(|blend| blend.base())
+        .or_else(|| crate::look_extras::base(app))
+        .unwrap_or(&app.theme_solid)
         .clone()
 }
 
@@ -1120,6 +1135,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let prefs = &mut app.layout.prefs;
     match event {
         Event::Pick => {
+            let choices = app.backdrop.choices.clone();
             return Task::perform(
                 async move {
                     let file = crate::file_dialog::new()
@@ -1131,6 +1147,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         .pick_file()
                         .await?;
                     let path = file.path().to_owned();
+                    choices.fetch_add(1, Ordering::Relaxed);
                     Some(
                         tokio::task::spawn_blocking(move || copy_in(&root, &path))
                             .await
@@ -1290,6 +1307,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return retake(app);
         }
         Event::PickIcon => {
+            let choices = app.backdrop.choices.clone();
             return Task::perform(
                 async move {
                     let file = crate::file_dialog::new()
@@ -1301,6 +1319,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         .pick_file()
                         .await?;
                     let path = file.path().to_owned();
+                    choices.fetch_add(1, Ordering::Relaxed);
                     Some(
                         tokio::task::spawn_blocking(move || {
                             let copied = copy_as(&root, &path, ICON_FILE);
@@ -1328,12 +1347,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
         }
         Event::IconPicked(Some(Ok(file))) => {
+            app.backdrop.choices.fetch_add(1, Ordering::Relaxed);
             crate::layout::store(&root, "home_icon", &file);
             prefs.home_icon = Some(file);
             crate::rail::forget_home_icon();
             return move_icon(app);
         }
         Event::ResetIcon => {
+            app.backdrop.choices.fetch_add(1, Ordering::Relaxed);
             crate::settings::backup::copies::before_reset(&root);
             if let Some(file) = prefs.home_icon.take()
                 && let Err(error) = std::fs::remove_file(file)
@@ -1370,6 +1391,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
         }
         Event::Picked(Some(Ok(file))) => {
+            app.backdrop.choices.fetch_add(1, Ordering::Relaxed);
             // A picture takes a color theme's place.
             let blended = crate::colour_theme::clear(prefs, &root);
             prefs.backdrop = Some(file.clone());
@@ -1391,12 +1413,35 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             return Task::batch([make(file, blur), make_panel(app)]);
         }
+        Event::LookImport(theme, look) => {
+            return read_look(Import {
+                theme,
+                // An import is a choice too: one begun before gives way.
+                choices: app.backdrop.choices.fetch_add(1, Ordering::Relaxed) + 1,
+                look,
+            });
+        }
+        Event::LookRead(import, pictures) => {
+            if import.newest(app) {
+                return place_look(app, import, pictures);
+            }
+            tracing::info!("something newer was chosen: an imported theme's look stays out");
+        }
+        Event::LookPlaced(import, files) => {
+            // What was chosen as they were written stays, and its files.
+            if import.newest(app) {
+                let [backdrop, home_icon] = files.place(&root);
+                return look_shown(&import.look, backdrop, home_icon);
+            }
+            tracing::info!("something newer was chosen: an imported theme's look stays out");
+        }
         Event::ColourTheme(blend) => {
             crate::layout::store(&root, "colour_theme", &blend);
             prefs.colour_theme = Some(blend);
             refresh(app);
         }
         Event::Remove => {
+            app.backdrop.choices.fetch_add(1, Ordering::Relaxed);
             if let Some(file) = prefs.backdrop.take()
                 && let Err(error) = std::fs::remove_file(file)
             {
@@ -1412,6 +1457,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return retake(app);
         }
         Event::ResetLook => {
+            app.backdrop.choices.fetch_add(1, Ordering::Relaxed);
             for file in [prefs.backdrop.take(), prefs.home_icon.take()]
                 .into_iter()
                 .flatten()
@@ -1651,17 +1697,32 @@ pub(crate) fn put_as(
     extension: &str,
     bytes: &[u8],
 ) -> Result<String, String> {
+    let _placing = PLACING.lock().unwrap_or_else(PoisonError::into_inner);
     let fresh = root.join(format!("new-{name}.{extension}"));
     let target = root.join(format!("{name}.{extension}"));
+    write_fresh(&fresh, &target, bytes)?;
+    take_place(root, name, &fresh, &target)
+}
+
+/// Writes `bytes` to `fresh`, which is to go to `target`.
+fn write_fresh(fresh: &Path, target: &Path, bytes: &[u8]) -> Result<(), String> {
+    std::fs::write(fresh, bytes).map_err(|error| unplaced(fresh, target, &error))
+}
+
+/// Puts `fresh` in its place, `target`, then removes the `name.*` before it;
+/// its path. With [`PLACING`] held.
+fn take_place(root: &Path, name: &str, fresh: &Path, target: &Path) -> Result<String, String> {
     // In its place before the one before goes: one that can't be leaves it.
-    let written = std::fs::write(&fresh, bytes).and_then(|()| std::fs::rename(&fresh, &target));
-    if let Err(error) = written {
-        std::fs::remove_file(&fresh).ok();
-        backcord_core::backcord_discord::kept_file::note(&target, &error);
-        return Err(error.to_string());
-    }
-    clear_others(root, name, &target);
+    std::fs::rename(fresh, target).map_err(|error| unplaced(fresh, target, &error))?;
+    clear_others(root, name, target);
     Ok(target.to_string_lossy().into_owned())
+}
+
+/// Removes `fresh`, which couldn't go to `target`; why, for the log.
+fn unplaced(fresh: &Path, target: &Path, error: &std::io::Error) -> String {
+    std::fs::remove_file(fresh).ok();
+    backcord_core::backcord_discord::kept_file::note(target, error);
+    error.to_string()
 }
 
 /// The largest picture taken in.
@@ -1707,22 +1768,68 @@ fn clear_others(root: &Path, name: &str, kept: &Path) {
     }
 }
 
+/// The pictures of an exported look: which they are. Up to 64 MB each,
+/// they're read off the window's thread, once there's a file to write.
+pub struct LookPictures {
+    built_in: bool,
+    backdrop: Option<String>,
+    home_icon: Option<String>,
+}
+
+impl LookPictures {
+    pub fn of(prefs: &crate::layout::Prefs) -> Self {
+        Self {
+            built_in: built_in(prefs),
+            backdrop: prefs.backdrop.clone(),
+            home_icon: prefs.home_icon.clone(),
+        }
+    }
+
+    /// Reads them into `look` ([`look_export`]), in base64. What the file
+    /// goes without, to say: one over 64 MB, which Import wouldn't take, or
+    /// one that can't be read.
+    #[must_use]
+    pub fn put_in(&self, look: &mut serde_json::Value) -> Option<&'static str> {
+        let picture = |file: &Option<String>| {
+            let path = Path::new(file.as_deref()?);
+            let extension = background_extension(path).ok()?;
+            // One larger isn't taken in again.
+            if std::fs::metadata(path).ok()?.len() > MOST_PICTURE {
+                return None;
+            }
+            let bytes = std::fs::read(path).ok()?;
+            Some(serde_json::json!({ "type": extension, "data": base64(&bytes) }))
+        };
+        look["backdrop"] = if self.built_in {
+            serde_json::json!({ "type": "png", "data": base64(BUILT_IN_PICTURE) })
+        } else {
+            serde_json::json!(picture(&self.backdrop))
+        };
+        look["home_icon"] = serde_json::json!(picture(&self.home_icon));
+        let lacks = |file: &Option<String>, key: &str| {
+            file.as_deref().is_some_and(|file| !file.is_empty()) && look[key].is_null()
+        };
+        let backdrop = lacks(&self.backdrop, "backdrop");
+        let home_icon = lacks(&self.home_icon, "home_icon");
+        match (backdrop, home_icon) {
+            (true, true) => Some(
+                "Its background and Direct messages icon aren't in it: they can't be read or are over 64 MB.",
+            ),
+            (true, false) => Some("Its background isn't in it: it can't be read or is over 64 MB."),
+            (false, true) => {
+                Some("Its Direct messages icon isn't in it: it can't be read or is over 64 MB.")
+            }
+            (false, false) => None,
+        }
+    }
+}
+
 /// The look beside a theme's colours, as Export writes it: neon, on the
 /// rings and on icons, both
-/// roundnesses, the background's sliders and point, the menus', and the
-/// background and DM icon pictures themselves, in base64; what was never
-/// set as the theme has it.
+/// roundnesses, the background's sliders and point and the menus'; what was
+/// never set as the theme has it. The background and DM icon pictures
+/// themselves are for [`LookPictures::put_in`].
 pub fn look_export(prefs: &crate::layout::Prefs) -> serde_json::Value {
-    let picture = |file: &Option<String>| {
-        let path = Path::new(file.as_deref()?);
-        let extension = background_extension(path).ok()?;
-        // One larger isn't taken in again.
-        if std::fs::metadata(path).ok()?.len() > MOST_PICTURE {
-            return None;
-        }
-        let bytes = std::fs::read(path).ok()?;
-        Some(serde_json::json!({ "type": extension, "data": base64(&bytes) }))
-    };
     serde_json::json!({
         "neon_glow": prefs.neon_glow.or(prefs.defaults.neon_glow),
         "neon_icons": prefs.neon_icons_on(),
@@ -1738,37 +1845,164 @@ pub fn look_export(prefs: &crate::layout::Prefs) -> serde_json::Value {
         "menu_opacity": prefs.menu_opacity,
         "menu_blur": prefs.menu_blur,
         "profile_blur": prefs.profile_blur,
-        "backdrop": if built_in(prefs) {
-            Some(serde_json::json!({ "type": "png", "data": base64(BUILT_IN_PICTURE) }))
-        } else {
-            picture(&prefs.backdrop)
-        },
-        "home_icon": picture(&prefs.home_icon),
+        "backdrop": null,
+        "home_icon": null,
     })
 }
 
-/// What an imported look sets that the background holds: its pictures
-/// written to the data folder, and the messages that show them and its
+/// An imported look on its way in: the theme that came with it, and what was
+/// chosen of the background by then. A choice made since is newer, and wins.
+#[derive(Clone, Debug)]
+pub struct Import {
+    theme: String,
+    choices: u64,
+    look: Arc<serde_json::Value>,
+}
+
+impl Import {
+    /// Whether nothing newer was chosen: another theme, a color theme (the
+    /// import took off the one before), a background or an icon.
+    fn newest(&self, app: &App) -> bool {
+        app.themes.chosen_id() == self.theme
+            && app.layout.prefs.colour_theme.is_none()
+            && app.backdrop.choices.load(Ordering::Relaxed) == self.choices
+    }
+}
+
+/// An imported look's pictures, the background and the DM home's icon: each
+/// one's extension and bytes.
+#[derive(Default)]
+pub struct LookBytes([Option<(String, Vec<u8>)>; 2]);
+
+impl std::fmt::Debug for LookBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LookBytes")
+    }
+}
+
+/// An imported look's picture written to the data folder under a name of its
+/// own, until it takes its place; one that never does goes with this.
+#[derive(Debug)]
+struct LookFile {
+    fresh: PathBuf,
+    name: &'static str,
+    extension: String,
+}
+
+impl Drop for LookFile {
+    fn drop(&mut self) {
+        // Not there any more once it took its place.
+        std::fs::remove_file(&self.fresh).ok();
+    }
+}
+
+/// An imported look's pictures as written, the background and the DM home's
+/// icon, or what to say of one that couldn't be.
+#[derive(Debug, Default)]
+pub struct LookFiles([Option<Result<LookFile, String>>; 2]);
+
+impl LookFiles {
+    /// Puts them in their places, in those of the ones before: where each
+    /// went, or what to say.
+    fn place(&self, root: &Path) -> [Option<Result<String, String>>; 2] {
+        let _placing = PLACING.lock().unwrap_or_else(PoisonError::into_inner);
+        self.0.each_ref().map(|file| {
+            let file = match file.as_ref()? {
+                Ok(file) => file,
+                Err(why) => return Some(Err(why.clone())),
+            };
+            let target = root.join(format!("{}.{}", file.name, file.extension));
+            let placed = take_place(root, file.name, &file.fresh, &target);
+            Some(placed.map_err(|error| unsaved(&error)))
+        })
+    }
+}
+
+/// Numbers the imported looks written: two at once don't share a file.
+static LOOKS: AtomicU64 = AtomicU64::new(0);
+
+/// Held while a picture is put in the data folder: two at once wrote the
+/// same file.
+static PLACING: Mutex<()> = Mutex::new(());
+
+/// What an imported look sets that the background holds, for the `theme`
+/// it came with: its pictures written to the data folder, off the window's
+/// thread as each may weigh 64 MB, then the messages that show them and its
 /// sliders. Neon and the roundnesses are Settings' own.
-pub fn look_import(root: &Path, look: &serde_json::Value) -> Task<Message> {
+pub fn look_import(theme: &str, look: serde_json::Value) -> Task<Message> {
+    Task::done(message(Event::LookImport(theme.to_owned(), Arc::new(look))))
+}
+
+/// Decodes the pictures of the look `import` brings.
+fn read_look(import: Import) -> Task<Message> {
+    let look = import.look.clone();
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                LookBytes(["backdrop", "home_icon"].map(|key| look_picture(look.get(key)?)))
+            })
+            .await
+            // It doesn't fail but by a panic, which the log has.
+            .unwrap_or_default()
+        },
+        move |pictures| message(Event::LookRead(import, Arc::new(pictures))),
+    )
+}
+
+/// Writes `pictures` to the data folder, under names of their own: what's
+/// chosen meanwhile keeps its files. [`LookFiles::place`] puts them in place.
+fn place_look(app: &App, import: Import, pictures: Arc<LookBytes>) -> Task<Message> {
+    let root = app.client.root().to_owned();
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let look = LOOKS.fetch_add(1, Ordering::Relaxed);
+                let put = |picture: &Option<(String, Vec<u8>)>, name: &'static str| {
+                    let (extension, bytes) = picture.as_ref()?;
+                    let fresh = root.join(format!("look-{look}-{name}.{extension}"));
+                    let target = root.join(format!("{name}.{extension}"));
+                    if let Err(error) = write_fresh(&fresh, &target, bytes) {
+                        return Some(Err(unsaved(&error)));
+                    }
+                    Some(Ok(LookFile {
+                        fresh,
+                        name,
+                        extension: extension.clone(),
+                    }))
+                };
+                let [backdrop, home_icon] = &pictures.0;
+                LookFiles([put(backdrop, FILE), put(home_icon, ICON_FILE)])
+            })
+            .await
+            .unwrap_or_default()
+        },
+        move |files| message(Event::LookPlaced(import, Arc::new(files))),
+    )
+}
+
+/// A picture of an imported look, its extension and bytes; none if it isn't
+/// one BACKCORD takes.
+fn look_picture(item: &serde_json::Value) -> Option<(String, Vec<u8>)> {
+    let extension = item.get("type")?.as_str()?.to_ascii_lowercase();
+    background_extension(Path::new(&format!("x.{extension}"))).ok()?;
+    let bytes = unbase64(item.get("data")?.as_str()?)?;
+    (bytes.len() as u64 <= MOST_PICTURE).then_some((extension, bytes))
+}
+
+/// The messages that show an imported look, its pictures written.
+fn look_shown(
+    look: &serde_json::Value,
+    backdrop: Option<Result<String, String>>,
+    home_icon: Option<Result<String, String>>,
+) -> Task<Message> {
     let number = |key: &str| {
         look.get(key)
             .and_then(serde_json::Value::as_u64)
             .map(|value| value.min(200) as u32)
     };
-    let picture = |key: &str, name: &str| -> Option<Result<String, String>> {
-        let item = look.get(key)?;
-        let extension = item.get("type")?.as_str()?.to_ascii_lowercase();
-        background_extension(Path::new(&format!("x.{extension}"))).ok()?;
-        let bytes = unbase64(item.get("data")?.as_str()?)?;
-        if bytes.len() as u64 > MOST_PICTURE {
-            return None;
-        }
-        Some(put_as(root, name, &extension, &bytes).map_err(|error| unsaved(&error)))
-    };
     let mut tasks = Vec::new();
     // The picture first: taking it puts its point back to the middle.
-    if let Some(picked) = picture("backdrop", FILE) {
+    if let Some(picked) = backdrop {
         tasks.push(Task::done(message(Event::Picked(Some(picked)))));
         let point = |key: &str| number(key).map(|value| value.min(100) as u8);
         tasks.push(Task::done(message(Event::Focus(
@@ -1776,7 +2010,7 @@ pub fn look_import(root: &Path, look: &serde_json::Value) -> Task<Message> {
             point("backdrop_y"),
         ))));
     }
-    if let Some(picked) = picture("home_icon", ICON_FILE) {
+    if let Some(picked) = home_icon {
         tasks.push(Task::done(message(Event::IconPicked(Some(picked)))));
     }
     for (key, event) in [
@@ -2012,7 +2246,8 @@ pub fn icon_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         );
     }
     let side = crate::rail::TILE as u32;
-    let still = || crate::rail::home_face(&ctx.layout.prefs, ctx.themes.chosen_id(), side);
+    let theme_of = ctx.themes.look_id(ctx.themes.chosen_id());
+    let still = || crate::rail::home_face(&ctx.layout.prefs, theme_of, side);
     let moving = ctx.backdrop.moving_icon(crate::rail::TILE, ctx.plays);
     let face: Element<'a, Message> = moving.unwrap_or_else(|| match still() {
         Some(handle) => image(handle)
@@ -2074,8 +2309,8 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
     }
     // An era theme's wallpaper: one's own picture of it, named for the
     // theme, in a folder of BACKCORD's.
-    let era = crate::theme_kits::Kit::of(&theme.id).is_some();
-    if era {
+    let era = crate::theme_kits::Kit::among(ctx.themes, &theme.id);
+    if era.is_some() {
         buttons = buttons.push(
             action(
                 theme,
@@ -2098,11 +2333,11 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
             .into(),
         );
     }
-    if era {
+    if let Some(kit) = era {
         group.push(
             text(backcord_iced_kit::i18n::t(format!(
                 "To use a picture of your own as this theme's wallpaper, put it in the wallpapers folder named {}.jpg (or .png), then restart.",
-                theme.id
+                kit.id()
             )))
             .size(13)
             .color(theme.muted)
@@ -2348,7 +2583,9 @@ mod tests {
         assert_eq!(shown_file(&prefs), None, "no other theme has one");
         prefs.take_theme("backdoor");
         assert_eq!(shown_file(&prefs), Some(BUILT_IN));
-        let look = look_export(&prefs);
+        let mut look = look_export(&prefs);
+        assert!(look["backdrop"].is_null(), "read once there's a file");
+        assert_eq!(LookPictures::of(&prefs).put_in(&mut look), None);
         assert_eq!(look["backdrop_opacity"], 10);
         assert_eq!(look["neon_icons"], prefs.defaults.neon_icons);
         assert_eq!(look["neon_icons_glow"], prefs.neon_icons_level());
@@ -2360,6 +2597,37 @@ mod tests {
         // A picture of one's own goes in its place.
         prefs.backdrop = Some("mine.png".to_owned());
         assert_eq!(shown_file(&prefs), Some("mine.png"));
+    }
+
+    /// A background or an icon the exported file goes without is said:
+    /// Export told that all was well.
+    #[test]
+    fn an_exported_look_says_what_it_goes_without() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let large = folder.path().join("large.mp4");
+        let file = std::fs::File::create(&large).expect("a file");
+        file.set_len(MOST_PICTURE + 1).expect("room");
+        let small = folder.path().join("small.png");
+        std::fs::write(&small, b"cat").expect("a file");
+        let shown = |path: &Path| Some(path.to_string_lossy().into_owned());
+        let said = |backdrop: Option<String>, home_icon: Option<String>| {
+            LookPictures {
+                built_in: false,
+                backdrop,
+                home_icon,
+            }
+            .put_in(&mut serde_json::json!({}))
+        };
+        assert_eq!(said(None, None), None);
+        assert_eq!(said(shown(&small), shown(&small)), None);
+        let background = said(shown(&large), shown(&small)).expect("said");
+        assert!(background.starts_with("Its background isn't"));
+        let icon = said(None, shown(&folder.path().join("gone.png"))).expect("said");
+        assert!(icon.starts_with("Its Direct messages icon"));
+        assert!(said(shown(&large), shown(&large)).is_some());
+        for words in [background, icon] {
+            assert!(backcord_iced_kit::i18n::known(words), "{words}");
+        }
     }
 
     #[test]

@@ -672,6 +672,9 @@ pub enum NoticeKind {
     ReportClosed,
     VoiceHangout,
     FriendAccepted,
+    /// A Matrix sticker or poll, which BACKCORD doesn't show.
+    Sticker,
+    Poll,
 }
 
 /// How a closed poll went.

@@ -205,6 +205,31 @@ impl Application {
         effects
     }
 
+    /// No answer can come any more: the links being looked up are asked
+    /// about again once back, and an event's Interested can be pressed again.
+    pub(super) fn link_cards_stopped(&mut self) {
+        let state = &mut self.state;
+        state
+            .message_cards
+            .retain(|_, card| *card != MessageCard::Loading);
+        state
+            .invite_cards
+            .retain(|_, card| !matches!(card, InviteCard::Loading));
+        state
+            .event_cards
+            .retain(|_, card| !matches!(card, EventCard::Loading));
+        state
+            .quest_cards
+            .retain(|_, card| !matches!(card, QuestCard::Loading));
+        for card in state.event_cards.values_mut() {
+            if let EventCard::Found { marking, .. } = card {
+                *marking = false;
+            }
+        }
+        self.carded_timeline = Arc::new(Vec::new());
+        self.carded_aside = Arc::new(Vec::new());
+    }
+
     /// What came of looking up a linked message: its card shows it, or
     /// that it isn't there.
     pub(super) fn linked_message(

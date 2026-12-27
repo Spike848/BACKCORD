@@ -5,42 +5,129 @@
 //! program of the PC, so their files must be where only an administrator
 //! writes.
 
+use std::{
+    collections::VecDeque,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
 /// How loud Voice Narrator speaks over people talking in the call: 32 of
 /// 100, about 10 dB under its usual 100.
 const OVER_TALK: u8 = 32;
 
+/// The most sentences that wait their turn. Each takes seconds to say, and
+/// in a busy call they'd pile up and be told minutes late.
+const MOST_WAITING: usize = 3;
+
+struct Sentence {
+    text: String,
+    volume: u8,
+    /// Of who joined or left the call: nothing to say once it's left.
+    of_call: bool,
+}
+
+/// The sentences waiting, and whether a thread says them.
+struct Queue {
+    waiting: VecDeque<Sentence>,
+    saying: bool,
+}
+
+impl Queue {
+    const fn new() -> Self {
+        Self {
+            waiting: VecDeque::new(),
+            saying: false,
+        }
+    }
+
+    /// Puts `sentence` last, the oldest past [`MOST_WAITING`] left out;
+    /// whether a thread is to be started to say it.
+    fn push(&mut self, sentence: Sentence) -> bool {
+        self.waiting.push_back(sentence);
+        while self.waiting.len() > MOST_WAITING {
+            self.waiting.pop_front();
+        }
+        !std::mem::replace(&mut self.saying, true)
+    }
+
+    /// The next to say; with none, the thread that asks ends.
+    fn take_next(&mut self) -> Option<Sentence> {
+        let next = self.waiting.pop_front();
+        self.saying = next.is_some();
+        next
+    }
+
+    /// Leaves out what waits of the call.
+    fn leave_call(&mut self) {
+        self.waiting.retain(|sentence| !sentence.of_call);
+    }
+}
+
+static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
+
+fn queue() -> MutexGuard<'static, Queue> {
+    QUEUE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Says `sentence` aloud, after what's being said; nothing off Windows.
 /// With `talked_over`, someone in the call is speaking: it's quieter.
 pub fn say(sentence: String, talked_over: bool) {
-    let volume = if talked_over { OVER_TALK } else { 100 };
-    #[cfg(windows)]
-    {
-        use std::sync::{OnceLock, mpsc};
-        // One thread speaks the sentences in the order they were said.
-        static QUEUE: OnceLock<mpsc::Sender<(String, u8)>> = OnceLock::new();
-        let queue = QUEUE.get_or_init(|| {
-            let (sender, sentences) = mpsc::channel::<(String, u8)>();
-            let spawned = std::thread::Builder::new()
-                .name("backcord-narrator".into())
-                .spawn(move || {
-                    for (sentence, volume) in sentences {
-                        speak(sentence, volume);
-                    }
-                });
-            if let Err(error) = spawned {
-                tracing::warn!(%error, "Voice Narrator couldn't start");
-            }
-            sender
-        });
-        let _ = queue.send((sentence, volume));
-    }
-    #[cfg(not(windows))]
-    let _ = (sentence, volume);
+    enqueue(sentence, talked_over, false);
 }
+
+/// As [`say`], of who joined or left the call: what still waits as it's left
+/// is never said.
+pub(crate) fn say_of_call(sentence: String, talked_over: bool) {
+    enqueue(sentence, talked_over, true);
+}
+
+/// The call was left, or another taken: who came and went in it is no news
+/// any more.
+pub(crate) fn leave_call() {
+    queue().leave_call();
+}
+
+fn enqueue(text: String, talked_over: bool, of_call: bool) {
+    if !cfg!(windows) {
+        return;
+    }
+    let volume = if talked_over { OVER_TALK } else { 100 };
+    let starts = queue().push(Sentence {
+        text,
+        volume,
+        of_call,
+    });
+    if !starts {
+        return;
+    }
+    // One thread speaks the sentences in the order they were said, and ends
+    // once none wait.
+    let spawned = std::thread::Builder::new()
+        .name("backcord-narrator".into())
+        .spawn(|| {
+            loop {
+                // Apart, so the queue isn't held while it's said.
+                let next = queue().take_next();
+                let Some(sentence) = next else {
+                    return;
+                };
+                // Disable All Sounds silences the voice too.
+                if !crate::sounds::silenced() {
+                    speak(&sentence.text, sentence.volume);
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        queue().saying = false;
+        tracing::warn!(%error, "Voice Narrator couldn't start");
+    }
+}
+
+#[cfg(not(windows))]
+fn speak(_sentence: &str, _volume: u8) {}
 
 /// Says `sentence` at `volume`, waiting until it's said.
 #[cfg(windows)]
-fn speak(sentence: String, volume: u8) {
+fn speak(sentence: &str, volume: u8) {
     use std::os::windows::process::CommandExt;
     /// CREATE_NO_WINDOW: no console flashes up.
     const NO_WINDOW: u32 = 0x0800_0000;
@@ -158,6 +245,38 @@ fn roberto_registered() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::{MOST_WAITING, Queue, Sentence};
+
+    fn sentence(text: &str, of_call: bool) -> Sentence {
+        Sentence {
+            text: text.to_owned(),
+            volume: 100,
+            of_call,
+        }
+    }
+
+    /// In a busy call every join and leave waited its turn, seconds each:
+    /// the voice went on telling them long after, the call left too.
+    #[test]
+    fn only_the_latest_wait_and_none_of_a_call_that_was_left() {
+        let mut queue = Queue::new();
+        assert!(queue.push(sentence("0", true)), "the first starts it");
+        for number in 1..10 {
+            assert!(!queue.push(sentence(&number.to_string(), true)));
+        }
+        assert_eq!(queue.waiting.len(), MOST_WAITING);
+        assert_eq!(
+            queue.take_next().map(|next| next.text).as_deref(),
+            Some("7")
+        );
+        queue.push(sentence("a message", false));
+        queue.leave_call();
+        let next = queue.take_next().map(|next| next.text);
+        assert_eq!(next.as_deref(), Some("a message"));
+        assert!(queue.take_next().is_none());
+        assert!(queue.push(sentence("later", false)), "started again");
+    }
+
     #[test]
     fn reads_names_plainly() {
         assert_eq!(super::readable("𝓐𝓵𝓮𝔁 ✨").as_deref(), Some("Alex"));

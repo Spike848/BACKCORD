@@ -278,6 +278,12 @@ pub enum MenuAct {
     NewPoll,
     /// Invite to Listen Along, from the composer's +.
     InviteListenAlong,
+    /// Use Apps, from the composer's +: the App Launcher.
+    UseApps,
+    /// The command a message answers: its name and what it was used with,
+    /// only said; and Use Command, which writes it in the composer.
+    UsedCommand,
+    UseCommand,
     Place(backcord_core::application::MenuChoice),
     /// A row of someone's menu (`person_menu.rs`).
     Person(backcord_core::application::MenuChoice),
@@ -1268,6 +1274,79 @@ pub fn menu_apps_sync(app: &mut App) -> Task<Message> {
     Task::none()
 }
 
+/// The longest value of a used command's option its menu shows.
+const USED_VALUE: usize = 60;
+
+/// The rows on the command `name` the message `item` answers: what it was
+/// used with, or that it's on its way, and Use Command, which writes `slash`
+/// in the composer.
+fn used_rows(app: &App, item: &str, name: &str, slash: &str) -> Vec<MenuRow> {
+    use backcord_iced_kit::i18n::{t, tr};
+    let said = |label: String, subtitle: Option<String>| MenuRow {
+        disabled: true,
+        subtitle: subtitle.map(Into::into),
+        ..MenuRow::plain(MenuAct::UsedCommand, label).key(item)
+    };
+    let used = app.client.state().used_options(item);
+    let mut rows = vec![said(
+        name.to_owned(),
+        match used {
+            Some(None) => Some(tr("Loading options…").to_owned()),
+            Some(Some(Err(error))) => Some(t(error)),
+            Some(Some(Ok(options))) if options.is_empty() => {
+                Some(tr("Used without options").to_owned())
+            }
+            _ => None,
+        },
+    )];
+    if let Some(Some(Ok(options))) = used {
+        rows.extend(options.iter().map(|(name, value)| {
+            let mut shown: String = value.chars().take(USED_VALUE).collect();
+            if shown.len() < value.len() {
+                shown.push('…');
+            }
+            said(name.clone(), Some(shown))
+        }));
+    }
+    rows.push(MenuRow {
+        separated: true,
+        ..MenuRow::new(MenuAct::UseCommand, tr("Use Command"), Icon::Slash).key(slash)
+    });
+    rows
+}
+
+/// A click on the command a message answers: what it was used with, asked
+/// of Discord then, and the way to use it too.
+pub fn open_used(app: &mut App, item: &str, name: &str, slash: &str) -> Task<Message> {
+    app.client.dispatch(Action::AskUsedOptions(item.to_owned()));
+    let rows = used_rows(app, item, name, slash);
+    app.win.menu = Some(Menu::new(app.pressed.get(), rows));
+    Task::batch([app.sync(), operation::focus(crate::app::NOBODY)])
+}
+
+/// The open menu on a used command takes what Discord said of it.
+pub fn menu_used_sync(app: &mut App) {
+    let Some(menu) = &app.win.menu else {
+        return;
+    };
+    let (Some(head), Some(last)) = (menu.rows.first(), menu.rows.last()) else {
+        return;
+    };
+    if head.act != MenuAct::UsedCommand {
+        return;
+    }
+    let rows = used_rows(app, &head.key, &head.label, &last.key);
+    let same = rows.len() == menu.rows.len() && rows[0].subtitle == head.subtitle;
+    if !same && let Some(menu) = &mut app.win.menu {
+        // Use Command stays lit as the options come over it.
+        if menu.lit.is_some() {
+            menu.lit = Some(rows.len() - 1);
+        }
+        menu.rows = rows;
+        menu.fits = Default::default();
+    }
+}
+
 /// The pointer came onto a row: it's lit, and its submenu opens, or
 /// another's closes.
 pub fn menu_light(app: &mut App, index: usize) -> Task<Message> {
@@ -1428,6 +1507,11 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         MenuAct::DmPicked(choice) => {
             Task::batch([focus, crate::sidebar::folders::choose_picked(app, choice)])
         }
+        MenuAct::UseCommand => {
+            let used = crate::timeline::Event::UseCommand(row.key.clone());
+            Task::batch([focus, crate::timeline::update(app, used)])
+        }
+        MenuAct::UsedCommand => focus,
         MenuAct::RailPicked(choice) => {
             Task::batch([focus, crate::rail::choose_picked(app, choice)])
         }
@@ -1980,6 +2064,9 @@ pub fn act(
             app.profile_event(crate::profile::Event::ActivityPrivacy),
         ]),
         MenuAct::NewPoll => app.switcher_event(crate::switcher::Event::OpenPoll),
+        MenuAct::UseApps => {
+            crate::app_launcher::update(app, crate::app_launcher::Event::Open)
+        }
         MenuAct::InviteListenAlong => {
             app.client
                 .dispatch(backcord_core::application::Action::InviteToListenAlong);
@@ -2029,6 +2116,8 @@ pub fn act(
         | MenuAct::InviteTo
         | MenuAct::AddTo
         | MenuAct::App
+        | MenuAct::UsedCommand
+        | MenuAct::UseCommand
         | MenuAct::MoveTo
         | MenuAct::Picked(_)
         | MenuAct::MovePicked

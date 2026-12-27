@@ -375,6 +375,20 @@ pub enum Event {
     /// [`DiscordCommand::Bookmarks`]'s bookmarks, the newest first, or why
     /// they didn't come.
     Bookmarks(Result<Vec<Bookmark>, String>),
+    /// [`DiscordCommand::KeptBookmarks`]'s messages; none when they can't be
+    /// read now.
+    #[cfg(feature = "discord")]
+    KeptBookmarks {
+        number: u64,
+        kept: Option<Vec<Bookmark>>,
+    },
+    /// [`DiscordCommand::KeptShelf`]'s folders and pins; none when they can't
+    /// be read now.
+    #[cfg(feature = "discord")]
+    KeptShelf {
+        number: u64,
+        kept: Option<crate::application::Shelf>,
+    },
     /// Whether [`DiscordCommand::Bookmark`] bookmarked `item` (or took its
     /// bookmark away, as `saved` says), or why not.
     Bookmarked {
@@ -591,8 +605,10 @@ pub enum Event {
         id: u64,
         result: Result<String, String>,
     },
-    /// Whether Discord made the change [`DiscordCommand::Stage`] asked.
+    /// Whether Discord made the change [`DiscordCommand::Stage`] asked on
+    /// the stage `room`.
     StageChanged {
+        room: String,
         change: StageChange,
         result: Result<(), String>,
     },
@@ -1239,6 +1255,11 @@ pub enum Event {
         after: Option<String>,
         limit: u32,
         result: Result<Vec<Reactor>, String>,
+    },
+    /// [`Command::UsedOptions`]' names and values, or why they didn't come.
+    UsedOptions {
+        item: String,
+        result: Result<Vec<(String, String)>, String>,
     },
     /// [`Command::SendPoll`]'s poll went up in `room`, or why it didn't.
     PollPosted {

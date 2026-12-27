@@ -83,7 +83,9 @@ impl Shell {
         preview: bool,
         instance: crate::instance::Instance,
     ) -> Arc<Self> {
-        std::thread::spawn(|| tidy_pasted(&std::env::temp_dir(), std::time::SystemTime::now()));
+        backcord_core::backcord_discord::threads::on_its_own("backcord-tidy-pasted", || {
+            tidy_pasted(&std::env::temp_dir(), std::time::SystemTime::now());
+        });
         Arc::new(Self {
             runtime,
             preview,

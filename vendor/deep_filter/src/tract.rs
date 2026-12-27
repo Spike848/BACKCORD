@@ -373,6 +373,89 @@ pub struct DfTract {
     specs: Vec<Tensor>,
     /// BACKCORD: the spectrum synthesis takes as scratch.
     synthesis_buf: Vec<Complex32>,
+    /// BACKCORD: a stereo sound's two ears, while it processes one through
+    /// networks for one channel.
+    ears: Option<Box<Ears>>,
+}
+
+/// BACKCORD: the two ears of a stereo sound that one channel's networks
+/// decide on; see [`DfTract::process_frames`].
+#[derive(Clone)]
+struct Ears {
+    each: [Ear; 2],
+    lean: Vec<Lean>,
+}
+
+/// BACKCORD: how the ears lately move at one frequency: `with` each other, up
+/// to `power` over 0 if together and as far under it if opposite, and whether
+/// they're taken to be `against` each other.
+#[derive(Clone, Default)]
+struct Lean {
+    with: f32,
+    power: f32,
+    against: bool,
+}
+
+/// BACKCORD: what each of [`Ears`] has of its own: the memory of its
+/// analysis and synthesis, each hop's spectrum until it joins the rolling
+/// buffers, those buffers, and the spectrum put out.
+#[derive(Clone)]
+struct Ear {
+    state: DFState,
+    specs: Vec<Vec<Complex32>>,
+    noisy: VecDeque<Vec<Complex32>>,
+    enhanced: VecDeque<Vec<Complex32>>,
+    out: Vec<Complex32>,
+}
+
+impl Ear {
+    /// As [`roll`], for hop `f`.
+    fn roll(&mut self, f: usize) {
+        for rolling in [&mut self.enhanced, &mut self.noisy] {
+            let mut oldest = rolling.pop_front().unwrap();
+            oldest.copy_from_slice(&self.specs[f]);
+            rolling.push_back(oldest);
+        }
+    }
+}
+
+/// BACKCORD: one spectrum for the networks to hear two ears by: at each
+/// frequency as strong as both on average, so neither ear's sound is lost,
+/// with the phase of their sum, or of their difference where they move
+/// against each other, which the sum would cancel. Going from one to the
+/// other turns the phase of a sound in the right ear round, which the deep
+/// filter, adding several hops up, would thin a voice by: it takes ears that
+/// clearly move the other way, not two that share nothing. Of ears that are
+/// the same it's that one.
+fn one_of_both(left: &[Complex32], right: &[Complex32], lean: &mut [Lean], one: &mut [Complex32]) {
+    for (&l, &r, lean, one) in izip!(left, right, lean, one) {
+        let power = 0.5 * (l.norm_sqr() + r.norm_sqr());
+        lean.with = 0.9 * lean.with + l.re * r.re + l.im * r.im;
+        lean.power = 0.9 * lean.power + power;
+        if lean.power < 1e-20 {
+            lean.with = 0.;
+            lean.power = 0.;
+        }
+        if lean.with.abs() > 0.5 * lean.power {
+            lean.against = lean.with < 0.;
+        }
+        if l == r {
+            *one = l;
+            continue;
+        }
+        let both = if lean.against { l - r } else { l + r };
+        let toward = if both.norm_sqr() > power * 1e-6 {
+            both
+        } else {
+            l
+        };
+        let size = toward.norm_sqr();
+        *one = if size > 0. {
+            toward * (power / size).sqrt()
+        } else {
+            Complex32::default()
+        };
+    }
 }
 
 #[cfg(all(not(feature = "capi"), feature = "default-model"))]
@@ -516,6 +599,7 @@ impl DfTract {
             frames,
             specs: Vec::new(),
             synthesis_buf: Vec::with_capacity(n_freqs),
+            ears: None,
         };
         m.init()?;
         #[cfg(feature = "timings")]
@@ -560,7 +644,58 @@ impl DfTract {
         };
     }
 
+    /// BACKCORD: goes on with two ears, if it hasn't, each from all that one
+    /// channel holds.
+    fn split_ears(&mut self) -> Result<()> {
+        if self.ears.is_some() {
+            return Ok(());
+        }
+        let spectra = |buffer: &VecDeque<Tensor>| -> Result<VecDeque<Vec<Complex32>>> {
+            buffer
+                .iter()
+                .map(|spec| -> Result<Vec<Complex32>> {
+                    let spec = spec.to_plain_array_view::<f32>()?;
+                    Ok(as_slice_complex(spec.as_slice().unwrap()).to_vec())
+                })
+                .collect()
+        };
+        let ear = Ear {
+            state: self.df_states[0].clone(),
+            specs: vec![vec![Complex32::default(); self.n_freqs]; self.frames],
+            noisy: spectra(&self.rolling_spec_buf_x)?,
+            enhanced: spectra(&self.rolling_spec_buf_y)?,
+            out: vec![Complex32::default(); self.n_freqs],
+        };
+        self.ears = Some(Box::new(Ears {
+            each: [ear.clone(), ear],
+            lean: vec![Lean::default(); self.n_freqs],
+        }));
+        Ok(())
+    }
+
+    /// BACKCORD: goes on with one channel, if it had two ears, from all that
+    /// the left one holds.
+    fn join_ears(&mut self) -> Result<()> {
+        let Some(ears) = self.ears.take() else {
+            return Ok(());
+        };
+        let [left, _] = ears.each;
+        self.df_states[0].analysis_mem = left.state.analysis_mem;
+        self.df_states[0].synthesis_mem = left.state.synthesis_mem;
+        for (buffer, ear) in [
+            (&mut self.rolling_spec_buf_x, left.noisy),
+            (&mut self.rolling_spec_buf_y, left.enhanced),
+        ] {
+            for (spec, ear) in buffer.iter_mut().zip(ear) {
+                let mut spec = spec.to_plain_array_view_mut::<f32>()?;
+                as_slice_mut_complex(spec.as_slice_mut().unwrap()).copy_from_slice(&ear);
+            }
+        }
+        Ok(())
+    }
+
     pub fn init(&mut self) -> Result<()> {
+        self.ears = None;
         let ch = self.ch;
         let spec_shape = [ch, 1, 1, self.n_freqs, 2];
         self.rolling_spec_buf_y.clear();
@@ -710,6 +845,13 @@ impl DfTract {
     /// would one at a time, with two exceptions: a stage runs for every hop
     /// when any of them needs it, so its state goes through them all, and
     /// digital silence skips the networks only when every hop is silent.
+    ///
+    /// Networks for one channel also take two, a stereo sound's ears, by one
+    /// decision: they run once, on a spectrum made of both, and the gains and
+    /// the coefficients they give go on each ear's own, so neither gets louder
+    /// or quieter against the other than it came. One and two channels can
+    /// follow each other from call to call: the left ear goes on without a
+    /// seam.
     pub fn process_frames(
         &mut self,
         noisy: ArrayView2<f32>,
@@ -723,6 +865,12 @@ impl DfTract {
         );
         ensure!(noisy.len_of(Axis(1)) == frames * hop, "not {frames} hops");
         ensure!(lsnr.len() == frames, "not {frames} SNR estimates");
+        if self.ch == 1 && noisy.len_of(Axis(0)) == 2 {
+            self.split_ears()?;
+        } else {
+            ensure!(noisy.len_of(Axis(0)) == self.ch, "not {} channels", self.ch);
+            self.join_ears()?;
+        }
         let mut silent = true;
         for f in 0..frames {
             let noisy = noisy.slice(s![.., f * hop..(f + 1) * hop]);
@@ -747,6 +895,21 @@ impl DfTract {
         }
 
         for f in 0..frames {
+            if let Some(ears) = &mut self.ears {
+                let hop = noisy.slice(s![.., f * hop..(f + 1) * hop]);
+                for (ear, noisy) in ears.each.iter_mut().zip(hop.axis_iter(Axis(0))) {
+                    ear.state
+                        .analysis(noisy.as_slice().unwrap(), &mut ear.specs[f]);
+                }
+                let mut one = self.specs[f].to_plain_array_view_mut::<f32>()?;
+                one_of_both(
+                    &ears.each[0].specs[f],
+                    &ears.each[1].specs[f],
+                    &mut ears.lean,
+                    as_slice_mut_complex(one.as_slice_mut().unwrap()),
+                );
+                continue;
+            }
             for (ns_ch, mut rbuf, state) in izip!(
                 noisy
                     .slice(s![.., f * hop..(f + 1) * hop])
@@ -766,6 +929,9 @@ impl DfTract {
                     &self.specs[f],
                     [&mut self.rolling_spec_buf_y, &mut self.rolling_spec_buf_x],
                 )?;
+                for ear in self.ears.iter_mut().flat_map(|ears| &mut ears.each) {
+                    ear.roll(f);
+                }
             }
             enh.assign(&noisy);
             lsnr.fill(35.);
@@ -875,6 +1041,33 @@ impl DfTract {
                 &self.specs[f],
                 [&mut self.rolling_spec_buf_y, &mut self.rolling_spec_buf_x],
             )?;
+            if let Some(ears) = &mut self.ears {
+                let gains = if apply_erb {
+                    Some(&gains[f * self.nb_erb..][..self.nb_erb])
+                } else {
+                    apply_zeros.then_some(&self.m_zeros[..])
+                };
+                for ear in &mut ears.each {
+                    ear.roll(f);
+                    let enhanced = &mut ear.enhanced[self.df_order - 1];
+                    if let Some(gains) = gains {
+                        self.df_states[0].apply_mask(enhanced, gains);
+                    }
+                    ear.out.copy_from_slice(enhanced);
+                    if apply_df {
+                        let size = self.nb_df * self.df_order;
+                        let coefs = &as_slice_complex(coefs)[f * size..][..size];
+                        let out = &mut ear.out[..self.nb_df];
+                        out.fill(Complex32::default());
+                        for (order, noisy) in ear.noisy.iter().take(self.df_order).enumerate() {
+                            let coefs = coefs[order..].iter().step_by(self.df_order);
+                            for (o, &s, &c) in izip!(out.iter_mut(), noisy, coefs) {
+                                *o += s * c;
+                            }
+                        }
+                    }
+                }
+            }
             if apply_erb || apply_zeros {
                 let mut spec = self
                     .rolling_spec_buf_y
@@ -939,11 +1132,39 @@ impl DfTract {
 
             // Run post filter
             if apply_erb && self.post_filter {
+                // BACKCORD: what it does to the one spectrum goes on both ears.
+                let before: Vec<f32> = match self.ears {
+                    Some(_) => spec_enh.iter().map(|x| x.norm()).collect(),
+                    None => Vec::new(),
+                };
                 post_filter(
                     spec_noisy.as_slice().unwrap(),
                     spec_enh.as_slice_mut().unwrap(),
                     self.post_filter_beta,
                 );
+                for ear in self.ears.iter_mut().flat_map(|ears| &mut ears.each) {
+                    for (o, x, &before) in izip!(&mut ear.out, spec_enh.iter(), &before) {
+                        if before > 0. {
+                            *o *= x.norm() / before;
+                        }
+                    }
+                }
+            }
+
+            // BACKCORD: each ear with its own noisy signal mixed back.
+            if let Some(ears) = &mut self.ears {
+                let late = self.lookahead.max(self.df_order) - self.lookahead - 1;
+                let mut hop = enh.slice_mut(s![.., f * hop..(f + 1) * hop]);
+                for (ear, mut enh) in ears.each.iter_mut().zip(hop.axis_iter_mut(Axis(0))) {
+                    if let Some(lim) = self.atten_lim {
+                        for (o, &noisy) in ear.out.iter_mut().zip(&ear.noisy[late]) {
+                            *o = *o * (1. - lim) + noisy * lim;
+                        }
+                    }
+                    ear.state
+                        .synthesis(&mut ear.out, enh.as_slice_mut().unwrap());
+                }
+                continue;
             }
 
             // Limit noise attenuation by mixing back some of the noisy signal

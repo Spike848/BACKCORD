@@ -95,6 +95,102 @@ fn a_nitro_client_theme_tints_the_window_and_goes() {
     assert!(crate::look_extras::backdrop(&app).is_none());
 }
 
+/// Each step of Themes' sliders and Resets dresses the theme again: from the
+/// one under the tint, not from the tinted one, which drifted into the
+/// preset's colours a step at a time.
+#[test]
+fn a_tinted_theme_shown_again_is_the_same() {
+    let (mut app, _folder) = preview();
+    set(
+        &mut app,
+        Setting::Text(look_extras_page::NITRO_PRESET, "18".into()),
+    );
+    set(&mut app, Setting::On(LookExtras::NitroThemes, true));
+    let (shown, solid) = (app.theme.clone(), app.theme_solid.clone());
+    for _ in 0..3 {
+        let _ = app.update(Message::Backdrop(crate::backdrop::Event::ResetMenus));
+    }
+    assert!(app.theme == shown && app.theme_solid == solid);
+}
+
+/// A light preset over a dark theme takes the theme's light side: the one
+/// being edited, as it's edited, not the one chosen.
+#[test]
+fn a_preset_of_the_other_brightness_follows_the_edited_theme() {
+    use crate::settings::{ThemeEvent, appearance_event};
+    let (mut app, _folder) = preview();
+    assert!(app.choose_theme("discord"));
+    set(
+        &mut app,
+        Setting::Text(look_extras_page::NITRO_PRESET, "0".into()),
+    );
+    set(&mut app, Setting::On(LookExtras::NitroThemes, true));
+    assert!(!app.theme.dark, "a light preset");
+    open(&mut app, Section::Appearance);
+    let _ = app.update(appearance_event(ThemeEvent::New));
+    let accent = backcord_core::theme::Theme::NAMES
+        .iter()
+        .position(|name| *name == "accent")
+        .expect("accent");
+    let edit = ThemeEvent::Colour(accent, "#12ab34".into());
+    let _ = app.update(appearance_event(edit));
+    assert_eq!(app.theme.accent, crate::style::hex(0x12ab34));
+    assert_eq!(app.theme.id, "editing");
+    let _ = app.update(appearance_event(ThemeEvent::Cancel));
+    assert_ne!(app.theme.accent, crate::style::hex(0x12ab34));
+}
+
+/// A folder's picture is read off the window's thread, as it's chosen and
+/// as BACKCORD starts; one that isn't a picture is told of and not kept.
+#[test]
+fn a_folders_picture_is_read_off_the_windows_thread() {
+    use crate::look_plugins::{Event as LookEvent, folder_face};
+    use crate::settings::look_plugins::{FOLDER_ICON, Look};
+    let (mut app, folder) = preview();
+    let on = Look::CustomFolderIcons.key().to_owned();
+    app.layout.prefs.look_on.insert(on, true);
+    let shown = |app: &App, id: &str| folder_face(&app.layout.prefs, id, 48.0, 16.0).is_some();
+    let picture = |name: &str| {
+        let path = folder.path().join(name);
+        image::RgbaImage::from_pixel(40, 20, image::Rgba([200, 20, 20, 255]))
+            .save(&path)
+            .expect("a picture");
+        path
+    };
+    let pick = |app: &mut App, id: &str, path: std::path::PathBuf| {
+        let event = LookEvent::FolderIcon(id.to_owned(), Some(path));
+        let task = crate::look_plugins::update(app, event);
+        assert!(!shown(app, id), "not there and then");
+        super::bring(app, task, |message| {
+            matches!(message, Message::Look(LookEvent::FolderPicked(..)))
+        });
+    };
+    pick(&mut app, "f1", picture("one.png"));
+    assert!(shown(&app, "f1"));
+    let kept = format!("{FOLDER_ICON}f1");
+    assert!(stored(&folder)["look_text"][&kept].is_string());
+    // One chosen before this run.
+    let two = picture("two.png").to_string_lossy().into_owned();
+    let key = format!("{FOLDER_ICON}f2");
+    app.layout.prefs.look_text.insert(key, two);
+    let task = crate::look_plugins::sync(&mut app);
+    assert!(!shown(&app, "f2"), "its servers' icons till it's read");
+    super::bring(&mut app, task, |message| {
+        matches!(message, Message::Look(LookEvent::FolderRead(..)))
+    });
+    assert!(shown(&app, "f2"));
+    let words = folder.path().join("words.png");
+    std::fs::write(&words, "no picture").expect("a file");
+    pick(&mut app, "f3", words);
+    assert!(!shown(&app, "f3"));
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("BACKCORD couldn't read that picture.")
+    );
+    let missing = format!("{FOLDER_ICON}f3");
+    assert!(!app.layout.prefs.look_text.contains_key(&missing));
+}
+
 /// High Contrast Focus rings what has the keys in the colour written, and
 /// lets go when it's off.
 #[test]

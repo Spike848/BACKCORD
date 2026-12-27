@@ -288,7 +288,7 @@ pub fn new_tag<'a, M: Clone + 'a>(theme: &crate::theme::Theme) -> Element<'a, M>
         text(crate::i18n::tr("NEW"))
             .size(10)
             .font(crate::fonts::BOLD)
-            .color(theme.on_accent),
+            .color(theme.accent_ink()),
     )
     .padding([0, 5])
     .height(16)
@@ -1223,7 +1223,7 @@ impl<M: Clone> Unsaved<M> {
             text(hint.unwrap_or(crate::i18n::tr("Careful — you have unsaved changes!")))
                 .size(14)
                 .font(SEMIBOLD)
-                .color(if red { theme.on_danger } else { theme.text })
+                .color(if red { theme.danger_ink() } else { theme.text })
                 .width(Length::Fill),
             controls::action(
                 theme,

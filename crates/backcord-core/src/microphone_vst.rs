@@ -11,6 +11,11 @@
 //! its parameters, are saved in the data folder when its editor closes and
 //! when it's unloaded, and given back when it's loaded again. On Windows
 //! its own editor opens in a window of its own, on a thread of its own.
+//!
+//! A plug-in may give its sound back much later, as a pitch shifter or an
+//! echo does, and it outlives a mute. So a call's microphone has it to
+//! itself from the first block to the mute, and it's run on silence between
+//! what others gave it and a call: nothing from before an unmute goes out.
 
 use std::{
     ffi::{CStr, c_char, c_void},
@@ -20,6 +25,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 /// The sample rate and largest block the chain is given.
@@ -47,6 +53,7 @@ const EFF_GET_CHUNK: i32 = 23;
 const EFF_SET_CHUNK: i32 = 24;
 const EFF_GET_EFFECT_NAME: i32 = 45;
 const EFF_GET_PRODUCT_STRING: i32 = 48;
+const EFF_GET_TAIL_SIZE: i32 = 52;
 const EFF_START_PROCESS: i32 = 71;
 const EFF_STOP_PROCESS: i32 = 72;
 
@@ -125,6 +132,20 @@ pub struct Listed {
 /// The most inputs, or outputs, an effect may have.
 const MOST_CHANNELS: i32 = 64;
 
+/// The most samples of lag, and of tail, a plug-in is believed to have: 5 s.
+/// One that rings for ever says it has billions.
+const MOST_LAG: i64 = 5 * RATE as i64;
+/// Silence run through a plug-in beyond the lag and the tail it says it
+/// has, in samples: a second, as some say less than they have.
+const LAG_MARGIN: i64 = RATE as i64;
+/// How long a microphone may take to silence its plug-ins as it's muted,
+/// and one of them at each block as it starts, if that wasn't enough.
+const SILENCED_AT_MUTE: Duration = Duration::from_secs(1);
+const SILENCED_AT_START: Duration = Duration::from_millis(100);
+/// The most blocks a call's microphone is silent while another has the
+/// plug-in: 2 s, twice what a mute takes to let go of it.
+const MOST_WAITED: u32 = 200;
+
 /// A loaded effect. Its dispatcher is called from the window's thread
 /// (loading, saving) and its editor's, its processing from the
 /// microphone's, as VST 2 hosts do.
@@ -136,6 +157,17 @@ pub struct Plugin {
     /// Processing now, so two microphones (a call's and the input test's)
     /// never run it at once: the second passes its sound through.
     busy: AtomicBool,
+    /// The call's microphone that has it ([`Chain::for_call`]), 0 for none:
+    /// the input test passes it over meanwhile, so their sounds don't mix.
+    owner: AtomicU64,
+    /// A microphone went through it since it was last silenced.
+    heard: AtomicBool,
+    /// Samples of silence still to run before a call may hear it.
+    owed: AtomicU64,
+    /// Its tail in samples, as it said when loaded and as its editor last
+    /// closed: asked on those threads, as the microphone's isn't one a
+    /// plug-in expects to be called on for more than its processing.
+    tail: AtomicU64,
     editor: AtomicBool,
     /// Its saved settings were given back to it: until then its own aren't
     /// saved over them.
@@ -195,6 +227,10 @@ impl Plugin {
             name: String::new(),
             bypass: AtomicBool::new(false),
             busy: AtomicBool::new(false),
+            owner: AtomicU64::new(0),
+            heard: AtomicBool::new(false),
+            owed: AtomicU64::new(0),
+            tail: AtomicU64::new(0),
             editor: AtomicBool::new(false),
             restored: false,
             _library: library,
@@ -236,7 +272,20 @@ impl Plugin {
         plugin.restored = true;
         plugin.dispatch(EFF_MAINS_CHANGED, 0, 1, std::ptr::null_mut(), 0.0);
         plugin.dispatch(EFF_START_PROCESS, 0, 0, std::ptr::null_mut(), 0.0);
+        plugin.note_tail();
         Ok(plugin)
+    }
+
+    /// Asks how long it goes on after its sound ends.
+    fn note_tail(&self) {
+        let tail = self.dispatch(EFF_GET_TAIL_SIZE, 0, 0, std::ptr::null_mut(), 0.0) as i64;
+        self.tail
+            .store(tail.clamp(0, MOST_LAG) as u64, Ordering::Relaxed);
+    }
+
+    /// How late it gives its sound, in samples, as it says.
+    fn lag(&self) -> u64 {
+        i64::from(self.header().initial_delay).clamp(0, MOST_LAG) as u64
     }
 
     fn header(&self) -> &AEffect {
@@ -377,19 +426,83 @@ impl Plugin {
     }
 
     /// Runs `samples` through the effect, in place, with `buffers` for its
-    /// inputs and outputs; false when another microphone is running it.
-    fn process(&self, samples: &mut [f32], buffers: &mut Buffers) -> bool {
-        if self
+    /// inputs and outputs. `call` is the call's microphone asking, 0 for the
+    /// input test's, which passes as it is when another microphone has it: a
+    /// call's is silent meanwhile, as the call before may still be letting go
+    /// of it. True for silence made here, not the effect's own.
+    fn process(&self, samples: &mut [f32], buffers: &mut Buffers, call: u64) -> bool {
+        if call == 0 && self.owner.load(Ordering::Acquire) != 0 {
+            return false;
+        }
+        while self
             .busy
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
         {
-            return false;
+            // Whoever holds one this call has only finds that out.
+            if call == 0 || self.owner.load(Ordering::Acquire) != call {
+                return buffers.waits(samples, call);
+            }
+            std::hint::spin_loop();
         }
+        let owner = self.owner.load(Ordering::Acquire);
+        if owner != 0 && owner != call {
+            self.busy.store(false, Ordering::Release);
+            return buffers.waits(samples, call);
+        }
+        buffers.waited = 0;
+        if call != 0 && owner == 0 {
+            self.owner.store(call, Ordering::Release);
+        }
+        // A call taking it silences it first, and sends silence until then.
+        let taking = owner != call || self.owed.load(Ordering::Relaxed) > 0;
+        if call != 0 && taking && !self.silence(buffers, Instant::now() + SILENCED_AT_START) {
+            samples.fill(0.0);
+            self.busy.store(false, Ordering::Release);
+            return true;
+        }
+        self.heard.store(true, Ordering::Relaxed);
         let length = samples.len().min(MAX_BLOCK);
         for input in &mut buffers.inputs {
             input[..length].copy_from_slice(&samples[..length]);
         }
+        self.run(length, buffers);
+        if let Some(first) = buffers.outputs.first() {
+            for (sample, out) in samples.iter_mut().zip(first.iter()) {
+                *sample = if out.is_finite() { *out } else { 0.0 };
+            }
+        }
+        self.busy.store(false, Ordering::Release);
+        false
+    }
+
+    /// Empties it of what it heard: run on silence for the lag and the tail
+    /// it says it has and [`LAG_MARGIN`]. It isn't stopped and started,
+    /// which plug-ins expect on their editor's thread, not beside it. False
+    /// if `until` came first: the next call goes on. Only for the
+    /// microphone that has it.
+    fn silence(&self, buffers: &mut Buffers, until: Instant) -> bool {
+        if self.heard.swap(false, Ordering::Relaxed) {
+            let owed = self.lag() + self.tail.load(Ordering::Relaxed) + LAG_MARGIN as u64;
+            self.owed.store(owed, Ordering::Relaxed);
+        }
+        let mut owed = self.owed.load(Ordering::Relaxed);
+        while owed > 0 {
+            for input in &mut buffers.inputs {
+                input.fill(0.0);
+            }
+            self.run(MAX_BLOCK, buffers);
+            owed = owed.saturating_sub(MAX_BLOCK as u64);
+            self.owed.store(owed, Ordering::Relaxed);
+            if owed > 0 && Instant::now() >= until {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Runs the first `length` samples of its inputs into its outputs.
+    fn run(&self, length: usize, buffers: &mut Buffers) {
         for output in &mut buffers.outputs {
             output[..length].fill(0.0);
         }
@@ -413,13 +526,6 @@ impl Plugin {
                 );
             }
         }
-        if let Some(first) = buffers.outputs.first() {
-            for (sample, out) in samples.iter_mut().zip(first.iter()) {
-                *sample = if out.is_finite() { *out } else { 0.0 };
-            }
-        }
-        self.busy.store(false, Ordering::Release);
-        true
     }
 
     /// Its inputs' and outputs' buffers, for one microphone.
@@ -434,6 +540,7 @@ impl Plugin {
             outputs: vec![vec![0.0; MAX_BLOCK]; outputs],
             input_at: Vec::with_capacity(inputs),
             output_at: Vec::with_capacity(outputs),
+            waited: 0,
         }
     }
 }
@@ -456,6 +563,21 @@ struct Buffers {
     outputs: Vec<Vec<f32>>,
     input_at: Vec<*const f32>,
     output_at: Vec<*mut f32>,
+    /// Blocks in a row another microphone had the effect.
+    waited: u32,
+}
+
+impl Buffers {
+    /// Another microphone has the effect: the voice without it isn't sent
+    /// in a call, for [`MOST_WAITED`] blocks. False when it passes as it is.
+    fn waits(&mut self, samples: &mut [f32], call: u64) -> bool {
+        self.waited = self.waited.saturating_add(1);
+        let waits = call != 0 && self.waited <= MOST_WAITED;
+        if waits {
+            samples.fill(0.0);
+        }
+        waits
+    }
 }
 
 /// The effect BACKCORD hosts, as the effects ask it.
@@ -522,6 +644,8 @@ static FOLDER: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// compare with theirs at each block.
 static CHAIN: Mutex<Vec<Arc<Plugin>>> = Mutex::new(Vec::new());
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// The number the next call's microphone has as a plug-in's owner.
+static NEXT_CALL: AtomicU64 = AtomicU64::new(1);
 
 fn chain() -> std::sync::MutexGuard<'static, Vec<Arc<Plugin>>> {
     CHAIN
@@ -620,46 +744,114 @@ pub fn find(path: &str) -> Option<Arc<Plugin>> {
     chain().iter().find(|plugin| plugin.path == path).cloned()
 }
 
-/// One microphone's run through the chain, made on its thread.
+/// One microphone's run through the chain, made on its thread: the input
+/// test's by default.
 #[derive(Default)]
 pub struct Chain {
     seen: u64,
     slots: Vec<(Arc<Plugin>, Buffers)>,
     samples: Vec<f32>,
+    /// Its number as a plug-in's owner, 0 for the input test's.
+    call: u64,
+    /// Keeps the plug-ins a test gave it.
+    #[cfg(test)]
+    fixed: bool,
+}
+
+/// Muted: its plug-ins are silenced at once, so the unmute needn't wait,
+/// and left to the others.
+impl Drop for Chain {
+    fn drop(&mut self) {
+        if self.call == 0 {
+            return;
+        }
+        let until = Instant::now() + SILENCED_AT_MUTE;
+        for (plugin, buffers) in &mut self.slots {
+            if plugin.owner.load(Ordering::Acquire) == self.call {
+                plugin.silence(buffers, until);
+                plugin.owner.store(0, Ordering::Release);
+            }
+        }
+    }
 }
 
 impl Chain {
-    /// Runs a block of the microphone through each plug-in in the chain
-    /// that isn't skipped, in place. With none, it costs a load.
-    pub fn process(&mut self, block: &mut [i16]) {
-        let generation = GENERATION.load(Ordering::Acquire);
-        if generation != self.seen {
-            self.seen = generation;
-            let plugins = chain().clone();
-            self.slots = plugins
-                .into_iter()
-                .map(|plugin| {
-                    let buffers = plugin.buffers();
-                    (plugin, buffers)
-                })
-                .collect();
+    /// A call's microphone's, from an unmute to the mute, when it's dropped.
+    pub fn for_call() -> Self {
+        Self {
+            seen: 0,
+            slots: Vec::new(),
+            samples: Vec::new(),
+            call: NEXT_CALL.fetch_add(1, Ordering::Relaxed),
+            #[cfg(test)]
+            fixed: false,
         }
-        if self.slots.is_empty() {
+    }
+
+    /// Takes up the chain as it's set now, if it changed.
+    fn refresh(&mut self) {
+        #[cfg(test)]
+        if self.fixed {
             return;
         }
+        let generation = GENERATION.load(Ordering::Acquire);
+        if generation == self.seen {
+            return;
+        }
+        self.seen = generation;
+        let plugins = chain().clone();
+        let slots = plugins
+            .into_iter()
+            .map(|plugin| {
+                let buffers = plugin.buffers();
+                (plugin, buffers)
+            })
+            .collect();
+        for (plugin, _) in std::mem::replace(&mut self.slots, slots) {
+            let stays = self
+                .slots
+                .iter()
+                .any(|(kept, _)| Arc::ptr_eq(kept, &plugin));
+            if self.call != 0 && !stays && plugin.owner.load(Ordering::Acquire) == self.call {
+                plugin.owner.store(0, Ordering::Release);
+            }
+        }
+    }
+
+    /// How late its plug-ins that aren't skipped give the voice, in whole
+    /// blocks, as they say.
+    pub(crate) fn lag(&self) -> u32 {
+        let running = self.slots.iter().map(|(plugin, _)| plugin);
+        let samples: u64 = running
+            .filter(|plugin| !plugin.bypass.load(Ordering::Relaxed))
+            .map(|plugin| plugin.lag())
+            .sum();
+        samples.div_ceil(MAX_BLOCK as u64) as u32
+    }
+
+    /// Runs a block of the microphone through each plug-in in the chain
+    /// that isn't skipped, in place. With none, it costs a load. True if it
+    /// made silence of it, for a plug-in the call hasn't got yet.
+    pub fn process(&mut self, block: &mut [i16]) -> bool {
+        self.refresh();
+        if self.slots.is_empty() {
+            return false;
+        }
+        let mut silenced = false;
         self.samples.clear();
         self.samples
             .extend(block.iter().map(|sample| f32::from(*sample) / 32768.0));
         for chunk in self.samples.chunks_mut(MAX_BLOCK) {
             for (plugin, buffers) in &mut self.slots {
                 if !plugin.bypass.load(Ordering::Relaxed) {
-                    plugin.process(chunk, buffers);
+                    silenced |= plugin.process(chunk, buffers, self.call);
                 }
             }
         }
         for (sample, value) in block.iter_mut().zip(&self.samples) {
             *sample = (value * 32768.0).clamp(-32768.0, 32767.0) as i16;
         }
+        silenced
     }
 }
 
@@ -720,6 +912,7 @@ mod editor {
             .spawn(move || {
                 run(&plugin);
                 plugin.editor.store(false, Ordering::Release);
+                plugin.note_tail();
                 plugin.save();
             })
             .map(drop)
@@ -905,7 +1098,7 @@ mod editor {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A test effect: halves what it's given, with one parameter, the gain.
@@ -1046,6 +1239,163 @@ mod tests {
         let mut block = [1000i16; 480];
         microphone.process(&mut block);
         assert_eq!(block[0], 1000, "an empty chain leaves the voice alone");
+    }
+
+    /// What the Laggard's lag is, in samples: 300 ms.
+    const LAG: usize = 14_400;
+
+    /// A test effect that gives its sound back 300 ms later.
+    #[repr(C)]
+    struct Laggard {
+        effect: AEffect,
+        held: Vec<f32>,
+        at: usize,
+    }
+
+    unsafe extern "C" fn laggard_process(
+        effect: *mut AEffect,
+        inputs: *const *const f32,
+        outputs: *mut *mut f32,
+        frames: i32,
+    ) {
+        // SAFETY: the test's effect is the first field of a Laggard, run by
+        // one microphone at a time.
+        let laggard = unsafe { &mut *effect.cast::<Laggard>() };
+        for index in 0..frames as usize {
+            // SAFETY: the host gives each buffer `frames` long.
+            unsafe {
+                *(*outputs).add(index) = laggard.held[laggard.at];
+                laggard.held[laggard.at] = *(*inputs).add(index);
+            }
+            laggard.at = (laggard.at + 1) % LAG;
+        }
+    }
+
+    /// One that says its lag.
+    unsafe extern "C" fn laggard_main(host_callback: HostCallback) -> *mut AEffect {
+        // SAFETY: called as the host calls it; the Halver it gives is leaked,
+        // and its header, plain values, is copied.
+        let mut effect = unsafe { std::ptr::read(halver_main(host_callback)) };
+        effect.num_params = 0;
+        effect.initial_delay = LAG as i32;
+        effect.process_replacing = Some(laggard_process);
+        std::ptr::from_mut(Box::leak(Box::new(Laggard {
+            effect,
+            held: vec![0.0; LAG],
+            at: 0,
+        })))
+        .cast()
+    }
+
+    /// One that says it has none.
+    unsafe extern "C" fn lying_laggard_main(host_callback: HostCallback) -> *mut AEffect {
+        // SAFETY: as above.
+        unsafe {
+            let effect = laggard_main(host_callback);
+            (*effect).initial_delay = 0;
+            effect
+        }
+    }
+
+    /// A microphone through `plugin` alone, whatever the other tests set.
+    fn through(plugin: &Arc<Plugin>, mut chain: Chain) -> Chain {
+        chain.slots = vec![(plugin.clone(), plugin.buffers())];
+        chain.fixed = true;
+        chain
+    }
+
+    /// A plug-in 300 ms late, for the microphone's own tests.
+    pub(crate) fn laggard() -> Arc<Plugin> {
+        Arc::new(Plugin::start(laggard_main, None, "/test/Laggard.dll").unwrap())
+    }
+
+    /// A call's microphone through `plugin` alone.
+    pub(crate) fn call_through(plugin: &Arc<Plugin>) -> Chain {
+        through(plugin, Chain::for_call())
+    }
+
+    /// The loudest of what `blocks` blocks at `level` come out as.
+    fn loudest(chain: &mut Chain, level: i16, blocks: usize) -> i16 {
+        (0..blocks)
+            .map(|_| {
+                let mut block = [level; MAX_BLOCK];
+                chain.process(&mut block);
+                block.into_iter().max().unwrap()
+            })
+            .max()
+            .unwrap()
+    }
+
+    #[test]
+    fn nothing_from_before_an_unmute_comes_out_of_a_slow_plugin() {
+        for main in [laggard_main as Entry, lying_laggard_main] {
+            let plugin = Arc::new(Plugin::start(main, None, "/test/Laggard.dll").unwrap());
+            let mut call = through(&plugin, Chain::for_call());
+            assert_eq!(loudest(&mut call, 10_000, 30), 0, "300 ms late");
+            assert_eq!(loudest(&mut call, 10_000, 30), 10_000);
+            // Muted, and unmuted at once.
+            drop(call);
+            let mut call = through(&plugin, Chain::for_call());
+            assert_eq!(loudest(&mut call, 5_000, 30), 0, "nothing from before");
+            assert_eq!(loudest(&mut call, 5_000, 30), 5_000, "then the voice");
+            // Skipped as it's muted, and back for the next call.
+            plugin.bypass.store(true, Ordering::Relaxed);
+            assert_eq!(loudest(&mut call, 5_000, 1), 5_000);
+            drop(call);
+            plugin.bypass.store(false, Ordering::Relaxed);
+            let mut call = through(&plugin, Chain::for_call());
+            assert_eq!(loudest(&mut call, 1_000, 30), 0);
+        }
+    }
+
+    /// The call before still has the plug-in, as while it silences it: the
+    /// next is silent, not heard without its effects.
+    #[test]
+    fn a_call_waits_in_silence_for_a_plugin_another_has() {
+        let plugin = laggard();
+        let mut before = call_through(&plugin);
+        loudest(&mut before, 10_000, 31);
+        let mut next = call_through(&plugin);
+        assert_eq!(loudest(&mut next, 5_000, 20), 0);
+        drop(before);
+        assert_eq!(loudest(&mut next, 5_000, 30), 0);
+        assert_eq!(loudest(&mut next, 5_000, 1), 5_000);
+        // One that's never let go of doesn't silence a call for ever.
+        let mut other = call_through(&plugin);
+        assert_eq!(loudest(&mut other, 5_000, MOST_WAITED as usize), 0);
+        assert_eq!(loudest(&mut other, 5_000, 1), 5_000);
+    }
+
+    #[test]
+    fn the_input_test_never_gets_into_a_call() {
+        let plugin = Arc::new(Plugin::start(laggard_main, None, "/test/Laggard.dll").unwrap());
+        // The test runs while muted, and goes on after the unmute.
+        let mut test = through(&plugin, Chain::default());
+        assert_eq!(loudest(&mut test, 10_000, 31), 10_000);
+        let mut call = through(&plugin, Chain::for_call());
+        for index in 0..60 {
+            let heard = loudest(&mut call, 5_000, 1);
+            assert_eq!(heard, if index < 30 { 0 } else { 5_000 }, "{index}");
+            assert_eq!(loudest(&mut test, 9_000, 1), 9_000, "passed over");
+        }
+        // Muted again, the test has it back, emptied.
+        drop(call);
+        assert_eq!(loudest(&mut test, 9_000, 30), 0);
+        assert_eq!(loudest(&mut test, 9_000, 1), 9_000);
+    }
+
+    #[test]
+    fn a_plugin_too_slow_to_silence_at_once_is_silenced_in_turns() {
+        let plugin = Arc::new(Plugin::start(laggard_main, None, "/test/Laggard.dll").unwrap());
+        let mut test = through(&plugin, Chain::default());
+        loudest(&mut test, 10_000, 30);
+        let mut buffers = plugin.buffers();
+        // Out of time after each block.
+        let turns = (1..)
+            .find(|_| plugin.silence(&mut buffers, Instant::now()))
+            .unwrap();
+        assert_eq!(turns, (LAG + LAG_MARGIN as usize).div_ceil(MAX_BLOCK));
+        assert_eq!(loudest(&mut test, 0, 30), 0);
     }
 
     /// As the Halver, but an instrument, which isn't hosted.

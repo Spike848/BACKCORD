@@ -197,6 +197,7 @@ impl Call {
             buffer: input.buffer,
             playing: playing.clone(),
             dropped: input.dropped,
+            late: input.late,
         });
         Track(playing)
     }
@@ -307,6 +308,7 @@ impl Track {
 pub struct Input {
     buffer: Arc<Mutex<VecDeque<f32>>>,
     dropped: Arc<AtomicU64>,
+    late: Arc<AtomicU64>,
 }
 
 /// Where BACKCORD writes the processed microphone, as mono f32 at 48 kHz.
@@ -315,26 +317,37 @@ pub struct Microphone {
     buffer: Arc<Mutex<VecDeque<f32>>>,
     /// Samples dropped as too old, for the call's log.
     dropped: Arc<AtomicU64>,
+    /// See [`Self::set_late`].
+    late: Arc<AtomicU64>,
 }
 
 /// At most this much microphone audio waits to be sent; older audio is dropped
-/// so a stall never turns into lasting delay. It leaves room for the 100 ms
-/// BACKCORD sends from just before its voice gate opens.
+/// so a stall never turns into lasting delay. It leaves room for what
+/// BACKCORD sends from before its voice gate opens: 100 ms, or up to 220 ms
+/// right after unmuting.
 const MICROPHONE_BACKLOG: usize = SAMPLE_RATE as usize / 4;
 
 impl Microphone {
     pub fn push(&self, samples: &[f32]) {
         let mut buffer = lock(&self.buffer);
-        buffer.extend(samples);
-        let excess = buffer.len().saturating_sub(MICROPHONE_BACKLOG);
+        let excess = (buffer.len() + samples.len()).saturating_sub(MICROPHONE_BACKLOG);
+        // Dropped first, so it never outgrows the room it was made with.
+        let old = excess.min(buffer.len());
+        buffer.drain(..old);
+        buffer.extend(&samples[excess - old..]);
         if excess > 0 {
-            buffer.drain(..excess);
             self.dropped.fetch_add(excess as u64, Ordering::Relaxed);
         }
     }
 
     pub fn clear(&self) {
         lock(&self.buffer).clear();
+    }
+
+    /// Says how many of the samples waiting the writer is still to catch up
+    /// on, by writing fewer: the call doesn't cut that delay too.
+    pub fn set_late(&self, samples: usize) {
+        self.late.store(samples as u64, Ordering::Relaxed);
     }
 }
 
@@ -345,12 +358,18 @@ pub fn live_microphone() -> (Microphone, Input) {
     let buffer: Arc<Mutex<VecDeque<f32>>> =
         Arc::new(Mutex::new(VecDeque::with_capacity(MICROPHONE_BACKLOG)));
     let dropped = Arc::new(AtomicU64::new(0));
+    let late = Arc::new(AtomicU64::new(0));
     (
         Microphone {
             buffer: buffer.clone(),
             dropped: dropped.clone(),
+            late: late.clone(),
         },
-        Input { buffer, dropped },
+        Input {
+            buffer,
+            dropped,
+            late,
+        },
     )
 }
 
@@ -361,10 +380,12 @@ mod tests {
     #[test]
     fn backlog_keeps_the_newest_audio() {
         let (microphone, input) = live_microphone();
+        let room = lock(&input.buffer).capacity();
         microphone.push(&vec![0.0; MICROPHONE_BACKLOG]);
         microphone.push(&[1.0]);
         let buffer = lock(&input.buffer);
         assert_eq!(buffer.len(), MICROPHONE_BACKLOG);
+        assert_eq!(buffer.capacity(), room, "no more memory on its thread");
         assert_eq!(buffer.back(), Some(&1.0));
     }
 

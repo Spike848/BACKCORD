@@ -104,7 +104,19 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     {
         return screen;
     }
-    let mut chat = column(crate::forum::post_bar_view(app.ctx()))
+    // Password Protect: a locked place shows its lock in place of its
+    // messages; and an age or spoiler gate shows alone, without the post's
+    // buttons over it.
+    let lock = crate::look_more::lock_view(app);
+    let gate = match lock {
+        Some(_) => None,
+        None => crate::age_gate::view(app.ctx()),
+    };
+    let asks = lock.is_some() || gate.is_some();
+    let post_bar = (!asks)
+        .then(|| crate::forum::post_bar_view(app.ctx()))
+        .flatten();
+    let mut chat = column(post_bar)
         .extend(crate::banners::view(app.ctx()))
         .width(Length::Fill)
         .height(Length::Fill);
@@ -113,10 +125,9 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
         chat = chat.push(call);
     }
     let mut composer = None;
-    // Password Protect: a locked place shows its lock in place of its messages.
-    let chat = if let Some(lock) = crate::look_more::lock_view(app) {
+    let chat = if let Some(lock) = lock {
         chat.push(lock)
-    } else if let Some(gate) = crate::age_gate::view(app.ctx()) {
+    } else if let Some(gate) = gate {
         chat.push(gate)
     } else if let Some(forum) = crate::forum::view(app.ctx()) {
         chat.push(forum)

@@ -443,7 +443,7 @@ async fn knows_when_voice_channels_calls_started() {
 /// @everyone, which
 /// STAGE_INSTANCE_CREATE tells, becoming a speaker; she edits and ends it;
 /// someone in the audience raises a hand, she invites them, and moves them
-/// back; invited herself, she says yes or no.
+/// back, and dismisses their next request; invited herself, she says yes or no.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn runs_a_stage() {
@@ -531,6 +531,25 @@ async fn runs_a_stage() {
     })
     .await;
 
+    // A hand raised again and dismissed: she stays in the audience.
+    post_control(
+        server,
+        "/_control/stage-audience",
+        &format!(r#"{{"user": "{carol}", "hand": true}}"#),
+    );
+    snapshot_where(discord, |snapshot| {
+        person(snapshot).is_some_and(|carol| carol.suppressed && carol.requested_to_speak.is_some())
+    })
+    .await;
+    discord
+        .set_speaker(guild, hall, carol, false)
+        .await
+        .unwrap();
+    snapshot_where(discord, |snapshot| {
+        person(snapshot).is_some_and(|carol| carol.suppressed && carol.requested_to_speak.is_none())
+    })
+    .await;
+
     // To the audience and back: a hand raised, lowered, an invitation
     // declined and one accepted.
     discord.move_to_audience(guild, hall).await.unwrap();
@@ -562,7 +581,9 @@ async fn runs_a_stage() {
         .collect();
     assert_eq!(
         users,
-        ["@me", carol, carol, "@me", "@me", "@me", "@me", "@me"]
+        [
+            "@me", carol, carol, carol, "@me", "@me", "@me", "@me", "@me"
+        ]
     );
 
     discord.end_stage(hall).await.unwrap();

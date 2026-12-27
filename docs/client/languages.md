@@ -30,7 +30,9 @@ memory. As BACKCORD starts, the shown language's are made on a thread
 a restart. A partial file is left out of the program: only tests have it.
 
 A line that's missing shows in English, alone or in a template's place, so
-a label added to the code never breaks a language that hasn't got it yet.
+a label added to the code never breaks a language that hasn't got it yet. A
+whole sentence without a line stays in English to its end: "{} or {}" and the
+like join names and counts, not its parts.
 
 ## A table
 
@@ -50,7 +52,9 @@ lists the forms, and the count in that place picks one:
 The forms go in the order `Language::form` counts them: one, then other.
 French's one is anything under two, Spanish's exactly 1. A language with
 more forms, such as Polish, lists more and gets its rule in
-`Language::form`. With no number in that place, the last form shows. The
+`Language::form`. Italian's lines do the same where the code has only the key
+for several ("{} uses left"), and `i18n.one.tsv` beside the table does it for
+English, read only for a text with a 1 to count. With no number in that place, the last form shows. The
 count itself has its thousands as `Language::thousands` says: 1,234 is 1.234
 in Italian, 1234 in Spanish, and 1 234 in French, with a space that doesn't
 break.

@@ -762,8 +762,9 @@ fn channel_invites(
     room: String,
     revoke: Option<String>,
 ) {
-    let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
-    let Some((discord, channel)) = discord.ok().zip(channel) else {
+    let place = discord::parse_room(&room)
+        .map(|(guild, channel)| (discord::server_id(guild), channel.to_owned()));
+    let Some((discord, (server, channel))) = discord.ok().zip(place) else {
         let _ = events.send(Event::ChannelInvitesLoaded {
             room,
             result: Err(discord.err().unwrap_or(NOT_DISCORD).to_owned()),
@@ -782,6 +783,14 @@ fn channel_invites(
                 }),
             None => Ok(()),
         };
+        // It goes from the list even when Discord then doesn't list them.
+        if let (Ok(()), Some(code)) = (&revoked, revoke) {
+            let _ = events.send(Event::InviteRevoked {
+                server,
+                code,
+                result: Ok(()),
+            });
+        }
         let result = match revoked {
             Ok(()) => discord
                 .channel_invites(&channel)

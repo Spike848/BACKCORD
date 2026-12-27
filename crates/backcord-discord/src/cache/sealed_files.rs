@@ -29,6 +29,19 @@ pub(super) fn delete_mine_held(file: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Deletes `owner`'s `file`, wherever its files are by now; one that couldn't
+/// be read when it was wanted stays.
+pub(super) fn delete_for(file: &Path, owner: &Owner) {
+    let _swapping = lock(&SWAPPING);
+    if owner.forgotten() {
+        return;
+    }
+    let (place, login) = place_for(file, owner);
+    if !unread(&place) && sealed::owner(&place).is_ok_and(|whose| whose == login) {
+        delete_kept(&place);
+    }
+}
+
 /// Moves `from` to `to`, making its folder first; whether it did.
 pub(super) fn move_file(from: &Path, to: &Path) -> bool {
     if let Some(folder) = to.parent()

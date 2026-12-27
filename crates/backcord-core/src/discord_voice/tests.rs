@@ -179,6 +179,36 @@ fn the_audience_and_the_invited_are_silenced() {
     assert!(!silenced(&snapshot, "14", "1"), "elsewhere");
 }
 
+/// Becoming a speaker, or moved out of the audience, opens no microphone:
+/// one unmuted before, or to be unmuted by undeafening, is muted first.
+#[test]
+fn out_of_a_stages_audience_the_microphone_stays_closed() {
+    let mut state = State {
+        muted: false,
+        ..State::default()
+    };
+    assert!(stay_muted(&mut state) && state.muted);
+    assert!(!stay_muted(&mut state), "muted already");
+    state.deafened = true;
+    state.unmute_on_undeafen = true;
+    assert!(stay_muted(&mut state));
+    silence_joining(&mut state, &Command::Deafen(false));
+    assert!(state.muted, "undeafening opens nothing");
+
+    let mut snapshot = Snapshot::default();
+    assert!(!is_stage(&snapshot, "13"));
+    let mut server = backcord_discord::ready::Server::default();
+    server
+        .voice_channels
+        .push(backcord_discord::ready::Channel {
+            id: "13".into(),
+            stage: true,
+            ..Default::default()
+        });
+    snapshot.servers = vec![server.into()];
+    assert!(is_stage(&snapshot, "13") && !is_stage(&snapshot, "14"));
+}
+
 /// A sound Discord refuses after this account deafened doesn't go through
 /// the microphone instead.
 #[test]

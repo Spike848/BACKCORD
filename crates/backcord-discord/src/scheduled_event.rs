@@ -262,21 +262,38 @@ const DAILY: u64 = 3;
 const WEEKDAYS: [u8; 5] = [0, 1, 2, 3, 4];
 const WEEKENDS: [u8; 2] = [5, 6];
 
+/// A set of weekdays `shift` days on, in the order Discord takes them.
+fn shifted(set: &[u8], shift: i8) -> impl Iterator<Item = u8> + '_ {
+    set.iter()
+        .map(move |&day| (day + 7).wrapping_add_signed(shift) % 7)
+}
+
 impl Repeat {
-    /// How an event's `recurrence_rule` repeats.
-    pub fn parse(rule: &Value) -> Self {
+    /// How an event's `recurrence_rule` repeats, and for one on weekdays or
+    /// weekends, how many days its rule's calendar (UTC) is ahead of the
+    /// one it was made on: -1, 0 or 1.
+    pub fn parse(rule: &Value) -> (Self, i8) {
         let days: Vec<u64> = rule["by_weekday"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_u64)
             .collect();
-        let is = |set: &[u8]| {
-            days.iter()
-                .copied()
-                .eq(set.iter().map(|&day| u64::from(day)))
+        let shift = |set: &[u8]| {
+            [0, -1, 1]
+                .into_iter()
+                .find(|&shift| days.iter().copied().eq(shifted(set, shift).map(u64::from)))
         };
-        match (
+        if rule["frequency"].as_u64() == Some(DAILY) {
+            return if let Some(shift) = shift(&WEEKDAYS) {
+                (Self::Weekdays, shift)
+            } else if let Some(shift) = shift(&WEEKENDS) {
+                (Self::Weekends, shift)
+            } else {
+                (Self::Daily, 0)
+            };
+        }
+        let repeat = match (
             rule["frequency"].as_u64(),
             rule["interval"].as_u64().unwrap_or(1),
         ) {
@@ -284,18 +301,21 @@ impl Repeat {
             (Some(WEEKLY), _) => Self::Weekly,
             (Some(MONTHLY), _) => Self::Monthly,
             (Some(YEARLY), _) => Self::Yearly,
-            (Some(DAILY), _) if is(&WEEKDAYS) => Self::Weekdays,
-            (Some(DAILY), _) if is(&WEEKENDS) => Self::Weekends,
-            (Some(DAILY), _) => Self::Daily,
             _ => Self::Never,
-        }
+        };
+        (repeat, 0)
     }
 
     /// The `recurrence_rule` of an event starting at `start` (Discord's
     /// ISO 8601 time) on `day`, as the person's calendar has it; null for
-    /// one that doesn't repeat.
+    /// one that doesn't repeat. Its days are UTC's, as its start is: near
+    /// midnight that is the day before or after the person's.
     pub fn rule(self, start: &str, day: chrono::NaiveDate) -> Value {
         use chrono::Datelike;
+        let own = day;
+        let day = chrono::DateTime::parse_from_rfc3339(start)
+            .map_or(own, |start| start.naive_utc().date());
+        let shift = i8::try_from((day - own).num_days().clamp(-1, 1)).unwrap_or(0);
         let weekday = day.weekday().num_days_from_monday();
         let (frequency, interval) = match self {
             Self::Never => return Value::Null,
@@ -307,8 +327,8 @@ impl Repeat {
         };
         let by_weekday = match self {
             Self::Weekly | Self::EveryOtherWeek => serde_json::json!([weekday]),
-            Self::Weekdays => serde_json::json!(WEEKDAYS),
-            Self::Weekends => serde_json::json!(WEEKENDS),
+            Self::Weekdays => serde_json::json!(shifted(&WEEKDAYS, shift).collect::<Vec<_>>()),
+            Self::Weekends => serde_json::json!(shifted(&WEEKENDS, shift).collect::<Vec<_>>()),
             _ => Value::Null,
         };
         let yearly = self == Self::Yearly;
@@ -491,6 +511,39 @@ mod tests {
         assert_eq!(body["image"], "data:image/png;base64,AA==");
     }
 
+    /// Discord keeps an event's start and its rule's days in UTC: with the
+    /// person's own weekday, one at half past midnight in Rome would come
+    /// back a day late.
+    #[test]
+    fn a_repeat_near_midnight_is_on_utcs_day() {
+        // Tuesday the 10th at 00:30 in Rome, and Monday the 9th at 20:00 in
+        // New York.
+        let date = |day| chrono::NaiveDate::from_ymd_opt(2030, 12, day).unwrap();
+        let (rome, york) = ("2030-12-09T23:30:00Z", "2030-12-10T01:00:00Z");
+        let days = |repeat: Repeat, start, day| repeat.rule(start, day)["by_weekday"].clone();
+        assert_eq!(days(Repeat::Weekly, rome, date(10)), json!([0]));
+        assert_eq!(days(Repeat::EveryOtherWeek, york, date(9)), json!([1]));
+        assert_eq!(
+            Repeat::Monthly.rule(rome, date(10))["by_n_weekday"],
+            json!([{"n": 2, "day": 0}])
+        );
+        assert_eq!(
+            Repeat::Yearly.rule(rome, date(10))["by_month_day"],
+            json!([9])
+        );
+        // The sets Discord takes, and what each reads back as.
+        for (repeat, start, day, set, shift) in [
+            (Repeat::Weekdays, rome, 10, json!([6, 0, 1, 2, 3]), -1),
+            (Repeat::Weekends, rome, 10, json!([4, 5]), -1),
+            (Repeat::Weekdays, york, 9, json!([1, 2, 3, 4, 5]), 1),
+            (Repeat::Weekends, york, 9, json!([6, 0]), 1),
+        ] {
+            let rule = repeat.rule(start, date(day));
+            assert_eq!(rule["by_weekday"], set);
+            assert_eq!(Repeat::parse(&rule), (repeat, shift));
+        }
+    }
+
     #[test]
     fn a_repeat_becomes_discords_rule_and_back() {
         // Tuesday the 10th of December 2030, the second in its month.
@@ -523,7 +576,7 @@ mod tests {
             Repeat::Weekdays,
             Repeat::Weekends,
         ] {
-            assert_eq!(Repeat::parse(&repeat.rule(start, day)), repeat);
+            assert_eq!(Repeat::parse(&repeat.rule(start, day)), (repeat, 0));
         }
     }
 

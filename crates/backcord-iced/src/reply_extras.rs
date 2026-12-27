@@ -581,7 +581,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     // was written there since.
                     let state = app.client.state();
                     let empty = state.draft_in(&room).trim().is_empty();
-                    if empty && state.selected.as_deref() == Some(room.as_str()) {
+                    // With a command being written there, the composer is its
+                    // option's: the text waits as the draft behind it.
+                    if empty
+                        && state.selected.as_deref() == Some(room.as_str())
+                        && state.command_draft().is_none()
+                    {
                         let caret = written.len();
                         crate::composer::replace_text(app, Writing::Draft, written, caret);
                     } else if empty {

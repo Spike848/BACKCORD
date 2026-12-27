@@ -270,7 +270,9 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   of them. It, `discord-private-bookmarks.json` and the scheduled messages
   are written off the window's thread (`cache/soon.rs`), for the login and
   with the key of when they changed, tried again until they are, and as
-  BACKCORD closes; a notice says so once when one can't be, or when
+  BACKCORD closes. The bookmarks' two are read off it too
+  (`DiscordCommand::KeptBookmarks`, `KeptShelf`), again when one changes
+  meanwhile. A notice says so once when one can't be written, or when
   the account was signed out of first and the change is lost. While another
   BACKCORD changes the bookmarks' files, a change waits, but for the last
   write.
@@ -1280,33 +1282,54 @@ composer offers the slash commands:
 
 - Typing `/` at the start of a channel's composer opens the picker over it,
   as Discord's does. It lists the slash commands the person may use there, a
-  subcommand as its own row, as `config set`, in the index's order, each with
-  its app's icon and name, and narrows them as a word of the name is typed,
-  or as a name with a subcommand's is, as `config s`. Up and Down choose,
-  Tab, Enter or a click picks, and Escape closes it until the `/` goes, also
-  while it says the commands are coming or that none match. A
-  command's whole name and a space picks it, as in Discord's client, what
-  follows going to its first option; text that names no command goes as a
-  message. A command written whole before they came is picked as they do.
+  subcommand as its own row, as `config set`, in sections: Frequently Used,
+  each app's in the index's order, then Built-In, a rail of their icons
+  beside it. Typing narrows them to one list, the closest first: by a word
+  of the name, a name with a subcommand's, as `config s`, or, last and from
+  two letters on, the app's name. Up, Down, Page Up, Page Down and the
+  pointer choose, Tab, Enter or a click picks, and Escape closes it until
+  the `/` goes, also while it says the commands are coming or that none
+  match. A command's whole name and a space picks it, as in Discord's
+  client; what follows, as in a command pasted whole, goes to each option it
+  names (`city: Rome room: 4`), or else to the first; text that names no
+  command goes as a message. A command written whole before they came is picked as they do.
   Enter sends nothing while the room's commands are still coming,
   and Up doesn't edit the last message while the picker or a command is
   open.
 - With nothing typed after the `/`, the five commands used most lately
-  come first, as Discord's "Frequently Used": the account's
+  come first, and in their app's section too, as Discord's "Frequently
+  Used": the account's
   `FrecencyUserSettings.application_command_frecency` (field 7 of the
   second settings protobuf, keyed by the command's id, which a subcommand's
   name or a server's id may follow; a command's keys count together),
   fetched the first time the picker opens and followed in
   USER_SETTINGS_PROTO_UPDATE, ranked as places are. A command sent here
-  counts at once, for this session; BACKCORD doesn't write the counts back.
-- A picked command shows as pills over the composer, one for each option,
-  each as wide as its name, value and error up to the composer's width,
+  counts at once, and the last 200 are kept on this device by account
+  (`command_uses` in `layout.json`); BACKCORD doesn't write the counts back.
+- A picked command shows as pills over the composer, one for each required
+  option and each optional one added, then "+N more" for the rest: there the
+  list offers them, by name as typed, and a name with a colon adds it. Enter
+  runs the command from there while nothing is typed or lit. Each pill is as wide as its name, value and error up to the composer's width,
   wrapping onto more rows as needed, and the composer's text writes the
   focused one. Tab and Shift+Tab move
-  between them, as does a click on a pill. Escape stops writing the command,
-  and Backspace in an empty first option puts its name back to pick again.
+  between them, as does a click on a pill. Escape closes the list, the options
+  to add too, then stops writing the command.
+  Backspace in an empty option takes its file off, then an optional option
+  itself, and goes to the one before; in the first it puts the command's name
+  back to pick again. Each channel keeps the command half written in it while
+  BACKCORD runs, up to 16.
   The `/word` typed to find it isn't kept as a draft, and neither is what an
-  option holds. A draft that comes meanwhile doesn't touch it; a message
+  option holds: the room's draft is a message's only, waits behind the
+  command (one written with the thread beside, say) and shows once it's gone.
+  A draft starting with `/` is read again as its channel opens or as it comes
+  from the disk, asking for the commands, so Enter doesn't post one written
+  while they loaded. A thread or conversation beside has no list yet, unlike
+  Discord's: Enter there on what starts as a command does, or may while the
+  commands load, sends nothing, and a notice offers Open in full
+  (`holds_beside`); paths, built-in commands and other text go. A message
+  waiting behind a command another takes the place of (Use Command, Bot
+  Commands) comes back once that one is picked, sent or deleted
+  (`settle_behind`). A message
   that comes back to the composer (Undo Send, Edit on one that didn't go)
   takes its place. A name two apps share, with a space, picks the one
   listed first.
@@ -1328,13 +1351,15 @@ composer offers the slash commands:
   only"), so Enter runs the command only when each option passes them:
   required options filled, whole numbers and numbers within `min_value` and
   `max_value`, text within `min_length` and `max_length`, a choice's name or
-  a known person, role or channel. Until then each wrong pill says why in red,
-  and the first takes the composer. The wording is BACKCORD's; Discord's isn't
+  a known person, role or channel. Until then each wrong pill says why in the
+  theme's danger ink, its edge as any other's, and the first takes the
+  composer. The wording is BACKCORD's; Discord's isn't
   documented.
 
 ### Built-in commands
 
-Discord's own commands follow the apps' in the picker, with Discord's
+Discord's own commands follow the apps' in the picker (as text is typed,
+those of an equal fit), with Discord's
 descriptions, each labelled "Built-In" where an app's name would be, and
 the heading says BUILT-IN when only they fit: `/shrug`, `/tableflip`,
 `/unflip`, `/tts`, `/me`, `/spoiler` and `/nick`
@@ -1463,9 +1488,16 @@ who used which command, as Discord's client heads one:
   message the button updated, which names itself there, quotes nothing.
 
 Clicking the name opens the person's card. Clicking a slash command in a
-channel's timeline, where one may write, writes `/` and its name in the
-composer, as typing it
-would, so the picker offers it again; subcommands are left for the picker.
+channel's timeline, where one may write, opens a menu on what it was used
+with: each option's name and value, asked of Discord then, once a message
+(`GET /channels/{id}/messages/{id}/interaction-data`, docs.discord.food, "Get
+Message Interaction Data"). A role given to an option that takes people and
+roles is named from the server's roles, and a file by its name only if
+Discord sends it (`resolved`, which those docs don't list for this answer),
+else by its id. Its Use Command writes `/` and the name in the
+composer, as typing it would, a command half written there making way once
+Clear is chosen, so the picker offers it again; subcommands are
+left for the picker.
 The names are the server's, as the timeline's are. Discord's exact
 wording for a user command's target, and whether its client writes a
 clicked command in the composer, aren't documented; BACKCORD's follow the
@@ -2435,7 +2467,12 @@ logger. It lives in `discord-presence-lab.json`, at most 20,000 sessions;
 what changed since that was written, up to 250 sessions, goes to
 `discord-presence-lab-latest.json` alone, and into the whole as BACKCORD
 closes or leaves the account, or at the next start: a BACKCORD before 1.9.9
-reads the whole alone.
+reads the whole alone. As an account is left, a thread writes it, with that
+account's login and key, and what the next account reads or writes there waits
+for it: the window doesn't. Send Trail, Mutual Scanner and the counts kept per
+account do the same (`backcord_core::left_account`). One the disk doesn't take
+is tried again after 2, 10 and 60 seconds and whenever that log is next read or
+written, then let go of with a line in the log.
 While it's off the lab isn't read from disk: the page adds nobody and no
 session, and says it needs turning on rather than that it's empty.
 Operators and entry delay, jitter, dwell and neutral profile settings,

@@ -277,7 +277,7 @@ impl<'a> Page<'a> {
                 options.push(switch_row(DATE_SECONDS, "Show seconds"));
                 options.push(form::note(
                     theme,
-                    tr("The clock follows 12-hour or 24-hour time as Settings → Messages has it."),
+                    tr("The clock follows 12-hour or 24-hour time as Settings → Chat has it."),
                 ));
             }
             ViewExtras::Confetti => {

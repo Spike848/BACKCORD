@@ -434,11 +434,33 @@ impl Settings {
                     self.show_auto_status(&written, cx);
                 }
                 self.extra = extra;
+                self.remembered = None;
                 if extra == Some(pages::Extra::CustomActivity) {
                     self.activity_since = backcord_core::clock::now_ms();
                     self.show_activity(cx);
                 }
                 cx.touch();
+                if extra == Some(pages::Extra::RememberYou) {
+                    // Off the window's thread: its file may be held by
+                    // another program for a moment, and is waited for.
+                    return Task::perform(
+                        async {
+                            tokio::task::spawn_blocking(
+                                backcord_core::backcord_discord::people_plus::memory,
+                            )
+                            .await
+                            .unwrap_or_default()
+                        },
+                        |kept| Message::Settings(Event::Remembered(std::sync::Arc::new(kept))),
+                    );
+                }
+            }
+            Event::Remembered(kept) => {
+                // Closed meanwhile, it's read again the next time.
+                if self.extra == Some(pages::Extra::RememberYou) {
+                    self.remembered = Some(kept);
+                    cx.touch();
+                }
             }
             Event::AutoStatus(event) => {
                 if let crate::field::Event::Edited(mut written, caret) = event {
@@ -952,13 +974,16 @@ impl Settings {
                         // unpacked: read on a thread of its own, so the
                         // window doesn't stop while it goes.
                         let (sent, read) = iced::futures::channel::oneshot::channel();
-                        std::thread::spawn(move || {
-                            sent.send(
-                                backcord_core::data_package::dm_channels(&path)
-                                    .map_err(|error| error.to_string()),
-                            )
-                            .ok();
-                        });
+                        backcord_core::backcord_discord::threads::on_its_own(
+                            "backcord-package",
+                            move || {
+                                sent.send(
+                                    backcord_core::data_package::dm_channels(&path)
+                                        .map_err(|error| error.to_string()),
+                                )
+                                .ok();
+                            },
+                        );
                         read.await.ok()
                     },
                     |read| Message::Settings(Event::PackageRead(read)),

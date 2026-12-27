@@ -10,7 +10,7 @@
 
 use backcord_core::{
     application::{Action, Application},
-    chat::{MemberChange, Permission},
+    chat::{MemberChange, Permission, VoicePerson},
 };
 use iced::Task;
 
@@ -38,9 +38,14 @@ pub enum VoiceAll {
 /// The most people one of its rows acts on at once.
 pub const MOST_PEOPLE: usize = 99;
 
-/// The ids of the people in voice channel `room`, this account left out,
-/// at most `most`.
-fn people_in(core: &Application, room: &str, most: usize) -> Vec<String> {
+/// The ids of the people in voice channel `room` that are `wanted`, this
+/// account left out, at most `most`.
+fn people_in(
+    core: &Application,
+    room: &str,
+    most: usize,
+    wanted: impl Fn(&VoicePerson) -> bool,
+) -> Vec<String> {
     let me = core.state.discord_user.as_deref().unwrap_or_default();
     core.state
         .rooms
@@ -50,7 +55,7 @@ fn people_in(core: &Application, room: &str, most: usize) -> Vec<String> {
             found
                 .people
                 .iter()
-                .filter(|person| person.id != me)
+                .filter(|person| person.id != me && wanted(person))
                 .take(most)
                 .map(|person| person.id.clone())
                 .collect()
@@ -61,7 +66,7 @@ fn people_in(core: &Application, room: &str, most: usize) -> Vec<String> {
 /// Voice Chat Utilities' rows for voice channel `room`'s menu, as this account
 /// may: none while it's off or nobody else is there.
 pub fn voice_rows(prefs: &Prefs, core: &Application, room: &str) -> Vec<MenuRow> {
-    if !on(prefs.voice_chat_utilities) || people_in(core, room, 1).is_empty() {
+    if !on(prefs.voice_chat_utilities) || people_in(core, room, 1, |_| true).is_empty() {
         return Vec::new();
     }
     let tr = backcord_iced_kit::i18n::tr;
@@ -96,10 +101,17 @@ pub fn voice_rows(prefs: &Prefs, core: &Application, room: &str) -> Vec<MenuRow>
     rows
 }
 
-/// The changes one of Voice Chat Utilities' rows makes, one per person.
+/// The changes one of Voice Chat Utilities' rows makes, one per person it
+/// changes: someone already muted, or not, takes no request, and no place
+/// among the [`MOST_PEOPLE`], so another click reaches the rest of a crowd.
 pub fn voice_changes(core: &Application, which: VoiceAll, room: &str) -> Vec<Action> {
     let here = core.state.voice.room.clone();
-    people_in(core, room, MOST_PEOPLE)
+    let wanted = |person: &VoicePerson| match which {
+        VoiceAll::Mute => !person.server_muted,
+        VoiceAll::Unmute => person.server_muted,
+        VoiceAll::Disconnect | VoiceAll::MoveHere => true,
+    };
+    people_in(core, room, MOST_PEOPLE, wanted)
         .into_iter()
         .filter_map(|user| {
             let change = match which {
@@ -178,10 +190,18 @@ pub fn bot_command_row(prefs: &Prefs, core: &Application, user: &str) -> Option<
 }
 
 /// A bot command chosen: it's written in the composer before what's there,
-/// which can be its reason, to send with Enter.
+/// which can be its reason, to send with Enter. With an app's command half
+/// written it's asked first, as Use Command is: it went in its option.
 pub fn write_command(app: &mut App, command: &str) -> Task<Message> {
     if command.is_empty() || app.client.state().selected.is_none() {
         return Task::none();
+    }
+    if app.client.state().command_draft().is_some() {
+        app.client.dispatch(Action::AskAboutMessage {
+            item: String::new(),
+            ask: backcord_core::application::MessageAsk::BotCommand(command.to_owned()),
+        });
+        return app.sync();
     }
     // The caret is a place in bytes, as every caller of `replace_text` gives.
     let caret = command.len();
@@ -241,7 +261,7 @@ pub fn scan(app: &mut App) {
     let people = room
         .as_deref()
         // Everyone, not only the rows' 99: a crowd's 100th joiner counts.
-        .map(|room| people_in(core, room, usize::MAX))
+        .map(|room| people_in(core, room, usize::MAX, |_| true))
         .unwrap_or_default();
     if room != app.scanner.room {
         app.scanner = Scanner {
@@ -358,7 +378,39 @@ mod tests {
             ..template
         })];
         core.state.discord_user = Some("me".into());
-        assert_eq!(people_in(&core, "discord:1:2", MOST_PEOPLE).len(), 99);
-        assert_eq!(people_in(&core, "discord:1:2", usize::MAX).len(), 150);
+        let everyone = |most| people_in(&core, "discord:1:2", most, |_| true).len();
+        assert_eq!(everyone(MOST_PEOPLE), 99);
+        assert_eq!(everyone(usize::MAX), 150);
+    }
+
+    /// Muting a crowd again goes on with those not muted yet, and asks
+    /// nothing for the rest.
+    #[test]
+    fn muting_everyone_again_reaches_the_rest_of_a_crowd() {
+        let mut core = Application::default();
+        let _ = core.dispatch(Action::Preview);
+        let template = core
+            .state
+            .rooms
+            .iter()
+            .find(|room| room.voice)
+            .map(|room| (**room).clone())
+            .expect("the preview's voice channel");
+        let people = (0..150)
+            .map(|at| VoicePerson {
+                id: at.to_string(),
+                server_muted: at < 99,
+                ..Default::default()
+            })
+            .collect();
+        core.state.rooms = vec![std::sync::Arc::new(backcord_core::chat::ChatRoom {
+            id: "discord:1:2".into(),
+            people,
+            ..template
+        })];
+        let count = |which| voice_changes(&core, which, "discord:1:2").len();
+        assert_eq!(count(VoiceAll::Mute), 51);
+        assert_eq!(count(VoiceAll::Unmute), 99);
+        assert_eq!(count(VoiceAll::Disconnect), 99);
     }
 }

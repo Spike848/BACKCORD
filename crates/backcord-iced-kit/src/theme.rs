@@ -183,6 +183,31 @@ impl Theme {
         self.iced.clone()
     }
 
+    /// The ink of words on the accent: the theme's own, or black or white
+    /// where that wouldn't read ([`ink_on`]).
+    pub fn accent_ink(&self) -> Color {
+        ink_on(self.accent, self.on_accent)
+    }
+
+    /// The ink of words on the danger colour, as [`Self::accent_ink`].
+    pub fn danger_ink(&self) -> Color {
+        ink_on(self.danger, self.on_danger)
+    }
+
+    /// An accent button's ground, its ground under the pointer and its
+    /// words' ink: the theme's accent as it is, the ink as
+    /// [`Self::accent_ink`] and the theme's lit ground, or one that ink
+    /// reads on where it wouldn't.
+    pub fn accent_face(&self) -> (Color, Color, Color) {
+        let ink = self.accent_ink();
+        let lit = if contrast(self.accent_hover, ink) >= READS_BOLD {
+            self.accent_hover
+        } else {
+            faces(self.accent, self.accent_hover, ink)[1]
+        };
+        (self.accent, lit, ink)
+    }
+
     /// The overlay colour at `alpha`: what lifts a surface under the
     /// pointer, white on a dark theme, dark on a light one.
     pub fn wash(&self, alpha: f32) -> Color {
@@ -237,6 +262,26 @@ fn moved(color: Color, to: Color, from: Color) -> Color {
 /// theme's own.
 pub fn legible(ink: Color, ground: Color, text: Color) -> Color {
     moved(ink, text, ground)
+}
+
+/// The contrast bold or large words need, WCAG's AA for them: what
+/// Discord's white on its bright red has.
+pub const READS_BOLD: f32 = 3.0;
+
+/// `ink` for words on the strong colour `ground`, which stays as it is: the
+/// ink itself where it reads as bold words do ([`READS_BOLD`]), so white on
+/// red stays white, else black or white, whichever reads better. One of the
+/// two always reads at [`READS`].
+pub fn ink_on(ground: Color, ink: Color) -> Color {
+    if contrast(ground, ink) >= READS_BOLD {
+        return ink;
+    }
+    let other = if contrast(ground, Color::BLACK) >= contrast(ground, Color::WHITE) {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    };
+    Color { a: ink.a, ..other }
 }
 
 /// A button's faces in a strong colour its words in `ink` read on: at
@@ -321,6 +366,22 @@ mod tests {
             [hex(0x5865f2), hex(0x4752c4)],
             "as the theme has them"
         );
+    }
+
+    #[test]
+    fn an_ink_that_doesnt_read_on_a_colour_is_black_or_white() {
+        // White on Discord's blurple reads: it stays, and so does a gold's.
+        assert_eq!(ink_on(hex(0x5865f2), Color::WHITE), Color::WHITE);
+        assert_eq!(ink_on(hex(0xc99a32), hex(0x171108)), hex(0x171108));
+        // So does white on Discord's bright red, at 3.8:1.
+        assert_eq!(ink_on(hex(0xf23f43), Color::WHITE), Color::WHITE);
+        // White on a light blue and grey on near black don't.
+        assert_eq!(ink_on(hex(0x25ace8), Color::WHITE), Color::BLACK);
+        assert_eq!(ink_on(hex(0x111111), hex(0x555555)), Color::WHITE);
+        for grey in 0..=255_u8 {
+            let ground = Color::from_rgb8(grey, grey, grey);
+            assert!(contrast(ink_on(ground, ground), ground) >= READS, "{grey}");
+        }
     }
 
     #[test]

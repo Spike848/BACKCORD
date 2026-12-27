@@ -679,6 +679,7 @@ fn forum_post(extra: u64, locked: bool) -> (crate::app::App, tempfile::TempDir) 
 fn a_post_of_a_spoiler_forum_asks_first_for_its_forum() {
     let (mut app, _folder) = forum_post(0, false);
     assert!(!shows(&app, "Spoiler Channel"));
+    assert!(shows(&app, "Following"));
     change(&mut app, |state| {
         for room in &mut state.rooms {
             if room.id == "discord:10:15" {
@@ -688,10 +689,12 @@ fn a_post_of_a_spoiler_forum_asks_first_for_its_forum() {
     });
     assert!(shows(&app, "Spoiler Channel"));
     assert!(!shows(&app, "A dark theme, please"));
+    assert!(!shows(&app, "Following"), "nor the post's buttons over it");
     interact(&mut app, |ui| {
         ui.click("Continue").expect("Continue");
     });
     assert!(!shows(&app, "Spoiler Channel"));
+    assert!(shows(&app, "Following"));
     assert!(app.layout.spoiler_channels.contains("discord:10:15"));
 }
 
@@ -1055,6 +1058,61 @@ fn a_forums_header_sorts_filters_lays_out_and_edits_its_tags() {
         .and_then(|forum| forum.editor.as_ref())
         .and_then(|editor| editor.tags[0].emoji_name.clone());
     assert_eq!(emoji.as_deref(), Some("🎉"));
+}
+
+/// A forum of hundreds gathers its posts only as something of them
+/// changed, and asks only for the pictures of the cards near its view.
+#[test]
+fn a_long_forum_gathers_its_posts_once_and_asks_for_the_pictures_near() {
+    use backcord_core::{
+        application::Action,
+        chat::{ListedThread, PostStarter},
+    };
+    let (mut app, _folder) = forum_post_open();
+    app.client
+        .dispatch(Action::SelectRoom("discord:10:15".into()));
+    let picture = |at: usize| format!("https://cdn.discordapp.com/attachments/{at}/post.png");
+    change(&mut app, |state| {
+        let forum = state.forum.as_mut().expect("the forum");
+        forum.list.loading = false;
+        forum.list.search = Some(Default::default());
+        let search = forum.list.search.as_mut().expect("the search");
+        search.query = "post".into();
+        let found = (0..500).map(|at| ListedThread {
+            room: format!("discord:10:{}", 1000 + at),
+            name: format!("Post {at}"),
+            ..Default::default()
+        });
+        search.found = Some(Ok(found.collect()));
+        for at in 0..500 {
+            let starter = PostStarter {
+                picture: Some(picture(at)),
+                ..Default::default()
+            };
+            forum
+                .starters
+                .insert(format!("discord:10:{}", 1000 + at), Some(starter));
+        }
+    });
+    let gathered = crate::forum::GATHERED.get();
+    let _ = app.sync();
+    let _ = app.sync();
+    // A minute may have gone by between the two.
+    assert!(crate::forum::GATHERED.get() <= gathered + 1);
+    let asked = |app: &crate::app::App| app.pictures_shown(false);
+    let near = asked(&app);
+    assert!(near.contains(&picture(0)));
+    assert!(!near.contains(&picture(250)) && !near.contains(&picture(499)));
+    // Scrolled there, those come and are asked for.
+    app.asking = false;
+    let _ = crate::forum::update(
+        &mut app,
+        crate::forum::Event::Scrolled(250.0 * 104.0, 600.0, 500.0 * 104.0),
+    );
+    assert!(app.asking, "asked for as they come near");
+    let near = asked(&app);
+    assert!(near.contains(&picture(250)));
+    assert!(!near.contains(&picture(0)) && !near.contains(&picture(499)));
 }
 
 /// Of a long list of threads only those near the view are built, wherever

@@ -18,6 +18,8 @@
 //! words in its place, which go into the translation's `{}` in order, or by
 //! number as `{0}`, `{1}`, each translated in turn. `{0#membre|membres}`
 //! writes the form that place's count takes (`Language::form`).
+//! `i18n.one.tsv` does the same for English, whose keys have often only the
+//! form for several: "1 uses left" shows as "1 use left".
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -255,6 +257,15 @@ impl Words {
     }
 }
 
+/// English's lines for a count of one ("1 use left"), read only for a text
+/// with a 1 to count: every other shows as written.
+static ONES: Words = Words::new(Language::English, include_str!("i18n.one.tsv"));
+
+/// Whether a word of `text` is a 1 alone, as a count of one is.
+fn counts_one(text: &str) -> bool {
+    text.split([' ', '(', '[']).any(|word| word == "1")
+}
+
 /// Italian's table, whose keys are every language's.
 fn italian() -> &'static Words {
     Language::Italian.words().expect("Italian has a table")
@@ -304,12 +315,15 @@ pub fn tr(english: &'static str) -> &'static str {
 
 /// The shown language's words for any English text, by the table's entry
 /// for it or a template it fits; the text as it is when none does, in
-/// English, or with the `english` feature.
+/// English (but for a count of one, see `ONES`), or with the `english`
+/// feature.
 pub fn t(english: impl AsRef<str> + Into<String>) -> String {
     // In English the text goes as it came: a `String` made for it moves
     // rather than being copied.
-    let Some(words) = language().words() else {
-        return english.into();
+    let words = match language().words() {
+        Some(words) => words,
+        None if counts_one(english.as_ref()) => &ONES,
+        None => return english.into(),
     };
     if english.as_ref().is_empty() {
         return english.into();
@@ -383,10 +397,21 @@ impl Words {
                 if depth > 0 && counts(pieces) && !words[0].contains(|c: char| c.is_ascii_digit()) {
                     continue;
                 }
+                // The day of a date goes with the "until" before it, whose
+                // own template gives it its article ("Fino al 5 dicembre").
+                let until = |word: &str| word.eq_ignore_ascii_case("until");
+                if dates(pieces) && words[0].split(' ').any(until) {
+                    continue;
+                }
                 // A name of several words ("League of Legends", "Ori and the
                 // Blind Forest") isn't two things joined, unless they're counts
-                // ("3 of 10"): who lists people joins them with `tf`.
-                if depth > 0 && joins(pieces) && !words[0].starts_with(|c: char| c.is_ascii_digit())
+                // ("3 of 10"): who lists people joins them with `tf`. Nor is
+                // a sentence with no line of its own, which would turn
+                // Italian only at its "or".
+                let sentence = english.ends_with('.') && words[0].contains(' ');
+                if (depth > 0 || sentence)
+                    && joins(pieces)
+                    && !words[0].starts_with(|c: char| c.is_ascii_digit())
                 {
                     return english.to_owned();
                 }
@@ -457,6 +482,25 @@ fn counts(pieces: &[&str]) -> bool {
     matches!(pieces, ["", unit] if unit
         .strip_prefix(' ')
         .is_some_and(|unit| !unit.is_empty() && unit.chars().all(char::is_alphabetic)))
+}
+
+/// Whether a template is a date with the day first, "{} December {}".
+fn dates(pieces: &[&str]) -> bool {
+    const MONTHS: [&str; 12] = [
+        " January ",
+        " February ",
+        " March ",
+        " April ",
+        " May ",
+        " June ",
+        " July ",
+        " August ",
+        " September ",
+        " October ",
+        " November ",
+        " December ",
+    ];
+    matches!(pieces, ["", month, ..] if MONTHS.contains(month))
 }
 
 /// Whether a template only joins what's in its places, as "{} of {}" does.
@@ -554,7 +598,13 @@ fn fit<'a>(pieces: &[&str], text: &'a str) -> Option<Vec<&'a str>> {
 /// with `words` as they are: for text that changes as it shows (a count
 /// going up), which [`t`] would translate, and keep, anew at each count.
 pub fn tf(english: &'static str, words: &[String]) -> String {
-    fill(language(), tr(english), words)
+    let language = language();
+    let template = if language == Language::English && words.iter().any(|word| word == "1") {
+        ONES.table().get(english).copied().unwrap_or(english)
+    } else {
+        tr(english)
+    };
+    fill(language, template, words)
 }
 
 /// `template`, a line of `language`'s table, with its `{}`s, or `{0}`,
@@ -642,7 +692,13 @@ fn is_time(text: &str) -> bool {
 /// its language does.
 fn push_word(language: Language, out: &mut String, word: &str) {
     match language {
-        Language::Italian if out.ends_with(" fino a ") => push_italian_until(out, word),
+        Language::Italian
+            if [" fino a ", "Fino a "]
+                .iter()
+                .any(|until| out.ends_with(until)) =>
+        {
+            push_italian_until(out, word);
+        }
         Language::Spanish
             if [" hasta ", "Hasta "]
                 .iter()
@@ -684,7 +740,9 @@ fn push_italian_until(out: &mut String, word: &str) {
         parts.next().unwrap_or_default(),
     );
     let time = is_time(first);
-    let date = is_number(first) && MONTHS.iter().any(|month| second.starts_with(month));
+    // "2026-12-05" too, as one of the date formats writes it.
+    let date = is_number(first) && MONTHS.iter().any(|month| second.starts_with(month))
+        || first.split('-').count() == 3 && first.split('-').all(is_number);
     if time || date {
         // "a " gives way to the article.
         out.truncate(out.len() - "a ".len());
@@ -803,6 +861,27 @@ mod tests {
                 "A message carries up to 10 files.",
                 "Un messaggio può contenere fino a 10 file.",
             ),
+            ("Until 21:41", "Fino alle 21:41"),
+            (
+                "Until 5 December 2026, 21:41",
+                "Fino al 5 dicembre 2026, 21:41",
+            ),
+            (
+                "Until 5 December 2026 at 21:41",
+                "Fino al 5 dicembre 2026 alle 21:41",
+            ),
+            (
+                "Muted until 8 September 2026 at 21:41",
+                "Silenziato fino all'8 settembre 2026 alle 21:41",
+            ),
+            ("Until December 5, 2026", "Fino al 5 dicembre 2026"),
+            ("Up to 10", "Fino a 10"),
+            ("Works until 21:41", "Valido fino alle 21:41"),
+            (
+                "Works until 11 December 2026",
+                "Valido fino all'11 dicembre 2026",
+            ),
+            ("Paid until 2026-12-05", "Pagato fino al 2026-12-05"),
         ] {
             assert_eq!(translate(english, 0), italian);
         }
@@ -911,6 +990,144 @@ mod tests {
             ("Ann and Bo", "Ann e Bo"),
         ] {
             assert_eq!(translate(english, 0), italian);
+        }
+    }
+
+    /// A sentence the table lacks stays whole in English, rather than turn
+    /// Italian only at its "or".
+    #[test]
+    fn a_sentence_without_a_line_stays_whole() {
+        for sentence in [
+            "The gizmo couldn't start. Try again, or restart it.",
+            "The gizmo and its lid don't fit.",
+        ] {
+            assert_eq!(translate(sentence, 0), sentence);
+        }
+        assert_eq!(translate("Ann and Bo", 0), "Ann e Bo");
+        assert_eq!(translate("3 of 10", 0), "3 di 10");
+    }
+
+    /// Texts whose English has only the form for several read right in
+    /// Italian with a count of one.
+    #[test]
+    fn a_count_of_one_takes_the_singular() {
+        for (english, italian) in [
+            ("1 characters remaining", "1 carattere rimanente"),
+            ("1,234 characters remaining", "1.234 caratteri rimanenti"),
+            ("1 uses left", "1 utilizzo rimasto"),
+            ("3 uses left", "3 utilizzi rimasti"),
+            (
+                "Delete all DMs done: 1 messages deleted",
+                "Cancella tutti i DM finito: 1 messaggio cancellato",
+            ),
+            (
+                "Delete all DMs done: 0 messages deleted",
+                "Cancella tutti i DM finito: 0 messaggi cancellati",
+            ),
+            ("1 settings will change:", "Cambierà 1 impostazione:"),
+            (
+                "0 servers · 1 mutual friends",
+                "0 server · 1 amico in comune",
+            ),
+            (
+                "Saved 1 messages to C:\\chat.html",
+                "Salvato 1 messaggio in C:\\chat.html",
+            ),
+        ] {
+            assert_eq!(translate(english, 0), italian);
+        }
+    }
+
+    /// English's lines for a count of one read right with a 1, and change
+    /// nothing else.
+    #[test]
+    fn english_takes_the_singular_for_one() {
+        for (several, one) in [
+            ("1 uses left", "1 use left"),
+            (
+                "Saved 1 messages to C:\\1 files.html",
+                "Saved 1 message to C:\\1 files.html",
+            ),
+            (
+                "Last run: 1 of 1 chats done, 1 messages deleted",
+                "Last run: 1 of 1 chat done, 1 message deleted",
+            ),
+            (
+                "Gone 1 h · 1 people · 12 messages",
+                "Gone 1 h · 1 person · 12 messages",
+            ),
+            ("4 KB in 1 files", "4 KB in 1 file"),
+            // Two counts, each with its own form.
+            (
+                "0 servers · 1 mutual friends",
+                "0 servers · 1 mutual friend",
+            ),
+            (
+                "1 servers · 3 mutual friends",
+                "1 server · 3 mutual friends",
+            ),
+            ("Opus (1 packets)", "Opus (1 packet)"),
+            ("[1 files]", "[1 file]"),
+        ] {
+            assert!(counts_one(several), "{several}");
+            assert_eq!(ONES.translate(several, 0), one);
+        }
+        for same in [
+            "11 uses left",
+            "1,001 uses left",
+            "0 uses left",
+            "Level 1",
+            "1",
+        ] {
+            assert_eq!(ONES.translate(same, 0), same);
+        }
+        for text in ["11 uses left", "1.5 hours", "21 messages", "Settings", ""] {
+            assert!(!counts_one(text), "{text}");
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (english, words) in ONES.lines() {
+            assert!(known(english), "no such key: {english:?}");
+            assert!(seen.insert(english), "twice: {english:?}");
+            let several: Vec<String> = (2..9).map(|count: u8| count.to_string()).collect();
+            let ones = vec!["1".to_owned(); 7];
+            let (key, forms) = (
+                super::fill(Language::English, english, &several),
+                super::fill(Language::English, words, &several),
+            );
+            assert_eq!(key, forms, "another text for several");
+            let (key, forms) = (
+                super::fill(Language::English, english, &ones),
+                super::fill(Language::English, words, &ones),
+            );
+            assert_ne!(key, forms, "nothing for one");
+        }
+    }
+
+    /// A text that sends someone to a setting, a page or a plugin calls it
+    /// what its own label does.
+    #[test]
+    fn what_a_text_points_at_has_its_own_name() {
+        for label in [
+            "Push to Talk (Priority)",
+            "Bypass Slowmode",
+            "Focus Mode",
+            "Server Discovery",
+            "Account Windows",
+            "Message Peek",
+            "Custom Activity",
+            "Message Logger",
+            "Member Export",
+            "Pop Out Chat",
+            "Activity Privacy",
+            "Share the game you play",
+        ] {
+            let name = italian().table()[label].to_lowercase();
+            for (english, words) in italian().lines() {
+                assert!(
+                    !english.contains(label) || words.to_lowercase().contains(&name),
+                    "{label:?} is {name:?}, but {english:?} says {words:?}"
+                );
+            }
         }
     }
 

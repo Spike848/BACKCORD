@@ -197,7 +197,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
         crate::hide_eyes::from_env();
     }
     // Reading stdin blocks, so a thread waits for controls, the stop line or the end.
-    std::thread::spawn(move || {
+    backcord_discord::threads::on_its_own("backcord-controls", move || {
         for line in input.lines() {
             let Ok(line) = line else { break };
             if line.trim() == "stop" {

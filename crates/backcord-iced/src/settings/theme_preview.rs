@@ -335,15 +335,13 @@ fn main_colour<'a>(ctx: Ctx<'a>, t: &Theme) -> Element<'a, Message> {
         let selection = t.selection;
         move |_| crate::style::fill(selection)
     });
+    // As `controls::action` draws them.
+    let [rest, lit, _] = crate::theme::faces(t.accent, t.accent_hover, t.on_accent);
     ground(
         column![
             row![
-                button(backcord_iced_kit::i18n::tr("Save"), t.accent, t.on_accent),
-                button(
-                    backcord_iced_kit::i18n::tr("Save"),
-                    t.accent_hover,
-                    t.on_accent
-                ),
+                button(backcord_iced_kit::i18n::tr("Save"), rest, t.on_accent),
+                button(backcord_iced_kit::i18n::tr("Save"), lit, t.on_accent),
             ]
             .spacing(8),
             row![switch(t.accent, true), tick, reaction]
@@ -397,7 +395,8 @@ fn lists<'a>(ctx: Ctx<'a>, t: &Theme, servers: bool) -> Element<'a, Message> {
     let prefs = &ctx.layout.prefs;
     let moving = ctx.backdrop.moving_icon(ICON, ctx.plays);
     let home: Element<'a, Message> = moving.unwrap_or_else(|| {
-        match crate::rail::home_face(prefs, ctx.themes.chosen_id(), crate::rail::TILE as u32) {
+        let look = ctx.themes.look_id(ctx.themes.chosen_id());
+        match crate::rail::home_face(prefs, look, crate::rail::TILE as u32) {
             Some(handle) => image(handle).width(ICON).height(ICON).into(),
             None => container(ctx.look.glyph(Icon::Logo, 16, t.on_accent))
                 .center(ICON)
@@ -410,7 +409,7 @@ fn lists<'a>(ctx: Ctx<'a>, t: &Theme, servers: bool) -> Element<'a, Message> {
     });
     let server = |letter: &'a str, lit: bool| -> Element<'a, Message> {
         let colour = if lit { t.accent } else { t.raised };
-        let letter_ink = if lit { t.on_accent } else { t.text };
+        let letter_ink = if lit { t.accent_ink() } else { t.text };
         let pill = if lit {
             blob(3.0, 18.0, t.text, 2.0)
         } else {
@@ -1109,7 +1108,7 @@ fn round<'a>(ctx: Ctx<'a>, t: &Theme) -> Element<'a, Message> {
             ]
             .spacing(14),
             row![
-                server("B", t.accent, t.on_accent),
+                server("B", t.accent, t.accent_ink()),
                 server("G", t.raised, t.text),
                 switch(t.accent, true),
                 switch(t.field, false),

@@ -310,7 +310,7 @@ pub(super) fn customize<'a>(
         text(backcord_iced_kit::i18n::tr("NEW"))
             .size(10)
             .font(BOLD)
-            .color(theme.on_accent)
+            .color(theme.accent_ink())
             .wrapping(text::Wrapping::None),
     )
     .padding([1, 6])
@@ -472,7 +472,7 @@ fn nitro_offer<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Element
                 elide(label)
                     .size(14)
                     .font(SEMIBOLD)
-                    .color(theme.on_accent)
+                    .color(theme.accent_ink())
                     .centred(),
             )
             .center_y(34),

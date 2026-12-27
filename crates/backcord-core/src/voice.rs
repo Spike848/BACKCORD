@@ -85,6 +85,12 @@ impl Participant {
     pub fn invited(&self) -> bool {
         !self.audience && self.requested_to_speak.is_some()
     }
+
+    /// On a stage and not speaking there: in its audience, or invited and
+    /// not yet said yes, as Discord tells its speakers.
+    pub fn listens(&self) -> bool {
+        self.audience || self.requested_to_speak.is_some()
+    }
 }
 
 /// Sharing this account's screen in the call.
@@ -860,13 +866,16 @@ pub const TOP_SOUNDS: &str = "Top Sounds";
 
 /// A group of soundboard sounds: the account's favourites, the call's
 /// server's top sounds, a server's, or Discord's own.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SoundGroup {
     pub name: String,
     pub sounds: Vec<SoundChoice>,
     /// The server the sounds are from, by Discord id; none for the
     /// favourites and Discord's own.
     pub server: Option<String>,
+    /// Those of its sounds, by id, that Soundboard Everywhere plays through
+    /// the microphone, so not while muted ([`State::muted_sounds`]).
+    pub through_mic: Vec<String>,
 }
 
 /// A soundboard sound, as the soundboard offers it.
@@ -958,6 +967,15 @@ impl Default for State {
 impl State {
     pub fn active(&self) -> bool {
         self.phase != Phase::Disconnected
+    }
+    /// The soundboard's sounds, by id, that being muted keeps from playing,
+    /// as they go through the microphone; none while it's on.
+    pub fn muted_sounds(&self) -> std::collections::HashSet<&str> {
+        let groups = self.soundboard.as_deref().filter(|_| self.muted);
+        let groups = groups.unwrap_or_default().iter();
+        groups
+            .flat_map(|group| group.through_mic.iter().map(String::as_str))
+            .collect()
     }
     /// `user`'s stream isn't watched any more.
     pub(crate) fn stop_watching(&mut self, user: &str) {

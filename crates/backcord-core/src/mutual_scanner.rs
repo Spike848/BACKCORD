@@ -25,8 +25,13 @@ use std::{
     time::Duration,
 };
 
-use backcord_discord::{cache, service::Snapshot};
+use backcord_discord::{
+    cache::{self, FilesOf, Halves},
+    service::Snapshot,
+};
 use serde::{Deserialize, Serialize};
+
+use crate::left_account::Turns;
 
 /// The most profiles remembered: the longest since opened go first.
 pub const MOST_PROFILES: usize = 5_000;
@@ -172,14 +177,11 @@ enum Part {
 }
 
 impl Part {
-    /// Writes it; whether it's kept.
-    fn keep(&self) -> bool {
+    /// Writes it among the files of the login `of`; whether it's kept.
+    fn keep(&self, of: &FilesOf) -> bool {
         match self {
-            Self::Whole(kept) => cache::keep_mutual_scanner(Some(kept)),
-            Self::Latest(changes) => {
-                cache::keep_mutual_scanner_latest(changes);
-                true
-            }
+            Self::Whole(kept) => Halves::MutualScanner.keep_whole(kept, of),
+            Self::Latest(changes) => Halves::MutualScanner.keep_latest(Some(changes), of),
         }
     }
 }
@@ -295,9 +297,12 @@ struct Store {
 }
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
-/// Held by the one writing, so an older one never lands last; [`STORE`]
-/// isn't held meanwhile, which the window reads.
-static WRITING: Mutex<()> = Mutex::new(());
+/// Whose turn it is to write it, and what the accounts left had to;
+/// [`STORE`] isn't held meanwhile, which the window reads.
+static TURNS: Turns<(Part, FilesOf)> = Turns::new(
+    |(part, of)| part.keep(of),
+    |(_, first), (_, then)| first.same_login(then),
+);
 static VERSION: AtomicU64 = AtomicU64::new(0);
 static SAVING: AtomicBool = AtomicBool::new(false);
 /// Mutual Scanner is on, as Settings say: off unless turned on.
@@ -539,11 +544,12 @@ pub fn note_run(run: Run) {
 pub fn clear() {
     with(Kept::empty);
     VERSION.fetch_add(1, Ordering::Relaxed);
-    if cache::keeps_files() {
-        std::thread::spawn(|| {
+    if let Some(of) = FilesOf::now() {
+        backcord_discord::threads::on_its_own("backcord-mutual-clear", move || {
             {
-                let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-                cache::keep_mutual_scanner(None::<&()>);
+                let _writing = TURNS.turn();
+                TURNS.let_go_of(&of);
+                Halves::MutualScanner.delete(&of);
                 // Those learned meanwhile may have been written, and gone.
                 with(|kept| kept.rewrite = true);
             }
@@ -573,7 +579,7 @@ pub fn observe(snapshot: &Snapshot) {
         .iter()
         .map(|marked| (marked.server.id.clone(), marked.server.name.clone()))
         .collect();
-    std::thread::spawn(move || {
+    backcord_discord::threads::on_its_own("backcord-mutual-read", move || {
         let session = cache::current_session();
         load(&me);
         // The profiles opened before it was on, as BACKCORD kept them. They
@@ -591,7 +597,9 @@ pub fn observe(snapshot: &Snapshot) {
 /// meanwhile goes on top. Another account's goes.
 fn load(me: &str) {
     let session = cache::current_session();
-    let halves = cache::Halves::MutualScanner;
+    // Left and signed in again: what was still to write is read too.
+    drop(TURNS.turn());
+    let halves = Halves::MutualScanner;
     let older = halves.whole_is_newer();
     let (whole, latest): (Option<Kept>, Option<Kept>) =
         (cache::mutual_scanner(), cache::mutual_scanner_latest());
@@ -636,17 +644,18 @@ fn load(me: &str) {
 }
 
 /// Writes what's kept and lets go of it, as BACKCORD leaves its account: a
-/// write still waiting would keep it as the next account's.
+/// write still waiting would keep it as the next account's. It's written on
+/// another thread, as that account's whoever is linked by then.
 pub(crate) fn leave_account() {
     // First, so one still being read isn't put here after.
     *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
     {
-        let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         let left = STORE.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(mut left) = left.filter(|left| left.owner.is_some())
             && left.kept.fold()
+            && let Some(of) = FilesOf::now()
         {
-            left.kept.part().keep();
+            TURNS.leave((left.kept.part(), of), "backcord-mutual-left");
         }
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
@@ -658,11 +667,14 @@ fn changed() {
         return;
     }
     if !SAVING.swap(true, Ordering::AcqRel) {
-        std::thread::spawn(|| {
+        let started = backcord_discord::threads::on_its_own("backcord-mutual-save", || {
             std::thread::sleep(SAVE_AFTER);
             SAVING.store(false, Ordering::Release);
             write();
         });
+        if !started {
+            SAVING.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -680,16 +692,28 @@ fn write() {
 /// Writes what changed of what's kept, unless it wasn't read yet. To `fold`
 /// is to write all of it when some isn't in the whole, and nothing otherwise.
 fn save(fold: bool) {
-    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-    let part = {
+    let _writing = TURNS.turn();
+    let taken = {
         let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-        store
-            .as_mut()
-            .filter(|store| store.owner.is_some())
-            .and_then(|store| (!fold || store.kept.fold()).then(|| store.kept.part()))
+        // Whose it is, while it's the store's: left from here on, it's still
+        // written as that login's.
+        FilesOf::now().and_then(|of| {
+            let store = store.as_mut().filter(|store| store.owner.is_some())?;
+            (!fold || store.kept.fold()).then(|| (store.kept.part(), of, store.owner.clone()))
+        })
     };
-    if part.is_some_and(|part| !part.keep()) {
-        with(|kept| kept.rewrite = true);
+    let Some((part, of, owner)) = taken else {
+        return;
+    };
+    if part.keep(&of) {
+        TURNS.let_go_of(&of);
+        return;
+    }
+    let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    match store.as_mut().filter(|store| store.owner == owner) {
+        Some(store) => store.kept.rewrite = true,
+        // Left meanwhile, nobody else has it any more.
+        None => TURNS.put_back((part, of), "backcord-mutual-left"),
     }
 }
 

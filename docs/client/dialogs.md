@@ -21,8 +21,10 @@ its select menu, and the reply or edit begun on it, and with them its
 right-click menu and the picker of a reaction to it
 (`menus::close_deleted`). One already saving waits
 for Discord's answer. A server left takes its messages out of the inbox's
-mentions too. A stage's topic dialog goes with the call, and one
-changing a live topic with the stage.
+mentions too. A stage's topic dialog goes with the call, or as
+it moves to another stage, and one
+changing a live topic, or End Stage's question, with the stage
+(`server_dialogs/stage.rs`).
 
 - The account's popover (`status.rs`), from the account card's picture
   or name: the account

@@ -123,7 +123,7 @@ pub fn settle_ceiling(prefs: &Prefs) {
     if wanted.is_none() && !HARD_SET.load(Ordering::Relaxed) {
         return;
     }
-    std::thread::spawn(move || {
+    backcord_core::backcord_discord::threads::on_its_own("backcord-ceiling", move || {
         std::thread::sleep(CEILING_SETTLES);
         if CEILING_TYPED.load(Ordering::Relaxed) == typed {
             set_ceiling(wanted);

@@ -43,6 +43,26 @@ pub(super) struct Fetch {
     pub(super) frame: Option<Arc<Picture>>,
 }
 
+/// What a command's option was given, a person or a role by its name. An
+/// option that takes either says only its id, as a person's (`<@id>`).
+fn option_named(
+    value: String,
+    person: impl Fn(&str) -> Option<String>,
+    role: impl Fn(&str) -> Option<String>,
+) -> String {
+    let Some(id) = value
+        .strip_prefix("<@")
+        .and_then(|rest| rest.strip_suffix('>'))
+    else {
+        return value;
+    };
+    let name = match id.strip_prefix('&') {
+        Some(id) => role(id),
+        None => person(id).or_else(|| role(id)),
+    };
+    name.map_or(value.clone(), |name| format!("@{name}"))
+}
+
 /// How long the pointer rests on an image before it's fetched for the viewer.
 const AHEAD_WAIT: std::time::Duration = std::time::Duration::from_millis(120);
 
@@ -2374,6 +2394,45 @@ impl OpenChannel {
         });
     }
 
+    /// What was given to the command `item` answers, as
+    /// [`Event::UsedOptions`], people and roles by their name here.
+    pub fn used_options(&self, discord: &Discord, events: &UnboundedSender<Event>, item: String) {
+        let Some(id) = self.sent_message(&item).map(|message| message.id.clone()) else {
+            let _ = events.send(Event::UsedOptions {
+                item,
+                result: Err("That message is gone.".into()),
+            });
+            return;
+        };
+        let (discord, events) = (discord.clone(), events.clone());
+        let (guild, channel) = (self.guild.clone(), self.channel.clone());
+        tokio::spawn(async move {
+            let person = |user: &str| discord.name(&guild, user);
+            let role = |role: &str| {
+                let snapshot = discord.snapshots().borrow().clone();
+                let server = snapshot.servers.iter().find(|server| server.id == guild)?;
+                server.role_names.get(role).cloned()
+            };
+            let result = discord
+                .used_options(&channel, &id)
+                .await
+                .map(|options| {
+                    options
+                        .into_iter()
+                        .map(|(name, value)| (name, option_named(value, person, role)))
+                        .collect()
+                })
+                .map_err(|error| {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "could not read a command's use"
+                    );
+                    format!("Couldn't load its options: {error}")
+                });
+            let _ = events.send(Event::UsedOptions { item, result });
+        });
+    }
+
     /// Who voted for `answer` of `item`'s poll: a page of them, as
     /// [`Event::Reactors`] with the answer's id as its key.
     pub fn voters(
@@ -4547,6 +4606,19 @@ mod tests {
         assert!(open.outdated(&snapshot(reads | permission::PIN_MESSAGES)));
         assert!(open.outdated(&snapshot(permission::VIEW_CHANNEL)), "taken");
         assert!(!open.outdated(&Snapshot::default()), "a server left");
+    }
+
+    #[test]
+    fn an_option_that_takes_a_person_or_a_role_shows_the_name_of_either() {
+        let person = |id: &str| (id == "42").then(|| "Bob".to_owned());
+        let role = |id: &str| (id == "7").then(|| "Mods".to_owned());
+        let named = |value: &str| option_named(value.to_owned(), person, role);
+        assert_eq!(named("<@42>"), "@Bob");
+        assert_eq!(named("<@7>"), "@Mods");
+        assert_eq!(named("<@&7>"), "@Mods");
+        assert_eq!(named("<@9>"), "<@9>", "nobody known");
+        assert_eq!(named("<#7>"), "<#7>");
+        assert_eq!(named("plain"), "plain");
     }
 
     /// An iPhone's HEIC copies from the proxy's WebP, as it can't be read

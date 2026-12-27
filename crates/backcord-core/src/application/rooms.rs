@@ -234,6 +234,10 @@ pub enum MenuChoice {
     ServerMute,
     ServerDeafen,
     Disconnect,
+    /// On the stage the call is on: invite a listener to speak, or move a
+    /// speaker to the audience.
+    InviteToSpeak,
+    MoveToAudience,
     // A Discord server channel's or category's notifications: muting it for
     // one of [`MUTE_TIMES`], or unmuting it, and which of its messages notify.
     ChannelMute,
@@ -1556,6 +1560,7 @@ impl Application {
                 self.read_marker = Some((marker.clone(), true));
                 effects.extend(self.focus(marker));
             }
+            effects.extend(self.slash_again());
         }
         effects
     }

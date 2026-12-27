@@ -452,10 +452,22 @@ impl Output {
         let mut rest = bytes;
         let mut first = true;
         while rest.len() >= frame_bytes {
-            let padding = self.stream.padding()?;
+            let mut padding = self.stream.padding()?;
             // Playing, and nothing left queued: the speakers played silence.
             if first && padding == 0 && self.stream.running {
                 super::UNDERRUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let coming = (rest.len() / frame_bytes) as u32;
+                let quiet = super::cushion(self.queue, coming);
+                if quiet > 0 {
+                    // SAFETY: the engine lends `quiet` frames of room, and
+                    // told they're silent, reads none of them.
+                    unsafe {
+                        self.render.GetBuffer(quiet)?;
+                        self.render
+                            .ReleaseBuffer(quiet, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)?;
+                    }
+                    padding = quiet;
+                }
             }
             first = false;
             let room = self.queue.saturating_sub(padding);

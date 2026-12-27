@@ -140,7 +140,7 @@ fn doing(words: String) -> String {
         .iter()
         .find_map(|(start, line)| {
             let name = words.strip_prefix(start)?;
-            Some(backcord_iced_kit::i18n::tr(line).replacen("{}", name, 1))
+            Some(backcord_iced_kit::i18n::tf(line, &[name.to_owned()]))
         })
         .unwrap_or(words)
 }

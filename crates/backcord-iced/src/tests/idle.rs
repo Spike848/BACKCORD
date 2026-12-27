@@ -252,4 +252,34 @@ fn a_crowd_in_a_voice_channel_asks_only_for_the_faces_near() {
     let far = crowd(&app);
     assert!(far.contains(&face(250)), "scrolled to");
     assert!(far.len() < 250, "{} asked for", far.len());
+
+    // As much in the call there, which lists its own people first.
+    app.sidebar.scroll.offset = 0.0;
+    change(&mut app, |state| {
+        state.voice.room = Some(voice.clone());
+        state.voice.phase = backcord_core::voice::Phase::Connected;
+        state.voice.participants = vec![backcord_core::voice::Participant {
+            id: "400".into(),
+            user: "Person 400".into(),
+            person: "400".into(),
+            local: true,
+            muted: false,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            speaking: false.into(),
+            connected: true,
+            problem: None,
+            streaming: false,
+            video: None,
+            avatar: None,
+            decoration: None,
+            audience: false,
+            requested_to_speak: None,
+        }];
+    });
+    let near = crowd(&app);
+    assert!(near.contains(&face(400)), "first in the call's order");
+    assert!(near.contains(&face(0)) && !near.contains(&face(499)));
+    assert!(near.len() < 250, "{} asked for", near.len());
 }

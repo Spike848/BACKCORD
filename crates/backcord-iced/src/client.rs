@@ -205,8 +205,8 @@ impl Client {
         let saves = crate::writing_extras::arrived(&self.app.state, &event);
         let effects = self.app.apply(event);
         self.execute(effects);
-        for save in saves {
-            self.dispatch(save);
+        if let (Some(saves), Some(backend)) = (saves, &self.backend) {
+            saves.save(backend.sender());
         }
     }
 

@@ -73,6 +73,7 @@ pub const LEFT_OUT: &[&str] = &[
     "reactions",
     "sticker_uses",
     "search_history",
+    "command_uses",
     // Remember Reading Position's rooms and messages.
     "mq2_places",
     "ignored_devices",

@@ -217,6 +217,9 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::FileHost
         | MenuAct::NewPoll
         | MenuAct::InviteListenAlong
+        | MenuAct::UseApps
+        | MenuAct::UsedCommand
+        | MenuAct::UseCommand
         | MenuAct::MuteStream
         | MenuAct::Upscale
         | MenuAct::AiUpscale

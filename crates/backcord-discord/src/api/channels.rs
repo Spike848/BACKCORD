@@ -14,10 +14,17 @@ impl Api {
         offset: u32,
     ) -> Result<Value> {
         let path = match name {
-            Some(name) => format!(
-                "/channels/{channel}/threads/search?name={}&tag_setting=match_some",
-                encode(name)
-            ),
+            Some(name) => {
+                let mut path = format!(
+                    "/channels/{channel}/threads/search?name={}&tag_setting=match_some",
+                    encode(name)
+                );
+                // The first page as Discord's client asks for it.
+                if offset > 0 {
+                    let _ = write!(path, "&limit={THREAD_PAGE}&offset={offset}");
+                }
+                path
+            }
             None => format!(
                 "/channels/{channel}/threads/search?archived=true&sort_by=last_message_time\
                  &sort_order=desc&limit={THREAD_PAGE}&tag_setting=match_some&offset={offset}"

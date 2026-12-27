@@ -43,6 +43,7 @@ struct Fake {
     troubles: Mutex<HashMap<String, VecDeque<Trouble>>>,
     deleted: Mutex<Vec<String>>,
     moved: Mutex<Vec<(String, MemberChange)>>,
+    muted: Mutex<Vec<String>>,
     bulk_calls: AtomicUsize,
     requests: AtomicUsize,
 }
@@ -100,6 +101,12 @@ impl Doer for Fake {
         assert_eq!(guild, "10");
         self.next(user)?;
         self.moved.lock().unwrap().push((user.to_owned(), change));
+        Ok(())
+    }
+
+    async fn notify(&self, guild: &str, _change: NotificationChange) -> Result<(), Failure> {
+        self.next(guild)?;
+        self.muted.lock().unwrap().push(guild.to_owned());
         Ok(())
     }
 }
@@ -256,6 +263,22 @@ async fn moves_everyone_picked_through_429s_and_a_500() {
             .iter()
             .all(|(_, change)| *change == MemberChange::Move(Some("discord:10:13".into())))
     );
+}
+
+#[tokio::test]
+async fn mutes_every_server_through_429s() {
+    let fake = Fake::default();
+    let steps: Vec<PacedStep> = (10..60)
+        .map(|guild| PacedStep::Notify {
+            server: format!("discord:{guild}"),
+            change: NotificationChange::Mute(crate::chat::Muting::Always),
+        })
+        .collect();
+    fake.trouble("20", &[Trouble::TooMany(1), Trouble::Broken]);
+    let (report, heard) = run_quick(&fake, steps).await;
+    assert_eq!((report.done, report.total, heard), (50, 50, 50));
+    let wanted: Vec<String> = (10..60).map(|guild: u32| guild.to_string()).collect();
+    assert_eq!(fake.muted.into_inner().unwrap(), wanted, "each once");
 }
 
 #[tokio::test]

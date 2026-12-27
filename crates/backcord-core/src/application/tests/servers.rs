@@ -172,6 +172,27 @@ fn notification_settings_list_a_servers_channels_under_their_categories() {
     );
 }
 
+/// Mute All Servers leaves out those muted for good already, not one muted
+/// for a while; Unmute All those not muted.
+#[test]
+#[cfg(feature = "discord")]
+fn muting_every_server_skips_those_already_so() {
+    use chat::Muting;
+    let mut app = discord_server();
+    let mut muted = |muted, until| {
+        change_marks(&mut app, |_, marks| {
+            let mut settings =
+                backcord_discord::notifications::Notifications::clone(&marks.notifications);
+            settings.mute = backcord_discord::notifications::Mute { muted, until };
+            marks.notifications = Arc::new(settings);
+        });
+        [Muting::Always, Muting::Off].map(|muting| app.servers_to_mute(muting).len())
+    };
+    assert_eq!(muted(false, None), [1, 0]);
+    assert_eq!(muted(true, None), [0, 1]);
+    assert_eq!(muted(true, Some(crate::clock::now_ms() + 60_000)), [1, 1]);
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn discord_notification_changes_go_to_servers_and_channels() {
@@ -821,6 +842,11 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
         invite.link.as_deref(),
         Some("https://discord.gg/abc123"),
         "the last one stays"
+    );
+    assert_eq!(
+        (invite.max_age, invite.max_uses, invite.temporary),
+        (604_800, 0, false),
+        "and the dialog says how that one works"
     );
     app.dispatch(Action::CloseInvite);
     assert!(app.state.invite.is_none());

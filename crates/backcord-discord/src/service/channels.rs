@@ -622,6 +622,13 @@ impl Discord {
         self.api.thread_member(thread, join, location).await
     }
 
+    /// Opens a closed thread that isn't locked, then joins it: Discord
+    /// refuses anyone joining an archived one ("Thread is archived").
+    pub async fn join_closed_thread(&self, thread: &str, location: &str) -> Result<()> {
+        self.set_thread_state(thread, Some(false), None).await?;
+        self.join_thread(thread, true, location).await
+    }
+
     /// Closes a thread or forum post, or opens it again, with `archived`;
     /// locks or unlocks it with `locked`; as Discord's client does from its
     /// menu: `PATCH /channels/{id}` with those fields alone. Snapshots show

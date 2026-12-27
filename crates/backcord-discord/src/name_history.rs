@@ -1,12 +1,14 @@
 //! Name History: the names and usernames BACKCORD has seen each person go
 //! by, oldest first, with when each was first seen. Only kept while it's
 //! on; written beside the cache, in `name-history.json`, at most once a
-//! minute and once more as BACKCORD ends.
+//! minute and once more as BACKCORD ends. Names are seen while the window
+//! waits to read others ([`saw`]), so seeing one never waits here: neither
+//! for the disk nor for the file being made.
 
 use std::{
     collections::HashMap,
     sync::{
-        LazyLock, Mutex, PoisonError,
+        LazyLock, Mutex, MutexGuard, PoisonError, TryLockError,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -36,6 +38,20 @@ static BOOK: LazyLock<Mutex<Book>> = LazyLock::new(|| {
         copies: 0,
     })
 });
+
+/// A person seen while the book was busy or not read yet: who, their shown
+/// name, username, and when (Unix ms).
+type Heard = (u64, Option<String>, Option<String>, u64);
+
+/// Those, until the next who has the book puts them in. Taken after [`BOOK`],
+/// and never held while waiting for it.
+static HEARD: Mutex<Vec<Heard>> = Mutex::new(Vec::new());
+/// The most that wait; the rest are seen again later.
+const MOST_HEARD: usize = MOST_PEOPLE;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The copy written last, held while one is written.
 static WRITTEN: Mutex<u64> = Mutex::new(0);
@@ -74,19 +90,45 @@ pub fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);
 }
 
-fn load(book: &mut Book) {
-    if book.loaded {
+/// Reads the file, once: before the book is taken, as a slow disk or an
+/// antivirus may hold it a while. Without a place for it yet, a later call
+/// reads it.
+fn load() {
+    /// Held by the one reading, which the others wait for.
+    static READING: Mutex<()> = Mutex::new(());
+    let _reading = lock(&READING);
+    if lock(&BOOK).loaded {
         return;
     }
-    book.loaded = true;
-    let read: HashMap<String, Vec<Seen>> = file()
-        .and_then(|file| crate::cache::read_own(&file))
+    let Some(file) = file() else {
+        return;
+    };
+    let read = crate::cache::read_own(&file)
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    let mut book = lock(&BOOK);
+    take_read(&mut book, read);
+    take_heard(&mut book, &HEARD);
+}
+
+/// Puts what the file had in `book`, before what was seen meanwhile.
+fn take_read(book: &mut Book, read: HashMap<String, Vec<Seen>>) {
+    book.loaded = true;
     for (user, seen) in read {
-        if let Ok(user) = user.parse() {
-            book.names.insert(user, seen);
+        let Ok(user) = user.parse() else {
+            continue;
+        };
+        for (name, username, at) in book.names.insert(user, seen).unwrap_or_default() {
+            note(book, user, Some(&name), Some(&username), at);
         }
+    }
+}
+
+/// Puts those seen while the book was busy in it.
+fn take_heard(book: &mut Book, heard: &Mutex<Vec<Heard>>) {
+    let heard = std::mem::take(&mut *lock(heard));
+    for (user, name, username, at) in heard {
+        note(book, user, name.as_deref(), username.as_deref(), at);
     }
 }
 
@@ -95,18 +137,105 @@ pub fn of(user: &str) -> Vec<Seen> {
     let Ok(user) = user.parse::<u64>() else {
         return Vec::new();
     };
-    let mut book = BOOK.lock().unwrap_or_else(PoisonError::into_inner);
-    load(&mut book);
+    load();
+    let mut book = lock(&BOOK);
+    take_heard(&mut book, &HEARD);
     book.names.get(&user).cloned().unwrap_or_default()
 }
 
-/// `user` was seen going by `name` and `username`.
+/// What's to be done after a person was seen, on a thread of its own.
+#[derive(Debug, PartialEq, Eq)]
+enum After {
+    Nothing,
+    /// The file wasn't read yet.
+    Read,
+    /// The file is due.
+    Write,
+}
+
+/// `user` was seen going by `name` and `username`. It's called with the
+/// names the window reads locked, so it waits for nothing.
 pub(crate) fn saw(user: u64, name: Option<&str>, username: Option<&str>) {
     if !ON.load(Ordering::Relaxed) || (name.is_none() && username.is_none()) {
         return;
     }
-    let mut book = BOOK.lock().unwrap_or_else(PoisonError::into_inner);
-    load(&mut book);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64);
+    match hear(&BOOK, &HEARD, (user, name, username, now)) {
+        After::Nothing => {}
+        After::Read => read_soon(),
+        After::Write => {
+            spawn(flush);
+        }
+    }
+}
+
+/// Puts a person seen in `book`, or among those `heard` while it's busy or
+/// unread.
+fn hear(
+    book: &Mutex<Book>,
+    heard: &Mutex<Vec<Heard>>,
+    (user, name, username, at): (u64, Option<&str>, Option<&str>, u64),
+) -> After {
+    let mut held = match book.try_lock() {
+        Ok(book) => Some(book),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    };
+    if let Some(book) = held.as_mut().filter(|book| book.loaded) {
+        take_heard(book, heard);
+        note(book, user, name, username, at);
+        if book.dirty && book.written.is_none_or(|at| at.elapsed() >= EVERY) {
+            // Marked now, so nobody else starts a write; what's seen until
+            // the thread reads the names goes with them.
+            book.written = Some(Instant::now());
+            return After::Write;
+        }
+        return After::Nothing;
+    }
+    let unread = held.is_some();
+    drop(held);
+    let mut heard = lock(heard);
+    if heard.len() < MOST_HEARD {
+        heard.push((
+            user,
+            name.map(str::to_owned),
+            username.map(str::to_owned),
+            at,
+        ));
+    }
+    if unread { After::Read } else { After::Nothing }
+}
+
+/// Reads the file on a thread of its own, one at a time.
+fn read_soon() {
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if crate::cache::file().is_none() || STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let started = spawn(|| {
+        load();
+        STARTED.store(false, Ordering::Release);
+    });
+    if !started {
+        STARTED.store(false, Ordering::Release);
+    }
+}
+
+/// Whether `work` runs, on a thread of its own.
+fn spawn(work: fn()) -> bool {
+    let started = std::thread::Builder::new()
+        .name("backcord-names".into())
+        .spawn(work);
+    if let Err(error) = &started {
+        tracing::warn!(%error, "could not start the name history's thread");
+    }
+    started.is_ok()
+}
+
+/// Puts a name in `book`, unless it's the one `user` goes by already.
+fn note(book: &mut Book, user: u64, name: Option<&str>, username: Option<&str>, now: u64) {
     if book.names.len() >= MOST_PEOPLE && !book.names.contains_key(&user) {
         forget(&mut book.names);
     }
@@ -127,27 +256,25 @@ pub(crate) fn saw(user: u64, name: Option<&str>, username: Option<&str>) {
     {
         return;
     }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as u64);
     seen.push((name, username, now));
     if seen.len() > MOST {
         seen.remove(0);
     }
     book.dirty = true;
-    if book.written.is_none_or(|at| at.elapsed() >= EVERY) {
-        // Marked now, so nobody else starts a write; what's seen until the
-        // thread reads the names goes with them.
-        book.written = Some(Instant::now());
-        drop(book);
-        std::thread::spawn(flush);
-    }
 }
 
 /// Writes the names seen since the last write: at most every [`EVERY`], and
 /// as BACKCORD ends, when those seen within it were only marked.
 pub fn flush() {
-    let mut book = BOOK.lock().unwrap_or_else(PoisonError::into_inner);
+    if !lock(&HEARD).is_empty() {
+        load();
+    }
+    let mut book = lock(&BOOK);
+    // Not read yet, it would be written over with what was seen since.
+    if !book.loaded {
+        return;
+    }
+    take_heard(&mut book, &HEARD);
     if !book.dirty {
         return;
     }
@@ -205,6 +332,61 @@ mod tests {
         assert_eq!(json, br#"{"9":[["Bob","bob",5]]}"#);
         let read: HashMap<String, Vec<Seen>> = serde_json::from_slice(&json).unwrap();
         assert_eq!(read["9"], [seen]);
+    }
+
+    fn empty(loaded: bool) -> Book {
+        Book {
+            loaded,
+            names: HashMap::new(),
+            dirty: false,
+            written: None,
+            copies: 0,
+        }
+    }
+
+    /// Whoever sees a name holds the names the window draws with: it waited
+    /// while the file was made of 20,000 people, each minute, and the window
+    /// stood still with it.
+    #[test]
+    fn a_name_seen_while_the_book_is_busy_waits_for_nobody() {
+        let (book, heard) = (Mutex::new(empty(true)), Mutex::new(Vec::new()));
+        let busy = book.lock().unwrap();
+        let after = hear(&book, &heard, (9, Some("Bob"), Some("bob"), 5));
+        assert_eq!(after, After::Nothing);
+        assert_eq!(heard.lock().unwrap().len(), 1, "it's not lost");
+        drop(busy);
+        let after = hear(&book, &heard, (9, Some("Rob"), None, 6));
+        assert_eq!(after, After::Write);
+        assert!(heard.lock().unwrap().is_empty());
+        let seen = |name: &str, at: u64| (name.to_owned(), "bob".to_owned(), at);
+        assert_eq!(
+            book.lock().unwrap().names[&9],
+            [seen("Bob", 5), seen("Rob", 6)]
+        );
+    }
+
+    /// The first name seen read the file there and then, with the window
+    /// waiting for the disk. What's seen before it's read goes after it.
+    #[test]
+    fn names_seen_before_the_file_is_read_go_after_it() {
+        let (book, heard) = (Mutex::new(empty(false)), Mutex::new(Vec::new()));
+        for (name, at) in [("Bob", 5), ("Rob", 6)] {
+            let after = hear(&book, &heard, (9, Some(name), Some("bob"), at));
+            assert_eq!(after, After::Read);
+        }
+        let mut book = book.into_inner().unwrap();
+        assert!(book.names.is_empty() && !book.dirty);
+        let seen = |name: &str, at: u64| (name.to_owned(), "bob".to_owned(), at);
+        take_read(
+            &mut book,
+            HashMap::from([("9".to_owned(), vec![seen("Bobby", 1), seen("Bob", 2)])]),
+        );
+        take_heard(&mut book, &heard);
+        assert_eq!(
+            book.names[&9],
+            [seen("Bobby", 1), seen("Bob", 2), seen("Rob", 6)]
+        );
+        assert!(book.loaded && book.dirty);
     }
 
     /// Everyone met was kept for good, and the file grew with them. Whoever

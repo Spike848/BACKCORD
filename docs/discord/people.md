@@ -1561,7 +1561,9 @@ the profile again, once, for the editor, and drops the profiles it kept of
 this account. The main profile's answer also fills the account's card,
 which draws the tag, name style and theme from it, so it shows what was
 saved without a second request. What was written or chosen while the save
-and that answer were on their way stays, as a change still to save; the rest takes what Discord now
+and that answer were on their way stays, as a change still to save (a new
+avatar or banner too, each by itself: the one that was saved isn't sent
+again); the rest takes what Discord now
 has. A save that fails part way, its first request through and a later one
 refused, shows Discord's refusal, asks for the profile in the same way and
 keeps all that's written, so what Discord took is no longer a change and

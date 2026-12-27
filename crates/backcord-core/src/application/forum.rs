@@ -121,6 +121,82 @@ pub struct ForumView {
     pub editor: Option<ForumTagsEditor>,
 }
 
+/// The forum on screen with a number of its own, another each time it's
+/// lent to be changed: who gathered its posts knows whether to again
+/// ([`Application::forum_seen`]).
+#[derive(Debug)]
+pub struct ShownForum {
+    view: ForumView,
+    change: u64,
+}
+
+impl ShownForum {
+    fn next() -> u64 {
+        static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl From<ForumView> for ShownForum {
+    fn from(view: ForumView) -> Self {
+        Self {
+            view,
+            change: Self::next(),
+        }
+    }
+}
+
+impl std::ops::Deref for ShownForum {
+    type Target = ForumView;
+
+    fn deref(&self) -> &ForumView {
+        &self.view
+    }
+}
+
+impl std::ops::DerefMut for ShownForum {
+    fn deref_mut(&mut self) -> &mut ForumView {
+        self.change = Self::next();
+        &mut self.view
+    }
+}
+
+/// What [`Application::forum_posts`] and the content filters' word on its
+/// pictures are made from, cheap to compare: a busy account's window looks
+/// many times a second, and a forum has thousands of posts.
+#[derive(Clone, Debug)]
+pub struct ForumSeen {
+    change: u64,
+    privacy: std::sync::Weak<chat::Privacy>,
+    /// Its server and this account's marks there, as the snapshot shares
+    /// them until they change, and the people's names there.
+    #[cfg(feature = "discord")]
+    server: Option<ServerSeen>,
+}
+
+#[cfg(feature = "discord")]
+type ServerSeen = (
+    std::sync::Weak<backcord_discord::ready::Server>,
+    std::sync::Weak<backcord_discord::marked::ServerMarks>,
+    (u64, usize),
+);
+
+impl PartialEq for ForumSeen {
+    fn eq(&self, other: &Self) -> bool {
+        #[cfg(feature = "discord")]
+        let server = match (&self.server, &other.server) {
+            (Some((server, marks, names)), Some((server_then, marks_then, names_then))) => {
+                server.ptr_eq(server_then) && marks.ptr_eq(marks_then) && names == names_then
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        #[cfg(not(feature = "discord"))]
+        let server = true;
+        server && self.change == other.change && self.privacy.ptr_eq(&other.privacy)
+    }
+}
+
 /// A forum's posts as it shows them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ForumPosts {
@@ -198,7 +274,7 @@ fn picked(key: &str, known: &[chat::CustomEmoji]) -> chat::PickedEmoji {
 impl ForumView {
     /// A page of posts, or first messages, is on its way.
     pub fn loading(&self) -> bool {
-        self.list.loading || !self.asking.is_empty()
+        self.list.page_coming() || !self.asking.is_empty()
     }
 
     /// No answer can come any more: what was on its way is asked for again
@@ -216,9 +292,11 @@ impl ForumView {
 
     /// Scrolling further wants more: of `cards`, some beyond those that
     /// have asked for their first messages, first messages that failed to
-    /// come, or older posts still to load.
+    /// come, or older posts still to load; while a search shows, more of
+    /// what it found.
     pub fn wants_more(&self, cards: usize) -> bool {
-        self.list.search.is_none() && (self.stalled || self.list.wants_more() || cards > self.shown)
+        self.list.wants_more()
+            || (self.list.search.is_none() && (self.stalled || cards > self.shown))
     }
 
     /// How many cards, from the top, asked for their first messages: a
@@ -234,6 +312,7 @@ impl AppState {
         self.forum
             .as_ref()
             .filter(|forum| self.selected.as_ref() == Some(&forum.list.room))
+            .map(|forum| &**forum)
     }
 
     /// Edit Tags while it's open: in the channel settings, which cover the
@@ -262,12 +341,13 @@ impl Application {
     pub(super) fn show_forum(&mut self, room: String) -> Vec<Effect> {
         let archived = self.may(&room, chat::Permission::ReadHistory);
         let (list, mut effects) = ThreadList::open(room.clone(), archived);
-        self.state.forum = Some(ForumView {
+        let view = ForumView {
             list,
             shown: CARDS,
             read: self.forum_read(&room),
             ..ForumView::default()
-        });
+        };
+        self.state.forum = Some(view.into());
         effects.push(Effect::Backend(Command::Discord(
             DiscordCommand::ViewForum { room },
         )));
@@ -296,9 +376,15 @@ impl Application {
 
     /// Wants another page of cards, as the list does when scrolled near its
     /// end: their first messages, and older posts once the active ones run
-    /// out.
+    /// out; or more of what a search found, while one shows.
     pub(super) fn more_posts(&mut self) -> Vec<Effect> {
+        if let Some(forum) = self.state.forum.as_mut()
+            && forum.list.search.is_some()
+        {
+            return forum.list.more();
+        }
         let active = self.forum_posts().map_or(0, |posts| posts.active.len());
+        let known = self.known_before_more(self.state.forum.as_ref().map(|forum| &forum.list));
         let Some(forum) = self.state.forum.as_mut() else {
             return vec![];
         };
@@ -306,6 +392,7 @@ impl Application {
         forum.stalled = false;
         let mut effects = vec![];
         if forum.shown > active {
+            forum.list.reopened(&known);
             effects.extend(forum.list.more());
         }
         effects.extend(self.ask_starters());
@@ -399,6 +486,28 @@ impl Application {
         }))]
     }
 
+    /// What the forum's posts are made from now, while one shows: they are
+    /// the same as long as this is.
+    pub fn forum_seen(&self) -> Option<ForumSeen> {
+        self.state.forum()?;
+        let forum = self.state.forum.as_ref()?;
+        Some(ForumSeen {
+            change: forum.change,
+            privacy: Arc::downgrade(&self.state.discord_privacy),
+            #[cfg(feature = "discord")]
+            server: self
+                .discord_place(&forum.list.room)
+                .zip(self.discord.as_ref())
+                .map(|((server, _, _), snapshot)| {
+                    (
+                        Arc::downgrade(&server.server),
+                        Arc::downgrade(&server.marks),
+                        snapshot.names.read().state_in(&server.id),
+                    )
+                }),
+        })
+    }
+
     /// The forum's posts as it shows them, while one shows.
     pub fn forum_posts(&self) -> Option<ForumPosts> {
         let forum = self.state.forum()?;
@@ -418,11 +527,17 @@ impl Application {
         let by_creation = forum
             .sort
             .map_or(info.by_creation, |sort| sort == ForumSort::Creation);
-        // Only those with a tag chosen, or with all of them.
+        // Only those with a tag chosen, or with all of them. One deleted
+        // since it was chosen has no button to take it off: no filter.
         let match_all = forum.match_all.unwrap_or(info.match_all);
+        let kept: Vec<&String> = forum
+            .tags
+            .iter()
+            .filter(|chosen| info.tags.iter().any(|tag| tag.id == **chosen))
+            .collect();
         let tagged = |thread: &&ListedThread| {
-            let mut chosen = forum.tags.iter();
-            forum.tags.is_empty()
+            let mut chosen = kept.iter();
+            kept.is_empty()
                 || if match_all {
                     chosen.all(|tag| thread.tags.contains(tag))
                 } else {
@@ -458,7 +573,7 @@ impl Application {
             found,
             by_creation,
             gallery: forum.gallery.unwrap_or(info.gallery),
-            filtered: !forum.tags.is_empty(),
+            filtered: !kept.is_empty(),
             match_all,
         })
     }

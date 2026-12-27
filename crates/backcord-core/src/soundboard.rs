@@ -6,7 +6,7 @@
 //! cancellation hears it too.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::Cursor,
     sync::{Arc, Mutex},
 };
@@ -111,6 +111,9 @@ pub(crate) struct Soundboard {
     /// What may be played as of the last [`Self::groups`]; none until it
     /// runs, and again once the sounds change.
     shown: Option<Option<Allowed>>,
+    /// Discord refused to play one: with Soundboard Everywhere the rest go
+    /// through the microphone at once.
+    refused: bool,
     files: Arc<Mutex<Files>>,
 }
 
@@ -151,8 +154,26 @@ impl Soundboard {
             played: Vec::new(),
             top: Vec::new(),
             shown: None,
+            refused: false,
             files: Arc::default(),
         }
+    }
+
+    /// Discord refused to play a sound, which goes through the microphone
+    /// instead, and so do all from now on.
+    pub(crate) fn refused_natively(&mut self) {
+        self.refused = true;
+    }
+
+    /// [`allowed`], as this call found it.
+    fn allowed(
+        &self,
+        snapshot: &Snapshot,
+        me: &str,
+        guild: &str,
+        channel: &str,
+    ) -> Option<Allowed> {
+        allowed(snapshot, me, guild, channel).map(|allowed| after_refusal(allowed, self.refused))
     }
 
     pub(crate) fn set_defaults(&mut self, sounds: Arc<[Sound]>) {
@@ -265,7 +286,7 @@ impl Soundboard {
         channel: &str,
         id: &str,
     ) -> Option<Sound> {
-        let allowed = allowed(snapshot, me, guild, channel)?;
+        let allowed = self.allowed(snapshot, me, guild, channel)?;
         self.all()
             .find(|sound| sound.id == id && playable(sound, guild, allowed))
             .cloned()
@@ -274,29 +295,23 @@ impl Soundboard {
     /// Whether `sound` goes into the call through the microphone, as
     /// Soundboard Everywhere plays those Discord wouldn't.
     pub(crate) fn through_mic(
+        &self,
         snapshot: &Snapshot,
         me: &str,
         guild: &str,
         channel: &str,
         sound: &Sound,
     ) -> bool {
-        allowed(snapshot, me, guild, channel).is_some_and(|allowed| {
-            allowed.through_mic
-                && !playable(
-                    sound,
-                    guild,
-                    Allowed {
-                        through_mic: false,
-                        ..allowed
-                    },
-                )
-        })
+        self.allowed(snapshot, me, guild, channel)
+            .is_some_and(|allowed| only_through_mic(sound, guild, allowed))
     }
 
     /// Plays the sound `id` into the call through the microphone, as
-    /// SoundPad does, and with `here` here too, at half its volume.
+    /// SoundPad does, and with `here` here too, at half its volume. Nothing
+    /// while muted: the others would hear an account that shows muted. With
+    /// `here` it counts as played, unless it wasn't.
     pub(crate) fn play_through_mic(
-        &self,
+        &mut self,
         discord: &Discord,
         hearing: &Arc<Hearing>,
         id: &str,
@@ -310,7 +325,10 @@ impl Soundboard {
             id.to_owned(),
         );
         // From here, so a stop is heard while it still downloads.
-        let turn = backcord_discord::soundpad::begin();
+        let Some(turn) = self.begin(&id, here) else {
+            tracing::info!(sound = id, "muted: no sound goes through the microphone");
+            return;
+        };
         tokio::spawn(async move {
             let played = async {
                 let samples = load(&discord, &files, &id).await?;
@@ -329,6 +347,16 @@ impl Soundboard {
         });
     }
 
+    /// The turn of the sound `id` through the microphone, counted as a play
+    /// with `counts`; none while muted, which isn't one.
+    fn begin(&mut self, id: &str, counts: bool) -> Option<u64> {
+        let turn = backcord_discord::soundpad::begin_unmuted()?;
+        if counts {
+            self.counted(id, crate::clock::now_ms());
+        }
+        Some(turn)
+    }
+
     fn all(&self) -> impl Iterator<Item = &Sound> {
         self.defaults.iter().chain(self.servers.values().flatten())
     }
@@ -342,7 +370,7 @@ impl Soundboard {
         guild: &str,
         channel: &str,
     ) -> Option<Option<Arc<[SoundGroup]>>> {
-        let allowed = allowed(snapshot, me, guild, channel);
+        let allowed = self.allowed(snapshot, me, guild, channel);
         if self.shown == Some(allowed) {
             return None;
         }
@@ -350,7 +378,7 @@ impl Soundboard {
         let Some(allowed) = allowed else {
             return Some(None);
         };
-        let groups = grouped(
+        let mut groups = grouped(
             snapshot,
             &self.defaults,
             &self.servers,
@@ -359,6 +387,20 @@ impl Soundboard {
             guild,
             |sound| playable(sound, guild, allowed),
         );
+        if allowed.through_mic {
+            let ids: HashSet<&str> = self
+                .all()
+                .filter(|sound| only_through_mic(sound, guild, allowed))
+                .map(|sound| sound.id.as_str())
+                .collect();
+            for group in &mut groups {
+                let sounds = group.sounds.iter().map(|sound| &sound.id);
+                group.through_mic = sounds
+                    .filter(|id| ids.contains(id.as_str()))
+                    .cloned()
+                    .collect();
+            }
+        }
         Some(Some(groups.into()))
     }
 
@@ -431,6 +473,7 @@ pub fn grouped(
             name: "Favorites".into(),
             sounds: favorite,
             server: None,
+            through_mic: Vec::new(),
         });
     }
     let top = choices(
@@ -443,6 +486,7 @@ pub fn grouped(
             name: TOP_SOUNDS.into(),
             sounds: top,
             server: None,
+            through_mic: Vec::new(),
         });
     }
     let mut ordered: Vec<&_> = snapshot.servers.iter().collect();
@@ -453,6 +497,7 @@ pub fn grouped(
             name: server.name.clone(),
             sounds,
             server: Some(server.id.clone()),
+            through_mic: Vec::new(),
         })
     }));
     let defaults = choices(&mut defaults.iter());
@@ -461,6 +506,7 @@ pub fn grouped(
             name: "Default".into(),
             sounds: defaults,
             server: None,
+            through_mic: Vec::new(),
         });
     }
     groups
@@ -617,6 +663,15 @@ fn allowed(snapshot: &Snapshot, me: &str, guild: &str, channel: &str) -> Option<
     })
 }
 
+/// What may be played once Discord `refused` a sound: with Soundboard
+/// Everywhere, nothing but through the microphone.
+fn after_refusal(allowed: Allowed, refused: bool) -> Allowed {
+    Allowed {
+        native: allowed.native && !(refused && allowed.through_mic),
+        ..allowed
+    }
+}
+
 /// Whether `sound` may play in a call in `guild`: Discord's own anywhere,
 /// a server's in its own voice channels, and with Nitro anywhere; never
 /// while the server lacks the boosts its slot needs.
@@ -628,6 +683,16 @@ fn playable(sound: &Sound, guild: &str, allowed: Allowed) -> bool {
                     None => true,
                     Some(own) => own == guild || allowed.everywhere,
                 }))
+}
+
+/// Whether `sound` goes into a call in `guild` only through the microphone,
+/// as Discord wouldn't play it for this account.
+fn only_through_mic(sound: &Sound, guild: &str, allowed: Allowed) -> bool {
+    let natively = Allowed {
+        through_mic: false,
+        ..allowed
+    };
+    allowed.through_mic && !playable(sound, guild, natively)
 }
 
 fn choice(sound: &Sound, favorite: bool) -> SoundChoice {
@@ -809,9 +874,8 @@ mod tests {
         assert!(files.get("1").is_some() && files.get("3").is_some());
     }
 
-    #[test]
-    fn a_star_waits_for_the_accounts_favourite_sounds() {
-        let mut board = Soundboard {
+    fn empty_board() -> Soundboard {
+        Soundboard {
             defaults: Arc::from([]),
             servers: HashMap::new(),
             favorites: Vec::new(),
@@ -819,8 +883,29 @@ mod tests {
             played: Vec::new(),
             top: Vec::new(),
             shown: None,
+            refused: false,
             files: Arc::default(),
-        };
+        }
+    }
+
+    /// Clicked while muted, a sound that goes through the microphone doesn't
+    /// play, and rose among the suggestions all the same.
+    #[test]
+    fn a_sound_the_mute_keeps_back_isnt_counted() {
+        let mut board = empty_board();
+        backcord_discord::soundpad::set_muted(true);
+        let turn = board.begin("9", true);
+        backcord_discord::soundpad::set_muted(false);
+        assert_eq!((turn, board.played.len()), (None, 0));
+        assert!(board.begin("9", true).is_some());
+        assert_eq!(board.played.len(), 1);
+        assert!(board.begin("8", false).is_some());
+        assert_eq!(board.played.len(), 1, "counted at the click");
+    }
+
+    #[test]
+    fn a_star_waits_for_the_accounts_favourite_sounds() {
+        let mut board = empty_board();
         // It would be written as the whole list, in place of the account's.
         assert_eq!(board.favorite("9", true), None);
         board.set_favorites(vec!["1".into()]);
@@ -882,5 +967,22 @@ mod tests {
         assert!(playable(&sound(Some("10"), true), "11", mic));
         assert!(playable(&sound(None, true), "11", mic));
         assert!(!playable(&sound(Some("10"), false), "11", mic));
+        // Only what Discord wouldn't play goes that way.
+        let both = Allowed {
+            native: true,
+            ..mic
+        };
+        assert!(only_through_mic(&sound(Some("10"), true), "11", both));
+        assert!(!only_through_mic(&sound(Some("10"), true), "10", both));
+        assert!(!only_through_mic(&sound(None, true), "11", both));
+        assert!(only_through_mic(&sound(None, true), "11", mic));
+        assert!(!only_through_mic(&sound(Some("10"), true), "11", without));
+        // Refused one, Discord isn't asked again: the popup shows them all
+        // as the microphone's. Without Soundboard Everywhere it still is.
+        let after = after_refusal(both, true);
+        assert!(only_through_mic(&sound(Some("10"), true), "10", after));
+        assert_ne!(after, both, "so the popup is told");
+        assert_eq!(after_refusal(both, false), both);
+        assert_eq!(after_refusal(without, true), without);
     }
 }

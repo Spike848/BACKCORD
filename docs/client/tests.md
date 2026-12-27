@@ -189,5 +189,7 @@ tables with the reason.
 `tests/labels.rs` reads the window's and the kit's sources for each literal
 `tr("...")` label and fails for one with no line in
 `crates/backcord-iced-kit/src/i18n.tsv`, which would show in English in the
-Italian window. The other languages' tables are checked in the kit's
+Italian window. It also fails for a key whose Italian has numbered places
+(`{0#ora|ore}`) and which isn't given straight to `tf` or `format!`: filled by
+hand it would show them. The other languages' tables are checked in the kit's
 `i18n.rs` ([languages](languages.md)).

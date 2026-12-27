@@ -91,6 +91,46 @@ fn message(event: Event) -> Message {
     Message::ModifyAttachment(event)
 }
 
+/// Closes the dialog as Edit Image takes its place: what's written there of
+/// the file at `path`, if any of it isn't saved yet.
+pub fn set_aside(app: &mut App, path: &std::path::Path) -> Option<Shown> {
+    let shown = app.modify_attachment.take()?;
+    let state = app.client.state();
+    let file = shown
+        .place(state)
+        .and_then(|index| state.staged_in(&shown.room).get(index))
+        .filter(|file| file.path == path)?;
+    let unsaved = shown.name != file.name
+        || shown.description != file.description
+        || shown.spoiler != file.spoiler
+        || !shown.zip_password.is_empty();
+    unsaved.then_some(shown)
+}
+
+/// Edit Image is done with the file `shown`, set aside by [`set_aside`], is
+/// of, now the picture at `made` if that took its place. A password typed and
+/// not used yet opens the dialog again with it: the picture would go
+/// unencrypted. None when there's no password, or no file.
+pub fn reopen(app: &mut App, mut shown: Shown, made: &std::path::Path) -> Option<Task<Message>> {
+    if shown.zip_password.is_empty() {
+        return None;
+    }
+    let files = app.client.state().staged_in(&shown.room);
+    // It has what was written already.
+    if let Some(file) = files.iter().find(|file| file.path == made) {
+        shown.path.clone_from(&file.path);
+        shown.name.clone_from(&file.name);
+        shown.description.clone_from(&file.description);
+        shown.spoiler = file.spoiler;
+        shown.image = file.image;
+        // It's written as a still.
+        shown.moves = false;
+    }
+    shown.index = shown.place(app.client.state())?;
+    app.modify_attachment = Some(shown);
+    Some(operation::focus(ZIP_FIELD))
+}
+
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Open(aside, index) => {

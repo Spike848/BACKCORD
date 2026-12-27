@@ -65,7 +65,7 @@ Updates	Aggiornamenti
 Accept	Accetta
 Accept Request	Accetta richiesta
 Accept friend request	Accetta richiesta di amicizia
-Accept to reply. Ignoring removes it without telling them.	Accetta per rispondere. Se ignori, la richiesta sparisce senza avvisarli.
+Accept to reply. Ignoring removes it without telling them.	Accetta per rispondere. Se ignori, la richiesta sparisce senza avvisare chi l'ha inviata.
 Active Now	Attivi ora
 Activity	Attività
 Add Friend	Aggiungi amico
@@ -282,7 +282,7 @@ Create channel	Crea canale
 Create invite	Crea invito
 Create text channel	Crea canale testuale
 Create voice channel	Crea canale vocale
-Customize how your server appears in invite links and, if enabled, in Server Discovery and Announcement Channel messages.	Personalizza come appare il tuo server nei link di invito e, se attivo, in Scoperta server e nei messaggi dei canali annunci.
+Customize how your server appears in invite links and, if enabled, in Server Discovery and Announcement Channel messages.	Personalizza come appare il tuo server nei link di invito e, se attivo, in Scopri i server e nei messaggi dei canali annunci.
 Customize your profile for every server, from avatar decorations to bios. Only with Nitro.	Personalizza il tuo profilo per ogni server, dalle decorazioni dell'avatar alle bio. Solo con Nitro.
 DATE FORMAT	FORMATO DATA
 DEFAULT NOTIFICATION SETTINGS	IMPOSTAZIONI DI NOTIFICA PREDEFINITE
@@ -530,6 +530,8 @@ Leave Group	Esci dal gruppo
 Leave group	Esci dal gruppo
 Leave server	Esci dal server
 Leave thread	Esci dal thread
+This thread is closed, and Discord lets nobody leave a closed thread. You can leave it once it's open again.	Questo thread è chiuso, e Discord non fa uscire nessuno da un thread chiuso. Puoi uscirne quando viene riaperto.
+This post is closed, and Discord lets nobody stop following a closed post. You can once it's open again.	Questo post è chiuso, e Discord non fa smettere nessuno di seguire un post chiuso. Puoi farlo quando viene riaperto.
 Close Thread	Chiudi thread
 Close Post	Chiudi post
 Open Thread	Apri thread
@@ -597,7 +599,7 @@ You can temporarily mute a server or channel by right-clicking it.	Puoi silenzia
 Click your avatar in the lower-left corner to set a custom status.	Clicca il tuo avatar in basso a sinistra per impostare uno stato personalizzato.
 Group DMs can have up to ten members.	I DM di gruppo possono avere fino a dieci membri.
 Drag and drop servers on top of each other to create server folders.	Trascina un server sopra un altro per creare una cartella di server.
-Share what you're playing by using the Game Activity settings.	Condividi a cosa stai giocando con le impostazioni dell'attività di gioco.
+Share what you're playing by using the Registered Games settings.	Condividi a cosa stai giocando con le impostazioni in Giochi registrati.
 Highlight text in your chat bar to bold, use italics, and more.	Seleziona il testo nella barra della chat per metterlo in grassetto, in corsivo e altro.
 Hide muted channels in a server by right clicking the server name.	Nascondi i canali silenziati di un server cliccando con il tasto destro sul suo nome.
 Customize BACKCORD's appearance in the user settings menu.	Personalizza l'aspetto di BACKCORD nel menu delle impostazioni utente.
@@ -616,7 +618,7 @@ Long messages and code show their first lines, with Show more to see the rest.	I
 Looking for accounts you've blocked or ignored?	Cerchi gli account che hai bloccato o ignorato?
 MATRIX ID	ID MATRIX
 MAX NUMBER OF USES	NUMERO MASSIMO DI UTILIZZI
-Grant temporary membership	Concedi abbonamento temporaneo
+Grant temporary membership	Concedi accesso temporaneo
 Invite a Guest	Invita un ospite
 Guests are automatically kicked when they leave the voice channel. They cannot see other channels in the server.	Gli ospiti vengono espulsi automaticamente quando lasciano il canale vocale. Non possono vedere gli altri canali del server.
 Temporary members are automatically kicked when they disconnect unless a role has been assigned	I membri temporanei vengono espulsi automaticamente quando si disconnettono, a meno che non sia stato assegnato loro un ruolo
@@ -786,7 +788,7 @@ Nothing	Niente
 Nothing goes by that name.	Niente con questo nome.
 Nothing going on right now.	Non sta succedendo niente ora.
 Nothing on the board yet.	Ancora niente sulla bacheca.
-Nothing on their wishlist.	Niente nella loro lista dei desideri.
+Nothing on their wishlist.	Niente nella sua lista dei desideri.
 Nothing on your board yet.	Ancora niente sulla tua bacheca.
 Nothing on your wishlist yet.	Ancora niente nella tua lista dei desideri.
 Notification settings	Impostazioni di notifica
@@ -836,6 +838,9 @@ Open Soundboard	Apri soundboard
 Open chat	Apri chat
 Open in browser	Apri nel browser
 Open in full view	Apri a schermo intero
+Open in full	Apri per intero
+Commands only run with the conversation open in full.	I comandi funzionano solo con la conversazione aperta per intero.
+This may be a command, and they're still loading. Press Enter again in a moment, or open the conversation in full.	Potrebbe essere un comando, e si stanno ancora caricando. Premi di nuovo Invio tra un momento, o apri la conversazione per intero.
 Open it again	Aprilo di nuovo
 Open sticker picker	Apri il selettore sticker
 Open the captcha again	Apri di nuovo il captcha
@@ -996,7 +1001,7 @@ Protip:	Consiglio:
 Push to talk	Push to talk
 Push to talk release delay	Ritardo di rilascio del push to talk
 QUESTION	DOMANDA
-RELATED EMOJI	EMOJI CORRELATE
+RELATED EMOJI	EMOJI CORRELATA
 RESOLUTION	RISOLUZIONE
 RNNoise	RNNoise
 Create Linked Role	Crea ruolo collegato
@@ -1052,7 +1057,7 @@ Data Saver	Risparmio dati
 Pictures in messages come smaller, GIFs as a still until you click them, and videos when you click them, as always. Nothing is fetched before it shows, and cameras in calls are asked for at 360p at most. Streams come as their streamer sends them, and the GIF picker still moves. Your other settings stay as they are, and count again once this is off.	Le immagini nei messaggi arrivano più piccole, le GIF ferme finché non ci clicchi, e i video quando ci clicchi, come sempre. Niente viene scaricato prima che si veda, e le videocamere in chiamata sono chieste al massimo a 360p. Le dirette arrivano come le invia chi trasmette, e il selettore delle GIF si muove ancora. Le altre tue impostazioni restano come sono, e tornano a valere quando lo spegni.
 Downloaded about {} since BACKCORD started and {} this month, counted on this computer only.	Scaricati circa {} da quando BACKCORD è aperto e {} questo mese, contati solo su questo computer.
 Battery mode	Modalità batteria
-While your computer runs on its battery, or Windows' Energy saver is on, these show fewer frames a second: flames, snow, confetti, glows, flowing names, typing dots, Audio Scope, Cursor Buddy, games' pictures, what shows while something loads, small moving pictures such as avatars and emoji, and moving backgrounds. Nothing stops moving. Scrolling, menus, larger GIFs, videos, streams, playback bars and a call's ring keep every frame. Plugged in, it changes nothing.	Mentre il computer va a batteria, o il Risparmio energia di Windows è acceso, questi mostrano meno fotogrammi al secondo: fiamme, neve, coriandoli, bagliori, nomi che scorrono, puntini di chi scrive, Oscilloscopio audio, Amico del cursore, figure dei giochi, ciò che si vede durante un caricamento, piccole immagini animate come avatar ed emoji, e sfondi animati. Niente si ferma. Scorrimento, menu, GIF più grandi, video, dirette, barre di riproduzione e lo squillo di una chiamata tengono ogni fotogramma. Con il cavo collegato non cambia nulla.
+While your computer runs on its battery, or Windows' Energy saver is on, these show fewer frames a second: flames, snow, confetti, glows, flowing names, typing dots, Audio Scope, Cursor Buddy, games' pictures, what shows while something loads, small moving pictures such as avatars and emoji, and moving backgrounds. Nothing stops moving. Scrolling, menus, larger GIFs, videos, streams, playback bars and a call's ring keep every frame. Plugged in, it changes nothing.	Mentre il computer va a batteria, o il Risparmio energia di Windows è acceso, questi mostrano meno fotogrammi al secondo: fiamme, neve, coriandoli, bagliori, nomi che scorrono, puntini di chi scrive, Oscilloscopio audio, Amico del cursore, figure dei giochi, ciò che si vede durante un caricamento, piccole immagini animate come avatar ed emoji, e sfondi animati. Niente si ferma. Scorrimento, menu, GIF più grandi, video, dirette, barre di riproduzione e l'anello di una chiamata tengono ogni fotogramma. Con il cavo collegato non cambia nulla.
 Reduce BACKCORD's CPU and GPU usage while a game is running: while BACKCORD isn't in front, animations hold still and the window redraws less often.	Riduce l'uso di CPU e GPU di BACKCORD mentre è in esecuzione un gioco: quando BACKCORD non è in primo piano, le animazioni restano ferme e la finestra si ridisegna meno spesso.
 Reply	Rispondi
 Reply to {}'s status	Rispondi allo stato di {}
@@ -1074,7 +1079,7 @@ SCREENS	SCHERMI
 SENSITIVE CONTENT FILTERS	FILTRI PER CONTENUTI SENSIBILI
 SERVER BANNER BACKGROUND	SFONDO DEL BANNER DEL SERVER
 SERVER INVITE BACKGROUND	SFONDO DELL'INVITO AL SERVER
-SLOWMODE	SLOWMODE
+SLOWMODE	MODALITÀ LENTA
 SOUNDBOARD VOLUME	VOLUME DELLA SOUNDBOARD
 SPEAKERS	ALTOPARLANTI
 SPOILER	SPOILER
@@ -1139,7 +1144,7 @@ Server Ban List	Elenco dei ban del server
 Server Members	Membri del server
 Server Profile	Profilo del server
 Server Tag	Tag del server
-Create a tag that your server members can display next to their name! Anyone outside your server can view your Server Profile through the Server Tag, and if applications are enabled, they can apply to join.	Crea un tag che i membri del tuo server possono mostrare accanto al loro nome! Chiunque al di fuori del tuo server può vedere il tuo Profilo del server tramite il Tag del server e, se le candidature sono attive, può candidarsi per entrare.
+Create a tag that your server members can display next to their name! Anyone outside your server can view your Server Profile through the Server Tag, and if applications are enabled, they can apply to join.	Crea un tag che i membri del tuo server possono mostrare accanto al loro nome! Chiunque al di fuori del tuo server può vedere il Profilo del tuo server tramite il Tag del server e, se le candidature sono attive, può candidarsi per entrare.
 Enable Server Tag	Attiva il tag del server
 CHOOSE NAME	SCEGLI IL NOME
 CHOOSE BADGE	SCEGLI IL BADGE
@@ -1307,7 +1312,7 @@ No thanks	No, grazie
 You're alone in this call	Sei da solo in questa chiamata
 BACKCORD leaves it in a minute unless someone joins.	BACKCORD ne esce tra un minuto, a meno che non entri qualcuno.
 Disconnected	Disconnesso
-It appears you've been by yourself in this call for more than {} minutes.	Sembra che tu sia rimasto da solo in questa chiamata per più di {} minuti.
+It appears you've been by yourself in this call for more than {} minutes.	Sembra che tu sia rimasto da solo in questa chiamata per più di {0} {0#minuto|minuti}.
 LEAVE WHEN ALONE	ESCI QUANDO SEI DA SOLO
 After 1 minute	Dopo 1 minuto
 After 5 minutes	Dopo 5 minuti
@@ -1350,6 +1355,7 @@ Soundboard	Soundboard
 Soundboard disabled when deafened	Soundboard disattivata con audio disattivato
 Soundboard disabled when server muted	Soundboard disattivata quando il server ti silenzia
 Soundboard disabled when suppressed	Soundboard disattivata quando non puoi parlare
+Unmute yourself to play the faded sounds.	Riattiva il microfono per riprodurre i suoni sbiaditi.
 Soundboard volume	Volume della soundboard
 Speaker volume	Volume degli altoparlanti
 Start Video Call	Avvia videochiamata
@@ -1389,7 +1395,7 @@ Sync Now	Sincronizza ora
 Sync Permissions	Sincronizza i permessi
 TAGS	TAG
 TEXT SIZE	DIMENSIONE DEL TESTO
-THEIR NICKNAME	IL LORO NICKNAME
+THEIR NICKNAME	IL SUO NICKNAME
 Theme	Tema
 THREAD NAME	NOME DEL THREAD
 THREAD NAME (OPTIONAL)	NOME DEL THREAD (FACOLTATIVO)
@@ -1465,7 +1471,7 @@ Unlock with Nitro	Sblocca con Nitro
 Unlocks at Level 2	Si sblocca al livello 2
 Unmute	Riattiva
 Unmute server	Riattiva server
-Unpin	Togli dall'alto
+Unpin	Non fissare più
 Unpin channel	Non fissare più il canale
 Unpin message	Rimuovi il messaggio fissato
 Unreads	Non letti
@@ -1585,7 +1591,7 @@ BACKCORD switches to the processor when it restarts. Restarting leaves any call.
 You can add comments before uploading.	Puoi aggiungere commenti prima di caricare.
 You can add friends with their Discord username.	Puoi aggiungere amici con il loro nome utente Discord.
 You can use markdown and links if you'd like.	Puoi usare markdown e link, se vuoi.
-You cannot clear permissions because it would remove one or more permissions from you.	Non puoi cancellare i permessi perché ti toglierebbero uno o più permessi.
+You cannot clear permissions because it would remove one or more permissions from you.	Non puoi cancellare i permessi perché perderesti uno o più permessi.
 You cannot send messages to a user you have blocked.	Non puoi inviare messaggi a un utente che hai bloccato.
 You didn't enter the server name correctly	Non hai inserito correttamente il nome del server
 You do not have permission to send messages in this channel.	Non hai il permesso di inviare messaggi in questo canale.
@@ -1604,7 +1610,7 @@ A gem by the name of each member boosting their Discord server, in the member li
 A mention	Una menzione
 A message	Un messaggio
 A new code is generated when people join or leave this call. Compare it with the others in the call: everyone sees the same numbers.	Viene generato un nuovo codice quando qualcuno entra o esce da questa chiamata. Confrontalo con gli altri nella chiamata: tutti vedono gli stessi numeri.
-A sound that's gone	Un suono che sparisce
+A sound that's gone	Un suono che non c'è più
 Accept Friend Request	Accetta richiesta di amicizia
 Add	Aggiungi
 Add a server	Aggiungi un server
@@ -1698,7 +1704,7 @@ Enter your password.	Inserisci la tua password.
 Events	Eventi
 Everyone in this channel	Tutti in questo canale
 Everyone in this server sees it. Leave it empty to go by your name.	Lo vedono tutti in questo server. Lascialo vuoto per usare il tuo nome.
-Everyone in this server sees it. Leave it empty to reset it to their name.	Lo vedono tutti in questo server. Lascialo vuoto per ripristinare il loro nome.
+Everyone in this server sees it. Leave it empty to reset it to their name.	Lo vedono tutti in questo server. Lascialo vuoto per ripristinare il suo nome.
 Everyone online here	Tutti gli online qui
 False	Falso
 Favorites	Preferiti
@@ -1925,8 +1931,8 @@ Image Description (Alt Text)	Descrizione immagine (testo alternativo)
 Upload your message as a file	Carica il tuo messaggio come file
 Upload as File	Carica come file
 Your message is too long.	Il tuo messaggio è troppo lungo.
-Please make your message of {} characters shorter. We've set the limit at {} characters to be courteous to others.	Accorcia il tuo messaggio di {} caratteri. Abbiamo fissato il limite a {} caratteri per rispetto verso gli altri.
-{} characters remaining	{} caratteri rimanenti
+Please make your message of {} characters shorter. We've set the limit at {} characters to be courteous to others.	Il tuo messaggio è di {} caratteri: accorcialo. Abbiamo fissato il limite a {} caratteri per rispetto verso gli altri.
+{} characters remaining	{0} {0#carattere rimanente|caratteri rimanenti}
 Message is too long	Messaggio troppo lungo
 Message is too long. Split Long Messages sends it in parts.	Messaggio troppo lungo. Dividi messaggi lunghi lo invia in più parti.
 Uploading...	Caricamento...
@@ -1979,11 +1985,11 @@ Hide that you are typing.	Nasconde agli altri che stai scrivendo.
 Hide others typing	Nascondi chi scrive
 Hide other users' typing indicators from above the chat bar.	Nasconde l'indicatore 'sta scrivendo' degli altri sopra la barra della chat.
 No Push To Talk	Niente push to talk obbligatorio
-Bypasses the push-to-talk requirement for voice activity in channels that enforce it.	Puoi parlare con l'attivazione vocale anche nei canali che impongono il push to talk.
+Bypasses the push-to-talk requirement for voice activity in channels that enforce it.	Puoi parlare con l'attività vocale anche nei canali che impongono il push to talk.
 Message Logger	Registro messaggi
 Logs deleted and edited messages, wherever they were, in a log you can search.	Registra i messaggi eliminati e modificati, ovunque fossero, in un registro in cui puoi cercare.
 Message Log	Registro messaggi
-{} messages logged	{} messaggi registrati
+{} messages logged	{0} {0#messaggio registrato|messaggi registrati}
 Search the log	Cerca nel registro
 Deleted	Eliminato
 Edited	Modificato
@@ -2051,7 +2057,7 @@ Custom	Personalizzata
 Custom length	Durata personalizzata
 Zoom In	Ingrandisci
 Zoom Out	Riduci
-{} people picked	{} utenti selezionati
+{} people picked	{0} {0#utente selezionato|utenti selezionati}
 Resolution	Risoluzione
 Frame rate	Frequenza
 e.g. 60s, 90m, 2h 30m, 3d (up to 28 days)	es. 60s, 90m, 2h 30m, 3g (fino a 28 giorni)
@@ -2091,7 +2097,7 @@ Your deleted messages stay, marked deleted, and your edited ones keep what they 
 Keep the log after restarting	Conserva il registro dopo il riavvio
 The log stays on this computer, encrypted as the messages BACKCORD keeps are; off, it's gone when BACKCORD closes.	Il registro resta su questo computer, cifrato come i messaggi che BACKCORD conserva; se disattivato, sparisce alla chiusura di BACKCORD.
 Save deleted files	Salva i file eliminati
-The pictures and files of deleted messages are downloaded and kept, encrypted, while Discord still has them; the oldest go past the space below.	Le immagini e i file dei messaggi eliminati vengono scaricati e conservati, cifrati, finché Discord li ha ancora; i più vecchi se ne vanno oltre lo spazio qui sotto.
+The pictures and files of deleted messages are downloaded and kept, encrypted, while Discord still has them; the oldest go past the space below.	Le immagini e i file dei messaggi eliminati vengono scaricati e conservati, cifrati, finché Discord li ha ancora; superato lo spazio qui sotto, i più vecchi vengono eliminati.
 SPACE FOR FILES	SPAZIO PER I FILE
 Ghost ping warning	Avviso di ghost ping
 Tells you when a message that mentioned you, @everyone or @here is deleted, and marks it in the log.	Ti avvisa quando viene eliminato un messaggio che menzionava te, @everyone o @here, e lo segna nel registro.
@@ -2138,7 +2144,7 @@ Every message you sent in your DM with {name} will be deleted, one at a time. Th
 Invite friends to	Invita gli amici su
 Recipients will land in	I destinatari atterreranno in
 {place} in {server}	{place} su {server}
-Search for friends	Cerca nuovi amici
+Search for friends	Cerca tra gli amici
 FRIENDS	AMICI
 SERVER MEMBERS	MEMBRI DEL SERVER
 No one found	Nessun risultato
@@ -2169,7 +2175,7 @@ Your invite link expires in 7 days	Il tuo link d'invito scade tra 7 giorni
  and works 50 times	 e funziona 50 volte
  and works 100 times	 e funziona 100 volte
 Received: {}	Ricevute: {}
-Sent: {}	Inviati: {}
+Sent: {}	Inviate: {}
 Spam: {}	Spam: {}
 {} elapsed	{} trascorsi
 {} left	{} rimanenti
@@ -2198,7 +2204,7 @@ Join Activity	Partecipa all'attività
 {} & 1 other	{} e un altro
 {} & {} others	{} e altri {}
 Participants - {}	Partecipanti - {}
-Up to {} participants	Fino a {} partecipanti
+Up to {} participants	Fino a {0} {0#partecipante|partecipanti}
 This activity has ended	Questa attività è terminata
 Invite friends to {}	Invita gli amici a {}
 Send an activity invite link to a friend	Invia a un amico un link d'invito all'attività
@@ -2312,7 +2318,7 @@ Nothing to clip yet	Ancora niente da salvare in una clip
 Unknown game	Gioco sconosciuto
 Listening to {}	Ascolta {}
 Watching {}	Guarda {}
-Streaming {}	In diretta su {}
+Streaming {}	In diretta: {}
 Competing in {}	Compete in {}
 Jan {}, {}	{0} gen {1}
 Feb {}, {}	{0} feb {1}
@@ -2554,16 +2560,16 @@ Remove {}	Rimuovi {}
 Are you sure you want to delete {} permissions? This action cannot be undone.	Vuoi davvero eliminare i permessi di {}? Questa azione non può essere annullata.
 Would you like to sync {} permissions with {}?	Vuoi sincronizzare i permessi di {} con {}?
 You cannot deny this permission to {} because it will deny it to you as well. Allow another role or yourself before trying again.	Non puoi negare questo permesso a {} perché verrebbe negato anche a te. Concedilo a un altro ruolo o a te stesso prima di riprovare.
-{} online, {} members	{} online, {} membri
+{} online, {} members	{0} online, {1} {1#membro|membri}
 A copy of {}, with its settings and permissions, in the same category.	Una copia di {}, con le sue impostazioni e i suoi permessi, nella stessa categoria.
 Are you sure you want to delete {}? This cannot be undone.	Vuoi davvero eliminare {}? Non si può annullare.
 Leave '{}'	Esci da '{}'
 Are you sure you want to leave {}? You won't be able to rejoin this server unless you are re-invited.	Vuoi davvero uscire da {}? Non potrai rientrare in questo server se non vieni invitato di nuovo.
 Are you sure you want to leave {}? You won't be able to rejoin this group unless you are re-invited.	Vuoi davvero uscire da {}? Non potrai rientrare in questo gruppo se non vieni invitato di nuovo.
 1 member	1 membro
-{} members	{} membri
+{} members	{0} {0#membro|membri}
 1 channel	1 canale
-{} channels	{} canali
+{} channels	{0} {0#canale|canali}
 BACKCORD {} is available	BACKCORD {} è disponibile
 escape to	esc per
 cancel	annullare
@@ -2576,7 +2582,7 @@ A card, "{}", hidden while link previews are off.	Una scheda, "{}", nascosta per
 {} reacted by {}, {}, {}, and {}	Reazione {0} di {1}, {2}, {3} e {4}
 1 other	un'altra persona
 {} others	altre {} persone
-{} people	{} persone
+{} people	{0} {0#persona|persone}
 1 person	1 persona
 {} cameras	{} videocamere
 1 camera	1 videocamera
@@ -2655,7 +2661,7 @@ These are your purchased Boosts, powering your favorite servers.	Questi sono i p
 Looks like this Boost could use a new home!	Sembra che questo potenziamento abbia bisogno di una nuova casa!
 Pending Cancellation	Annullamento in sospeso
 Pending Cancellation: {}	Annullamento in sospeso: {}
-Cooldown until {}	In attesa fino al {}
+Cooldown until {}	In attesa fino a {}
 Since {}	Dal {}
 Transfer Boost	Trasferisci potenziamento
 Select a Server	Seleziona un server
@@ -2666,8 +2672,8 @@ Cooldown! Boost cannot be moved for 1 day.	Attesa! Il potenziamento non può ess
 Cooldown! Boost cannot be moved for {} days.	Attesa! Il potenziamento non può essere spostato per {} giorni.
 Cooldown! Boost cannot be moved for 1 minute.	Attesa! Il potenziamento non può essere spostato per 1 minuto.
 Cooldown! Boost cannot be moved for {} minutes.	Attesa! Il potenziamento non può essere spostato per {} minuti.
-Cooldown! Boost cannot be moved for {} hours and {} minutes.	Attesa! Il potenziamento non può essere spostato per {} ore e {} minuti.
-Boosting this server will prevent transferring this Boost to another server for {} days.	Potenziare questo server impedirà di trasferire questo potenziamento a un altro server per {} giorni.
+Cooldown! Boost cannot be moved for {} hours and {} minutes.	Attesa! Il potenziamento non può essere spostato per {0} {0#ora|ore} e {1} {1#minuto|minuti}.
+Boosting this server will prevent transferring this Boost to another server for {} days.	Potenziare questo server impedirà di trasferire questo potenziamento a un altro server per {0} {0#giorno|giorni}.
 Select a server to transfer to	Seleziona il server a cui trasferirlo
 Search servers	Cerca server
 Couldn't find any guilds by that name.	Nessun server con quel nome.
@@ -2721,9 +2727,9 @@ DELETE THEIR MESSAGES FROM	ELIMINA I SUOI MESSAGGI DI
 The last {} hours	Le ultime {} ore
 The last {} days	Gli ultimi {} giorni
 1 second	1 secondo
-{} seconds	{} secondi
-{} minutes	{} minuti
-{} hours	{} ore
+{} seconds	{0} {0#secondo|secondi}
+{} minutes	{0} {0#minuto|minuti}
+{} hours	{0} {0#ora|ore}
 {} hour	{} ora
 TIME FORMATS	FORMATI ORARI
 TIME FORMATS FOR {}	FORMATI ORARI PER {}
@@ -2744,7 +2750,7 @@ with {}	con {}
 {}:{}:{} elapsed	{}:{}:{} trascorsi
 When a friend starts an activity — like playing a game or hanging out on voice — we'll show it here!	Quando un amico inizia un'attività — come giocare o stare in chat vocale — la mostreremo qui!
 1 new message	1 nuovo messaggio
-{} new messages	{} nuovi messaggi
+{} new messages	{0} {0#nuovo messaggio|nuovi messaggi}
 1 new message since {}	1 nuovo messaggio dalle {}
 {} new messages since {}	{} nuovi messaggi dalle {}
 1 new message since {} on {}	1 nuovo messaggio dalle {} del {}
@@ -2774,7 +2780,7 @@ For {} hours	Per {} ore
 For {} minutes	Per {} minuti
 Muted until {}	Silenziato fino a {}
 Most played: {}h	Più giocato: {}h
-{} tracks this week	{} brani questa settimana
+{} tracks this week	{0} {0#brano|brani} questa settimana
 just started	appena iniziato
 for {} min	da {} min
 for {} hr	da {} h
@@ -2797,7 +2803,7 @@ ex. True	es. True
 ex. Bot	es. Bot
 ex. {}	es. {}
 1 message	1 messaggio
-{} messages	{} messaggi
+{} messages	{0} {0#messaggio|messaggi}
 {}, archived	{}, archiviato
 {} is thinking…	{} sta pensando…
 (edited)	(modificato)
@@ -2817,16 +2823,16 @@ Only people you invite and moderators can see. You can invite new people by @men
 Searching…	Ricerca…
 1 Result	1 risultato
 {} Results	{} risultati
-{} results indexed so far. We’re still indexing older messages.	{} risultati indicizzati finora. Stiamo ancora indicizzando i messaggi meno recenti.
+{} results indexed so far. We’re still indexing older messages.	{0} {0#risultato indicizzato|risultati indicizzati} finora. Stiamo ancora indicizzando i messaggi meno recenti.
 Filters ({})	Filtri ({})
 1 result	1 risultato
-{} results	{} risultati
+{} results	{0} {0#risultato|risultati}
 Hide {} from blocked users	Nascondi {} di utenti bloccati
 Hide {} from ignored users	Nascondi {} di utenti ignorati
-Hide {} messages from blocked and ignored users	Nascondi {} messaggi di utenti bloccati e ignorati
+Hide {} messages from blocked and ignored users	Nascondi {0} {0#messaggio|messaggi} di utenti bloccati e ignorati
 We've hidden {} from users you've blocked.	Abbiamo nascosto {} di utenti che hai bloccato.
 We’ve hidden {} from users you’ve ignored.	Abbiamo nascosto {} di utenti che hai ignorato.
-We’ve hidden {} messages from users you’ve blocked and ignored.	Abbiamo nascosto {} messaggi di utenti che hai bloccato e ignorato.
+We’ve hidden {} messages from users you’ve blocked and ignored.	Abbiamo nascosto {0} {0#messaggio|messaggi} di utenti che hai bloccato e ignorato.
 You're timed out in this server for {}, until {}.	Sei in timeout in questo server per {}, fino a {}.
 Discord thinks {} may be spam	Discord pensa che {} possa essere spam
 {} wants to message you	{} vuole scriverti
@@ -2876,8 +2882,8 @@ Your roles on this Discord server don't let you read this channel.	I tuoi ruoli 
 Pick one of the choices	Scegli una delle opzioni
 Must be at least {}	Deve essere almeno {}
 Must be at most {}	Deve essere al massimo {}
-Must be at least {} characters	Deve contenere almeno {} caratteri
-Must be at most {} characters	Deve contenere al massimo {} caratteri
+Must be at least {} characters	Deve contenere almeno {0} {0#carattere|caratteri}
+Must be at most {} characters	Deve contenere al massimo {0} {0#carattere|caratteri}
 Must be a whole number	Deve essere un numero intero
 Must be a number	Deve essere un numero
 Pick True or False	Scegli True o False
@@ -2892,6 +2898,15 @@ No commands match	Nessun comando corrispondente
 COMMANDS	COMANDI
 BUILT-IN	INTEGRATI
 Built-In	Integrati
+OPTIONS	OPZIONI
++{} more	+{} altre
++{} optional	+{} facoltative
+Use Apps	Usa app
+Use Command	Usa comando
+Loading options…	Caricamento opzioni…
+Used without options	Usato senza opzioni
+That message is gone.	Quel messaggio non c'è più.
+Couldn't load its options: {}	Impossibile caricare le opzioni: {}
 Appends ¯\_(ツ)_/¯ to your message.	Aggiunge ¯\_(ツ)_/¯ al tuo messaggio.
 Appends (╯°□°)╯︵ ┻━┻ to your message.	Aggiunge (╯°□°)╯︵ ┻━┻ al tuo messaggio.
 Appends ┬─┬ノ( º _ ºノ) to your message.	Aggiunge ┬─┬ノ( º _ ºノ) al tuo messaggio.
@@ -2968,8 +2983,8 @@ Manage Messages	Gestisci messaggi
 Allows members to delete or remove embeds from messages by other members in this channel.	Consente ai membri di eliminare i messaggi di altri membri o rimuoverne gli elementi incorporati in questo canale.
 Allows members to delete or remove embeds from messages by other members in these channels.	Consente ai membri di eliminare i messaggi di altri membri o rimuoverne gli elementi incorporati in questi canali.
 Pin Messages	Fissa messaggi
-Allows members to pin or unpin any message in this channel.	Consente ai membri di fissare o rimuovere qualsiasi messaggio fissato in questo canale.
-Allows members to pin or unpin any message in these channels.	Consente ai membri di fissare o rimuovere qualsiasi messaggio fissato in questi canali.
+Allows members to pin or unpin any message in this channel.	Consente ai membri di fissare qualsiasi messaggio o toglierlo da quelli fissati in questo canale.
+Allows members to pin or unpin any message in these channels.	Consente ai membri di fissare qualsiasi messaggio o toglierlo da quelli fissati in questi canali.
 Bypass Slowmode	Ignora modalità lenta
 Allows members to send messages in this channel without being affected by slowmode.	Consente ai membri di inviare messaggi in questo canale senza essere limitati dalla modalità lenta.
 Allows members to send messages in these channels without being affected by slowmode.	Consente ai membri di inviare messaggi in questi canali senza essere limitati dalla modalità lenta.
@@ -3010,11 +3025,11 @@ Allows members to send sounds from server soundboard in these voice channels.	Co
 Use External Sounds	Usa suoni esterni
 Allows members to use sounds from other servers, if they're a Discord Nitro member.	Consente ai membri di usare suoni di altri server, se sono abbonati a Discord Nitro.
 Use Voice Activity	Usa attività vocale
-Allows members to speak in this voice channel by simply talking. If this permission is disabled, members are required to use Push-to-talk. Good for controlling background noise or noisy members.	Consente ai membri di parlare in questo canale vocale semplicemente parlando. Se questo permesso è disattivato, i membri devono usare Premi per parlare. Utile per controllare il rumore di fondo o i membri rumorosi.
-Allows members to speak in these voice channels by simply talking. If this permission is disabled, members are required to use Push-to-talk. Good for controlling background noise or noisy members.	Consente ai membri di parlare in questi canali vocali semplicemente parlando. Se questo permesso è disattivato, i membri devono usare Premi per parlare. Utile per controllare il rumore di fondo o i membri rumorosi.
+Allows members to speak in this voice channel by simply talking. If this permission is disabled, members are required to use Push-to-talk. Good for controlling background noise or noisy members.	Consente ai membri di parlare in questo canale vocale semplicemente parlando. Se questo permesso è disattivato, i membri devono usare il push to talk. Utile per controllare il rumore di fondo o i membri rumorosi.
+Allows members to speak in these voice channels by simply talking. If this permission is disabled, members are required to use Push-to-talk. Good for controlling background noise or noisy members.	Consente ai membri di parlare in questi canali vocali semplicemente parlando. Se questo permesso è disattivato, i membri devono usare il push to talk. Utile per controllare il rumore di fondo o i membri rumorosi.
 Priority Speaker	Priorità di parola
-Allows members to be more easily heard in this voice channel. When activated, the volume of others without this permission will be automatically lowered. Priority Speaker is activated by using the Push to Talk (Priority) keybind.	Consente ai membri di essere ascoltati più facilmente in questo canale vocale. Quando è attivo, il volume degli altri senza questo permesso verrà abbassato automaticamente. La priorità di parola si attiva con la scorciatoia Premi per parlare (priorità).
-Allows members to be more easily heard in these voice channels. When activated, the volume of others without this permission will be automatically lowered. Priority Speaker is activated by using the Push to Talk (Priority) keybind.	Consente ai membri di essere ascoltati più facilmente in questi canali vocali. Quando è attivo, il volume degli altri senza questo permesso verrà abbassato automaticamente. La priorità di parola si attiva con la scorciatoia Premi per parlare (priorità).
+Allows members to be more easily heard in this voice channel. When activated, the volume of others without this permission will be automatically lowered. Priority Speaker is activated by using the Push to Talk (Priority) keybind.	Consente ai membri di essere ascoltati più facilmente in questo canale vocale. Quando è attivo, il volume degli altri senza questo permesso verrà abbassato automaticamente. La priorità di parola si attiva con la scorciatoia Push to Talk (priorità).
+Allows members to be more easily heard in these voice channels. When activated, the volume of others without this permission will be automatically lowered. Priority Speaker is activated by using the Push to Talk (Priority) keybind.	Consente ai membri di essere ascoltati più facilmente in questi canali vocali. Quando è attivo, il volume degli altri senza questo permesso verrà abbassato automaticamente. La priorità di parola si attiva con la scorciatoia Push to Talk (priorità).
 Mute Members	Silenzia membri
 Allows members to mute other members in this voice channel for everyone.	Consente ai membri di silenziare altri membri per tutti in questo canale vocale.
 Allows members to mute other members in these voice channels for everyone.	Consente ai membri di silenziare altri membri per tutti in questi canali vocali.
@@ -3171,7 +3186,7 @@ Allows members to use emoji from other servers, if they’re a Discord Nitro mem
 Allows members to use stickers from other servers, if they’re a Discord Nitro member.	Consente ai membri di usare sticker di altri server, se sono abbonati a Discord Nitro.
 Allows members to use @everyone (everyone in the server) or @here (only online members in that channel). They can also @mention all roles, even if the role’s “Allow anyone to mention this role” permission is disabled.	Consente ai membri di usare @everyone (tutti nel server) o @here (solo i membri online in quel canale). Possono anche @menzionare tutti i ruoli, anche se il permesso “Consenti a chiunque di menzionare questo ruolo” è disattivato.
 Allows members to delete or remove embeds from messages by other members.	Consente ai membri di eliminare i messaggi di altri membri o rimuoverne gli elementi incorporati.
-Allows members to pin or unpin any message.	Consente ai membri di fissare o rimuovere qualsiasi messaggio fissato.
+Allows members to pin or unpin any message.	Consente ai membri di fissare qualsiasi messaggio o toglierlo da quelli fissati.
 Allows members to send messages without being affected by slowmode.	Consente ai membri di inviare messaggi senza essere limitati dalla modalità lenta.
 Allows members to rename, delete, close, and turn on slow mode for threads and posts. They can also view private threads.	Consente ai membri di rinominare, eliminare, chiudere e attivare la modalità lenta per thread e post. Possono anche visualizzare i thread privati.
 Allows members to read previous messages sent in channels. If this permission is disabled, members only see messages sent when they are online. This does not fully apply to threads and forum posts.	Consente ai membri di leggere i messaggi inviati in precedenza nei canali. Se questo permesso è disattivato, i membri vedono solo i messaggi inviati mentre sono online. Questo non vale del tutto per thread e post dei forum.
@@ -3182,7 +3197,7 @@ Allows members to join voice channels and hear others.	Consente ai membri di ent
 Allows members to talk in voice channels. If this permission is disabled, members are default muted until somebody with the “Mute Members” permission un-mutes them.	Consente ai membri di parlare nei canali vocali. Se questo permesso è disattivato, i membri sono silenziati per impostazione predefinita finché qualcuno con il permesso “Silenzia membri” non riattiva il loro microfono.
 Allows members to share their video, screen share, or stream a game in this server.	Consente ai membri di condividere il proprio video, lo schermo o trasmettere un gioco in questo server.
 Allows members to send sounds from server soundboard.	Consente ai membri di inviare suoni dalla soundboard del server.
-Allows members to speak in voice channels by simply talking. If this permission is disabled, members are required to use Push-to-talk. Good for controlling background noise or noisy members.	Consente ai membri di parlare nei canali vocali semplicemente parlando. Se questo permesso è disattivato, i membri devono usare Premi per parlare. Utile per controllare il rumore di fondo o i membri rumorosi.
+Allows members to speak in voice channels by simply talking. If this permission is disabled, members are required to use Push-to-talk. Good for controlling background noise or noisy members.	Consente ai membri di parlare nei canali vocali semplicemente parlando. Se questo permesso è disattivato, i membri devono usare il push to talk. Utile per controllare il rumore di fondo o i membri rumorosi.
 Allows members to be more easily heard in voice channels. When activated, the volume of others without this permission will be automatically lowered.	Consente ai membri di essere ascoltati più facilmente nei canali vocali. Quando è attivo, il volume degli altri senza questo permesso verrà abbassato automaticamente.
 Allows members to mute other members in voice channels for everyone.	Consente ai membri di silenziare altri membri per tutti nei canali vocali.
 Allows members to deafen other members in voice channels, which means they won’t be able to speak or hear others.	Consente ai membri di disattivare l'audio di altri membri nei canali vocali: non potranno parlare né ascoltare gli altri.
@@ -3220,7 +3235,7 @@ The description can be up to {} characters.	La descrizione può avere al massimo
 Give the role a name.	Dai un nome al ruolo.
 Role names can be up to {} characters.	I nomi dei ruoli possono avere al massimo {} caratteri.
 {} copy	{} copia
-2FA is required while this server is in Server Discovery	La 2FA è obbligatoria finché il server è in Scopri server
+2FA is required while this server is in Server Discovery	La 2FA è obbligatoria finché il server è in Scopri i server
 To change this setting, first enable 2FA on your account.	Per cambiare questa impostazione, attiva prima la 2FA sul tuo account.
 This setting can only be changed by a server owner with 2FA enabled on their account.	Questa impostazione può essere cambiata solo da un proprietario del server con la 2FA attiva sul proprio account.
 An animated icon unlocks at boost level 1.	Un'icona animata si sblocca al livello di potenziamento 1.
@@ -3572,7 +3587,7 @@ updated an event recurrence for	ha aggiornato la ricorrenza di un evento per
  updated an event recurrence for 	 ha aggiornato la ricorrenza di un evento per 
  updated an event recurrence for	 ha aggiornato la ricorrenza di un evento per
 at	alle
- at 	 alle 
+ at 	, 
  at	 alle
 updated member application settings	ha aggiornato le impostazioni di candidatura dei membri
  updated member application settings 	 ha aggiornato le impostazioni di candidatura dei membri 
@@ -3764,8 +3779,8 @@ Set the server icon	Ha impostato l'icona del server
 Set the server icon 	Ha impostato l'icona del server 
 Set the server invite background	Ha impostato lo sfondo dell'invito del server
 Set the server invite background 	Ha impostato lo sfondo dell'invito del server 
-Set the Server Discovery background	Ha impostato lo sfondo di Scopri server
-Set the Server Discovery background 	Ha impostato lo sfondo di Scopri server 
+Set the Server Discovery background	Ha impostato lo sfondo di Scopri i server
+Set the Server Discovery background 	Ha impostato lo sfondo di Scopri i server 
 Removed the server banner	Ha rimosso il banner del server
 Removed the server banner 	Ha rimosso il banner del server 
 Set the server banner	Ha impostato il banner del server
@@ -3938,8 +3953,8 @@ Which	Che
 Which 	Che 
 never	non
 never 	non 
-With temporary	Iscrizione temporanea:
-With temporary 	Iscrizione temporanea: 
+With temporary	Accesso temporaneo:
+With temporary 	Accesso temporaneo: 
 Which is a	Che è un
 Which is a 	Che è un 
 guest 	invito 
@@ -4556,7 +4571,7 @@ Your desktop hasn't allowed this shortcut yet. Approve it in your system's globa
 {}, so push to talk works only while BACKCORD's window is in front.	{}, quindi il push to talk funziona solo con la finestra di BACKCORD in primo piano.
 Asking your desktop to let BACKCORD use these keybinds in every app...	Richiesta al desktop di consentire a BACKCORD di usare queste scorciatoie in ogni app...
 Keybinds work in any app.	Le scorciatoie funzionano in qualsiasi app.
-Your desktop runs these keybinds in every app: it may ask you to allow each, or give one other keys. Change them in your system's global shortcuts settings.	Il desktop esegue queste scorciatoie in ogni app: potrebbe chiederti di consentirle una per una, o assegnarne altri tasti. Cambiale nelle impostazioni delle scorciatoie globali del sistema.
+Your desktop runs these keybinds in every app: it may ask you to allow each, or give one other keys. Change them in your system's global shortcuts settings.	Il desktop esegue queste scorciatoie in ogni app: potrebbe chiederti di consentirle una per una, o assegnare a qualcuna altri tasti. Cambiale nelle impostazioni delle scorciatoie globali del sistema.
 {}, so keybinds work only while BACKCORD's window is in front.	{}, quindi le scorciatoie funzionano solo con la finestra di BACKCORD in primo piano.
 Your desktop gave it the shortcut {}.	Il desktop le ha assegnato la scorciatoia {}.
 Your desktop hasn't allowed it yet.	Il desktop non l'ha ancora consentita.
@@ -4656,14 +4671,21 @@ Message requests	Richieste di messaggi
 Sent {} files	Ha inviato {} file
 Games	Giochi
 This room is no longer joined. Select another conversation.	Non fai più parte di questa stanza. Seleziona un'altra conversazione.
+Could not accept the invitation. Check your connection and try again.	Impossibile accettare l'invito. Controlla la connessione e riprova.
+Could not decline the invitation. Check your connection and try again.	Impossibile rifiutare l'invito. Controlla la connessione e riprova.
+Invited you to join	Ti ha invitato a entrare
+Accept to join. Whoever is in the room can see that you declined.	Accetta per entrare. Se rifiuti, chi è nella stanza può vederlo.
+You're invited to {}	Hai un invito per {}
 Could not open this conversation. Select it again to retry.	Impossibile aprire questa conversazione. Selezionala di nuovo per riprovare.
 Could not change the reaction. Check your connection and try again.	Impossibile modificare la reazione. Controlla la connessione e riprova.
 Could not delete the message. Check your connection and try again.	Impossibile eliminare il messaggio. Controlla la connessione e riprova.
 That message was already sent, so it could not be cancelled.	Quel messaggio era già stato inviato, quindi non è stato possibile annullarlo.
 Could not load older messages. Check your connection and try again.	Impossibile caricare i messaggi precedenti. Controlla la connessione e riprova.
 Could not load newer messages. Check your connection and try again.	Impossibile caricare i messaggi più recenti. Controlla la connessione e riprova.
+Could not go back to the newest messages. Check your connection and try again.	Impossibile tornare ai messaggi più recenti. Controlla la connessione e riprova.
 Recovery failed. Check your recovery key and connection, then retry.	Recupero non riuscito. Controlla la chiave di recupero e la connessione, poi riprova.
 Could not check device verification. Check your connection and retry.	Impossibile verificare lo stato del dispositivo. Controlla la connessione e riprova.
+Your Matrix session was ended, from another device or by the homeserver. Sign out, then sign in again.	La tua sessione Matrix è stata terminata, da un altro dispositivo o dall'homeserver. Disconnettiti, poi accedi di nuovo.
 Sign-out failed. Your session is kept. Check the connection and try again.	Disconnessione non riuscita. La sessione è stata mantenuta. Controlla la connessione e riprova.
 Could not start the DM. Check the Matrix id and your connection.	Impossibile avviare il messaggio diretto. Controlla l'ID Matrix e la connessione.
 That isn't a Matrix id, such as @name:example.org.	Questo non è un ID Matrix, come @nome:example.org.
@@ -4690,6 +4712,10 @@ This file is larger than BACKCORD saves.	Questo file supera la dimensione che BA
 BACKCORD could not write the file there. Choose another folder.	BACKCORD non è riuscito a scrivere il file lì. Scegli un'altra cartella.
 BACKCORD could not download or decrypt this file. Check your connection and retry.	BACKCORD non è riuscito a scaricare o decrittare questo file. Controlla la connessione e riprova.
 Encrypted message	Messaggio crittografato
+sent a poll: {}	ha inviato un sondaggio: {}
+sent a poll.	ha inviato un sondaggio.
+sent a sticker: {}	ha inviato uno sticker: {}
+sent a sticker.	ha inviato uno sticker.
 Image	Immagine
 Unable to decrypt. Recover your keys to read this message.	Impossibile decrittare. Recupera le chiavi per leggere questo messaggio.
 The original message could not be loaded.	Impossibile caricare il messaggio originale.
@@ -4847,7 +4873,7 @@ Discord answered {}.	Discord ha risposto {}.
 Discord says you don't have permission to do that here.	Secondo Discord non hai il permesso di farlo qui.
 Discord no longer has that message or channel.	Quel messaggio o canale non esiste più su Discord.
 Discord says the file is too large for your account.	Secondo Discord il file è troppo grande per il tuo account.
-Discord asked for a captcha. Do this in the Discord app for now.	Discord ha richiesto un captcha. Per ora completalo nell'app Discord.
+Discord asked for a captcha. Do this in the Discord app for now.	Discord ha richiesto un captcha. Per ora fallo nell'app Discord.
 Missing Permissions	Permessi mancanti
 Discord is not connected	Discord non è connesso
 Discord didn't take the image's address	Discord non ha accettato l'indirizzo dell'immagine
@@ -4893,14 +4919,14 @@ changed the channel name: {}.	ha cambiato il nome del canale: {}.
 removed the custom group name.	ha rimosso il nome personalizzato del gruppo.
 changed the group icon.	ha cambiato l'icona del gruppo.
 just boosted the server!	ha appena potenziato il server!
-just boosted the server {} times!	ha appena potenziato il server {} volte!
+just boosted the server {} times!	ha appena potenziato il server {0} {0#volta|volte}!
 just boosted the server! {} has achieved Level {}!	ha appena potenziato il server! {} ha raggiunto il Livello {}!
 just boosted the server {} times! {} has achieved Level {}!	ha appena potenziato il server {} volte! {} ha raggiunto il Livello {}!
 has added {} to this channel. Its most important updates will show up here.	ha aggiunto {} a questo canale. I suoi aggiornamenti più importanti verranno mostrati qui.
-This server has been removed from Server Discovery because it no longer passes all the requirements. Check Server Settings for more details.	Questo server è stato rimosso da Scoperta server perché non soddisfa più tutti i requisiti. Controlla le Impostazioni server per maggiori dettagli.
-This server is eligible for Server Discovery again and has been automatically relisted!	Questo server è di nuovo idoneo per Scoperta server ed è stato reinserito automaticamente!
-This server has failed Discovery activity requirements for 1 week. If this server fails for 4 weeks in a row, it will be automatically removed from Discovery.	Questo server non ha soddisfatto i requisiti di attività di Scoperta per 1 settimana. Se non li soddisferà per 4 settimane di fila, verrà rimosso automaticamente da Scoperta.
-This server has failed Discovery activity requirements for 3 weeks in a row. If this server fails for 1 more week, it will be removed from Discovery.	Questo server non ha soddisfatto i requisiti di attività di Scoperta per 3 settimane di fila. Se non li soddisferà per un'altra settimana, verrà rimosso da Scoperta.
+This server has been removed from Server Discovery because it no longer passes all the requirements. Check Server Settings for more details.	Questo server è stato rimosso da Scopri i server perché non soddisfa più tutti i requisiti. Controlla le Impostazioni server per maggiori dettagli.
+This server is eligible for Server Discovery again and has been automatically relisted!	Questo server è di nuovo idoneo per Scopri i server ed è stato reinserito automaticamente!
+This server has failed Discovery activity requirements for 1 week. If this server fails for 4 weeks in a row, it will be automatically removed from Discovery.	Questo server non ha soddisfatto i requisiti di attività di Scopri i server per 1 settimana. Se non li soddisferà per 4 settimane di fila, verrà rimosso automaticamente da Scopri i server.
+This server has failed Discovery activity requirements for 3 weeks in a row. If this server fails for 1 more week, it will be removed from Discovery.	Questo server non ha soddisfatto i requisiti di attività di Scopri i server per 3 settimane di fila. Se non li soddisferà per un'altra settimana, verrà rimosso da Scopri i server.
 AutoMod flagged a message from {}	AutoMod ha segnalato un messaggio di {}
 AutoMod flagged a message from {}. Rule: {}	AutoMod ha segnalato un messaggio di {}. Regola: {}
 joined {} as a subscriber of {}!	si è unito a {} come abbonato di {}!
@@ -4921,7 +4947,7 @@ has purchased {}!	ha acquistato {}!
 activated HD Splash Potion	ha attivato la Pozione Splash HD
 Winning answer: {}, {}.	Risposta vincente: {}, {}.
 There was no winner.	Non c'è stato nessun vincitore.
-'s poll “{}” has closed. {}	 ha chiuso il sondaggio “{}”. {}
+'s poll “{}” has closed. {}	: il sondaggio “{}” si è chiuso. {}
 {}'s poll “{}” has closed. {}	Il sondaggio di {} “{}” si è chiuso. {}
 {} votes ({}%)	{} voti ({}%)
 1 vote ({}%)	1 voto ({}%)
@@ -5025,7 +5051,7 @@ Joining as	Entri come
 Add an Account	Aggiungi un account
 Switching accounts...	Cambio account in corso...
 Switch accounts in BACKCORD's main window.	Cambia account nella finestra principale di BACKCORD.
-Sign out in BACKCORD's main window.	Esci dalla finestra principale di BACKCORD.
+Sign out in BACKCORD's main window.	Esci dall'account nella finestra principale di BACKCORD.
 Look for a newer BACKCORD.	Cerca una versione più recente di BACKCORD.
 Checking for updates…	Ricerca aggiornamenti…
 BACKCORD is up to date.	BACKCORD è aggiornato.
@@ -5158,7 +5184,7 @@ Shows how many messages are unread beside each channel, up to 50+.	Mostra accant
 Count in muted servers	Conta anche nei server silenziati
 Muted channels never show a count; muted servers' channels do only with this on.	I canali silenziati non mostrano mai il conteggio; i canali dei server silenziati lo mostrano solo con questa opzione attiva.
 You: {}	Tu: {}
-{} conversations picked	{} conversazioni selezionate
+{} conversations picked	{0} {0#conversazione selezionata|conversazioni selezionate}
 You haven't blocked anyone.	Non hai bloccato nessuno.
 Show Hidden Channels	Mostra canali nascosti
 Shows the channels you can't access, with a lock: their names, and who's in the voice ones.	Mostra i canali a cui non hai accesso, con un lucchetto: i loro nomi e chi c'è in quelli vocali.
@@ -5259,7 +5285,7 @@ Pick a badge to see it.	Scegli un badge per vederlo.
 Save how your badges show?	Salvare come si vedono i tuoi badge?
 {}'s badges	Badge di {}
 {}'s Badges	Badge di {}
-Explore their badges, or view your badges to find out what you can unlock next.	Esplora i loro badge o visualizza i tuoi per scoprire cosa puoi ancora sbloccare.
+Explore their badges, or view your badges to find out what you can unlock next.	Esplora i suoi badge o visualizza i tuoi per scoprire cosa puoi ancora sbloccare.
 Browse your badges and discover new ones you can unlock.	Sfoglia i tuoi badge e scopri quelli nuovi che puoi sbloccare.
 View Your Badges	Visualizza i tuoi badge
 Not unlocked yet	Non ancora sbloccato
@@ -5350,7 +5376,7 @@ Sorry pal, looks like you aren't a Spotify Premium member! Premium members are a
 Open Spotify on a device first, then try to listen along again.	Apri prima Spotify su un dispositivo, poi riprova ad ascoltare insieme.
 Connect a Spotify account to listen along. Spotify did not answer.	Collega un account Spotify per ascoltare insieme. Spotify non ha risposto.
 Spotify wouldn't play it.	Spotify non l'ha riprodotto.
-They aren't listening to Spotify any more.	Non stanno più ascoltando Spotify.
+They aren't listening to Spotify any more.	Non sta più ascoltando Spotify.
 Couldn't listen along: {}	Impossibile ascoltare insieme: {}
 Couldn't invite to listen along: {}	Impossibile invitare ad ascoltare insieme: {}
 Resolving invite	Ricerca dell'invito
@@ -5371,13 +5397,13 @@ Export chat	Esporta chat
 Export chat…	Esporta chat…
 Export of {} stopped.	Esportazione di {} fermata.
 Export stopped: nothing was saved.	Esportazione fermata: non è stato salvato nulla.
-Exported {} messages from {} to {}.	Esportati {} messaggi da {} in {}.
+Exported {} messages from {} to {}.	{0#Esportato|Esportati} {0} {0#messaggio|messaggi} da {1} in {2}.
 From a date	Da una data
 How many messages	Quanti messaggi
 Include attachments as links	Includi gli allegati come link
 Last messages	Ultimi messaggi
 MESSAGES	MESSAGGI
-Saved {} messages to {}	Salvati {} messaggi in {}
+Saved {} messages to {}	{0#Salvato|Salvati} {0} {0#messaggio|messaggi} in {1}
 Stop	Ferma
 Stopping…	Arresto in corso…
 Text (TXT)	Testo (TXT)
@@ -5387,7 +5413,7 @@ Web page (HTML)	Pagina web (HTML)
 Whole chat	Tutta la chat
 You can close this window: the export goes on.	Puoi chiudere questa finestra: l'esportazione continua.
 dd/mm/yyyy	gg/mm/aaaa
-{} messages downloaded…	{} messaggi scaricati…
+{} messages downloaded…	{0} {0#messaggio scaricato|messaggi scaricati}…
 Auto Unmute	Riattivazione automatica
 When a server mutes or deafens you in a voice channel where you may mute and deafen members, undoes it at once.	Quando un server ti silenzia o ti toglie l'audio in un canale vocale dove puoi silenziare e togliere l'audio ai membri, lo annulla subito.
 Anti Nickname Change	Anti-cambio nickname
@@ -5441,7 +5467,7 @@ Mark server read	Segna il server come letto
 Jump to oldest unread message	Vai al messaggio non letto più vecchio
 Toggle QuickSwitcher	Apri o chiudi il selettore rapido
 No command goes by that name.	Nessun comando con questo nome.
-Enter runs the command lit. Without the > the switcher finds places.	Invio esegue il comando evidenziato. Senza > lo switcher trova i luoghi.
+Enter runs the command lit. Without the > the switcher finds places.	Invio esegue il comando evidenziato. Senza > il selettore rapido trova i luoghi.
 Jump to Current Call	Vai alla chiamata in corso
 Open Friends	Apri Amici
 Open Direct Messages	Apri Messaggi diretti
@@ -5492,7 +5518,7 @@ Neon ring intensity	Intensità cerchi neon
 Around the rings of those speaking and their tiles in a call.	Intorno ai cerchi di chi parla e ai suoi riquadri in chiamata.
 Speaking lights in profile colours	Luci di chi parla nei colori del profilo
 The ring and edge of those speaking take their profile's gradient or colour, with neon light.	Il cerchio e il bordo di chi parla prendono la sfumatura o il colore del suo profilo, con luce neon.
-{} messages picked	{} messaggi selezionati
+{} messages picked	{0} {0#messaggio selezionato|messaggi selezionati}
 Copy Message Links	Copia link dei messaggi
 Delete {} messages	Elimina {} messaggi
 Deselect all	Deseleziona tutto
@@ -5676,7 +5702,7 @@ Blur stream	Sfoca diretta
 Blur the whole stream for those watching, without stopping it	Sfoca l'intera diretta per chi guarda, senza interromperla
 Delete my messages ({})	Elimina i miei messaggi ({})
 Delete all ({})	Elimina tutti ({})
-{} servers picked	{} server selezionati
+{} servers picked	{0} server {0#selezionato|selezionati}
 Room mode	Modalità stanza
 Hear the people in a call from where you put them around you: a button in the call opens a square where you drag their faces left, right, ahead or behind, with a room's reverb under it. Works best with headphones.	Senti le persone in chiamata dal punto in cui le metti attorno a te: un pulsante nella chiamata apre un quadrante dove trascini i loro avatar a sinistra, a destra, davanti o dietro, con sotto il riverbero della stanza. Rende al meglio con le cuffie.
 ROOM MODE	MODALITÀ STANZA
@@ -5888,7 +5914,7 @@ Making the server...	Creazione del server...
 by {}	di {}
 Interested in {}	Interessati a {}
 Are you sure you want to delete {}? This can't be undone.	Vuoi davvero eliminare {}? Non si può annullare.
-Used {} times	Usato {} volte
+Used {} times	Usato {0} {0#volta|volte}
 Roles: {}	Ruoli: {}
 Choose a channel for the event.	Scegli un canale per l'evento.
 Enter a location for the event.	Inserisci un luogo per l'evento.
@@ -5997,7 +6023,7 @@ Visitor (Non-Member)	Visitatore (non membro)
 New Member	Nuovo membro
 Member with Role(s)	Membro con ruoli
 Notify @everyone	Notifica @everyone
-{} speaking	{} stanno parlando
+{} speaking	{0} {0#sta|stanno} parlando
 {} in audience	{} nel pubblico
 Live Now	In diretta ora
 Listen In	Ascolta
@@ -6106,7 +6132,7 @@ Delete account	Elimina account
 Are you sure that you want to delete your account? This will immediately log you out of your account and you will not be able to log in again.	Vuoi davvero eliminare il tuo account? Verrai disconnesso subito e non potrai più accedere.
 Something went wrong...	Qualcosa è andato storto...
 Your account is all good	Il tuo account è a posto
-Thank you for upholding Discord's Terms of Service and Community Guidelines. If you have a violation, it will appear here.	Grazie per rispettare i Termini di servizio e le Linee guida della community di Discord. Se hai una violazione, comparirà qui.
+Thank you for upholding Discord's Terms of Service and Community Guidelines. If you have a violation, it will appear here.	Grazie di rispettare i Termini di servizio e le Linee guida della community di Discord. Se hai una violazione, comparirà qui.
 Your account is limited	Il tuo account è limitato
 You may lose access to some parts of Discord if you break the rules again.	Potresti perdere l'accesso ad alcune parti di Discord se infrangi di nuovo le regole.
 Your account is very limited	Il tuo account è molto limitato
@@ -6128,7 +6154,7 @@ Learn how Discord enforces its rules	Scopri come Discord applica le sue regole
 Your server {} broke Discord's rules for {}	Il tuo server {} ha infranto le regole di Discord per {}
 You broke Discord's rules for {}	Hai infranto le regole di Discord per {}
 WHAT THIS MEANS FOR YOU	COSA SIGNIFICA PER TE
-This violation affects your account status until {}	Questa violazione influisce sullo stato del tuo account fino al {}
+This violation affects your account status until {}	Questa violazione influisce sullo stato del tuo account fino a {}
 Did we make a mistake?	Abbiamo sbagliato?
 Let us know	Faccelo sapere
 Confirm you meet the minimum age requirement in your region	Conferma di avere l'età minima richiesta nel tuo paese
@@ -6297,12 +6323,12 @@ This file isn't a BACKCORD settings backup.	Questo file non è un backup delle i
 This file is too big to be a BACKCORD settings backup.	Questo file è troppo grande per essere un backup delle impostazioni di BACKCORD.
 This backup was made by a newer BACKCORD. Update BACKCORD to restore it.	Questo backup è stato creato da un BACKCORD più recente. Aggiorna BACKCORD per ripristinarlo.
 This backup has the settings you have now: nothing would change.	Questo backup ha le impostazioni che hai già: non cambierebbe nulla.
-{} settings will change:	Cambieranno {} impostazioni:
+{} settings will change:	{0#Cambierà|Cambieranno} {0} {0#impostazione|impostazioni}:
 Apply restarts BACKCORD to use them, leaving any call.	Applica riavvia BACKCORD per usarle, uscendo da qualsiasi chiamata.
 Background picture	Immagine di sfondo
 DM icon picture	Immagine dell'icona dei DM
 A picture	Un'immagine
-{} items	{} elementi
+{} items	{0} {0#elemento|elementi}
 Discord's own greys and blurple, as its Phoenix client draws them.	I grigi e il blurple di Discord, come li disegna il suo client Phoenix.
 BACKCORD's own: black grounds and a red accent.	Il tema di BACKCORD: fondi neri e accento rosso.
 Coal black with an infernal red and ember glows.	Nero carbone, rosso infernale e bagliori di brace.
@@ -6333,8 +6359,8 @@ What's going on in the channel?	Cosa succede nel canale?
 STATUS	STATO
 Markdown and emoji, as in a message: select text and pick a style, or pick an emoji. It's set at most five times a minute, so someone changing it back doesn't start a fight.	Markdown ed emoji, come in un messaggio: seleziona il testo e scegli uno stile, oppure scegli un'emoji. Viene impostato al massimo cinque volte al minuto, così chi lo cambia di nuovo non scatena una lotta.
 No status	Nessuno stato
-{} characters left	{} caratteri rimasti
-{} characters too many	{} caratteri di troppo
+{} characters left	{0} {0#carattere rimasto|caratteri rimasti}
+{} characters too many	{0} {0#carattere|caratteri} di troppo
 Pick an emoji for the channel's status.	Scegli un'emoji per lo stato del canale.
 Custom Activity	Attività personalizzata
 Music Rich Presence	Rich Presence musicale
@@ -6500,7 +6526,7 @@ Send errors:	Errori di invio:
 Speaker underruns:	Svuotamenti altoparlanti:
 Microphone overruns:	Audio microfono perso:
 Encoder bitrate:	Bitrate dell'encoder:
-Speaking:	Parlando:
+Speaking:	Sta parlando:
 Studio mode:	Modalità studio:
 Forward error correction:	Correzione d'errore (FEC):
 Frames encoded:	Fotogrammi codificati:
@@ -6556,7 +6582,7 @@ Undecryptable frames:	Fotogrammi non decifrabili:
 Keyframe requests sent (PLI):	Richieste di keyframe inviate (PLI):
 NACKs sent:	NACK inviati:
 {} fps	{} fps
-{} ({} packets)	{} ({} pacchetti)
+{} ({} packets)	{0} ({1} {1#pacchetto|pacchetti})
 Input level:	Livello di ingresso:
 Sent level:	Livello inviato:
 {} dBFS (peak {})	{} dBFS (picco {})
@@ -6636,7 +6662,7 @@ Requests:	Richieste:
 Payloads held:	Payload in memoria:
 Memory in use:	Memoria in uso:
 DevTools and memory	DevTools e memoria
-Assigned in READY; {} server experiments came as well. Discord names them only by their hash.	Assegnati in READY; sono arrivati anche {} esperimenti dei server. Discord li indica solo con il loro hash.
+Assigned in READY; {} server experiments came as well. Discord names them only by their hash.	Assegnati in READY; {0#è arrivato|sono arrivati} anche {0} {0#esperimento|esperimenti} dei server. Discord li indica solo con il loro hash.
 Hash	Hash
 Bucket	Bucket
 Revision	Revisione
@@ -6750,7 +6776,7 @@ APPS	APP
 Unknown channel	Canale sconosciuto
 Enable Community	Abilita Community
 Grow your community	Fai crescere la tua community
-Apply to be in Server Discovery so more people can find your server directly on Discord.	Candidati per entrare in Esplora server, così più persone potranno trovare il tuo server direttamente su Discord.
+Apply to be in Server Discovery so more people can find your server directly on Discord.	Candidati per entrare in Scopri i server, così più persone potranno trovare il tuo server direttamente su Discord.
 Keep members engaged	Mantieni coinvolti i membri
 Access tools like Server Insights that can better help you moderate and keep your server engaged.	Accedi a strumenti come Statistiche del server che ti aiutano a moderare e a mantenere vivo il tuo server.
 Stay informed	Resta informato
@@ -6761,7 +6787,7 @@ Please select the channel that hosts your rules. This channel will by default st
 This is the channel where Discord will send relevant updates for Community admins and moderators. As some info might be sensitive, we recommend selecting a role-restricted channel.	È il canale in cui Discord invierà gli aggiornamenti importanti per gli amministratori e i moderatori della Community. Poiché alcune informazioni potrebbero essere riservate, ti consigliamo un canale limitato a un ruolo.
 This helps Discord customize features for you and your members.	Aiuta Discord a personalizzare le funzionalità per te e per i tuoi membri.
 Disable Community	Disabilita Community
-This will remove specific features for Community Servers, like Server Discovery and Server Insights.	Verranno rimosse le funzionalità specifiche dei server Community, come Esplora server e Statistiche del server.
+This will remove specific features for Community Servers, like Server Discovery and Server Insights.	Verranno rimosse le funzionalità specifiche dei server Community, come Scopri i server e Statistiche del server.
 Are you sure?	Sei sicuro?
 Keep your community safe	Mantieni sicura la tua community
 To ensure user safety, Community Servers must have the following moderation settings enabled.	Per garantire la sicurezza degli utenti, i server Community devono avere attive le seguenti impostazioni di moderazione.
@@ -6927,7 +6953,7 @@ Upload a Sound	Carica un suono
 Edit Sound	Modifica suono
 File	File
 Sound Name	Nome del suono
-Related Emoji	Emoji correlate
+Related Emoji	Emoji correlata
 Sound Volume	Volume del suono
 Never mind	Lascia perdere
 Are you sure you want to delete {}? This action cannot be undone.	Vuoi davvero eliminare {}? Questa azione non può essere annullata.
@@ -7120,15 +7146,15 @@ A file larger than the channel takes is cut in parts that fit (name.001, name.00
 Splitting the large files…	Divisione dei file grandi…
 BACKCORD couldn't split the file.	BACKCORD non è riuscito a dividere il file.
 BACKCORD couldn't split {}.	BACKCORD non è riuscito a dividere {}.
-{} would need {} parts; a message carries up to {} files.	{} richiederebbe {} parti; un messaggio porta fino a {} file.
+{} would need {} parts; a message carries up to {} files.	{0} richiederebbe {1} {1#parte|parti}; un messaggio porta fino a {2} file.
 Previous picture	Immagine precedente
 Next picture	Immagine successiva
 Add to {}	Aggiungi a {}
 Remove from {}	Rimuovi da {}
-That isn't a clip BACKCORD can edit	Questo non è un clip che BACKCORD può modificare
-The clip has nothing between its start and end	Il clip non ha nulla tra l'inizio e la fine
+That isn't a clip BACKCORD can edit	Questa non è una clip che BACKCORD può modificare
+The clip has nothing between its start and end	La clip non ha nulla tra l'inizio e la fine
 External Upload	Caricamento esterno
-The + in the composer offers Upload to the host you choose: the file goes there and its link goes in your message. Catbox keeps files up to 200 MB; Litterbox takes up to 1 GB and deletes them after the time chosen. No account needed; anyone with the link can download it.	Il + nel composer offre Carica sul servizio scelto: il file va lì e il link finisce nel messaggio. Catbox tiene i file fino a 200 MB; Litterbox accetta fino a 1 GB e li cancella dopo il tempo scelto. Non serve un account; chiunque abbia il link può scaricarlo.
+The + in the composer offers Upload to the host you choose: the file goes there and its link goes in your message. Catbox keeps files up to 200 MB; Litterbox takes up to 1 GB and deletes them after the time chosen. No account needed; anyone with the link can download it.	Il + nel compositore offre Carica sul servizio scelto: il file va lì e il link finisce nel messaggio. Catbox tiene i file fino a 200 MB; Litterbox accetta fino a 1 GB e li cancella dopo il tempo scelto. Non serve un account; chiunque abbia il link può scaricarlo.
 HOST	SERVIZIO
 An upload is already going.	Un caricamento è già in corso.
 PDF Preview	Anteprima PDF
@@ -7153,7 +7179,7 @@ The site couldn't be reached.	Il sito non è raggiungibile.
 It redirects nowhere.	Il redirect non porta da nessuna parte.
 Too many redirects.	Troppi redirect.
 Picture in Picture	Picture in Picture
-A video playing in a message gets a button in its controls that moves it to a small window floating above other apps, which keeps playing while BACKCORD is minimized. Click it to pause; Return to BACKCORD puts it back.	Un video in riproduzione in un messaggio ha un pulsante nei controlli che lo sposta in una finestrella sopra le altre app, che continua a suonare anche con BACKCORD ridotto a icona. Clic per mettere in pausa; Torna a BACKCORD lo rimette al suo posto.
+A video playing in a message gets a button in its controls that moves it to a small window floating above other apps, which keeps playing while BACKCORD is minimized. Click it to pause; Return to BACKCORD puts it back.	Un video in riproduzione in un messaggio ha un pulsante nei controlli che lo sposta in una finestrella sopra le altre app, che continua la riproduzione anche con BACKCORD ridotto a icona. Clic per mettere in pausa; Torna a BACKCORD lo rimette al suo posto.
 Paused	In pausa
 Move Earlier	Sposta prima
 Move Later	Sposta dopo
@@ -7263,7 +7289,7 @@ Ctrl+Shift+Delete deletes your newest message in the open channel at once, witho
 Send Timestamps	Invia orari
 A button beside the composer inserts a timestamp for a date and time you choose, which everyone sees in their own time zone, in the format you pick.	Un pulsante accanto al compositore inserisce un orario per la data e l'ora che scegli, che ognuno vede nel proprio fuso orario, nel formato che preferisci.
 Game Activity Toggle	Interruttore attività di gioco
-A gamepad beside your microphone and headphones turns sharing the game you play on and off, as Share the game you play does in Game activity. Struck through, it's off.	Un gamepad accanto a microfono e cuffie attiva e disattiva la condivisione del gioco a cui giochi, come fa Condividi il gioco a cui giochi in Attività di gioco. Barrato, è disattivata.
+A gamepad beside your microphone and headphones turns sharing the game you play on and off, as Share the game you play does in Registered Games. Struck through, it's off.	Un gamepad accanto a microfono e cuffie attiva e disattiva la condivisione del gioco a cui giochi, come fa Condividi il gioco a cui giochi in Giochi registrati. Barrato, è disattivata.
 The button beside the composer inserts a timestamp. Times you write stay as written unless you turn them into timestamps yourself.	Il pulsante accanto al compositore inserisce un orario. Gli orari che scrivi restano come li hai scritti, a meno che non sia tu a trasformarli.
 Turn written times into timestamps with Alt+T	Trasforma gli orari scritti con Alt+T
 Alt+T in the composer turns the times written in your message, as 15:30 or 3pm, into timestamps for today. Nothing changes by itself while you type, and what's in backticks stays as written.	Alt+T nel compositore trasforma gli orari scritti nel messaggio, come 15:30 o 3pm, in orari di oggi che ognuno vede nel proprio fuso orario. Niente cambia da solo mentre scrivi, e ciò che è tra apici inversi resta com'è.
@@ -7290,7 +7316,7 @@ While the clock beside the composer is lit, each message you send is deleted aft
 Stop timing messages	Smetti di cancellare i messaggi
 Time messages: they delete themselves	Messaggi a tempo: si cancellano da soli
 Reveal Links	Mostra link nascosti
-Show Me Your Name	Mostra il mio nome
+Show Me Your Name	Mostrami il tuo nome
 Beside the name on each message, the person's other names in brackets: their username, their display name or both, as you choose, when they aren't the name shown already.	Accanto al nome su ogni messaggio, gli altri nomi della persona tra parentesi: il nome utente, il nome visualizzato o entrambi, come scegli tu, se non sono già il nome mostrato.
 What shows in brackets after the name on each message. A name already shown isn't shown twice.	Cosa compare tra parentesi dopo il nome su ogni messaggio. Un nome già mostrato non compare due volte.
 Name (username)	Nome (nome utente)
@@ -7362,8 +7388,8 @@ You can accept Quests again on {}.	Potrai accettare missioni di nuovo il {}.
 Loading the Quests...	Caricamento delle missioni...
 Sorry adventurer, there are no Quests for you right now	Spiacenti, avventuriero, al momento non ci sono missioni per te
 Watch the video to win {}!	Guarda il video per vincere {}!
-Play {} for {} minutes with your Discord client open and win {}.	Gioca a {} per {} minuti con il client di Discord aperto e vinci {}.
-Stream {} to a friend for {} minutes and win {}.	Trasmetti {} a un amico per {} minuti e vinci {}.
+Play {} for {} minutes with your Discord client open and win {}.	Gioca a {0} per {1} {1#minuto|minuti} con il client di Discord aperto e vinci {2}.
+Stream {} to a friend for {} minutes and win {}.	Trasmetti {0} a un amico per {1} {1#minuto|minuti} e vinci {2}.
 Complete this Quest to win {}.	Completa questa missione per vincere {}.
 Discord didn't count the last heartbeat: {}	Discord non ha contato l'ultimo segnale: {}
 Streaming the game: BACKCORD is telling Discord.	Stai trasmettendo il gioco: BACKCORD lo sta comunicando a Discord.
@@ -7383,7 +7409,7 @@ Reward: {}	Ricompensa: {}
 Quest progress: {}%	Progresso della missione: {}%
 Any one of these completes the Quest.	Una qualsiasi di queste completa la missione.
 Every one of these is needed.	Servono tutte.
-{} lasts until {}.	{} dura fino al {}.
+{} lasts until {}.	{} dura fino a {}.
 Claim for	Riscatta per
 Any platform	Qualsiasi piattaforma
 Quest completion can take up to 36 hours to confirm	La conferma del completamento della missione può richiedere fino a 36 ore
@@ -7524,7 +7550,7 @@ You and {} are friends now.	Tu e {} adesso siete amici.
 YOUR FRIEND LINK	IL TUO LINK DI AMICIZIA
 Anyone who opens it becomes your friend, without a request. Send it only to people you know.	Chi lo apre diventa tuo amico, senza richiesta. Mandalo solo a persone che conosci.
 Works until {}/{}/{}	Valido fino al {}/{}/{}
-{} uses left	{} utilizzi rimasti
+{} uses left	{0} {0#utilizzo rimasto|utilizzi rimasti}
 Create Friend Link	Crea link di amicizia
 That's a server's invite, not a friend link.	Questo è l'invito a un server, non un link di amicizia.
 Discord didn't give a link.	Discord non ha dato un link.
@@ -7536,7 +7562,7 @@ Automatically complete Quests	Completa automaticamente le missioni
 Reports progress even when it isn't made: video Quests count as watched and games as played, without playing them. This breaks Discord's terms and risks the account.	Segnala progressi anche quando non li fai: le missioni video risultano guardate e i giochi giocati, senza farlo davvero. Viola i termini di Discord e mette a rischio l'account.
 Download every file and picture into a folder beside it	Scarica ogni file e immagine in una cartella accanto
 Free Voice Activity	Attivazione vocale libera
-Voice channels that require push to talk let you use voice activity anyway: Discord's own client is what holds you to it.	Nei canali vocali che richiedono il push-to-talk puoi usare comunque l'attivazione vocale: è il client di Discord a imporlo.
+Voice channels that require push to talk let you use voice activity anyway: Discord's own client is what holds you to it.	Nei canali vocali che richiedono il push to talk puoi usare comunque l'attività vocale: è il client di Discord a imporlo.
 Bulk Actions	Azioni di massa
 Close every DM, ignore every friend request, or leave many servers at once. Discord gets them one a second, so it doesn't refuse them for coming too fast.	Chiudi tutti i DM, ignora tutte le richieste di amicizia o lascia tanti server insieme. Discord le riceve una al secondo, così non le rifiuta perché arrivano troppo in fretta.
 Turn Bulk Actions on to use these.	Attiva Azioni di massa per usarle.
@@ -7580,8 +7606,8 @@ FRIENDS LIST	LISTA AMICI
 Save your friends to a file, or send friend requests to everyone a file lists, as from another account. Discord may ask for a captcha.	Salva i tuoi amici in un file, o manda richieste di amicizia a tutti quelli elencati in un file, per esempio da un altro account. Discord potrebbe chiedere un captcha.
 Export friends	Esporta amici
 Add friends from a file	Aggiungi amici da file
-Saved {} friends to {}	Salvati {} amici in {}
-{} user ids found in the file.	{} ID utente trovati nel file.
+Saved {} friends to {}	{0#Salvato|Salvati} {0} {0#amico|amici} in {1}
+{} user ids found in the file.	{0} ID utente {0#trovato|trovati} nel file.
 Fake Typing	Scrittura finta
 While it's on, you show as typing in the Discord channel or DM you have open, for as long as you leave it on.	Finché è attiva, risulti mentre scrivi nel canale o DM di Discord che hai aperto, per tutto il tempo che la lasci accesa.
 Hidden Flags	Flag nascosti
@@ -7614,23 +7640,23 @@ DELETE	ELIMINA
 Type {} to confirm	Scrivi {} per confermare
 Delete my messages in {} chats and closed DMs	Cancella i miei messaggi in {} chat e nei DM chiusi
 Looking for closed DMs: {} chats to check	Cerco i DM chiusi: {} chat da controllare
-{} of {} chats done, {} messages deleted	{} chat su {} fatte, {} messaggi cancellati
-Last run: {} of {} chats done, {} messages deleted	Ultima volta: {} chat su {} fatte, {} messaggi cancellati
-{} messages Discord wouldn't delete	{} messaggi che Discord non ha voluto cancellare
+{} of {} chats done, {} messages deleted	{0} chat su {1} {0#fatta|fatte}, {2} {2#messaggio cancellato|messaggi cancellati}
+Last run: {} of {} chats done, {} messages deleted	Ultima volta: {0} chat su {1} {0#fatta|fatte}, {2} {2#messaggio cancellato|messaggi cancellati}
+{} messages Discord wouldn't delete	{0} {0#messaggio|messaggi} che Discord non ha voluto cancellare
 Chats not reached: {}	Chat non raggiunte: {}
 Paused: {} It goes on when BACKCORD starts again.	In pausa: {} Riprende al prossimo avvio di BACKCORD.
 Another account is signed in.	È collegato un altro account.
 Delete all DMs goes on from where it stopped.	Cancella tutti i DM riprende da dove si era fermato.
-Delete all DMs paused: {} messages deleted	Cancella tutti i DM in pausa: {} messaggi cancellati
-Delete all DMs stopped: {} messages deleted	Cancella tutti i DM fermato: {} messaggi cancellati
-Delete all DMs done: {} messages deleted	Cancella tutti i DM finito: {} messaggi cancellati
+Delete all DMs paused: {} messages deleted	Cancella tutti i DM in pausa: {0} {0#messaggio cancellato|messaggi cancellati}
+Delete all DMs stopped: {} messages deleted	Cancella tutti i DM fermato: {0} {0#messaggio cancellato|messaggi cancellati}
+Delete all DMs done: {} messages deleted	Cancella tutti i DM finito: {0} {0#messaggio cancellato|messaggi cancellati}
 DELETE MY MESSAGES IN SERVERS	CANCELLA I MIEI MESSAGGI NEI SERVER
-Deletes what you wrote in the servers you tick, and nobody else's messages. Count them first. There's no undo.	Cancella quello che hai scritto nei server che spunti, e i messaggi di nessun altro. Prima contali. Non si può annullare.
+Deletes what you wrote in the servers you tick, and nobody else's messages. Count them first. There's no undo.	Cancella quello che hai scritto nei server che spunti, e non i messaggi di altri. Prima contali. Non si può annullare.
 Discord's search finds them and can miss some. It can take hours, and goes on at the next start if you close BACKCORD. Discord forbids automating an account and may act against yours.	Li trova la ricerca di Discord, che può saltarne qualcuno. Può richiedere ore, e se chiudi BACKCORD riprende al prossimo avvio. Discord vieta di automatizzare un account e potrebbe prendere provvedimenti sul tuo.
 From day: 2026-12-31	Dal giorno: 2026-12-31
 To day: 2026-12-31	Al giorno: 2026-12-31
 Write days as 2026-12-31.	Scrivi i giorni così: 2026-12-31.
-There's no time between those days.	Tra quei giorni non c'è tempo.
+There's no time between those days.	Tra quei giorni non c'è alcun intervallo di tempo.
 With all these words	Con tutte queste parole
 Only messages with files	Solo messaggi con file
 Only messages with links	Solo messaggi con link
@@ -7639,7 +7665,7 @@ Pinned messages too	Anche i messaggi fissati
 Count my messages	Conta i miei messaggi
 Counting: {} of {} servers	Conteggio: {} server su {}
 Couldn't count them: {}	Impossibile contarli: {}
-About {} messages to delete	Circa {} messaggi da cancellare
+About {} messages to delete	Circa {0} {0#messaggio|messaggi} da cancellare
 There may be more: Discord's search isn't ready everywhere.	Potrebbero essere di più: la ricerca di Discord non è pronta ovunque.
 Delete these messages	Cancella questi messaggi
 Another BACKCORD window is doing this.	Lo sta facendo un'altra finestra di BACKCORD.
@@ -7648,19 +7674,19 @@ Do this in BACKCORD's main window.	Fallo nella finestra principale di BACKCORD.
 Those servers are left out.	Quei server restano esclusi.
 Servers ticked: {}	Server spuntati: {}
 Find a server by name	Cerca un server per nome
-{} of {} servers done, {} messages deleted	{} server su {} fatti, {} messaggi cancellati
-Last run: {} of {} servers done, {} messages deleted	Ultima volta: {} server su {} fatti, {} messaggi cancellati
+{} of {} servers done, {} messages deleted	{0} server su {1} {0#fatto|fatti}, {2} {2#messaggio cancellato|messaggi cancellati}
+Last run: {} of {} servers done, {} messages deleted	Ultima volta: {0} server su {1} {0#fatto|fatti}, {2} {2#messaggio cancellato|messaggi cancellati}
 {}: Discord said no	{}: Discord ha detto di no
 {}: Discord kept failing	{}: Discord ha continuato a dare errore
 {}: Discord's search may miss some	{}: la ricerca di Discord può saltarne qualcuno
 {}: another deletion is going on there	{}: lì è in corso un'altra cancellazione
-{}: {} messages Discord wouldn't delete, in {}	{}: {} messaggi che Discord non ha voluto cancellare, in {}
+{}: {} messages Discord wouldn't delete, in {}	{0}: {1} {1#messaggio|messaggi} che Discord non ha voluto cancellare, in {2}
 Bots can't search messages.	I bot non possono cercare messaggi.
 Nothing was kept to go on with. Count the messages again.	Non è rimasto nulla da cui riprendere. Conta di nuovo i messaggi.
 Delete my messages in servers goes on from where it stopped.	Cancella i miei messaggi nei server riprende da dove si era fermato.
-Delete my messages in servers paused: {} messages deleted	Cancella i miei messaggi nei server in pausa: {} messaggi cancellati
-Delete my messages in servers stopped: {} messages deleted	Cancella i miei messaggi nei server fermato: {} messaggi cancellati
-Delete my messages in servers done: {} messages deleted	Cancella i miei messaggi nei server finito: {} messaggi cancellati
+Delete my messages in servers paused: {} messages deleted	Cancella i miei messaggi nei server in pausa: {0} {0#messaggio cancellato|messaggi cancellati}
+Delete my messages in servers stopped: {} messages deleted	Cancella i miei messaggi nei server fermato: {0} {0#messaggio cancellato|messaggi cancellati}
+Delete my messages in servers done: {} messages deleted	Cancella i miei messaggi nei server finito: {0} {0#messaggio cancellato|messaggi cancellati}
 Couldn't read the package: {}	Impossibile leggere il pacchetto: {}
 New Channel Alerts	Avvisi nuovi canali
 Notifies you when a channel appears in one of your servers, text or voice; a click opens it.	Ti avvisa quando compare un canale in uno dei tuoi server, testuale o vocale; un clic lo apre.
@@ -7700,14 +7726,14 @@ Adds Copy Name, Copy Username and Copy Status to people's menus, for text Discor
 Copy Name	Copia nome
 Copy Username	Copia username
 Copy Status	Copia stato
-Search them for…	Cercali per…
+Search them for…	Cerca nei DM chiusi…
 {} found	{} trovati
-{} chats couldn't be searched. Discord may still be getting them ready: search again in a while.	{} chat non sono state cercate. Discord forse le sta ancora preparando: riprova a cercare tra un po'.
+{} chats couldn't be searched. Discord may still be getting them ready: search again in a while.	{0} chat non {0#è stata cercata|sono state cercate}. Discord forse {0#la|le} sta ancora preparando: riprova a cercare tra un po'.
 Message link copied	Link del messaggio copiato
 Pick the zip Discord mails from Privacy & Safety › Request all of my data: the DMs and groups it lists that aren't open here can be searched, or every message you wrote in them deleted, one DM at a time. Deleting can take hours.	Scegli lo zip che Discord ti manda da Privacy e sicurezza › Richiedi tutti i miei dati: nei DM e nei gruppi elencati che qui non sono aperti puoi cercare, o cancellare tutti i messaggi che hai scritto, un DM alla volta. La cancellazione può richiedere ore.
 Unlock Embeds	Sblocca anteprime
 Pictures and videos linked where Discord shows no preview, such as servers that don't allow embeds, show anyway. BACKCORD fetches them from the site itself, which sees your IP address. Messages already loaded change once they load again.	Immagini e video linkati dove Discord non mostra l'anteprima, come nei server che non permettono gli embed, si vedono comunque. BACKCORD li scarica direttamente dal sito, che vede il tuo indirizzo IP. I messaggi già caricati cambiano quando si ricaricano.
-Virtual Camera	Camera virtuale
+Virtual Camera	Videocamera virtuale
 Sends a picture or an animated GIF of your choice in place of your camera, in calls and Go Live. Pick it in the plug-in's settings; it takes over from the next time your camera turns on.	Manda un'immagine o una GIF animata a tua scelta al posto della videocamera, in chiamata e in Go Live. La scegli nelle impostazioni del plugin; vale dalla prossima volta che accendi la videocamera.
 Sending: {}	In uso: {}
 No picture chosen yet.	Nessuna immagine scelta.
@@ -7770,7 +7796,7 @@ Profile Sets	Set di profilo
 Adds Profile Presets to the profile editor: keep its name, pronouns, bio and colours with Save as preset, then load any kept one into the editor with a click and save it. Pictures aren't kept.	Aggiunge Preset profilo all'editor del profilo: tieni nome, pronomi, bio e colori con Salva come preset, poi carica un preset nell'editor con un clic e salvalo. Le immagini non vengono tenute.
 Profile Presets	Preset profilo
 Modes	Modalità
-Adds Modes to your account's popover: Save Current as Mode keeps your status, custom status and Focus Mode together, and a click on a mode sets them all again.	Aggiunge le Modalità al popover del tuo account: Salva come modalità tiene insieme stato, stato personalizzato e Modalità focus, e un clic su una modalità li rimette tutti.
+Adds Modes to your account's popover: Save Current as Mode keeps your status, custom status and Focus Mode together, and a click on a mode sets them all again.	Aggiunge le Modalità al menu del tuo account: Salva come modalità tiene insieme stato, stato personalizzato e Modalità Concentrazione, e un clic su una modalità li rimette tutti.
 Save Current as Mode	Salva come modalità
 Favorite Media	Media preferiti
 Puts the favourites star on every picture and video in chat, not only GIFs: they join your favourite GIFs, in the GIF picker's Favorites. Discord's links to attachments can stop working after a while.	Mette la stella dei preferiti su ogni immagine e video in chat, non solo sulle GIF: finiscono tra le GIF preferite, nei Preferiti del selettore GIF. I link di Discord agli allegati possono smettere di funzionare dopo un po'.
@@ -7805,8 +7831,8 @@ Gallery	Galleria
 No pictures or videos in the messages loaded. Scroll the chat up to load older ones.	Nessuna immagine o video nei messaggi caricati. Scorri la chat verso l'alto per caricare quelli più vecchi.
 Media Wall	Muro dei media
 Adds Media Wall to a channel's or DM's menu: its pictures, videos and files by month, found with Discord's search a page at a time as you scroll. A picture opens large, a video or a file jumps to its message.	Aggiunge Muro dei media al menu di un canale o di un DM: le sue immagini, i video e i file mese per mese, trovati con la ricerca di Discord una pagina alla volta mentre scorri. Un'immagine si apre in grande, un video o un file porta al suo messaggio.
-{} of {} messages with files looked through	{} messaggi con file guardati su {}
-{} from people you blocked or ignored left out	{} di persone che hai bloccato o ignorato lasciati fuori
+{} of {} messages with files looked through	{0} {0#messaggio con file guardato|messaggi con file guardati} su {1}
+{} from people you blocked or ignored left out	{0} di persone che hai bloccato o ignorato {0#lasciato|lasciati} fuori
 Discord is still indexing older messages	Discord sta ancora indicizzando i messaggi più vecchi
 Discord is indexing this conversation. It may take a while.	Discord sta indicizzando questa conversazione. Può volerci un po'.
 Load more	Carica altro
@@ -7819,7 +7845,7 @@ Most reactions	Con più reazioni
 1 reaction	1 reazione
 {} reactions	{} reazioni
 No mentions, replies or reactions among these messages.	Nessuna menzione, risposta o reazione tra questi messaggi.
-{} messages looked through	{} messaggi guardati
+{} messages looked through	{0} {0#messaggio guardato|messaggi guardati}
 Look through more	Guardane altri
 Opening the account in another window...	Apro l'account in un'altra finestra...
 Could not open another window:	Impossibile aprire un'altra finestra:
@@ -8115,7 +8141,7 @@ Label	Etichetta
 Local Note	Nota locale
 Copy colour	Copia colore
 today	oggi
-Friends for {} days	Amici da {} giorni
+Friends for {} days	Amici da {0} {0#giorno|giorni}
 New Friend	Nuovo amico
 Good Friend	Buon amico
 Close Friend	Amico stretto
@@ -8177,8 +8203,8 @@ Show Only Inactive	Mostra solo gli inattivi
 Show All Group DMs	Mostra tutti i gruppi DM
 Invite Defaults	Predefiniti degli inviti
 A new invite link lasts as long and works as many times as you choose here, in place of Discord's 7 days with no limit. You can still change each link in its dialog.	Un nuovo link d'invito dura quanto e funziona quante volte scegli qui, al posto dei 7 giorni senza limite di Discord. Puoi sempre cambiare ogni link nella sua finestra.
-Compact Compose	Composer compatto
-The composer shows only its + and the field until you click in it or start writing; then its buttons come back.	Il composer mostra solo il + e il campo finché non ci clicchi o inizi a scrivere; poi tornano i suoi pulsanti.
+Compact Compose	Compositore compatto
+The composer shows only its + and the field until you click in it or start writing; then its buttons come back.	Il compositore mostra solo il + e il campo finché non ci clicchi o inizi a scrivere; poi tornano i suoi pulsanti.
 Auto Theme Switcher	Cambio tema automatico
 Switches between a day theme and a night theme of your choice at the times you choose.	Passa da un tema per il giorno a uno per la notte, scelti da te, agli orari che scegli.
 Not chosen yet	Non ancora scelto
@@ -8217,7 +8243,7 @@ Ctrl+Alt+T moves to the next theme, built in or your own; Ctrl+Alt+Shift+T to th
 The window's title says what you write here in place of BACKCORD.	Il titolo della finestra dice quello che scrivi qui al posto di BACKCORD.
 The Direct Messages button at the top of the server list shows ••• while someone types to you in a DM.	Il pulsante Messaggi diretti in cima alla lista server mostra ••• mentre qualcuno ti scrive in un DM.
 Under the Direct Messages button, how many of your friends are online.	Sotto il pulsante Messaggi diretti, quanti dei tuoi amici sono online.
-Hides Nitro's adverts: Get Nitro and Upgrade buttons, and the Super Reaction prompt in the emoji picker.	Nasconde le pubblicità di Nitro: i pulsanti Ottieni Nitro e Aggiorna, e l'invito alle Super Reazioni nel selettore emoji.
+Hides Nitro's adverts: Get Nitro and Upgrade buttons, and the Super Reaction prompt in the emoji picker.	Nasconde le pubblicità di Nitro: i pulsanti Ottieni Nitro e Passa a Nitro superiore, e l'invito alle Super Reazioni nel selettore emoji.
 Adds View Raw to a message's menu: its text as written, with the markdown, and its ids, to read and copy.	Aggiunge Vedi grezzo al menu di un messaggio: il testo così come è scritto, col markdown, e i suoi ID, da leggere e copiare.
 Adds Decode Base64 to the menu of a message with base64 in it: what it decodes to, to read and copy.	Aggiunge Decodifica Base64 al menu di un messaggio che contiene base64: il testo decodificato, da leggere e copiare.
 Adds Convert Units to the menu of a message with measures in it: metric to imperial and back (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal).	Aggiunge Converti unità al menu di un messaggio con delle misure: da metrico a imperiale e viceversa (km, mi, kg, lb, °C, °F, cm, in, ft, m, l, gal).
@@ -8232,7 +8258,7 @@ Separate the lines with |: one is chosen at random at each start. None written, 
 TITLE	TITOLO
 The mentions waiting still show before it, as (3).	Le menzioni in attesa restano davanti, come (3).
 MINUTES	MINUTI
-From 1 to 1440. To never show as idle, turn off Show me as idle when I'm away in Settings → Account Status.	Da 1 a 1440. Per non risultare mai inattivo, disattiva Mostrami inattivo quando sono via in Impostazioni → Stato account.
+From 1 to 1440. To never show as idle, turn off Show me as idle when I'm away in Settings → Account Status.	Da 1 a 1440. Per non risultare mai inattivo, disattiva Mostrami come inattivo quando sono via in Impostazioni → Stato dell'account.
 BUTTONS TO HIDE	PULSANTI DA NASCONDERE
 None chosen, all of them go.	Se non ne scegli nessuno, spariscono tutti.
 Formatting	Formattazione
@@ -8269,7 +8295,7 @@ Lets snow fall gently over the window. It doesn't take clicks, and stops while m
 Cursor Buddy	Amico del cursore
 A little round friend in your accent colour follows the pointer around the window, a step behind, looking where it goes.	Un amichetto tondo del tuo colore d'accento segue il puntatore per la finestra, un passo indietro, guardando dove va.
 Ghosted	Ghosted
-Puts a little ghost on DMs where the other person wrote last and you haven't answered. It uses the DMs' latest messages, as Message Peek does.	Mette un fantasmino sui DM in cui l'altra persona ha scritto per ultima e non hai risposto. Usa gli ultimi messaggi dei DM, come Message Peek.
+Puts a little ghost on DMs where the other person wrote last and you haven't answered. It uses the DMs' latest messages, as Message Peek does.	Mette un fantasmino sui DM in cui l'altra persona ha scritto per ultima e non hai risposto. Usa gli ultimi messaggi dei DM, come Anteprima messaggi.
 They're waiting for your answer	Aspetta una tua risposta
 Someone's new message in the chat you have open that says one of these plays a chime.	Un nuovo messaggio di qualcuno nella chat aperta che contiene una di queste fa suonare un rintocco.
 WORDS AND EMOJI	PAROLE ED EMOJI
@@ -8453,7 +8479,7 @@ When a server mutes you in voice you mute yourself too, and the server mute is l
 Leaves the voice channel you're in as soon as one of the people you list joins it.	Esce dal canale vocale in cui sei appena vi entra una delle persone che elenchi.
 Mutes you in voice after you haven't spoken for the minutes you choose, or as someone outside your friends joins your channel.	Ti silenzia in vocale dopo i minuti che scegli senza parlare, o quando nel tuo canale entra qualcuno che non è tuo amico.
 Plays the soundboard sound you choose as you leave a voice channel, then leaves.	Suona il suono della soundboard che scegli quando esci da un canale vocale, poi esce.
-Others in voice see your camera on while nothing is filmed. For fake games and streams in your activity, see Custom Activity.	Gli altri in vocale vedono la tua videocamera accesa mentre non viene ripreso nulla. Per giochi e dirette finti nell'attività, vedi Custom Activity.
+Others in voice see your camera on while nothing is filmed. For fake games and streams in your activity, see Custom Activity.	Gli altri in vocale vedono la tua videocamera accesa mentre non viene ripreso nulla. Per giochi e dirette finti nell'attività, vedi Attività personalizzata.
 When most of the people in your voice channel move to another channel of the server, you move there too.	Quando la maggior parte delle persone del tuo canale vocale si sposta in un altro canale del server, ti sposti anche tu.
 Leaves at once, silently, every group DM someone else adds you to, but those of people you list.	Esce subito, senza avvisare, da ogni gruppo DM in cui qualcun altro ti aggiunge, tranne quelli delle persone che elenchi.
 Opens a page in the browser when a message, in a channel you choose or anywhere, matches a pattern.	Apre una pagina nel browser quando un messaggio, in un canale che scegli o ovunque, corrisponde a un modello.
@@ -8523,11 +8549,11 @@ Their Reactions	Le sue reazioni
 {} to your messages	{} ai tuoi messaggi
 Boosters	Booster
 Members in Common With	Membri in comune con
-{} boosts · {} boosters known	{} potenziamenti · {} booster noti
+{} boosts · {} boosters known	{0} {0#potenziamento|potenziamenti} · {1} {1#booster noto|booster noti}
 Boosting since {}	Potenzia dal {}
-{} members in common	{} membri in comune
+{} members in common	{0} {0#membro|membri} in comune
 {} unread	{} non letti
-{} mentions	{} menzioni
+{} mentions	{0} {0#menzione|menzioni}
 muted	silenziato
 By {}	Di {}
 Never expires	Non scade mai
@@ -8542,7 +8568,7 @@ Living Accent	Accento vivo
 Metadata Scanner	Scanner metadati
 A picture of your own for a closed server folder, in place of its servers' icons: choose it in the folder's menu, Folder colour. Kept only on this PC.	Un'immagine tua per una cartella di server chiusa, al posto delle icone dei suoi server: sceglila dal menu della cartella, Colore cartella. Resta solo su questo PC.
 Draws the whole window in a font of Google Fonts you name, downloaded once and kept in BACKCORD's folder.	Disegna tutta la finestra con un font di Google Fonts che indichi, scaricato una volta e tenuto nella cartella di BACKCORD.
-The member list stops jumping as people come online or go offline: each stays where they were, their status dot changing, until you open the channel again.	La lista membri smette di saltare quando le persone entrano o escono online: ognuno resta dov'era, cambia solo il pallino dello stato, finché non riapri il canale.
+The member list stops jumping as people come online or go offline: each stays where they were, their status dot changing, until you open the channel again.	La lista membri smette di saltare quando le persone vanno online o offline: ognuno resta dov'era, cambia solo il pallino dello stato, finché non riapri il canale.
 While Spotify plays on your account, the window's accent takes the colour of the song's cover; the theme's comes back when it stops.	Mentre Spotify suona sul tuo account, l'accento della finestra prende il colore della copertina della canzone; quello del tema torna quando si ferma.
 Adds Scan Metadata to the menu of messages with pictures: what each file says of itself, such as the camera, the program, the dates and where it was taken (GPS).	Aggiunge Analizza metadati al menu dei messaggi con immagini: cosa dice di sé ogni file, come la fotocamera, il programma, le date e dove è stato scattato (GPS).
 FONT	FONT
@@ -8705,7 +8731,7 @@ Open a channel and its member list first: what's loaded of it is saved. Badges a
 Export Members…	Esporta membri…
 Export Members	Esporta membri
 Open a channel whose member list has loaded first.	Apri prima un canale con la lista membri caricata.
-Saved {} members.	Salvati {} membri.
+Saved {} members.	{0#Salvato|Salvati} {0} {0#membro|membri}.
 YOUR MESSAGES	I TUOI MESSAGGI
 This week	Questa settimana
 This month	Questo mese
@@ -8815,7 +8841,7 @@ The member list shows an icon beside someone's name for each of their activities
 RPC Editor	Editor RPC
 Changes the activity you show, by its name: its type (Playing, Listening, Watching, Competing), its name, details and state, as your rules say.	Modifica l'attività che mostri, in base al nome: tipo (Gioca, Ascolta, Guarda, Gareggia), nome, dettagli e stato, come dicono le tue regole.
 RPC Mirror	Specchio RPC
-The game or Rich Presence one of your signed-in accounts shows (Account Windows) shows on the others too, while they show none of their own.	Il gioco o la Rich Presence mostrati da uno dei tuoi account connessi (Finestre account) compaiono anche sugli altri, finché non ne mostrano una propria.
+The game or Rich Presence one of your signed-in accounts shows (Account Windows) shows on the others too, while they show none of their own.	Il gioco o la Rich Presence mostrati da uno dei tuoi account connessi (Account in più finestre) compaiono anche sugli altri, finché non ne mostrano una propria.
 Spotify Activity Toggle	Interruttore attività Spotify
 A Spotify button on your account card hides your Spotify song from your activity, or shows it again; your game and custom status stay.	Un pulsante Spotify sulla scheda del tuo account nasconde il brano di Spotify dalla tua attività, o lo mostra di nuovo; gioco e stato personalizzato restano.
 Steam Status Sync	Sincronizza stato con Steam
@@ -8915,7 +8941,7 @@ Your pattern	Un tuo schema
 Secret Guard is set to block it: take the secret out, or change that in Plugins.	Guardia dei segreti è impostata per bloccarlo: togli il segreto, oppure cambia l'impostazione in Plugin.
 This message mentions {}.	Questo messaggio menziona {}.
 You may not mention everyone in this channel: it would notify nobody.	In questo canale non puoi menzionare tutti: non avviserebbe nessuno.
-About {} people would be notified.	Verrebbero avvisate circa {} persone.
+About {} people would be notified.	{0#Verrebbe avvisata|Verrebbero avvisate} circa {0} {0#persona|persone}.
 Everyone online here would be notified.	Verrebbero avvisati tutti quelli online qui.
 Mention everyone?	Menzionare tutti?
 Send Anyway	Invia comunque
@@ -8923,8 +8949,8 @@ Asks before a message that mentions a role, too, with how many of the members al
 ONLY ROLES WITH MORE MEMBERS THAN	SOLO RUOLI CON PIÙ MEMBRI DI
 Counted among the members BACKCORD has loaded, without asking Discord: a role may have more. At 0 it asks for every role.	Contati tra i membri che BACKCORD ha già caricato, senza chiedere a Discord: un ruolo può averne di più. Con 0 chiede per ogni ruolo.
 How many members @{} has isn't known: the member list isn't loaded.	Non si sa quanti membri ha @{}: la lista membri non è caricata.
-@{} has at least {} members: only part of the member list is loaded.	@{} ha almeno {} membri: la lista membri è caricata solo in parte.
-@{} has {} members.	@{} ha {} membri.
+@{} has at least {} members: only part of the member list is loaded.	@{0} ha almeno {1} {1#membro|membri}: la lista membri è caricata solo in parte.
+@{} has {} members.	@{0} ha {1} {1#membro|membri}.
 Bot Accounts	Account bot
 Adds Add a Bot Account to Switch Accounts: a bot's token becomes an account beside yours, marked BOT, to read and write as the bot.	Aggiunge Aggiungi un account bot a Cambia account: il token di un bot diventa un account accanto ai tuoi, segnato BOT, per leggere e scrivere come il bot.
 Add a Bot Account	Aggiungi un account bot
@@ -8949,7 +8975,7 @@ Restart in Safe Mode	Riavvia in modalità sicura
 The culprit is {}.	Il colpevole è {}.
 Turn it off	Spegnilo
 Keep it on	Lascialo acceso
-Finding the culprit: {} of {} suspected plugins are off. Does the problem still happen?	Ricerca del colpevole: {} dei {} plugin sospetti sono spenti. Il problema c'è ancora?
+Finding the culprit: {} of {} suspected plugins are off. Does the problem still happen?	Ricerca del colpevole: {0} dei {1} plugin sospetti {0#è spento|sono spenti}. Il problema c'è ancora?
 Yes, it still happens	Sì, c'è ancora
 No, it's gone	No, è sparito
 Safe Mode starts BACKCORD with every plugin and custom theme off, your settings left as they are; it starts by itself after three starts that didn't last. Find the culprit turns half of your plugins off at a time and asks whether the problem is still there, until one is left.	La modalità sicura avvia BACKCORD con tutti i plugin e i temi personalizzati spenti, senza toccare le tue impostazioni; parte da sola dopo tre avvii non riusciti. Trova il colpevole spegne metà dei tuoi plugin alla volta e chiede se il problema c'è ancora, finché ne resta uno.
@@ -9030,7 +9056,7 @@ Only whole words	Solo parole intere
 Match upper and lower case exactly	Rispetta maiuscole e minuscole
 No emotes loaded yet.	Nessuna emote caricata per ora.
 A message that names an emote shows its picture; type :name to find one, or pick it under Twitch in the emoji picker, which writes its name. The lists and pictures come from the three services, without your Discord account; the lists are kept for a day.	Un messaggio che nomina un'emote ne mostra l'immagine; scrivi :nome per trovarne una, o sceglila sotto Twitch nel selettore emoji, che ne scrive il nome. Elenchi e immagini arrivano dai tre servizi, senza il tuo account Discord; gli elenchi valgono un giorno.
-{} emotes loaded: 7TV {}, BetterTTV {}, FrankerFaceZ {}.	{} emote caricate: 7TV {}, BetterTTV {}, FrankerFaceZ {}.
+{} emotes loaded: 7TV {}, BetterTTV {}, FrankerFaceZ {}.	{0} {0#emote caricata|emote caricate}: 7TV {1}, BetterTTV {2}, FrankerFaceZ {3}.
 Open in New Window	Apri in una nuova finestra
 Pop Out Chat	Chat in finestra separata
 Adds Open in New Window to the menu of a channel, DM, group or thread, and a button to the chat's header: the conversation opens in a window of its own, which remembers its size and place. Ctrl+Shift+click in the sidebar, or Shift+middle click, opens one too.	Aggiunge Apri in una nuova finestra al menu di un canale, DM, gruppo o thread, e un pulsante nell'intestazione della chat: la conversazione si apre in una finestra tutta sua, che ricorda dimensione e posizione. Anche Ctrl+Maiusc+clic nella barra laterale, o Maiusc+clic centrale, ne apre una.
@@ -9177,7 +9203,7 @@ Date Viewer	Data e ora
 Shows the time, the weekday and the date at the foot of the member list.	Mostra l'ora, il giorno della settimana e la data in fondo alla lista membri.
 Zoom per Account	Zoom per account
 Each account keeps its own zoom: switching accounts brings back the level you last set with it.	Ogni account ha il suo zoom: cambiando account torna il livello che avevi impostato l'ultima volta con quello.
-The clock follows 12-hour or 24-hour time as Settings → Messages has it.	L'orologio segue il formato a 12 o 24 ore scelto in Impostazioni → Messaggi.
+The clock follows 12-hour or 24-hour time as Settings → Chat has it.	L'orologio segue il formato a 12 o 24 ore scelto in Impostazioni → Chat.
 Chat Bubbles	Fumetti di chat
 Draws a rounded bubble behind each message, yours in the accent's colour.	Disegna un fumetto arrotondato dietro ogni messaggio, i tuoi nel colore d'accento.
 Server Labels	Nomi dei server
@@ -9206,7 +9232,7 @@ While a voice message or a sound file plays, an oscilloscope of its sound moves 
 Call Sleep Timer	Timer di spegnimento chiamata
 Leaves each call after the time you choose, from 15 to 120 minutes, and tells you a minute before.	Esce da ogni chiamata dopo il tempo che scegli, da 15 a 120 minuti, e ti avvisa un minuto prima.
 Input Mode per Channel	Modalità di ingresso per canale
-Switches between push to talk and voice activity by itself as you join a voice channel, by the rule you gave that channel or its server.	Passa da solo tra push to talk e attivazione vocale quando entri in un canale vocale, secondo la regola che hai dato a quel canale o al suo server.
+Switches between push to talk and voice activity by itself as you join a voice channel, by the rule you gave that channel or its server.	Passa da solo tra push to talk e attività vocale quando entri in un canale vocale, secondo la regola che hai dato a quel canale o al suo server.
 Unmirrored Camera	Camera non specchiata
 Shows your own camera as others see it, rather than flipped as a mirror would.	Mostra la tua videocamera come la vedono gli altri, invece che ribaltata come in uno specchio.
 LEAVE THE CALL AFTER	ESCI DALLA CHIAMATA DOPO
@@ -9217,7 +9243,7 @@ Stop for This Call	Ferma per questa chiamata
 THE CALL YOU'RE IN	LA CHIAMATA IN CUI SEI
 ITS SERVER	IL SUO SERVER
 Join a voice channel or a call, then open these settings to give it, or its server, a rule.	Entra in un canale vocale o in una chiamata, poi apri queste impostazioni per dare una regola al canale o al suo server.
-A channel's rule comes before its server's. Where neither has one, Voice's Input Mode stands.	La regola di un canale viene prima di quella del server. Dove non ce n'è nessuna, vale la Modalità di ingresso di Voce.
+A channel's rule comes before its server's. Where neither has one, Voice's Input Mode stands.	La regola di un canale viene prima di quella del server. Dove non ce n'è nessuna, vale la Modalità di ingresso di Voce e video.
 Global setting	Impostazione globale
 BACKCORD leaves this call in a minute.	BACKCORD esce da questa chiamata tra un minuto.
 Call Sleep Timer's time was up.	Il tempo del Timer di spegnimento chiamata è scaduto.
@@ -9253,7 +9279,7 @@ Local Fakes	Finti locali
 Shows the servers you choose as verified, and the number of friend requests you like on the Requests row. Only on your screen: nothing is sent to Discord.	Mostra come verificati i server che scegli, e il numero di richieste di amicizia che vuoi sulla riga Richieste. Solo sul tuo schermo: nulla viene inviato a Discord.
 ACCOUNTS	ACCOUNT
 Each as service:name, apart by commas. Services: steam, spotify, github, youtube, twitch, xbox, playstation, battlenet, reddit, twitter, tiktok, instagram, facebook, epicgames, riotgames, bluesky, roblox, paypal, ebay, crunchyroll, mastodon, domain.	Ognuno come servizio:nome, separati da virgole. Servizi: steam, spotify, github, youtube, twitch, xbox, playstation, battlenet, reddit, twitter, tiktok, instagram, facebook, epicgames, riotgames, bluesky, roblox, paypal, ebay, crunchyroll, mastodon, domain.
-They show under Connections on your own profile, after your real ones.	Compaiono sotto Connessioni nel tuo profilo, dopo quelle vere.
+They show under Connections on your own profile, after your real ones.	Compaiono sotto Collegamenti nel tuo profilo, dopo quelli veri.
 VERIFIED SERVERS	SERVER VERIFICATI
 Server IDs, apart by commas: each shows the verified tick by its name over its channels. Copy ID is in a server's menu with Developer Mode on.	ID dei server, separati da virgole: ognuno mostra la spunta di verifica accanto al nome sopra i canali. Copia ID è nel menu del server con la Modalità sviluppatore attiva.
 FRIEND REQUESTS SHOWN	RICHIESTE DI AMICIZIA MOSTRATE
@@ -9364,7 +9390,7 @@ How many pixels across the lens is, from 80 to 600.	Quanti pixel è larga la len
 /fakereact EMOJI NUMBER: a reaction on the message you're replying to, or the last one.	/fakereact EMOJI NUMERO: una reazione sul messaggio a cui stai rispondendo, o sull'ultimo.
 /faketag TEXT: a tag by the name of whoever you're replying to; with no text, their own again.	/faketag TESTO: un tag accanto al nome di chi stai citando in risposta; senza testo torna il suo.
 /fakeclear: every fake goes.	/fakeclear: toglie tutti i finti.
-{} fakes now. They're kept until this is turned off or BACKCORD closes, and are never sent.	{} finti al momento. Restano finché non lo disattivi o BACKCORD non si chiude, e non vengono mai inviati.
+{} fakes now. They're kept until this is turned off or BACKCORD closes, and are never sent.	{0} {0#finto|finti} al momento. Restano finché non lo disattivi o BACKCORD non si chiude, e non vengono mai inviati.
 PROVIDER	FORNITORE
 TENOR API KEY	CHIAVE API DI TENOR
 Your key from Google Cloud's Tenor API	La tua chiave dell'API Tenor di Google Cloud
@@ -9492,7 +9518,7 @@ Saved Groups	Gruppi salvati
 Keeps a read-only copy of a group DM you're removed from, or leave: its name and the messages BACKCORD had loaded of it, to read from this card's settings.	Tiene una copia in sola lettura di un gruppo DM da cui vieni tolto, o che lasci: il nome e i messaggi che BACKCORD ne aveva caricato, da leggere dalle impostazioni di questa scheda.
 SAVED GROUPS	GRUPPI SALVATI
 No group saved yet.	Nessun gruppo salvato per ora.
-Gone {} · {} people · {} messages	Uscito {} · {} persone · {} messaggi
+Gone {} · {} people · {} messages	Uscito {0} · {1} {1#persona|persone} · {2} {2#messaggio|messaggi}
 Forget	Dimentica
 A copy has the messages BACKCORD had loaded of the group since it started: open a group now and then to have them. Discord gives nothing more of a group once you're out of it.	Una copia contiene i messaggi che BACKCORD aveva caricato del gruppo dall'avvio: apri un gruppo ogni tanto per averli. Discord non dà più nulla di un gruppo una volta che ne sei fuori.
 A read-only copy: you're no longer in this group. Gone {}.	Copia in sola lettura: non sei più in questo gruppo. Uscito {}.
@@ -9566,7 +9592,7 @@ Under a code block marked regex, a field to try its pattern on a text of yours: 
 Text to try the pattern on	Testo su cui provare il pattern
 No match.	Nessuna corrispondenza.
 1 match	1 corrispondenza
-{} matches	{} corrispondenze
+{} matches	{0} {0#corrispondenza|corrispondenze}
 Not a pattern: {}	Non è un pattern: {}
 Bot API Explorer	Esplora API con token bot
 Bot Stats	Statistiche del bot
@@ -9613,9 +9639,9 @@ Spotify Lyrics Status	Stato con testi dei brani Spotify
 While the Spotify linked to your Discord account plays a song, your custom status is the line being sung, changing with the song. The lyrics come from lrclib.net, asked by title and artist only; when the music stops your status goes back to what it was.	Mentre lo Spotify collegato al tuo account Discord riproduce un brano, il tuo stato personalizzato è il verso cantato in quel momento e cambia con la canzone. I testi arrivano da lrclib.net, chiesti solo con titolo e artista; quando la musica si ferma lo stato torna com'era.
 MARK BEFORE EACH LINE	SEGNO PRIMA DI OGNI VERSO
 No Spotify song is playing.	Nessun brano Spotify in riproduzione.
-It follows the Spotify linked in Connections while it shares what it plays, and needs a song with timed lyrics on lrclib.net. Each line sets your custom status, as often as the song sings one; the mark alone shows in a break.	Segue lo Spotify collegato in Connessioni mentre condivide ciò che riproduce, e serve un brano con testo sincronizzato su lrclib.net. Ogni verso imposta il tuo stato personalizzato, con la frequenza con cui la canzone ne canta uno; nelle pause resta solo il segno.
+It follows the Spotify linked in Connections while it shares what it plays, and needs a song with timed lyrics on lrclib.net. Each line sets your custom status, as often as the song sings one; the mark alone shows in a break.	Segue lo Spotify collegato in Collegamenti mentre condivide ciò che riproduce, e serve un brano con testo sincronizzato su lrclib.net. Ogni verso imposta il tuo stato personalizzato, con la frequenza con cui la canzone ne canta uno; nelle pause resta solo il segno.
 {} — looking for its lyrics...	{} — cerco il testo...
-{} — {} lines	{} — {} versi
+{} — {} lines	{0} — {1} {1#verso|versi}
 This song has no timed lyrics on lrclib.net.	Questo brano non ha un testo sincronizzato su lrclib.net.
 lrclib.net's answer couldn't be read.	Impossibile leggere la risposta di lrclib.net.
 System Media Controls	Controllo dei media di sistema
@@ -9642,7 +9668,7 @@ Checks whether this network allows direct connections, as a stream between two p
 SOUNDS PLAYED	SUONI RIPRODOTTI
 Nothing yet: sounds others play in your calls are listed here while this is on.	Ancora niente: i suoni che gli altri riproducono nelle tue chiamate compaiono qui mentre è acceso.
 Hear	Ascolta
-{} older sounds aren't shown.	{} suoni più vecchi non sono mostrati.
+{} older sounds aren't shown.	{0} {0#suono più vecchio non è mostrato|suoni più vecchi non sono mostrati}.
 Empty the Log	Svuota il registro
 The log lasts until BACKCORD closes and holds the last 200 sounds. Hear plays a sound for you only, in a call whose soundboard has it. A file comes from Discord's CDN, without your account.	Il registro dura finché BACKCORD resta aperto e tiene gli ultimi 200 suoni. Ascolta riproduce un suono solo per te, in una chiamata la cui soundboard lo ha. Il file arriva dalla CDN di Discord, senza il tuo account.
 QUIETER FOR EACH LEVEL BELOW	PIÙ PIANO PER OGNI LIVELLO SOTTO
@@ -9679,7 +9705,7 @@ Cuts a stream you watch to another shape, such as 4:3 or 21:9, or to fill its ti
 Sliders for your camera's exposure and saturation, as you see it and as it's sent in calls.	Cursori per esposizione e saturazione della tua videocamera, come la vedi e come viene inviata in chiamata.
 A notification sound of its own for a person, a server or a channel, and a join sound for a person, chosen in its menu; the files chosen can be shared as a pack, in one file.	Un suono di notifica proprio per una persona, un server o un canale, e un suono d'ingresso per una persona, scelto dal suo menu; i file scelti si condividono come pacchetto, in un solo file.
 Trophies from Bronze to Platinum for what you do in BACKCORD: messages, time in calls, days in a row. Kept on this PC; a code compares yours with a friend's.	Trofei da Bronzo a Platino per quello che fai in BACKCORD: messaggi, tempo in chiamata, giorni di fila. Restano su questo PC; un codice confronta i tuoi con quelli di un amico.
-On Windows, buttons for Mute, Deafen, Camera and Disconnect under the window's preview in the taskbar, while you're in a call.	Su Windows, pulsanti Muto, Silenzia audio, Camera e Disconnetti sotto l'anteprima della finestra nella taskbar, mentre sei in chiamata.
+On Windows, buttons for Mute, Deafen, Camera and Disconnect under the window's preview in the taskbar, while you're in a call.	Su Windows, pulsanti Silenzia, Disattiva audio, Videocamera e Disconnetti sotto l'anteprima della finestra nella taskbar, mentre sei in chiamata.
 SHAPE	FORMA
 Fill the tile	Riempi il riquadro
 Cut cameras too	Ritaglia anche le camere
@@ -9694,8 +9720,8 @@ Export Pack	Esporta pacchetto
 Import Pack	Importa pacchetto
 A pack is one file with every file above and whose it is: whoever imports it gets them for the same people, servers and channels.	Un pacchetto è un solo file con tutti i file qui sopra e di chi sono: chi lo importa li ottiene per le stesse persone, server e canali.
 There's no sound to export yet.	Non c'è ancora nessun suono da esportare.
-{} sounds exported.	{} suoni esportati.
-{} sounds imported.	{} suoni importati.
+{} sounds exported.	{0} {0#suono esportato|suoni esportati}.
+{} sounds imported.	{0} {0#suono importato|suoni importati}.
 That file isn't a sound pack.	Quel file non è un pacchetto di suoni.
 Notification Sound	Suono di notifica
 Choose a File…	Scegli un file…
@@ -9749,18 +9775,18 @@ Volume from 0 to 100. It plays on this PC only, while your own profile shows, an
 Statistics of #{}	Statistiche di #{}
 Summaries of #{}	Riassunti di #{}
 No messages of this channel are loaded yet: open it first.	Nessun messaggio di questo canale è ancora caricato: aprilo prima.
-{} messages loaded	{} messaggi caricati
+{} messages loaded	{0} {0#messaggio caricato|messaggi caricati}
 From {} to {}	Dal {} al {}
-{} files · {} characters a message on average	{} file · {} caratteri per messaggio in media
+{} files · {} characters a message on average	{0} file · {1} {1#carattere|caratteri} per messaggio in media
 MOST ACTIVE	PIÙ ATTIVI
-{} messages · {}%	{} messaggi · {}%
+{} messages · {}%	{0} {0#messaggio|messaggi} · {1}%
 BY HOUR	PER ORA
-Busiest: {}:00 to {}:00, {} messages	Ora più attiva: dalle {}:00 alle {}:00, {} messaggi
+Busiest: {}:00 to {}:00, {} messages	Ora più attiva: dalle {0}:00 alle {1}:00, {2} {2#messaggio|messaggi}
 Discord didn't answer: {}	Discord non ha risposto: {}
 This channel has no summaries, or this server doesn't have them.	Questo canale non ha riassunti, o questo server non li ha.
 Discord has no summaries of this channel now.	Discord ora non ha riassunti di questo canale.
 Conversation	Conversazione
-{} online · {} members	{} online · {} membri
+{} online · {} members	{0} online · {1} {1#membro|membri}
 A game	Un gioco
 This server has no Server Hub.	Questo server non ha un Hub del server.
 GAMES	GIOCHI
@@ -9768,7 +9794,7 @@ The hub shows nothing yet.	L'hub non mostra ancora nulla.
 Nobody played this week.	Nessuno ha giocato questa settimana.
 {}h {}m played	{}h {}m di gioco
 No games yet.	Ancora nessun gioco.
-{} members play it	{} membri ci giocano
+{} members play it	{0} {0#membro ci gioca|membri ci giocano}
 This part shows only in Discord's app.	Questa parte si vede solo nell'app di Discord.
 Profile Music couldn't play: {}	Musica del profilo non è riuscita a suonare: {}
 [{} files]	[{} file]
@@ -9797,7 +9823,7 @@ Only tell me, don't enter	Avvisami soltanto, non partecipare
 Server IDs (empty: all)	ID dei server (vuoto: tutti)
 A giveaway is a bot's message that says giveaway and isn't over; a notice tells of each.	Un giveaway è un messaggio di un bot che dice giveaway e non è finito; un avviso ti segnala ognuno.
 Look for Other Mods	Cerca altre mod
-{} plugins on there; {} of BACKCORD's have their names: {}	{} plugin attivi lì; {} di BACKCORD hanno il loro nome: {}
+{} plugins on there; {} of BACKCORD's have their names: {}	{0} {0#plugin attivo|plugin attivi} lì; {1} di BACKCORD {1#ha il suo|hanno il loro} nome: {2}
 Themes with colours BACKCORD can use: {}	Temi con colori che BACKCORD può usare: {}
 Turn These On	Attiva questi
 Import Themes	Importa temi
@@ -9848,7 +9874,7 @@ Shows your Nitro client theme's gradient, or your profile's theme colours, behin
 Discord's Nitro client themes on the whole window: Chroma Glow, Neon Nights, Sunset and the other gradients, or the one your account has chosen.	I temi client Nitro di Discord su tutta la finestra: Chroma Glow, Neon Nights, Sunset e gli altri gradienti, o quello scelto dal tuo account.
 Takes the window's accent and a tint of its grounds from your wallpaper, as Material You does: your desktop's, BACKCORD's own background picture, or a Matugen colours file.	Prende il colore principale della finestra e una tinta dei fondi dallo sfondo, come fa Material You: quello del desktop, l'immagine di sfondo di BACKCORD o un file di colori di Matugen.
 Lets Windows 11's Mica, Acrylic or Tabbed material show through the window's grounds, blurred from what's behind it.	Lascia vedere attraverso i fondi della finestra il materiale Mica, Acrilico o Tabbed di Windows 11, sfocato da ciò che c'è dietro.
-Moves through channels, servers and unread channels with a game controller's D-pad and bumpers, and mutes, deafens and leaves a call with its buttons.	Sposta tra canali, server e canali non letti con la croce direzionale e i dorsali di un controller, e con i suoi tasti silenzia, disattiva l'audio ed esce da una chiamata.
+Moves through channels, servers and unread channels with a game controller's D-pad and bumpers, and mutes, deafens and leaves a call with its buttons.	Si sposta tra canali, server e canali non letti con la croce direzionale e i dorsali di un controller, e con i suoi tasti silenzia, disattiva l'audio ed esce da una chiamata.
 Your Account's	Quello del tuo account
 A quarter	Un quarto
 Half	Metà
@@ -9970,7 +9996,7 @@ host:port, or socks5://name:password@host:port (empty: Security's proxy)	host:po
 Takes effect from the next call. The relay is a SOCKS5 server that relays UDP (UDP ASSOCIATE), such as Xray's, which VLESS Tunnel starts, Shadowsocks clients or Dante; an HTTP proxy can't carry voice. Without a server here, Security's proxy is used when it's a SOCKS5 one. Without a relay that answers, the call goes straight to Discord, unless Relay only is on.	Vale dalla prossima chiamata. Il relay è un server SOCKS5 che inoltra UDP (UDP ASSOCIATE), come quello di Xray, che avvia Tunnel VLESS, i client Shadowsocks o Dante; un proxy HTTP non può portare la voce. Senza un server qui, si usa il proxy di Sicurezza se è SOCKS5. Se il relay non risponde, la chiamata va diretta a Discord, a meno che Solo relay sia attivo.
 {}, skipped	{}, saltato
 Not loaded: {}	Non caricato: {}
-Quiet: {} of a core over {} min, {} times	Silenziosa: {} di un core in {} min, {} volte
+Quiet: {} of a core over {} min, {} times	Silenziosa: {0} di un core in {1} min, {2} {2#volta|volte}
 In a call with the window shown: {} of a core over {} min	In chiamata con la finestra visibile: {} di un core in {} min
 Choose a VST plugin	Scegli un plugin VST
 Double Call: this account can't join that voice channel.	Doppia chiamata: questo account non può entrare in quel canale vocale.
@@ -9987,7 +10013,7 @@ Runs VST 2 effect plugins (.dll) on your microphone in calls, in the order you s
 While you're in a call with BACKCORD minimized or in the tray, its window's work runs at Windows' power-saving speed and unused memory goes back to the system; the call itself keeps full speed. Shows how much it saves.	Mentre sei in chiamata con BACKCORD ridotto a icona o nell'area di notifica, il lavoro della sua finestra gira alla velocità di risparmio energetico di Windows e la memoria inutilizzata torna al sistema; la chiamata resta a piena velocità. Mostra quanto fa risparmiare.
 Sends calls' voice and video through a SOCKS5 proxy's UDP relay where your network blocks Discord's voice servers, such as the VLESS Tunnel's Xray, and goes straight if the relay fails.	Fa passare voce e video delle chiamate per il relay UDP di un proxy SOCKS5 dove la tua rete blocca i server vocali di Discord, come lo Xray di Tunnel VLESS, e va diretta se il relay non funziona.
 Voice Relay has no SOCKS5 server: the call went straight.	Relay vocale non ha un server SOCKS5: la chiamata è andata diretta.
-The last call went through the relay at {}.	L'ultima chiamata è passata per il relay in {}.
+The last call went through the relay at {}.	L'ultima chiamata è passata per il relay all'indirizzo {}.
 The relay failed and the call didn't connect: {}	Il relay non ha funzionato e la chiamata non si è collegata: {}
 The relay didn't answer in time and the call didn't connect.	Il relay non ha risposto in tempo e la chiamata non si è collegata.
 The relay failed ({}); the last call went straight.	Il relay non ha funzionato ({}); l'ultima chiamata è andata diretta.
@@ -9997,13 +10023,13 @@ only a SOCKS5 server relays UDP	solo un server SOCKS5 inoltra UDP
 the address has no host	l'indirizzo non ha un host
 not an address: {}	non è un indirizzo: {}
 Not enough coins for that seed.	Non hai abbastanza monete per quel seme.
-Sold for {} coins.	Venduto per {} monete.
+Sold for {} coins.	Venduto per {0} {0#moneta|monete}.
 Nothing is ready yet.	Non è ancora pronto niente.
 You caught a {}!	Hai pescato: {}!
 Nothing has bitten yet: the line stays in.	Non ha ancora abboccato niente: la lenza resta in acqua.
 Idle Games	Giochi rilassanti
 Plugin Playground	Laboratorio plugin
-{} coins, {} plants growing ({} ready), {} of {} fish caught	{} monete, {} piante che crescono ({} pronte), {} pesci su {} pescati
+{} coins, {} plants growing ({} ready), {} of {} fish caught	{0} {0#moneta|monete}, {1} {1#pianta che cresce|piante che crescono} ({2} {2#pronta|pronte}), {3} pesci su {4} pescati
 {} h {} min	{} h {} min
 {} min	{} min
 Coins: {}   Harvested: {}	Monete: {}   Raccolti: {}
@@ -10021,7 +10047,7 @@ Add a Log	Aggiungi un ceppo
 Harvest	Raccogli
 Empty plot	Aiuola vuota
 {} (free)	{} (gratis)
-{} ({} coins)	{} ({} monete)
+{} ({} coins)	{0} ({1} {1#moneta|monete})
 No buddies yet: friends and DMs show here.	Ancora nessun contatto: qui compaiono amici e messaggi diretti.
 Messenger	Messenger
 Classic List	Lista classica
@@ -10047,11 +10073,11 @@ How much shows through the window, in percent (empty: 40)	Quanto si vede attrave
 Frames a second (empty: the screen's own)	Fotogrammi al secondo (vuoto: quelli dello schermo)
 TIME LIMIT	LIMITE DI TEMPO
 Milliseconds a frame may take (empty: 8)	Millisecondi concessi a un fotogramma (vuoto: 8)
-Software rendering: move slowly instead of standing still	Rendering software: muoviti lentamente invece di restare fermo
-The GPU draws the pack each frame under the window, whose grounds let it through. When frames come later than the time limit allows, the pack drops its detail, then its frame rate, and at the end stands still until BACKCORD starts again. With software rendering (Settings → Advanced), a still picture of the pack is drawn instead, or one that moves once a second. It stands still while moving pictures are paused, and isn't drawn in Pop Out Chat windows.	La GPU disegna il pacchetto a ogni fotogramma sotto la finestra, i cui sfondi lo lasciano vedere. Quando i fotogrammi arrivano più tardi di quanto consente il limite di tempo, il pacchetto riduce i dettagli, poi i fotogrammi, e alla fine resta fermo fino al prossimo avvio di BACKCORD. Con il rendering software (Impostazioni → Avanzate) viene disegnata un'immagine ferma del pacchetto, o una che si muove una volta al secondo. Resta fermo mentre le immagini animate sono in pausa e non viene disegnato nelle finestre di Pop Out Chat.
+Software rendering: move slowly instead of standing still	Rendering software: movimento lento invece di immagine ferma
+The GPU draws the pack each frame under the window, whose grounds let it through. When frames come later than the time limit allows, the pack drops its detail, then its frame rate, and at the end stands still until BACKCORD starts again. With software rendering (Settings → Advanced), a still picture of the pack is drawn instead, or one that moves once a second. It stands still while moving pictures are paused, and isn't drawn in Pop Out Chat windows.	La GPU disegna il pacchetto a ogni fotogramma sotto la finestra, i cui sfondi lo lasciano vedere. Quando i fotogrammi arrivano più tardi di quanto consente il limite di tempo, il pacchetto riduce i dettagli, poi i fotogrammi, e alla fine resta fermo fino al prossimo avvio di BACKCORD. Con il rendering software (Impostazioni → Avanzate) viene disegnata un'immagine ferma del pacchetto, o una che si muove una volta al secondo. Resta fermo mentre le immagini animate sono in pausa e non viene disegnato nelle finestre di Chat in finestra separata.
 NUDGE	TRILLO
 CONVERSATIONS	CONVERSAZIONI
-In Direct Messages the list shows your friends and DMs as buddies: first your friend groups (made in Friends), then Online, Away, Busy and Offline. A click opens the conversation in a small window of its own (Pop Out Chat), and the buzzer sends a nudge: the message {} which shakes the window of anyone with this skin, and plays a sound. Others see it as a normal message.	Nei messaggi diretti la lista mostra amici e messaggi diretti come contatti: prima i tuoi gruppi di amici (creati in Amici), poi Online, Assente, Occupato e Offline. Un clic apre la conversazione in una piccola finestra a sé (Pop Out Chat), e il pulsante del trillo manda un trillo: il messaggio {} che fa tremare la finestra di chi usa questa skin e suona. Gli altri lo vedono come un messaggio normale.
+In Direct Messages the list shows your friends and DMs as buddies: first your friend groups (made in Friends), then Online, Away, Busy and Offline. A click opens the conversation in a small window of its own (Pop Out Chat), and the buzzer sends a nudge: the message {} which shakes the window of anyone with this skin, and plays a sound. Others see it as a normal message.	Nei messaggi diretti la lista mostra amici e messaggi diretti come contatti: prima i tuoi gruppi di amici (creati in Amici), poi Online, Assente, Occupato e Offline. Un clic apre la conversazione in una piccola finestra a sé (Chat in finestra separata), e il pulsante del trillo manda un trillo: il messaggio {} che fa tremare la finestra di chi usa questa skin e suona. Gli altri lo vedono come un messaggio normale.
 LOOK	ASPETTO
 Colours: Discord's 2017 greys (#202225, #2f3136, #36393f) and blurple #7289da; round server icons and avatars; smaller corners; Figtree, the nearest BACKCORD has to the Whitney Discord used then.	Colori: i grigi di Discord del 2017 (#202225, #2f3136, #36393f) e il blurple #7289da; icone dei server e avatar rotondi; angoli più piccoli; Figtree, il carattere di BACKCORD più vicino al Whitney che Discord usava allora.
 Choose the Retro Theme Again	Scegli di nuovo il tema retrò
@@ -10119,7 +10145,7 @@ Crashed	Andato in crash
 Crashed too often; not started again	Troppi crash: non viene più riavviato
 Couldn't start: {}	Avvio non riuscito: {}
 starts again in {}	riparte tra {}
-started again {} times	riavviato {} volte
+started again {} times	riavviato {0} {0#volta|volte}
 Read-only	Sola lettura
 BOTS	BOT
 No bots yet.	Ancora nessun bot.
@@ -10223,7 +10249,7 @@ Listening on 127.0.0.1:{}	In ascolto su 127.0.0.1:{}
 Listening on 127.0.0.1:{} ({} connected)	In ascolto su 127.0.0.1:{} ({} collegati)
 Listing servers and channels into {}…	Elenco di server e canali in {}…
 Could not make the folders: {}	Impossibile creare le cartelle: {}
-Mirroring {} channels in {}; {} files sent.	{} canali rispecchiati in {}; {} file inviati.
+Mirroring {} channels in {}; {} files sent.	{0} {0#canale rispecchiato|canali rispecchiati} in {1}; {2} file {2#inviato|inviati}.
 Platform Indicators	Indicatori piattaforma
 Shows the platforms people are online on (desktop, phone, web, console, VR) beside their names in the member list, DMs, friends, messages, profiles and voice channels, coloured by their status.	Mostra da dove sono connesse le persone (desktop, telefono, web, console, VR) accanto ai nomi nella lista membri, nei messaggi diretti, negli amici, nei messaggi, nei profili e nei canali vocali, colorato secondo il loro stato.
 Chooses the platform Discord sees you on.	Sceglie la piattaforma su cui Discord ti vede.
@@ -10291,7 +10317,7 @@ Sign in to a Discord account to use LarpCord.	Accedi a un account Discord per us
 Simulate Nitro	Simula Nitro
 Enables banner and profile color	Attiva banner e colore del profilo
 A second colour makes a gradient.	Un secondo colore crea una sfumatura.
-The email and phone show on My Account, and stay while Stream Proof is on.	Email e telefono si vedono in Il mio account e restano mentre la protezione stream è attiva.
+The email and phone show on Account Info, and stay while Stream Proof is on.	Email e telefono si vedono in Informazioni account e restano mentre la protezione stream è attiva.
 Those the Shop showed: open the Shop for more.	Quelle mostrate dal Negozio: apri il Negozio per vederne altre.
 SAVED PROFILES	PROFILI SALVATI
 DISPLAY NAME	NOME VISUALIZZATO
@@ -10378,7 +10404,7 @@ Replies	Risposte
 All time	Sempre
 DMs only	Solo DM
 Servers only	Solo server
-{} protected messages were left out.	{} messaggi protetti sono stati esclusi.
+{} protected messages were left out.	{0} {0#messaggio protetto è stato escluso|messaggi protetti sono stati esclusi}.
 Keeps each message you send, forwards included: where it went, what it said, its files and a link to it. Deleted messages leave the trail.	Conserva ogni messaggio che invii, inoltri compresi: dove è andato, cosa diceva, i suoi file e un link. I messaggi eliminati escono dalla traccia.
 PURGE TARGET	COSA ELIMINARE
 Protect all DMs	Proteggi tutti i DM
@@ -10387,7 +10413,7 @@ PROTECTED DM CHANNELS	CANALI DM PROTETTI
 PROTECTED DM USERS	UTENTI DM PROTETTI
 Show the activity button	Mostra il pulsante attività
 A clock on the title bar, by the Inbox, lists the tools running and done.	Un orologio nella barra del titolo, accanto a Posta in arrivo, elenca gli strumenti in corso e conclusi.
-{} messages recorded	{} messaggi registrati
+{} messages recorded	{0} {0#messaggio registrato|messaggi registrati}
 Search what you sent	Cerca ciò che hai inviato
 Destination: {}	Destinazione: {}
 All destinations	Tutte le destinazioni
@@ -10482,7 +10508,7 @@ Embed from {} hidden	Embed da {} nascosto
 1 h	1 h
 6 h	6 h
 24 h	24 h
-Until cleared	Finché non cancellati
+Until cleared	Finché non cancellate
 Blocked URLs	URL bloccati
 Blocked patterns	Pattern bloccati
 ALLOWED EMBED DOMAINS	DOMINI EMBED CONSENTITI
@@ -10548,7 +10574,7 @@ Backy Send Trail	Backy Send Trail
 Mutual Scanner	Mutual Scanner
 Scan cached members	Analizza i membri in cache
 Lists the members of the servers you choose who share mutual friends or other servers with you.	Elenca i membri dei server che scegli che hanno amici in comune o altri server in comune con te.
-Refresh from cache only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened, and asks Discord for nothing. Export and analyse runs Member Export on a chosen server: it collects every member this account can get, a little at a time within Discord's limits, asks for each one's profile, one after another, then reads the file in. Import an export reads in one made before.	Aggiorna dalla cache usa solo le persone che BACKCORD ha già caricato: le liste dei membri che hai aperto, i tuoi amici e i profili che hai aperto, e non chiede nulla a Discord. Esporta e analizza esegue Member Export su un server scelto: raccoglie tutti i membri che questo account può ottenere, un po' alla volta entro i limiti di Discord, chiede il profilo di ognuno, uno dopo l'altro, poi legge il file. Importa un'esportazione legge una fatta in precedenza.
+Refresh from cache only uses people BACKCORD has already loaded: the member lists you opened, your friends and the profiles you opened, and asks Discord for nothing. Export and analyse runs Member Export on a chosen server: it collects every member this account can get, a little at a time within Discord's limits, asks for each one's profile, one after another, then reads the file in. Import an export reads in one made before.	Aggiorna dalla cache usa solo le persone che BACKCORD ha già caricato: le liste dei membri che hai aperto, i tuoi amici e i profili che hai aperto, e non chiede nulla a Discord. Esporta e analizza esegue Esporta membri su un server scelto: raccoglie tutti i membri che questo account può ottenere, un po' alla volta entro i limiti di Discord, chiede il profilo di ognuno, uno dopo l'altro, poi legge il file. Importa un'esportazione legge una fatta in precedenza.
 No Discord servers yet.	Ancora nessun server Discord.
 Include bots	Includi i bot
 Skip existing friends	Salta chi è già amico
@@ -10564,11 +10590,11 @@ Clear scanner data	Svuota i dati dello scanner
 Session added for {}.	Sessione aggiunta per {}.
 Started {}	Ha iniziato {}
 Now {}	Ora {}
-{} sessions in 14 days	{} sessioni in 14 giorni
-{} sessions logged	{} sessioni registrate
+{} sessions in 14 days	{0} {0#sessione|sessioni} in 14 giorni
+{} sessions logged	{0} {0#sessione registrata|sessioni registrate}
 {} more: search to narrow them.	Altre {}: cerca per restringerle.
 {} profiles opened so far	{} profili aperti finora
-{} matches in {}	{} corrispondenze in {}
+{} matches in {}	{0} {0#corrispondenza|corrispondenze} in {1}
 {} more not shown.	Altri {} non mostrati.
 {} mutual friends: {}	{} amici in comune: {}
 Servers in common: {}	Server in comune: {}
@@ -10594,7 +10620,7 @@ Cancelled	Annullato
 {} tracked	{} registrati
 {} visible	{} visibili
 {} DM threads known	{} conversazioni DM note
-{} entries	{} voci
+{} entries	{0} {0#voce|voci}
 Local follow log	Registro locale di chi segui
 A dashboard of the people you follow and the voice time BACKCORD sees of them, from what Discord already sends it. The lab stays on this computer and is never uploaded.	Una dashboard delle persone che segui e del tempo in vocale che BACKCORD vede di loro, da ciò che Discord gli manda già. Il lab resta su questo computer e non viene mai caricato.
 Live cadence	Cadenza dal vivo
@@ -10638,16 +10664,16 @@ Session logger	Registro delle sessioni
 Write in a session you saw yourself; it counts like the others.	Scrivi una sessione che hai visto tu; conta come le altre.
 Local timeline	Cronologia locale
 {} active	{} attive
-{} sessions	{} sessioni
+{} sessions	{0} {0#sessione|sessioni}
 {} this week	{} questa settimana
 Last session {}	Ultima sessione {}
-{} people seen this week	{} persone viste questa settimana
+{} people seen this week	{0} {0#persona vista|persone viste} questa settimana
 {} total	{} in totale
 {} stored	{} salvate
 Live matches	Corrispondenze dal vivo
 Run history	Cronologia delle analisi
 Profile cache	Cache dei profili
-Cache and Member Export	Cache ed esportazione membri
+Cache and Member Export	Cache ed Esporta membri
 Match mode	Modalità
 Any mutual	Qualsiasi in comune
 Selected servers	Server scelti
@@ -10681,13 +10707,13 @@ Search by name or id	Cerca per nome o ID
 No profiles yet	Ancora nessun profilo
 Open a profile, or press Load profile on a match: what it says shows here.	Apri un profilo, o premi Carica profilo su una corrispondenza: ciò che dice compare qui.
 {} servers	{} server
-{} profiles known	{} profili noti
+{} profiles known	{0} {0#profilo noto|profili noti}
 {} without a profile	{} senza profilo
 {} mutual	{} in comune
 Mutuals: {}	In comune: {}
 {} runs	{} analisi
 {} cached	{} in cache
-{} servers · {} mutual friends	{} server · {} amici in comune
+{} servers · {} mutual friends	{0} server · {1} {1#amico|amici} in comune
 Server label	Nome del server
 Voice channel	Canale vocale
 Started at	Inizio
@@ -10723,7 +10749,7 @@ Save the logs as readable JSON, not encrypted, where you choose.	Salva i registr
 Export Logs	Esporta registri
 Export Stalking logs	Esporta i registri di Stalking
 Stalking logs exported to {}	Registri di Stalking esportati in {}
-{} log files couldn't be read whole: what they lack isn't in it.	{} file di registro non letti per intero: ciò che manca non è incluso.
+{} log files couldn't be read whole: what they lack isn't in it.	{0} file di registro non {0#letto|letti} per intero: ciò che manca non è incluso.
 Could not export the Stalking logs: {}	Impossibile esportare i registri di Stalking: {}
 The system's credential store gives no key: nothing is logged now, and the logs kept can't be read.	L'archivio credenziali del sistema non dà la chiave: ora non si registra nulla e i registri conservati non si possono leggere.
 Open Stalking Folder	Apri cartella Stalking
@@ -10753,7 +10779,7 @@ Enable Stalking?	Attivare Stalking?
 API abuse risk:	Rischio di abuso delle API:
 Enable Stalking	Attiva Stalking
 Stalk	Stalk
-{} targets	{} obiettivi
+{} targets	{0} {0#obiettivo|obiettivi}
 {} stalked	{} seguiti
 Adds an option on the user context menu that enables stalking for users.	Aggiunge al menu contestuale dell'utente un'opzione che attiva lo stalking per quell'utente.
 Send a notification when a user joins a voice channel.	Invia una notifica quando un utente entra in un canale vocale.
@@ -10770,7 +10796,7 @@ Log when a user starts, stops, or changes an activity.	Registra quando un utente
 Send a notification when a user starts an activity.	Invia una notifica quando un utente avvia un'attività.
 Log custom status changes.	Registra i cambi di stato personalizzato.
 Log whether a user is online from desktop, mobile, or web.	Registra se un utente è online da desktop, mobile o web.
-Log voice state changes like mute, deaf, video, and streaming.	Registra i cambi di stato in vocale come muto, silenziato, video e streaming.
+Log voice state changes like mute, deaf, video, and streaming.	Registra i cambi di stato in vocale come muto, audio disattivato, video e streaming.
 Authorized and responsible use only.	Solo per un uso autorizzato e responsabile.
 Use this plugin only with your own account and data or in an expressly authorized moderation, research, or security context. You are responsible for having any required lawful basis, consent or notice, minimizing what is collected, restricting access, and deleting local logs when they are no longer needed.	Usa questo plugin solo con il tuo account e i tuoi dati o in un contesto di moderazione, ricerca o sicurezza espressamente autorizzato. Sei responsabile di disporre di ogni base giuridica, consenso o informativa richiesti, di ridurre al minimo ciò che viene raccolto, di limitarne l'accesso e di eliminare i registri locali quando non servono più.
 Do not use it for stalking, harassment, intimidation, doxxing, unauthorized profiling, or monitoring communications you are not entitled to access. Local storage does not make unauthorized monitoring lawful. Nothing in this notice excludes liability that cannot be excluded under applicable law.	Non usarlo per stalking, molestie, intimidazioni, doxxing, profilazione non autorizzata o per monitorare comunicazioni a cui non hai diritto di accedere. La conservazione locale non rende lecito un monitoraggio non autorizzato. Nulla in questo avviso esclude responsabilità che non possono essere escluse dalla legge applicabile.
@@ -10790,15 +10816,15 @@ Protections that apply to BACKCORD. BACKCORD has no browser inside, so browser f
 Export and analyse	Esporta e analizza
 Import an export…	Importa un'esportazione…
 Import an export	Importa un'esportazione
-Read {} members, {} with their profiles.	Letti {} membri, {} con il loro profilo.
+Read {} members, {} with their profiles.	{0#Letto|Letti} {0} {0#membro|membri}, {1} con il loro profilo.
 Couldn't read the export: {}	Impossibile leggere l'esportazione: {}
 Couldn't collect every member: {}	Impossibile raccogliere tutti i membri: {}
-Found {} members of about {}.	Trovati {} membri su circa {}.
-Found {} members.	Trovati {} membri.
+Found {} members of about {}.	{0#Trovato|Trovati} {0} {0#membro|membri} su circa {1}.
+Found {} members.	{0#Trovato|Trovati} {0} {0#membro|membri}.
 Stopped before the end: export again to carry on from there.	Fermata prima della fine: esporta di nuovo per riprendere da lì.
 {} not found: without Manage Server, Kick, Ban or Manage Roles, Discord searches members only by name and hides some from non-moderators, and its count is approximate.	{} non trovati: senza Gestisci server, Espelli, Banna o Gestisci ruoli, Discord cerca i membri solo per nome e ne nasconde alcuni a chi non è moderatore, e il suo conteggio è approssimativo.
 {} not listed: Discord's count is approximate and counts members who haven't finished joining.	{} non elencati: il conteggio di Discord è approssimativo e include i membri che non hanno finito di entrare.
-{} searches went unanswered.	{} ricerche sono rimaste senza risposta.
+{} searches went unanswered.	{0} {0#ricerca è rimasta|ricerche sono rimaste} senza risposta.
 Members: {} of ~{}	Membri: {} di ~{}
 Follow Me	Seguimi
 Anchor	Ancora
@@ -10843,7 +10869,7 @@ Silent Edit	Modifica silenziosa
 Adds Silent Edit to your own messages' menu: the new text is sent as a new message that notifies nobody, answering what the old one answered, and the old one is deleted, so no "(edited)" shows. Messages with files keep the plain edit.	Aggiunge Modifica silenziosa al menu dei tuoi messaggi: il nuovo testo viene inviato come un nuovo messaggio che non notifica nessuno, in risposta a ciò a cui rispondeva il vecchio, e il vecchio viene eliminato, così non compare "(modificato)". I messaggi con file mantengono la modifica normale.
 Silent Edit can't resend a message's files.	Modifica silenziosa non può reinviare i file di un messaggio.
 Anti Antilog	Anti Antilog
-With Message Logger: a message edited to hide what it said just before it's deleted, or emptied to a dot, is logged with what it said before, marked Hidden by an edit.	Con Message Logger: un messaggio modificato per nasconderne il contenuto appena prima di essere eliminato, o svuotato a un punto, viene registrato con ciò che diceva prima, segnato come Nascosto da una modifica.
+With Message Logger: a message edited to hide what it said just before it's deleted, or emptied to a dot, is logged with what it said before, marked Hidden by an edit.	Con Registro messaggi: un messaggio modificato per nasconderne il contenuto appena prima di essere eliminato, o svuotato a un punto, viene registrato con ciò che diceva prima, segnato come Nascosto da una modifica.
 Hidden by an edit	Nascosto da una modifica
 Rape User	Stupra utente
 Impregnate User	Ingravida utente
@@ -10877,16 +10903,20 @@ Reading your badges...	Lettura dei badge...
 Couldn't read your badges: {}	Impossibile leggere i tuoi badge: {}
 Couldn't read Discord's game list: {}	Impossibile leggere l'elenco dei giochi di Discord: {}
 Discord refused a heartbeat: {}	Discord ha rifiutato un heartbeat: {}
+Discord gave no analytics token: turn on "Use data to personalize my Discord experience" in Data & Privacy.	Discord non ha dato il token delle statistiche: attiva "Usa i dati per personalizzare la mia esperienza su Discord" in Dati e privacy.
+The account changed meanwhile: start again.	L'account è cambiato nel frattempo: ricomincia.
+Voice couldn't start on this device. Try again in a moment, or restart BACKCORD.	La voce non è partita su questo dispositivo. Riprova tra poco, o riavvia BACKCORD.
+Discord couldn't start: {}	Impossibile avviare Discord: {}
 Discord refused a request: {}	Discord ha rifiutato una richiesta: {}
 Stopped after {} refusals in a row: {}	Interrotto dopo {} rifiuti di fila: {}
-Claimed {} new games. Discord updates the badge in a day or two.	Registrati {} giochi nuovi. Discord aggiorna il badge in un giorno o due.
+Claimed {} new games. Discord updates the badge in a day or two.	{0#Registrato|Registrati} {0} {0#gioco nuovo|giochi nuovi}. Discord aggiorna il badge in un giorno o due.
 Game Time: {} of {} · {} heartbeats · {}	Tempo di gioco: {} di {} · {} heartbeat · {}
 Game Variety: {} of {} games · {}	Varietà di giochi: {} di {} giochi · {}
 No tier yet	Nessun livello
 every tier reached	tutti i livelli raggiunti
 Sync Profile	Sincronizza profilo
 Reset Local Cache	Azzera dati locali
-Discord updates the badges 24 to 48 hours after the time is counted. Keep "Share your detected activity" on in Activity Privacy, "Use data to personalize my Discord experience" on in Data & Privacy, and your status anything but Invisible.	Discord aggiorna i badge 24-48 ore dopo che il tempo è stato contato. Tieni attivi "Condividi l'attività rilevata" in Privacy attività e "Usa i dati per personalizzare la mia esperienza Discord" in Dati e privacy, e uno stato diverso da Invisibile.
+Discord updates the badges 24 to 48 hours after the time is counted. Keep "Share the game you play" on in Registered Games, "Use data to personalize my Discord experience" on in Data & Privacy, and your status anything but Invisible.	Discord aggiorna i badge 24-48 ore dopo che il tempo è stato contato. Tieni attivi "Condividi il gioco a cui giochi" in Giochi registrati e "Usa i dati per personalizzare la mia esperienza su Discord" in Dati e privacy, e uno stato diverso da Invisibile.
 RUNNING	IN CORSO
 GAME TIME	TEMPO DI GIOCO
 Live idle: up to five Windows games show as played on your profile, with the heartbeats Discord's desktop client sends, one hour an hour. Discord counts overlapping games once, so more games don't add hours but each one counts for Game Variety. Without games chosen, unused ones are picked and changed every 12 hours.	Gioco in tempo reale: fino a cinque giochi Windows risultano in corso sul tuo profilo, con gli heartbeat che manda il client desktop di Discord, un'ora ogni ora. Discord conta una volta sola i giochi sovrapposti: più giochi non aggiungono ore, ma ognuno conta per la Varietà di giochi. Se non ne scegli, vengono presi giochi mai usati e cambiati ogni 12 ore.
@@ -10988,7 +11018,7 @@ To use a picture of your own as this theme's wallpaper, put it in the wallpapers
 That picture is over 10 MB: choose a smaller one.	Quell'immagine supera i 10 MB: scegline una più piccola.
 Discord wants this login location confirmed	Discord vuole che confermi questa posizione di accesso
 This account is suspended	Questo account è sospeso
-📎 {} attachments	📎 {} allegati
+📎 {} attachments	📎 {0} {0#allegato|allegati}
 A button in Discord calls, beside the soundboard: your other saved accounts join your voice channel to keep you company, and a press again dismisses them. A right click chooses who comes, and whether they stay, show a camera or go live. In a message's menu they also react with all its reactions at once, or take them back.	Un pulsante nelle chiamate Discord, accanto alla soundboard: gli altri tuoi account salvati entrano nel tuo canale vocale per farti compagnia, e premendolo di nuovo se ne vanno. Con il clic destro scegli chi viene, e se resta, mostra una videocamera o va in diretta. Nel menu di un messaggio possono anche reagire con tutte le sue reazioni insieme, o toglierle.
 DarkMatter's dark glass: your desktop shows through, with a blue accent.	Il vetro scuro di DarkMatter: si vede il desktop, con un accento blu.
 Black Glass lets your desktop show through once BACKCORD restarts; until then it's drawn solid.	Black Glass lascia vedere il desktop dopo il riavvio di BACKCORD; fino ad allora è disegnato opaco.
@@ -11090,7 +11120,7 @@ Ends at: {}	Finisce su: {}
 Listed as a scam: {}	Segnalato come truffa: {}
 That list is too long: only its first part is kept.	L'elenco è troppo lungo: ne viene conservata solo la prima parte.
 These sounds are too large for one pack: take some away first.	Questi suoni sono troppo grandi per un solo pacchetto: togline prima qualcuno.
-Delete the {} selected messages from Discord? The protected ones stay. This can't be undone.	Eliminare da Discord i {} messaggi selezionati? Quelli protetti restano. Non si può annullare.
+Delete the {} selected messages from Discord? The protected ones stay. This can't be undone.	Eliminare da Discord {0#il|i} {0} {0#messaggio selezionato|messaggi selezionati}? Quelli protetti restano. Non si può annullare.
 There's no undo.	Non si può annullare.
 Not an ID in the list to keep: {}. It starts once each one is.	Non è un ID nell'elenco da tenere: {}. Parte quando lo sono tutti.
 Sending your message before closing…	Invio del tuo messaggio prima di chiudere…
@@ -11109,8 +11139,8 @@ Henchmen are taking their reactions back…	Gli sgherri stanno togliendo le reaz
 Henchmen are reacting… ({} accounts, {} emoji)	Gli sgherri reagiscono… ({} account, {} emoji)
 Henchmen are taking their reactions back… ({} accounts, {} emoji)	Gli sgherri tolgono le reazioni… ({} account, {} emoji)
 This message has no reactions for your henchmen to copy.	Questo messaggio non ha reazioni da copiare per i tuoi sgherri.
-{} of {} henchmen reacted.	{} sgherri su {} hanno reagito.
-{} of {} henchmen joined; {}	{} sgherri su {} sono entrati; {}
+{} of {} henchmen reacted.	{0} sgherri su {1} {0#ha reagito|hanno reagito}.
+{} of {} henchmen joined; {}	{0} sgherri su {1} {0#è entrato|sono entrati}; {2}
 {}; {}	{}; {}
 {}: channel full	{}: canale pieno
 {}: no permission	{}: senza permesso
@@ -11120,27 +11150,32 @@ Channel full	Canale pieno
 No permission	Senza permesso
 Not in the server	Non nel server
 Discord didn't let it in	Discord non l'ha fatto entrare
-{} of {} henchmen reacted; Discord refused some reactions.	{} sgherri su {} hanno reagito; Discord ha rifiutato alcune reazioni.
-{} of {} henchmen took their reactions back.	{} sgherri su {} hanno tolto le reazioni.
+{} of {} henchmen reacted; Discord refused some reactions.	{0} sgherri su {1} {0#ha reagito|hanno reagito}; Discord ha rifiutato alcune reazioni.
+{} of {} henchmen took their reactions back.	{0} sgherri su {1} {0#ha tolto|hanno tolto} le reazioni.
 No henchman reacted: none of them can see this channel.	Nessuno sgherro ha reagito: nessuno vede questo canale.
 No henchman reacted: Discord refused their reactions.	Nessuno sgherro ha reagito: Discord ha rifiutato le reazioni.
 No henchman reacted: their logins didn't work; see the log.	Nessuno sgherro ha reagito: l'accesso non ha funzionato, vedi il log.
 Deleting messages: {} of {}…	Eliminazione messaggi: {} di {}…
 Moving members: {} of {}…	Spostamento membri: {} di {}…
 Changing members: {} of {}…	Modifica membri: {} di {}…
-{} of {} messages deleted.	{} di {} messaggi eliminati.
-{} of {} members moved.	{} di {} membri spostati.
-{} of {} members changed.	{} di {} membri modificati.
-{} of {} messages deleted. Not done: {}	{} di {} messaggi eliminati. Non riusciti: {}
-{} of {} members moved. Not done: {}	{} di {} membri spostati. Non riusciti: {}
-{} of {} members changed. Not done: {}	{} di {} membri modificati. Non riusciti: {}
-Stopped: {} of {} messages deleted.	Fermato: {} di {} messaggi eliminati.
-Stopped: {} of {} members moved.	Fermato: {} di {} membri spostati.
-Stopped: {} of {} members changed.	Fermato: {} di {} membri modificati.
-Stopped: {} of {} messages deleted. Not done: {}	Fermato: {} di {} messaggi eliminati. Non riusciti: {}
-Stopped: {} of {} members moved. Not done: {}	Fermato: {} di {} membri spostati. Non riusciti: {}
-Stopped: {} of {} members changed. Not done: {}	Fermato: {} di {} membri modificati. Non riusciti: {}
-{} of {} messages forwarded. {}	{} di {} messaggi inoltrati. {}
+Changing servers: {} of {}…	Modifica server: {} di {}…
+{} of {} messages deleted.	{0} di {1} {1#messaggio eliminato|messaggi eliminati}.
+{} of {} members moved.	{0} di {1} {1#membro spostato|membri spostati}.
+{} of {} members changed.	{0} di {1} {1#membro modificato|membri modificati}.
+{} of {} servers changed.	{0} di {1} server {1#modificato|modificati}.
+{} of {} messages deleted. Not done: {}	{0} di {1} {1#messaggio eliminato|messaggi eliminati}. Non riusciti: {2}
+{} of {} members moved. Not done: {}	{0} di {1} {1#membro spostato|membri spostati}. Non riusciti: {2}
+{} of {} members changed. Not done: {}	{0} di {1} {1#membro modificato|membri modificati}. Non riusciti: {2}
+{} of {} servers changed. Not done: {}	{0} di {1} server {1#modificato|modificati}. Non riusciti: {2}
+Stopped: {} of {} messages deleted.	Fermato: {0} di {1} {1#messaggio eliminato|messaggi eliminati}.
+Stopped: {} of {} members moved.	Fermato: {0} di {1} {1#membro spostato|membri spostati}.
+Stopped: {} of {} members changed.	Fermato: {0} di {1} {1#membro modificato|membri modificati}.
+Stopped: {} of {} servers changed.	Fermato: {0} di {1} server {1#modificato|modificati}.
+Stopped: {} of {} messages deleted. Not done: {}	Fermato: {0} di {1} {1#messaggio eliminato|messaggi eliminati}. Non riusciti: {2}
+Stopped: {} of {} members moved. Not done: {}	Fermato: {0} di {1} {1#membro spostato|membri spostati}. Non riusciti: {2}
+Stopped: {} of {} members changed. Not done: {}	Fermato: {0} di {1} {1#membro modificato|membri modificati}. Non riusciti: {2}
+Stopped: {} of {} servers changed. Not done: {}	Fermato: {0} di {1} server {1#modificato|modificati}. Non riusciti: {2}
+{} of {} messages forwarded. {}	{0} di {1} {1#messaggio inoltrato|messaggi inoltrati}. {2}
 Discord kept asking to slow down.	Discord ha continuato a chiedere di rallentare.
 Studio mode bit rate	Bitrate della modalità studio
 320 kbit/s unless you choose another, from 1 to 510, the most Discord takes. Lower uses less of your connection, higher sounds better. A call going on switches straight away.	320 kbit/s se non ne scegli un altro, da 1 a 510, il massimo che Discord accetta. Più basso usa meno connessione, più alto suona meglio. Una chiamata in corso cambia subito.
@@ -11203,8 +11238,8 @@ Student Hubs	Hub studenteschi
 Bots	Bot
 Days in the server	Giorni nel server
 Leavers	Uscite
-Most who talked in a day	Massimo che ha parlato in un giorno
-Most who joined in a day	Massimo che è entrato in un giorno
+Most who talked in a day	Massimo di chi ha parlato in un giorno
+Most who joined in a day	Massimo di chi è entrato in un giorno
 Platform	Piattaforma
 Country	Paese
 Time on Discord	Tempo su Discord
@@ -11249,7 +11284,7 @@ You need to be 13 or older in order to use Discord.	Devi avere almeno 13 anni pe
 You must agree to Discord's Terms of Service and Privacy Policy.	Devi accettare i Termini di servizio e l'Informativa sulla privacy di Discord.
 Not a valid date.	Data non valida.
 {} FPS ({} + {} AI)	{} FPS ({} + {} IA)
-Login or password is invalid.	Accesso o password non validi.
+Login or password is invalid.	Email, telefono o password non validi.
 We sent a message to {}. Enter the code from it.	Abbiamo inviato un messaggio al numero {}. Inserisci il codice che contiene.
 We sent a message to your phone. Enter the code from it.	Abbiamo inviato un messaggio al tuo telefono. Inserisci il codice che contiene.
 Send the code again	Invia di nuovo il codice
@@ -11286,7 +11321,7 @@ This account was logged out. Log in again with its email or phone number and pas
 Something went wrong. Try again.	Qualcosa è andato storto. Riprova.
 Backup codes can only be used one time each and are for emergency access to your account!	I codici di backup si possono usare una sola volta ciascuno e servono per l'accesso d'emergenza al tuo account!
 If you have access to any of your other methods, select ‘Verify with something else’ to go back.	Se hai accesso a uno degli altri metodi, seleziona ‘Verifica in un altro modo’ per tornare indietro.
-If you do not have access to any other methods, the button below will activate in {} seconds.	Se non hai accesso a nessun altro metodo, il pulsante qui sotto si attiverà tra {} secondi.
+If you do not have access to any other methods, the button below will activate in {} seconds.	Se non hai accesso a nessun altro metodo, il pulsante qui sotto si attiverà tra {0} {0#secondo|secondi}.
 If you do not have access to any other methods, use the other button below to proceed.	Se non hai accesso a nessun altro metodo, usa l'altro pulsante qui sotto per procedere.
 Discord needs you to change your password: it was found in a data breach elsewhere.	Discord ti chiede di cambiare la password: è stata trovata in una violazione di dati altrove.
 This account can't reset its password by phone. Use its email address instead.	Questo account non può reimpostare la password tramite telefono. Usa invece il suo indirizzo email.
@@ -11364,8 +11399,8 @@ Get the party started by uploading a sound	Inizia caricando un suono
 Level {} - {} Slots of {} available	Livello {} - {} slot su {} disponibili
 Level {} - {} Slot of {} available	Livello {} - {} slot su {} disponibile
 Create your own filter to block specific language from your server.	Crea il tuo filtro per bloccare linguaggio specifico sul tuo server.
-Flag messages that contain profanity and more. (Support for English only)	Segnala i messaggi che contengono volgarità e quant'altro. (Assistenza solo in inglese)
-Monitor messages, Forum posts, and threads for potentially spammy content or activity. (Support for English only)	Monitora messaggi, pubblicazioni su forum e thread per rilevare contenuti o attività di tipo spam. (Assistenza solo in inglese)
+Flag messages that contain profanity and more. (Support for English only)	Segnala i messaggi che contengono volgarità e quant'altro. (Funziona solo con l'inglese)
+Monitor messages, Forum posts, and threads for potentially spammy content or activity. (Support for English only)	Monitora messaggi, pubblicazioni su forum e thread per rilevare contenuti o attività di tipo spam. (Funziona solo con l'inglese)
 Block messages with an excessive # of role and user mentions	Blocca i messaggi con un numero eccessivo di menzioni di ruoli e utenti
 Block specific language in your member's usernames.	Blocca certi tipi di linguaggio presenti nel nome utente dei membri.
 Give your mods a break while keeping your server safe! Set up filters to moderate content and automate a custom response when they’re found, and AutoMod will make it happen.	Proteggi i tuoi server mentre fai fare una pausa ai moderatori! Imposta filtri per moderare contenuti e automatizza una reazione personalizzata quando vengono rilevati: AutoMod si occuperà di tutto.
@@ -11383,7 +11418,7 @@ Extreme forms of swearing or cursing	Forme gravi di imprecazioni o bestemmie
 Terms that refer to sexually explicit behavior or activity	Termini espliciti riferiti a comportamenti o attività di tipo sessuale
 Personally insulting terms and terms that may be considered hate speech	Insulti personali e termini considerabili come incitamento all'odio
 Allow words and phrases (optional)	Consenti parole e frasi (facoltativo)
-Add words or phrases members are allowed to use, separated by a comma (cat, happy puppy, *cookie*)	Aggiungi parole o frasi che i membri possono usare, separate da una virgola (gatto, cucciolo felice, biscotto)
+Add words or phrases members are allowed to use, separated by a comma (cat, happy puppy, *cookie*)	Aggiungi parole o frasi che i membri possono usare, separate da una virgola (gatto, cucciolo felice, *biscotto*)
 Unique mentions (role + user) per message	Menzioni uniche (ruolo + utente) per messaggio
 Limit the number of unique mentions in each message.	Limita il numero di menzioni uniche in ogni messaggio.
 Enable mention raid detection	Abilita rilevamento raid delle menzioni
@@ -11399,7 +11434,7 @@ Sends an alert containing the flagged message to a chosen channel.	Invia una not
 Timeout member	Metti in timeout il membro
 Temporarily disables a member's ability to send messages or join voice channels.	Disattiva temporaneamente la capacità di un membro di inviare messaggi o unirsi ai canali vocali.
 Remove Rule	Rimuovi regola
-Members will be restricted to sending one message and creating one thread per this interval, unless they have the Bypass Slowmode permission.	I membri potranno inviare un solo messaggio e creare un solo thread per questo intervallo di tempo, a meno che non abbiano il permesso Ignora Slowmode.
+Members will be restricted to sending one message and creating one thread per this interval, unless they have the Bypass Slowmode permission.	I membri potranno inviare un solo messaggio e creare un solo thread per questo intervallo di tempo, a meno che non abbiano il permesso Ignora modalità lenta.
 Channel content is always visible.	Il contenuto del canale è sempre visibile.
 Spoiler Channel	Canale con spoiler
 Mark this channel as containing spoilers, so that plot twists, heavy topics, or other sensitive discussions are hidden until users choose to view.	Contrassegna questo canale come contenente spoiler, così che colpi di scena, svolte della trama, argomenti delicati o altre discussioni di carattere sensibile restino nascosti finché gli utenti non scelgono di visualizzare il contenuto.
@@ -11495,7 +11530,7 @@ Change	Cambia
 Restrict member prune to admins	Limita l'espulsione dei membri inattivi agli amministratori
 Only administrators and the server owner can prune inactive members when this setting is enabled.	Se attivo, solo gli amministratori e il proprietario del server possono espellere i membri inattivi.
 Remove risky permissions from @everyone	Rimuovi i permessi rischiosi da @everyone
-@everyone currently has {} risky permissions enabled	@everyone ha attualmente {} permessi rischiosi attivi
+@everyone currently has {} risky permissions enabled	@everyone ha attualmente {0} {0#permesso rischioso attivo|permessi rischiosi attivi}
 Safety Notifications Channel	Canale delle notifiche di sicurezza
 Choose Name	Scegli il nome
 Choose Badge	Scegli il badge
@@ -11612,7 +11647,7 @@ Application Date	Data della candidatura
 Are you building a Community?	Stai creando una community?
 Convert to a Community Server to access additional administrative tools that help you moderate and grow your server.	Trasforma il server in un server della community per accedere a strumenti di amministrazione aggiuntivi che ti aiutano a moderarlo e a farlo crescere.
 Community Servers are larger spaces where people with shared interests can come together.	I server della community sono spazi più grandi dove le persone con interessi in comune possono ritrovarsi.
-Enabling Community does not make your server visible on Server Discovery.	Attivare la community non rende il server visibile in Scopri server.
+Enabling Community does not make your server visible on Server Discovery.	Attivare la community non rende il server visibile in Scopri i server.
 Your server is now a Community Server!	Il tuo server è ora un server della community!
 You now have access to additional tools that can help you moderate, run, and grow your server. Check out some of them to get started!	Ora hai accesso a strumenti aggiuntivi che possono aiutarti a moderare, gestire e far crescere il server. Dai un'occhiata ad alcuni di questi per iniziare!
 Set up Onboarding	Configura l'Onboarding
@@ -11648,7 +11683,7 @@ Choose the channels every new member gets, so they aren't lost in all of them.	S
 Welcome new members with Onboarding	Dai il benvenuto ai nuovi membri con l'Onboarding
 Good	Bene
 Questions	Domande
-{} of {} public channels are assignable through Questions and Default Channels.	{} canali pubblici su {} sono assegnabili tramite le domande e i canali predefiniti.
+{} of {} public channels are assignable through Questions and Default Channels.	{0} {0#canale pubblico|canali pubblici} su {1} {0#è assegnabile|sono assegnabili} tramite le domande e i canali predefiniti.
 Could be better	Può migliorare
 Discord says this setup falls short of its requirements: give new members more channels they can see and talk in.	Discord dice che questa configurazione non soddisfa i suoi requisiti: dai ai nuovi membri più canali che possano vedere e in cui possano scrivere.
 Add some channels that all users will see!	Aggiungi alcuni canali che tutti gli utenti vedranno!
@@ -11713,7 +11748,7 @@ Est. Mar {}	Dal mar {}
 {} April {}	{} aprile {}
 {} April {} at {}	{} aprile {} alle {}
 April {}, {} at {}	{0} aprile {1} alle {2}
-Est. Apr {}	Dal apr {}
+Est. Apr {}	Dall'apr {}
 {} May {}	{} maggio {}
 {} May {} at {}	{} maggio {} alle {}
 May {}, {} at {}	{0} maggio {1} alle {2}
@@ -11729,7 +11764,7 @@ Est. Jul {}	Dal lug {}
 {} August {}	{} agosto {}
 {} August {} at {}	{} agosto {} alle {}
 August {}, {} at {}	{0} agosto {1} alle {2}
-Est. Aug {}	Dal ago {}
+Est. Aug {}	Dall'ago {}
 {} September {}	{} settembre {}
 {} September {} at {}	{} settembre {} alle {}
 September {}, {} at {}	{0} settembre {1} alle {2}
@@ -11737,7 +11772,7 @@ Est. Sep {}	Dal set {}
 {} October {}	{} ottobre {}
 {} October {} at {}	{} ottobre {} alle {}
 October {}, {} at {}	{0} ottobre {1} alle {2}
-Est. Oct {}	Dal ott {}
+Est. Oct {}	Dall'ott {}
 {} November {}	{} novembre {}
 {} November {} at {}	{} novembre {} alle {}
 November {}, {} at {}	{0} novembre {1} alle {2}
@@ -11920,7 +11955,7 @@ Sent to {}: {}	Inviato in {}: {}
 — couldn't start: {}	— impossibile avviare: {}
 1 day left	1 giorno rimasto
 1 days left	1 giorno rimasto
-{} keys	{} chiavi
+{} keys	{0} {0#chiave|chiavi}
 Picture or GIF	Immagine o GIF
 CSV or text	CSV o testo
 Discord data package	Pacchetto dati di Discord
@@ -12129,8 +12164,8 @@ Links in messages are underlined all the time, not only under the pointer.	I lin
 Show marks on switches	Mostra simboli sugli interruttori
 A line on each switch that's on and a ring on each that's off, to tell them apart without their colour.	Una linea su ogni interruttore attivo e un anello su ogni interruttore disattivato, per distinguerli senza il colore.
 SPACE BETWEEN MESSAGE GROUPS	SPAZIO TRA GRUPPI DI MESSAGGI
-Tight	Stretta
-Roomy	Ampia
+Tight	Meno spazio
+Roomy	Più spazio
 ZOOM LEVEL	LIVELLO DI ZOOM
 The whole window, larger or smaller. Ctrl and +, - or 0 do the same anywhere.	Tutta la finestra, più grande o più piccola. Ctrl con +, - o 0 fa lo stesso ovunque.
 Search the plugins too	Cerca anche nei plugin
@@ -12152,7 +12187,7 @@ Wrap lines	A capo automatico
 Plain text	Testo semplice
 Diff	Diff
 1 line	1 riga
-{} lines	{} righe
+{} lines	{0} {0#riga|righe}
 Edit Image	Modifica immagine
 Crop and Rotate…	Ritaglia e ruota…
 Sent a sound	Ha inviato un suono
@@ -12190,11 +12225,11 @@ Just your beautiful voice: noise suppression and echo reduction take out the res
 Pure audio: your microphone goes out as it is, at the best quality, with no processing. For a good microphone in a quiet room, with headphones.	Audio puro: il microfono esce così com'è, alla qualità migliore, senza elaborazione. Per un buon microfono in una stanza silenziosa, con le cuffie.
 Your own choice of noise suppression and echo reduction, kept for when you come back to it.	La tua scelta per la riduzione del rumore e dell'eco, conservata per quando ci torni.
 Automatically determine input sensitivity	Determina automaticamente la sensibilità di ingresso
-BACKCORD listens to the noise in your room and moves the mark just over it: louder than that, your voice is sent. The bar is your microphone after noise suppression and at its volume, as BACKCORD hears it to decide.	BACKCORD ascolta il rumore della stanza e sposta il segno appena sopra: quando la superi, la tua voce viene inviata. La barra è il microfono dopo la riduzione del rumore e al suo volume, come BACKCORD lo sente per decidere.
+BACKCORD listens to the noise in your room and moves the mark just over it: louder than that, your voice is sent. The bar is your microphone after noise suppression and at its volume, as BACKCORD hears it to decide.	BACKCORD ascolta il rumore della stanza e sposta il segno appena sopra: quando lo superi, la tua voce viene inviata. La barra è il microfono dopo la riduzione del rumore e al suo volume, come BACKCORD lo sente per decidere.
 ATTENUATION	ATTENUAZIONE
 Other applications	Altre applicazioni
 Streams you watch	Dirette che guardi
-How much quieter they get while people talk in a Discord call: 0% leaves them as they are, 100% silences them. They come back when the talking stops.	Quanto si abbassano mentre qualcuno parla in una chiamata Discord: 0% li lascia come sono, 100% li silenzia. Tornano come prima quando si smette di parlare.
+How much quieter they get while people talk in a Discord call: 0% leaves them as they are, 100% silences them. They come back when the talking stops.	Quanto si abbassano mentre qualcuno parla in una chiamata Discord: 0% le lascia come sono, 100% le silenzia. Tornano come prima quando si smette di parlare.
 When others speak	Quando parlano gli altri
 When I speak	Quando parlo io
 Reset Voice Settings	Reimposta impostazioni voce
@@ -12253,8 +12288,8 @@ Nobody has this reaction any more.	Nessuno ha più questa reazione.
 Let go to send right away.	Rilascia per inviare subito.
 You can add comments before uploading. Hold Shift to send right away.	Puoi aggiungere commenti prima di caricare. Tieni premuto Maiusc per inviare subito.
 This channel has as many pinned messages as Discord allows. Unpin one first.	Questo canale ha già il massimo di messaggi fissati consentito da Discord. Rimuovine uno prima.
-Push to talk pressed	Premi per parlare premuto
-Push to talk let go	Premi per parlare rilasciato
+Push to talk pressed	Push to talk premuto
+Push to talk let go	Push to talk rilasciato
 Turning your camera on	Accensione della tua videocamera
 Turning your camera off	Spegnimento della tua videocamera
 Being moved to another channel	Spostamento in un altro canale
@@ -12640,7 +12675,7 @@ Accept request	Accetta richiesta
 Decline request	Rifiuta richiesta
 Activity is no longer shared between the two accounts. Linking them again takes a new code.	L'attività non viene più condivisa tra i due account. Per ricollegarli serve un nuovo codice.
 What {} did since {}	Cosa ha fatto {} dal {}
-Works until {}	Valido fino alle {}
+Works until {}	Valido fino a {}
 {} will see your new friends, who you message and call, and the servers you join and take part in, never what you write.	{} vedrà i tuoi nuovi amici, a chi scrivi e chi chiami, e i server in cui entri e a cui partecipi, mai cosa scrivi.
 {} won't be linked with you.	{} non sarà collegato a te.
 {} won't be able to accept it any more.	{} non potrà più accettarla.
@@ -12676,8 +12711,8 @@ Change Plan	Cambia piano
 Subscribe	Abbonati
 You have no subscriptions.	Non hai abbonamenti.
 Pausing a subscription and changing its payment method are on Discord's page.	Mettere in pausa un abbonamento e cambiarne il metodo di pagamento si fa sulla pagina di Discord.
-Free trial until {}	Prova gratuita fino al {}
-Paid until {}	Pagato fino al {}
+Free trial until {}	Prova gratuita fino a {}
+Paid until {}	Pagato fino a {}
 Changes to {} at the renewal	Passa a {} al rinnovo
 Another store bills this one: it changes only there.	Questo lo addebita un altro store: si cambia solo lì.
 Cancel Subscription	Annulla abbonamento
@@ -12699,7 +12734,7 @@ Refunded	Rimborsato
 Refunded: {}	Rimborsato: {}
 Unknown state	Stato sconosciuto
 Payment	Pagamento
-{} keeps working until {}, then ends and isn't charged again.	{} funziona fino al {}, poi termina e non viene più addebitato.
+{} keeps working until {}, then ends and isn't charged again.	{} funziona fino a {}, poi termina e non viene più addebitato.
 {} ends with the period you paid for and isn't charged again.	{} termina con il periodo pagato e non viene più addebitato.
 The Boosts paid with this subscription end with it.	I potenziamenti pagati con questo abbonamento terminano con esso.
 Remove Payment Method	Rimuovi metodo di pagamento
@@ -12753,7 +12788,7 @@ Its application asks {} questions, which stay as they are.	La candidatura ha {} 
 How people join your server, and what they agree to first.	Come si entra nel tuo server e cosa si accetta prima.
 Changing how people join takes Discord's own app for now.	Per cambiare come si entra serve per ora l'app di Discord.
 Write a rule	Scrivi una regola
-{} of {} rules	{} regole su {}
+{} of {} rules	{0} {0#regola|regole} su {1}
 Add a Rule	Aggiungi una regola
 Examples to start from	Esempi da cui partire
 Treat everyone with respect. Insults and harassment aren't welcome here.	Tratta tutti con rispetto. Insulti e molestie non sono benvenuti.
@@ -12768,7 +12803,7 @@ Opening it doesn't redeem it.	Aprirlo non lo riscatta.
 This channel doesn't allow other servers' emoji.	Questo canale non consente le emoji di altri server.
 Animated emoji need Nitro.	Le emoji animate richiedono Nitro.
 Other servers' emoji need Nitro.	Le emoji di altri server richiedono Nitro.
-'s poll {} has closed.	 ha chiuso il sondaggio {}.
+'s poll {} has closed.	: il sondaggio {} si è chiuso.
 The results were tied.	Il risultato è un pareggio.
 The results were tied	Il risultato è un pareggio
 There was no winner	Non c'è stato nessun vincitore
@@ -13216,7 +13251,7 @@ Shown	Mostrato
 Calls don't ring either. They still show in BACKCORD's window.	Non squillano nemmeno le chiamate. Si vedono comunque nella finestra di BACKCORD.
 People's voices	Voci delle persone
 Input mode	Modalità di ingresso
-Push to talk has no key yet, so your input mode stays as it is. Choose a key in Voice & Video.	Premi per parlare non ha ancora un tasto, quindi la tua modalità di ingresso resta com'è. Scegli un tasto in Voce e video.
+Push to talk has no key yet, so your input mode stays as it is. Choose a key in Voice & Video.	Il push to talk non ha ancora un tasto, quindi la tua modalità di ingresso resta com'è. Scegli un tasto in Voce e video.
 Stream preset	Preset della diretta
 Go Live starts with it. What you change there is for that stream alone, and your own quality comes back after it.	Vai in diretta parte con questo. Quello che cambi lì vale solo per quella diretta, e dopo torna la tua qualità.
 Turn off the status while playing and the per-game settings, and take out what you chose for each game? The games you named, the activities shown and what your Discord account keeps stay.	Disattivare lo stato mentre giochi e le impostazioni per gioco, e togliere quello che hai scelto per ogni gioco? I giochi indicati da te, le attività mostrate e quello che tiene il tuo account Discord restano.
@@ -13240,8 +13275,8 @@ WHERE THINGS ARE	DOVE SI TROVANO LE COSE
 The gear by your name opens Settings, in Discord's order. Right-click a server, a channel, a person or a message for its menu.	L'ingranaggio accanto al tuo nome apre le Impostazioni, nell'ordine di Discord. Clic destro su un server, un canale, una persona o un messaggio per il suo menu.
 Discord's own help	L'assistenza di Discord
 About the account and its servers. It opens in your browser.	Per l'account e i suoi server. Si apre nel browser.
-Still in push to talk	Resti in premi per parlare
-Your microphone never opens by itself, so this call stays in push to talk until it ends. Choose Voice activity in Voice & Video to switch now.	Il microfono non si apre mai da solo, quindi questa chiamata resta in premi per parlare fino alla fine. Scegli Attività vocale in Voce e video per cambiare subito.
+Still in push to talk	Resti in push to talk
+Your microphone never opens by itself, so this call stays in push to talk until it ends. Choose Voice activity in Voice & Video to switch now.	Il microfono non si apre mai da solo, quindi questa chiamata resta in push to talk fino alla fine. Scegli Attività vocale in Voce e video per cambiare subito.
 This rule was deleted. Saving makes it again.	Questa regola è stata eliminata. Salvando la ricrei.
 What you wrote isn't sent yet. Try again to drop it.	Quello che hai scritto non è ancora stato inviato. Riprova per scartarlo.
 Matrix voice can't go through your proxy, tunnel or encrypted DNS, so BACKCORD didn't join.	La vocale Matrix non può passare dal tuo proxy, dal tunnel o dal DNS cifrato, quindi BACKCORD non è entrato.
@@ -13249,7 +13284,25 @@ Updated tag	Ha aggiornato il tag
 Stop reconnecting	Smetti di riconnettere
 BACKCORD joins the channel again by itself.	BACKCORD rientra nel canale da solo.
 You were moved to another channel, so your stream ended.	Ti hanno spostato in un altro canale, quindi la tua diretta è terminata.
-{} must be at least {} characters.	{} deve contenere almeno {} caratteri.
-{} must be at most {} characters.	{} deve contenere al massimo {} caratteri.
+{} must be at least {} characters.	{0} deve contenere almeno {1} {1#carattere|caratteri}.
+{} must be at most {} characters.	{0} deve contenere al massimo {1} {1#carattere|caratteri}.
 This option takes one file: only the first was added.	Questa opzione accetta un solo file: è stato aggiunto solo il primo.
 BACKCORD can't save your drafts, scheduled messages and bookmarks: this computer's password store isn't answering. They stay here while BACKCORD is open and are saved as soon as it answers.	BACKCORD non può salvare le bozze, i messaggi programmati e i segnalibri: l'archivio delle password di questo computer non risponde. Restano qui finché BACKCORD è aperto e vengono salvati appena risponde.
+Discord saved the changes, but didn't send the page again.	Discord ha salvato le modifiche, ma non ha rimandato la pagina.
+Its background isn't in it: it can't be read or is over 64 MB.	Lo sfondo non c'è: non si può leggere o supera i 64 MB.
+Its Direct messages icon isn't in it: it can't be read or is over 64 MB.	L'icona dei messaggi diretti non c'è: non si può leggere o supera i 64 MB.
+Its background and Direct messages icon aren't in it: they can't be read or are over 64 MB.	Lo sfondo e l'icona dei messaggi diretti non ci sono: non si possono leggere o superano i 64 MB.
+Invited	Invito inviato
+Leave Quietly	Esci in silenzio
+Stage topic	Argomento dello Stage
+You're a speaker	Sei tra chi parla
+You asked to speak	Hai chiesto di parlare
+You're in the audience	Sei nel pubblico
+Back to the audience	Torna al pubblico
+No requests to speak right now.	Nessuna richiesta di parola al momento.
+Dismiss request	Ignora richiesta
+Only people in this server see this Stage.	Solo chi è in questo server vede questo Stage.
+End this Stage?	Terminare questo Stage?
+It ends for everyone listening. Leave Quietly leaves it going for the others.	Finisce per tutti quelli che ascoltano. Esci in silenzio lo lascia continuare per gli altri.
+Only speakers can share video on a Stage.	Solo chi parla può condividere video in uno Stage.
+You join its audience, muted.	Entri nel suo pubblico, con il microfono disattivato.

@@ -258,6 +258,13 @@ impl Flick {
         self.glides = [None, None];
     }
 
+    /// Goes `by` from where it is as one notch would, in place of what it
+    /// was doing.
+    pub fn glide(&mut self, now: Instant, by: Vector) {
+        let glide = |distance: f32| (distance != 0.0).then(|| Glide::wheel(now, distance));
+        self.glides = [glide(by.x), glide(by.y)];
+    }
+
     /// Whether a wheel event goes to it before what it holds: while the
     /// fingers move it, and while the pointer stays where it last scrolled
     /// it, so a list scrolling past a smaller one under the pointer keeps

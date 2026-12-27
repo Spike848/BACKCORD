@@ -1168,7 +1168,7 @@ impl<'a> View<'a> {
             let shown = number == page.page;
             let press = (!shown).then(|| turn(number)).flatten();
             let ink = if shown {
-                theme.on_accent
+                theme.accent_ink()
             } else if press.is_some() {
                 theme.text
             } else {

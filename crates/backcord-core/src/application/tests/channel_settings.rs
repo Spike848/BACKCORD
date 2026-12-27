@@ -99,6 +99,44 @@ fn a_list_discord_didnt_send_isnt_an_empty_one_and_is_asked_for_again() {
     assert!(screen(&app).unsent() && screen(&app).error.is_some());
 }
 
+/// Discord revoked it but didn't list the invites again: it goes all the
+/// same, and the page says what didn't come.
+#[test]
+fn a_revoked_invite_goes_from_the_channels_list_without_a_new_one() {
+    let invite = |code: &str| crate::chat::ServerInvite {
+        code: code.into(),
+        inviter: None,
+        channel: "#news".into(),
+        uses: 0,
+        max_uses: 0,
+        expires: None,
+        roles: vec![],
+        bypass: false,
+    };
+    let mut app = managed();
+    input(&mut app, ChannelInput::Section(ChannelSection::Invites));
+    app.apply(Event::ChannelInvitesLoaded {
+        room: NEWS.into(),
+        result: Ok(vec![invite("abc"), invite("def")]),
+    });
+    app.apply(Event::InviteRevoked {
+        server: "discord:10".into(),
+        code: "abc".into(),
+        result: Ok(()),
+    });
+    app.apply(Event::ChannelInvitesLoaded {
+        room: NEWS.into(),
+        result: Err("Discord is busy".into()),
+    });
+    let codes: Vec<&str> = screen(&app)
+        .invites
+        .iter()
+        .flatten()
+        .map(|invite| invite.code.as_str())
+        .collect();
+    assert_eq!(codes, ["def"]);
+}
+
 #[test]
 fn a_channels_webhooks_open_closed_and_hold_back_a_changed_one_once() {
     let mut app = managed();

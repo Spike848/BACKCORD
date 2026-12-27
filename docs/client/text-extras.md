@@ -28,7 +28,9 @@ between the window and the core in `Client::dispatch`: `guard` answers a
 question at once, or holds the action until the plug-in's own dialog is
 answered. Auto-Save Files looks at each `Event::Timeline` of a direct room
 in `Client::apply` and asks the core to save the files of other people's
-messages sent since BACKCORD started or it was turned on, through `Action::SaveAttachment`; it
+messages sent since BACKCORD started or it was turned on, through `Command::SaveAttachment`:
+a thread of its own (`Arrived::save`) finds each a free name and makes the
+person's folder, as the disk may sleep or its server not answer. It
 doesn't tell of each file saved. A file Suspicious Files would warn of (a
 program, a document with macros, a name that hides what it is) is left for
 the person to save, whether that switch is on or not.

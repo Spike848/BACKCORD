@@ -56,7 +56,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Answer(yes) => {
             let command = matches!(
                 app.client.state().asked.as_ref().map(|asked| &asked.ask),
-                Some(backcord_core::application::MessageAsk::UseCommand(_))
+                Some(
+                    backcord_core::application::MessageAsk::UseCommand(_)
+                        | backcord_core::application::MessageAsk::BotCommand(_)
+                )
             );
             // A program let send game invites is remembered.
             if yes
@@ -271,7 +274,7 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
             tr("Cancel"),
             tr("Remove it please!"),
         ),
-        MessageAsk::UseCommand(_) => (
+        MessageAsk::UseCommand(_) | MessageAsk::BotCommand(_) => (
             tr("Clear message?"),
             tr(
                 "Looks like you've already written something. Do you want to clear it and use a command?",
@@ -298,7 +301,11 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
         asked.ask,
         MessageAsk::GameInvites { .. } | MessageAsk::Activity(_)
     );
-    let kind = if comes_unasked || matches!(asked.ask, MessageAsk::UseCommand(_)) {
+    let writes = matches!(
+        asked.ask,
+        MessageAsk::UseCommand(_) | MessageAsk::BotCommand(_)
+    );
+    let kind = if comes_unasked || writes {
         Kind::Primary
     } else {
         Kind::Danger

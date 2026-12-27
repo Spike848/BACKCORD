@@ -589,7 +589,7 @@ pub fn set_settings(settings: Settings) {
     if !cache::keeps_files() || earlier == settings {
         return;
     }
-    std::thread::spawn(move || {
+    backcord_discord::threads::on_its_own("backcord-log-settings", move || {
         if earlier.keep && !settings.keep {
             let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
             // Turned on again meanwhile, it may be written already.
@@ -673,7 +673,7 @@ pub fn start_reading(me: &str) {
     }
     *asked = Some(now);
     let me = me.to_owned();
-    std::thread::spawn(move || load(&me));
+    backcord_discord::threads::on_its_own("backcord-log-read", move || load(&me));
 }
 
 /// Reads the log kept for the account `me`, unless it was; those caught
@@ -794,7 +794,7 @@ fn theirs_differ() -> bool {
 pub fn look_again() {
     static LOOKING: AtomicBool = AtomicBool::new(false);
     if cache::keeps_files() && !LOOKING.swap(true, Ordering::AcqRel) {
-        std::thread::spawn(|| {
+        let started = backcord_discord::threads::on_its_own("backcord-log-look", || {
             if theirs_differ() {
                 let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
                 // One still writing it is looked at again the next time.
@@ -804,6 +804,9 @@ pub fn look_again() {
             }
             LOOKING.store(false, Ordering::Release);
         });
+        if !started {
+            LOOKING.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -844,7 +847,7 @@ pub fn remove(id: &str, at: u64) {
     };
     changed();
     if cache::keeps_files() {
-        std::thread::spawn(move || tidy(&gone));
+        backcord_discord::threads::on_its_own("backcord-log-files", move || tidy(&gone));
     }
 }
 
@@ -861,7 +864,7 @@ pub fn clear() {
     };
     VERSION.fetch_add(1, Ordering::Relaxed);
     if cache::keeps_files() {
-        std::thread::spawn(move || {
+        backcord_discord::threads::on_its_own("backcord-log-clear", move || {
             // While another window writes it, it's tried again, others let
             // write in between: what they write is without what was cleared.
             while !empty(session) {
@@ -965,11 +968,14 @@ fn changed() {
 /// Writes the log in a while, once for the changes until then.
 fn write_later() {
     if !SAVING.swap(true, Ordering::AcqRel) {
-        std::thread::spawn(|| {
+        let started = backcord_discord::threads::on_its_own("backcord-log-save", || {
             std::thread::sleep(SAVE_AFTER);
             SAVING.store(false, Ordering::Release);
             write();
         });
+        if !started {
+            SAVING.store(false, Ordering::Release);
+        }
     }
 }
 

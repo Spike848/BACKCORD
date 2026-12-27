@@ -30,6 +30,11 @@ pub struct State {
     /// Font Loader: the family asked for, and whether one shows.
     font: Option<String>,
     font_shown: bool,
+    /// It couldn't be downloaded, whether it was asked for since Discord
+    /// last came online, and how many times it was asked for again.
+    font_failed: bool,
+    font_online: bool,
+    font_again: u8,
     /// Freeze Presence: the room and the members as last shown there.
     frozen_room: Option<String>,
     frozen: Vec<ChatMember>,
@@ -54,6 +59,9 @@ impl State {
             accent: _,
             font: _,
             font_shown: _,
+            font_failed: _,
+            font_online: _,
+            font_again: _,
             emojiplus: _,
         } = self;
         *frozen_room = None;
@@ -92,6 +100,9 @@ pub enum Event {
     /// Custom Folder Icons: a picture asked for a folder, and the one picked.
     PickFolderIcon(String),
     FolderIcon(String, Option<PathBuf>),
+    /// The one picked for a folder as read, and one chosen before, by file.
+    FolderPicked(String, String, Option<Handle>),
+    FolderRead(String, Option<Handle>),
     /// The other look plug-ins' (`look_more.rs`).
     More(crate::look_more::Event),
     /// Emoji Packs' and Twitch Emotes' (`emojiplus.rs`).
@@ -123,16 +134,16 @@ pub fn sync(app: &mut App) -> Task<Message> {
         }
     }
     let font = look_plugins::font(&app.layout.prefs).map(str::to_owned);
-    if font != app.look.font {
+    if !app.client.state().online {
+        app.look.font_online = false;
+    }
+    if font == app.look.font {
+        tasks.push(font_again(app));
+    } else {
         app.look.font.clone_from(&font);
+        app.look.font_again = 0;
         match font {
-            Some(family) => {
-                let folder = app.client.root().join("fonts");
-                tasks.push(Task::perform(
-                    backcord_core::look_tools::google_font(family.clone(), folder),
-                    move |faces| message(Event::Font(family, faces.map(Arc::new))),
-                ));
-            }
+            Some(family) => tasks.push(ask_font(app, family)),
             None => {
                 if std::mem::take(&mut app.look.font_shown) {
                     backcord_iced_kit::fonts::drop_custom_face();
@@ -141,13 +152,46 @@ pub fn sync(app: &mut App) -> Task<Message> {
             }
         }
     }
+    tasks.extend(read_icons(&app.layout.prefs));
     Task::batch(tasks)
+}
+
+/// Font Loader's `family`, from the disk or downloaded.
+fn ask_font(app: &mut App, family: String) -> Task<Message> {
+    app.look.font_failed = false;
+    app.look.font_online = app.client.state().online;
+    let folder = app.client.root().join("fonts");
+    Task::perform(
+        backcord_core::look_tools::google_font(family.clone(), folder),
+        move |faces| message(Event::Font(family, faces.map(Arc::new))),
+    )
+}
+
+/// How many times a font that couldn't be downloaded is asked for again:
+/// one Google doesn't have, its name misspelt, fails as no network does.
+const FONT_AGAIN: u8 = 3;
+
+/// A font that couldn't be downloaded asked for again, once each time the
+/// connection comes back (Discord's own says that the network is there), up
+/// to [`FONT_AGAIN`] times until another is chosen.
+fn font_again(app: &mut App) -> Task<Message> {
+    if app.look.font_again >= FONT_AGAIN {
+        return Task::none();
+    }
+    if !app.look.font_failed || app.look.font_online || !app.client.state().online {
+        return Task::none();
+    }
+    let Some(family) = app.look.font.clone() else {
+        return Task::none();
+    };
+    app.look.font_again += 1;
+    ask_font(app, family)
 }
 
 /// The theme's own accent again, after Living Accent's.
 fn untint(app: &mut App) {
     if app.look.accent.take().is_some() {
-        let theme = app.themes.shown();
+        let theme = to_show(app);
         app.show_theme(theme);
     }
 }
@@ -159,6 +203,19 @@ pub fn themed(app: &App) -> crate::theme::Theme {
         Some(colour) => tinted(theme, colour),
         None => theme,
     }
+}
+
+/// The theme the window is to show now: the one being edited, as the open
+/// theme editor has it, else the one chosen ([`themed`]). What changes by
+/// itself (a song's colour, the hour, Windows' mode) shows this one, so it
+/// never takes the edited theme out of sight.
+pub fn to_show(app: &App) -> crate::theme::Theme {
+    app.win
+        .settings
+        .get()
+        .and_then(crate::settings::Settings::preview)
+        .cloned()
+        .unwrap_or_else(|| themed(app))
 }
 
 /// `theme` with its accent `colour` (0xRRGGBB): its hover a shade
@@ -195,7 +252,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 match colour {
                     Some(colour) => {
                         app.look.accent = Some(colour);
-                        let theme = themed(app);
+                        let theme = to_show(app);
                         app.show_theme(theme);
                     }
                     None => untint(app),
@@ -215,7 +272,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         app.show_roster(false);
                     }
                 }
-                Err(why) => app.client.app.state.notice = Some(t(why)),
+                Err(why) => {
+                    // Said once: it's asked for again by itself.
+                    if app.look.font_again == 0 {
+                        app.client.app.state.notice = Some(t(why));
+                    }
+                    app.look.font_failed = true;
+                    return font_again(app);
+                }
             }
             Task::none()
         }
@@ -275,23 +339,31 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         .and_then(move |path| Task::done(message(Event::FolderIcon(folder.clone(), Some(path))))),
         Event::FolderIcon(folder, path) => {
             let key = format!("{FOLDER_ICON}{folder}");
-            match path {
-                Some(path) => {
-                    let path = path.to_string_lossy().into_owned();
-                    // Read again: the file may have changed since it was last.
-                    ICONS.with_borrow_mut(|icons| icons.remove(&path));
-                    if icon(&path).is_none() {
-                        app.client.app.state.notice =
-                            Some(tr("BACKCORD couldn't read that picture.").to_owned());
-                        return Task::none();
-                    }
-                    app.layout.prefs.look_text.insert(key, path);
-                }
-                None => {
-                    app.layout.prefs.look_text.remove(&key);
-                }
+            if let Some(path) = path {
+                let path = path.to_string_lossy().into_owned();
+                // Read again: the file may have changed since it was last.
+                return Task::perform(read_icon(path.clone()), move |picture| {
+                    message(Event::FolderPicked(folder, path, picture))
+                });
             }
+            app.layout.prefs.look_text.remove(&key);
             crate::layout::store(app.client.root(), "look_text", &app.layout.prefs.look_text);
+            Task::none()
+        }
+        Event::FolderPicked(folder, path, picture) => {
+            if picture.is_none() {
+                app.client.app.state.notice =
+                    Some(tr("BACKCORD couldn't read that picture.").to_owned());
+                return Task::none();
+            }
+            ICONS.with_borrow_mut(|icons| icons.insert(path.clone(), picture));
+            let key = format!("{FOLDER_ICON}{folder}");
+            app.layout.prefs.look_text.insert(key, path);
+            crate::layout::store(app.client.root(), "look_text", &app.layout.prefs.look_text);
+            Task::none()
+        }
+        Event::FolderRead(path, picture) => {
+            ICONS.with_borrow_mut(|icons| icons.insert(path, picture));
             Task::none()
         }
     }
@@ -317,47 +389,76 @@ pub fn offered(prefs: &Prefs, attachments: &[backcord_core::chat::Attachment]) -
 const ICON_SIDE: u32 = 96;
 
 thread_local! {
-    /// Custom Folder Icons' pictures, read once each, by file.
+    /// Custom Folder Icons' pictures, read once each, by file: none for one
+    /// still being read, or that can't be.
     static ICONS: RefCell<HashMap<String, Option<Handle>>> = RefCell::new(HashMap::new());
 }
 
-/// The picture at `path`, cut square and sized for the rail, read the
-/// first time it's asked for.
-fn icon(path: &str) -> Option<Handle> {
-    ICONS.with_borrow_mut(|icons| {
-        icons
-            .entry(path.to_owned())
-            .or_insert_with(|| {
-                let picture = image::open(path).ok()?;
-                let side = picture.width().min(picture.height());
-                if side == 0 {
-                    return None;
+/// Reads the folders' pictures not read yet, while the plug-in is on.
+fn read_icons(prefs: &Prefs) -> Vec<Task<Message>> {
+    if !is_on(prefs, Look::CustomFolderIcons) {
+        return Vec::new();
+    }
+    prefs
+        .look_text
+        .iter()
+        .filter(|(key, path)| key.starts_with(FOLDER_ICON) && !path.is_empty())
+        .filter(|(_, path)| {
+            ICONS.with_borrow_mut(|icons| {
+                let unread = !icons.contains_key(*path);
+                if unread {
+                    icons.insert((*path).clone(), None);
                 }
-                let square = picture.crop_imm(
-                    (picture.width() - side) / 2,
-                    (picture.height() - side) / 2,
-                    side,
-                    side,
-                );
-                let pixels = square
-                    .resize_exact(ICON_SIDE, ICON_SIDE, image::imageops::FilterType::Triangle)
-                    .into_rgba8()
-                    .into_raw();
-                Some(crate::paint::straight_handle(ICON_SIDE, ICON_SIDE, pixels))
+                unread
             })
-            .clone()
-    })
+        })
+        .map(|(_, path)| {
+            let path = path.clone();
+            Task::perform(read_icon(path.clone()), move |picture| {
+                message(Event::FolderRead(path, picture))
+            })
+        })
+        .collect()
+}
+
+/// The picture at `path`, cut square and sized for the rail, read off the
+/// window's thread: a photo takes a good part of a second.
+async fn read_icon(path: String) -> Option<Handle> {
+    tokio::task::spawn_blocking(move || icon(&path))
+        .await
+        .ok()
+        .flatten()
+}
+
+fn icon(path: &str) -> Option<Handle> {
+    let picture = image::open(path).ok()?;
+    let side = picture.width().min(picture.height());
+    if side == 0 {
+        return None;
+    }
+    let square = picture.crop_imm(
+        (picture.width() - side) / 2,
+        (picture.height() - side) / 2,
+        side,
+        side,
+    );
+    let pixels = square
+        .resize_exact(ICON_SIDE, ICON_SIDE, image::imageops::FilterType::Triangle)
+        .into_rgba8()
+        .into_raw();
+    Some(crate::paint::straight_handle(ICON_SIDE, ICON_SIDE, pixels))
 }
 
 /// A closed folder's face with Custom Folder Icons: its picture, `side`
-/// across with `radius` corners; none without one.
+/// across with `radius` corners; none without one, or till it's read.
 pub fn folder_face<'a>(
     prefs: &Prefs,
     folder: &str,
     side: f32,
     radius: f32,
 ) -> Option<Element<'a, Message>> {
-    let handle = icon(look_plugins::folder_icon(prefs, folder)?)?;
+    let path = look_plugins::folder_icon(prefs, folder)?;
+    let handle = ICONS.with_borrow(|icons| icons.get(path).cloned().flatten())?;
     Some(
         iced::widget::image(handle)
             .width(side)
@@ -660,6 +761,56 @@ mod tests {
         assert_eq!(ids(&shown), ["a", "b"]);
         let shown = freeze(&mut state, &prefs, Some("r2"), Some(&two)).unwrap();
         assert_eq!(ids(&shown), ["b"]);
+    }
+
+    /// A font that couldn't be downloaded was never asked for again until
+    /// BACKCORD started again: it is, once each time Discord is back.
+    #[test]
+    fn a_font_that_failed_is_asked_for_again_when_the_network_is_back() {
+        let (mut app, _folder) = crate::tests::preview();
+        // What it asks for isn't run: a task does nothing until iced has it.
+        let online = |app: &mut App, online: bool| {
+            app.client.app.state.online = online;
+            let _ = sync(app);
+        };
+        let fails = |app: &mut App| {
+            app.client.app.state.notice = None;
+            let why = Err("It couldn't be downloaded.".to_owned());
+            let _ = update(app, Event::Font("Inter".into(), why));
+            app.client.app.state.notice.is_some()
+        };
+        let prefs = &mut app.layout.prefs;
+        prefs.look_on.insert(Look::FontLoader.key().into(), true);
+        let chosen = look_plugins::FONT_CHOSEN.to_owned();
+        prefs.look_text.insert(chosen, "Inter".into());
+        online(&mut app, false);
+        assert_eq!(app.look.font.as_deref(), Some("Inter"));
+        assert!(fails(&mut app), "said");
+        online(&mut app, false);
+        assert!(app.look.font_failed, "still no network");
+        online(&mut app, true);
+        assert!(!app.look.font_failed, "asked for again");
+        assert!(!fails(&mut app), "said once");
+        online(&mut app, true);
+        assert!(app.look.font_failed, "once each time");
+        online(&mut app, false);
+        online(&mut app, true);
+        assert!(!app.look.font_failed);
+        // Three times in all: its name may be misspelt.
+        for asked in [true, false, false] {
+            fails(&mut app);
+            online(&mut app, false);
+            online(&mut app, true);
+            assert_eq!(!app.look.font_failed, asked);
+        }
+        assert_eq!(app.look.font_again, FONT_AGAIN);
+        // The network came back before the failure was known.
+        online(&mut app, false);
+        app.look.font = None;
+        online(&mut app, false);
+        app.client.app.state.online = true;
+        fails(&mut app);
+        assert!(!app.look.font_failed && app.look.font_again == 1);
     }
 
     #[test]

@@ -459,13 +459,7 @@ impl App {
             }
             Pref::Keybinds => task = crate::keybinds::watch_keybinds(self),
             Pref::Theme | Pref::ThemeMoves | Pref::Glass => {
-                let shown = self
-                    .win
-                    .settings
-                    .get()
-                    .and_then(Settings::preview)
-                    .cloned()
-                    .unwrap_or_else(|| crate::look_plugins::themed(self));
+                let shown = crate::look_plugins::to_show(self);
                 if pref == Pref::ThemeMoves {
                     task = self.move_theme(shown);
                 } else {

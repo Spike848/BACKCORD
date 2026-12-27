@@ -17,8 +17,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{
-    Owner, beside, commit, current_key, current_login, delete_kept, delete_mine, file, hold_file,
-    keeps_files, mine, read_sealed, seal_beside, sealed, set_damaged_aside, unread, write_lasting,
+    FilesOf, Owner, beside, commit, current_key, current_login, delete_kept, delete_mine, file,
+    hold_file, keep_for, keeps_files, mine, read_for, read_sealed, seal_beside, sealed,
+    set_damaged_aside, unread, write_lasting,
 };
 use crate::kept_file;
 
@@ -56,6 +57,15 @@ impl CountsOf {
     /// The account's id.
     pub fn account(&self) -> &str {
         &self.account
+    }
+
+    /// Its login's files, for what's written after it's left. Every login's
+    /// have this computer's one key.
+    pub fn files(&self) -> Option<FilesOf> {
+        Some(FilesOf {
+            owner: self.owner.clone(),
+            key: current_key()?,
+        })
     }
 
     /// Whether its login's files are still those in place.
@@ -261,6 +271,38 @@ impl Counts {
         Some(Added { all, kept: on_disk })
     }
 
+    /// Adds `counted` to what the login `of` keeps, left meanwhile or not,
+    /// wherever its files are by now; whether it's done. One that can't be
+    /// read goes beside, to be added at the next start: there's no other
+    /// chance. The counts from before stay for the next sign-in. It reads and
+    /// writes the disk, as [`Self::add`] does.
+    pub fn add_left<T: Serialize>(self, of: &FilesOf, counted: &T) -> bool {
+        let Some(file) = self.file() else {
+            return false;
+        };
+        let _held = hold_file(&file.with_extension("lock"), WAIT);
+        let (read, place, login) = read_for::<Kept>(&file, self.what(), &of.owner, &of.key);
+        if read.is_none() && !unread(&place) && place.exists() {
+            let anothers = sealed::owner(&place).is_ok_and(|whose| whose != login);
+            if anothers || !set_damaged_aside(&place) {
+                return false;
+            }
+        }
+        let mut kept = read.unwrap_or_default();
+        let Ok(counted) = serde_json::to_value(counted) else {
+            return false;
+        };
+        kept.counts = added(kept.counts, counted);
+        match keep_for(&file, &kept, false, &of.key, &of.owner) {
+            Ok(_) => true,
+            Err(error) => {
+                let what = self.what();
+                tracing::warn!(%error, "could not keep {what} of the account left");
+                false
+            }
+        }
+    }
+
     /// Forgets all `whose` counts because the person asked to, those from
     /// before too when they're its own; another account's stay.
     pub fn forget(self, whose: &CountsOf) {
@@ -366,7 +408,11 @@ pub(super) fn each_accounts_counts_are_its_own(directory: &Path, key: super::Key
         "one's, late, don't go in two's"
     );
     which.add(&two, Some(&days(&[("2026-12-02", 9)])), false);
+    // What one counted last, written once two is in its place, is one's.
+    assert!(which.add_left(&one.files().unwrap(), &days(&[("2026-12-02", 1)])));
+    assert_eq!(read(&two), days(&[("2026-12-02", 9)]));
     let one = sign_in("counts one", "1");
+    let all = days(&[("2026-12-01", 5), ("2026-12-02", 4)]);
     assert_eq!(read(&one), all);
 
     // A crash after the counts were copied, before that was noted: they

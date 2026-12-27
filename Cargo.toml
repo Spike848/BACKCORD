@@ -174,6 +174,9 @@ url = "2"
 [patch.crates-io]
 webrtc-sys = { path = "vendor/webrtc-sys" }
 davey = { path = "vendor/davey" }
+# RNNoise taking a stereo sound's two ears by one decision; see
+# vendor/nnnoiseless/README.backcord.md.
+nnnoiseless = { path = "vendor/nnnoiseless" }
 tungstenite = { path = "vendor/tungstenite" }
 const_panic = { git = "https://github.com/jplatte/const_panic", rev = "e0b317a9a7bde2d48a7d15b6a60d70e4a41d3b5f" }
 # iced 0.14's renderers with BACKCORD's patches; see docs/building.md.
@@ -212,6 +215,8 @@ opt-level = 3
 [profile.dev.package.tract-data]
 opt-level = 3
 [profile.dev.package.deep_filter]
+opt-level = 3
+[profile.dev.package.nnnoiseless]
 opt-level = 3
 [profile.dev.package.ndarray]
 opt-level = 3

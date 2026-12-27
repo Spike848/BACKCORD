@@ -15,6 +15,7 @@ use uuid::Uuid;
 pub(crate) use store::StoreLocked;
 use store::{SavedSession, SecretStorage, SessionStore};
 
+#[derive(Clone)]
 pub struct Session {
     pub client: Client,
     store: Arc<SessionStore>,
@@ -90,13 +91,50 @@ impl Session {
             storage,
             passphrase,
         };
-        session.persist().await?;
+        let session = session.kept().await?;
         session
             .client
             .encryption()
             .wait_for_e2ee_initialization_tasks()
             .await;
         Ok(session)
+    }
+
+    /// Saves a new sign-in's credentials. When they can't be, the sign-in is
+    /// undone: nothing here could use it again or sign it out, and it would
+    /// stay among the account's devices.
+    async fn kept(self) -> Result<Self> {
+        let Err(error) = self.persist().await else {
+            return Ok(self);
+        };
+        if self.client.matrix_auth().logout().await.is_err() {
+            tracing::warn!("could not sign out a device whose credentials weren't saved");
+        }
+        let Self {
+            client,
+            store,
+            id,
+            storage,
+            ..
+        } = self;
+        drop(client);
+        // The SDK closes its files a moment after, and Windows removes none
+        // that's open.
+        for wait in [0, 100, 500, 1500] {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            let store = store.clone();
+            let removed = tokio::task::spawn_blocking(move || {
+                // What was saved before it failed.
+                let _ = store.clear(id, storage);
+                store.discard_unused(id, storage)
+            })
+            .await;
+            if matches!(removed, Ok(Ok(()))) {
+                return Err(error);
+            }
+        }
+        tracing::warn!("could not remove the store of a sign-in that wasn't kept");
+        Err(error)
     }
 
     /// Makes a new device's store and signs it in, for [`Self::login`].
@@ -177,6 +215,42 @@ impl Session {
             storage,
             passphrase: saved.passphrase,
         })
+    }
+
+    /// A session signed in at `homeserver` without asking it, saved nowhere.
+    #[cfg(test)]
+    pub(crate) async fn signed_in_for_tests(root: PathBuf, homeserver: &str) -> Self {
+        use matrix_sdk::{
+            SessionMeta,
+            authentication::{SessionTokens, matrix::MatrixSession},
+            ruma::user_id,
+        };
+        let store = open_store(root).await.unwrap();
+        let id = Uuid::new_v4();
+        let path = store.prepare_sdk_store(id).unwrap();
+        let client = build_client(homeserver, path, "key").await.unwrap();
+        let session = MatrixSession {
+            meta: SessionMeta {
+                user_id: user_id!("@alice:test").to_owned(),
+                device_id: "TEST".into(),
+            },
+            tokens: SessionTokens {
+                access_token: "test-access-token".into(),
+                refresh_token: None,
+            },
+        };
+        client
+            .matrix_auth()
+            .restore_session(session, Default::default())
+            .await
+            .unwrap();
+        Self {
+            client,
+            store,
+            id,
+            storage: SecretStorage::Keyring,
+            passphrase: "key".into(),
+        }
     }
 
     pub async fn persist(&self) -> Result<()> {
@@ -394,6 +468,30 @@ mod tests {
             }
         });
         (address, had)
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_that_cant_be_saved_is_signed_out_again() {
+        let body = r#"{"versions":["v1.11"]}"#;
+        let (homeserver, asked) = answering(format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("a");
+        let mut session = Session::signed_in_for_tests(root.clone(), &homeserver).await;
+        // Never the system's credential store.
+        session.storage = SecretStorage::PrivateFile;
+        let kept = session.store.sdk_path(session.id);
+        assert!(kept.is_dir());
+        // Nothing can be saved over a folder.
+        std::fs::create_dir(root.join("active.json")).unwrap();
+        assert!(session.kept().await.is_err());
+        let asked = asked.lock().unwrap();
+        assert!(asked.iter().any(|line| line.contains("/logout")));
+        assert!(!kept.exists(), "its store goes too");
     }
 
     /// The SDK asks with BACKCORD's client: one of its own would follow the

@@ -59,6 +59,11 @@ impl Backend {
             events,
         )
     }
+    /// What sends it commands from another thread, such as one that waits
+    /// for a disk first. One sent after the backend ended goes nowhere.
+    pub fn sender(&self) -> UnboundedSender<Command> {
+        self.commands.clone()
+    }
     /// Return the command on failure so the application can clear pending
     /// state; boxed, as failing is rare and a command large.
     pub fn send(&self, command: Command) -> Result<(), Box<Command>> {

@@ -761,6 +761,9 @@ pub struct Settings {
     pub composing: pages::ComposingDrafts,
     /// Extra Features: the feature whose settings' dialog is open.
     extra: Option<pages::Extra>,
+    /// What I Remember You kept, while its dialog is open; none while it's
+    /// being read.
+    remembered: Option<std::sync::Arc<backcord_core::backcord_discord::people_plus::Memory>>,
     /// Auto Voice Status's status as it's written in its dialog, and as it
     /// shows: its Markdown laid out, its custom emoji as their pictures.
     pub auto_status: crate::field::Draft,
@@ -1036,6 +1039,8 @@ pub enum Event {
     /// The data package's DM channels, read off the window's thread, or
     /// why it couldn't be; none when no file was picked.
     PackageRead(Option<Result<Vec<backcord_core::data_package::PackageDm>, String>>),
+    /// What I Remember You kept, read as its dialog opened.
+    Remembered(std::sync::Arc<backcord_core::backcord_discord::people_plus::Memory>),
     FriendsPicked(Option<Vec<String>>),
     SoundPadStop,
     SoundPicked(usize, Option<Result<crate::layout::ChosenSound, String>>),
@@ -1240,6 +1245,7 @@ impl Event {
             | Self::FriendsSaved(path) => path.is_some(),
             Self::SoundPadPicked(paths) => !paths.is_empty(),
             Self::Theme(ThemeEvent::Imported(text)) => text.is_some(),
+            Self::Theme(ThemeEvent::Read(file)) => file.is_some(),
             Self::Theme(ThemeEvent::Exported(note)) => note.is_some(),
             Self::Backup(backup::Event::Exported(note)) => note.is_some(),
             // The settings are the copy's already: BACKCORD must start again.

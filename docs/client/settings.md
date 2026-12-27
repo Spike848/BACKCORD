@@ -376,7 +376,9 @@ out of its history (`copy_secret`).
   button to Windows' settings for them; on Windows, Read notifications aloud
   (`speak_notifications`, off unless turned on: Voice Narrator's voice,
   one every five seconds at most, silent whenever the message's sound
-  would be) and Recent conversations in the taskbar's menu
+  would be; the voice keeps the three latest sentences waiting at most,
+  Voice Narrator's of a call go as it's left, and Disable All Sounds
+  silences it) and Recent conversations in the taskbar's menu
   (`taskbar_places`, see [the tray](../tray.md#the-taskbars-menu)); with
   Discord linked,
   Phoenix's Friend Gaming Activity (`friend_games`, off unless turned on: a
@@ -1047,7 +1049,12 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   at its middle and the others' faces dragged anywhere on it, kept in
   `room_places`, and a Reverb slider (`room_reverb`). `backcord_core::room`
   pans each voice with the far ear a little later, muffles and quietens the
-  back and the distance, and adds a Freeverb-like room over the call.
+  back and the distance, and adds a Freeverb-like room over the call. Stereo,
+  as a music bot's, is never made mono: its two channels are two points
+  around its place, at the ears in the middle and nearer together at a side.
+  It's taken for stereo after 100 ms of it, not one odd frame, and then for
+  the rest of the call, so it starts as wide each time it's heard again.
+  A voice dragged elsewhere, or found to be stereo, gets there over 20 ms.
   Summon Henchmen (`summon_henchmen`, off by default) shows its button
   beside the soundboard in Discord calls; turned off, those summoned are
   dismissed (`backcord_core::henchmen`). While it's on, a Discord
@@ -1432,7 +1439,8 @@ Seven cards of Plugins live in `settings/pages/compose_extras_page.rs`, kept in
 - **Image Folder** (Media): the + menu opens a dialog of the pictures of a
   folder of this PC, 24 a page, whose tiles are decoded off the window's
   thread for the page showing only; a click stages the file. A picture's menu
-  has Save to Image Folder.
+  has Save to Image Folder, which looks for the folder and a free name off the
+  window's thread; of two saved at once, neither takes the other's name.
 - **GIF Converter** (Media): the + menu's Convert to GIF asks for a picture
   or a video and stages the GIF made of it, in the conversation it was asked
   in (`backcord_core::gif_converter`), frame by frame straight to a file in the
@@ -1482,7 +1490,8 @@ in order.
   the button with 🎉 or Enter, Join or giveaway on it (or the only one) is
   pressed as a component interaction, or else a 🎉 is added. Each message
   once. Those still waiting as the account is switched aren't entered as the
-  next one.
+  next one. At most 200 of these wait: one more is told as seen, not as
+  being entered, and the log says how many were left out.
 - **Import from Other Mods** (Tools): looks in `%APPDATA%` (`~/.config`
   elsewhere) for Vencord, Equicord, Vesktop, Equibop and Legcord's
   `settings/settings.json` and BetterDiscord's `data/*/plugins.json`, or

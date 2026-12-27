@@ -516,7 +516,8 @@ concealed every spike of a jittery Wi-Fi or mobile link, frame after frame,
 and voices sounded robotic. When more than that waited for a whole second, as a sender whose
 clock runs fast makes it, one frame quieter than -50 dBFS is skipped, and
 any frame once four more wait. The skipped frame fades into the next over
-5 ms so the skip doesn't click. Counting the cushion as surplus, or taking
+5 ms so the skip doesn't click. Packets shorter than 20 ms play as many to a
+tick as fill it (`Speaker::fill`). Counting the cushion as surplus, or taking
 frames under -40 dBFS as quiet, cut the end of words: the first quiet frame
 after a second of speech is usually a word dying away.
 
@@ -527,7 +528,9 @@ were read, concealing audio that had come. The 2 ms keeps the reading from
 holding up the next tick's microphone, whatever a packet costs to read.
 
 The mix goes through a queue of up to four frames to the speakers' thread,
-which keeps 60 ms queued at the device, and skips a frame quieter than
+which keeps 60 ms queued at the device (run dry, as while deafened, they get
+silence ahead of the next frame until 60 ms wait again: `cushion` in
+`audio_io.rs`, on Windows), and skips a frame quieter than
 -50 dBFS when frames have waited to spare for a second, as the speakers'
 clock and the call's drift apart. The call's thread and the speakers' thread
 raise their priority as they start (`audio_io::raise_thread_priority`): on
@@ -627,9 +630,16 @@ networks (`noise.rs`): Low latency's RNNoise (`voice_denoise_low_latency`),
 10 ms behind and light, or High quality's DeepFilterNet, 30 ms behind and
 the default, limited to 20 dB as Light strength is, so a little of the room
 stays and the voice itself isn't thinned. It never makes
-stereo mono: each channel is cleaned by itself, with a second network for the
-right one while the two differ, kept 10 s after they last did; a mono voice
-takes one. The effects after it turn both channels by the same gain. Each voice's network loads on a thread of
+stereo mono, and never moves a voice between the ears: one network hears both
+channels together (`Denoiser::ears`), and the gains, the deep filter and the
+click removal it decides on go on each channel's own sound alike, at the same
+instant. A network for each channel let one ear through while it closed the
+other, so people were heard in one ear for a moment. What the network hears is,
+at each frequency, as strong as both channels on average, so neither a sound
+in one ear alone nor opposite phases are lost, and its phase holds still, so a
+voice is as loud in either ear. Channels that are the same cost
+what one does; as they start to differ both go on from what the one held, and
+after 5 s the same they're one again, neither heard. The effects after it turn both channels by the same gain. Each voice's network loads on a thread of
 its own, the voice playing as it came until it's there, so the speakers
 never wait on it; in DeepFilterNet's pauses of noise alone, half a second
 of it, only its encoder runs, a third of its work. DeepFilterNet's weights,
@@ -859,12 +869,16 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
 
 - **Joining** joins the audience: Discord suppresses everyone who joins a
   stage. The call's participants are its speakers, then its audience
-  (`Participant::audience`); the tiles are the speakers alone, and the
-  audience shows in a row under them, raised hands first, with their count.
+  (`Participant::listens`: suppressed, or invited and not yet answered); the
+  tiles are the speakers alone, and the audience shows in a grid under them,
+  raised hands first, with their count. A stage's page before joining shows
+  its topic, how many speak and listen, and Join Stage.
 - **The microphone.** While this account is suppressed, or invited and
   hasn't said yes, its microphone sends nothing: the call closes it, shows
-  this account muted, and opens it again once it may speak, unless it
-  muted itself meanwhile. Unmuting in the audience waits the same way.
+  this account muted. Leaving the audience, by accepting, by a moderator or
+  by moving to another channel, it stays muted until this account unmutes
+  it: it never opens unasked. Moved to the audience, a camera or a stream
+  ends.
 - **Over the tiles**, the topic while the stage is live, and what this
   account may do there (in a call under 700 px wide Edit Topic and End Stage
   are icons, under 480 px all but Accept and Decline are, those two alone show while
@@ -875,13 +889,15 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
   invited to speak." with Accept (`suppress: false` and the request null)
   and Decline (`suppress: true`).
 - **Moderators**, with Manage Channels, Mute Members and Move Members on the
-  stage: Start Stage while nobody started it, its topic (1 to 120
-  characters) written in place over the tiles, which `POST /stage-instances`
+  stage: Start Stage while nobody started it, a dialog with its topic (1 to 120
+  characters), which `POST /stage-instances`
   starts, seen by the server alone, with Notify @everyone for one who may
   mention @everyone (`send_start_notification`, off unless ticked), and then makes them
-  a speaker; Edit Topic (`PATCH /stage-instances/{channel}`) and End Stage
-  (`DELETE`); in the audience, Become a Speaker. Under the tiles each of the
-  audience has Invite to Speak and each other speaker Move to Audience,
+  a speaker; Edit Topic (`PATCH /stage-instances/{channel}`), the same dialog,
+  and End Stage (`DELETE`), which asks first and offers Leave Quietly too; in
+  the audience, Become a Speaker. Under the tiles each of the
+  audience has Invite to Speak, and so has their menu, as a speaker's has
+  Move to Audience,
   `PATCH /guilds/{id}/voice-states/{user}` with `suppress` false or true:
   Discord marks an invitation with a request's time until it's answered.
   Over the audience, Allow requests to speak from @everyone ticks while
@@ -889,6 +905,13 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
   permissions for no role); ticking it sets @everyone's overwrite on the
   channel, `PUT /channels/{id}/permissions/{guild}`, with Request to Speak
   allowed or denied and the rest of it kept.
+- **Requests to speak.** Over the audience a moderator's "N requests to speak
+  pending" lists them in its place, each with Invite to Speak and Dismiss
+  request, which suppresses the person again: Discord then clears the
+  request. A change Discord hasn't answered isn't sent twice
+  (`StageState::waiting`), and its button waits. What's open and asked is
+  about one stage (`StageState::room`): moved to another, it goes, and late
+  answers about the first say nothing.
 - **Who is who.** A Stage Moderator (the three permissions above, from
   their roles) wears a shield beside their name and on their tile. Beside a
   raised hand, a moderator sees how new its person is, as Discord's client
@@ -910,25 +933,31 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
   list shows none. A stage's listener who isn't a member at all, which
   Stage Discovery once allowed, can't be told apart from a member
   BACKCORD hasn't learned, and shows nothing.
-- **The audience's row** counts its people and the requests to speak
-  waiting, and has Search audience, which keeps those whose names hold it.
+- **Over the audience** are the count of its people, the requests to speak
+  waiting, and Search audience, which keeps those whose names hold it.
   The first time this account is in an audience, Welcome to Stages! (its
   mic muted until invited, leaving without noise, asking to speak) takes
-  the row's place until Got it!, which the layout remembers.
+  the audience's place until Got it!, which the layout remembers.
 - **Invite** beside a live topic opens the invite dialog for the stage
   channel, "Invite friends to Stage", whose link lands in it.
 - **Video.** A server lets so many be on a stage while video shows
   there: its `max_stage_video_channel_users`, which boosts raise. With
   more on the stage, the dock's camera and Share Your Screen don't start
   and say "This Stage has reached its audience limit for Video Stages.",
-  as Discord's client; a camera already on may still be turned off.
+  as Discord's client; a camera already on may still be turned off. In the
+  audience neither starts: "Only speakers can share video on a Stage."
+- **The call's dock** says the stage's topic and this account's place there;
+  invited, it has Accept and Decline, whatever channel is open. In the
+  audience the call's Leave reads Leave Quietly.
 - **The soundboard** is off in the audience and while invited, "Soundboard
   disabled when suppressed".
 - **In the channel list**, a live stage has a card under its channel: Live
   Now, its topic, how many speak and how many are in its audience, from
-  the voice states known without joining, and Listen In, which joins it.
+  the voice states known without joining, and Listen In, which joins it. A
+  live stage this account isn't on also has a row at the list's top, "Live
+  stage" and its topic, which joins it (`Application::stage_to_hear`).
 - A change Discord refuses is said under the topic until dismissed; one to
-  the topic, in place of its field.
+  the topic, in its dialog.
 
 Not done: choosing the stage's privacy, and its waiting music.
 
@@ -1061,7 +1090,10 @@ Discord's client does, and leaves out the effect that comes back for it.
 The sounds mix into the call's speakers in `Hearing`, at the sound's
 volume times the soundboard volume times the speakers', so echo
 cancellation takes them out of the microphone; eight play at once at
-most, and deafening stops them. libwebrtc's FFmpeg demuxes and decodes
+most, and deafening stops them. With no speakers open a sound waits 2 s for
+them, then goes unplayed. A sound Soundboard Everywhere plays through the
+microphone goes nowhere while this account is muted, as the others would
+hear it. libwebrtc's FFmpeg demuxes and decodes
 the file (`Video::open_sound`), resampled to 48 kHz stereo and cut at
 6 s, Discord's limit being 5.2 s. A call keeps the files it downloaded,
 up to 2 MiB, to play them again, and lets them go when it ends.
@@ -1234,7 +1266,7 @@ block dulled what the gate sent. Push to talk sends pauses too while the key
 is down, so it runs in full then, and with the key up only its encoder runs,
 whatever the microphone hears.
 
-RNNoise, through `nnnoiseless` (BSD-3-Clause), lets keyboard clicks through,
+RNNoise, through `nnnoiseless` (BSD-3-Clause; patched in `vendor/nnnoiseless`), lets keyboard clicks through,
 and they hold the gate open. Settings → Voice & Video → "Noise suppression in
 Discord calls" still chooses it, to compare the two, as does Off, for a quiet
 room: RNNoise then only tells the gate which blocks are speech. BACKCORD keeps
@@ -1300,6 +1332,8 @@ unless a sensitivity was set, finds it instead: 8 dB over the level of the
 blocks that aren't speech, followed down in about 0.2 s and up in about 2 s
 (`RoomNoise`), and always from -60 to -40 dBFS. It goes up only 0.3 s after
 the last speech, so a quiet talker's "s" and breaths aren't taken for noise.
+Silence BACKCORD makes itself, after an unmute or while a call waits for a VST
+plug-in, isn't taken for the room's.
 Unmuting goes on from what the same microphone's room was. A mark on the level
 shows where it is. Studio mode keeps to the sensitivity set, as a guitar or
 singing isn't speech and would be taken for the room's noise.
@@ -1313,7 +1347,19 @@ DeepFilterNet's output did no better, so BACKCORD doesn't run both. The gate
 keeps the last 100 ms while shut and sends them when it opens, so a soft start
 such as an "h" isn't cut off; speech goes out that much later until the gate
 closes. It stays shut for the first 200 ms after the microphone opens, while
-the suppressor learns the noise.
+the suppressor learns the noise, but keeps what's said by then, so a word
+said as one unmutes keeps its start; quiet before that word isn't sent, and
+what still goes out later than 100 ms is caught up on, 10 ms at each quiet
+moment, or every 250 ms if none comes. The call, which lets go of a frame when
+a fast microphone clock leaves some to spare, doesn't count what the gate is
+still to catch up on (`Microphone::set_late`). The suppressor goes on from before the
+mute, so it first runs on 80 ms of silence, which pushes out what it heard
+then (`Denoiser::forget`). While push-to-talk's key is up, or push-to-mute's
+down, a call's microphone goes no further than the suppressor, which forgets
+it the same way before the next that's sent, and for the first 80 ms
+the sound skips the echo canceller, whose output still carries some of it:
+neither the call nor a plug-in gets any of it later, and the word keeps its
+start.
 
 The declicker (`crates/backcord-core/src/declick.rs`, on unless
 `noise::set_declick` turns it off) takes out what DeepFilterNet leaves of mouse
@@ -1485,7 +1531,16 @@ Four plug-ins in Plugins → Voice, each off until turned on
   run on the microphone in `Processing::pair`, after the pitch and before
   the gate, at 48 kHz mono in 10 ms blocks. The chain is swapped under a
   generation counter the microphone thread checks each block; a plug-in
-  two microphones would run at once is passed over by the second. Each
+  two microphones would run at once is passed over by the second, and the
+  input test passes over those a call's microphone has, from an unmute to the
+  mute. A plug-in may give its sound back late, so nothing from before an
+  unmute goes out: at the mute it's run on silence for the lag
+  (`initialDelay`) and the tail it says it has, at most 5 s each, and a second
+  more, faster than real time (`Plugin::silence`). It isn't stopped and
+  started, which plug-ins expect on their editor's thread. That's done as the
+  call takes it too if the input test ran it since, or if it took over a
+  second; until it's done, or while the call before still has it (2 s at
+  most), the call sends silence. Each
   one's chunk (or parameters) is saved in `vst-plugins/` in the data folder.
   Editors open on Windows, each in a window on a thread of its own.
 - **Quiet Call.** In a call with the window minimized or in the tray, and no

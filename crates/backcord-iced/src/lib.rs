@@ -591,6 +591,7 @@ pub fn save_last() {
     system_tools::finish_copy();
     settings::backup::copies::finish();
     chatwin::flush();
+    predict::flush();
     backcord_core::backcord_discord::name_history::flush();
     backcord_core::presence_lab::flush();
     // The backend does these as it ends, which it may not get to as Windows

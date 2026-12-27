@@ -843,17 +843,30 @@ impl App {
             return false;
         }
         crate::colour_theme::clear(&mut self.layout.prefs, self.client.root());
-        self.turn_theme(id)
+        let turned = self.turn_theme(id);
+        // Chosen by hand, it shows over one being edited too.
+        let editing = self
+            .win
+            .settings
+            .get()
+            .is_some_and(|settings| settings.preview().is_some());
+        if turned && editing {
+            let theme = crate::look_plugins::themed(self);
+            self.show_theme(theme);
+            self.make_lists();
+        }
+        turned
     }
 
     /// As [`Self::choose_theme`], for a theme that changes by itself with
-    /// the hour or with Windows: a color theme stays over it.
+    /// the hour or with Windows: a color theme stays over it, and so does
+    /// one being edited, until its editor closes.
     pub fn turn_theme(&mut self, id: &str) -> bool {
         let Some(theme) = self.themes.find(id) else {
             return false;
         };
         self.themes.choose(self.client.root(), &theme.id);
-        let theme = crate::look_plugins::themed(self);
+        let theme = crate::look_plugins::to_show(self);
         self.show_theme(theme);
         // The Terminal theme's tree is another list: made again now.
         self.make_lists();
@@ -920,13 +933,15 @@ impl App {
     /// the same icons.
     pub fn take_look(&self) {
         crate::terminal::set_active(crate::terminal::on(&self.theme));
-        crate::theme_kits::set_icon_pack(crate::theme_kits::icon_pack(&self.theme.id));
+        // A copy of a built-in theme keeps its icons and face.
+        let look = crate::theme_kits::look_of(self, &self.theme.id);
+        crate::theme_kits::set_icon_pack(crate::theme_kits::icon_pack(look));
         crate::icon_skins::apply_pack(&self.layout.prefs);
         // Retro Discord's face, while its theme is shown (`retro_discord.rs`).
         choose_face(
-            crate::access::face(&self.layout.prefs, &self.theme.id)
+            crate::access::face(&self.layout.prefs, look)
                 .or_else(|| crate::retro_discord::face(&self.layout.prefs, &self.theme.id))
-                .unwrap_or_else(|| fonts::UiFace::of_theme(&self.theme.id)),
+                .unwrap_or_else(|| fonts::UiFace::of_theme(look)),
         );
     }
 

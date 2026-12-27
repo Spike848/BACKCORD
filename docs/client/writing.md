@@ -133,8 +133,11 @@ hands them to the core (`Action::ModifyStagedIn`); Escape or a click outside
 closes it. It keeps to its file by room and path, though another
 conversation shows by then or the files before it went. A picture that isn't a GIF also has Crop and Rotate, which opens
 Edit Image (`image_markup.rs`): a drag keeps a part, Rotate and Flip turn it
-with what's marked on it, Undo and Reset take that back, and Save writes a
-PNG that takes the original's place among the files; one that's replaced
+with what's marked on it, Undo and Reset take that back (the copy it shows is
+drawn off the window's thread, the last one asked for), and Save writes a
+PNG that takes the original's place among the files, with what was written in
+Modify Attachment and not saved (closed instead, that dialog comes back with
+it; a ZIP password typed and not used yet opens it again on the new picture); one that's replaced
 or not used goes at once, and copies made to upload that are two days old
 go as BACKCORD starts (`uploads::tidy_all`). With Image Markup, in
 Plugins, it's Crop and Draw, with the mosaic, boxes and arrows too.
@@ -320,21 +323,33 @@ word is left.
 
 Apps' commands (`commands.rs`):
 `/` in a Discord channel opens the list of the commands that fit it over
-the composer (or says they're coming, or that none match), each with its
-app's icon and name, eight rows in view and the rest a wheel away (only
-the rows near the view are built; Up and Down scroll it to keep the lit
-one in view); one taken, or its whole name and a space typed, shows
-its options as pills over the text, which writes the focused one, and the
-list offers that option's values, or says that none match where the app
-suggests them and has none. A long value is cut short in its pill, and a
+the composer (or says they're coming over bones of rows, or that none
+match), each with its app's icon and name, and the lit one with what it
+takes, eight rows in view and the rest a wheel away (only the rows near the
+view are built; Up, Down, Page Up and Page Down scroll it to keep the lit
+one in view, and the pointer lights the row it moves to). With nothing typed
+it's in sections, the one read named over the list, and a rail of their icons
+at its left follows it, each named in a tooltip, and goes to one at a click.
+The list rises as it comes and goes as a menu does, its height eases
+to its rows (`unroll::eases`), the lit row's ground and the rail's mark glide
+to the next (`motion::thumb`), a scroll to a row or a section is smooth
+(`glide_to`), and a new pill rises in. It's worked out once between two syncs
+(`Listed`), however many commands there are. One taken, or its whole
+name and a space typed, shows its options as pills over the text, which
+writes the focused one, the optional ones behind "+N more"; the focused
+one's name and what it's for show over the composer, with the option's
+values, or that none match where the app suggests them and has none. A long value is cut short in its pill, and a
 file's pill has an X that takes the file off. Tab and Shift+Tab move between the
 pills, a click takes one (a file's opens the file dialog), Enter runs the
-command (or asks for a file option's file), Escape closes the list and
-then the command (at once where no list shows, emptying the composer),
-and Backspace in the empty first option puts the
-command's name back. What they show and do is the core's
-(`application/slash.rs`): the draft carries the query and each option's
-text, and `Action::Send` runs the command.
+command (or asks for a file option's file), Escape closes the list (the
+options to add too, with what was typed to find one: Enter then runs the
+command) and then the command (at once where no list shows), the room's
+draft showing again,
+and Backspace in an empty option goes back to the one before, taking an
+optional one off, and from the first puts the command's name back. Use Apps
+in the +'s menu opens the App Launcher, as the Apps button does. What they show and do is the core's
+(`application/slash.rs`): `AppState::draft` gives the query or the option's
+text, which the command keeps itself, never among the rooms' drafts, and `Action::Send` runs the command.
 
 The expression picker (`picker/`): in a Discord
 room the composer's GIF and sticker button (one for both: the GIFs, or

@@ -2724,7 +2724,7 @@ fn mute(muting: Muting) -> (bool, Option<u64>) {
 /// with the server's or override's `flags` the core worked out for a level
 /// or an override taken off: "@mentions + Unreads" is Only @mentions with
 /// an unread flag.
-fn notification_change(
+pub(super) fn notification_change(
     change: NotificationChange,
     flags: Option<u64>,
 ) -> backcord_discord::notifications::Change {
@@ -2986,9 +2986,14 @@ fn change_person(
             DiscordCommand::JoinThread {
                 room,
                 join,
+                reopen,
                 location,
             } => (
-                discord.join_thread(&channel(&room), join, location).await,
+                if join && reopen {
+                    discord.join_closed_thread(&channel(&room), location).await
+                } else {
+                    discord.join_thread(&channel(&room), join, location).await
+                },
                 if join {
                     "join the thread"
                 } else {

@@ -79,16 +79,24 @@ fn refused(asked: EventsCommand, why: String) -> EventsAnswer {
             event,
             result: Err(why),
         },
-        EventsCommand::Save { guild, event, .. } => EventsAnswer::Changed {
+        EventsCommand::Save {
+            guild, event, ask, ..
+        } => EventsAnswer::Changed {
             guild,
             event,
+            ask,
             result: Err(why),
         },
-        EventsCommand::Status { guild, event, .. }
-        | EventsCommand::Delete { guild, event }
-        | EventsCommand::Occurrence { guild, event, .. } => EventsAnswer::Changed {
+        EventsCommand::Status {
+            guild, event, ask, ..
+        }
+        | EventsCommand::Delete { guild, event, ask }
+        | EventsCommand::Occurrence {
+            guild, event, ask, ..
+        } => EventsAnswer::Changed {
             guild,
             event: Some(event),
+            ask,
             result: Err(why),
         },
         EventsCommand::Rsvp { event, .. } => EventsAnswer::Rsvp {
@@ -135,6 +143,7 @@ async fn events_answer(discord: &Discord, asked: EventsCommand) -> EventsAnswer 
             guild,
             event,
             draft,
+            ask,
         } => {
             let result = match off_thread(move || event_form(&draft)).await {
                 Ok(form) => discord
@@ -146,6 +155,7 @@ async fn events_answer(discord: &Discord, asked: EventsCommand) -> EventsAnswer 
             EventsAnswer::Changed {
                 guild,
                 event,
+                ask,
                 result,
             }
         }
@@ -153,6 +163,7 @@ async fn events_answer(discord: &Discord, asked: EventsCommand) -> EventsAnswer 
             guild,
             event,
             status,
+            ask,
         } => EventsAnswer::Changed {
             result: discord
                 .save_event(
@@ -164,20 +175,23 @@ async fn events_answer(discord: &Discord, asked: EventsCommand) -> EventsAnswer 
                 .map_err(failed("change an event's status")),
             guild,
             event: Some(event),
+            ask,
         },
-        EventsCommand::Delete { guild, event } => EventsAnswer::Changed {
+        EventsCommand::Delete { guild, event, ask } => EventsAnswer::Changed {
             result: discord
                 .delete_event(&guild, &event)
                 .await
                 .map_err(failed("delete an event")),
             guild,
             event: Some(event),
+            ask,
         },
         EventsCommand::Occurrence {
             guild,
             event,
             original,
             change,
+            ask,
         } => {
             let result = match change {
                 Some(OccurrenceChange {
@@ -210,6 +224,7 @@ async fn events_answer(discord: &Discord, asked: EventsCommand) -> EventsAnswer 
                 result: result.map_err(failed("change one event of a series")),
                 guild,
                 event: Some(event),
+                ask,
             }
         }
         EventsCommand::Rsvp {

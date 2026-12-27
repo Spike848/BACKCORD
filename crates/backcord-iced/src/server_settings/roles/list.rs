@@ -108,10 +108,15 @@ impl<'a> View<'a> {
                 screen.roles.more_at(&role.id, Spot::Row),
             ));
         }
+        // The role itself goes with its move: one made elsewhere meanwhile
+        // may have taken its place in the list.
+        let ids: Vec<String> = listed.iter().map(|role| role.id.clone()).collect();
+        let keys = ids.iter().map(|id| id.parse().unwrap_or(0)).collect();
         list = list.push(
-            Reorder::new(rows, movable, HANDLE + 4.0, |from, to| {
-                local(Event::Moved(from, to))
+            Reorder::new(rows, movable, HANDLE + 4.0, move |from, to| {
+                local(Event::Moved(ids.get(from).cloned().unwrap_or_default(), to))
             })
+            .keys(keys)
             .lifted(theme.raised, 6.0),
         );
         let find = column![
@@ -571,14 +576,14 @@ impl<'a> View<'a> {
                     Icon::ChevronUp,
                     false,
                     index > first_movable,
-                    local(Event::Moved(index, index.saturating_sub(1))),
+                    local(Event::Moved(id(), index.saturating_sub(1))),
                 ))
                 .push(item(
                     tr("Move Down"),
                     Icon::ChevronDown,
                     false,
                     index + 1 < count,
-                    local(Event::Moved(index, index + 1)),
+                    local(Event::Moved(id(), index + 1)),
                 ));
         }
         if own {

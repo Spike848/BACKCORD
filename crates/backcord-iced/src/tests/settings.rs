@@ -475,7 +475,8 @@ fn a_settings_backup_shows_what_it_changes_and_applies() {
     let count = restore.changes.len();
     let read = |read| Message::Settings(Event::Backup(backup::Event::Read(Some(read))));
     let _ = app.update(read(Ok(std::sync::Arc::new(restore))));
-    assert!(shows(&app, &format!("{count} settings will change:")));
+    let settings = if count == 1 { "setting" } else { "settings" };
+    assert!(shows(&app, &format!("{count} {settings} will change:")));
     assert!(shows(&app, "Compact: Default → On"));
     assert!(shows(
         &app,

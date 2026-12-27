@@ -595,6 +595,168 @@ fn a_refused_emoji_change_stays_said_and_slots_follow_the_boosts() {
 }
 
 #[test]
+fn a_change_refused_without_a_list_goes_back() {
+    let mut app = granting(permission::MANAGE_GUILD_EXPRESSIONS);
+    open(
+        &mut app,
+        SettingsSection::Emoji,
+        ServerSettingsPage::Emoji {
+            emojis: vec![emoji("1", false, "2"), emoji("3", false, "2")],
+            settings: settings(0, &[]),
+        },
+    );
+    let refused = |app: &mut Application| {
+        app.apply(Event::EmojisChanged {
+            server: SERVER.into(),
+            upload: false,
+            result: Err("no connection".into()),
+            emojis: None,
+        });
+    };
+    let names = |app: &Application| -> Vec<String> {
+        let listed = emojis(app).emojis.iter();
+        listed.map(|emoji| emoji.name.clone()).collect()
+    };
+    let rename = EmojiInput::Rename {
+        id: "1".into(),
+        name: "wave".into(),
+    };
+    emoji_asked(app.dispatch(Action::Emoji(rename))).unwrap();
+    app.dispatch(Action::Emoji(EmojiInput::Delete("3".into())));
+    let since = emojis(&app).held.as_ref().unwrap().since;
+    emoji_asked(app.dispatch(Action::Emoji(EmojiInput::DeleteHeld(since)))).unwrap();
+    refused(&mut app);
+    assert_eq!(names(&app), ["wave"], "one answer is still to come");
+    refused(&mut app);
+    assert_eq!(names(&app), ["emoji1", "emoji3"]);
+
+    let mut app = granting(permission::MANAGE_GUILD_EXPRESSIONS);
+    open(
+        &mut app,
+        SettingsSection::Stickers,
+        ServerSettingsPage::Stickers {
+            stickers: vec![sticker("7", "2")],
+            settings: settings(0, &[]),
+        },
+    );
+    app.dispatch(Action::Stickers(StickerInput::Delete("7".into())));
+    let since = stickers(&app).held.as_ref().unwrap().since;
+    sticker_asked(app.dispatch(Action::Stickers(StickerInput::DeleteHeld(since)))).unwrap();
+    assert!(stickers(&app).stickers.is_empty());
+    app.apply(Event::StickersChanged {
+        server: SERVER.into(),
+        form: false,
+        result: Err("no connection".into()),
+        stickers: None,
+    });
+    assert_eq!(stickers(&app).stickers.len(), 1);
+}
+
+#[test]
+fn a_refused_change_leaves_an_earlier_good_one() {
+    let mut app = granting(permission::MANAGE_GUILD_EXPRESSIONS);
+    let named = |id: &str, name: &str| ServerEmoji {
+        name: name.into(),
+        ..emoji(id, false, "2")
+    };
+    open(
+        &mut app,
+        SettingsSection::Emoji,
+        ServerSettingsPage::Emoji {
+            emojis: vec![named("5", "five"), named("6", "six")],
+            settings: settings(0, &[]),
+        },
+    );
+    let rename = |app: &mut Application, id: &str, name: &str| {
+        let rename = EmojiInput::Rename {
+            id: id.into(),
+            name: name.into(),
+        };
+        emoji_asked(app.dispatch(Action::Emoji(rename))).unwrap();
+    };
+    let answer = |app: &mut Application, result: Result<(), &str>, emojis| {
+        app.apply(Event::EmojisChanged {
+            server: SERVER.into(),
+            upload: false,
+            result: result.map_err(str::to_owned),
+            emojis,
+        })
+    };
+    let names = |app: &Application| -> Vec<String> {
+        let listed = emojis(app).emojis.iter();
+        listed.map(|emoji| emoji.name.clone()).collect()
+    };
+    // The first's list came while the second was on its way.
+    rename(&mut app, "5", "wave");
+    rename(&mut app, "6", "nope");
+    let list = vec![named("5", "wave"), named("6", "six")];
+    assert!(answer(&mut app, Ok(()), Some(list)).is_empty());
+    assert!(answer(&mut app, Err("no"), None).is_empty());
+    assert_eq!(names(&app), ["wave", "six"]);
+
+    // The first's list didn't come: it's asked for, and nothing goes back.
+    rename(&mut app, "5", "hello");
+    rename(&mut app, "6", "nope");
+    assert!(answer(&mut app, Ok(()), None).is_empty());
+    let asked = emoji_asked(answer(&mut app, Err("no"), None));
+    assert!(matches!(asked, Some(EmojiAction::Reload)));
+    assert_eq!(names(&app), ["hello", "nope"]);
+    // Asked once: with no list again, it stays as it is.
+    assert!(answer(&mut app, Ok(()), None).is_empty());
+    assert_eq!(names(&app), ["hello", "nope"]);
+    // The next change asks again, and the list it brings is shown.
+    rename(&mut app, "5", "again");
+    let asked = emoji_asked(answer(&mut app, Err("no"), None));
+    assert!(matches!(asked, Some(EmojiAction::Reload)));
+    let list = vec![named("5", "hello"), named("6", "six")];
+    assert!(answer(&mut app, Ok(()), Some(list)).is_empty());
+    assert_eq!(names(&app), ["hello", "six"]);
+}
+
+#[test]
+fn a_refused_sticker_change_leaves_an_earlier_good_one() {
+    let mut app = granting(permission::MANAGE_GUILD_EXPRESSIONS);
+    open(
+        &mut app,
+        SettingsSection::Stickers,
+        ServerSettingsPage::Stickers {
+            stickers: vec![sticker("7", "2"), sticker("8", "2"), sticker("9", "2")],
+            settings: settings(0, &[]),
+        },
+    );
+    let delete = |app: &mut Application, id: &str| {
+        app.dispatch(Action::Stickers(StickerInput::Delete(id.into())));
+        let since = stickers(app).held.as_ref().unwrap().since;
+        sticker_asked(app.dispatch(Action::Stickers(StickerInput::DeleteHeld(since)))).unwrap();
+    };
+    let answer = |app: &mut Application, result: Result<(), &str>, stickers| {
+        app.apply(Event::StickersChanged {
+            server: SERVER.into(),
+            form: false,
+            result: result.map_err(str::to_owned),
+            stickers,
+        })
+    };
+    let ids = |app: &Application| -> Vec<String> {
+        let listed = stickers(app).stickers.iter();
+        listed.map(|sticker| sticker.id.clone()).collect()
+    };
+    delete(&mut app, "7");
+    delete(&mut app, "8");
+    let list = vec![sticker("8", "2"), sticker("9", "2")];
+    assert!(answer(&mut app, Ok(()), Some(list)).is_empty());
+    assert!(answer(&mut app, Err("no"), None).is_empty());
+    assert_eq!(ids(&app), ["8", "9"]);
+
+    delete(&mut app, "8");
+    let asked = sticker_asked(answer(&mut app, Ok(()), None));
+    assert!(matches!(asked, Some(StickerAction::Reload)));
+    assert_eq!(ids(&app), ["9"]);
+    assert!(answer(&mut app, Ok(()), Some(vec![sticker("9", "2")])).is_empty());
+    assert_eq!(ids(&app), ["9"]);
+}
+
+#[test]
 fn emoji_changed_elsewhere_are_fetched_again() {
     let mut app = granting(permission::MANAGE_GUILD_EXPRESSIONS);
     open(

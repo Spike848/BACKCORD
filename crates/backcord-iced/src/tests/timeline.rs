@@ -2301,6 +2301,10 @@ fn who_used_an_apps_command_opens_their_card_and_the_command_is_written_in_the_c
     interact(&mut app, |ui| {
         ui.click("/ping").expect("the command");
     });
+    assert_eq!(app.client.state().draft(), "", "its menu first");
+    interact(&mut app, |ui| {
+        ui.click("Use Command").expect("the menu's row");
+    });
     assert_eq!(app.client.state().draft(), "/ping");
     assert_eq!(app.composer.draft.text(), "/ping");
 }

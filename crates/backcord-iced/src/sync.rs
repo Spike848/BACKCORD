@@ -42,6 +42,10 @@ pub enum Scrolled {
     Messages,
     Sidebar,
     Members,
+    /// A forum's posts.
+    Forum,
+    /// The faces of a stage's audience.
+    Audience,
 }
 
 #[cfg(test)]
@@ -609,6 +613,13 @@ impl App {
                 .app
                 .remember_channels(self.layout.channels.clone());
         }
+        // The commands an account used here before are its again.
+        if self.client.app.commands_used_here().is_empty()
+            && let Some(user) = self.client.state().discord_user.as_deref()
+            && let Some(kept) = self.layout.command_uses.get(user)
+        {
+            self.client.app.restore_commands_used(kept);
+        }
         let state = self.client.state();
         let switched = self.selected != state.selected;
         self.layout
@@ -803,6 +814,7 @@ impl App {
         tasks.push(crate::forum::forum_sync(self));
         self.modal.sync(self.client.state(), &self.theme);
         tasks.push(crate::menus::menu_apps_sync(self));
+        crate::menus::menu_used_sync(self);
         if self.client.state().browse.is_none() && !self.sidebar.browse_filter.is_empty() {
             self.sidebar.browse_filter.clear();
         }
@@ -1617,7 +1629,10 @@ impl App {
             want(Some(url));
         }
         if crate::call::stage::stage_shown(self) {
-            for person in &state.voice.participants {
+            // A stage's audience may be thousands: those near its row's view.
+            let speakers = state.voice.participants.iter();
+            let audience = crate::call::stage_channel::audience_near(self);
+            for person in speakers.filter(|person| !person.listens()).chain(audience) {
                 want(person.avatar.as_deref()); // The game they play, its icon in its pill.
                 want(
                     crate::call::stage::game(self, person)
@@ -1772,19 +1787,27 @@ impl App {
                 want(room.decoration.as_deref());
                 want(room.tag.as_ref().and_then(|(_, badge)| badge.as_deref()));
                 want(room.nameplate.as_ref().map(|(plate, _)| &**plate));
-                // The call this account is in lists them in its own order.
-                let (first, last) = if in_call == Some(room.id.as_str()) {
-                    (0, room.people.len())
-                } else {
-                    let start = top + room.people_offset();
-                    let person = crate::sidebar::PERSON;
-                    let (first, last) = viewport.range(room.people.len(), person, start);
-                    (
-                        first.saturating_sub(PEOPLE_AHEAD),
-                        (last + PEOPLE_AHEAD).min(room.people.len()),
-                    )
-                };
-                for person in &room.people[first..last] {
+                let mut people: Vec<_> = room.people.iter().collect();
+                // The call this account is in lists them in its own order,
+                // as the rows do (`sidebar/channels.rs`).
+                if in_call == Some(room.id.as_str()) {
+                    let mut places = std::collections::HashMap::new();
+                    for (place, live) in state.voice.participants.iter().enumerate() {
+                        places.entry(live.person.as_str()).or_insert(place);
+                        places.entry(live.id.as_str()).or_insert(place);
+                    }
+                    people.sort_by_key(|person| {
+                        places
+                            .get(person.id.as_str())
+                            .copied()
+                            .unwrap_or(usize::MAX)
+                    });
+                }
+                let start = top + room.people_offset();
+                let (first, last) = viewport.range(people.len(), crate::sidebar::PERSON, start);
+                let first = first.saturating_sub(PEOPLE_AHEAD);
+                let last = (last + PEOPLE_AHEAD).min(people.len());
+                for person in &people[first..last] {
                     want(person.avatar.as_deref());
                     // The server tag's badge after their name, which
                     // otherwise came only once something else (their
@@ -1954,6 +1977,16 @@ impl App {
             Scrolled::Messages => self.row_pictures(&mut want),
             Scrolled::Sidebar => self.side_pictures(&mut want),
             Scrolled::Members => self.roster_pictures(&mut want),
+            Scrolled::Forum => {
+                for url in crate::forum::forum_pictures(self) {
+                    want(Some(url));
+                }
+            }
+            Scrolled::Audience => {
+                for person in crate::call::stage_channel::audience_near(self) {
+                    want(person.avatar.as_deref());
+                }
+            }
         }
         found
     }

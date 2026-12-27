@@ -748,10 +748,104 @@ impl Kept {
     }
 }
 
+/// The options a command was used with, from Discord's interaction data: each
+/// one's name and value, a person, role or channel as a message mentions it.
+/// Those of a subcommand are its command's. Where Discord says what the ids
+/// are of (`resolved`), a role among those who may be mentioned is one, and a
+/// file has its name.
+pub fn used_options(data: &Value) -> Vec<(String, String)> {
+    let resolved = |kind: &str, id: &str| data.get("resolved")?.get(kind)?.get(id);
+    let listed = |value: &Value| -> Vec<Value> {
+        let options = value.get("options").and_then(Value::as_array);
+        options.cloned().unwrap_or_default()
+    };
+    let mut options = listed(data);
+    // A subcommand, or its group, is the only one at its level.
+    while let [only] = options.as_slice()
+        && let Some(1 | 2) = only.get("type").and_then(Value::as_u64)
+    {
+        options = listed(only);
+    }
+    options
+        .iter()
+        .filter_map(|given| {
+            let name = given.get("name")?.as_str()?.to_owned();
+            let kind = given.get("type").and_then(Value::as_u64);
+            let value = match given.get("value")? {
+                Value::String(text) => text.clone(),
+                Value::Bool(true) => "True".into(),
+                Value::Bool(false) => "False".into(),
+                value => value.to_string(),
+            };
+            let value = match kind.and_then(|kind| u8::try_from(kind).ok()) {
+                Some(option::MENTIONABLE) if resolved("roles", &value).is_some() => {
+                    format!("<@&{value}>")
+                }
+                Some(option::USER | option::MENTIONABLE) => format!("<@{value}>"),
+                Some(option::CHANNEL) => format!("<#{value}>"),
+                Some(option::ROLE) => format!("<@&{value}>"),
+                Some(option::ATTACHMENT) => resolved("attachments", &value)
+                    .and_then(|file| file.get("filename")?.as_str())
+                    .map_or(value.clone(), str::to_owned),
+                _ => value,
+            };
+            Some((name, value))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_used_role_and_file_are_told_where_discord_says_what_they_are() {
+        let mut data = json!({"id": "1", "type": 2, "name": "ban", "options": [
+            {"type": 9, "name": "whom", "value": "7"},
+            {"type": 9, "name": "by", "value": "42"},
+            {"type": 11, "name": "proof", "value": "90"}
+        ]});
+        let read = |data: &Value| -> Vec<String> {
+            let read = used_options(data).into_iter();
+            read.map(|(_, value)| value).collect()
+        };
+        assert_eq!(read(&data), ["<@7>", "<@42>", "90"]);
+        data["resolved"] = json!({
+            "roles": {"7": {"id": "7", "name": "Mods"}},
+            "attachments": {"90": {"id": "90", "filename": "proof.png"}}
+        });
+        assert_eq!(read(&data), ["<@&7>", "<@42>", "proof.png"]);
+    }
+
+    #[test]
+    fn a_used_commands_options_are_read_through_its_subcommand() {
+        let data = json!({"id": "1", "type": 2, "name": "role add", "options": [
+            {"type": 1, "name": "add", "options": [
+                {"type": 6, "name": "who", "value": "42"},
+                {"type": 8, "name": "role", "value": "7"},
+                {"type": 4, "name": "days", "value": 3},
+                {"type": 5, "name": "quiet", "value": true},
+                {"type": 3, "name": "why", "value": "helps"}
+            ]}
+        ]});
+        let read = used_options(&data);
+        let read: Vec<(&str, &str)> = read
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("who", "<@42>"),
+                ("role", "<@&7>"),
+                ("days", "3"),
+                ("quiet", "True"),
+                ("why", "helps"),
+            ]
+        );
+        assert!(used_options(&json!({"id": "1", "type": 2, "name": "ping"})).is_empty());
+    }
 
     const GUILD: &str = "100";
     const MEMBER: u64 =

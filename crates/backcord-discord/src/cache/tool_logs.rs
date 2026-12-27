@@ -160,7 +160,7 @@ pub(super) fn send_trail_file() -> Option<PathBuf> {
 }
 
 /// Backy Scanner's Send Trail for this login: the messages this account
-/// sent while it recorded, as [`keep_send_trail`] kept them. It reads the
+/// sent while it recorded, as [`Halves::keep_whole`] kept them. It reads the
 /// disk, so the async side calls it off its threads.
 pub fn send_trail<T: DeserializeOwned>() -> Option<T> {
     read_sealed(&send_trail_file()?, "the send trail")
@@ -171,7 +171,7 @@ pub(super) fn send_trail_latest_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-send-trail-latest.json"))
 }
 
-/// Send Trail's newest records, as [`keep_send_trail_latest`] kept them.
+/// Send Trail's newest records, as [`Halves::keep_latest`] kept them.
 pub fn send_trail_latest<T: DeserializeOwned>() -> Option<T> {
     read_sealed(
         &send_trail_latest_file()?,
@@ -179,32 +179,11 @@ pub fn send_trail_latest<T: DeserializeOwned>() -> Option<T> {
     )
 }
 
-/// Keeps the whole Send Trail for this login, encrypted, in place of the
-/// newest records kept apart too; none deletes both. Whether it's kept.
-pub fn keep_send_trail(trail: Option<&impl Serialize>) -> bool {
-    keep_whole(
-        send_trail_file(),
-        send_trail_latest_file(),
-        trail,
-        "the send trail",
-    )
-}
-
-/// Keeps the records added since the whole trail was last written,
-/// encrypted; none deletes them.
-pub fn keep_send_trail_latest(records: Option<&impl Serialize>) {
-    keep_latest(
-        send_trail_latest_file(),
-        records,
-        "the send trail's newest records",
-    );
-}
-
 pub(super) fn presence_lab_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-presence-lab.json"))
 }
 
-/// Backy Scanner's Presence Lab for this login, as [`keep_presence_lab`]
+/// Backy Scanner's Presence Lab for this login, as [`Halves::keep_whole`]
 /// kept it. It reads the disk, so callers read it off the async threads.
 pub fn presence_lab<T: DeserializeOwned>() -> Option<T> {
     read_sealed(&presence_lab_file()?, "the presence lab")
@@ -216,33 +195,12 @@ pub(super) fn presence_lab_latest_file() -> Option<PathBuf> {
 }
 
 /// What Presence Lab changed since it was last written whole, as
-/// [`keep_presence_lab_latest`] kept it.
+/// [`Halves::keep_latest`] kept it.
 pub fn presence_lab_latest<T: DeserializeOwned>() -> Option<T> {
     read_sealed(
         &presence_lab_latest_file()?,
         "the presence lab's latest changes",
     )
-}
-
-/// Keeps the whole Presence Lab for this login, encrypted, in place of what
-/// changed since too; none deletes both. Whether it's kept.
-pub fn keep_presence_lab(lab: Option<&impl Serialize>) -> bool {
-    keep_whole(
-        presence_lab_file(),
-        presence_lab_latest_file(),
-        lab,
-        "the presence lab",
-    )
-}
-
-/// Keeps what Presence Lab changed since it was last written whole,
-/// encrypted.
-pub fn keep_presence_lab_latest(changes: &impl Serialize) {
-    keep_latest(
-        presence_lab_latest_file(),
-        Some(changes),
-        "the presence lab's latest changes",
-    );
 }
 
 pub(super) fn badge_farm_file() -> Option<PathBuf> {
@@ -283,7 +241,7 @@ pub(super) fn mutual_scanner_file() -> Option<PathBuf> {
 }
 
 /// Backy Scanner's Mutual Scanner for this login, as
-/// [`keep_mutual_scanner`] kept it. It reads the disk, so callers read it
+/// [`Halves::keep_whole`] kept it. It reads the disk, so callers read it
 /// off the async threads.
 pub fn mutual_scanner<T: DeserializeOwned>() -> Option<T> {
     read_sealed(&mutual_scanner_file()?, "the mutual scanner")
@@ -295,33 +253,12 @@ pub(super) fn mutual_scanner_latest_file() -> Option<PathBuf> {
 }
 
 /// What Mutual Scanner changed since it was last written whole, as
-/// [`keep_mutual_scanner_latest`] kept it.
+/// [`Halves::keep_latest`] kept it.
 pub fn mutual_scanner_latest<T: DeserializeOwned>() -> Option<T> {
     read_sealed(
         &mutual_scanner_latest_file()?,
         "the mutual scanner's latest changes",
     )
-}
-
-/// Keeps the whole Mutual Scanner for this login, encrypted, in place of
-/// what changed since too; none deletes both. Whether it's kept.
-pub fn keep_mutual_scanner(kept: Option<&impl Serialize>) -> bool {
-    keep_whole(
-        mutual_scanner_file(),
-        mutual_scanner_latest_file(),
-        kept,
-        "the mutual scanner",
-    )
-}
-
-/// Keeps what Mutual Scanner changed since it was last written whole,
-/// encrypted.
-pub fn keep_mutual_scanner_latest(changes: &impl Serialize) {
-    keep_latest(
-        mutual_scanner_latest_file(),
-        Some(changes),
-        "the mutual scanner's latest changes",
-    );
 }
 
 pub(super) fn scheduled_messages_file() -> Option<PathBuf> {
@@ -777,6 +714,29 @@ pub fn clear_message_log() -> bool {
     emptied
 }
 
+/// The login linked as something is taken to be written, and the key of its
+/// files: it's written among them however late, whoever is linked by then.
+/// Not `Debug`, for the key.
+#[derive(Clone)]
+pub struct FilesOf {
+    pub(super) owner: Owner,
+    pub(super) key: Key,
+}
+
+impl FilesOf {
+    /// The login now; none while its files aren't kept.
+    pub fn now() -> Option<Self> {
+        file()?;
+        let (owner, key) = keeping()?;
+        Some(Self { owner, key })
+    }
+
+    /// Whether both are the same login's files.
+    pub fn same_login(&self, other: &Self) -> bool {
+        self.owner.same_login(&other.owner)
+    }
+}
+
 /// What's kept whole in one file and, as it changes, only what changed since
 /// in another ([`keep_whole`], [`keep_latest`]). A BACKCORD before 1.9.9 knows
 /// the first alone, so the changes go into it as BACKCORD closes or leaves the
@@ -799,6 +759,60 @@ impl Halves {
             Self::MutualScanner => (mutual_scanner_file(), mutual_scanner_latest_file()),
         };
         Some([whole?, latest?])
+    }
+
+    /// What the log calls it.
+    fn what(self) -> &'static str {
+        match self {
+            Self::MessageLog => "the message log",
+            Self::SendTrail => "the send trail",
+            Self::PresenceLab => "the presence lab",
+            Self::MutualScanner => "the mutual scanner",
+        }
+    }
+
+    /// Keeps the `whole` one of the login `of`, encrypted, and deletes its
+    /// changes kept apart, which it has. Whether there's no more to do: nothing
+    /// is written of a login signed out of.
+    pub fn keep_whole(self, whole: &impl Serialize, of: &FilesOf) -> bool {
+        let Some([file, latest]) = self.files() else {
+            return false;
+        };
+        if let Err(error) = keep_for(&file, whole, false, &of.key, &of.owner) {
+            tracing::warn!(%error, "could not keep {}", self.what());
+            return false;
+        }
+        // Only now, so a crash in between loses none: what reads them tells
+        // what is in both.
+        delete_for(&latest, &of.owner);
+        true
+    }
+
+    /// Keeps the changes of the login `of` since its whole one was last
+    /// written, encrypted; none deletes them. Whether there's no more to do,
+    /// as [`Self::keep_whole`] says it.
+    pub fn keep_latest(self, latest: Option<&impl Serialize>, of: &FilesOf) -> bool {
+        let Some([_, file]) = self.files() else {
+            return false;
+        };
+        let Some(latest) = latest else {
+            delete_for(&file, &of.owner);
+            return true;
+        };
+        if let Err(error) = keep_for(&file, latest, false, &of.key, &of.owner) {
+            tracing::warn!(%error, "could not keep {}'s latest changes", self.what());
+            return false;
+        }
+        true
+    }
+
+    /// Deletes both of the login `of`, as the person empties it.
+    pub fn delete(self, of: &FilesOf) {
+        let Some([whole, latest]) = self.files() else {
+            return;
+        };
+        delete_for(&latest, &of.owner);
+        delete_for(&whole, &of.owner);
     }
 
     /// Whether all this login kept in them is there as they were read, the

@@ -225,10 +225,11 @@ pub fn finish() {
     COUNTS.flush();
 }
 
-/// [`finish`], and lets go of the account's counts: the next one's are its
-/// own.
+/// Counts the call going on as [`finish`] does, and lets go of the account's
+/// counts, written on another thread: the next one's are its own.
 pub(crate) fn leave_account() {
-    finish();
+    in_call(None);
+    with_people(&[]);
     COUNTS.leave_account();
 }
 

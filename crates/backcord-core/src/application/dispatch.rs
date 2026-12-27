@@ -46,6 +46,7 @@ impl Application {
             Action::SubmitModal => self.submit_modal(),
             Action::LaunchCommand(picked) => self.launch_command(picked),
             Action::SlashQuery(_)
+            | Action::AskUsedOptions(_)
             | Action::PickCommand(_)
             | Action::SetCommandOption { .. }
             | Action::RunAppCommand { .. }

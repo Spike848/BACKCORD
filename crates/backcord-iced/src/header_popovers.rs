@@ -211,9 +211,10 @@ impl Popovers {
             Event::MoreThreads => cx.dispatch(Action::MoreThreads),
             Event::ThreadsScrolled(top, seen, whole) => {
                 self.threads_offset = top;
-                let more = cx.state().thread_list().is_some_and(|list| {
-                    list.wants_more() && list.search.is_none() && !list.loading
-                });
+                let more = cx
+                    .state()
+                    .thread_list()
+                    .is_some_and(|list| list.wants_more() && !list.page_coming());
                 // A scroll that asks for nothing more changes nothing to
                 // take in.
                 if !(more && top > 0.0 && top + seen >= whole - NEAR_END) {
@@ -1006,7 +1007,7 @@ impl<'a> View<'a> {
             container(empty).padding(32).center_x(Length::Fill).into()
         } else {
             let mut rows = column![self.thread_rows()];
-            if list.loading {
+            if list.page_coming() {
                 rows = rows.push(
                     container(
                         text(backcord_iced_kit::i18n::tr("Loading..."))
@@ -1016,10 +1017,10 @@ impl<'a> View<'a> {
                     .padding(8)
                     .center_x(Length::Fill),
                 );
-            } else if list.wants_more() && list.search.is_none() {
+            } else if list.wants_more() {
                 // For a list too short to scroll, or a page that failed.
                 rows = rows.push(self.foot(
-                    if list.error.is_some() {
+                    if list.page_error().is_some() {
                         backcord_iced_kit::i18n::tr("Try again")
                     } else {
                         backcord_iced_kit::i18n::tr("Show more")
@@ -1085,9 +1086,9 @@ impl<'a> View<'a> {
             .last()
             .map_or(TOP, |top| top + THREAD_SLOT);
         let under = self.cx.state.thread_list().map_or(0.0, |list| {
-            if list.loading {
+            if list.page_coming() {
                 34.0
-            } else if list.wants_more() && list.search.is_none() {
+            } else if list.wants_more() {
                 MORE
             } else {
                 0.0

@@ -26,6 +26,7 @@ pub enum EmojiAction {
 /// What Stickers asks of Discord; each is followed by the stickers again.
 #[derive(Clone, Debug)]
 pub enum StickerAction {
+    Reload,
     /// A new sticker: what the form says, and its file, read for it.
     Upload {
         form: StickerForm,
@@ -324,6 +325,8 @@ pub enum PacedKind {
     /// Changes members otherwise: mutes, deafens, disconnects them, ends
     /// their timeouts.
     Members,
+    /// Mutes servers for this account, or unmutes them.
+    Servers,
 }
 
 /// One step of a paced bulk action.
@@ -341,6 +344,11 @@ pub enum PacedStep {
         server: String,
         user: String,
         change: MemberChange,
+    },
+    /// Change how a Discord server, by its server id, notifies this account.
+    Notify {
+        server: String,
+        change: NotificationChange,
     },
 }
 

@@ -4,6 +4,8 @@
 //! id, and filters those fetched. A ban opens a dialog with its reason and
 //! Revoke Ban, which takes Ban Members.
 
+use std::collections::HashSet;
+
 use super::STOPPED;
 use crate::chat::{Ban, BansAction};
 
@@ -249,9 +251,13 @@ impl BansPage {
                 self.after = Some(last.user.id.clone());
             }
         }
-        for ban in bans {
-            self.add(ban);
-        }
+        // Told apart by a set: comparing each with every one before it took
+        // longer with each batch, on the window's thread.
+        let mut known: HashSet<String> = self.bans.iter().map(|ban| ban.user.id.clone()).collect();
+        self.bans.extend(
+            bans.into_iter()
+                .filter(|ban| known.insert(ban.user.id.clone())),
+        );
         // An empty batch after a full one leaves no page past the last.
         self.page = self.page.min(self.pages().saturating_sub(1));
         self.fetched()
@@ -377,6 +383,21 @@ mod tests {
         assert!(page.fetching);
         assert_eq!(page.take(Vec::new(), true), None);
         assert!(!page.fetching);
+    }
+
+    #[test]
+    fn a_batch_adds_only_the_bans_not_listed_yet() {
+        let mut page = BansPage::new(vec![ban("1", "eve", None), ban("2", "mal", None)]);
+        page.take(
+            vec![
+                ban("2", "mal", None),
+                ban("3", "bob", None),
+                ban("3", "bob", None),
+            ],
+            true,
+        );
+        let ids: Vec<&str> = page.bans.iter().map(|ban| ban.user.id.as_str()).collect();
+        assert_eq!(ids, ["1", "2", "3"]);
     }
 
     #[test]

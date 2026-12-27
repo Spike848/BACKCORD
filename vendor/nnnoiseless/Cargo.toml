@@ -1,0 +1,20 @@
+[package]
+edition = "2018"
+name = "nnnoiseless"
+version = "0.5.2"
+authors = ["Joe Neeman <joeneeman@gmail.com>"]
+description = "Audio denoising, derived from Xiph's RNNoise library"
+readme = "README.md"
+license = "BSD-3-Clause"
+repository = "https://github.com/jneem/nnnoiseless"
+
+[lib]
+name = "nnnoiseless"
+path = "src/lib.rs"
+bench = false
+
+[dependencies.easyfft]
+version = "0.4.1"
+
+[dependencies.once_cell]
+version = "1.9.0"

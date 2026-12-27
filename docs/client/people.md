@@ -363,7 +363,8 @@ starting over once a run lasted two minutes. The window says why and
 when it tries again (`Event::Restarting`) in place of "La connessione è
 stata interrotta…", which asked to sign in again for nothing; signed in,
 the account stays, and what waited on the actor that stopped ends as when
-it stops. Only no login at all (or none any more after such a restart,
+it stops (`Application::stop_waiting`: Channels & Roles, the Server Guide, an
+event's dialog and a stage's topic say so, and link cards are looked up again). Only no login at all (or none any more after such a restart,
 which signs out saying so) and a login Discord refused open the sign-in.
 The voice worker failing to start no longer ends the backend: chat goes
 on, a call asked for tries to start it again, and says why when it can't

@@ -71,7 +71,9 @@ backend.
 
 Real sending requires a verified device and an encrypted room. Verify BACKCORD
 in another client and press "Check again", or enter your existing recovery
-key. Join rooms using another Matrix client for now. Messages support Markdown,
+key. Invitations to DMs, Spaces and their channels are answered on the Requests
+screen; join other rooms using another Matrix client for now. A sign-in whose
+credentials can't be saved is signed out again. Messages support Markdown,
 replies, reactions, editing, deletion and encrypted attachments. Messages
 written offline wait in the SDK's send queue, and drafts survive restarts; see
 [the chat guide](chat-ui.md). There is no room creation, channel discovery or

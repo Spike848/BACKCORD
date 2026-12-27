@@ -96,7 +96,7 @@ pub fn cards(prefs: &Prefs) -> [(&'static str, &'static str, bool, Pref, Option<
         (
             tr("Game Activity Toggle"),
             tr(
-                "A gamepad beside your microphone and headphones turns sharing the game you play on and off, as Share the game you play does in Game activity. Struck through, it's off.",
+                "A gamepad beside your microphone and headphones turns sharing the game you play on and off, as Share the game you play does in Registered Games. Struck through, it's off.",
             ),
             game,
             Pref::QuickTools(Setting::GameActivityToggle(!game)),

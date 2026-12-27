@@ -205,6 +205,10 @@ pub struct Call {
     /// What's typed in a stage's audience search, and the call's channel it
     /// was typed in: the next stage starts without it.
     pub audience_search: String,
+    /// How far down that audience was scrolled when it last told.
+    pub audience_scrolled: f32,
+    /// The stage's requests to speak are listed in the audience's place.
+    pub stage_requests: bool,
     pub audience_of: Option<String>,
     /// The Activities menu's shelf, and an Activity being started.
     pub activities: activities::Activities,
@@ -821,6 +825,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Theatre(on) => {
             app.call.theatre = on;
+            // The audience's row isn't there, and comes back at its start.
+            app.call.audience_scrolled = 0.0;
             crate::call::stage::wake_controls(app);
             app.call.theatre_chat = false;
             app.call.pointed = None;
@@ -1388,6 +1394,12 @@ pub fn call_sync(app: &mut App) {
     if app.call.audience_of != app.client.state().voice.room {
         app.call.audience_of = app.client.state().voice.room.clone();
         app.call.audience_search.clear();
+        app.call.audience_scrolled = 0.0;
+        app.call.stage_requests = false;
+    }
+    // Left and opened again in the same call, the audience starts anew.
+    if app.call.audience_scrolled != 0.0 && !stage_channel::row_shown(app) {
+        app.call.audience_scrolled = 0.0;
     }
     details::forget_ended(app);
     // The signal goes as the call stops measuring, its touch telling

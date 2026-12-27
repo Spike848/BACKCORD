@@ -178,6 +178,14 @@ beside it; exports to a file the person picks go the same way
 (`small_tools::write_whole`). What the window's thread keeps there goes through
 `kept_file::write_soon`: a thread writes it, tries again after 5 seconds and
 then ever less often, up to a minute, and BACKCORD's end writes what's left.
+Name History reads and writes its file on a thread of its own, and a name seen
+while it's busy waits in a list (`name_history::saw`): it's seen with the names
+the window reads locked. I Remember You's file is changed on one too
+(`people_plus::note`), and its dialog, which says Reading… meanwhile, has it
+read beside the window. Word Suggestions' words are written by one thread at a
+time, the newest last, and what waits is written as BACKCORD closes
+(`predict::flush`). BACKCORD's threads go by names that start with
+`backcord-` (`backcord_discord::threads::on_its_own`).
 
 The next start (not the preview) tells of the newest report no start has
 told of yet (`crash::unseen`, which notes its name in `crash-told`): a

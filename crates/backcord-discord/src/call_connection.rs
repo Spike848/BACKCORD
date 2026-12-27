@@ -113,6 +113,23 @@ pub(crate) struct Sending {
     pub playing: Arc<AtomicBool>,
     /// Samples dropped from the buffer as too old, counted by its writer.
     pub dropped: Arc<AtomicU64>,
+    /// Samples of those waiting its writer is still to catch up on.
+    pub late: Arc<AtomicU64>,
+}
+
+/// Lets go of the microphone's next frame if `surplus` finds one to spare, as
+/// when its clock runs faster than the call's. The `late` samples that its
+/// voice gate is catching up on aren't spare: both cut the same delay, and
+/// twice as much of the voice went.
+fn cut_surplus(surplus: &mut Surplus, buffer: &mut VecDeque<f32>, late: usize) {
+    surplus.note(buffer.len().saturating_sub(late) / FRAME);
+    if surplus.skips(|| {
+        let next = buffer.iter().take(FRAME);
+        next.map(|sample| sample * sample).sum::<f32>() / (FRAME as f32) < QUIET
+    }) {
+        let gone = FRAME.min(buffer.len());
+        buffer.drain(..gone);
+    }
 }
 
 /// Orders for a running call.
@@ -1161,14 +1178,8 @@ impl Media {
                     let mut buffer = lock(&sending.buffer);
                     let dropped = sending.dropped.swap(0, Ordering::Relaxed);
                     self.diagnostics.microphone(buffer.len(), dropped);
-                    self.mic_surplus.note(buffer.len() / FRAME);
-                    if self.mic_surplus.skips(|| {
-                        let next = buffer.iter().take(FRAME);
-                        next.map(|sample| sample * sample).sum::<f32>() / (FRAME as f32) < QUIET
-                    }) {
-                        let gone = FRAME.min(buffer.len());
-                        buffer.drain(..gone);
-                    }
+                    let late = sending.late.load(Ordering::Relaxed) as usize;
+                    cut_surplus(&mut self.mic_surplus, &mut buffer, late);
                     Some(fill_frame(
                         &mut self.pcm,
                         &mut self.speech,
@@ -1533,6 +1544,11 @@ struct Speaker {
     pcm: Vec<i16>,
     /// What of `pcm` is still to play, 20 ms a tick.
     left: std::ops::Range<usize>,
+    /// The samples per channel of the last packet, 20 ms at most: how much
+    /// a missing one is concealed with.
+    packet: usize,
+    /// What waits for the next packet to fill 20 ms with, of shorter ones.
+    short: Vec<i16>,
     heard: std::time::Instant,
 }
 
@@ -1571,8 +1587,11 @@ impl Speaker {
             concealed: 0,
             arrivals: Arrivals::default(),
             surplus: Surplus::with_cushion(START - 1),
-            pcm: vec![0; LONGEST * usize::from(crate::voice::CHANNELS)],
+            // And under 20 ms before it, from shorter ones.
+            pcm: vec![0; (LONGEST + FRAME) * CHANNELS],
             left: 0..0,
+            packet: FRAME,
+            short: Vec::new(),
             heard: std::time::Instant::now(),
         })
     }
@@ -1649,6 +1668,9 @@ impl Speaker {
             let samples = self.decode_next()?;
             self.left = 0..samples * usize::from(crate::voice::CHANNELS);
         }
+        if self.left.len() < FRAME * CHANNELS {
+            self.fill();
+        }
         let start = self.left.start;
         let end = self
             .left
@@ -1664,10 +1686,31 @@ impl Speaker {
         Some(&self.pcm[start..end])
     }
 
+    /// Adds the next packets to what's left until it's 20 ms, as those of a
+    /// sender with shorter packets need: played one a tick, each would be
+    /// followed by silence. With no more, silence fills the rest.
+    fn fill(&mut self) {
+        let frame = FRAME * CHANNELS;
+        while self.left.len() < frame {
+            self.short.clear();
+            self.short.extend_from_slice(&self.pcm[self.left.clone()]);
+            let had = self.short.len();
+            // It's decoded to the start of `pcm`, over what's left.
+            let more = self.decode_next().unwrap_or(0) * CHANNELS;
+            self.pcm.copy_within(..more, had);
+            self.pcm[..had].copy_from_slice(&self.short);
+            self.left = 0..had + more;
+            if more == 0 {
+                self.pcm[had..frame].fill(0);
+                self.left = 0..frame;
+            }
+        }
+    }
+
     /// Decodes the next packet into `pcm`, or conceals a missing one, and
     /// says how many samples per channel it made.
     fn decode_next(&mut self) -> Option<usize> {
-        let frame = FRAME * usize::from(crate::voice::CHANNELS);
+        let frame = self.packet * CHANNELS;
         let next = match self.next {
             Some(next) => next,
             // As many wait as the cushion keeps, and the one to play.
@@ -1722,7 +1765,9 @@ impl Speaker {
             }
             waiting => {
                 self.missing = self.missing.saturating_add(1);
-                if self.missing >= GONE && waiting.is_none() {
+                // As long whatever the packets' length: 2.5 ms at the least.
+                let gone = usize::from(GONE) * FRAME / self.packet.max(1);
+                if usize::from(self.missing) >= gone && waiting.is_none() {
                     // Stopped talking: wait for them to start again.
                     self.next = None;
                     self.follows = None;
@@ -1813,8 +1858,10 @@ impl Speaker {
     fn decode(&mut self, sequence: u16) -> Result<usize> {
         let (_, timestamp, opus) = self.waiting.pop_front().expect("a waiting packet");
         self.next = Some(sequence.wrapping_add(1));
-        let decoded = self.decoder.decode(&opus, &mut self.pcm, false);
+        let room = &mut self.pcm[..LONGEST * CHANNELS];
+        let decoded = self.decoder.decode(&opus, room, false);
         if let Ok(samples) = decoded {
+            self.packet = samples.clamp(1, FRAME);
             self.follows = Some(timestamp.wrapping_add(samples as u32));
         }
         if decoded.is_err() {
@@ -2187,6 +2234,39 @@ mod tests {
             );
             assert_eq!(speaker.waiting.len(), START - 1 - tick / 3);
         }
+    }
+
+    /// A sender with 10 ms packets had one played each 20 ms, with 10 ms of
+    /// silence after it.
+    #[test]
+    fn short_packets_play_without_gaps() {
+        let mut encoder = opus::Encoder::new(2, opus::Application::Audio, BITRATE).unwrap();
+        let mut speaker = Speaker::new(7).unwrap();
+        for sequence in 0..8u16 {
+            let music: Vec<f32> = (0..FRAME / 2)
+                .flat_map(|at| {
+                    let at = usize::from(sequence) * FRAME / 2 + at;
+                    [(at as f32 * 0.06).sin() * 0.5; 2]
+                })
+                .collect();
+            let mut packet = vec![0; 4000];
+            let length = encoder.encode_float(&music, &mut packet).unwrap();
+            packet.truncate(length);
+            speaker.push(sequence, at(sequence) / 2, packet);
+        }
+        for tick in 0..4 {
+            let played = speaker.next().expect("20 ms").to_vec();
+            assert_eq!(played.len(), FRAME * CHANNELS, "tick {tick}");
+            assert_eq!(speaker.waiting.len(), 6 - tick * 2);
+            if tick > 0 {
+                for half in played.chunks_exact(FRAME * CHANNELS / 2) {
+                    assert!(crate::level::dbfs_i16(half).0 > -20.0, "tick {tick}");
+                }
+            }
+        }
+        // They stopped: concealed as long as others are, then nothing.
+        let concealed = (0..20).take_while(|_| speaker.next().is_some()).count();
+        assert!((3..=6).contains(&concealed), "{concealed} ticks");
     }
 
     #[test]
@@ -2609,6 +2689,33 @@ mod tests {
         diagnostics.log(&mut speakers);
         assert_eq!(speakers[&1].concealed, 0);
         assert_eq!(diagnostics.mic_frames, 0);
+    }
+
+    /// What waits because the voice gate sent it late is let go of once, by
+    /// the gate; more than that, as from a fast clock, goes here.
+    #[test]
+    fn the_gates_delay_isnt_cut_twice() {
+        const HALF: usize = FRAME / 2;
+        // How many frames wait after 20 s in which the gate catches up on
+        // `late` blocks of 11 frames, one each 13 ticks.
+        let waiting = |mut late: usize| {
+            let mut surplus = Surplus::with_cushion(7);
+            let mut buffer: VecDeque<f32> = std::iter::repeat_n(0.0, FRAME * 11).collect();
+            for tick in 1..=1000 {
+                cut_surplus(&mut surplus, &mut buffer, late * HALF);
+                buffer.drain(..FRAME);
+                let mut comes = FRAME;
+                if tick % 13 == 0 && late > 0 {
+                    late -= 1;
+                    comes -= HALF;
+                }
+                buffer.extend(std::iter::repeat_n(0.0, comes));
+            }
+            buffer.len() / FRAME
+        };
+        assert_eq!(waiting(8), 7, "4 frames, by the gate alone");
+        assert_eq!(waiting(0), 7, "4 frames, by the call");
+        assert_eq!(waiting(12), 5, "6 frames, by the gate alone");
     }
 
     #[test]

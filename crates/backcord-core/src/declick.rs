@@ -8,7 +8,9 @@
 //! later, the band above 4 kHz is held for up to 30 ms to the level it had
 //! just before. Below 4 kHz, and everything outside clicks, passes as it was,
 //! [`DELAY`] later: the bands are split by a linear-phase filter, since one
-//! that shifts phase leaves much of a click between 4 and 10 kHz.
+//! that shifts phase leaves much of a click between 4 and 10 kHz. A stereo
+//! sound's two ears are listened to together and held down by one gain, so a
+//! click moves nothing between them.
 use std::collections::VecDeque;
 
 /// Samples in a frame the levels are measured over: 0.5 ms at 48 kHz.
@@ -107,29 +109,38 @@ fn median(values: impl Iterator<Item = f32>, scratch: &mut Vec<f32>) -> f32 {
     scratch[scratch.len() / 2]
 }
 
+/// What the declicker keeps of one ear.
+#[derive(Clone)]
+struct Ear {
+    /// The input's bands above 4 and 12 kHz.
+    high: HighPass,
+    higher: HighPass,
+    /// The output's last samples, newest last, and its band above 4 kHz over
+    /// the frame at hand.
+    out_history: Vec<f32>,
+    band: Vec<f32>,
+}
+
 pub(crate) struct Declicker {
     /// How many frames the suppressor's output is behind its input.
     lag: usize,
-    /// The input's bands above 4 and 12 kHz, and its whole level, per frame,
-    /// newest last, in dBFS.
-    high: HighPass,
-    higher: HighPass,
+    /// One, or a stereo sound's two.
+    ears: Vec<Ear>,
+    /// The levels of the input's bands above 4 and 12 kHz, and its whole
+    /// level, of all ears together, per frame, newest last, in dBFS.
     levels: VecDeque<[f32; 3]>,
     /// Input frames heard, and the first a click may start at again.
     heard: usize,
     after: usize,
     /// Clicks found, as the output frame each starts at.
     found: VecDeque<usize>,
-    /// The output's last samples, newest last, the high-pass that takes its
-    /// band above 4 kHz, the band's levels, newest last, and the frame it's
-    /// held down to a ceiling until.
-    out_history: Vec<f32>,
+    /// The high-pass that takes the output's band above 4 kHz, the band's
+    /// levels, newest last, and the frame it's held down to a ceiling until.
     taps: Vec<f32>,
     out_levels: VecDeque<f32>,
     out_frames: usize,
     holding: Option<(usize, f32)>,
     gain: f32,
-    band: Vec<f32>,
     scratch: Vec<f32>,
 }
 
@@ -138,34 +149,46 @@ impl Declicker {
     pub(crate) fn new(lag: usize) -> Self {
         Self {
             lag: (lag + DELAY) / FRAME,
-            high: HighPass::new(4000.0),
-            higher: HighPass::new(12_000.0),
+            ears: vec![Ear {
+                high: HighPass::new(4000.0),
+                higher: HighPass::new(12_000.0),
+                out_history: vec![0.0; TAPS - 1],
+                band: Vec::new(),
+            }],
             levels: VecDeque::with_capacity(CONTEXT + GAP + 3),
             heard: 0,
             after: 0,
             found: VecDeque::new(),
-            out_history: vec![0.0; TAPS - 1],
             taps: split(),
             out_levels: VecDeque::with_capacity(CONTEXT + GAP + 1),
             out_frames: 0,
             holding: None,
             gain: 1.0,
-            band: Vec::new(),
             scratch: Vec::with_capacity(CONTEXT),
         }
     }
 
-    /// Hears the suppressor's input, in 16-bit range, for clicks.
-    pub(crate) fn input(&mut self, block: &[f32]) {
-        for frame in block.chunks_exact(FRAME) {
+    /// Hears the suppressor's input, in 16-bit range, for clicks: a block of
+    /// one sound, or of a stereo one's two ears, as long as each other. Going
+    /// from one to two, both go on from the one there was, and back, from the
+    /// first.
+    pub(crate) fn input<const EARS: usize>(&mut self, blocks: [&[f32]; EARS]) {
+        while self.ears.len() < EARS {
+            self.ears.push(self.ears[0].clone());
+        }
+        self.ears.truncate(EARS);
+        for at in 0..blocks[0].len() / FRAME {
             let [mut high, mut higher, mut whole] = [0.0f32; 3];
-            for &sample in frame {
-                let sample = sample / 32768.0;
-                let (h, hh) = (self.high.sample(sample), self.higher.sample(sample));
-                high += h * h;
-                higher += hh * hh;
-                whole += sample * sample;
+            for (ear, block) in self.ears.iter_mut().zip(blocks) {
+                for &sample in &block[at * FRAME..][..FRAME] {
+                    let sample = sample / 32768.0;
+                    let (h, hh) = (ear.high.sample(sample), ear.higher.sample(sample));
+                    high += h * h;
+                    higher += hh * hh;
+                    whole += sample * sample;
+                }
             }
+            let [high, higher, whole] = [high, higher, whole].map(|sum| sum / EARS as f32);
             if self.levels.len() == CONTEXT + GAP + 3 {
                 self.levels.pop_front();
             }
@@ -204,14 +227,17 @@ impl Declicker {
     }
 
     /// Holds down the band above 4 kHz of the suppressor's output, in place,
-    /// where clicks come out, and puts it [`DELAY`] samples later.
-    pub(crate) fn output(&mut self, block: &mut [f32]) {
-        self.out_history.extend_from_slice(block);
-        for (index, frame) in block.chunks_exact_mut(FRAME).enumerate() {
+    /// where clicks come out, and puts it [`DELAY`] samples later: of the
+    /// ears [`Self::input`] heard last, each by the same gain.
+    pub(crate) fn output<const EARS: usize>(&mut self, mut blocks: [&mut [f32]; EARS]) {
+        let length = blocks[0].len();
+        for (ear, block) in self.ears.iter_mut().zip(&mut blocks) {
+            ear.out_history.extend_from_slice(block);
+            let late = TAPS - 1 - DELAY;
+            block.copy_from_slice(&ear.out_history[late..late + length]);
+        }
+        for index in 0..length / FRAME {
             let offset = index * FRAME;
-            for (index, sample) in frame.iter_mut().enumerate() {
-                *sample = self.out_history[offset + index + TAPS - 1 - DELAY];
-            }
             // The band, only over a click's context before it, while it's held
             // down and while the gain comes back: clicks are found long
             // enough ahead.
@@ -221,14 +247,18 @@ impl Declicker {
                     .found
                     .front()
                     .is_some_and(|start| *start <= self.out_frames + CONTEXT + GAP);
-            self.band.clear();
             let level = if needed {
-                for index in offset..offset + FRAME {
-                    let window = &self.out_history[index..index + TAPS];
-                    let band: f32 = window.iter().zip(&self.taps).map(|(x, h)| x * h).sum();
-                    self.band.push(band / 32768.0);
+                let mut energy = 0.0;
+                for ear in &mut self.ears {
+                    ear.band.clear();
+                    for index in offset..offset + FRAME {
+                        let window = &ear.out_history[index..index + TAPS];
+                        let band: f32 = window.iter().zip(&self.taps).map(|(x, h)| x * h).sum();
+                        ear.band.push(band / 32768.0);
+                    }
+                    energy += ear.band.iter().map(|value| value * value).sum::<f32>();
                 }
-                decibels(self.band.iter().map(|value| value * value).sum())
+                decibels(energy / EARS as f32)
             } else {
                 f32::NAN
             };
@@ -261,10 +291,13 @@ impl Declicker {
                 self.holding = None;
             }
             if gain < 1.0 || self.gain < 1.0 {
-                for (index, (sample, band)) in frame.iter_mut().zip(&self.band).enumerate() {
-                    let step = (index as f32 / RAMP as f32).min(1.0);
-                    let gain = self.gain + (gain - self.gain) * step;
-                    *sample -= (1.0 - gain) * band * 32768.0;
+                for (ear, block) in self.ears.iter().zip(&mut blocks) {
+                    let frame = &mut block[offset..offset + FRAME];
+                    for (index, (sample, band)) in frame.iter_mut().zip(&ear.band).enumerate() {
+                        let step = (index as f32 / RAMP as f32).min(1.0);
+                        let gain = self.gain + (gain - self.gain) * step;
+                        *sample -= (1.0 - gain) * band * 32768.0;
+                    }
                 }
             }
             self.gain = gain;
@@ -274,7 +307,9 @@ impl Declicker {
             self.out_levels.push_back(level);
             self.out_frames += 1;
         }
-        self.out_history.drain(..block.len());
+        for ear in &mut self.ears {
+            ear.out_history.drain(..length);
+        }
     }
 }
 
@@ -313,13 +348,13 @@ mod tests {
             .collect();
         let mut out = Vec::new();
         for index in 0..blocks.len() {
-            declicker.input(&blocks[index]);
+            declicker.input([&blocks[index]]);
             let mut block = if index >= 3 {
                 blocks[index - 3].clone()
             } else {
                 vec![0.0; 480]
             };
-            declicker.output(&mut block);
+            declicker.output([&mut block]);
             out.push(block);
         }
         let expected = |index: usize| &delayed[index * 480..(index + 1) * 480];
@@ -340,9 +375,9 @@ mod tests {
         let mut last = vec![0.0; 480];
         for index in 0..50 {
             let block = hiss(&mut seed, 2000.0 + 100.0 * index as f32);
-            declicker.input(&block);
+            declicker.input([&block]);
             let mut out = block.clone();
-            declicker.output(&mut out);
+            declicker.output([&mut out]);
             // The same, DELAY samples later.
             let expected: Vec<f32> = last[480 - DELAY..]
                 .iter()

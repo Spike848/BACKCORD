@@ -106,7 +106,6 @@ impl Application {
             || self.state.sending.as_ref() == Some(&room)
             || self.state.compose.contains_key(&room)
             || self.sendguard_holds(&room)
-            || self.writes_command_in(&room)
         {
             return;
         }

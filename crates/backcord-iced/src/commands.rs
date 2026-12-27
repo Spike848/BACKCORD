@@ -1,18 +1,26 @@
 //! Apps' commands in the composer: `/` opens the list of the commands that
-//! fit the channel over the composer, or says they're coming or that none
-//! match; with a command picked, its options show as pills over the text,
-//! which writes the focused one, and the list offers the values that option
-//! may take. Tab and Shift+Tab move between the pills, Enter runs the
-//! command (or, on a file option without one, picks the file), Escape stops
-//! writing it, and Backspace in the empty first option puts the command's
-//! name back. What they show and do is the core's (`application/slash.rs`):
-//! the draft carries the `/` query and each option's text, `Action::Send`
-//! runs the command.
+//! fit the channel over the composer, by app, with a rail of the apps beside
+//! it, or says they're coming or that none match; with a command picked, its
+//! options show as pills over the text, which writes the focused one, and
+//! the list offers the values that option may take. The optional ones wait
+//! behind "+N more". Tab and Shift+Tab move between the pills, Enter runs
+//! the command (or, on a file option without one, picks the file), Escape
+//! stops writing it, and Backspace in an empty option goes back to the one
+//! before, and from the first puts the command's name back. What they show
+//! and do is the core's (`application/slash.rs`): the draft carries the `/`
+//! query and each option's text, `Action::Send` runs the command.
 
-use backcord_core::application::{Action, CommandRow};
+use backcord_core::application::{
+    Action, BUILT_IN_SECTION, CommandDraft, CommandRow, FREQUENT_SECTION,
+};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Instant};
+
 use iced::{
-    Alignment, Element, Length, Padding, Task,
-    widget::{button, column, container, operation, row, scrollable::AbsoluteOffset, text},
+    Alignment, Color, Element, Length, Padding, Point, Rectangle, Size, Task,
+    widget::{
+        button, column, container, mouse_area, operation, row, scrollable::AbsoluteOffset, text,
+        tooltip,
+    },
 };
 
 use crate::widgets::press::ByKeys as _;
@@ -23,6 +31,7 @@ use crate::{
     fonts::{BOLD, SEMIBOLD},
     pictures::Icon,
     style::rounded,
+    widgets::{come, motion},
 };
 
 /// A row of the list, and how many show at once.
@@ -31,6 +40,18 @@ const SHOWN: usize = 8;
 /// The list's scrollable, which the arrows move to keep the lit row in
 /// view.
 const LIST: &str = "command-list";
+/// A section's name over its commands, and the one kept over the list.
+const HEADER: f32 = 28.0;
+const HEADING: f32 = 24.0;
+/// The rail of apps beside the list: its width, and each one's slot.
+const RAIL: &str = "command-rail";
+const RAIL_WIDTH: f32 = 44.0;
+const RAIL_SLOT: f32 = 40.0;
+/// How long a scroll to a row or a section is taken to last at most: past
+/// it, where the list says it is counts again.
+const ON_ITS_WAY: std::time::Duration = std::time::Duration::from_millis(500);
+/// How far below its place a pill, or what's over the composer, comes from.
+const RISE: f32 = 6.0;
 /// A pill's height.
 const PILL: f32 = 26.0;
 /// The widest a value shows in its pill: the composer has it whole.
@@ -53,16 +74,25 @@ pub fn command_tab(app: &mut App, back: bool) -> Task<Message> {
     let Some(command) = app.client.state().command_draft() else {
         return Task::none();
     };
-    let count = command.options.len();
+    let stops = command.stops();
+    let count = stops.len();
     if count == 0 {
         return Task::none();
     }
-    let next = if back {
-        (command.focused + count - 1) % count
-    } else {
-        (command.focused + 1) % count
-    };
+    let at = stops
+        .iter()
+        .position(|stop| *stop == command.focused)
+        .unwrap_or(0);
+    let next = stops[(at + if back { count - 1 } else { 1 }) % count];
     focus_option(app, next)
+}
+
+/// Whether Enter runs the command though the options to add are listed:
+/// nothing was typed to find one, nor the light moved to one.
+pub fn waits(ctx: crate::ctx::Ctx<'_>) -> bool {
+    ctx.state.command_draft().is_some_and(CommandDraft::on_more)
+        && ctx.state.draft().trim().is_empty()
+        && !ctx.composer.suggest.moved
 }
 
 /// The composer writes option `index`, the caret at its text's end.
@@ -92,19 +122,16 @@ pub fn command_file(app: &App, index: usize) -> Task<Message> {
     )
 }
 
-/// Escape or Backspace at the first option's start: the list closes,
-/// then the command stops being written (with `back`, its name goes
-/// back in the composer). Whether there was a command or a list.
+/// Escape: the list closes, then the command stops being written. With
+/// `back`, Backspace in an empty option: the one before is written, or
+/// from the first the command's name goes back in the composer. Whether
+/// there was a command or a list.
 pub fn close_command(app: &mut App, back: bool) -> bool {
     let state = app.client.state();
     if state.command_draft().is_none() && state.slash_query().is_none() {
         return false;
     }
-    if back
-        && state
-            .command_draft()
-            .is_none_or(|command| command.focused != 0)
-    {
+    if back && state.command_draft().is_none() {
         return false;
     }
     app.client.dispatch(Action::CloseCommand(back));
@@ -114,53 +141,148 @@ pub fn close_command(app: &mut App, back: bool) -> bool {
 /// The pictures the list shows: apps' icons, people's avatars.
 pub fn command_pictures(app: &App) -> Vec<String> {
     command_list(app.ctx())
-        .map(|(rows, _)| rows.into_iter().filter_map(|row| row.icon).collect())
+        .map(|list| {
+            let icons = list.rows.iter().filter_map(|row| row.icon.as_deref());
+            let icons: std::collections::BTreeSet<&str> = icons.collect();
+            icons.into_iter().map(str::to_owned).collect()
+        })
         .unwrap_or_default()
 }
 
-/// The list over the composer, lit at `lit`: eight rows in view, the
-/// rest a wheel or the arrows away. Only the rows near the view are
-/// built, as a server's apps may bring hundreds of commands.
+/// Where each row of the list is, down from its top.
+struct Places {
+    tops: Vec<f32>,
+    /// Each section's first row and where its header is: the first section
+    /// has none in the list, as the heading over it names it.
+    sections: Vec<(usize, f32)>,
+    total: f32,
+}
+
+impl Places {
+    fn of(rows: &[CommandRow]) -> Self {
+        let mut places = Self {
+            tops: Vec::with_capacity(rows.len()),
+            sections: Vec::new(),
+            total: 0.0,
+        };
+        for (index, row) in rows.iter().enumerate() {
+            let last = index.checked_sub(1).map(|last| rows[last].section.as_str());
+            if !row.section.is_empty() && last != Some(row.section.as_str()) {
+                places.sections.push((index, places.total));
+                if index > 0 {
+                    places.total += HEADER;
+                }
+            }
+            places.tops.push(places.total);
+            places.total += ROW;
+        }
+        places
+    }
+
+    /// The list's height in view.
+    fn view(&self) -> f32 {
+        self.total.min(SHOWN as f32 * ROW)
+    }
+
+    /// The furthest down it goes.
+    fn most(&self) -> f32 {
+        self.total - self.view()
+    }
+
+    /// The section at the top of the list scrolled to `offset`.
+    fn current(&self, offset: f32) -> usize {
+        self.sections
+            .iter()
+            .rposition(|(_, top)| *top > 0.0 && top + HEADER <= offset + 0.5)
+            .unwrap_or(0)
+    }
+
+    /// The rows from `from` to `to` down the list, those partly in too.
+    fn between(&self, from: f32, to: f32) -> std::ops::Range<usize> {
+        let first = self.tops.partition_point(|top| top + ROW <= from);
+        let last = self.tops.partition_point(|top| *top < to);
+        first.min(last)..last
+    }
+}
+
+/// The list over the composer, lit at `lit` (none past its end): eight rows
+/// in view, the rest a wheel or the arrows away, and the rail of its
+/// sections. Only the rows near the view are built, as a server's apps may
+/// bring hundreds of commands.
 pub fn command_list_view<'a>(
     ctx: crate::ctx::Ctx<'a>,
-    rows: &[CommandRow],
-    heading: String,
+    shown: &CommandList,
     lit: usize,
 ) -> iced::widget::Column<'a, Message> {
     let theme = ctx.look.theme;
-    let commands = ctx.state.command_draft().is_none();
-    let list = column![
-        container(
-            text(backcord_iced_kit::i18n::t(heading))
-                .size(12)
-                .font(BOLD)
-                .color(theme.muted)
-        )
-        .padding([0, 6])
-        .height(24)
-        .align_y(Alignment::Center)
-    ]
-    .padding(6);
-    if rows.is_empty() {
-        return list;
-    }
-    let total = rows.len() as f32 * ROW;
-    let view = view_height(rows.len());
-    let scroll = crate::sync::Scroll {
-        offset: ctx.composer.suggest.command_offset.min(total - view),
-        height: view,
+    let (rows, places) = (&shown.rows[..], &shown.places);
+    let command = ctx.state.command_draft();
+    let commands = command.is_none();
+    let view = places.view();
+    let offset = ctx.composer.suggest.command_offset;
+    let offset = offset.min(places.most()).max(0.0);
+    let current = places.current(offset);
+    let focused = command.and_then(|command| command.options.get(command.focused));
+    let top: Element<'a, Message> = if let Some((first, _)) = places.sections.get(current) {
+        section_head(ctx, &rows[*first])
+    } else if let Some(option) = focused.filter(|_| !rows.is_empty()) {
+        option_head(ctx, option)
+    } else {
+        text(backcord_iced_kit::i18n::t(shown.heading.as_str()))
+            .size(12)
+            .font(BOLD)
+            .color(theme.muted)
+            .into()
     };
-    let (first, last) = scroll.range(rows.len(), ROW, 0.0);
-    let mut built = crate::widgets::Rows::new(total);
-    for (index, choice) in rows.iter().enumerate().take(last).skip(first) {
+    let mut list = column![
+        container(top)
+            .padding([0, 6])
+            .height(HEADING)
+            .align_y(Alignment::Center)
+    ];
+    if rows.is_empty() {
+        let room = ctx.state.selected.as_deref();
+        if commands && room.is_some_and(|room| ctx.state.app_commands.loading(room)) {
+            list = list.push(skeleton(theme));
+        }
+        return list.padding(6);
+    }
+    let margin = crate::sync::MARGIN;
+    let mut built = crate::widgets::Rows::new(places.total);
+    for (first, top) in places.sections.iter().skip(1) {
+        if top + HEADER > offset - margin && *top < offset + view + margin {
+            let head = container(section_head(ctx, &rows[*first]))
+                .padding([0, 6])
+                .height(HEADER)
+                .align_y(Alignment::Center);
+            built.push(u64::MAX - *first as u64, *top, HEADER, head);
+        }
+    }
+    for index in places.between(offset - margin, offset + view + margin) {
         built.push(
             index as u64,
-            index as f32 * ROW,
+            places.tops[index],
             ROW,
-            command_row(ctx, index, choice, commands, index == lit),
+            command_row(ctx, index, &rows[index], commands, index == lit),
         );
     }
-    list.push(
+    // The lit row's ground, which glides to the next one lit; with none, it's
+    // there to come from.
+    let (ground, top) = match places.tops.get(lit) {
+        Some(top) => (theme.active, *top),
+        None => (Color::TRANSPARENT, 0.0),
+    };
+    let built = motion::thumb(
+        built,
+        move |size: Size| Rectangle::new(Point::new(0.0, top), Size::new(size.width, ROW)),
+        lit,
+        ground,
+        6.0,
+        shown.key,
+    );
+    // The pointer lights the row it moves to. It's told from the list's
+    // foot, which stays where it is as the list grows and shrinks.
+    let scrolls = mouse_area(
         crate::widgets::scroll_view(built)
             .id(LIST)
             .height(view)
@@ -168,25 +290,319 @@ pub fn command_list_view<'a>(
                 Message::Write(Event::CommandsScrolled(viewport.absolute_offset().y))
             }),
     )
+    .on_move(move |at| Message::Write(Event::CommandPointer(Point::new(at.x, view - at.y))));
+    list = list.push(scrolls);
+    if places.sections.len() < 2 {
+        return list.padding(6);
+    }
+    // At the list's foot the last sections can't come to its top: the lit
+    // row's is marked.
+    let of_lit = places
+        .sections
+        .iter()
+        .rposition(|(first, _)| *first <= lit)
+        .filter(|_| lit < rows.len() && offset + 0.5 >= places.most())
+        .unwrap_or(current);
+    let rail = rail(ctx, shown, current.max(of_lit));
+    column![row![rail, list.width(Length::Fill)].spacing(6)].padding(6)
 }
 
-/// The list's height in view for `count` rows.
-fn view_height(count: usize) -> f32 {
-    count.min(SHOWN) as f32 * ROW
+/// The rail: each section's icon, the one read marked, its name in a
+/// tooltip; a click goes there. An icon grows a little under the pointer, and
+/// the mark slides from one to the next.
+fn rail<'a>(ctx: crate::ctx::Ctx<'a>, shown: &CommandList, current: usize) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let (rows, places) = (&shown.rows[..], &shown.places);
+    let side = RAIL_SLOT - 4.0;
+    let mut icons = column![].spacing(4);
+    for (at, (first, _)) in places.sections.iter().enumerate() {
+        let hover = if at == current {
+            Color::TRANSPARENT
+        } else {
+            theme.hover
+        };
+        let name = section_name(&rows[*first]);
+        let face = container(section_face(ctx, &rows[*first], 26)).center(side);
+        let icon = button(come::swell(face, 1.12))
+            .padding(0)
+            .on_press(Message::Write(Event::CommandSection(at)))
+            .style(lit_style(None, hover, 10.0))
+            .by_keys(name.clone(), theme.text);
+        icons = icons.push(
+            tooltip(
+                icon,
+                crate::controls::tip(theme, name),
+                tooltip::Position::Right,
+            )
+            .gap(8),
+        );
+    }
+    let icons = motion::thumb(
+        icons,
+        move |_| {
+            let top = current as f32 * RAIL_SLOT;
+            Rectangle::new(Point::new(0.0, top), Size::new(side, side))
+        },
+        current,
+        theme.active,
+        10.0,
+        shown.key,
+    );
+    container(
+        crate::widgets::scroll_view(icons)
+            .id(RAIL)
+            .height(HEADING + places.view()),
+    )
+    .width(RAIL_WIDTH)
+    .into()
 }
 
-/// The arrows moved the light to `lit` of `count`: the list scrolls as
-/// little as keeps it in view.
-pub fn keep_lit_in_view(app: &mut App, lit: usize, count: usize) -> Task<Message> {
-    let view = view_height(count);
-    let total = count as f32 * ROW;
-    let offset = app
-        .composer
-        .suggest
-        .command_offset
-        .min(total - view)
-        .max(0.0);
-    let top = lit as f32 * ROW;
+/// A section's name: "Frequently Used", its app's, or "Built-In".
+fn section_name(row: &CommandRow) -> String {
+    match row.section.as_str() {
+        FREQUENT_SECTION => backcord_iced_kit::i18n::tr("Frequently Used").to_owned(),
+        BUILT_IN_SECTION => backcord_iced_kit::i18n::tr("Built-In").to_owned(),
+        _ => row.app.clone(),
+    }
+}
+
+/// A section's icon, `size` across.
+fn section_face<'a>(ctx: crate::ctx::Ctx<'a>, row: &CommandRow, size: u16) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let icon = match row.section.as_str() {
+        FREQUENT_SECTION => Icon::Clock,
+        BUILT_IN_SECTION => Icon::Slash,
+        _ => {
+            let side = f32::from(size);
+            return ctx.avatar(row.icon.as_deref(), &row.app, side, side / 2.0, 1.0);
+        }
+    };
+    if size > 20 {
+        ctx.look.glyph(icon, 20, theme.secondary).into()
+    } else {
+        ctx.look.glyph(icon, 14, theme.secondary).into()
+    }
+}
+
+/// A section's icon and name, over its commands.
+fn section_head<'a>(ctx: crate::ctx::Ctx<'a>, row: &CommandRow) -> Element<'a, Message> {
+    row![
+        section_face(ctx, row, 16),
+        crate::elide::elide(section_name(row))
+            .size(12)
+            .font(BOLD)
+            .color(ctx.look.theme.muted),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// The option being written: its name and what it's for.
+fn option_head<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    option: &'a backcord_core::application::OptionDraft,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    row![
+        text(option.name.as_str())
+            .size(13)
+            .font(BOLD)
+            .color(theme.text)
+            .wrapping(text::Wrapping::None),
+        crate::elide::elide(option.description.as_str())
+            .size(13)
+            .color(theme.muted),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// Over the composer while an option is written with no list to show: what
+/// the option is, or that none to add fits what's typed.
+pub fn option_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    let theme = ctx.look.theme;
+    let command = ctx.state.command_draft()?;
+    let said: Element<'a, Message> = match command.options.get(command.focused) {
+        Some(option) => option_head(ctx, option),
+        None if command.on_more() && !ctx.state.draft().trim().is_empty() => {
+            text(backcord_iced_kit::i18n::tr("No options match your search"))
+                .size(13)
+                .color(theme.muted)
+                .into()
+        }
+        None => return None,
+    };
+    let (ground, edge) = (theme.raised, theme.edge);
+    let said = container(said)
+        .padding([0, 12])
+        .width(Length::Fill)
+        .height(HEADING + 12.0)
+        .align_y(Alignment::Center)
+        .clip(true);
+    Some(over_field(said, ground, edge))
+}
+
+/// What shows over a field, a list of suggestions or a line, on its panel: it
+/// rises as it comes, and its height goes to each new one. Closing, it goes
+/// as a menu does (`Popover`).
+pub fn over_field<'a>(
+    shown: impl Into<Element<'a, Message>>,
+    ground: Color,
+    edge: Color,
+) -> Element<'a, Message> {
+    let panel = container(crate::widgets::unroll::eases(shown))
+        .width(Length::Fill)
+        .style(move |_| crate::style::panel(ground, edge, 8.0));
+    come::appear(panel, come::How::Rise(RISE))
+}
+
+/// Rows the shape of commands, while they're on their way.
+fn skeleton<'a>(theme: &crate::theme::Theme) -> Element<'a, Message> {
+    use crate::widgets::skeleton::face_row;
+    let mut rows = column![].padding(Padding::ZERO.left(8));
+    for (name, description) in [(72.0, 180.0), (96.0, 140.0), (60.0, 210.0), (84.0, 160.0)] {
+        rows = rows.push(
+            face_row(theme, 24.0, 12.0, &[(name, 10.0), (description, 8.0)])
+                .spacing(10)
+                .height(ROW)
+                .align_y(Alignment::Center),
+        );
+    }
+    rows.into()
+}
+
+/// Where the list goes on its own, from its last report's distance to there,
+/// and since when.
+#[derive(Clone, Copy, Debug)]
+pub struct Going {
+    to: f32,
+    left: f32,
+    since: Instant,
+}
+
+impl Going {
+    /// The list says it's at `offset`: whether it's still on its way, as it's
+    /// nearer than it last was. The rows round where it goes are built, and
+    /// the rail's mark is there already.
+    fn nearer(&mut self, offset: f32) -> bool {
+        let left = (offset - self.to).abs();
+        let nearer = left < self.left && self.on_its_way();
+        self.left = left;
+        nearer
+    }
+
+    fn on_its_way(&self) -> bool {
+        self.since.elapsed() < ON_ITS_WAY
+    }
+}
+
+/// The list goes smoothly to `to`, from no further off than the rows built
+/// round it.
+fn glide_list(app: &mut App, to: f32) -> Task<Message> {
+    let suggest = &mut app.composer.suggest;
+    suggest.command_offset = to;
+    suggest.going = Some(Going {
+        to,
+        left: f32::INFINITY,
+        since: Instant::now(),
+    });
+    crate::widgets::glide_to(LIST, to, crate::sync::MARGIN)
+}
+
+fn scroll_list(app: &mut App, to: f32) -> Task<Message> {
+    app.composer.suggest.command_offset = to;
+    app.composer.suggest.going = None;
+    operation::scroll_to(
+        LIST,
+        AbsoluteOffset {
+            x: None,
+            y: Some(to),
+        },
+    )
+}
+
+/// The rail shows the section at the list's top, in its middle where it
+/// can.
+fn rail_follows(places: &Places, offset: f32) -> Task<Message> {
+    let (count, view) = (places.sections.len() as f32, HEADING + places.view());
+    let middle = (places.current(offset) as f32 + 0.5) * RAIL_SLOT - view / 2.0;
+    let most = (count * RAIL_SLOT - 4.0 - view).max(0.0);
+    crate::widgets::glide_to(RAIL, middle.min(most).max(0.0), f32::INFINITY)
+}
+
+/// The list was scrolled: the rail follows it to another section.
+pub fn scrolled(app: &mut App, offset: f32) -> Task<Message> {
+    let suggest = &mut app.composer.suggest;
+    if let Some(going) = &mut suggest.going {
+        if going.nearer(offset) {
+            return Task::none();
+        }
+        suggest.going = None;
+    }
+    let was = std::mem::replace(&mut suggest.command_offset, offset);
+    let Some(list) = command_list(app.ctx()) else {
+        return Task::none();
+    };
+    let places = &list.places;
+    if places.sections.is_empty() || places.current(was) == places.current(offset) {
+        return Task::none();
+    }
+    rail_follows(places, offset)
+}
+
+/// A click on the rail: section `at` comes to the list's top, its first
+/// command lit.
+pub fn to_section(app: &mut App, at: usize) -> Task<Message> {
+    let Some(list) = command_list(app.ctx()) else {
+        return Task::none();
+    };
+    let places = &list.places;
+    let Some(&(first, top)) = places.sections.get(at) else {
+        return Task::none();
+    };
+    app.composer.suggest.set_index(first);
+    let to = if at == 0 { 0.0 } else { top + HEADER };
+    let to = to.min(places.most());
+    Task::batch([rail_follows(places, to), glide_list(app, to)])
+}
+
+/// The pointer is `at` over the list, up from its foot: the row there is
+/// lit, once the pointer moved. A list that opens, or scrolls, under a still
+/// one leaves the light where the keys put it.
+pub fn pointed(app: &mut App, at: Point) {
+    let last = app.composer.suggest.pointer.replace(at);
+    let going = app.composer.suggest.going;
+    if last.is_none_or(|last| last == at) || going.is_some_and(|going| going.on_its_way()) {
+        return;
+    }
+    let Some(list) = command_list(app.ctx()) else {
+        return;
+    };
+    let places = &list.places;
+    let suggest = &mut app.composer.suggest;
+    let offset = suggest.command_offset.min(places.most()).max(0.0);
+    let down = offset + places.view() - at.y;
+    let row = places.between(down, down + 0.1).next();
+    if let Some(row) = row.filter(|row| places.tops[*row] <= down) {
+        suggest.point_to(row);
+    }
+}
+
+/// The keys moved the light to `lit`: the list scrolls as little as keeps
+/// it in view.
+pub fn keep_lit_in_view(app: &mut App, lit: usize) -> Task<Message> {
+    let Some(list) = command_list(app.ctx()) else {
+        return Task::none();
+    };
+    let places = &list.places;
+    let Some(&top) = places.tops.get(lit) else {
+        return Task::none();
+    };
+    let view = places.view();
+    let offset = app.composer.suggest.command_offset;
+    let offset = offset.min(places.most()).max(0.0);
     let next = if top < offset {
         top
     } else if top + ROW > offset + view {
@@ -194,28 +610,18 @@ pub fn keep_lit_in_view(app: &mut App, lit: usize, count: usize) -> Task<Message
     } else {
         return Task::none();
     };
-    app.composer.suggest.command_offset = next;
-    operation::scroll_to(
-        LIST,
-        AbsoluteOffset {
-            x: None,
-            y: Some(next),
-        },
-    )
+    let goes = glide_list(app, next);
+    if places.current(offset) == places.current(next) {
+        return goes;
+    }
+    Task::batch([goes, rail_follows(places, next)])
 }
 
 /// The list back at its top, as a command picked gives it over to the
 /// values of its options: its rows are built from the top again, and
 /// the list itself, still scrolled, is put there with them.
 pub fn list_to_top(app: &mut App) -> Task<Message> {
-    app.composer.suggest.command_offset = 0.0;
-    operation::scroll_to(
-        LIST,
-        AbsoluteOffset {
-            x: None,
-            y: Some(0.0),
-        },
-    )
+    scroll_list(app, 0.0)
 }
 
 /// A command, or a value of the focused option, in the list.
@@ -241,16 +647,30 @@ fn command_row<'a>(
                 .style(move |_| rounded(ground, 12)),
         );
     }
-    let mut words = column![
-        crate::elide::elide(format!(
-            "{}{}",
-            if commands { "/" } else { "" },
-            choice.name
-        ))
-        .size(14)
-        .font(SEMIBOLD)
-        .color(theme.text)
-    ];
+    let name = crate::elide::elide(format!(
+        "{}{}",
+        if commands { "/" } else { "" },
+        choice.name
+    ))
+    .size(14)
+    .font(SEMIBOLD)
+    .color(theme.text);
+    let takes = if on {
+        options_of(choice)
+    } else {
+        String::new()
+    };
+    let mut words = if takes.is_empty() {
+        column![name]
+    } else {
+        // The lit one says what it takes, after its name.
+        let takes = crate::elide::elide(takes).size(12).color(theme.muted);
+        column![
+            row![name.shrink(), takes]
+                .spacing(8)
+                .align_y(Alignment::Center)
+        ]
+    };
     if !choice.description.is_empty() {
         // A built-in command's is Discord's, in the window's language.
         let description = if choice.built_in {
@@ -280,37 +700,178 @@ fn command_row<'a>(
             .clip(true),
         );
     }
-    let (active, hover) = (theme.active, theme.hover);
+    // The lit one's ground is the list's, gliding under it.
+    let hover = if on { Color::TRANSPARENT } else { theme.hover };
     button(face)
         .padding(Padding::ZERO.left(8).right(10))
         .width(Length::Fill)
         .height(ROW)
         .on_press(Message::Write(Event::Suggestion(index)))
-        .style(lit_style(
-            on.then_some(active),
-            if on { active } else { hover },
-            6.0,
-        ))
+        .style(lit_style(None, hover, 6.0))
         .into()
+}
+
+/// What a command takes: its required options' names, and how many more.
+fn options_of(choice: &CommandRow) -> String {
+    let mut takes = choice.required.join("  ");
+    if choice.optional > 0 {
+        if !takes.is_empty() {
+            takes.push_str("  ");
+        }
+        takes += &backcord_iced_kit::i18n::tf("+{} optional", &[choice.optional.to_string()]);
+    }
+    takes
+}
+
+/// The list over the composer as it's worked out: its rows, what it says
+/// over them, where each is, and a number for what it was asked, the same
+/// while only its light and place change.
+pub struct CommandList {
+    pub rows: Vec<CommandRow>,
+    pub heading: String,
+    places: Places,
+    key: u64,
+}
+
+/// What the list comes from: the room, the `/` query or the option being
+/// written and its text, and whether the commands are on their way.
+#[derive(PartialEq)]
+struct Asked {
+    room: Option<String>,
+    query: Option<String>,
+    option: Option<(u64, usize, String)>,
+    loading: bool,
+    failed: Option<String>,
+}
+
+impl Asked {
+    fn of(state: &backcord_core::application::AppState) -> Self {
+        let room = state.selected.clone();
+        Self {
+            query: state.slash_query().map(str::to_owned),
+            option: state
+                .command_draft()
+                .map(|command| (command.serial, command.focused, state.draft().to_owned())),
+            loading: room
+                .as_deref()
+                .is_some_and(|room| state.app_commands.loading(room)),
+            failed: state.app_commands.error.clone(),
+            room,
+        }
+    }
+
+    fn key(&self) -> u64 {
+        motion::key(&(&self.room, &self.query, &self.option))
+    }
+}
+
+/// The list last worked out, and what for: a server's apps may bring
+/// thousands of commands, which every view, key and move of the pointer
+/// would go through again. Each sync lets go of it
+/// ([`crate::suggest::mentions_sync`]).
+#[derive(Default)]
+pub struct Listed(std::cell::RefCell<Option<(Asked, Option<Rc<CommandList>>)>>);
+
+impl Listed {
+    pub fn forget(&mut self) {
+        *self.0.get_mut() = None;
+    }
 }
 
 /// The list's rows and heading, while it's open: the commands of the
 /// `/` picker (perhaps none, with why), or the focused option's values.
-pub fn command_list(ctx: crate::ctx::Ctx<'_>) -> Option<(Vec<CommandRow>, String)> {
+pub fn command_list(ctx: crate::ctx::Ctx<'_>) -> Option<Rc<CommandList>> {
+    let state = ctx.state;
+    if state.slash_query().is_none() && state.command_draft().is_none() {
+        return None;
+    }
+    let asked = Asked::of(state);
+    let kept = &ctx.composer.suggest.listed.0;
+    if let Some((known, list)) = &*kept.borrow()
+        && *known == asked
+    {
+        return list.clone();
+    }
+    let list = work_out(ctx, asked.key()).map(Rc::new);
+    kept.replace(Some((asked, list.clone())));
+    list
+}
+
+fn work_out(ctx: crate::ctx::Ctx<'_>, key: u64) -> Option<CommandList> {
     let rows = ctx.app.command_rows();
     // The app was asked and has nothing for what's typed: said, rather than
     // a list that silently isn't there.
-    if rows.is_empty() && ctx.state.no_options_match() {
-        let said = backcord_iced_kit::i18n::tr("No options match your search");
-        return Some((rows, said.to_owned()));
-    }
-    let heading = ctx.app.command_heading(&rows);
-    let open = if ctx.state.command_draft().is_some() {
-        !rows.is_empty()
+    let heading = if rows.is_empty() && ctx.state.no_options_match() {
+        backcord_iced_kit::i18n::tr("No options match your search").to_owned()
     } else {
-        !heading.is_empty()
+        let heading = ctx.app.command_heading(&rows);
+        let open = if ctx.state.command_draft().is_some() {
+            !rows.is_empty()
+        } else {
+            !heading.is_empty()
+        };
+        if !open {
+            return None;
+        }
+        heading
     };
-    open.then_some((rows, heading))
+    Some(CommandList {
+        places: Places::of(&rows),
+        rows,
+        heading,
+        key,
+    })
+}
+
+/// Since when each pill of the command being written is there, by its option
+/// ("+N more" past the last), for it to ease in once.
+#[derive(Default)]
+pub struct Pills {
+    command: u64,
+    since: BTreeMap<usize, Cell<Option<Instant>>>,
+}
+
+impl Pills {
+    /// Whose there are now, for the tests.
+    #[cfg(test)]
+    pub fn shown(&self) -> Vec<usize> {
+        self.since.keys().copied().collect()
+    }
+
+    /// Takes in which show now: those new to it come in as they're drawn.
+    pub fn follow(&mut self, command: Option<&CommandDraft>) {
+        let Some(command) = command else {
+            self.since.clear();
+            return;
+        };
+        if self.command != command.serial {
+            self.command = command.serial;
+            self.since.clear();
+        }
+        let more = command.options.len();
+        let shows = |index: usize| {
+            if index == more {
+                command.more() > 0
+            } else {
+                command.shows(index)
+            }
+        };
+        self.since
+            .retain(|index, _| *index <= more && shows(*index));
+        for index in (0..=more).filter(|index| shows(*index)) {
+            self.since.entry(index).or_default();
+        }
+    }
+}
+
+/// `pill`, option `index`'s, easing in when it's new.
+fn eased<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    index: usize,
+    pill: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let since = ctx.composer.suggest.pills.since.get(&index);
+    come::enters(pill, since, come::How::Rise(RISE))
 }
 
 /// The command's name and its options' pills over the composer's
@@ -339,6 +900,9 @@ pub fn command_pills<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     ]
     .spacing(6);
     for (index, (option, error)) in command.options.iter().zip(errors).enumerate() {
+        if !command.shows(index) {
+            continue;
+        }
         let focused = index == command.focused;
         let value = option.shown();
         let mut face = row![].spacing(4).align_y(Alignment::Center);
@@ -391,13 +955,7 @@ pub fn command_pills<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                     .color(theme.danger_text),
             );
         }
-        let edge = if error.is_some() {
-            theme.danger
-        } else if focused {
-            theme.accent
-        } else {
-            theme.line
-        };
+        let edge = if focused { theme.accent } else { theme.line };
         let ground = if focused { theme.active } else { theme.raised };
         let faint = !option.required && value.is_empty() && !focused;
         let alpha = if faint { 0.6 } else { 1.0 };
@@ -406,22 +964,45 @@ pub fn command_pills<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         } else {
             Event::CommandOption(index)
         };
-        pills = pills.push(
-            button(
-                container(face)
-                    .height(Length::Fill)
-                    .align_y(Alignment::Center),
-            )
-            .padding([0, 6])
-            .height(PILL)
-            .on_press(Message::Write(message))
-            .style(move |_, _| button::Style {
-                background: Some(crate::style::faded(ground, alpha).into()),
-                border: crate::style::edge(crate::style::faded(edge, alpha), 4.0),
-                ..Default::default()
-            })
-            .by_keys(option.name.as_str(), theme.text),
-        );
+        let pill = button(
+            container(face)
+                .height(Length::Fill)
+                .align_y(Alignment::Center),
+        )
+        .padding([0, 6])
+        .height(PILL)
+        .on_press(Message::Write(message))
+        .style(move |_, _| button::Style {
+            background: Some(crate::style::faded(ground, alpha).into()),
+            border: crate::style::edge(crate::style::faded(edge, alpha), 4.0),
+            ..Default::default()
+        })
+        .by_keys(option.name.as_str(), theme.text);
+        pills = pills.push(eased(ctx, index, pill));
+    }
+    if command.more() > 0 {
+        let on = command.on_more();
+        let (ground, edge) = if on {
+            (theme.active, theme.accent)
+        } else {
+            (theme.raised, theme.line)
+        };
+        let more = backcord_iced_kit::i18n::tf("+{} more", &[command.more().to_string()]);
+        let pill = button(
+            container(text(more.clone()).size(14).color(theme.muted))
+                .height(Length::Fill)
+                .align_y(Alignment::Center),
+        )
+        .padding([0, 6])
+        .height(PILL)
+        .on_press(Message::Write(Event::CommandOption(command.options.len())))
+        .style(move |_, _| button::Style {
+            background: Some(ground.into()),
+            border: crate::style::edge(edge, 4.0),
+            ..Default::default()
+        })
+        .by_keys(more, theme.text);
+        pills = pills.push(eased(ctx, command.options.len(), pill));
     }
     container(pills.wrap().vertical_spacing(6))
         .padding(Padding::ZERO.left(6).top(crate::composer::PAD - 4.0))

@@ -297,7 +297,7 @@ impl<'a> View<'a> {
         let still = || {
             home_face(
                 &self.cx.layout.prefs,
-                self.cx.themes.chosen_id(),
+                self.cx.themes.look_id(self.cx.themes.chosen_id()),
                 TILE as u32,
             )
         };
@@ -466,7 +466,7 @@ impl<'a> View<'a> {
                 .into();
         }
         let (ground, ink) = if lit {
-            (theme.accent, theme.on_accent)
+            (theme.accent, theme.accent_ink())
         } else {
             (theme.raised, theme.text)
         };

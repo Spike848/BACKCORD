@@ -100,12 +100,26 @@ pub(crate) enum Act {
     },
 }
 
+impl Act {
+    /// Whether it enters the giveaway of the message `id`.
+    fn enters(&self, id: &str) -> bool {
+        match self {
+            Self::Press(body) => body["message_id"] == id,
+            Self::React { message, .. } => message == id,
+            Self::Post { .. } => false,
+        }
+    }
+}
+
 /// The party emoji giveaways use.
 const PARTY: &str = "🎉";
 /// The most messages remembered as seen.
 const SEEN_KEPT: usize = 2000;
 
 static QUEUE: Mutex<VecDeque<Act>> = Mutex::new(VecDeque::new());
+/// The most of them waiting; past it, new ones are dropped. Channel Bridge's
+/// posts only pass by, to [`POSTS`], but wait behind a giveaway's answer.
+const QUEUE_MOST: usize = 200;
 static WAKE: Notify = Notify::const_new();
 /// Channel Bridge's posts on their way, oldest first: each webhook's
 /// address, and the body.
@@ -467,14 +481,37 @@ pub(super) fn note(me: &str, session: Option<&str>, event: &Event, data: &Value)
         decide(&config, me, session, data, entered, &mut seen)
     };
     drop(config);
+    let any = !acts.is_empty();
+    let left_out = queue(&mut lock(&QUEUE), acts);
+    if !left_out.is_empty() {
+        let posts = left_out
+            .iter()
+            .filter(|act| matches!(act, Act::Post { .. }))
+            .count();
+        tracing::warn!(
+            giveaways = left_out.len() - posts,
+            posts,
+            "mq9 automations: too much waiting; giveaways aren't entered, posts aren't copied"
+        );
+        // Told as seen, not as being entered.
+        for seen in &mut seen {
+            seen.joining &= !left_out.iter().any(|act| act.enters(&seen.message));
+        }
+    }
     if !seen.is_empty() {
         keep_seen(seen);
     }
-    if acts.is_empty() {
-        return;
+    if any {
+        WAKE.notify_one();
     }
-    lock(&QUEUE).extend(acts);
-    WAKE.notify_one();
+}
+
+/// Puts `acts` in the `queue` as far as [`QUEUE_MOST`] lets it; the rest.
+fn queue(queue: &mut VecDeque<Act>, mut acts: Vec<Act>) -> Vec<Act> {
+    let room = QUEUE_MOST.saturating_sub(queue.len()).min(acts.len());
+    let left_out = acts.split_off(room);
+    queue.extend(acts);
+    left_out
 }
 
 /// Does what waits, and Soften Messages' rewriting, for as long as the
@@ -949,6 +986,26 @@ mod tests {
         assert_eq!(left.len(), 1, "the bridge's post still goes");
         assert!(matches!(left.front(), Some(Act::Post { .. })));
         assert!(lock(&ENTERED).is_none());
+    }
+
+    /// While Discord didn't answer, they gathered without an end.
+    #[test]
+    fn only_so_many_wait_and_the_rest_are_known() {
+        let react = |message: usize| Act::React {
+            channel: "20".into(),
+            message: message.to_string(),
+        };
+        let mut waiting = VecDeque::new();
+        for message in 0..QUEUE_MOST - 1 {
+            assert!(queue(&mut waiting, vec![react(message)]).is_empty());
+        }
+        let left_out = queue(&mut waiting, vec![react(1000), react(1001)]);
+        assert_eq!(waiting.len(), QUEUE_MOST);
+        assert!(waiting.back().unwrap().enters("1000"), "the oldest stay");
+        assert_eq!(left_out, [react(1001)]);
+        assert!(left_out[0].enters("1001") && !left_out[0].enters("1000"));
+        let press = Act::Press(json!({"message_id": "7"}));
+        assert!(press.enters("7") && !press.enters("8"));
     }
 
     #[test]

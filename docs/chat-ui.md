@@ -504,7 +504,9 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   text), and Select All, which Discord's lacks. A thread's composer
   has the menu too, and pastes text only, as it holds no files. In Matrix the SDK encrypts
   and uploads each file through its send queue, up to 50 MB, then sends the
-  text after them. The text, the reply and every file are checked before any
+  text after them. A reply goes with the text, or with the first file when
+  there's none, and a file renamed in Modify Attachment goes under its new
+  name. The text, the reply and every file are checked before any
   goes, and sending again after a failure skips the files already queued. Images show a decoded preview of up to
   360×270, decoded with dimension and memory limits, with a save button over the
   picture on hover. Other files show a card with a save button. Saving writes the
@@ -522,7 +524,12 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   faint until the server has it, with nothing under it; one with files says
   "Sending..." with Cancel while they upload. After a connection problem it
   shows "Not sent yet" and goes out by itself when sync recovers. Sync uses
-  the SDK's offline mode, which keeps probing the homeserver. A refused
+  the SDK's offline mode, which keeps probing the homeserver. When the
+  homeserver answers but three syncs in a row end within ten seconds, sync
+  pauses for 30 seconds, twice as long each time up to eight minutes;
+  Reconnect tries at once. When the homeserver has ended the session, as when
+  the device was removed from another client, sync stops and a notice asks to
+  sign out and in again; nothing is deleted until then. A refused
   message shows "Not sent" with Send again and Delete. Queued messages can be cancelled, and
   they survive closing BACKCORD.
 - Save each room's draft in the encrypted session store, so drafts survive
@@ -883,7 +890,12 @@ place by message id: a change rebuilds only the rows of the messages it
 changed, and older messages go in above the rows shown, which stay where they
 are on screen. There is no UI polling loop. On Matrix, only joined Spaces and
 their joined channels appear. DMs stay in the DM list even if linked to a
-Space. Matrix standalone rooms outside Spaces, channel discovery, room
+Space. An invitation to a DM, a Space or a channel of a joined Space waits on the
+Requests screen with who sent it, and Accept and Decline take the composer's
+place; one to a room outside Spaces isn't shown, since the room wouldn't be
+either. Stickers and polls show as a line saying who sent them, with the
+sticker's words or the question. When the newest messages can't come back in
+place of older ones, the window says so and stays where it was. Matrix standalone rooms outside Spaces, channel discovery, room
 creation, threads, video and audio playback, and deleting other people's
 messages remain later work.
 

@@ -58,10 +58,16 @@ pub struct Shown {
     spoiler: bool,
     /// Its description (alt text), which the marked picture keeps.
     description: String,
+    /// What Modify Attachment, which it opened from, had written and not
+    /// saved: it goes with the edited picture, or the dialog comes back
+    /// with it.
+    written: Option<crate::modify_attachment::Shown>,
     /// The small copy the marks are tried on; none until it's read.
     small: Option<Arc<Sheet>>,
-    /// The small copy with the marks, as drawn, and its size.
-    drawn: Option<(Handle, Size)>,
+    /// The small copy with the marks, as last drawn, and the number of the
+    /// drawing asked for last: an earlier one that comes late isn't shown.
+    drawn: Option<Preview>,
+    round: u64,
     pub marks: Vec<Marked>,
     /// How the picture under them is turned; they're placed on it turned.
     pub turn: Turn,
@@ -72,6 +78,29 @@ pub struct Shown {
     saving: bool,
 }
 
+/// The small copy with the marks, turned as `turn` says.
+#[derive(Clone, Debug)]
+pub struct Preview {
+    handle: Handle,
+    size: Size,
+    turn: Turn,
+}
+
+impl Preview {
+    fn of(small: &Sheet, turn: Turn, marks: &[Marked]) -> Self {
+        let sheet = small.turned(turn).with(marks);
+        let (width, height) = sheet.size();
+        Self {
+            handle: crate::paint::straight_handle(width, height, sheet.rgba()),
+            size: Size::new(width as f32, height as f32),
+            turn,
+        }
+    }
+}
+
+/// The drawings asked for, numbered.
+static ROUNDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[derive(Clone, Debug)]
 pub enum Event {
     /// A tile's brush: the file at this place of the next message, the
@@ -79,6 +108,8 @@ pub enum Event {
     Open(bool, usize),
     /// Its small copy, read.
     Opened(PathBuf, Option<Arc<Sheet>>),
+    /// The small copy drawn with the marks, by its number.
+    Redrawn(u64, Option<Preview>),
     Close,
     Tool(Mark),
     Colour([u8; 3]),
@@ -109,17 +140,30 @@ fn drawn_marks(marks: &[Marked]) -> Vec<Marked> {
 }
 
 impl Shown {
-    /// The small copy drawn again with the marks.
-    fn redraw(&mut self) {
-        let Some(small) = &self.small else {
-            return;
+    /// The small copy drawn again with the marks, off the window's thread:
+    /// a mosaic over all of it takes a while. The one before shows till then.
+    fn redraw(&mut self) -> Task<Message> {
+        let Some(small) = self.small.clone() else {
+            return Task::none();
         };
-        let sheet = small.turned(self.turn).with(&drawn_marks(&self.marks));
-        let (width, height) = sheet.size();
-        self.drawn = Some((
-            crate::paint::straight_handle(width, height, sheet.rgba()),
-            Size::new(width as f32, height as f32),
-        ));
+        self.round = ROUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let (round, turn, marks) = (self.round, self.turn, drawn_marks(&self.marks));
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || Preview::of(&small, turn, &marks))
+                    .await
+                    .ok()
+            },
+            move |drawn| message(Event::Redrawn(round, drawn)),
+        )
+    }
+
+    /// Whether the copy drawn is turned as the marks are by now: they're
+    /// placed on it only then.
+    fn settled(&self) -> bool {
+        self.drawn
+            .as_ref()
+            .is_none_or(|drawn| drawn.turn == self.turn)
     }
 
     /// The part it's cut to, if it is.
@@ -145,16 +189,28 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             };
             let path = file.path.clone();
-            app.modify_attachment = None;
+            let (mut name, mut description, mut spoiler) =
+                (file.name.clone(), file.description.clone(), file.spoiler);
+            let written = crate::modify_attachment::set_aside(app, &path);
+            if let Some(written) = &written {
+                // An empty name keeps the file's, as Save there does.
+                if !written.name.trim().is_empty() {
+                    name.clone_from(&written.name);
+                }
+                description.clone_from(&written.description);
+                spoiler = written.spoiler;
+            }
             app.image_extras.markup = Some(Shown {
                 aside,
                 index,
                 path: path.clone(),
-                name: file.name.clone(),
-                spoiler: file.spoiler,
-                description: file.description.clone(),
+                name,
+                spoiler,
+                description,
+                written,
                 small: None,
                 drawn: None,
+                round: 0,
                 marks: Vec::new(),
                 turn: Turn::default(),
                 tool: Mark::Crop,
@@ -186,14 +242,25 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     shown.note = Some("BACKCORD can't draw on this picture.");
                 }
                 shown.small = small;
-                shown.redraw();
+                return shown.redraw();
             }
             Task::none()
         }
-        Event::Close => {
-            app.image_extras.markup = None;
-            crate::composer::refocus(app)
+        Event::Redrawn(round, drawn) => {
+            if let Some(shown) = app
+                .image_extras
+                .markup
+                .as_mut()
+                .filter(|shown| shown.round == round)
+            {
+                if drawn.is_none() {
+                    shown.note = Some("BACKCORD can't draw on this picture.");
+                }
+                shown.drawn = drawn;
+            }
+            Task::none()
         }
+        Event::Close => close(app),
         Event::Tool(tool) => {
             if let Some(shown) = &mut app.image_extras.markup {
                 shown.tool = tool;
@@ -211,7 +278,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .image_extras
                 .markup
                 .as_mut()
-                .filter(|shown| !shown.saving)
+                .filter(|shown| !shown.saving && shown.settled())
             {
                 // A click that went nowhere marks nothing.
                 if (from.0 - to.0).abs() < 0.005 && (from.1 - to.1).abs() < 0.005 {
@@ -224,7 +291,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     colour: shown.colour,
                 });
                 if shown.tool != Mark::Crop {
-                    shown.redraw();
+                    return shown.redraw();
                 }
             }
             Task::none()
@@ -240,7 +307,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 for marked in &mut shown.marks {
                     *marked = marked.rotated();
                 }
-                shown.redraw();
+                return shown.redraw();
             }
             Task::none()
         }
@@ -255,7 +322,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 for marked in &mut shown.marks {
                     *marked = marked.flipped();
                 }
-                shown.redraw();
+                return shown.redraw();
             }
             Task::none()
         }
@@ -267,7 +334,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .filter(|shown| !shown.saving)
             {
                 shown.marks.pop();
-                shown.redraw();
+                return shown.redraw();
             }
             Task::none()
         }
@@ -280,7 +347,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             {
                 shown.marks.clear();
                 shown.turn = Turn::default();
-                shown.redraw();
+                return shown.redraw();
             }
             Task::none()
         }
@@ -294,8 +361,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             };
             if shown.marks.is_empty() && shown.turn == Turn::default() {
-                app.image_extras.markup = None;
-                return crate::composer::refocus(app);
+                return close(app);
             }
             shown.saving = true;
             shown.note = Some("Saving…");
@@ -352,9 +418,29 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             {
                 discard(&shown.path);
             }
-            Task::batch([app.sync(), crate::composer::refocus(app)])
+            let synced = app.sync();
+            // A ZIP password typed before is still to be used.
+            let again = shown
+                .written
+                .and_then(|before| crate::modify_attachment::reopen(app, before, &written));
+            let focus = match again {
+                Some(focus) => focus,
+                None => crate::composer::refocus(app),
+            };
+            Task::batch([synced, focus])
         }
     }
+}
+
+/// Closes it with the picture as it was: Modify Attachment comes back when
+/// something written there isn't saved.
+fn close(app: &mut App) -> Task<Message> {
+    let shown = app.image_extras.markup.take();
+    app.modify_attachment = shown.and_then(|shown| shown.written);
+    if app.modify_attachment.is_some() {
+        return Task::none();
+    }
+    crate::composer::refocus(app)
 }
 
 /// Deletes an edited picture nothing will send, and the folder made for it.
@@ -399,6 +485,8 @@ fn replace(app: &mut App, shown: &Shown, written: PathBuf) {
         app.client.dispatch(Action::Unstage(shown.index));
         app.client.dispatch(Action::Stage(vec![written]));
     }
+    // An empty name keeps the marked file's own, made of the original's.
+    let mut name = String::new();
     // The marked one couldn't go (a PNG can be larger than the room takes):
     // the original stays, and the notice says why.
     if staged(app) != before {
@@ -415,6 +503,7 @@ fn replace(app: &mut App, shown: &Shown, written: PathBuf) {
         if staged(app) != before {
             return;
         }
+        name.clone_from(&shown.name);
     }
     // It came last: back to where the original was.
     for index in (shown.index + 1..before).rev() {
@@ -424,13 +513,12 @@ fn replace(app: &mut App, shown: &Shown, written: PathBuf) {
             later: false,
         });
     }
-    // Covered and described as the original was; an empty name keeps the
-    // marked file's own.
-    if shown.spoiler || !shown.description.is_empty() {
+    // Covered and described as the original was.
+    if shown.spoiler || !shown.description.is_empty() || !name.is_empty() {
         app.client.dispatch(Action::ModifyStaged {
             aside: shown.aside,
             index: shown.index,
-            name: String::new(),
+            name,
             description: shown.description.clone(),
             spoiler: shown.spoiler,
         });
@@ -514,7 +602,7 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
     }
     body.push(tools.into());
     match &shown.drawn {
-        Some((handle, size)) => {
+        Some(Preview { handle, size, .. }) => {
             let scale = (ROOM.width / size.width)
                 .min(ROOM.height / size.height)
                 .min(1.0);
@@ -526,7 +614,10 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
                 handle: handle.clone(),
                 size: fitted,
                 tool: shown.tool,
-                crop: shown.crop().map(|crop| (crop.from, crop.to)),
+                crop: shown
+                    .crop()
+                    .filter(|_| shown.settled())
+                    .map(|crop| (crop.from, crop.to)),
                 ink: Color::from_rgb8(shown.colour[0], shown.colour[1], shown.colour[2]),
                 on_drawn: Box::new(|from, to| message(Event::Drawn(from, to))),
             });
@@ -847,24 +938,8 @@ mod tests {
         image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]))
             .save(&path)
             .expect("written");
-        let mut shown = Shown {
-            aside: false,
-            index: 0,
-            name: "red.png".into(),
-            spoiler: false,
-            description: String::new(),
-            small: Sheet::open(&path).map(Arc::new),
-            path,
-            drawn: None,
-            marks: Vec::new(),
-            turn: Turn::default(),
-            tool: Mark::Frame,
-            colour: COLOURS[0],
-            note: None,
-            saving: false,
-        };
-        shown.redraw();
-        let Some((Handle::Rgba { pixels, .. }, _)) = &shown.drawn else {
+        let small = Sheet::open(&path).expect("a picture");
+        let Handle::Rgba { pixels, .. } = Preview::of(&small, Turn::default(), &[]).handle else {
             panic!("not drawn");
         };
         assert_eq!(&pixels[..4], &[0, 0, 255, 255]);

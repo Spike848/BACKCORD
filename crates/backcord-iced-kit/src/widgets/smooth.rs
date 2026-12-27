@@ -20,7 +20,7 @@ use std::{
 };
 
 use iced::{
-    Element, Length, Point, Rectangle, Size, Vector,
+    Element, Length, Point, Rectangle, Size, Task, Vector,
     advanced::{
         Shell, layout, mouse,
         widget::{Id, Operation, operation},
@@ -93,6 +93,7 @@ pub fn scroll_view<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> ScrollView<
             across: false,
             anchored: false,
             held: None,
+            id: None,
         },
     }
 }
@@ -150,6 +151,8 @@ pub struct ScrollView<'a, M> {
 
 impl<'a, M> ScrollView<'a, M> {
     pub fn id(mut self, id: impl Into<Id>) -> Self {
+        let id = id.into();
+        self.smooth.id = Some(id.clone());
         self.inner = self.inner.id(id);
         self
     }
@@ -202,10 +205,48 @@ struct Smooth {
     /// Held down ([`held_scroll_view`]): the [`Floor`] told the height
     /// it's laid out at, which what it holds ([`Hold`]) reads.
     held: Option<Floor>,
+    /// The list's name, for [`glide_to`] to find it.
+    id: Option<Id>,
+}
+
+/// Has the list named `id` scroll to `to` from its start over a wheel
+/// notch's time (at once with Reduce Motion). From further than `near` off
+/// it jumps to that far first, so a list that builds only the rows round its
+/// view never shows a part without them.
+pub fn glide_to<M: Send + 'static>(id: impl Into<Id>, to: f32, near: f32) -> Task<M> {
+    iced::advanced::widget::operate(GlideTo {
+        id: id.into(),
+        to,
+        near,
+    })
+    .discard()
+}
+
+/// What [`glide_to`] tells the list; it goes on the next frame.
+struct GlideTo {
+    id: Id,
+    to: f32,
+    near: f32,
+}
+
+impl Operation for GlideTo {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn custom(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if id == Some(&self.id)
+            && let Some(state) = state.downcast_mut::<SmoothState>()
+        {
+            state.to = Some((self.to, self.near));
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct SmoothState {
+    /// Where [`glide_to`] sends it, from no further than that off.
+    to: Option<(f32, f32)>,
     flick: Flick,
     phases: Phases,
     shift: bool,
@@ -313,6 +354,33 @@ impl Smooth {
         }
     }
 
+    /// Starts it on its way to `to`, from `near` off at most.
+    fn glide<M>(
+        &self,
+        state: &mut SmoothState,
+        child: &mut Inner<'_, '_, M>,
+        (to, near): (f32, f32),
+        now: Instant,
+    ) {
+        let rooms = self.rooms(child);
+        let (room, part) = if self.across {
+            (rooms.x, state.part.x)
+        } else {
+            (rooms.y, state.part.y)
+        };
+        let along = |by: f32| {
+            if self.across {
+                Vector::new(by, 0.0)
+            } else {
+                Vector::new(0.0, by)
+            }
+        };
+        let left = to.clamp(0.0, room.max.max(0.0)) - room.offset - part;
+        let glides = left.clamp(-near, near);
+        self.move_by(&mut state.part, child, along(left - glides));
+        state.flick.glide(now, along(glides));
+    }
+
     /// A wheel event: to the list first while it moves under the
     /// fingers or the pointer stays where it scrolled, else to what it
     /// holds first, and to the list if nothing there took it.
@@ -409,6 +477,9 @@ impl<M> Hooks<M> for Smooth {
             }
             iced::Event::Window(window::Event::RedrawRequested(at)) => {
                 let now = frame_time(*at);
+                if let Some((to, near)) = state.to.take() {
+                    self.glide(state, child, (to, near), now);
+                }
                 if state.flick.moving() {
                     let flick = &mut state.flick;
                     let trace = frames::on();
@@ -454,6 +525,13 @@ impl<M> Hooks<M> for Smooth {
         DRAWN.set(None);
     }
 
+    /// One with a name can be sent somewhere ([`glide_to`]).
+    fn reach(&mut self, state: &mut SmoothState, bounds: Rectangle, operation: &mut dyn Operation) {
+        if let Some(id) = &self.id {
+            operation.custom(Some(id), bounds, state);
+        }
+    }
+
     /// Put somewhere (`scroll_to`, `snap_to`), the list stops its motion;
     /// moved by (`scroll_by`, rows measured above what's read), it keeps on.
     fn operate(
@@ -469,6 +547,7 @@ impl<M> Hooks<M> for Smooth {
             first: true,
         });
         if put {
+            state.to = None;
             state.flick.stop();
             state.part = Vector::ZERO;
         }
@@ -847,6 +926,54 @@ mod tests {
             );
             assert_eq!(floor.get(), height);
         }
+    }
+
+    /// Sent far down, the list jumps to near there and goes the rest over
+    /// some frames; with Reduce Motion it's there at once.
+    #[test]
+    fn a_list_sent_somewhere_glides_the_last_of_its_way() {
+        for still in [false, true] {
+            crate::widgets::motion::set_reduce_motion(still);
+            let named = scroll_view(column![Space::new().height(4000.0)].width(Length::Fill))
+                .id("sent")
+                .on_scroll(Message::Scrolled)
+                .width(300)
+                .height(400);
+            let mut state = SmoothState::default();
+            let mut sent = GlideTo {
+                id: Id::new("sent"),
+                to: 2000.0,
+                near: 300.0,
+            };
+            sent.custom(Some(&Id::new("other")), Rectangle::default(), &mut state);
+            assert_eq!(state.to, None, "another list");
+            sent.custom(Some(&Id::new("sent")), Rectangle::default(), &mut state);
+            assert_eq!(state.to, Some((2000.0, 300.0)));
+            assert_eq!(named.smooth.id, Some(Id::new("sent")));
+            // The way itself, as the frames take it.
+            let start = Instant::now();
+            let mut flick = Flick::default();
+            flick.glide(start, Vector::new(0.0, 300.0));
+            let mut offset = 1700.0;
+            let mut steps = 0;
+            for millis in (0..400).step_by(16) {
+                if !flick.moving() {
+                    break;
+                }
+                let rooms = Rooms {
+                    x: Room::default(),
+                    y: Room {
+                        offset,
+                        max: 3600.0,
+                    },
+                };
+                offset += flick.frame(start + Duration::from_millis(millis), rooms).y;
+                steps += 1;
+            }
+            assert!((offset - 2000.0).abs() < 0.01, "{offset}");
+            assert!(if still { steps == 1 } else { steps > 5 }, "{steps}");
+        }
+        crate::widgets::motion::set_reduce_motion(false);
     }
 
     #[test]

@@ -26,6 +26,41 @@ use crate::{
 /// Riley's message in the preview's #general.
 const RILEYS: &str = "Yep. I should be free after dinner.";
 
+/// I Remember You's dialog read its file on the window's thread at each look
+/// at it: it opens at once, and lists them as they come.
+#[test]
+fn i_remember_yous_dialog_waits_for_its_file_beside_the_window() {
+    use crate::settings::{Event, Extra, Section};
+    use backcord_core::backcord_discord::people_plus::{Memory, Remembered};
+    let (mut app, _folder) = preview();
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(&mut app);
+    let kept = || {
+        let person = Remembered {
+            name: "Marta Remembered".into(),
+            ..Remembered::default()
+        };
+        std::sync::Arc::new(Memory {
+            people: [("77".to_owned(), person)].into(),
+            ..Memory::default()
+        })
+    };
+    let settings = |app: &mut App, event| {
+        let _ = app.update(Message::Settings(event));
+    };
+    settings(&mut app, Event::Open(Section::Extras));
+    settings(&mut app, Event::Extra(Some(Extra::RememberYou)));
+    assert!(shows(&app, "Reading…"));
+    settings(&mut app, Event::Remembered(kept()));
+    assert!(shows(&app, "PEOPLE: 1"));
+    assert!(!shows(&app, "Reading…"));
+    // Come once it's closed, they aren't taken for the next opening's.
+    settings(&mut app, Event::Extra(None));
+    settings(&mut app, Event::Remembered(kept()));
+    settings(&mut app, Event::Extra(Some(Extra::RememberYou)));
+    assert!(shows(&app, "Reading…"));
+}
+
 /// One account's friend link goes as another is switched to.
 #[test]
 fn a_friend_link_is_its_accounts_alone() {
@@ -356,6 +391,37 @@ fn new_message_ticks_friends_for_a_group() {
         shows(&app, "Ann") && shows(&app, "Bea"),
         "those ticked stay"
     );
+}
+
+#[test]
+fn a_matrix_invitation_waits_on_the_requests() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        let template = (*state.rooms[0]).clone();
+        state.rooms.push(Arc::new(ChatRoom {
+            id: "!club:test".into(),
+            network: backcord_core::network::Network::Matrix,
+            name: "Club".into(),
+            direct: true,
+            request: true,
+            person: None,
+            category: discord::REQUESTS.into(),
+            preview: Some(Box::new(RequestPreview {
+                text: "@bea:test".into(),
+                ..Default::default()
+            })),
+            ..template
+        }));
+    });
+    dm_screen(&mut app, DmScreen::Requests);
+    for words in ["Club", "Invited you to join", "@bea:test"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    change(&mut app, |state| state.selected = Some("!club:test".into()));
+    for words in ["You're invited to Club", "Accept", "Decline"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert!(!shows(&app, "Ignore"), "declining is seen");
 }
 
 #[test]

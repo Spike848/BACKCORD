@@ -194,6 +194,13 @@ pub struct EmojiPage {
     /// Requests sent whose answers haven't come: the list waits for the
     /// last, so one answer doesn't undo another's change.
     pending: usize,
+    /// The list Discord sent last, to go back to when it refuses a change
+    /// and sends no list with it.
+    known: Vec<ServerEmoji>,
+    /// `known` lacks a change that went through, whose list didn't come.
+    stale: bool,
+    /// The list alone is being asked for, as `stale` had it.
+    asking: bool,
     /// The snapshot's emoji when the list came: a new list means
     /// GUILD_EMOJIS_UPDATE, and the page asks again, as Discord's does.
     #[cfg(feature = "discord")]
@@ -203,11 +210,14 @@ pub struct EmojiPage {
 impl EmojiPage {
     pub fn new(emojis: Vec<ServerEmoji>, settings: GuildSettings) -> Self {
         Self {
+            known: emojis.clone(),
             emojis,
             settings,
             upload: None,
             held: None,
             pending: 0,
+            stale: false,
+            asking: false,
             #[cfg(feature = "discord")]
             seen: None,
         }
@@ -246,6 +256,9 @@ impl EmojiPage {
     /// else than the upload was waited for, which the page says.
     pub(super) fn stopped(&mut self) -> bool {
         let mut waited = std::mem::take(&mut self.pending) > 0;
+        // What was asked may have gone through.
+        self.stale |= waited;
+        self.asking = false;
         if let Some(held) = self.held.take() {
             held.put_back(&mut self.emojis);
             waited = true;
@@ -260,13 +273,35 @@ impl EmojiPage {
         }
     }
 
-    /// A list Discord sent, unless more answers are still to come.
-    fn answered(&mut self, emojis: Option<Vec<ServerEmoji>>) {
+    /// Discord answered a request, with the list as it then stood or
+    /// without, `refused` or not. The page shows the last list once no
+    /// answer is to come, so a change refused goes back: no event comes for
+    /// it. Whether the list is to be asked for again: a change went through
+    /// that no list has yet, and nothing goes back meanwhile.
+    fn answered(&mut self, refused: bool, emojis: Option<Vec<ServerEmoji>>) -> bool {
         self.pending = self.pending.saturating_sub(1);
-        if let Some(mut emojis) = emojis.filter(|_| self.pending == 0) {
-            HeldDelete::keep_out(&mut self.held, &mut emojis, |a, b| a.id == b.id);
-            self.emojis = emojis;
+        // Asked with nothing else on its way, so the first answer is its.
+        let asked = std::mem::take(&mut self.asking);
+        match emojis {
+            Some(emojis) => {
+                self.known = emojis;
+                self.stale = false;
+            }
+            None => self.stale |= !refused,
         }
+        if self.pending > 0 {
+            return false;
+        }
+        if self.stale {
+            // Once: with no list again, the next change asks.
+            self.asking = !asked;
+            self.pending += usize::from(self.asking);
+            return self.asking;
+        }
+        let mut emojis = self.known.clone();
+        HeldDelete::keep_out(&mut self.held, &mut emojis, |a, b| a.id == b.id);
+        self.emojis = emojis;
+        false
     }
 }
 
@@ -323,6 +358,10 @@ pub struct StickersPage {
     /// The sticker deleted last, while Undo can put it back.
     pub held: Option<HeldDelete<ServerSticker>>,
     pending: usize,
+    /// As `EmojiPage`'s.
+    known: Vec<ServerSticker>,
+    stale: bool,
+    asking: bool,
 }
 
 /// A boost level's card on Stickers: the stickers in its slots, how many
@@ -340,11 +379,14 @@ pub struct StickerCard<'a> {
 impl StickersPage {
     pub fn new(stickers: Vec<ServerSticker>, settings: GuildSettings) -> Self {
         Self {
+            known: stickers.clone(),
             stickers,
             settings,
             draft: None,
             held: None,
             pending: 0,
+            stale: false,
+            asking: false,
         }
     }
 
@@ -427,6 +469,8 @@ impl StickersPage {
     /// As `EmojiPage::stopped`, for a sticker's form.
     pub(super) fn stopped(&mut self) -> bool {
         let mut waited = std::mem::take(&mut self.pending) > 0;
+        self.stale |= waited;
+        self.asking = false;
         if let Some(held) = self.held.take() {
             held.put_back(&mut self.stickers);
             waited = true;
@@ -441,16 +485,41 @@ impl StickersPage {
         }
     }
 
-    fn answered(&mut self, stickers: Option<Vec<ServerSticker>>) {
+    /// As `EmojiPage::answered`.
+    fn answered(&mut self, refused: bool, stickers: Option<Vec<ServerSticker>>) -> bool {
         self.pending = self.pending.saturating_sub(1);
-        if let Some(stickers) = stickers.filter(|_| self.pending == 0) {
-            self.follow(stickers);
+        let asked = std::mem::take(&mut self.asking);
+        match stickers {
+            Some(stickers) => self.know(stickers),
+            None => self.stale |= !refused,
         }
+        if self.pending > 0 {
+            return false;
+        }
+        if self.stale {
+            self.asking = !asked;
+            self.pending += usize::from(self.asking);
+            return self.asking;
+        }
+        self.show_known();
+        false
     }
 
-    /// A new list, keeping who uploaded each sticker it already knew:
+    /// A new list, shown at once.
+    pub(super) fn follow(&mut self, stickers: Vec<ServerSticker>) {
+        self.know(stickers);
+        self.show_known();
+    }
+
+    fn show_known(&mut self) {
+        let mut stickers = self.known.clone();
+        HeldDelete::keep_out(&mut self.held, &mut stickers, |a, b| a.id == b.id);
+        self.stickers = stickers;
+    }
+
+    /// Notes a new list, keeping who uploaded each sticker it already knew:
     /// GUILD_STICKERS_UPDATE doesn't say.
-    pub(super) fn follow(&mut self, mut stickers: Vec<ServerSticker>) {
+    fn know(&mut self, mut stickers: Vec<ServerSticker>) {
         for sticker in stickers
             .iter_mut()
             .filter(|sticker| sticker.user_id.is_none())
@@ -459,14 +528,15 @@ impl StickersPage {
                 .stickers
                 .iter()
                 .chain(self.held.as_ref().map(|held| &held.item))
+                .chain(&self.known)
                 .find(|known| known.id == sticker.id);
             if let Some(known) = known {
                 sticker.user_id = known.user_id.clone();
                 sticker.user = known.user.clone();
             }
         }
-        HeldDelete::keep_out(&mut self.held, &mut stickers, |a, b| a.id == b.id);
-        self.stickers = stickers;
+        self.known = stickers;
+        self.stale = false;
     }
 }
 
@@ -682,18 +752,18 @@ impl Application {
         upload: bool,
         result: Result<(), String>,
         emojis: Option<Vec<ServerEmoji>>,
-    ) {
+    ) -> Vec<Effect> {
         if self.settings_server().as_deref() != Some(&server) || self.emoji_page().is_none() {
             // What was sent as the page was left has nowhere else to say it.
             self.refused_after_leaving(result);
-            return;
+            return vec![];
         }
         #[cfg(feature = "discord")]
         let seen = self
             .discord_place(&server)
             .map(|(known, _, _)| known.emojis.clone());
         let Some(page) = self.emoji_page() else {
-            return;
+            return vec![];
         };
         // One that went through leaves an earlier refusal shown.
         let mut error = None;
@@ -701,7 +771,7 @@ impl Application {
         if emojis.is_some() {
             page.seen = seen;
         }
-        page.answered(emojis);
+        let again = page.answered(result.is_err(), emojis);
         match (upload, result) {
             (true, Ok(())) => page.upload = None,
             (true, Err(why)) => {
@@ -717,6 +787,13 @@ impl Application {
         {
             settings.error = error;
         }
+        if !again {
+            return vec![];
+        }
+        vec![Effect::Backend(Command::Discord(DiscordCommand::Emoji {
+            server,
+            action: EmojiAction::Reload,
+        }))]
     }
 
     /// Something done on Stickers.
@@ -860,16 +937,16 @@ impl Application {
         form: bool,
         result: Result<(), String>,
         stickers: Option<Vec<ServerSticker>>,
-    ) {
+    ) -> Vec<Effect> {
         if self.settings_server().as_deref() != Some(&server) || self.stickers_page().is_none() {
             self.refused_after_leaving(result);
-            return;
+            return vec![];
         }
         let Some(page) = self.stickers_page() else {
-            return;
+            return vec![];
         };
         let mut error = None;
-        page.answered(stickers);
+        let again = page.answered(result.is_err(), stickers);
         match (form, result) {
             (true, Ok(())) => page.draft = None,
             (true, Err(why)) => {
@@ -885,6 +962,15 @@ impl Application {
         {
             settings.error = error;
         }
+        if !again {
+            return vec![];
+        }
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::Stickers {
+                server,
+                action: Box::new(StickerAction::Reload),
+            },
+        ))]
     }
 
     /// Why Discord refused a change whose page was left meanwhile, as a

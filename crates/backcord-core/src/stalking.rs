@@ -1336,7 +1336,7 @@ fn seal_before() {
     let Some(root) = backcord_discord::cache::stalking_folder().filter(|root| root.is_dir()) else {
         return;
     };
-    std::thread::spawn(move || {
+    backcord_discord::threads::on_its_own("backcord-stalk-seal", move || {
         if let Some(key) = LogKey::kept()
             && seal_plain_logs(&root, &key) > 0
         {
@@ -1437,7 +1437,7 @@ fn keep(out: Out) {
     let mut writer = lock(&WRITER);
     let sender = writer.get_or_insert_with(|| {
         let (sender, written) = mpsc::channel::<(PathBuf, Entry, Working)>();
-        std::thread::spawn(move || {
+        backcord_discord::threads::on_its_own("backcord-stalk-log", move || {
             static NO_KEY: Once = Once::new();
             // Each counts as written once its turn here ends.
             for (folder, entry, _writing) in written {

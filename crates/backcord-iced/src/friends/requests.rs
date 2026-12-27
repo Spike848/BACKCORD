@@ -6,6 +6,7 @@ use crate::widgets::scroll_view;
 use backcord_core::{
     chat::{ChatRoom, RequestPreview},
     discord,
+    network::Network,
 };
 use iced::{
     Alignment, Color, Element, Length, Padding,
@@ -75,7 +76,8 @@ pub(super) fn request_rows(
     };
     let with_room = |row: &mut Request<'_>, room: &ChatRoom| {
         row.unread = room.unread > 0;
-        if let Some(preview) = &room.preview {
+        // Matrix doesn't say when an invitation came.
+        if let Some(preview) = room.preview.as_ref().filter(|preview| preview.at > 0) {
             let seconds = preview.at / 1000;
             let today = backcord_core::clock::date(backcord_core::clock::now_ms() / 1000);
             row.time = if backcord_core::clock::date(seconds) == today {
@@ -256,7 +258,11 @@ pub(super) fn request_item<'a>(
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let messaged = request.room.is_some();
+    let invited = request
+        .room
+        .is_some_and(|room| Network::of(room) == Network::Matrix);
     let about = match (spam, request.friend, messaged) {
+        _ if invited => backcord_iced_kit::i18n::tr("Invited you to join"),
         (true, _, _) => backcord_iced_kit::i18n::tr("Maybe spam"),
         (_, Some(true), true) => {
             backcord_iced_kit::i18n::tr("Sent you a friend request and a message")
@@ -425,7 +431,7 @@ pub(super) fn request_message<'a>(
         };
     let mut end = row![].spacing(6).align_y(Alignment::Center);
     if unread {
-        let (accent, on_accent) = (theme.accent, theme.on_accent);
+        let (accent, on_accent) = (theme.accent, theme.accent_ink());
         end = end.push(
             container(
                 text(backcord_iced_kit::i18n::tr("New"))

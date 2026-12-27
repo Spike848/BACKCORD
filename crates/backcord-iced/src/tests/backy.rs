@@ -256,7 +256,7 @@ fn purge_selected_keeps_what_is_protected_and_deletes_the_rest() {
         ["1", "4"],
         "a protected DM user's message stays"
     );
-    assert!(shows(&app, "1 protected messages were left out."));
+    assert!(shows(&app, "1 protected message was left out."));
     let picked = &app.win.settings.get().unwrap().backy.selected;
     assert_eq!(
         picked.iter().collect::<Vec<_>>(),
@@ -505,7 +505,7 @@ fn presence_lab_follows_people_known_and_keeps_their_sessions_here() {
     let manual = found[0].id;
     lab(&mut app, Lab::Query(String::new()));
     lab(&mut app, Lab::RemoveSession(manual));
-    assert!(shows(&app, "1 sessions in 14 days"), "its Remove");
+    assert!(shows(&app, "1 session in 14 days"), "its Remove");
     assert!(app.client.sent.is_empty(), "Discord is asked nothing");
     // The avatars shown are asked for as the member lists' are.
     let pictures = crate::backy::pictures(&app);
@@ -616,7 +616,7 @@ fn mutual_scanner_lists_cached_members_with_mutuals_and_asks_discord_nothing() {
     let ran = runs.len();
     backy(&mut app, Event::Mutual(Mutual::Tab(1)));
     assert!(shows(&app, "Run history"));
-    assert!(shows(&app, "1 matches"));
+    assert!(shows(&app, "1 match"));
 
     // A profile that comes, Gus's here, fills the matches in by itself,
     // with no run kept and nothing more asked.
@@ -638,7 +638,7 @@ fn mutual_scanner_lists_cached_members_with_mutuals_and_asks_discord_nothing() {
     );
     backy(&mut app, Event::Mutual(Mutual::Tab(2)));
     assert!(shows(&app, "Profile cache"));
-    assert!(shows(&app, "0 servers · 1 mutual friends"));
+    assert!(shows(&app, "0 servers · 1 mutual friend"));
 
     // Load profile: that one person's profile opens and is fetched, the
     // only request, made by the click.

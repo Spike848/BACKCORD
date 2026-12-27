@@ -23,6 +23,149 @@ fn a_deleted_thread_moves_where_the_next_archived_page_starts() {
     assert!(!list.loading && list.archived.len() == 1);
 }
 
+/// A thread of a loaded page that opened again since isn't among the
+/// archived ones Discord counts: the next page starts one earlier, or it
+/// would skip one.
+#[test]
+fn a_thread_opened_again_moves_where_the_next_archived_page_starts() {
+    let listed = |id: &str, archived: bool| chat::ListedThread {
+        room: id.into(),
+        archived,
+        ..Default::default()
+    };
+    let (mut list, _) = ThreadList::open("discord:10:11".into(), true);
+    let page = vec![listed("40", true), listed("41", true)];
+    list.came(None, 0, Ok((page, true)));
+    // One closed since, or never loaded, changes nothing.
+    list.reopened(&[listed("41", true), listed("50", false)]);
+    assert_eq!((list.next, list.archived.len()), (25, 2));
+    list.reopened(&[listed("40", false)]);
+    assert_eq!((list.next, list.archived.len()), (24, 1));
+    list.reopened(&[listed("40", false)]);
+    assert_eq!(list.next, 24, "once");
+}
+
+/// A closed thread can't be joined as it is: it opens first, where this
+/// account may open it.
+#[test]
+#[cfg(feature = "discord")]
+fn joining_a_closed_thread_opens_it_first() {
+    let mut app = discord_server();
+    // The thread is open on screen, where this account isn't in it.
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    snapshot.viewing = vec!["30".into()];
+    app.apply(discord_event(snapshot));
+    let reopens = |app: &mut Application, archived: bool, locked: bool| {
+        change_server(app, |server| {
+            server.put_thread(&serde_json::json!({
+                "id": "30", "type": 11, "name": "Plans", "parent_id": "11",
+                "guild_id": "10", "last_message_id": "30",
+                "thread_metadata": {"archived": archived, "locked": locked},
+            }));
+            for channel in &mut server.threads {
+                channel.thread.as_mut().unwrap().joined = false;
+            }
+        });
+        let effects = app.dispatch(Action::JoinThread {
+            room: "discord:10:30".into(),
+            join: true,
+            location: "Context Menu",
+        });
+        match effects.as_slice() {
+            [
+                Effect::Backend(Command::Discord(DiscordCommand::JoinThread {
+                    join: true,
+                    reopen,
+                    ..
+                })),
+            ] => *reopen,
+            _ => panic!("expected the join command"),
+        }
+    };
+    assert!(!reopens(&mut app, false, false));
+    assert!(reopens(&mut app, true, false));
+    // Locked too, only a moderator may open it: Discord says why not.
+    assert!(!reopens(&mut app, true, true));
+    change_server(&mut app, |server| server.owner_id = Some("1".into()));
+    assert!(reopens(&mut app, true, true));
+}
+
+/// Nobody leaves a closed thread: Discord isn't asked in vain, nor the
+/// thread opened again for everyone, and why is said.
+#[test]
+#[cfg(feature = "discord")]
+fn leaving_a_closed_thread_says_why_it_cant() {
+    let mut app = discord_server();
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    snapshot.viewing = vec!["30".into()];
+    app.apply(discord_event(snapshot));
+    let leave = |app: &mut Application, archived: bool| {
+        change_server(app, |server| {
+            server.put_thread(&serde_json::json!({
+                "id": "30", "type": 11, "name": "Plans", "parent_id": "11",
+                "guild_id": "10", "last_message_id": "30",
+                "thread_metadata": {"archived": archived, "locked": false},
+            }));
+            for channel in &mut server.threads {
+                channel.thread.as_mut().unwrap().joined = true;
+            }
+        });
+        app.dispatch(Action::JoinThread {
+            room: "discord:10:30".into(),
+            join: false,
+            location: "Context Menu",
+        })
+    };
+    assert_eq!(leave(&mut app, false).len(), 1);
+    assert_eq!(app.state.notice, None);
+    assert!(leave(&mut app, true).is_empty());
+    let said = app.state.notice.as_deref().unwrap();
+    assert!(said.starts_with("This thread is closed"), "{said}");
+}
+
+/// A search's results go on past Discord's first 25, a page at a time.
+#[test]
+fn a_search_of_threads_loads_its_further_pages() {
+    let listed = |id: &str| chat::ListedThread {
+        room: id.into(),
+        ..Default::default()
+    };
+    let (mut list, _) = ThreadList::open("discord:10:11".into(), true);
+    let book = || Some("book".to_owned());
+    list.search("book".into());
+    assert!(!list.wants_more(), "its first page is on its way");
+    list.came(book(), 0, Ok((vec![listed("40"), listed("41")], true)));
+    let asks = |list: &mut ThreadList, from: u32| {
+        assert!(matches!(
+            list.more().as_slice(),
+            [Effect::Backend(Command::Discord(DiscordCommand::Threads { query: Some(query), offset, .. }))]
+                if query == "book" && *offset == from
+        ));
+    };
+    let rooms = |list: &ThreadList| -> Vec<String> {
+        let search = list.search.as_ref().unwrap();
+        let found = search.found.as_ref().unwrap().as_ref().unwrap();
+        found.iter().map(|thread| thread.room.clone()).collect()
+    };
+    asks(&mut list, 25);
+    assert!(list.page_coming() && list.more().is_empty(), "once");
+    // Failed, what was found stays, and it can be asked for again.
+    list.came(book(), 25, Err("no".into()));
+    assert_eq!(list.page_error().map(String::as_str), Some("no"));
+    assert_eq!(rooms(&list), ["40", "41"]);
+    asks(&mut list, 25);
+    list.came(book(), 25, Ok((vec![listed("41"), listed("42")], true)));
+    assert_eq!(rooms(&list), ["40", "41", "42"], "each once");
+    // One deleted moves where the next page starts.
+    list.forget("40");
+    asks(&mut list, 49);
+    list.stopped();
+    assert!(!list.page_coming() && list.wants_more());
+    asks(&mut list, 49);
+    list.came(book(), 49, Ok((vec![], false)));
+    assert!(list.more().is_empty(), "none left");
+}
+
 /// A first page of archived threads that failed can be asked for again.
 #[test]
 fn a_failed_first_page_of_threads_is_asked_for_again() {
@@ -111,6 +254,7 @@ fn discord_threads_open_once_listed() {
         [Effect::Backend(Command::Discord(DiscordCommand::JoinThread {
             room,
             join: true,
+            reopen: false,
             location: "Context Menu",
         }))] if room == "discord:10:30"
     ));
@@ -1207,6 +1351,70 @@ fn a_forum_opened_again_takes_no_answer_of_its_earlier_visit() {
     assert_eq!(asked(&app.apply(answer(&first))), Some(next));
 }
 
+/// What a forum's posts are gathered from tells of each change to them,
+/// and of nothing else: the window gathers thousands only then.
+#[test]
+#[cfg(feature = "discord")]
+fn a_forum_is_seen_to_change_only_as_its_posts_do() {
+    use backcord_discord::{
+        ready::{self, permission},
+        service::{Snapshot, Status},
+    };
+    let server = |id: &str, forum: &str| {
+        ready::server(&serde_json::json!({
+            "id": id, "owner_id": "99", "properties": {"name": "Test"},
+            "roles": [{"id": id, "name": "@everyone", "position": 0, "permissions":
+                (permission::VIEW_CHANNEL | permission::READ_MESSAGE_HISTORY).to_string()}],
+            "channels": [{"id": forum, "type": 15, "name": "ideas", "position": 1}],
+            "threads": [],
+        }))
+        .unwrap()
+    };
+    let marked =
+        |server| MarkedServer::marked(server, ServerMarks::default(), |_| ChannelMarks::default());
+    let mut app = Application::default();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        servers: vec![marked(server("10", "15")), marked(server("20", "25"))],
+        ..Default::default()
+    }));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom("discord:10:15".into()));
+    let seen = app.forum_seen();
+    assert!(seen.is_some());
+    assert_eq!(app.forum_seen(), seen);
+    // Another server's news is none of it.
+    let mut snapshot = Snapshot::clone(app.discord.as_ref().unwrap());
+    Arc::make_mut(&mut snapshot.servers[1].server).name = "Other".into();
+    app.apply(discord_event(snapshot));
+    assert_eq!(app.forum_seen(), seen);
+    // A post made in this one is.
+    change_server(&mut app, |server| {
+        server.put_thread(&serde_json::json!({
+            "id": "45", "type": 11, "name": "Dark mode", "parent_id": "15",
+            "guild_id": "10", "last_message_id": "45",
+            "thread_metadata": {"archived": false, "locked": false},
+        }));
+    });
+    let made = app.forum_seen();
+    assert_ne!(made, seen);
+    // So are its first messages, a search and the content filters.
+    let room = "discord:10:15".to_owned();
+    app.apply(Event::Posts {
+        room,
+        posts: vec!["discord:10:45".into()],
+        result: Ok(vec![("discord:10:45".into(), None)]),
+    });
+    let came = app.forum_seen();
+    assert_ne!(came, made);
+    app.dispatch(Action::SearchPosts("dark".into()));
+    let searched = app.forum_seen();
+    assert_ne!(searched, came);
+    let _ = Arc::make_mut(&mut app.state.discord_privacy);
+    assert_ne!(app.forum_seen(), searched);
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn a_forums_header_sorts_filters_and_lays_out_its_posts_and_edits_its_tags() {
@@ -1294,6 +1502,23 @@ fn a_forums_header_sorts_filters_and_lays_out_its_posts_and_edits_its_tags() {
     assert_eq!(names(&app), ["Oldest"]);
     app.dispatch(Action::ForumView(ForumViewChange::ClearTags));
     assert_eq!(names(&app).len(), 3);
+    // One chosen, then deleted by a moderator, hides no post: its button
+    // went with it.
+    app.dispatch(Action::ForumView(ForumViewChange::Tag("8".into())));
+    assert_eq!(names(&app), ["Middle"]);
+    change_server(&mut app, |server| {
+        let forum = server
+            .text_channels
+            .iter_mut()
+            .find(|channel| channel.id == "15")
+            .and_then(|channel| channel.forum.as_mut())
+            .unwrap();
+        forum.tags.retain(|tag| tag.id != "8");
+    });
+    assert_eq!(names(&app).len(), 3);
+    assert!(!app.forum_posts().unwrap().filtered);
+    app.dispatch(Action::ForumView(ForumViewChange::ClearTags));
+    app.apply(snapshot(true));
 
     // Edit Tags starts from the forum's, emoji and all.
     assert!(app.may_edit_forum_tags("discord:10:15"));

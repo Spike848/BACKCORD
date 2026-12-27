@@ -129,6 +129,7 @@ fn a_moderator_starts_edits_and_ends_the_stage() {
         })
     );
     app.apply(Event::StageChanged {
+        room: HALL.into(),
         change: StageChange::Start {
             topic: "Town news".into(),
             notify: false,
@@ -138,7 +139,9 @@ fn a_moderator_starts_edits_and_ends_the_stage() {
     let editor = app.state.stage.editor.as_ref().unwrap();
     assert_eq!(editor.error.as_deref(), Some("Missing Permissions"));
     assert!(!editor.busy);
+    assert!(stage(&mut app, StageInput::SaveTopic).is_some(), "again");
     app.apply(Event::StageChanged {
+        room: HALL.into(),
         change: StageChange::Start {
             topic: "Town news".into(),
             notify: false,
@@ -156,6 +159,8 @@ fn a_moderator_starts_edits_and_ends_the_stage() {
         "x".repeat(200),
     )));
     assert_eq!(app.state.stage.editor.as_ref().unwrap().topic.len(), 120);
+    assert!(stage(&mut app, StageInput::End).is_none(), "it asks first");
+    stage(&mut app, StageInput::AskEnd(true));
     assert_eq!(stage(&mut app, StageInput::End), Some(StageChange::End));
     assert_eq!(
         stage(&mut app, StageInput::Invite("2".into())),
@@ -167,6 +172,7 @@ fn a_moderator_starts_edits_and_ends_the_stage() {
     );
     // Another change Discord refused is said until dismissed.
     app.apply(Event::StageChanged {
+        room: HALL.into(),
         change: StageChange::End,
         result: Err("Unknown Stage Instance".into()),
     });
@@ -202,6 +208,178 @@ fn a_topic_written_as_the_stage_goes_live_changes_it() {
 fn a_moderator_in_the_audience_steps_up_without_asking() {
     let mut app = on_stage(Some("News"), true, true, false);
     assert_eq!(stage(&mut app, StageInput::Speak), Some(StageChange::Speak));
+}
+
+/// Ending asks first, and a change Discord hasn't answered isn't sent again.
+#[test]
+fn ending_asks_and_nothing_is_sent_twice() {
+    let mut app = on_stage(Some("News"), true, false, false);
+    assert!(stage(&mut app, StageInput::AskEnd(true)).is_none());
+    assert!(app.state.stage.ending && app.state.dialog_open());
+    assert!(stage(&mut app, StageInput::AskEnd(false)).is_none());
+    assert!(!app.state.stage.ending);
+    stage(&mut app, StageInput::AskEnd(true));
+    assert_eq!(stage(&mut app, StageInput::End), Some(StageChange::End));
+    assert!(!app.state.stage.ending);
+    stage(&mut app, StageInput::AskEnd(true));
+    assert!(stage(&mut app, StageInput::End).is_none(), "on its way");
+    app.apply(Event::StageChanged {
+        room: HALL.into(),
+        change: StageChange::End,
+        result: Err("no".into()),
+    });
+    stage(&mut app, StageInput::AskEnd(true));
+    assert_eq!(stage(&mut app, StageInput::End), Some(StageChange::End));
+    app.apply(Event::StageChanged {
+        room: HALL.into(),
+        change: StageChange::End,
+        result: Ok(()),
+    });
+    assert!(app.state.stage.waiting.is_empty());
+
+    // Someone else ended it while it asked.
+    stage(&mut app, StageInput::AskEnd(true));
+    change_server(&mut app, |server| server.stages.clear());
+    assert!(!app.state.stage.ending);
+    // The backend stopping answers nothing more.
+    let mut app = on_stage(Some("News"), true, false, false);
+    stage(&mut app, StageInput::AskEnd(true));
+    assert!(stage(&mut app, StageInput::End).is_some());
+    app.stopped();
+    assert!(app.state.stage.waiting.is_empty());
+    // Not a moderator, or nothing live: no question.
+    let mut app = on_stage(Some("News"), false, false, false);
+    stage(&mut app, StageInput::AskEnd(true));
+    assert!(!app.state.stage.ending);
+}
+
+/// Moved to another stage by someone, what was open and asked on the first
+/// goes: its question ends nothing there, its topic isn't saved there, and
+/// its late answers say nothing there.
+#[test]
+fn moved_to_another_stage_nothing_of_the_first_stays() {
+    const OTHER: &str = "discord:10:77";
+    let mut app = on_stage(Some("News"), true, false, false);
+    change_server(&mut app, |server| {
+        let mut other = server.voice_channels[0].clone();
+        other.id = "77".into();
+        server.voice_channels.push(other);
+        server.stages.push(backcord_discord::ready::StageInstance {
+            id: "91".into(),
+            channel: "77".into(),
+            topic: "Music".into(),
+        });
+    });
+    let go = |app: &mut Application, room: &str| {
+        let mut voice = app.state.voice.clone();
+        voice.room = Some(room.into());
+        app.apply(Event::Voice(voice));
+        assert_eq!(app.call_stage().unwrap().room, room);
+    };
+    let hand = StageChange::Invite("2".into());
+    assert!(stage(&mut app, StageInput::Invite("2".into())).is_some());
+    stage(&mut app, StageInput::EditTopic(true));
+    stage(&mut app, StageInput::WriteTopic("Mine".into()));
+    assert!(stage(&mut app, StageInput::SaveTopic).is_some());
+    stage(&mut app, StageInput::AskEnd(true));
+    app.state.stage.error = Some("no".into());
+
+    go(&mut app, OTHER);
+    let kept = &app.state.stage;
+    assert!(kept.editor.is_none() && !kept.ending);
+    assert!(kept.waiting.is_empty() && kept.error.is_none());
+    for late in [StageInput::End, StageInput::SaveTopic] {
+        assert!(app.dispatch(Action::StageChannel(late)).is_empty());
+    }
+
+    // The same asked on this one waits for its own answer.
+    let asked = app.dispatch(Action::StageChannel(StageInput::Invite("2".into())));
+    assert_eq!(asked.len(), 1);
+    app.dispatch(Action::StageChannel(StageInput::EditTopic(true)));
+    let answer = |app: &mut Application, room: &str, change: StageChange, ok: bool| {
+        app.apply(Event::StageChanged {
+            room: room.into(),
+            change,
+            result: if ok { Ok(()) } else { Err("late".into()) },
+        });
+    };
+    answer(&mut app, HALL, hand.clone(), false);
+    answer(&mut app, HALL, StageChange::Topic("Mine".into()), true);
+    let kept = &app.state.stage;
+    assert!(kept.error.is_none() && kept.editor.is_some());
+    assert_eq!(kept.waiting, std::slice::from_ref(&hand));
+    answer(&mut app, OTHER, hand, false);
+    assert_eq!(app.state.stage.error.as_deref(), Some("late"));
+    assert!(app.state.stage.waiting.is_empty());
+
+    // Back on the first, an answer from before says nothing either.
+    go(&mut app, HALL);
+    stage(&mut app, StageInput::EditTopic(true));
+    answer(&mut app, HALL, StageChange::Topic("Mine".into()), true);
+    assert!(app.state.stage.editor.is_some());
+}
+
+/// Someone's menu on the stage: a listener may be invited to speak and a
+/// speaker moved to the audience, by a moderator; this account's own offers
+/// it the audience as it speaks. One invited listens until they say yes.
+#[test]
+fn a_menu_on_the_stage_invites_and_moves() {
+    use crate::application::MenuChoice::{InviteToSpeak, MoveToAudience};
+    let mut app = on_stage(Some("News"), true, false, false);
+    let mut bo = app.state.voice.participants[0].clone();
+    (bo.id, bo.person, bo.user) = ("2".into(), "2".into(), "Bo".into());
+    (bo.local, bo.audience) = (false, true);
+    app.state.voice.participants.push(bo);
+    assert_eq!(app.stage_choice(HALL, "2"), Some(InviteToSpeak));
+    assert_eq!(app.stage_choice(HALL, "1"), Some(MoveToAudience));
+    assert_eq!(app.stage_choice("discord:10:11", "2"), None, "elsewhere");
+    let bo = &mut app.state.voice.participants[1];
+    (bo.audience, bo.requested_to_speak) = (false, Some(1));
+    assert!(bo.invited() && bo.listens());
+    assert_eq!(app.stage_choice(HALL, "2"), Some(MoveToAudience));
+
+    let mut app = on_stage(Some("News"), false, true, false);
+    assert_eq!(app.stage_choice(HALL, "1"), None, "already listening");
+    let mut bo = app.state.voice.participants[0].clone();
+    (bo.id, bo.local) = ("2".into(), false);
+    app.state.voice.participants.push(bo);
+    assert_eq!(app.stage_choice(HALL, "2"), None, "no moderator");
+}
+
+/// Only speakers start a camera or a stream on a stage; whoever isn't on it
+/// yet is in its audience.
+#[test]
+fn the_audience_starts_no_video() {
+    use crate::voice::Command as Voice;
+    let mut app = on_stage(Some("News"), true, true, false);
+    assert!(app.stage_video_refused().is_some());
+    assert!(app.dispatch(Action::Voice(Voice::Video(true))).is_empty());
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Only speakers can share video on a Stage.")
+    );
+    app.state.voice.participants.clear();
+    assert_eq!(
+        app.call_stage().unwrap().role,
+        StageRole::Audience { hand: false }
+    );
+    let app = on_stage(Some("News"), true, false, false);
+    assert!(app.stage_video_refused().is_none(), "a speaker");
+}
+
+/// The channel list's top says of a live stage, but not of the one the call
+/// is on.
+#[test]
+fn a_live_stage_elsewhere_is_told() {
+    let mut app = on_stage(Some("News"), true, true, false);
+    assert_eq!(app.stage_to_hear("discord:10"), None, "on it");
+    app.state.voice = voice::State::default();
+    assert_eq!(
+        app.stage_to_hear("discord:10"),
+        Some((HALL.to_owned(), "News".to_owned()))
+    );
+    change_server(&mut app, |server| server.stages.clear());
+    assert_eq!(app.stage_to_hear("discord:10"), None);
 }
 
 /// Starting tells @everyone when asked; a moderator lets @everyone ask to
@@ -283,6 +461,18 @@ fn the_topics_dialog_goes_with_the_stage_and_the_call() {
     assert!(app.state.stage.editor.is_some(), "still starting one");
     app.apply(Event::Voice(voice::State::default()));
     assert!(app.state.stage.editor.is_none() && app.state.stage.error.is_none());
+}
+
+#[test]
+fn the_backend_stopping_lets_the_topic_be_saved_again() {
+    let mut app = on_stage(None, true, false, false);
+    app.dispatch(Action::StageChannel(StageInput::EditTopic(true)));
+    app.dispatch(Action::StageChannel(StageInput::WriteTopic("News".into())));
+    assert!(stage(&mut app, StageInput::SaveTopic).is_some());
+    app.stopped();
+    let editor = app.state.stage.editor.as_ref().unwrap();
+    assert!(editor.ready() && editor.topic == "News");
+    assert_eq!(editor.error.as_deref(), Some(STOPPED));
 }
 
 #[test]

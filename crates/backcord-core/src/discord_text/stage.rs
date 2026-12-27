@@ -19,6 +19,7 @@ pub(super) fn command(
     let (Ok(discord), Some((guild, channel))) = (discord, discord::parse_room(&room)) else {
         let why = discord.err().unwrap_or(NOT_DISCORD).to_owned();
         let _ = events.send(Event::StageChanged {
+            room,
             change,
             result: Err(why),
         });
@@ -59,7 +60,11 @@ pub(super) fn command(
         if let Err(error) = &result {
             tracing::info!(error, ?change, "Discord kept the stage as it was");
         }
-        let _ = events.send(Event::StageChanged { change, result });
+        let _ = events.send(Event::StageChanged {
+            room,
+            change,
+            result,
+        });
     });
     None
 }

@@ -246,7 +246,7 @@ pub enum ShareEvent {
 pub(super) fn list_sources(count: u64) -> Task<Message> {
     Task::done(()).then(move |()| {
         let (sender, receiver) = iced::futures::channel::oneshot::channel();
-        std::thread::spawn(move || {
+        backcord_core::backcord_discord::threads::on_its_own("backcord-share-list", move || {
             sender.send(backcord_core::stream_worker::shareable()).ok();
         });
         Task::perform(receiver, move |listed| {
@@ -287,7 +287,7 @@ fn glance(ids: Vec<u64>, windows: Vec<u64>) -> Task<Message> {
     // The worker starts as the task runs, not as it's made.
     Task::done((ids, windows)).then(|(ids, windows)| {
         let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
-        std::thread::spawn(move || {
+        backcord_core::backcord_discord::threads::on_its_own("backcord-share-look", move || {
             use backcord_core::stream_worker::{Report, Worker};
             use tokio::sync::mpsc::error::TryRecvError;
             let (_worker, mut reports) = match Worker::glance(ids, windows, GLANCE.0, GLANCE.1) {
@@ -341,7 +341,7 @@ fn rehearse(of: TrialOf, source: Source) -> Task<Message> {
     // The worker starts as the task runs, not as it's made.
     Task::done(source).then(move |source| {
         let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
-        std::thread::spawn(move || {
+        backcord_core::backcord_discord::threads::on_its_own("backcord-share-try", move || {
             if let Some(told) = rehearsed(source, of.2, &|| sender.is_closed()) {
                 sender.unbounded_send(told).ok();
             }
@@ -971,7 +971,11 @@ fn comforts<'a>(ctx: crate::ctx::Ctx<'a>, share: &Share) -> Element<'a, Message>
             if chosen { theme.accent } else { theme.raised },
             theme.hover,
         );
-        let ink = if chosen { theme.on_accent } else { theme.text };
+        let ink = if chosen {
+            theme.accent_ink()
+        } else {
+            theme.text
+        };
         let message = share_message(ShareEvent::Preset(preset));
         let face = button(text(preset.name()).size(14).font(SEMIBOLD).color(ink))
             .padding([5, 12])

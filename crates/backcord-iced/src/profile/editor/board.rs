@@ -289,7 +289,7 @@ fn tag_choices<'a>(
     for (key, name) in BOARD_TAGS {
         let on = game.tags.iter().any(|tag| tag == key);
         let (ground, ink) = if on {
-            (ctx.look.theme.accent, ctx.look.theme.on_accent)
+            (ctx.look.theme.accent, ctx.look.theme.accent_ink())
         } else {
             (crate::style::faded(inks.ink, 0.07), inks.ink)
         };

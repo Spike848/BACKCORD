@@ -406,6 +406,10 @@ pub struct ScheduledEvent {
     /// How it repeats, from its `recurrence_rule`.
     #[serde(default)]
     pub repeat: crate::scheduled_event::Repeat,
+    /// How many days UTC's calendar is ahead of the one its weekdays or
+    /// weekends are of: -1, 0 or 1.
+    #[serde(default)]
+    pub repeat_shift: i8,
     /// This account's own answer for the occurrence a recurring event
     /// shows (the one at `start`): interested in it alone, or not
     /// interested in it while interested in the series; none while it
@@ -427,6 +431,8 @@ impl ScheduledEvent {
     /// A guild scheduled event object, from a guild object, the REST API or
     /// a GUILD_SCHEDULED_EVENT_* dispatch.
     pub fn parse(value: &Value) -> Option<Self> {
+        let (repeat, repeat_shift) =
+            crate::scheduled_event::Repeat::parse(&value["recurrence_rule"]);
         Some(Self {
             id: value["id"].as_str()?.to_owned(),
             name: value["name"].as_str()?.to_owned(),
@@ -459,7 +465,8 @@ impl ScheduledEvent {
                 .as_str()
                 .or_else(|| value["creator"]["username"].as_str())
                 .map(str::to_owned),
-            repeat: crate::scheduled_event::Repeat::parse(&value["recurrence_rule"]),
+            repeat,
+            repeat_shift,
             occurrence: None,
             exceptions: crate::scheduled_event::exceptions(
                 &value["guild_scheduled_event_exceptions"],

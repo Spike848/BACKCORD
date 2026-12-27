@@ -465,15 +465,10 @@ impl Discord {
         self.api.delete_automod_rule(guild, rule).await
     }
 
-    /// Sets whether a server's moderators need two-factor authentication,
-    /// giving the server's settings as they then stand.
-    pub async fn set_mfa_level(
-        &self,
-        guild: &str,
-        level: u8,
-    ) -> Result<server_settings::GuildSettings> {
+    /// Sets whether a server's moderators need two-factor authentication.
+    pub async fn set_mfa_level(&self, guild: &str, level: u8) -> Result<()> {
         self.api.set_mfa_level(guild, level).await?;
-        self.guild_settings(guild).await
+        Ok(())
     }
 
     /// Deletes a server, as its owner.

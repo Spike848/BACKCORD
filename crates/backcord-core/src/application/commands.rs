@@ -65,6 +65,9 @@ pub struct SlashCommand {
     pub app_name: String,
     /// The address of the app's icon, if it has one.
     pub app_icon: Option<String>,
+    /// Its required options' names, and how many more it takes.
+    pub required: Vec<String>,
+    pub optional: usize,
 }
 
 /// Which "Apps" submenu a command is for: a message's menu, whose message
@@ -76,14 +79,24 @@ pub enum CommandTarget {
     User,
 }
 
+/// Whether two rooms are of one server, DMs being of none.
+fn same_server(one: &str, other: &str) -> bool {
+    let server = |room| {
+        let (guild, _) = discord::parse_room(room)?;
+        (guild != discord::DM_GUILD).then_some(guild)
+    };
+    server(one).is_some() && server(one) == server(other)
+}
+
 impl Application {
     /// [`Action::SlashQuery`], [`Action::PickCommand`],
     /// [`Action::SetCommandOption`], [`Action::FocusCommandOption`],
-    /// [`Action::CloseCommand`], [`Action::RunAppCommand`] and
-    /// [`Action::AskAppCommands`].
+    /// [`Action::CloseCommand`], [`Action::RunAppCommand`],
+    /// [`Action::AskUsedOptions`] and [`Action::AskAppCommands`].
     pub(super) fn command_action(&mut self, action: Action) -> Vec<Effect> {
         match action {
             Action::SlashQuery(query) => self.slash_query_action(query),
+            Action::AskUsedOptions(item) => self.ask_used_options(item),
             Action::PickCommand(index) => self.pick_command(index),
             Action::SetCommandOption { index, value } => self.set_command_option(index, value),
             Action::FocusCommandOption(index) => self.focus_option(index),
@@ -120,6 +133,59 @@ impl Application {
         commands.error = None;
         Some(Effect::Backend(Command::Discord(
             DiscordCommand::CommandIndex { room },
+        )))
+    }
+
+    /// Whether `text`, after its `/`, starts with the first word of a command
+    /// `room` offers; none while they aren't here. A server's commands are the
+    /// same in a thread as in its channel, whose index does.
+    pub(super) fn names_command(&self, room: &str, text: &str) -> Option<bool> {
+        #[cfg(feature = "discord")]
+        {
+            let first = |text: &str| {
+                let word = text.split(char::is_whitespace).next();
+                word.unwrap_or_default().to_lowercase()
+            };
+            let asked = first(text);
+            // No command's name is empty or has a `/`, as a path does.
+            if asked.is_empty() || asked.contains('/') {
+                return Some(false);
+            }
+            let (kept, index) = self.state.app_commands.kept.as_ref()?;
+            if kept != room && !same_server(kept, room) {
+                return None;
+            }
+            let commands = self.usable_slash_commands(room, index, "");
+            Some(commands.iter().any(|command| first(&command.name) == asked))
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = (room, text);
+            Some(false)
+        }
+    }
+
+    /// Asks for the commands of `room`, which shows beside the open one:
+    /// the open one's do in the same server. Another DM's wait while the open
+    /// one's picker needs its own, as one index is kept.
+    pub(super) fn ask_commands_beside(&mut self, room: &str) -> Option<Effect> {
+        let open = self.state.selected.clone()?;
+        if same_server(&open, room) {
+            return self.ask_command_index();
+        }
+        if !self.state.discord_online
+            || !is_discord_room(room)
+            || self.slash_open_in(&open)
+            || self.state.app_commands.asked.is_some()
+        {
+            return None;
+        }
+        self.state.app_commands.asked = Some(room.to_owned());
+        self.state.app_commands.error = None;
+        Some(Effect::Backend(Command::Discord(
+            DiscordCommand::CommandIndex {
+                room: room.to_owned(),
+            },
         )))
     }
 
@@ -205,8 +271,24 @@ impl Application {
 
     /// The slash commands the person may use in `room`, whose `query`
     /// (what follows the `/`) starts their name or a word of it, in the
-    /// index's order; none until the index came.
+    /// index's order, those used most lately before the rest with no query;
+    /// none until the index came.
     pub fn slash_commands(&self, room: &str, query: &str) -> Vec<SlashCommand> {
+        let mut found = self.slash_commands_in_order(room, query);
+        if query.trim().is_empty() {
+            let frequent = self.state.slash.used.frequent(crate::clock::now_ms());
+            found.sort_by_key(|command| {
+                frequent
+                    .iter()
+                    .position(|id| *id == command.command)
+                    .unwrap_or(usize::MAX)
+            });
+        }
+        found
+    }
+
+    /// [`Self::slash_commands`] without those used lately put first.
+    pub(super) fn slash_commands_in_order(&self, room: &str, query: &str) -> Vec<SlashCommand> {
         #[cfg(feature = "discord")]
         if let Some(index) = self.state.app_commands.index(room) {
             return self.usable_slash_commands(room, index, query);
@@ -244,6 +326,8 @@ impl Application {
                             let icon = app.icon.as_deref()?;
                             Some(backcord_discord::ready::application_icon(&app.id, icon))
                         }),
+                        required: vec![],
+                        optional: 0,
                     }
                 })
                 .collect();
@@ -392,11 +476,22 @@ impl Application {
             .filter(|command| command.kind == CHAT_INPUT)
             .flat_map(|command| {
                 let app = index.app(&command.application_id);
+                // Its app's name finds it too, after those whose own fits.
+                let of_app = app.is_some_and(|app| app_fits(&query, &app.name));
                 command
                     .variants()
                     .into_iter()
-                    .filter_map(|variant| Some((command_fit(&query, &variant.name())?, variant)))
+                    .filter_map(|variant| {
+                        let fit = command_fit(&query, &variant.name()).or(of_app.then_some(4))?;
+                        Some((fit, variant))
+                    })
                     .map(|(fit, variant)| {
+                        let required: Vec<String> = variant
+                            .options
+                            .iter()
+                            .filter(|option| option.required)
+                            .map(|option| option.name.clone())
+                            .collect();
                         (
                             fit,
                             SlashCommand {
@@ -410,25 +505,16 @@ impl Application {
                                     let icon = app.icon.as_deref()?;
                                     Some(backcord_discord::ready::application_icon(&app.id, icon))
                                 }),
+                                optional: variant.options.len() - required.len(),
+                                required,
                             },
                         )
                     })
                     .collect::<Vec<_>>()
             })
             .collect();
-        // The closest first, each kind in the index's order; with nothing
-        // typed, the most used lately before the rest, as Discord's
-        // "Frequently Used".
+        // The closest first, each kind in the index's order.
         found.sort_by_key(|(fit, _)| *fit);
-        if query.is_empty() {
-            let frequent = self.state.slash.used.frequent(crate::clock::now_ms());
-            found.sort_by_key(|(_, command)| {
-                frequent
-                    .iter()
-                    .position(|id| *id == command.command)
-                    .unwrap_or(usize::MAX)
-            });
-        }
         found.into_iter().map(|(_, command)| command).collect()
     }
 
@@ -496,6 +582,15 @@ fn is_discord_room(room: &str) -> bool {
         let _ = room;
         false
     }
+}
+
+/// Whether an app's name, or a word of it, starts with what's typed after the
+/// `/`: two letters of it at least, as one would bring half the apps.
+#[cfg(feature = "discord")]
+fn app_fits(query: &str, app: &str) -> bool {
+    let app = app.to_lowercase();
+    query.chars().count() > 1
+        && (app.starts_with(query) || app.split_whitespace().any(|word| word.starts_with(query)))
 }
 
 /// How well a command's name fits what's typed after the `/`, as Discord's

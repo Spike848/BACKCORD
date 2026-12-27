@@ -164,6 +164,13 @@ impl<'a> super::View<'a> {
             }
             SideRow::Goal(goal) => self.goal_row(*goal),
             SideRow::LeadSpace => Space::new().height(4).into(),
+            SideRow::LiveStage { room, label } => self.link_row(
+                ("screen:live-stage", Icon::Stage, label.as_str()),
+                false,
+                "",
+                Message::Side(Event::Voice(room.clone())),
+                false,
+            ),
             SideRow::Events { label } => self.link_row(
                 ("screen:events", Icon::CalendarFilled, label.as_str()),
                 self.cx.state.events_dialog.is_some(),
@@ -1236,7 +1243,7 @@ impl<'a> super::View<'a> {
                 theme.raised
             };
             let words = if *kind == "NSFW" {
-                theme.on_danger
+                theme.danger_ink()
             } else {
                 theme.secondary
             };

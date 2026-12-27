@@ -99,6 +99,8 @@ pub struct WebhooksPage {
     pub commands: Option<Box<CommandPerms>>,
     /// Discord is taking a change.
     pub busy: bool,
+    /// The change is New Webhook, which opens once it's listed.
+    pub creating: bool,
     pub error: Option<String>,
 }
 
@@ -197,18 +199,20 @@ impl WebhooksPage {
     pub(in crate::application) fn loaded(&mut self, result: Result<Vec<Webhook>, String>) {
         self.busy = false;
         self.deleting = false;
+        let creating = std::mem::take(&mut self.creating);
         match result {
             Ok(webhooks) => {
                 let before: Vec<String> =
                     self.webhooks.iter().map(|hook| hook.id.clone()).collect();
                 self.webhooks = webhooks;
                 self.error = None;
-                // A new one opens, as Discord's does.
+                // A new one opens, as Discord's does; one somebody else
+                // made meanwhile doesn't.
                 let made = self
                     .webhooks
                     .iter()
                     .rev()
-                    .find(|hook| !before.contains(&hook.id))
+                    .find(|hook| creating && !before.contains(&hook.id))
                     .map(|hook| hook.id.clone());
                 let id = made.or_else(|| self.open.as_ref().map(|open| open.id.clone()));
                 self.open = id.and_then(|id| {
@@ -250,6 +254,7 @@ impl WebhooksPage {
         if !webhooks.iter().any(|known| known.id == hook.id) {
             webhooks.push(hook);
         }
+        self.creating = true;
         self.loaded(Ok(webhooks));
     }
 
@@ -284,6 +289,7 @@ impl WebhooksPage {
             WebhookInput::Create => {
                 let channel = first_channel?;
                 self.busy = true;
+                self.creating = true;
                 // It opens on Webhooks' own page.
                 self.tab = IntegrationsTab::Webhooks;
                 return Some(WebhooksAction::Create {
@@ -389,6 +395,16 @@ mod tests {
         );
         page.loaded(Ok(vec![hook("1", "Captain Hook")]));
         assert!(page.open.is_none() && !page.deleting);
+    }
+
+    #[test]
+    fn a_webhook_made_elsewhere_doesnt_open_after_a_save() {
+        let mut page = WebhooksPage::new(vec![hook("1", "Captain Hook")]);
+        page.input(WebhookInput::Open("1".into()), None);
+        page.input(WebhookInput::Name("Deploys".into()), None);
+        assert!(page.input(WebhookInput::Save, None).is_some());
+        page.loaded(Ok(vec![hook("1", "Deploys"), hook("2", "Someone's")]));
+        assert_eq!(page.open.as_ref().unwrap().id, "1");
     }
 
     #[test]

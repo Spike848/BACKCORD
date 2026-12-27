@@ -581,6 +581,20 @@ pub fn open_bell(app: &mut App, at: Point) -> Task<Message> {
     operation::focus(NOBODY)
 }
 
+/// Mutes every Discord server for good, or unmutes them: those not so
+/// already, one at a time, paced, so Discord takes every one.
+fn mute_servers(app: &mut App, muting: Muting) {
+    let servers = app.client.app.servers_to_mute(muting);
+    app.client.begin_paced();
+    for place in servers {
+        app.client.dispatch(Action::ChangeNotifications {
+            place,
+            change: NotificationChange::Mute(muting),
+        });
+    }
+    app.client.end_paced();
+}
+
 /// A place's menu row was chosen.
 pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Message> {
     let action = match choice {
@@ -700,20 +714,7 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
             return app.sync();
         }
         MenuChoice::UnmuteAllServers => {
-            let servers: Vec<String> = app
-                .client
-                .state()
-                .servers
-                .iter()
-                .filter(|server| server.id.starts_with("discord:") && server.muted)
-                .map(|server| server.id.clone())
-                .collect();
-            for server in servers {
-                app.client.dispatch(Action::ChangeNotifications {
-                    place: server,
-                    change: NotificationChange::Mute(Muting::Off),
-                });
-            }
+            mute_servers(app, Muting::Off);
             return app.sync();
         }
         MenuChoice::MuteAllServers => {
@@ -726,12 +727,9 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
                 .map(|server| server.id.clone())
                 .collect();
             for server in servers {
-                app.client.dispatch(Action::MarkRead(server.clone()));
-                app.client.dispatch(Action::ChangeNotifications {
-                    place: server,
-                    change: NotificationChange::Mute(Muting::Always),
-                });
+                app.client.dispatch(Action::MarkRead(server));
             }
+            mute_servers(app, Muting::Always);
             return app.sync();
         }
         MenuChoice::HideServer | MenuChoice::ShowServer => {
@@ -1297,6 +1295,8 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         MenuChoice::ServerMute
         | MenuChoice::ServerDeafen
         | MenuChoice::Disconnect
+        | MenuChoice::InviteToSpeak
+        | MenuChoice::MoveToAudience
         | MenuChoice::Timeout
         | MenuChoice::RemoveTimeout
         | MenuChoice::Kick
@@ -1425,6 +1425,8 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::SelfDeafen | C::ServerDeafen => Icon::HeadphoneOff,
         C::MoveTo => Icon::Forward,
         C::Disconnect => Icon::PhoneOff,
+        C::InviteToSpeak => Icon::Mic,
+        C::MoveToAudience => Icon::Headphones,
         C::CreateChannel => Icon::CirclePlus,
         C::CreateCategory => Icon::FolderPlus,
         C::DuplicateChannel => Icon::CopyPlus,
@@ -1547,6 +1549,8 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::ServerMute => backcord_iced_kit::i18n::tr("Server mute"),
         MenuChoice::ServerDeafen => backcord_iced_kit::i18n::tr("Server deafen"),
         MenuChoice::Disconnect => backcord_iced_kit::i18n::tr("Disconnect"),
+        MenuChoice::InviteToSpeak => backcord_iced_kit::i18n::tr("Invite to Speak"),
+        MenuChoice::MoveToAudience => backcord_iced_kit::i18n::tr("Move to Audience"),
         MenuChoice::ChannelMute => backcord_iced_kit::i18n::tr("Mute"),
         MenuChoice::ChannelNotifications => backcord_iced_kit::i18n::tr("Notification settings"),
         MenuChoice::MuteServer => backcord_iced_kit::i18n::tr("Mute server"),

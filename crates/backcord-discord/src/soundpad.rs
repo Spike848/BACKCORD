@@ -91,6 +91,12 @@ pub fn begin() -> u64 {
     TURN.fetch_add(1, Ordering::Relaxed) + 1
 }
 
+/// As [`begin`], unless the call's account is muted or deafened: nothing of
+/// it goes into the call then, and what plays goes on.
+pub fn begin_unmuted() -> Option<u64> {
+    (!muted()).then(begin)
+}
+
 /// Plays these samples, at `volume`, on the `turn` [`begin`] gave; false,
 /// playing nothing, when that's [`over`] already.
 pub fn play(turn: u64, samples: &[i16], volume: f32) -> bool {
@@ -225,6 +231,18 @@ mod tests {
         stop();
         assert!(over(second) && !play(second, &[16384; 2], 1.0));
         assert!(!playing());
+    }
+
+    #[test]
+    fn muted_no_sound_gets_a_turn() {
+        let _testing = testing();
+        let before = begin();
+        set_muted(true);
+        let turn = begin_unmuted();
+        set_muted(false);
+        assert_eq!(turn, None);
+        assert!(!over(before));
+        assert!(begin_unmuted().is_some() && over(before));
     }
 
     #[test]

@@ -19,7 +19,7 @@ use std::{
 };
 
 use super::{commands::NOT_DISCORD, render::sent_id, *};
-use crate::chat::{MemberChange, PacedKind, PacedStep};
+use crate::chat::{MemberChange, NotificationChange, PacedKind, PacedStep};
 
 /// How far apart a job's steps go beyond what Discord's limits ask: `gap`
 /// and up to `jitter` more, at random; and the first pause after a
@@ -33,12 +33,12 @@ pub(super) struct Pace {
 
 impl Pace {
     /// Deletions 350 to 600 ms apart, moves about half a second, other
-    /// changes to members 300 to 450 ms.
+    /// changes to members, and to servers' mutes, 300 to 450 ms.
     pub(super) const fn of(kind: PacedKind) -> Self {
         let (gap, jitter) = match kind {
             PacedKind::Delete => (350, 250),
             PacedKind::Move => (450, 150),
-            PacedKind::Members => (300, 150),
+            PacedKind::Members | PacedKind::Servers => (300, 150),
         };
         Self {
             gap: Duration::from_millis(gap),
@@ -153,6 +153,7 @@ pub(super) trait Doer {
     async fn delete(&self, channel: &str, id: &str, scrub: bool) -> Result<(), Failure>;
     async fn bulk_delete(&self, channel: &str, ids: &[String]) -> Result<(), Failure>;
     async fn member(&self, guild: &str, user: &str, change: MemberChange) -> Result<(), Failure>;
+    async fn notify(&self, guild: &str, change: NotificationChange) -> Result<(), Failure>;
 }
 
 struct Live(Discord);
@@ -189,6 +190,17 @@ impl Doer for Live {
             Failure::Refused(why) => Failure::Refused(format!("Could not {what}: {why}")),
             other => other,
         })
+    }
+
+    async fn notify(&self, guild: &str, change: NotificationChange) -> Result<(), Failure> {
+        self.0
+            .change_notifications(
+                guild,
+                None,
+                super::account::notification_change(change, None),
+            )
+            .await
+            .map_err(|error| classify(&error))
     }
 }
 
@@ -278,6 +290,10 @@ async fn step<D: Doer>(doer: &D, step: &PacedStep) -> Result<(), Failure> {
             change,
         } => match discord::parse_server(server) {
             Some(guild) => doer.member(guild, user, change.clone()).await,
+            None => Err(Failure::Refused(NOT_DISCORD.to_owned())),
+        },
+        PacedStep::Notify { server, change } => match discord::parse_server(server) {
+            Some(guild) => doer.notify(guild, *change).await,
             None => Err(Failure::Refused(NOT_DISCORD.to_owned())),
         },
     }

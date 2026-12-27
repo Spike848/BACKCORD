@@ -135,7 +135,7 @@
   <rect x="12" y="3266" width="1176" height="78" fill="#171112"/>
   <text x="52" y="3299" class="n">Cambio tema automatico</text><text x="362" y="3299" class="d">Passa da un tema per il giorno a uno per la notte, scelti da te, agli orari che</text><text x="362" y="3322" class="d">scegli, con una dissolvenza.</text>
   <rect x="12" y="3344" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="3377" class="n">Niente pubblicità Nitro</text><text x="362" y="3377" class="d">Nasconde le pubblicità di Nitro: i pulsanti Ottieni Nitro e Aggiorna, e l'invito alle</text><text x="362" y="3400" class="d">Super Reazioni nel selettore emoji.</text>
+  <text x="52" y="3377" class="n">Niente pubblicità Nitro</text><text x="362" y="3377" class="d">Nasconde le pubblicità di Nitro: i pulsanti Ottieni Nitro e Passa a Nitro superiore, e</text><text x="362" y="3400" class="d">l'invito alle Super Reazioni nel selettore emoji.</text>
   <rect x="12" y="3422" width="1176" height="78" fill="#171112"/>
   <text x="52" y="3466" class="n">Fumetti di chat</text><text x="362" y="3466" class="d">Disegna un fumetto arrotondato dietro ogni messaggio, i tuoi nel colore d'accento.</text>
   <rect x="12" y="3500" width="1176" height="78" fill="#100d0e"/>
@@ -153,7 +153,7 @@
   <rect x="12" y="3991" width="1176" height="78" fill="#100d0e"/>
   <text x="52" y="4024" class="n">Zoom per account</text><text x="362" y="4024" class="d">Ogni account ha il suo zoom: cambiando account torna il livello che avevi impostato</text><text x="362" y="4047" class="d">l'ultima volta con quello.</text>
   <rect x="12" y="4069" width="1176" height="124" fill="#171112"/>
-  <text x="52" y="4102" class="n">Disposizione libera</text><text x="362" y="4102" class="d">Disponi la finestra (Impostazioni, Aspetto): lista server e lista canali a sinistra o</text><text x="362" y="4125" class="d">a destra, insieme o separate, il pannello account in basso o in alto e il pannello</text><text x="362" y="4148" class="d">vocale attaccato o staccato dalla parte opposta. Si vede subito, resta salvata e</text><text x="362" y="4171" class="d">Ripristina torna alla disposizione di sempre.</text>
+  <text x="52" y="4102" class="n">Disposizione libera</text><text x="362" y="4102" class="d">Disponi la finestra (Impostazioni, Temi): lista server e lista canali a sinistra o a</text><text x="362" y="4125" class="d">destra, insieme o separate, il pannello account in basso o in alto e il pannello</text><text x="362" y="4148" class="d">vocale attaccato o staccato dalla parte opposta. Si vede subito, resta salvata e</text><text x="362" y="4171" class="d">Ripristina torna alla disposizione di sempre.</text>
   <rect x="12" y="4193" width="1176" height="101" fill="#100d0e"/>
   <text x="52" y="4226" class="n">Icone personalizzate</text><text x="362" y="4226" class="d">Tutte le icone da un preset, Predefinito o 8 bit, e un'immagine tua al posto di</text><text x="362" y="4249" class="d">qualsiasi icona: PNG, JPG, WebP o GIF e PNG animati, ridimensionata e centrata da</text><text x="362" y="4272" class="d">sola, animata se lo è l'immagine. Ripristina una icona o tutte.</text>
   <rect x="12" y="4294" width="1176" height="101" fill="#171112"/>
@@ -173,7 +173,7 @@
   <rect x="12" y="5024" width="1176" height="101" fill="#100d0e"/>
   <text x="52" y="5057" class="n">Black Glass</text><text x="362" y="5057" class="d">Un tema di vetro nero con i colori di DarkMatter: su Windows 11, disegnato con la GPU,</text><text x="362" y="5080" class="d">il desktop si vede attraverso tutta la finestra, scurito, mentre il testo resta</text><text x="362" y="5103" class="d">leggibile e menu e finestre di dialogo restano pieni.</text>
   <rect x="12" y="5125" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="5158" class="n">Vetro regolabile</text><text x="362" y="5158" class="d">Con Black Glass, Aspetto ha Opacità del vetro (dal 5 al 95%) e Sfocatura: a 0 il</text><text x="362" y="5181" class="d">desktop si vede nitido, sopra 0 lo sfoca l'Acrilico di Windows e il cursore sceglie</text><text x="362" y="5204" class="d">quanto si vede, fino a un vetro chiaro e smerigliato.</text>
+  <text x="52" y="5158" class="n">Vetro regolabile</text><text x="362" y="5158" class="d">Con Black Glass, Temi ha Opacità del vetro (dal 5 al 95%) e Sfocatura: a 0 il desktop</text><text x="362" y="5181" class="d">si vede nitido, sopra 0 lo sfoca l'Acrilico di Windows e il cursore sceglie quanto si</text><text x="362" y="5204" class="d">vede, fino a un vetro chiaro e smerigliato.</text>
   <rect x="12" y="5226" width="1176" height="81" fill="#100d0e"/>
   <text x="52" y="5259" class="n">Sfocatura dei pannelli</text><text x="362" y="5259" class="d">Sopra uno sfondo tuo, vetro smerigliato sotto la lista dei server, quella dei canali e</text><text x="362" y="5282" class="d">quella dei membri, con la chat nitida; a 0 è spenta.</text>
   <path d="M340 86 V5309" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>

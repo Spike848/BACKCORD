@@ -170,8 +170,8 @@ pub enum Event {
     /// Takes the open role from a member, asking first unless Shift is
     /// held.
     RemoveMember(String),
-    /// A row dragged, or moved from its menu, from one place to another.
-    Moved(usize, usize),
+    /// A role dragged, or moved from its menu, to another place.
+    Moved(String, usize),
 }
 
 /// The emoji picked for the open role's icon, by the picker's key.
@@ -413,12 +413,6 @@ impl super::Screen {
         let gradient = roles(state)
             .and_then(|page| page.open.as_ref())
             .is_some_and(|draft| draft.style() == backcord_core::application::RoleStyle::Gradient);
-        let moved = match &event {
-            Event::Moved(from, _) => {
-                roles(state).and_then(|page| page.listed().get(*from).map(|role| role.id.clone()))
-            }
-            _ => None,
-        };
         let local = &mut self.roles;
         let action = match event {
             Event::More(role) => {
@@ -518,11 +512,8 @@ impl super::Screen {
                 }
                 RoleInput::Confirm
             }
-            Event::Moved(_, to) => {
+            Event::Moved(role, to) => {
                 local.more = None;
-                let Some(role) = moved else {
-                    return Task::none();
-                };
                 RoleInput::Move { role, to }
             }
         };

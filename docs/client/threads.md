@@ -36,7 +36,12 @@ a menu of up to five (a long one scrolls), the forum's post guidelines folding a
 first message with files in a `thread::SideComposer`; Post makes it and
 opens it beside, and closing with something written asks first. The cards
 are built again only when what they show changed, and go as the forum
-closes.
+closes. The posts are gathered and sorted only when something they're made
+from changed (`Application::forum_seen`: the forum on screen, its server,
+the people's names there, the content filters), or a minute went by. Only
+the pictures of the cards within a window's height of the view are asked
+for, those further on as the list scrolls (`Scrolled::Forum`); a gallery's,
+for its tiles built.
 
 A post opened in place has its bar under the header (`post_bar_view`):
 React to post, opening the picker under itself for the post's first
@@ -44,7 +49,8 @@ message once that has loaded, then at the right Follow or Following,
 which joins or leaves it where the core says it may
 (`Application::thread_followed`), and a button that copies its link.
 What the bar shows is kept as the window syncs (`Post::bar`): a room
-that isn't a post costs one look, and a post changes it in place.
+that isn't a post costs one look, and a post changes it in place. A lock,
+or an age or spoiler gate, shows without it.
 
 ## Threads
 

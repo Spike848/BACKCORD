@@ -1856,6 +1856,7 @@ fn server_rooms(
                     creator_id: event.creator_id.clone(),
                     creator: event.creator.clone(),
                     repeat: event.repeat.into(),
+                    repeat_shift: event.repeat_shift,
                     occurrence: event.occurrence,
                     exceptions: event
                         .exceptions

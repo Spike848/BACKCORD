@@ -111,6 +111,9 @@ and the app uses them with its one `Message`, so nothing is mapped:
   the pointer, lifted on a ground of its own, the rows between pushing
   aside for it, and where it's let go, rounded to whole rows, is sent as
   from and to for its owner to move.
+- `widgets::glide_to`: sends a `scroll_view` with an `id` somewhere over a
+  wheel notch's time, at once with Reduce Motion; from further off than the
+  rows its owner builds, it jumps near first.
 - `widgets::scroll_view`: the one scrollable, built as iced's
   `scrollable` (`id`, sizes, `on_scroll`, `anchor_bottom`; `across` for
   one that scrolls sideways; no bar shows), whose wheel and touchpad move it smoothly
@@ -375,7 +378,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
 - `widgets::unroll::unroll`: what goes to its new height over 280 ms as it
   opens or closes, uncovered from its top (a profile's roles), and
   `unroll::fold`, what folds away wholly as smoothly (Settings' column and
-  its pages' sections).
+  its pages' sections); `unroll::eases` a popup's list, to each new height in
+  140 ms, its foot staying (the suggestions over a field).
 - `widgets::rail_motion`: the springs of the server rail and the DM list
   (whose wide rows give a `Card`, and move less): `drift` (a row to its
   place, or carried by the pointer), `Tile` (hover, press, the open one's

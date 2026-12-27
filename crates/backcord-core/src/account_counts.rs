@@ -10,8 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use backcord_discord::cache::{Counts, CountsOf, joined_counts};
+use backcord_discord::{
+    cache::{Counts, CountsOf, FilesOf, joined_counts},
+    threads::on_its_own,
+};
 use serde::{Serialize, de::DeserializeOwned};
+
+use crate::left_account::Turns;
 
 /// While they show, they're read again this often: another window on this
 /// folder may be the one counting.
@@ -28,17 +33,20 @@ struct State<T> {
     asked: Option<Instant>,
 }
 
+/// What an account left had counted and not written yet.
+type Left<T> = (Counts, FilesOf, T);
+
 /// One plug-in's counts, for the account signed in.
 pub(crate) struct AccountCounts<T> {
     which: Counts,
     state: Mutex<State<T>>,
-    /// Held by the one writing, so an older one never lands last.
-    writing: Mutex<()>,
+    /// Whose turn it is to write, and what the accounts left had to.
+    writing: Turns<Left<T>>,
     /// A write is about to begin.
     saving: AtomicBool,
 }
 
-impl<T: Clone + Default + Serialize + DeserializeOwned + Send> AccountCounts<T> {
+impl<T: Clone + Default + Serialize + DeserializeOwned + Send + 'static> AccountCounts<T> {
     pub fn new(which: Counts) -> Self {
         Self {
             which,
@@ -48,7 +56,11 @@ impl<T: Clone + Default + Serialize + DeserializeOwned + Send> AccountCounts<T> 
                 waiting: None,
                 asked: None,
             }),
-            writing: Mutex::new(()),
+            // Added to what's there: in any order.
+            writing: Turns::new(
+                |(which, of, counted)| which.add_left(of, counted),
+                |_, _| false,
+            ),
             saving: AtomicBool::new(false),
         }
     }
@@ -106,9 +118,12 @@ impl<T: Clone + Default + Serialize + DeserializeOwned + Send> AccountCounts<T> 
 
     /// Forgets the account's counts, on disk too.
     pub fn clear(&self) {
-        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let _writing = self.writing.turn();
         let mut state = self.state();
         if let Some(whose) = &state.whose {
+            if let Some(of) = whose.files() {
+                self.writing.let_go(|(_, left, _)| left.same_login(&of));
+            }
             self.which.forget(whose);
         }
         state.all = T::default();
@@ -125,40 +140,49 @@ impl<T: Clone + Default + Serialize + DeserializeOwned + Send> AccountCounts<T> 
             state.asked = Some(Instant::now());
         }
         if !self.saving.swap(true, Ordering::AcqRel) {
-            std::thread::spawn(move || {
-                let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+            let started = on_its_own("backcord-counts-save", move || {
+                let _writing = self.writing.turn();
                 self.saving.store(false, Ordering::Release);
                 self.save(false);
             });
+            if !started {
+                self.saving.store(false, Ordering::Release);
+            }
         }
     }
 
     /// Writes at once what isn't on disk yet, as BACKCORD closes.
-    pub fn flush(&self) {
-        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+    pub fn flush(&'static self) {
+        let _writing = self.writing.turn();
         if self.state().waiting.is_some() {
             self.save(true);
         }
     }
 
-    /// Writes them and lets go of them, as BACKCORD leaves its account: the
-    /// next one neither sees them nor adds to them.
-    pub fn leave_account(&self) {
-        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.state().waiting.is_some() {
-            self.save(true);
+    /// Lets go of them, as BACKCORD leaves its account: the next one neither
+    /// sees them nor adds to them. What isn't on disk yet is written on
+    /// another thread, as that account's whoever is linked by then.
+    pub fn leave_account(&'static self) {
+        let left = std::mem::replace(
+            &mut *self.state(),
+            State {
+                whose: None,
+                all: T::default(),
+                waiting: None,
+                asked: None,
+            },
+        );
+        if let Some(counted) = left.waiting
+            && let Some(of) = left.whose.as_ref().and_then(CountsOf::files)
+        {
+            self.writing
+                .leave((self.which, of, counted), "backcord-counts-left");
         }
-        *self.state() = State {
-            whose: None,
-            all: T::default(),
-            waiting: None,
-            asked: None,
-        };
     }
 
     /// Adds what waits to what's on disk, and takes in all of it, with
     /// `writing` held.
-    fn save(&self, last: bool) {
+    fn save(&'static self, last: bool) {
         let (whose, taken) = {
             let mut state = self.state();
             let Some(whose) = state.whose.clone() else {
@@ -166,12 +190,23 @@ impl<T: Clone + Default + Serialize + DeserializeOwned + Send> AccountCounts<T> 
             };
             (whose, state.waiting.take())
         };
+        let of = whose.files();
         let added = self.which.add(&whose, taken.as_ref(), last);
+        let written = added.as_ref().is_some_and(|added| added.kept);
         let mut state = self.state();
         if state.whose.as_ref().map(CountsOf::account) != Some(whose.account()) {
+            drop(state);
+            // Its account was left as they were being written: nobody has
+            // them any more to try again.
+            if !written
+                && let (Some(taken), Some(of)) = (taken, of)
+                && !self.which.add_left(&of, &taken)
+            {
+                self.writing
+                    .put_back((self.which, of, taken), "backcord-counts-left");
+            }
             return;
         }
-        let written = added.as_ref().is_some_and(|added| added.kept);
         if let Some(added) = added {
             state.all = match state.waiting.clone() {
                 Some(since) => joined_counts(added.all, since),

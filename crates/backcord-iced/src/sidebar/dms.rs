@@ -316,14 +316,14 @@ impl<'a> super::View<'a> {
     /// check and the word.
     pub(super) fn official_tag(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let accent = theme.accent;
+        let (accent, ink) = (theme.accent, theme.accent_ink());
         container(
             row![
-                self.cx.look.glyph(Icon::Check, 12, theme.on_accent),
+                self.cx.look.glyph(Icon::Check, 12, ink),
                 text(backcord_iced_kit::i18n::tr("OFFICIAL"))
                     .size(10)
                     .font(BOLD)
-                    .color(theme.on_accent),
+                    .color(ink),
             ]
             .spacing(2)
             .align_y(Alignment::Center),
@@ -339,7 +339,7 @@ impl<'a> super::View<'a> {
     /// sends a waving hand.
     pub(super) fn wave_button(self, user: &str) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let (rest, lit, on) = (theme.accent, theme.accent_hover, theme.on_accent);
+        let (rest, lit, on) = theme.accent_face();
         button(
             container(
                 row![
@@ -359,6 +359,6 @@ impl<'a> super::View<'a> {
         .padding(0)
         .on_press(Message::Side(Event::Wave(user.to_owned())))
         .style(controls::lit_style(Some(rest), lit, 4.0))
-        .by_keys(backcord_iced_kit::i18n::tr("Wave"), theme.on_accent)
+        .by_keys(backcord_iced_kit::i18n::tr("Wave"), on)
     }
 }

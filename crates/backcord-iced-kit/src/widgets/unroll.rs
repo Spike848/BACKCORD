@@ -1,5 +1,6 @@
 //! What grows or shrinks to its new height as more or less of it shows
-//! ([`unroll`]), and what folds away ([`fold`]).
+//! ([`unroll`]), what folds away ([`fold`]), and a popup's list whose
+//! rows come and go ([`eases`]).
 
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,8 @@ use super::{
 
 /// How long it takes.
 const UNROLL: Duration = Duration::from_millis(280);
+/// How long a popup's list takes to its new height ([`eases`]).
+const EASE: Duration = Duration::from_millis(140);
 
 /// `child`, at its own height, which it goes to from the one it had when
 /// `open` changes, uncovered from its top; what's under it goes along. Any
@@ -29,6 +32,20 @@ pub fn unroll<'a, M: 'a>(child: impl Into<Element<'a, M>>, open: bool) -> Elemen
         child: child.into(),
         open,
         folds: None,
+        eases: false,
+    })
+}
+
+/// `child`, what a popup over something holds ([`crate::popover`]), going to
+/// each new height it takes: its foot stays, so its rows are where they'll be
+/// at once, and its top comes to them. A popup is laid out in each frame, so
+/// nothing else is laid out again for it.
+pub fn eases<'a, M: 'a>(child: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    Element::new(Unroll {
+        child: child.into(),
+        open: true,
+        folds: None,
+        eases: true,
     })
 }
 
@@ -40,6 +57,7 @@ pub fn fold<'a, M: 'a>(child: impl Into<Element<'a, M>>, open: bool, key: u64) -
         child: child.into(),
         open,
         folds: Some(key),
+        eases: false,
     })
 }
 
@@ -48,6 +66,8 @@ struct Unroll<'a, M> {
     open: bool,
     /// What it is, for one that folds.
     folds: Option<u64>,
+    /// It goes to every new height, not only as it opens or closes.
+    eases: bool,
 }
 
 #[derive(Debug, Default)]
@@ -57,6 +77,8 @@ struct State {
     /// The height shown, and the one it goes from, since when.
     height: f32,
     way: Option<(f32, Instant)>,
+    /// Its child's height last, for one that goes to each new one.
+    full: Option<f32>,
 }
 
 impl State {
@@ -65,9 +87,23 @@ impl State {
         if self.open.replace(open).is_some_and(|before| before != open) && lively() {
             self.way = Some((self.height, now));
         }
+        self.go(full, now, UNROLL)
+    }
+
+    /// The same for one that goes to each new height ([`eases`]).
+    fn ease(&mut self, full: f32, now: Instant) -> f32 {
+        let new = self.full.replace(full);
+        if new.is_some_and(|before| (before - full).abs() > 0.5) && lively() && super::come::on() {
+            self.way = Some((self.height, now));
+        }
+        self.go(full, now, EASE)
+    }
+
+    /// The height at `now`, on its way to `full` over `length` or there.
+    fn go(&mut self, full: f32, now: Instant, length: Duration) -> f32 {
         self.height = full;
         if let Some((from, start)) = self.way {
-            let along = now.saturating_duration_since(start).as_secs_f32() / UNROLL.as_secs_f32();
+            let along = now.saturating_duration_since(start).as_secs_f32() / length.as_secs_f32();
             if along < 1.0 && lively() {
                 let left = (1.0 - along).powi(3);
                 self.height = full + (from - full) * left;
@@ -156,6 +192,11 @@ impl<M> Widget<M, Theme, Renderer> for Unroll<'_, M> {
             .layout(&mut tree.children[0], renderer, limits);
         let full = child.size();
         let state = tree.state.downcast_mut::<State>();
+        if self.eases {
+            let height = state.ease(full.height, moment());
+            let child = child.move_to((0.0, height - full.height));
+            return layout::Node::with_children(Size::new(full.width, height), vec![child]);
+        }
         let height = state.step(self.open, full.height, moment());
         layout::Node::with_children(Size::new(full.width, height), vec![child])
     }
@@ -189,7 +230,9 @@ impl<M> Widget<M, Theme, Renderer> for Unroll<'_, M> {
         viewport: &Rectangle,
     ) {
         if redraw(event).is_some() && tree.state.downcast_ref::<State>().way.is_some() {
-            shell.invalidate_layout();
+            if !self.eases {
+                shell.invalidate_layout();
+            }
             next_frame(shell, event);
         }
         let cursor = self.cursor(tree, layout, cursor);
@@ -309,5 +352,27 @@ mod tests {
         assert!(state.way.is_none());
         set_phoenix(false);
         assert_eq!(state.step(true, 252.0, now + ms(600)), 252.0, "at once");
+    }
+
+    #[test]
+    fn a_popups_list_goes_to_each_new_height_and_rests() {
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        set_phoenix(true);
+        crate::widgets::come::set_arrivals(true);
+        let mut state = State::default();
+        assert_eq!(state.ease(352.0, now), 352.0, "there from the first");
+        assert!(state.way.is_none());
+        assert_eq!(state.ease(88.0, now), 352.0);
+        let half = state.ease(88.0, now + ms(50));
+        assert!(half > 88.0 && half < 352.0, "{half}");
+        // Narrowed again midway, it goes on from where it is.
+        assert_eq!(state.ease(44.0, now + ms(50)), half);
+        assert_eq!(state.ease(44.0, now + ms(200)), 44.0);
+        assert!(state.way.is_none(), "no more frames");
+        crate::widgets::motion::set_reduce_motion(true);
+        assert_eq!(state.ease(352.0, now + ms(300)), 352.0, "at once");
+        crate::widgets::motion::set_reduce_motion(false);
+        set_phoenix(false);
     }
 }

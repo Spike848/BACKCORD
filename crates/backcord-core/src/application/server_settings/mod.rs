@@ -289,7 +289,7 @@ impl ServerSettings {
             Some(Page::AutoMod(page)) => page.stopped(),
             Some(Page::AuditLog(page)) => page.refused(),
             Some(Page::Members(page)) => {
-                page.refused(error());
+                page.stopped(error());
                 if let Some(dialog) = page.bulk.as_mut().filter(|dialog| dialog.sending) {
                     dialog.sending = false;
                     dialog.error = Some(error());
@@ -1603,9 +1603,11 @@ impl Application {
         if let Some(settings) = &mut self.state.server_settings {
             settings.stopped();
         }
+        self.event_sent_stopped();
         if let Some(dialog) = &mut self.state.events_dialog {
             dialog.stopped();
         }
+        self.show_refused();
         self.state.event_starting = None;
     }
 
@@ -1812,7 +1814,9 @@ impl Application {
         if let Some(Page::Profile(page)) = &mut settings.page {
             page.follow(name, icon);
         }
-        self.follow_emojis()
+        let mut effects = self.follow_prune();
+        effects.extend(self.follow_emojis());
+        effects
     }
 
     /// Every text and voice channel of a server with what kind it is, which

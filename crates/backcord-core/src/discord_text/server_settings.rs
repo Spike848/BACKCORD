@@ -42,6 +42,44 @@ const ROLE_ICON_PREVIEW: (u32, u32) = (64, 64);
 /// A webhook's avatar, square, as large as messages show one.
 const WEBHOOK: (u32, u32) = (256, 256);
 
+/// Discord took the changes but didn't send the page after them: said as
+/// such, since told that they weren't saved, somebody would make them again.
+#[derive(Debug)]
+struct Unread;
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Discord saved the changes, but didn't send the page again.")
+    }
+}
+
+impl std::error::Error for Unread {}
+
+/// The page `list` gives after a change Discord took, asked for once more
+/// after `pause` when it's refused.
+pub(super) async fn after_saving<T, F>(
+    pause: std::time::Duration,
+    list: impl FnMut() -> F,
+) -> anyhow::Result<T>
+where
+    F: Future<Output = anyhow::Result<T>>,
+{
+    match listed_after(Some(()), pause, list).await? {
+        Listed::All(page) => Ok(page),
+        Listed::Only(()) => Err(Unread.into()),
+    }
+}
+
+/// What the page says of a save that failed, or of one that went through
+/// without its page.
+fn unsaved(error: &anyhow::Error) -> String {
+    if error.is::<Unread>() {
+        error.to_string()
+    } else {
+        format!("Couldn't save the changes: {error}")
+    }
+}
+
 /// Carries out a command about a server's settings or a two-factor prompt,
 /// or gives back any other.
 pub(super) fn command(
@@ -359,17 +397,22 @@ pub(super) fn command(
                             .await
                             .map(|settings| ServerSettingsPage::Guild(guild_settings(settings)))
                     }
-                    ServerSettingsChange::MfaLevel(level) => discord
+                    ServerSettingsChange::MfaLevel(level) => match discord
                         .stepping_up(|| discord.set_mfa_level(&guild, level))
                         .await
-                        .map(|settings| ServerSettingsPage::Guild(guild_settings(settings))),
+                    {
+                        Ok(()) => after_saving(LIST_AGAIN, || discord.guild_settings(&guild))
+                            .await
+                            .map(|settings| ServerSettingsPage::Guild(guild_settings(settings))),
+                        Err(error) => Err(error),
+                    },
                 };
                 let result = result.map_err(|error| {
                     tracing::warn!(
                         error = format!("{error:#}"),
                         "could not save server settings"
                     );
-                    format!("Couldn't save the changes: {error}")
+                    unsaved(&error)
                 });
                 let _ = events.send(Event::ServerSettingsSaved { server, result });
             });
@@ -604,11 +647,15 @@ async fn save_access(
         None => discord.guild_settings(guild).await?,
     };
     let settings = guild_settings(settings);
-    let form = discord.member_form(guild).await?;
     let gate = settings.has(RULES_GATE);
     let Some((on, rules)) = rules else {
+        let form = after_saving(LIST_AGAIN, || discord.member_form(guild)).await?;
         return Ok(access_page(&settings, gate, &form));
     };
+    let form = discord
+        .member_form(guild)
+        .await
+        .map_err(|error| anyhow::anyhow!("the server rules weren't saved: {error}"))?;
     // Its questions, asked of nobody while the form is off, would be asked
     // again with the rules.
     anyhow::ensure!(
@@ -784,6 +831,20 @@ fn profile_body(change: &ServerSettingsChange) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_save_whose_page_doesnt_come_isnt_told_as_refused() {
+        let none = || async { Err::<(), _>(anyhow::anyhow!("no")) };
+        let unread = after_saving(std::time::Duration::ZERO, none).await;
+        assert_eq!(
+            unsaved(&unread.unwrap_err()),
+            "Discord saved the changes, but didn't send the page again."
+        );
+        assert_eq!(
+            unsaved(&anyhow::anyhow!("no")),
+            "Couldn't save the changes: no"
+        );
+    }
 
     #[test]
     fn a_profile_change_sends_only_what_changed() {

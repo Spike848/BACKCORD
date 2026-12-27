@@ -1347,11 +1347,12 @@ fn aside_composer<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a,
             .aside_can_attach()
             .then_some(Message::Thread(Event::Attach)),
     );
-    // Undo Send's bar and Discord's notice over a locked thread's
-    // composer, level with it.
+    // Undo Send's bar, Discord's notice over a locked thread's composer,
+    // level with it, and why a command there didn't run.
     let over = [
         crate::sendguard::bar(ctx, &aside.room),
         crate::composer::thread_notice(ctx, &aside.room),
+        crate::composer::command_notice(ctx),
     ];
     // Always in a column of their own, so the field keeps the keys as they
     // come and go.

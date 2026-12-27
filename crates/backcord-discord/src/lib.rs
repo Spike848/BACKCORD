@@ -146,6 +146,7 @@ pub mod client_theme;
 pub mod stickers;
 pub mod stream;
 pub mod stream_connection;
+pub mod threads;
 pub mod timing;
 pub mod token;
 pub mod traffic;

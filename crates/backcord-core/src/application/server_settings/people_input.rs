@@ -67,6 +67,16 @@ impl Application {
                 .collect(),
             None => vec![],
         };
+        // A role ticked but no longer shown goes before anything else counts
+        // or prunes with it.
+        let pruning = matches!(
+            input,
+            MemberInput::PruneDays(_) | MemberInput::PruneRole(_) | MemberInput::PruneConfirm
+        );
+        let recount = if pruning { self.follow_prune() } else { vec![] };
+        if !recount.is_empty() && matches!(input, MemberInput::PruneConfirm) {
+            return recount;
+        }
         let Some((server, page)) = self.members_page(None) else {
             return vec![];
         };
@@ -192,14 +202,17 @@ impl Application {
                             None => dialog.roles.push(role),
                         }
                     }
-                    _ => return vec![],
+                    _ => return recount,
                 }
                 dialog.count = None;
                 dialog.error = None;
                 return vec![prune(server, dialog, false)];
             }
             MemberInput::PruneConfirm => {
-                let Some(dialog) = page.prune.as_mut().filter(|dialog| !dialog.pruning) else {
+                // Only as many as it says it will kick.
+                let Some(dialog) = page.prune.as_mut().filter(|dialog| {
+                    !dialog.pruning && dialog.count.is_some_and(|count| count > 0)
+                }) else {
                     return vec![];
                 };
                 dialog.pruning = true;
@@ -214,6 +227,37 @@ impl Application {
             _ => {}
         }
         vec![]
+    }
+
+    /// Unticks Prune's roles this account may no longer give, which its
+    /// dialog doesn't list any more, and counts again without them. One
+    /// already sent stays as it went.
+    pub(in crate::application) fn follow_prune(&mut self) -> Vec<Effect> {
+        let Some((server, page)) = self.members_page(None) else {
+            return vec![];
+        };
+        let ticked = match &page.prune {
+            Some(dialog) if !dialog.pruning => dialog.roles.clone(),
+            _ => return vec![],
+        };
+        let shown: Vec<String> = ticked
+            .iter()
+            .filter(|role| self.may_grant(&server, role))
+            .cloned()
+            .collect();
+        if shown.len() == ticked.len() {
+            return vec![];
+        }
+        let Some((server, page)) = self.members_page(None) else {
+            return vec![];
+        };
+        let Some(dialog) = page.prune.as_mut() else {
+            return vec![];
+        };
+        dialog.roles = shown;
+        dialog.count = None;
+        dialog.error = None;
+        vec![prune(server, dialog, false)]
     }
 
     /// Discord counted a prune, or did it: the count shows if it's still
@@ -410,12 +454,12 @@ impl Application {
         query: MembersQuery,
         result: Result<(Vec<ListedMember>, Option<u64>), String>,
     ) -> Vec<Effect> {
-        let Some((server, page)) = self
-            .members_page(Some(&server))
-            .filter(|(_, page)| page.asking.as_ref() == Some(&query))
-        else {
+        let Some((server, page)) = self.members_page(Some(&server)) else {
             return vec![];
         };
+        if !page.answered(&query) {
+            return vec![];
+        }
         match result {
             Ok((found, total)) => {
                 page.take(&query, found, total);
@@ -552,6 +596,13 @@ impl Application {
         code: String,
         result: Result<(), String>,
     ) {
+        // Gone from its channel's Invites too, whose list anew may not come.
+        if result.is_ok()
+            && let Some(screen) = self.state.channel_settings.as_mut()
+            && let Some(invites) = &mut screen.invites
+        {
+            invites.retain(|invite| invite.code != code);
+        }
         let Some((_, page)) = self.invites_page(Some(&server)) else {
             return;
         };

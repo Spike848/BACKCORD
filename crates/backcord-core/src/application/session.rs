@@ -120,6 +120,11 @@ impl Application {
             Command::Discord(DiscordCommand::CancelPictures(_)) => {
                 return;
             }
+            // Read once there is a backend.
+            Command::Discord(DiscordCommand::KeptBookmarks(_) | DiscordCommand::KeptShelf(_)) => {
+                self.state.bookmarks.kept_stopped();
+                return;
+            }
             Command::Voice(_) => {
                 self.state.voice.error = Some("Voice is unavailable. Reconnect and retry.".into());
                 return;
@@ -406,7 +411,35 @@ impl Application {
         self.interactions_stopped(STOPPED);
         self.profile_editor_stopped();
         self.server_dialogs_stopped();
+        self.link_cards_stopped();
         let state = &mut self.state;
+        // Asked as a server was joined, it never showed: nothing says so.
+        state
+            .membership
+            .take_if(|dialog| dialog.loading && !dialog.shown());
+        if let Some(dialog) = &mut state.membership
+            && std::mem::take(&mut dialog.loading)
+        {
+            dialog.error = Some(STOPPED.into());
+        }
+        if let Some(dialog) = &mut state.server_guide
+            && std::mem::take(&mut dialog.loading)
+        {
+            dialog.error = Some(STOPPED.into());
+        }
+        if let Some(dialog) = &mut state.scheduled_event
+            && (dialog.resolving || dialog.marking)
+        {
+            dialog.resolving = false;
+            dialog.marking = false;
+            dialog.error = Some(STOPPED.into());
+        }
+        state.stage.waiting.clear();
+        if let Some(editor) = &mut state.stage.editor
+            && std::mem::take(&mut editor.busy)
+        {
+            editor.error = Some(STOPPED.into());
+        }
         state.mfa.clear();
         state.app_commands.stopped();
         state.gifs.stopped();

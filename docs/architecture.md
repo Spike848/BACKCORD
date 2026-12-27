@@ -83,8 +83,8 @@ a worker's reports (`LONGEST_REPORT`), past which it takes them for ended.
 `decode_limits.rs` has the size limits of pictures.
 
 `vendor/` holds, patched, iced's two renderers, window shell (`iced_winit`), runtime and
-futures, cosmic-text, cryoglyph, webrtc-sys, matrix-rtc-livekit, davey, deep_filter and
-tungstenite, plus Twemoji's pictures and x264's and FFmpeg's C source; see
+futures, cosmic-text, cryoglyph, webrtc-sys, matrix-rtc-livekit, davey, deep_filter,
+nnnoiseless and tungstenite, plus Twemoji's pictures and x264's and FFmpeg's C source; see
 [dependency sources](building.md#dependency-sources). LiveKit itself comes
 from crates.io, not `vendor/`.
 
@@ -300,7 +300,13 @@ the backend.
 The actor owns one Matrix session and its sync service. The voice controller
 leases that same client and encrypted store. Encryption and device trust checks
 remain authoritative in the backend. Explicit logout stops voice and sync before
-revoking the session; failed logout retains the account. Dropping the backend on
+revoking the session; failed logout retains the account. The actor carries out
+both networks' commands, so what waits for the homeserver goes in tasks beside
+it: earlier and newer pages of a Matrix room, a jump and the way back from it,
+its members, reactions, deletions, files, answers to invitations, the check of
+the account's identity and a recovery, which sync waits for. A move of the open
+room's window takes the place of one on its way. A Space's rooms are read again
+only once they changed. Dropping the backend on
 the client thread cancels its work without revoking saved credentials.
 
 The core has no UI-framework dependency. Its native services still

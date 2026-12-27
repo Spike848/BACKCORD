@@ -176,7 +176,9 @@ nothing. A page or list Discord didn't send says why with Try Again
   open row's line numbers in its kind's colour (`live`, `idle` or
   `danger`); Load More,
   and older entries loading as the list is scrolled to its end, which
-  sends no message on the way (`NearEnd`); without entries, or without
+  sends a message only as it nears the end of the rows built (`NearEnd`):
+  those in view and a little beyond, at the heights they were measured at
+  (`AuditList`); without entries, or without
   any the filters match, words for each; and why with Try Again for a page
   Discord refused, the first or an older one.
 - Bans: the search, Copy List (Copy Loaded Bans while Discord has more), the
@@ -250,7 +252,8 @@ nothing. A page or list Discord didn't send says why with Try Again
   over the settings (Browse opens the system's dialog for MP3 and Ogg
   files, Sound Volume is the kit's slider), and Delete's question. A new
   sound, webhook, role or template that Discord made without listing the
-  rest after (asked for twice) shows as made, from Discord's own answer.
+  rest after (asked for twice) shows as made, from Discord's own answer. A
+  new webhook opens only when it was made here.
 - Community (`community.rs`), after a line: Enable Community's intro (a
   picture made of the icons, the button and three cards) and its
   three-step form over the settings, its steps as bars, what the server

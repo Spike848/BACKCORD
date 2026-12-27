@@ -78,7 +78,9 @@ impl<'a> Page<'a> {
             Extra::UniversalVolume => self.universal_volume_dialog(),
             Extra::UiTweak(tweak) => self.ui_tweak_extra(tweak),
             Extra::SysplusKeepAwake => self.sysplus_awake_extra(),
-            Extra::RememberYou => super::super::people_plus::dialog(self.cx),
+            Extra::RememberYou => {
+                super::super::people_plus::dialog(self.cx, self.s.remembered.as_deref())
+            }
             Extra::StatusAlerts => super::super::localedit::status_dialog(self.cx),
             Extra::LocalEdits => super::super::localedit::edits_dialog(self.cx),
             Extra::ClientBlock => self.client_block_dialog(),

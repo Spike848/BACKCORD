@@ -19,14 +19,15 @@ use std::{
 
 use anyhow::{Context, Result};
 use backcord_discord::{
-    opus,
+    level, opus,
     stream_connection::{Sound, SoundSender},
+    voice::Surplus,
 };
 
 use crate::{
     audio_io::{Heard, LastingOutput, RATE},
     stream_media,
-    voice_limiter::driven,
+    voice_limiter::{Peaks, driven},
 };
 
 const CHANNELS: usize = 2;
@@ -40,6 +41,12 @@ const PRIMED: usize = FRAME * 2;
 const BACKLOG: usize = FRAME * 10;
 /// What Discord's client gives a stream's sound.
 const BITRATE: i32 = 64_000;
+/// The most of a watched stream's frames that wait to play: 320 ms.
+const TAKEN: usize = 16;
+/// A frame quieter than this, in RMS dBFS, goes unmissed.
+const QUIET: f32 = -50.0;
+/// The stereo frames a skipped frame fades into the next over: 5 ms.
+const SPLICE: usize = RATE as usize / 200;
 
 /// Whether an application, by its name or program, is BACKCORD or a Discord
 /// client, whose sound is a call or a stream: BACKCORD's other workers, such as
@@ -94,11 +101,13 @@ impl Input {
 type Inputs = Arc<Mutex<HashMap<u32, Input>>>;
 
 /// Mixes the next frame from every application with enough waiting, and
-/// BACKCORD's own media, into `out`, interleaved stereo. False when none had
-/// any, so nothing plays.
+/// BACKCORD's own media, into `out`, interleaved stereo; what adds up past
+/// full scale goes down together in `peaks`. False when none had any, so
+/// nothing plays.
 fn mix(
     inputs: &mut HashMap<u32, Input>,
     media: Option<&mut stream_media::Reader>,
+    peaks: &mut Peaks,
     out: &mut [f32],
 ) -> bool {
     out.fill(0.0);
@@ -115,6 +124,19 @@ fn mix(
         }
         // Ran dry: wait to fill up again rather than crackle.
         input.primed = taken == out.len();
+    }
+    if heard {
+        // In 16-bit range, as `Peaks` measures.
+        let peak = out.iter().fold(0f32, |most, sample| most.max(sample.abs()));
+        let peak = peak * f32::from(i16::MAX);
+        if let Some(turn) = peaks.take(peak, out.len() / CHANNELS) {
+            for (at, both) in out.chunks_exact_mut(CHANNELS).enumerate() {
+                let gain = turn.at(at);
+                for sample in both {
+                    *sample *= gain;
+                }
+            }
+        }
     }
     for sample in out.iter_mut() {
         *sample = sample.clamp(-1.0, 1.0);
@@ -211,6 +233,7 @@ impl Capture {
             .spawn(move || {
                 let mut frame = vec![0.0; FRAME];
                 let mut opus = vec![0; 4000];
+                let mut peaks = Peaks::default();
                 let mut timestamp: u32 = rand::random();
                 let mut started = Instant::now();
                 let mut tick = 0u32;
@@ -233,6 +256,7 @@ impl Capture {
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner()),
                         media.as_mut(),
+                        &mut peaks,
                         &mut frame,
                     );
                     if heard {
@@ -389,6 +413,59 @@ impl Drop for Player {
     }
 }
 
+/// A watched stream's Opus frames between the network and the speakers.
+/// Frames come as fast as they play, so those a stall of the network sent
+/// all at once would wait for ever, the sound that far behind the picture:
+/// while some wait to spare, one a second is skipped, a quiet one unless
+/// many wait.
+#[derive(Default)]
+struct Late {
+    waiting: VecDeque<Vec<u8>>,
+    surplus: Surplus,
+    /// The start of the frame just skipped, which fades into the next.
+    skipped: Vec<i16>,
+}
+
+impl Late {
+    /// The next frame, waiting for one a moment at most.
+    fn next(
+        &mut self,
+        sounds: &std::sync::mpsc::Receiver<Vec<u8>>,
+    ) -> Result<Vec<u8>, std::sync::mpsc::RecvTimeoutError> {
+        // The network's queue holds as many again: all of it is taken, and
+        // the oldest let go of, so the two together never wait for longer.
+        self.waiting.extend(sounds.try_iter().take(TAKEN));
+        let excess = self.waiting.len().saturating_sub(TAKEN);
+        self.waiting.drain(..excess);
+        match self.waiting.pop_front() {
+            Some(sound) => Ok(sound),
+            None => sounds.recv_timeout(Duration::from_millis(100)),
+        }
+    }
+
+    /// Whether `pcm`, the frame just decoded, is skipped for the next. One
+    /// that plays starts from where a skipped one did, so nothing clicks.
+    fn skips(&mut self, pcm: &mut [i16]) -> bool {
+        self.surplus.note(self.waiting.len());
+        // A longer frame would skip more than is late.
+        let skips = pcm.len() == FRAME && self.surplus.skips(|| level::dbfs_i16(pcm).0 < QUIET);
+        if skips {
+            self.skipped.clear();
+            self.skipped.extend_from_slice(&pcm[..SPLICE * CHANNELS]);
+            return true;
+        }
+        let gone = self.skipped.chunks_exact(CHANNELS);
+        for (at, (both, gone)) in pcm.chunks_exact_mut(CHANNELS).zip(gone).enumerate() {
+            let share = (at + 1) as f32 / SPLICE as f32;
+            for (sample, gone) in both.iter_mut().zip(gone) {
+                *sample = (f32::from(*gone) * (1.0 - share) + f32::from(*sample) * share) as i16;
+            }
+        }
+        self.skipped.clear();
+        false
+    }
+}
+
 fn play(
     sounds: std::sync::mpsc::Receiver<Vec<u8>>,
     speakers: Option<String>,
@@ -424,8 +501,9 @@ fn play(
             // The volume the last sound played at, which a new one is
             // reached from over the next.
             let mut played = volume.get();
+            let mut late = Late::default();
             while !stop.load(Ordering::Relaxed) {
-                let opus = match sounds.recv_timeout(Duration::from_millis(100)) {
+                let opus = match late.next(&sounds) {
                     Ok(opus) => opus,
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -443,6 +521,9 @@ fn play(
                 match decoder.decode(&opus, &mut pcm, false) {
                     Ok(samples) => {
                         let pcm = &mut pcm[..samples * CHANNELS];
+                        if late.skips(pcm) {
+                            continue;
+                        }
                         let length =
                             Duration::from_micros(samples as u64 * 1_000_000 / u64::from(RATE));
                         let from = played * lowered.gain();
@@ -461,6 +542,101 @@ fn play(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`super::mix`] with nothing turned down before.
+    fn mix(
+        inputs: &mut HashMap<u32, Input>,
+        media: Option<&mut stream_media::Reader>,
+        out: &mut [f32],
+    ) -> bool {
+        super::mix(inputs, media, &mut Peaks::default(), out)
+    }
+
+    /// A game and a song, each loud: their sum was cut flat at full scale,
+    /// which viewers heard as a crackle.
+    #[test]
+    fn two_loud_applications_keep_their_waves_shape() {
+        // 480 Hz, both ears alike.
+        let tone = |frames: usize| {
+            (0..FRAME / CHANNELS * frames).flat_map(|at| {
+                let turn = at as f32 / 100.0 * std::f32::consts::TAU;
+                [turn.sin() * 0.9; CHANNELS]
+            })
+        };
+        let mut inputs = HashMap::new();
+        for source in [1, 2] {
+            let mut input = Input::default();
+            input.push(tone(3));
+            inputs.insert(source, input);
+        }
+        let mut peaks = Peaks::default();
+        let mut out = vec![0.0; FRAME];
+        for _ in 0..2 {
+            assert!(super::mix(&mut inputs, None, &mut peaks, &mut out));
+        }
+        let flat = out.iter().filter(|sample| sample.abs() > 0.9999).count();
+        // Only each wave's very top, twenty tops in both ears.
+        assert!(flat <= 80, "{flat} samples cut flat");
+        assert!(out.iter().any(|sample| *sample > 0.99), "as loud as fits");
+    }
+
+    /// The network stood still, then sent 240 ms at once: the sound stayed
+    /// that far behind the picture until the stream was watched again.
+    #[test]
+    fn a_streams_sound_catches_up_after_a_stall() {
+        let left = |loud: i16| {
+            let (send, sounds) = std::sync::mpsc::sync_channel(TAKEN);
+            for _ in 0..12 {
+                send.try_send(vec![0]).unwrap();
+            }
+            let mut late = Late::default();
+            for _ in 0..50 * 20 {
+                late.next(&sounds).unwrap();
+                // Another comes while one plays.
+                if !late.skips(&mut [loud; FRAME]) {
+                    send.try_send(vec![0]).unwrap();
+                }
+            }
+            late.waiting.len()
+        };
+        assert!(left(10_000) <= 5, "loud, it's under 100 ms behind");
+        assert!(left(0) <= 2, "quiet, it's on time");
+    }
+
+    /// The speakers stood still while the network's queue filled, twice:
+    /// both queues full would play 640 ms late.
+    #[test]
+    fn a_streams_two_queues_wait_for_no_longer_than_one() {
+        let (send, sounds) = std::sync::mpsc::sync_channel(TAKEN);
+        let mut late = Late::default();
+        let mut played = Vec::new();
+        for from in [0, TAKEN] {
+            for at in from..from + TAKEN {
+                send.try_send(vec![at as u8]).unwrap();
+            }
+            played.push(late.next(&sounds).unwrap());
+        }
+        // The second time 31 wait: the 15 oldest go.
+        assert_eq!(played, [vec![0], vec![TAKEN as u8]]);
+        assert_eq!(late.waiting.len(), TAKEN - 1);
+        assert!(sounds.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_skipped_frame_fades_into_the_next() {
+        let mut late = Late {
+            skipped: vec![8000; SPLICE * CHANNELS],
+            ..Late::default()
+        };
+        let mut pcm = [0i16; FRAME];
+        assert!(!late.skips(&mut pcm));
+        assert!(pcm[0] > 7900 && pcm[SPLICE] < 5000);
+        assert!(pcm[SPLICE * CHANNELS..].iter().all(|sample| *sample == 0));
+        // The one after plays as it comes.
+        let mut pcm = [500i16; FRAME];
+        assert!(!late.skips(&mut pcm));
+        assert_eq!(pcm, [500; FRAME]);
+    }
 
     #[test]
     fn one_application_chosen_leaves_out_the_others() {

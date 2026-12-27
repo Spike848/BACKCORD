@@ -100,6 +100,12 @@ pub struct ThreadSearch {
     /// What it found, in Discord's order, or why it failed; `None` while
     /// it's on its way.
     pub found: Option<Result<Vec<ListedThread>, String>>,
+    /// Discord found more after them, and where their next page starts;
+    /// whether it's on its way, and why it failed.
+    pub more: bool,
+    pub next: u32,
+    pub loading: bool,
+    pub error: Option<String>,
 }
 
 impl ThreadList {
@@ -131,7 +137,7 @@ impl ThreadList {
         }
         self.search = Some(ThreadSearch {
             query: query.clone(),
-            found: None,
+            ..ThreadSearch::default()
         });
         vec![Effect::Backend(Command::Discord(DiscordCommand::Threads {
             room: self.room.clone(),
@@ -141,16 +147,46 @@ impl ThreadList {
     }
 
     /// There are archived threads still to load, or a page that failed, the
-    /// first one too, to ask for again.
+    /// first one too, to ask for again; while a search shows, more of what
+    /// it found.
     pub fn wants_more(&self) -> bool {
-        self.more || self.error.is_some()
+        match &self.search {
+            Some(search) => search.more || search.error.is_some(),
+            None => self.more || self.error.is_some(),
+        }
     }
 
-    /// Loads the next page of archived threads, or the one that failed,
-    /// unless one is on its way, there are no more, or a search shows.
+    /// A page of what shows is on its way: of the archived threads, or of
+    /// what a search found after its first.
+    pub fn page_coming(&self) -> bool {
+        self.search
+            .as_ref()
+            .map_or(self.loading, |search| search.loading)
+    }
+
+    /// Why the last page of what shows didn't come.
+    pub fn page_error(&self) -> Option<&String> {
+        match &self.search {
+            Some(search) => search.error.as_ref(),
+            None => self.error.as_ref(),
+        }
+    }
+
+    /// Loads the next page of archived threads, or of what a search found
+    /// while one shows, or the one that failed, unless one is on its way or
+    /// there are no more.
     pub(super) fn more(&mut self) -> Vec<Effect> {
-        if !self.wants_more() || self.loading || self.search.is_some() {
+        if !self.wants_more() || self.page_coming() {
             return vec![];
+        }
+        if let Some(search) = &mut self.search {
+            search.loading = true;
+            search.error = None;
+            return vec![Effect::Backend(Command::Discord(DiscordCommand::Threads {
+                room: self.room.clone(),
+                query: Some(search.query.clone()),
+                offset: search.next,
+            }))];
         }
         self.loading = true;
         self.error = None;
@@ -167,8 +203,13 @@ impl ThreadList {
         if std::mem::take(&mut self.loading) {
             self.error = Some(STOPPED.into());
         }
-        if let Some(search) = self.search.as_mut().filter(|search| search.found.is_none()) {
-            search.found = Some(Err(STOPPED.into()));
+        if let Some(search) = &mut self.search {
+            if search.found.is_none() {
+                search.found = Some(Err(STOPPED.into()));
+            }
+            if std::mem::take(&mut search.loading) {
+                search.error = Some(STOPPED.into());
+            }
         }
     }
 
@@ -184,10 +225,34 @@ impl ThreadList {
         }
         if let Some(ThreadSearch {
             found: Some(Ok(found)),
+            next,
+            loading,
             ..
         }) = &mut self.search
         {
+            let before = found.len();
             found.retain(|thread| thread.room != room);
+            if found.len() < before && !*loading {
+                *next = next.saturating_sub(1).max(1);
+            }
+        }
+    }
+
+    /// Leaves out of the loaded pages the threads that opened again since,
+    /// which show among the active ones: Discord no longer counts them, so
+    /// the next page starts that many earlier, or it would skip as many.
+    pub(super) fn reopened(&mut self, known: &[ListedThread]) {
+        let open: HashSet<&str> = known
+            .iter()
+            .filter(|thread| !thread.archived)
+            .map(|thread| thread.room.as_str())
+            .collect();
+        let before = self.archived.len();
+        self.archived
+            .retain(|thread| !open.contains(thread.room.as_str()));
+        let gone = (before - self.archived.len()) as u32;
+        if gone > 0 {
+            self.next = self.next.saturating_sub(gone).max(1);
         }
     }
 
@@ -221,8 +286,31 @@ impl ThreadList {
     ) {
         match query {
             Some(query) => {
-                if let Some(search) = self.search.as_mut().filter(|search| search.query == query) {
+                let Some(search) = self.search.as_mut().filter(|search| search.query == query)
+                else {
+                    return;
+                };
+                if offset == 0 {
+                    search.more = matches!(result, Ok((_, true)));
+                    search.next = THREAD_PAGE;
+                    search.loading = false;
+                    search.error = None;
                     search.found = Some(result.map(|(threads, _)| threads));
+                } else if search.loading && search.next == offset {
+                    search.loading = false;
+                    match (result, &mut search.found) {
+                        (Ok((threads, more)), Some(Ok(found))) => {
+                            for thread in threads {
+                                if !found.iter().any(|known| known.room == thread.room) {
+                                    found.push(thread);
+                                }
+                            }
+                            search.more = more;
+                            search.next = offset + THREAD_PAGE;
+                        }
+                        (Err(error), _) => search.error = Some(error),
+                        (Ok(_), _) => {}
+                    }
                 }
             }
             None if self.loading && self.next == offset => {
@@ -378,13 +466,24 @@ impl Application {
             .map_or_else(Vec::new, |list| list.search(query))
     }
 
-    /// Loads the next page of archived threads, as the list does when
-    /// scrolled near its end.
+    /// Loads the next page of archived threads, or of what a search found,
+    /// as the list does when scrolled near its end.
     pub(super) fn more_threads(&mut self) -> Vec<Effect> {
-        self.state
-            .threads
-            .as_mut()
-            .map_or_else(Vec::new, ThreadList::more)
+        let known = self.known_before_more(self.state.threads.as_ref());
+        self.state.threads.as_mut().map_or_else(Vec::new, |list| {
+            list.reopened(&known);
+            list.more()
+        })
+    }
+
+    /// The threads the server knows of `list`'s channel, for
+    /// [`ThreadList::reopened`]; none unless its next page would be asked
+    /// for, as a page on its way is known by where it was asked to start.
+    pub(super) fn known_before_more(&self, list: Option<&ThreadList>) -> Vec<ListedThread> {
+        list.filter(|list| {
+            list.wants_more() && !list.loading && list.search.is_none() && !list.archived.is_empty()
+        })
+        .map_or_else(Vec::new, |list| self.known_threads(&list.room))
     }
 
     /// Takes a page for the list on screen, or for the forum, if it's the
@@ -436,7 +535,9 @@ impl Application {
         if let Some(list) = &mut self.state.threads {
             list.follow_found(threads);
         }
-        if let Some(open) = &mut self.state.forum {
+        if let Some(open) = &mut self.state.forum
+            && !forum.is_empty()
+        {
             open.list.follow_found(forum);
         }
     }

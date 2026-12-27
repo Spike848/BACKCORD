@@ -586,7 +586,7 @@ pub fn tabs<'a>(
 /// pointer.
 pub fn run<'a>(theme: &Theme, label: &'a str, message: Option<Message>) -> Element<'a, Message> {
     let enabled = message.is_some();
-    let (ink, ground, lit_ground) = (theme.on_accent, theme.accent, theme.accent_hover);
+    let (ground, lit_ground, ink) = theme.accent_face();
     let face = button(
         text(label)
             .size(14)

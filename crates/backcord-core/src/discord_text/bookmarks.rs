@@ -9,8 +9,8 @@
 use super::{account::inbox_message, commands::NOT_DISCORD, *};
 use crate::chat::Bookmark;
 
-/// Fetches the bookmarks, or bookmarks a message or takes its bookmark
-/// away; gives back any other command.
+/// Fetches the bookmarks, bookmarks a message or takes its bookmark away, or
+/// reads what this computer alone keeps of them; gives back any other command.
 pub(super) fn command(
     command: Command,
     discord: Result<&Discord, &str>,
@@ -77,8 +77,36 @@ pub(super) fn command(
             });
             None
         }
+        Command::Discord(DiscordCommand::KeptBookmarks(number)) => {
+            read_kept(events, crate::application::kept_privately, move |kept| {
+                Event::KeptBookmarks { number, kept }
+            });
+            None
+        }
+        Command::Discord(DiscordCommand::KeptShelf(number)) => {
+            read_kept(events, crate::application::kept_shelf, move |kept| {
+                Event::KeptShelf { number, kept }
+            });
+            None
+        }
         command => Some(command),
     }
+}
+
+/// Reads what the disk keeps with `read`, on a thread that may wait for it,
+/// and sends it as `event` says: none of it when another login came
+/// meanwhile, whose it may be.
+fn read_kept<T: Send + 'static>(
+    events: &UnboundedSender<Event>,
+    read: fn() -> Option<T>,
+    event: impl FnOnce(Option<T>) -> Event + Send + 'static,
+) {
+    let events = events.clone();
+    let session = backcord_discord::cache::current_session();
+    tokio::task::spawn_blocking(move || {
+        let kept = read().filter(|_| backcord_discord::cache::current_session() == session);
+        let _ = events.send(event(kept));
+    });
 }
 
 /// Discord's saved messages, bookmarks and reminders, the newest saved

@@ -96,7 +96,9 @@ draft, with Discord's words: a field it refused reads "Name: Must be
 between 2 and 100 in length.", from the `errors` of its 50035. Where a save
 takes more than one call (the widget, the Custom Invite Link, Community)
 and Discord takes only the first, what it took is no longer unsaved, and
-the page names what wasn't saved.
+the page names what wasn't saved. Where Discord took a save (a role's,
+Access, two-factor for moderators) but its page didn't come after, the
+error says just that, not that the save was refused.
 
 A page, or a list on one, that Discord doesn't send says why, with Try
 Again, and is never shown as empty. A new
@@ -210,7 +212,8 @@ highest, unless it owns the server; the rest show a lock, whose tooltip
 gives Discord's reason, "Role is locked because it is your highest ranked
 role…" or "…a higher rank than your highest role.", and open to be viewed.
 A role an integration manages, a bot's or the boosters', can't be copied,
-deleted or given by hand. Dragging a row by its handle, or its menu's
+deleted or given by hand. A drag ends, moving nothing, when a role made,
+deleted or moved elsewhere changes its place. Dragging a row by its handle, or its menu's
 Move Up and Move Down, reorders the roles below the locked ones.
 
 A role opens beside the list of them all, @everyone last, where another is
@@ -348,7 +351,10 @@ deleted, another page is chosen, the settings close or another account is
 switched to; till then a bar over
 the page's foot has Undo, which Discord's client hasn't, and the emoji keeps
 its slot. Quitting BACKCORD or losing the connection before that leaves the
-emoji on the server. A refusal stays on the page until the next change; one
+emoji on the server. A refusal stays on the page until the next change, and
+puts the list back as Discord last sent it if it sends no new one, unless a
+change went through since and its list didn't come: the list is then asked for
+again, once, and nothing goes back. Stickers do the same. One
 that comes once the page was left is a notice. A name keeps only letters, digits and `_`, at most 32, and
 at least 2, padded with `_`, as Discord's client makes it; one emptied
 isn't sent, and the emoji keeps the name it has.
@@ -532,7 +538,9 @@ these roles", the roles this account may give. Each change asks `GET
 members will be kicked." once the answer is for what the dialog still
 shows; Prune, while some would, sends `POST /guilds/{id}/prune` with
 `{days, compute_prune_count: true, include_roles}` and the page says
-"Pruned 4 members" and searches again. A server that restricts pruning
+"Pruned 4 members" and searches again. A ticked role this account may no
+longer give leaves the list and its tick with it, and Prune waits for a new
+count. A server that restricts pruning
 to administrators (`PRUNE_REQUIRES_ADMIN`) refuses otherwise, in
 Discord's words.
 
@@ -571,7 +579,8 @@ menu offers there: Message, Change Nickname with Reset Nickname (which
 sends an empty `nick`), Timeout or Remove Timeout, Kick and Ban, each
 asking first as the menu does, and Copy ID. Their roles, permissions and
 timeout are read as it's drawn, so a change shows at once; what the
-searches found is asked for once, as it opens. In a server whose new members agree to its rules
+searches found is asked for once, as it opens, and Remove Timeout forgets
+the timeout it found (Members' list too). In a server whose new members agree to its rules
 (`MEMBER_VERIFICATION_GATE_ENABLED`) Account ends with Agreed to Rules:
 Yes, "Not yet" (`pending`) or "Let in by a moderator" (the member flag
 `BYPASSES_VERIFICATION`). With View Audit Log, the Moderator Action Log
@@ -633,7 +642,8 @@ already keeps its own end unless a duration is chosen, so pausing DMs
 doesn't move when the invites come back. Chips over the list say "Invites
 paused" and "DMs paused" with the time left. Invites are paused
 while the server's `incidents_data` says so, or it has `INVITES_DISABLED`;
-their rows dim. GUILD_UPDATE keeps it current. The questions Discord's
+their rows dim. Discord's answer ends or starts a pause on the page, the
+endless one too, and GUILD_UPDATE keeps it current. The questions Discord's
 client asks after resuming go only to its analytics, and are left out.
 
 ## Access
@@ -789,7 +799,8 @@ AUTO_MODERATION_RULE_CREATE, _UPDATE and _DELETE go to bots alone, so
 rules changed elsewhere are heard of from the audit log's new entries (see
 [Pages changed elsewhere](#pages-changed-elsewhere)), which takes View
 Audit Log. A form nothing was written in then shows its rule anew, or
-closes with it; a written one stays, and once its rule is deleted says
+closes with it; a written one keeps the fields written and takes the
+others from the rule, as saving sends them all, and once its rule is deleted says
 "This rule was deleted. Saving makes it again." The page holds the rules
 only while it's open.
 
@@ -1256,7 +1267,8 @@ for spaces, and topics up to 1024 (a forum's or media channel's guidelines
 With Manage Channels, a channel (not a category) also has Invites: its
 active invites, `GET /channels/{id}/invites`, with the server's Invites
 rows, each revoked with `DELETE /invites/{code}` (asking for two-factor
-when the server wants it), and the list read again. With Manage Webhooks,
+when the server wants it) and gone from the list at once, and the list read
+again. With Manage Webhooks,
 a text channel has Integrations: the server's Webhooks page for the
 channel's own, `GET /channels/{id}/webhooks`, New Webhook making one in
 it, each changed (but for its avatar) or deleted as the server's are.
@@ -1304,7 +1316,9 @@ set and shown; a member search Discord refuses says why there. Remove, after "De
 one for @everyone if the category has none. Discord sends CHANNEL_UPDATE
 after each. The page takes what Discord took at once, and a snapshot from
 before that CHANNEL_UPDATE doesn't undo it. Overwrites changed elsewhere
-show unless the draft changed the same one. The page holds the
+show, permission by permission, but for those the draft changed; one deleted
+elsewhere comes back with only what the draft set, and not at all if it set
+nothing. The page holds the
 overwrites and the names of the members they're for, which BACKCORD asks
 the gateway for, only while it's open.
 

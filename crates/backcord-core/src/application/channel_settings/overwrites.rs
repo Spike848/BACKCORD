@@ -272,12 +272,18 @@ impl Overwrites {
                     .find(|known| known.id == edit.id)
                     .map(|known| (known.allow, known.deny))
             };
+            let (was, now) = (find(&was), find(&self.original));
             // Each permission on its own: those the draft left alone follow,
-            // or a save would undo what changed elsewhere.
-            if let (Some(was), Some(now)) = (find(&was), find(&self.original)) {
-                let changed = (edit.allow ^ was.0) | (edit.deny ^ was.1);
-                edit.allow = (edit.allow & changed) | (now.0 & !changed);
-                edit.deny = (edit.deny & changed) | (now.1 & !changed);
+            // or a save would undo what changed elsewhere. No overwrite is
+            // one with nothing set: a save after it was deleted elsewhere
+            // doesn't give back what it held.
+            let (had, has) = (was.unwrap_or_default(), now.unwrap_or_default());
+            let changed = (edit.allow ^ had.0) | (edit.deny ^ had.1);
+            edit.allow = (edit.allow & changed) | (has.0 & !changed);
+            edit.deny = (edit.deny & changed) | (has.1 & !changed);
+            // Nothing is left to change in one that's gone.
+            if was.is_some() && now.is_none() && (edit.allow, edit.deny) == (0, 0) {
+                continue;
             }
             self.edit(edit);
         }
@@ -408,6 +414,40 @@ mod tests {
         let elsewhere = overwrite("20", false, 0, 1 << 11);
         page.follow(vec![elsewhere.clone()]);
         assert_eq!(page.original, [elsewhere]);
+    }
+
+    #[test]
+    fn an_overwrite_deleted_or_made_elsewhere_keeps_only_what_the_draft_changed() {
+        let (view, send, pin) = (1 << 10, 1 << 11, 1 << 51);
+        let mods = overwrite("20", false, view | pin, 0);
+        let mut page = Overwrites::new(vec![mods.clone()], "10".into());
+        page.selected = "20".into();
+        page.edit(page.with(&mods, 11, OverwriteState::Deny));
+        page.follow(vec![]);
+        assert_eq!(
+            page.edits,
+            [overwrite("20", false, 0, send)],
+            "what it allowed doesn't come back"
+        );
+
+        // Only taking something away, the draft has nothing left to change.
+        let mut page = Overwrites::new(vec![mods.clone()], "10".into());
+        page.selected = "20".into();
+        page.edit(page.with(&mods, 51, OverwriteState::Neutral));
+        page.follow(vec![]);
+        assert!(!page.changed());
+        assert_eq!(page.selected, "10");
+
+        // @everyone's, made by both, has what each set.
+        let mut page = Overwrites::new(vec![], "10".into());
+        page.edit(page.with(&page.shown(), 11, OverwriteState::Deny));
+        page.follow(vec![overwrite("10", false, 0, view)]);
+        assert_eq!(page.edits, [overwrite("10", false, 0, view | send)]);
+
+        // A role just added, with nothing set yet, stays in the draft.
+        page.edit(overwrite("30", false, 0, 0));
+        page.follow(vec![]);
+        assert!(page.has("30"));
     }
 
     #[test]

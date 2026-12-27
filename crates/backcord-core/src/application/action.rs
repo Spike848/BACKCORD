@@ -50,6 +50,9 @@ pub enum Action {
     /// The draft is `/` and what follows it, to find an app command by.
     /// See application/slash.rs.
     SlashQuery(String),
+    /// What the command a message answers was used with, by its item: see
+    /// [`crate::application::AppState::used_options`].
+    AskUsedOptions(String),
     /// One of the commands the picker offers, by its place.
     PickCommand(usize),
     /// A command chosen in the App Launcher: it's written in the open
@@ -1648,7 +1651,8 @@ pub enum Action {
     SetCosmetics(Cosmetics),
     /// Mark Discord channels read on Discord when reading them in BACKCORD.
     SyncDiscordReads(bool),
-    /// Accept the selected Discord message request, or ignore it.
+    /// Accept the selected Discord message request, or ignore it; a Matrix
+    /// invitation, or decline it.
     AnswerRequest(bool),
     /// Show the profile of a member of the selected room, as a card beside
     /// the member list or large.

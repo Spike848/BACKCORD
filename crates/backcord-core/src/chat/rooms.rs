@@ -110,7 +110,8 @@ pub struct ChatRoom {
     pub official: bool,
     /// A one-to-one DM with no messages yet, where the DM list offers to wave.
     pub empty: bool,
-    /// A Discord message request's latest message, when it's known.
+    /// A Discord message request's latest message, when it's known; who
+    /// invites, by id, of a Matrix invitation.
     pub preview: Option<Box<RequestPreview>>,
     /// When the session of a Discord voice channel with people in it
     /// started, in Unix seconds, as Discord says; its row counts from it.

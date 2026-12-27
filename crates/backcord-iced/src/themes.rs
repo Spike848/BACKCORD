@@ -51,6 +51,16 @@ impl Themes {
         palette::chosen(self.chosen.as_deref().or(Some(DEFAULT)), &self.custom).0
     }
 
+    /// The built-in theme whose look beyond its colours (face, icons, emoji,
+    /// logo) `id` has: for one of the person's own the one it was copied
+    /// from, else itself.
+    pub fn look_id<'a>(&'a self, id: &'a str) -> &'a str {
+        self.custom
+            .iter()
+            .find(|custom| custom.id == id)
+            .map_or(id, |custom| custom.base)
+    }
+
     /// `id`'s theme, if it's one BACKCORD has or the person made.
     pub fn find(&self, id: &str) -> Option<Theme> {
         palette::lookup(id, &self.custom).map(|(id, found)| theme(id, &found))
@@ -117,6 +127,52 @@ mod tests {
         assert_eq!(crate::style::good(&inferno), crate::style::hex(0x23a55a));
         let discord = theme("discord", &palette::DISCORD);
         assert_eq!(crate::style::good(&discord), discord.live);
+    }
+
+    /// Words on the accent and on the danger colour read in every built-in
+    /// theme, at rest and under the pointer; the grounds stay the theme's,
+    /// and so does the ink but in these places: white on red stays white.
+    #[test]
+    fn words_on_the_accent_and_on_danger_read_in_every_theme() {
+        use crate::theme::{READS_BOLD, contrast, ink_on};
+        let mut changed = Vec::new();
+        for built_in in &palette::BUILT_IN {
+            let theme = theme(built_in.id, &built_in.theme);
+            let (rest, lit, ink) = theme.accent_face();
+            assert_eq!(rest, theme.accent, "{}: its own accent", built_in.id);
+            assert_eq!(lit, theme.accent_hover, "{}: and lit", built_in.id);
+            // A refused drop and LarpCord's Imported pill draw the accent's
+            // ink on the danger colour and on the green.
+            let good = crate::style::good(&theme);
+            for (place, ground, ink, own) in [
+                ("accent", rest, ink, theme.on_accent),
+                ("lit", lit, ink, ink),
+                ("danger", theme.danger, theme.danger_ink(), theme.on_danger),
+                (
+                    "refused drop",
+                    theme.danger,
+                    ink_on(theme.danger, theme.on_accent),
+                    theme.on_accent,
+                ),
+                ("good", good, ink_on(good, theme.on_accent), theme.on_accent),
+            ] {
+                let found = contrast(ground, ink);
+                assert!(found >= READS_BOLD, "{} {place}: {found:.2}:1", built_in.id);
+                if ink != own {
+                    changed.push((built_in.id, place));
+                }
+            }
+        }
+        assert_eq!(
+            changed,
+            [
+                ("discord-ash", "good"),
+                ("windows-xp", "accent"),
+                ("windows-xp", "good"),
+                ("black-glass", "accent"),
+                ("black-glass", "good"),
+            ]
+        );
     }
 
     /// Accessibility's saturation leaves Backdoor its orange: its softened

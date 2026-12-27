@@ -6,6 +6,7 @@
 //! account isn't in shows its Join instead.
 
 use crate::widgets::scroll_view;
+use backcord_core::application::StageRole;
 use backcord_core::emoji::table as emojis;
 use backcord_core::voice::{self, SharePhase};
 use backcord_iced_kit::widgets::tile_motion::{self, Way};
@@ -863,7 +864,11 @@ fn join_view(app: &App) -> Element<'_, Message> {
     let state = app.client.state();
     let id = state.selected.clone().unwrap_or_default();
     let raised = theme.raised;
-    let badge = container(app.look().glyph(Icon::Volume, 38, theme.secondary))
+    let on_stage = state
+        .selected_room()
+        .is_some_and(|room| room.mark.kind == backcord_core::chat::MarkKind::Stage);
+    let icon = if on_stage { Icon::Stage } else { Icon::Volume };
+    let badge = container(app.look().glyph(icon, 38, theme.secondary))
         .center(80)
         .style(move |_| rounded(raised, 40));
     // Who is there already, so it's plain whom one joins.
@@ -880,13 +885,43 @@ fn join_view(app: &App) -> Element<'_, Message> {
             .font(crate::fonts::BOLD)
             .color(theme.text)
             .align_x(Alignment::Center),
-        text(voice_description(app))
-            .color(theme.secondary)
-            .align_x(Alignment::Center),
     ]
     .spacing(14)
     .padding(32)
     .align_x(Alignment::Center);
+    // A stage says what's told on it and to how many, as Discord's.
+    if on_stage && let Some(live) = app.client.app.live_stage(&id) {
+        use backcord_iced_kit::i18n::t;
+        panel = panel
+            .push(
+                text(live.topic)
+                    .size(16)
+                    .font(crate::fonts::BOLD)
+                    .color(theme.text)
+                    .align_x(Alignment::Center),
+            )
+            .push(
+                text(format!(
+                    "{} · {}",
+                    t(format!("{} speaking", live.speakers)),
+                    t(format!("{} in audience", live.audience)),
+                ))
+                .size(14)
+                .color(theme.live)
+                .align_x(Alignment::Center),
+            );
+    }
+    let locked = state.selected_room().is_some_and(|room| room.locked);
+    let words = if on_stage && !locked {
+        backcord_iced_kit::i18n::tr("You join its audience, muted.").to_owned()
+    } else {
+        voice_description(app)
+    };
+    panel = panel.push(
+        text(words)
+            .color(theme.secondary)
+            .align_x(Alignment::Center),
+    );
     if state.voice_full(&id) {
         panel = panel.push(
             text(backcord_iced_kit::i18n::tr("This voice channel is full."))
@@ -926,6 +961,8 @@ fn join_view(app: &App) -> Element<'_, Message> {
     }
     let label = if state.voice.active() {
         backcord_iced_kit::i18n::tr("Switch voice channel")
+    } else if on_stage {
+        backcord_iced_kit::i18n::tr("Join Stage")
     } else {
         backcord_iced_kit::i18n::tr("Join voice")
     };
@@ -2163,6 +2200,13 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
             when(Message::Call(Event::Effects)),
         ));
     }
+    // Why a stage takes no camera nor stream of this account's, as in the
+    // dock.
+    let refused = app
+        .client
+        .app
+        .stage_video_refused()
+        .map(backcord_iced_kit::i18n::tr);
     // As in the dock, the camera's button opens its menu: the camera, its
     // quality, on or off.
     if voice.can_film {
@@ -2170,7 +2214,9 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
         let starting = voice.camera_phase == voice::CameraPhase::Starting;
         let camera = controls::round_button(
             face(if on { Icon::Video } else { Icon::VideoOff }),
-            if starting {
+            if let Some(why) = refused.filter(|_| !on) {
+                why
+            } else if starting {
                 backcord_iced_kit::i18n::tr("Starting camera...")
             } else if on {
                 backcord_iced_kit::i18n::tr("Turn off camera")
@@ -2183,7 +2229,7 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
                 theme.raised
             },
             theme,
-            when(Message::Call(Event::Open(Popup::Camera))),
+            when(Message::Call(Event::Open(Popup::Camera))).filter(|_| on || refused.is_none()),
         );
         controls = controls.push(app.ctx().spot(camera));
     }
@@ -2194,7 +2240,7 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
             if sharing {
                 backcord_iced_kit::i18n::tr("Stream settings")
             } else {
-                backcord_iced_kit::i18n::tr("Share your screen")
+                refused.unwrap_or_else(|| backcord_iced_kit::i18n::tr("Share your screen"))
             },
             if sharing {
                 faded(theme.live, 0.22)
@@ -2206,7 +2252,8 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
                 Popup::Live
             } else {
                 Popup::Share
-            }))),
+            })))
+            .filter(|_| sharing || refused.is_none()),
         );
         controls = controls.push(app.ctx().spot(share));
     }
@@ -2289,8 +2336,15 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
             ROUND / 2.0,
         )(t, s))
     });
+    // Nobody hears one of a stage's audience go, as Discord's says.
+    let leaves = match app.client.app.call_stage() {
+        Some(stage) if stage.role != StageRole::Speaker => {
+            backcord_iced_kit::i18n::tr("Leave Quietly")
+        }
+        _ => backcord_iced_kit::i18n::tr("Leave voice"),
+    };
     let leave = key_button(
-        backcord_iced_kit::i18n::tr("Leave voice"),
+        leaves,
         theme.text,
         ROUND / 2.0,
         (!leaving).then_some(Message::Call(Event::Leave)),
@@ -2298,7 +2352,7 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
     );
     let leave = iced::widget::tooltip(
         leave,
-        controls::tip(theme, backcord_iced_kit::i18n::tr("Leave voice")),
+        controls::tip(theme, leaves),
         iced::widget::tooltip::Position::Top,
     )
     .gap(6);

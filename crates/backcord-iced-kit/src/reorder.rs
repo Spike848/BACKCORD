@@ -19,6 +19,7 @@ type Renderer = iced::Renderer;
 pub struct Reorder<'a, M> {
     rows: Vec<Element<'a, M>>,
     movable: Vec<bool>,
+    keys: Vec<u64>,
     handle: f32,
     lifted: Color,
     radius: f32,
@@ -38,6 +39,7 @@ impl<'a, M: Clone> Reorder<'a, M> {
         Self {
             rows,
             movable,
+            keys: Vec::new(),
             handle,
             lifted: Color::TRANSPARENT,
             radius: 0.0,
@@ -52,15 +54,22 @@ impl<'a, M: Clone> Reorder<'a, M> {
         self
     }
 
+    /// What each row is, for rows that others may add, take away or move
+    /// meanwhile: a drag ends once its row is no longer at its place.
+    pub fn keys(mut self, keys: Vec<u64>) -> Self {
+        self.keys = keys;
+        self
+    }
+
     fn movable(&self, index: usize) -> bool {
         self.movable.get(index).copied().unwrap_or(false)
     }
 }
 
 /// The row being dragged: its place, where the press was, how far it has
-/// come.
+/// come; and its key, where rows have one.
 #[derive(Default)]
-struct Dragging(Option<(usize, f32, f32)>);
+struct Dragging(Option<(usize, f32, f32)>, Option<u64>);
 
 impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
     fn size(&self) -> Size<Length> {
@@ -84,8 +93,11 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
         tree.diff_children(&self.rows);
         // A list of another length isn't the one being dragged: the row at
         // that place may be another now, so letting go moves nothing.
-        if listed != self.rows.len() {
-            tree.state.downcast_mut::<Dragging>().0 = None;
+        let dragging = tree.state.downcast_mut::<Dragging>();
+        if let Some((index, _, _)) = dragging.0
+            && (listed != self.rows.len() || self.keys.get(index).copied() != dragging.1)
+        {
+            dragging.0 = None;
         }
     }
 
@@ -181,6 +193,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
                     Rectangle::new(bounds.position(), Size::new(self.handle, bounds.height));
                 if self.movable(index) && handle.contains(position) {
                     dragging.0 = Some((index, position.y, 0.0));
+                    dragging.1 = self.keys.get(index).copied();
                     shell.request_redraw();
                     shell.capture_event();
                     return;
@@ -353,6 +366,26 @@ mod tests {
         let held = tree.state.downcast_ref::<Dragging>().0;
         assert!(held.is_some(), "the same list drawn again");
         tree.diff(rows(2));
+        assert!(tree.state.downcast_ref::<Dragging>().0.is_none());
+    }
+
+    /// One made and another deleted at once: as many rows, but another at
+    /// the dragged one's place.
+    #[test]
+    fn a_drag_ends_when_another_row_takes_its_place() {
+        let rows = |keys: &[u64]| -> Element<'static, ()> {
+            let rows = keys
+                .iter()
+                .map(|_| Element::from(iced::widget::Space::new()));
+            Reorder::new(rows.collect(), vec![true; keys.len()], 10.0, |_, _| ())
+                .keys(keys.to_vec())
+                .into()
+        };
+        let mut tree = Tree::new(rows(&[7, 8, 9]));
+        *tree.state.downcast_mut::<Dragging>() = Dragging(Some((1, 0.0, 50.0)), Some(8));
+        tree.diff(rows(&[7, 8, 6]));
+        assert!(tree.state.downcast_ref::<Dragging>().0.is_some());
+        tree.diff(rows(&[5, 7, 8]));
         assert!(tree.state.downcast_ref::<Dragging>().0.is_none());
     }
 

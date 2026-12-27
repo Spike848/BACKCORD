@@ -471,6 +471,9 @@ impl Application {
         if in_voice && !self.move_targets(place, user).is_empty() {
             choices.push(MenuChoice::MoveTo);
         }
+        if in_voice {
+            choices.extend(self.stage_choice(place, user));
+        }
         // Server mute and deafen wherever they are in the server's voice,
         // or, while they're in none, for when they join one: Discord takes
         // them only in voice.
@@ -822,6 +825,9 @@ impl Application {
             if let Some(server) = server {
                 if let MemberChange::Role { role, add } = &change {
                     self.show_role_change(&place, &user, role, *add);
+                }
+                if let MemberChange::Timeout { until_ms: None, .. } = &change {
+                    self.forget_found_timeout(&server, &user);
                 }
                 return vec![Effect::Backend(Command::Discord(DiscordCommand::Member {
                     server,

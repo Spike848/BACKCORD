@@ -62,6 +62,9 @@ use crate::{
 
 type Renderer = iced::Renderer;
 
+/// How many suggestions Page Up and Page Down go over.
+pub const PAGE: i32 = 7;
+
 /// What the field tells the app.
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -71,7 +74,8 @@ pub enum Event {
     Moved(usize),
     /// Enter, with nothing over the composer to take it.
     Send,
-    /// Up or Down with suggestions shown.
+    /// Up or Down with suggestions shown, one; or Page Up or Page Down,
+    /// [`PAGE`].
     Step(i32),
     /// Tab or Enter with suggestions shown.
     Choose,
@@ -529,6 +533,8 @@ pub struct Field<'a, M> {
     placeholder: String,
     /// Mention suggestions show: the arrows, Tab, Enter and Escape go to them.
     suggesting: bool,
+    /// Enter sends though they show ([`Field::enter_sends`]).
+    enter_sends: bool,
     stepping: bool,
     font: Font,
     size: f32,
@@ -663,6 +669,7 @@ impl<'a, M: Clone> Field<'a, M> {
             id,
             placeholder,
             suggesting: false,
+            enter_sends: false,
             stepping: false,
             font: REGULAR,
             size: 16.0,
@@ -790,6 +797,12 @@ impl<'a, M: Clone> Field<'a, M> {
 
     pub fn suggesting(mut self, suggesting: bool) -> Self {
         self.suggesting = suggesting;
+        self
+    }
+
+    /// Enter sends though suggestions show, as while nothing in them is lit.
+    pub fn enter_sends(mut self, sends: bool) -> Self {
+        self.enter_sends = sends;
         self
     }
 
@@ -1586,7 +1599,13 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     match named {
                         Some(key::Named::ArrowUp) => return publish(shell, Event::Step(-1)),
                         Some(key::Named::ArrowDown) => return publish(shell, Event::Step(1)),
-                        Some(key::Named::Enter) if !modifiers.shift() => {
+                        Some(key::Named::PageUp) if self.suggesting => {
+                            return publish(shell, Event::Step(-PAGE));
+                        }
+                        Some(key::Named::PageDown) if self.suggesting => {
+                            return publish(shell, Event::Step(PAGE));
+                        }
+                        Some(key::Named::Enter) if !modifiers.shift() && !self.enter_sends => {
                             return publish(shell, Event::Choose);
                         }
                         Some(key::Named::Tab) if self.suggesting && !modifiers.shift() => {

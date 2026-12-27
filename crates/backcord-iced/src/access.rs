@@ -179,7 +179,7 @@ pub fn presence_mark(presence: Option<Presence>) -> &'static str {
 /// The easy-reading face, while it's chosen: Open Sans, whose letters are
 /// wide open and hard to take for one another, which BACKCORD has for one of
 /// its themes. The Terminal theme keeps its own, which its lines are drawn
-/// with.
+/// with, and so does a copy: `theme` is `theme_kits::look_of`'s.
 pub fn face(prefs: &Prefs, theme: &str) -> Option<UiFace> {
     (prefs.easy_font == Some(true) && theme != "terminal").then_some(UiFace::Aero)
 }

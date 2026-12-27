@@ -577,7 +577,7 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
                 match hit {
                     // The one Find is at stands out from the others.
                     Some(hit) if shown.find.as_ref().is_some_and(|find| find.at == hit) => {
-                        span.color(theme.on_accent).background(theme.accent)
+                        span.color(theme.accent_ink()).background(theme.accent)
                     }
                     Some(_) => span.background(theme.search_highlight),
                     None => span,

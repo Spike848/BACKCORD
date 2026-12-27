@@ -615,6 +615,44 @@ fn inviting_someone_sends_them_a_link_to_the_first_channel_by_position() {
     );
 }
 
+/// An invite made for one person would let a guest, or a temporary member,
+/// in for good: the dialog's own link goes instead, once it's made.
+#[test]
+fn a_guests_invite_goes_as_the_dialogs_own_link() {
+    let mut app = staff();
+    app.state.invite = Some(InviteDialog {
+        room: "discord:50:54".into(),
+        people: vec![InvitePerson {
+            id: "3".into(),
+            name: "Cara".into(),
+            friend: true,
+            ..InvitePerson::default()
+        }],
+        voice: true,
+        link: Some("https://discord.gg/full".into()),
+        ..InviteDialog::default()
+    });
+    app.dispatch(Action::MakeInvite {
+        max_age: 3600,
+        max_uses: 0,
+        temporary: false,
+        guest: true,
+    });
+    let send = |app: &mut Application| app.dispatch(Action::InviteFromDialog("3".into()));
+    assert!(send(&mut app).is_empty(), "the full link isn't a guest's");
+    let ask = app.invite_asks;
+    app.apply(Event::InviteMade {
+        room: "discord:50:54".into(),
+        ask,
+        result: Ok("guest".into()),
+    });
+    assert!(matches!(
+        send(&mut app).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::SendInviteLink { user, link, .. }))]
+            if user == "3" && link == "https://discord.gg/guest"
+    ));
+}
+
 #[test]
 fn the_invite_dialog_sends_its_link_to_someone_it_lists_once() {
     let mut app = staff();

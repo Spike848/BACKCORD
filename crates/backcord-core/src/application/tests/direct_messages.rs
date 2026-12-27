@@ -509,6 +509,34 @@ fn discord_message_requests_are_answered_not_written_to() {
 }
 
 #[test]
+fn a_matrix_invitation_is_accepted_or_declined_where_requests_are() {
+    let mut app = connected();
+    app.apply(Event::Rooms(RoomIndex {
+        rooms: vec![ChatRoom {
+            request: true,
+            read_only: true,
+            category: discord::REQUESTS.into(),
+            ..preview_room("!club:test", "Club", true, 2)
+        }],
+        servers: vec![],
+    }));
+    app.dispatch(Action::SelectRoom("!club:test".into()));
+    app.apply(Event::Timeline {
+        room: "!club:test".into(),
+        messages: vec![],
+    });
+    assert!(!app.state.can_write(), "writing waits for accepting");
+    for answer in [true, false] {
+        let effects = app.dispatch(Action::AnswerRequest(answer));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Backend(Command::AnswerInvitation { room, accept })]
+                if room == "!club:test" && *accept == answer
+        ));
+    }
+}
+
+#[test]
 #[cfg(feature = "discord")]
 fn discord_friend_requests_are_sent_answered_and_cancelled() {
     use backcord_discord::service::{FriendRequest, Snapshot, Status};

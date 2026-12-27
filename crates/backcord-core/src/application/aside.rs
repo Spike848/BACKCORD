@@ -498,7 +498,10 @@ impl Application {
     /// Sends what the thread beside's composer holds.
     pub(super) fn send_aside(&mut self) -> Vec<Effect> {
         match self.state.aside.as_ref().map(|aside| aside.room.clone()) {
-            Some(room) => self.send_in(room),
+            Some(room) => match self.holds_beside(&room) {
+                Some(effects) => effects,
+                None => self.send_in(room),
+            },
             None => vec![],
         }
     }

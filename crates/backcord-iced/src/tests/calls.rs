@@ -965,16 +965,28 @@ fn a_stage_shows_its_topic_speakers_and_audience() {
     let (slots, ..) = crate::call::stage::stage(&app);
     assert_eq!(slots.len(), 1);
 
-    // Writing the topic in place.
+    // Its topic in a dialog, with no @everyone for one already live.
     interact(&mut app, |ui| {
         ui.click("Edit Topic").expect("Edit Topic");
     });
     assert!(app.client.state().stage.editor.is_some());
-    assert!(shows(&app, "Save"));
+    assert!(shows(&app, "Save") && shows(&app, "9/120"));
+    assert!(!shows(&app, "Notify @everyone"));
     interact(&mut app, |ui| {
         ui.click("Cancel").expect("Cancel");
     });
     assert!(app.client.state().stage.editor.is_none());
+
+    // Ending it asks first.
+    interact(&mut app, |ui| {
+        ui.click("End Stage").expect("End Stage");
+    });
+    assert!(app.client.state().stage.ending);
+    assert!(shows(&app, "End this Stage?") && shows(&app, "Leave Quietly"));
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("Cancel");
+    });
+    assert!(!app.client.state().stage.ending);
 
     // Invited to speak: Accept and Decline.
     super::change(&mut app, |state| {
@@ -1095,6 +1107,251 @@ fn a_stages_audience_searches_counts_hands_and_welcomes() {
     });
     assert!(app.layout.stage_welcomed);
     assert!(!shows(&app, "Welcome to Stages!"));
+}
+
+/// A stage's moderator lists the requests to speak, invites one, whose
+/// button then waits for Discord, and dismisses another; one invited shows as
+/// that; the dock says what this account is on the stage, and answers an
+/// invitation; a listener's controls start no video and leave quietly; all of
+/// it fits a narrow window in Italian.
+#[test]
+fn a_stages_requests_are_answered_and_a_listener_shares_nothing() {
+    use crate::call::stage_channel::{StageEvent, update};
+    use backcord_core::{backcord_discord::ready::StageInstance, chat::StageChange};
+    let (mut app, _folder) = super::server::discord_server(0, |server, _| {
+        server.voice_channels[0].stage = true;
+        server.owner_id = Some("1".into());
+        server.stages = vec![StageInstance {
+            id: "90".into(),
+            channel: "14".into(),
+            topic: "Town news".into(),
+        }];
+    });
+    app.layout.stage_welcomed = true;
+    let room = "discord:10:14";
+    app.client.dispatch(Action::Open(room.into()));
+    let _ = app.sync();
+    // Before joining: what it is, and Join Stage.
+    assert!(shows(&app, "You join its audience, muted.") && shows(&app, "Join Stage"));
+    let person =
+        |id: &str, name: &str, local: bool, audience: bool, hand: bool| voice::Participant {
+            id: id.into(),
+            user: name.into(),
+            person: id.into(),
+            local,
+            muted: audience,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            speaking: false.into(),
+            connected: true,
+            problem: None,
+            streaming: false,
+            video: None,
+            avatar: None,
+            decoration: None,
+            audience,
+            requested_to_speak: hand.then_some(1),
+        };
+    super::change(&mut app, |state| {
+        state.voice.room = Some(room.into());
+        state.voice.phase = voice::Phase::Connected;
+        state.voice.participants = vec![
+            person("1", "Alice", true, false, false),
+            person("2", "Bob", false, true, false),
+            person("3", "Carol", false, true, true),
+        ];
+    });
+    interact(&mut app, |ui| {
+        ui.click("1 request to speak pending")
+            .expect("the requests");
+    });
+    assert!(app.call.stage_requests);
+    assert!(
+        shows(&app, "Carol") && !shows(&app, "Bob"),
+        "raised hands alone"
+    );
+    interact(&mut app, |ui| {
+        ui.click("Invite to Speak").expect("Carol's");
+    });
+    let sent = |app: &App| app.client.state().stage.waiting.clone();
+    assert_eq!(sent(&app), [StageChange::Invite("3".into())]);
+    let _ = update(&mut app, StageEvent::MoveToAudience("3".into()));
+    assert_eq!(
+        sent(&app).last(),
+        Some(&StageChange::ToAudience("3".into()))
+    );
+    // None left, it says so until it's closed.
+    super::change(&mut app, |state| {
+        state.stage.waiting.clear();
+        state.voice.participants[2].requested_to_speak = None;
+    });
+    assert!(shows(&app, "No requests to speak right now."));
+    interact(&mut app, |ui| {
+        ui.click("Back to the audience").expect("the way back");
+    });
+    assert!(shows(&app, "Bob") && shows(&app, "Carol"));
+    // Invited, she's in the audience until she says yes.
+    super::change(&mut app, |state| {
+        (
+            state.voice.participants[2].audience,
+            state.voice.participants[2].requested_to_speak,
+        ) = (false, Some(1));
+    });
+    assert!(shows(&app, "Invited") && shows(&app, "AUDIENCE — 2"));
+    assert_eq!(crate::call::stage::stage(&app).0.len(), 1, "Alice's tile");
+
+    // This account in the audience, then invited, with another channel open.
+    super::change(&mut app, |state| {
+        state.voice.participants[0].audience = true;
+    });
+    assert_eq!(
+        app.client.app.stage_video_refused(),
+        Some("Only speakers can share video on a Stage.")
+    );
+    app.client
+        .dispatch(Action::SelectRoom("discord:10:11".into()));
+    let _ = app.sync();
+    assert!(shows(&app, "You're in the audience"));
+    super::change(&mut app, |state| {
+        (
+            state.voice.participants[0].audience,
+            state.voice.participants[0].requested_to_speak,
+        ) = (false, Some(1));
+    });
+    interact(&mut app, |ui| {
+        ui.click("Accept").expect("the dock's Accept");
+    });
+    assert_eq!(sent(&app), [StageChange::Speak]);
+
+    // A narrow window in Italian keeps the answers and the requests.
+    let _italian = backcord_iced_kit::i18n::italian_here();
+    super::change(&mut app, |state| {
+        state.stage.waiting.clear();
+        state.selected = Some(room.into());
+        state.voice.participants[0].requested_to_speak = None;
+        state.voice.participants[1].requested_to_speak = Some(1);
+    });
+    app.window = Size::new(800.0, 640.0);
+    app.shell.frame = app.window;
+    let _ = update(&mut app, StageEvent::Requests(true));
+    assert!(shows(&app, "Torna al pubblico") || shows(&app, "1 richiesta di parola in attesa"));
+    assert!(shows(&app, "Bob"));
+}
+
+/// A stage's audience of hundreds builds only the faces near what's in
+/// view, wherever its grid is scrolled, and no blank as it shortens.
+#[test]
+fn a_large_audience_builds_only_the_faces_near_the_view() {
+    use super::present;
+    use crate::call::stage_channel::{StageEvent, update};
+    let (mut app, _folder) = super::server::discord_server(0, |server, _| {
+        server.voice_channels[0].stage = true;
+        server.owner_id = Some("1".into());
+    });
+    let room = "discord:10:14";
+    app.client.dispatch(Action::Open(room.into()));
+    let _ = app.sync();
+    let face =
+        |at: usize| format!("https://cdn.discordapp.com/avatars/{at}/listener.webp?size=128");
+    let person = |at: usize, name: String| voice::Participant {
+        id: at.to_string(),
+        user: name,
+        person: at.to_string(),
+        local: at == 1,
+        muted: at != 1,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        speaking: false.into(),
+        connected: true,
+        problem: None,
+        streaming: false,
+        video: None,
+        avatar: Some(face(at)),
+        decoration: None,
+        audience: at != 1,
+        requested_to_speak: None,
+    };
+    let down = |app: &App| crate::call::stage_channel::face_down(app, true, 200);
+    let everyone = |count: usize| -> Vec<voice::Participant> {
+        std::iter::once(person(1, "Alice".into()))
+            .chain((0..count).map(|at| person(at + 2, format!("Listener {at}"))))
+            .collect()
+    };
+    super::change(&mut app, |state| {
+        state.voice.room = Some(room.into());
+        state.voice.phase = voice::Phase::Connected;
+        state.voice.participants = everyone(400);
+    });
+    assert!(shows(&app, "AUDIENCE — 400"));
+    assert!(present(&app, "Listener 0"));
+    assert!(!present(&app, "Listener 200") && !present(&app, "Listener 399"));
+    // Only theirs are the pictures asked for, with the speakers'.
+    let asked = |app: &App, at: usize| app.pictures_shown(false).contains(&face(at));
+    assert!(asked(&app, 1) && asked(&app, 2));
+    assert!(!asked(&app, 202) && !asked(&app, 401));
+    // Nor does the core ask for everyone's on its own.
+    assert!(!app.client.app.picture_requested(&face(202)));
+    // Scrolled down, those there are built and the first ones aren't.
+    app.asking = false;
+    let at = down(&app);
+    let _ = update(&mut app, StageEvent::AudienceScrolled(at));
+    assert!(app.asking, "their pictures are asked for as they come near");
+    assert!(asked(&app, 202) && !asked(&app, 2));
+    assert!(present(&app, "Listener 200"));
+    assert!(!present(&app, "Listener 0") && !present(&app, "Listener 399"));
+    // Most leave: the last of the few left show.
+    super::change(&mut app, |state| state.voice.participants = everyone(3));
+    assert!(present(&app, "Listener 0") && present(&app, "Listener 2"));
+
+    // Another channel read and the stage opened again in the same call: the
+    // grid starts anew, and so do the faces built.
+    super::change(&mut app, |state| state.voice.participants = everyone(400));
+    let _ = update(&mut app, StageEvent::AudienceScrolled(at));
+    let _ = app.sync();
+    assert!(present(&app, "Listener 200"), "still open, it stays");
+    app.client
+        .dispatch(Action::SelectRoom("discord:10:11".into()));
+    let _ = app.sync();
+    super::change(&mut app, |state| state.selected = Some(room.into()));
+    assert!(present(&app, "Listener 0") && !present(&app, "Listener 200"));
+    // Full screen has no audience: back from it, it starts anew too.
+    let _ = update(&mut app, StageEvent::AudienceScrolled(at));
+    let _ = crate::call::update(&mut app, Event::Theatre(true));
+    let _ = crate::call::update(&mut app, Event::Theatre(false));
+    assert!(present(&app, "Listener 0") && !present(&app, "Listener 200"));
+
+    // The wheel over the grid tells nothing for the faces already built, and
+    // where it is as it nears their end, not at every step.
+    let told = |app: &App, steps: usize| -> Vec<f32> {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let over = last(&mut ui, "Listener 0");
+        ui.point_at(over);
+        for _ in 0..steps {
+            let _ = ui.simulate([
+                iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
+                    delta: iced::mouse::ScrollDelta::Pixels { x: 0.0, y: -20.0 },
+                }),
+                iced::Event::Window(iced::window::Event::RedrawRequested(
+                    std::time::Instant::now(),
+                )),
+            ]);
+        }
+        ui.into_messages()
+            .filter_map(|message| match message {
+                crate::app::Message::Call(Event::Stage(StageEvent::AudienceScrolled(at))) => {
+                    Some(at)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(told(&app, 5).is_empty(), "100 px down");
+    let far = told(&app, 60);
+    assert!(!far.is_empty() && far.len() < 12, "{far:?}");
+    assert!(far[0] > 100.0, "{far:?}");
 }
 
 /// In a call, the account's card holds the call's dock over the account's

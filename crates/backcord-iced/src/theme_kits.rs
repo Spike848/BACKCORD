@@ -46,18 +46,50 @@ impl Kit {
         }
     }
 
+    /// The kit of the theme `id` as the window has it: its own, or, for a
+    /// theme of the person's own, that of the built-in one it was copied
+    /// from (Appearance copies a built-in theme as one changes a colour).
+    pub fn among(themes: &crate::themes::Themes, id: &str) -> Option<Kit> {
+        Kit::of(id).or_else(|| {
+            let copy = themes.custom.iter().find(|custom| custom.id == id)?;
+            Kit::of(copy.base)
+        })
+    }
+
     fn index(self) -> usize {
         self as usize
     }
 
     /// Its theme's id, which names its wallpaper of one's own.
-    fn id(self) -> &'static str {
+    pub fn id(self) -> &'static str {
         match self {
             Kit::Y2k => "y2k",
             Kit::Aero => "frutiger-aero",
             Kit::Xp => "windows-xp",
             Kit::Seven => "windows-7",
         }
+    }
+}
+
+/// The kit of the theme `id`, a copy's and the one the theme editor shows
+/// included.
+fn kit_of(app: &App, id: &str) -> Option<Kit> {
+    Kit::of(look_of(app, id))
+}
+
+/// The theme whose look beyond its colours (icons, emoji, face) `id` has:
+/// the built-in one it was copied from, an era theme, Discord Phoenix,
+/// Terminal or any other, else itself.
+pub fn look_of<'a>(app: &'a App, id: &'a str) -> &'a str {
+    let editor = app
+        .win
+        .settings
+        .get()
+        .and_then(|settings| settings.editor.as_ref())
+        .filter(|editor| editor.editing.as_deref().unwrap_or("editing") == id);
+    match editor {
+        Some(editor) => editor.base,
+        None => app.themes.look_id(id),
     }
 }
 
@@ -264,7 +296,7 @@ fn wallpaper(root: &std::path::Path, kit: Kit) -> Option<(Handle, bool)> {
     let mut now = lock(&wallpapers);
     if now.show(at) {
         let (root, wallpapers) = (root.to_owned(), wallpapers.clone());
-        std::thread::spawn(move || {
+        backcord_core::backcord_discord::threads::on_its_own("backcord-wallpaper", move || {
             let (picture, own) = make(&root, kit);
             let mut now = lock(&wallpapers);
             now.kits[at] = Wallpaper::Made(picture, own);
@@ -283,7 +315,7 @@ pub fn follow(app: &App) {
     MADE_SO_FAR.with(|wallpapers| {
         let mut now = lock(wallpapers);
         now.trying = app.win.settings.is_open();
-        if Kit::of(&app.theme.id).is_none() || crate::backdrop::showing(app) {
+        if kit_of(app, &app.theme.id).is_none() || crate::backdrop::showing(app) {
             now.shown = None;
         }
         now.let_go();
@@ -302,7 +334,7 @@ pub fn made() -> impl iced::futures::Stream<Item = ()> {
 /// window listens for it ([`made`], `App::subscription`) to show it once
 /// it's made.
 pub fn waiting(app: &App) -> bool {
-    Kit::of(&app.theme.id).is_some_and(|kit| {
+    kit_of(app, &app.theme.id).is_some_and(|kit| {
         !crate::backdrop::showing(app)
             && MADE_SO_FAR.with(|wallpapers| lock(wallpapers).made(kit.index()).is_none())
     })
@@ -350,7 +382,7 @@ fn veil(kit: Kit, own: bool) -> f32 {
 
 /// Under the window: the theme's wallpaper.
 pub fn backdrop(app: &App) -> Option<Element<'_, Message>> {
-    let kit = Kit::of(&app.theme.id)?;
+    let kit = kit_of(app, &app.theme.id)?;
     if crate::backdrop::showing(app) {
         return None;
     }
@@ -393,21 +425,35 @@ const VEIL: f32 = 0.6;
 
 /// `theme` as the window shows it over the wallpaper: its grounds glass,
 /// the chat clearest; text, fields and buttons stay as they are, but for the
-/// quiet ink, which reads over it.
+/// quiet ink, links, mentions and what went wrong, which read over it.
 pub fn see_through(
     app: &App,
     mut theme: backcord_iced_kit::theme::Theme,
 ) -> backcord_iced_kit::theme::Theme {
-    let Some(kit) = Kit::of(&theme.id) else {
+    let Some(kit) = kit_of(app, &theme.id) else {
         return theme;
     };
     if crate::backdrop::showing(app) {
         return theme;
     }
-    // The quiet ink, a message's time and a list's heading, as it reads
-    // where the wallpaper is white under its veil: a shade nearer the text's.
-    let brightest = crate::theme::mix(app.theme_solid.chat, iced::Color::WHITE, veil(kit, true));
-    theme.muted = crate::theme::legible(theme.muted, brightest, theme.text);
+    // The quiet ink (a message's time, a list's heading), links, mentions and
+    // what went wrong, as they read where the wallpaper is nearest to them
+    // under its veil, white in a dark theme and black in a light copy: a
+    // shade nearer the text's.
+    let nearest = if theme.dark {
+        iced::Color::WHITE
+    } else {
+        iced::Color::BLACK
+    };
+    let ground = crate::theme::mix(app.theme_solid.chat, nearest, veil(kit, true));
+    for ink in [
+        &mut theme.muted,
+        &mut theme.link,
+        &mut theme.mention,
+        &mut theme.danger_text,
+    ] {
+        *ink = crate::theme::legible(*ink, ground, theme.text);
+    }
     // Over the veil: the lists' glass a little denser than the chat.
     theme.chat.a = 0.0;
     theme.stage.a = 0.7;
@@ -843,6 +889,27 @@ mod tests {
         now.shown = None;
         now.let_go();
         assert!((0..4).all(|at| now.made(at).is_none()));
+    }
+
+    /// Links, mentions and what went wrong read over the whitest part of an
+    /// era theme's wallpaper, as the quiet ink does.
+    #[test]
+    fn coloured_words_read_over_the_brightest_wallpaper() {
+        use crate::theme::{READS, contrast, mix};
+        let (mut app, _folder) = crate::tests::preview();
+        for kit in Kit::ALL {
+            assert!(app.choose_theme(kit.id()), "{kit:?}");
+            let ground = mix(app.theme_solid.chat, iced::Color::WHITE, veil(kit, true));
+            for (name, ink) in [
+                ("muted", app.theme.muted),
+                ("link", app.theme.link),
+                ("mention", app.theme.mention),
+                ("danger_text", app.theme.danger_text),
+            ] {
+                let found = contrast(ink, ground);
+                assert!(found >= READS, "{kit:?}: {name} at {found:.2}:1");
+            }
+        }
     }
 
     /// Each kit paints a wallpaper of its own: not one colour, and unlike

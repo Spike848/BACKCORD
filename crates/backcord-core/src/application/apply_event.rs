@@ -31,13 +31,16 @@ impl Application {
                     crate::memory::free_unused(CALL_SETTLES);
                 }
                 if crate::extras::voice_narrator() {
+                    if !state.active() || self.state.voice.room != state.room {
+                        crate::narrator::leave_call();
+                    }
                     // Quieter while anyone in the call is speaking.
                     let talked_over = state
                         .participants
                         .iter()
                         .any(|person| person.speaking.now() && person.connected);
                     for sentence in calls::narration(&self.state.voice, &state) {
-                        crate::narrator::say(sentence, talked_over);
+                        crate::narrator::say_of_call(sentence, talked_over);
                     }
                 }
                 // Voice Stats: the call this account is in, by room, and the
@@ -779,7 +782,11 @@ impl Application {
             Event::BadgeFarm(answer) => return self.badge_farm_answered(answer),
             Event::Henchmen(answer) => return self.henchmen_answered(answer),
             Event::Identity(answer) => return self.identity_answered(answer),
-            Event::StageChanged { change, result } => self.stage_changed(change, result),
+            Event::StageChanged {
+                room,
+                change,
+                result,
+            } => self.stage_changed(&room, change, result),
             Event::ServerSettingsLoaded {
                 server,
                 section,
@@ -907,13 +914,13 @@ impl Application {
                 upload,
                 result,
                 emojis,
-            } => self.emojis_changed(server, upload, result, emojis),
+            } => return self.emojis_changed(server, upload, result, emojis),
             Event::StickersChanged {
                 server,
                 form,
                 result,
                 stickers,
-            } => self.stickers_changed(server, form, result, stickers),
+            } => return self.stickers_changed(server, form, result, stickers),
             Event::ServerStickers { server, stickers } => self.server_stickers(server, stickers),
             Event::ServerBan {
                 server,
@@ -1332,6 +1339,7 @@ impl Application {
                 }
             }
             Event::Forwarded { room, result } => self.forwarded(room, result),
+            Event::UsedOptions { item, result } => self.used_options_came(item, result),
             Event::PollPosted { room, result } => self.poll_posted(room, result),
             Event::Draft { room, body } => {
                 // Text typed since opening the room wins over the saved draft.
@@ -1339,18 +1347,26 @@ impl Application {
                 if self.state.drafts.get(&room).is_none_or(String::is_empty)
                     && !self.state.compose.contains_key(&room)
                     && !self.sendguard_holds(&room)
-                    // The draft is a command's option meanwhile.
-                    && !self.writes_command_in(&room)
                 {
+                    let here = self.state.selected.as_ref() == Some(&room);
                     self.state.drafts.insert(room, body);
                     // The quick switcher lists it under Drafts.
                     if self.state.switcher.is_some() {
                         self.state.switcher_found += 1;
                     }
+                    if here {
+                        return self.slash_again();
+                    }
                 }
             }
             Event::Unfinished { room, what, gone } => self.unfinished_back(room, *what, gone),
-            Event::FilesKeyCame => self.files_key_came(),
+            Event::FilesKeyCame => return self.files_key_came(),
+            #[cfg(feature = "discord")]
+            Event::KeptBookmarks { number, kept } => {
+                return self.private_bookmarks_came(number, kept);
+            }
+            #[cfg(feature = "discord")]
+            Event::KeptShelf { number, kept } => return self.shelf_came(number, kept),
             Event::DraftElsewhere { room, was, body } => {
                 self.draft_elsewhere(room, &was, body);
             }

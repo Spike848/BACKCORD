@@ -1291,7 +1291,12 @@ pub(crate) async fn call(
     if (state.muted, state.deafened) != (true, false) {
         discord.set_self(guild, &channel, state.muted, state.deafened, false);
     }
-    if !state.muted && !silenced(&discord_states.borrow(), &channel, &me) {
+    // On a stage nobody speaks before Discord says they're a speaker.
+    let mut was_audience = {
+        let now = discord_states.borrow();
+        is_stage(&now, &channel) && (silenced(&now, &channel, &me) || !in_call(&now, &channel, &me))
+    };
+    if !state.muted && !was_audience && !silenced(&discord_states.borrow(), &channel, &me) {
         microphone_opening =
             open_discord_microphone(state, &reverse, &microphone, &track, &microphone_thread);
     }
@@ -1314,7 +1319,6 @@ pub(crate) async fn call(
     let mut soundboard = Soundboard::start(discord, guild);
     // Discord refused a sound in this call: with Soundboard Everywhere on,
     // the rest go through the microphone at once.
-    let mut refused_natively = false;
     let (sound_events, mut sounds) = mpsc::unbounded_channel();
     {
         let (discord, events) = (discord.clone(), sound_events.clone());
@@ -1463,7 +1467,8 @@ pub(crate) async fn call(
         let mut tried_in_vain = false;
         // Moved to another channel since the connection last opened.
         let mut moving = Moving::default();
-        // In a stage's audience when last looked: its microphone sent nothing.
+        // Without leave to speak when last looked: its microphone sent
+        // nothing.
         let mut was_silenced = false;
         // The call's end-to-end encryption was on; what's wrong with it, and
         // since when; and the warning said for it.
@@ -1737,9 +1742,42 @@ pub(crate) async fn call(
                 snapshots.send_replace(state.clone());
             }
             // On a stage, the audience's microphone sends nothing, nor that
-            // of one invited to speak until they say yes; it opens again as
-            // they become a speaker, unless they muted it themselves.
+            // of one invited to speak until they say yes. Out of it, a
+            // speaker now or moved to another channel, this account is
+            // muted: only its own unmuting opens the microphone. In a voice
+            // channel one let speak again is heard again, unless muted.
             let silent = silenced(&known, &channel, &me);
+            let audience = silent && is_stage(&known, &channel);
+            if was_audience && !audience {
+                capture = None;
+                microphone_opening = None;
+                if stay_muted(state) {
+                    tracing::info!("out of a stage's audience: muted until unmuted here");
+                    if woke.is_none() {
+                        discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
+                    }
+                    snapshots.send_replace(state.clone());
+                }
+            }
+            was_audience = audience;
+            // Only speakers film or stream: back in the audience, both end.
+            if audience && (filming.is_some() || share.is_some() || starting.is_some()) {
+                tracing::info!("in a stage's audience: the camera and the stream end");
+                opening = None;
+                if let Some(stopped) = filming.take() {
+                    stopped.stop(&mut call);
+                    crate::voice::trim_after_call();
+                }
+                state.camera_phase = CameraPhase::Off;
+                if let Some(stopped) = share.take() {
+                    stopped.stop(discord, state);
+                }
+                starting = None;
+                if woke.is_none() {
+                    discord.set_self(guild, &channel, state.muted, state.deafened, false);
+                }
+                snapshots.send_replace(state.clone());
+            }
             if silent {
                 microphone_opening = None;
                 if capture.take().is_some() {
@@ -2141,14 +2179,12 @@ pub(crate) async fn call(
                         Some(Command::Soundboard(id)) => {
                             let found = soundboard.find(&discord_states.borrow(), &me, guild, &channel, &id);
                             let through_mic = found.as_ref().is_some_and(|sound| {
-                                (refused_natively && crate::extras::soundboard_everywhere())
-                                    || crate::soundboard::Soundboard::through_mic(&discord_states.borrow(), &me, guild, &channel, sound)
+                                soundboard.through_mic(&discord_states.borrow(), &me, guild, &channel, sound)
                             });
                             if let Some(sound) = found.as_ref().filter(|_| through_mic && plays_sounds(state)) {
                                 // Discord wouldn't play it: it goes as if spoken.
                                 let gain = crate::soundboard::gain(&discord_states.borrow());
                                 soundboard.play_through_mic(discord, &hearing, &sound.id, sound.volume * gain, true);
-                                soundboard.counted(&sound.id, crate::clock::now_ms());
                                 continue;
                             }
                             if let Some(sound) = found.filter(|_| plays_sounds(state)) {
@@ -2543,7 +2579,7 @@ pub(crate) async fn call(
                             snapshots.send_replace(state.clone());
                         }
                         SoundEvent::ThroughMic(sound) => {
-                            refused_natively = true;
+                            soundboard.refused_natively();
                             // Deafened or muted by the server since the click.
                             if plays_sounds(state) {
                                 let gain = crate::soundboard::gain(&discord_states.borrow());
@@ -3114,6 +3150,23 @@ fn silenced(snapshot: &backcord_discord::service::Snapshot, channel: &str, me: &
         .is_some_and(|member| member.suppressed || member.requested_to_speak.is_some())
 }
 
+/// Whether `channel` is a stage.
+fn is_stage(snapshot: &Snapshot, channel: &str) -> bool {
+    snapshot.servers.iter().any(|server| {
+        server
+            .voice_channels
+            .iter()
+            .any(|found| found.id == channel && found.stage)
+    })
+}
+
+/// Mutes one who comes out of a stage's audience, whatever they had chosen
+/// before, undeafening later included; whether that changed anything.
+fn stay_muted(state: &mut State) -> bool {
+    let unmutes = std::mem::take(&mut state.unmute_on_undeafen);
+    !std::mem::replace(&mut state.muted, true) || unmutes
+}
+
 /// Muting or deafening asked while the call connects, with no microphone
 /// open yet: how it starts, by the rules of one that's connected.
 fn silence_joining(state: &mut State, command: &Command) {
@@ -3220,12 +3273,7 @@ fn discord_participants(
     announced: &[u64],
 ) -> Vec<Participant> {
     let members = snapshot.voice.get(channel).into_iter().flatten();
-    let stage = snapshot.servers.iter().any(|server| {
-        server
-            .voice_channels
-            .iter()
-            .any(|found| found.id == channel && found.stage)
-    });
+    let stage = is_stage(snapshot, channel);
     // Their voice state says they film, or the voice server does: it can
     // say so first, and a camera it announced while the gateway's state
     // didn't showed nothing.
@@ -3285,9 +3333,9 @@ fn discord_participants(
             }
         })
         .collect();
-    // A stage's speakers first, then its audience, each in Discord's order.
+    // A stage's speakers first, then who listens, each in Discord's order.
     if stage {
-        participants.sort_by_key(|person| person.audience);
+        participants.sort_by_key(Participant::listens);
     }
     // Those a DM call rings, until they answer or it stops ringing them.
     let ringing = snapshot

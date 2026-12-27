@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="5504" viewBox="0 0 1200 5504">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="5527" viewBox="0 0 1200 5527">
 <defs>
   <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
     <stop offset="0" stop-color="#8f0710"/>
@@ -32,7 +32,7 @@
     <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
     <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
   </pattern>
-  <clipPath id="clip"><rect x="10" y="10" width="1180" height="5484" rx="20"/></clipPath>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="5507" rx="20"/></clipPath>
   <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
 </defs>
 
@@ -40,15 +40,15 @@
 <g opacity=".65" filter="url(#glow)">
   <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
   <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
-  <path d="M0 5504 C35 5439 15 5399 65 5354 C57 5429 105 5441 88 5504Z" fill="url(#flame)"/>
-  <path d="M1110 5504 C1148 5434 1120 5399 1175 5347 C1166 5429 1200 5443 1200 5504Z" fill="url(#flame)"/>
+  <path d="M0 5527 C35 5462 15 5422 65 5377 C57 5452 105 5464 88 5527Z" fill="url(#flame)"/>
+  <path d="M1110 5527 C1148 5457 1120 5422 1175 5370 C1166 5452 1200 5466 1200 5527Z" fill="url(#flame)"/>
 </g>
 </g>
 
 <g clip-path="url(#clip)">
-  <rect x="10" y="10" width="1180" height="5484" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="5507" rx="20" fill="#0b090a"/>
   <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
-  <rect x="10" y="10" width="1180" height="5484" fill="url(#grain)" opacity=".7"/>
+  <rect x="10" y="10" width="1180" height="5507" fill="url(#grain)" opacity=".7"/>
   <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
   <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
   <text x="40" y="59" class="h" filter="url(#soft)">STRUMENTI E INTEGRAZIONI</text><text x="1160" y="57" class="c" text-anchor="end">56 funzioni</text>
@@ -161,15 +161,15 @@
   <rect x="12" y="5062" width="1176" height="101" fill="#100d0e"/>
   <text x="52" y="5095" class="n">Torna alla versione</text><text x="52" y="5118" class="n">precedente</text><text x="362" y="5095" class="d">In Aggiornamenti: se una versione ti dà problemi, BACKCORD scarica di nuovo quella di</text><text x="362" y="5118" class="d">prima, ne controlla la firma e la avvia. Prima ti chiede conferma e ti dice cosa</text><text x="362" y="5141" class="d">cambia finché non aggiorni di nuovo.</text>
   <rect x="12" y="5163" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="5196" class="n">Plug-in nelle loro</text><text x="52" y="5219" class="n">pagine</text><text x="362" y="5196" class="d">69 plug-in che sono solo preferenze stanno nella pagina delle Impostazioni dove li</text><text x="362" y="5219" class="d">cercheresti: Messaggi, Temi, Voce e video, Notifiche, Privacy e sicurezza, Avanzate.</text><text x="362" y="5242" class="d">La ricerca dei Plug-in li trova ancora.</text>
-  <rect x="12" y="5264" width="1176" height="124" fill="#100d0e"/>
-  <text x="52" y="5297" class="n">Directory delle app</text><text x="362" y="5297" class="d">Dalla lista dei DM sfoglia e cerca le app di Discord per categoria, con descrizione,</text><text x="362" y="5320" class="d">screenshot, comandi e link, e aggiungile a un server o alle tue app; il pulsante App</text><text x="362" y="5343" class="d">della casella di scrittura apre i comandi delle app del canale e le Attività da</text><text x="362" y="5366" class="d">avviare in vocale.</text>
-  <rect x="12" y="5388" width="1176" height="104" fill="#171112"/>
-  <text x="52" y="5421" class="n">Acquisti nelle app</text><text x="362" y="5421" class="d">Il pulsante premium di un'app mostra il totale con il metodo di pagamento salvato e</text><text x="362" y="5444" class="d">compra solo dopo Conferma acquisto; un abbonamento apre la pagina del negozio di</text><text x="362" y="5467" class="d">Discord.</text>
-  <path d="M340 86 V5494" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <text x="52" y="5196" class="n">Plug-in nelle loro</text><text x="52" y="5219" class="n">pagine</text><text x="362" y="5196" class="d">I plug-in che sono solo preferenze stanno nella pagina delle Impostazioni dove li</text><text x="362" y="5219" class="d">cercheresti: Chat, Temi, Voce e video, Notifiche, Contenuti e social, Sicurezza,</text><text x="362" y="5242" class="d">Avanzate. La ricerca dei Plug-in li trova ancora.</text>
+  <rect x="12" y="5264" width="1176" height="147" fill="#100d0e"/>
+  <text x="52" y="5297" class="n">Directory delle app</text><text x="362" y="5297" class="d">Dalla lista dei DM sfoglia e cerca le app di Discord per categoria, con descrizione,</text><text x="362" y="5320" class="d">screenshot, comandi e link, e aggiungile a un server o alle tue app; il pulsante App</text><text x="362" y="5343" class="d">della casella di scrittura apre i comandi delle app del canale e le Attività da</text><text x="362" y="5366" class="d">avviare in vocale. Scrivendo `/` i comandi sono divisi per app, con quelli usati</text><text x="362" y="5389" class="d">spesso in cima.</text>
+  <rect x="12" y="5411" width="1176" height="104" fill="#171112"/>
+  <text x="52" y="5444" class="n">Acquisti nelle app</text><text x="362" y="5444" class="d">Il pulsante premium di un'app mostra il totale con il metodo di pagamento salvato e</text><text x="362" y="5467" class="d">compra solo dopo Conferma acquisto; un abbonamento apre la pagina del negozio di</text><text x="362" y="5490" class="d">Discord.</text>
+  <path d="M340 86 V5517" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
   <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
   <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
-    <path d="M12 210 H1188 M12 288 H1188 M12 389 H1188 M12 559 H1188 M12 683 H1188 M12 784 H1188 M12 885 H1188 M12 1009 H1188 M12 1087 H1188 M12 1188 H1188 M12 1266 H1188 M12 1367 H1188 M12 1445 H1188 M12 1546 H1188 M12 1647 H1188 M12 1725 H1188 M12 1803 H1188 M12 1881 H1188 M12 1959 H1188 M12 2037 H1188 M12 2115 H1188 M12 2193 H1188 M12 2294 H1188 M12 2395 H1188 M12 2473 H1188 M12 2551 H1188 M12 2652 H1188 M12 2753 H1188 M12 2831 H1188 M12 2932 H1188 M12 3033 H1188 M12 3111 H1188 M12 3189 H1188 M12 3267 H1188 M12 3368 H1188 M12 3469 H1188 M12 3547 H1188 M12 3648 H1188 M12 3749 H1188 M12 3827 H1188 M12 3905 H1188 M12 4006 H1188 M12 4107 H1188 M12 4231 H1188 M12 4332 H1188 M12 4433 H1188 M12 4534 H1188 M12 4635 H1188 M12 4713 H1188 M12 4837 H1188 M12 4984 H1188 M12 5062 H1188 M12 5163 H1188 M12 5264 H1188 M12 5388 H1188"/>
+    <path d="M12 210 H1188 M12 288 H1188 M12 389 H1188 M12 559 H1188 M12 683 H1188 M12 784 H1188 M12 885 H1188 M12 1009 H1188 M12 1087 H1188 M12 1188 H1188 M12 1266 H1188 M12 1367 H1188 M12 1445 H1188 M12 1546 H1188 M12 1647 H1188 M12 1725 H1188 M12 1803 H1188 M12 1881 H1188 M12 1959 H1188 M12 2037 H1188 M12 2115 H1188 M12 2193 H1188 M12 2294 H1188 M12 2395 H1188 M12 2473 H1188 M12 2551 H1188 M12 2652 H1188 M12 2753 H1188 M12 2831 H1188 M12 2932 H1188 M12 3033 H1188 M12 3111 H1188 M12 3189 H1188 M12 3267 H1188 M12 3368 H1188 M12 3469 H1188 M12 3547 H1188 M12 3648 H1188 M12 3749 H1188 M12 3827 H1188 M12 3905 H1188 M12 4006 H1188 M12 4107 H1188 M12 4231 H1188 M12 4332 H1188 M12 4433 H1188 M12 4534 H1188 M12 4635 H1188 M12 4713 H1188 M12 4837 H1188 M12 4984 H1188 M12 5062 H1188 M12 5163 H1188 M12 5264 H1188 M12 5411 H1188"/>
   </g>
   <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
     <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
@@ -227,17 +227,17 @@
     <path d="M31 5089 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 5190 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 5291 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 5415 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 5438 l5 -8 l5 8 l-5 8Z"/>
   </g>
-  <path d="M0 5493 C160 5469 220 5509 365 5489 S620 5469 770 5492 S1030 5514 1200 5479" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+  <path d="M0 5516 C160 5492 220 5532 365 5512 S620 5492 770 5515 S1030 5537 1200 5502" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
 </g>
 
-<rect x="10" y="10" width="1180" height="5484" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
-<rect x="10" y="10" width="1180" height="5484" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
-<rect x="17" y="17" width="1166" height="5470" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+<rect x="10" y="10" width="1180" height="5507" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="5507" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="5493" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
 
 <g fill="#ffb33f" filter="url(#glow)">
   <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
-  <circle cx="27" cy="5477" r="2.5"/><circle cx="1173" cy="5477" r="2.5"/>
+  <circle cx="27" cy="5500" r="2.5"/><circle cx="1173" cy="5500" r="2.5"/>
 </g>
 </svg>

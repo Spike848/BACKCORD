@@ -6,7 +6,8 @@
 //! starting it with a topic (telling @everyone or not), editing it, ending
 //! it, inviting someone to speak or moving them to the audience, and
 //! letting @everyone ask to speak; who moderates and how new each is; and
-//! a live stage as the channel list shows it. See "Stages" in
+//! a live stage as the channel list shows it. A change waits for Discord's
+//! answer before it's asked again. See "Stages" in
 //! docs/discord/voice.md.
 
 use super::*;
@@ -114,12 +115,19 @@ impl TopicEditor {
 /// What the stage's controls keep.
 #[derive(Clone, Debug, Default)]
 pub struct StageState {
+    /// The stage all this is about: on another, none of it holds.
+    pub room: Option<String>,
     pub editor: Option<TopicEditor>,
+    /// End Stage's question is open.
+    pub ending: bool,
+    /// The changes Discord hasn't answered yet: none is sent twice.
+    pub waiting: Vec<StageChange>,
     /// Why Discord didn't make the last change.
     pub error: Option<String>,
 }
 
 /// Something done on a stage.
+#[derive(Clone, Debug)]
 pub enum StageInput {
     /// Opens the topic's dialog: to start the stage, or change its topic;
     /// `false` closes it.
@@ -128,13 +136,16 @@ pub enum StageInput {
     /// Starting it tells @everyone, or doesn't.
     Notify(bool),
     SaveTopic,
+    /// Asks whether to end the stage; `false` closes the question.
+    AskEnd(bool),
     End,
     Hand(bool),
     Speak,
     ToAudience,
     /// Invite someone in the audience to speak.
     Invite(String),
-    /// Move someone speaking to the audience.
+    /// Move someone speaking to the audience, or lower the hand of someone
+    /// in it: a request to speak refused.
     MoveToAudience(String),
     /// Let @everyone ask to speak, or not, as a moderator.
     EveryoneRequests(bool),
@@ -175,7 +186,9 @@ impl Application {
                     hand: person.requested_to_speak.is_some(),
                 },
                 Some(person) if person.invited() => StageRole::Invited,
-                _ => StageRole::Speaker,
+                Some(_) => StageRole::Speaker,
+                // Not there yet: whoever joins a stage joins its audience.
+                None => StageRole::Audience { hand: false },
             };
             Some(CallStage {
                 room: room.to_owned(),
@@ -269,8 +282,12 @@ impl Application {
             let stage = server.stage(channel)?;
             let members = self.discord.as_ref()?.voice.get(channel);
             let all = members.map_or(0, Vec::len);
+            // One invited listens on until they say yes.
             let audience = members.map_or(0, |members| {
-                members.iter().filter(|member| member.suppressed).count()
+                members
+                    .iter()
+                    .filter(|member| member.suppressed || member.requested_to_speak.is_some())
+                    .count()
             });
             Some(LiveStage {
                 topic: stage.topic.clone(),
@@ -282,6 +299,75 @@ impl Application {
         {
             let _ = room;
             None
+        }
+    }
+
+    /// The first live stage of the Discord server `server` this account sees
+    /// and isn't on, by its room id, with its topic: the channel list's top
+    /// says it.
+    pub fn stage_to_hear(&self, server: &str) -> Option<(String, String)> {
+        #[cfg(feature = "discord")]
+        {
+            let (server, _, _) = self.discord_place(server)?;
+            let voice = &self.state.voice;
+            let here = voice.room.as_deref().filter(|_| voice.active());
+            server.stages.iter().find_map(|stage| {
+                let room = crate::discord::room_id(&server.id, &stage.channel);
+                let seen = self
+                    .state
+                    .rooms
+                    .iter()
+                    .any(|known| known.id == room && !known.locked);
+                (seen && here != Some(room.as_str())).then(|| (room, stage.topic.clone()))
+            })
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = server;
+            None
+        }
+    }
+
+    /// Why this account may start no camera nor stream on the stage the
+    /// call is on: only its speakers may, and none while more are on it than
+    /// its server's video stages take.
+    pub fn stage_video_refused(&self) -> Option<&'static str> {
+        let stage = self.call_stage()?;
+        if stage.role != StageRole::Speaker {
+            Some("Only speakers can share video on a Stage.")
+        } else if stage.video_full {
+            Some(
+                "This Stage has reached its audience limit for Video Stages. To enable Video and Go Live, upgrade to the next Boost level.",
+            )
+        } else {
+            None
+        }
+    }
+
+    /// What someone's menu offers on the stage `place` the call is on:
+    /// Invite to Speak for a listener or Move to Audience for a speaker (or
+    /// one invited, taking the invitation back), as a moderator; Move to
+    /// Audience for this account as it speaks.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
+    pub(super) fn stage_choice(&self, place: &str, user: &str) -> Option<MenuChoice> {
+        let stage = self.call_stage().filter(|stage| stage.room == place)?;
+        let person = self
+            .state
+            .voice
+            .participants
+            .iter()
+            .find(|person| person.id == user)?;
+        if person.local {
+            (stage.role == StageRole::Speaker).then_some(MenuChoice::MoveToAudience)
+        } else if !stage.moderator {
+            None
+        } else if person.audience {
+            Some(MenuChoice::InviteToSpeak)
+        } else {
+            Some(MenuChoice::MoveToAudience)
         }
     }
 
@@ -323,10 +409,20 @@ impl Application {
 
     pub(super) fn stage_input(&mut self, input: StageInput) -> Vec<Effect> {
         let Some(stage) = self.call_stage() else {
-            self.state.stage.editor = None;
+            self.state.stage = StageState::default();
             return vec![];
         };
+        if self.state.stage.room.as_deref() != Some(stage.room.as_str()) {
+            self.state.stage = StageState {
+                room: Some(stage.room.clone()),
+                ..StageState::default()
+            };
+        }
         let change = match input {
+            StageInput::AskEnd(ask) => {
+                self.state.stage.ending = ask && stage.moderator && stage.topic.is_some();
+                return vec![];
+            }
             StageInput::EditTopic(open) => {
                 self.state.stage.editor = (open && stage.moderator).then(|| TopicEditor {
                     starting: stage.topic.is_none(),
@@ -366,7 +462,14 @@ impl Application {
                     StageChange::Topic(topic)
                 }
             }
-            StageInput::End if stage.moderator && stage.topic.is_some() => StageChange::End,
+            // Only as its question's answer: one asked on another stage,
+            // whose dialog closed as the call moved, ends nothing here.
+            StageInput::End
+                if self.state.stage.ending && stage.moderator && stage.topic.is_some() =>
+            {
+                self.state.stage.ending = false;
+                StageChange::End
+            }
             StageInput::Hand(raise)
                 if matches!(stage.role, StageRole::Audience { .. })
                     && (stage.may_request || !raise) =>
@@ -399,6 +502,10 @@ impl Application {
             }
             _ => return vec![],
         };
+        if self.state.stage.waiting.contains(&change) {
+            return vec![];
+        }
+        self.state.stage.waiting.push(change.clone());
         self.state.stage.error = None;
         vec![Effect::Backend(Command::Discord(DiscordCommand::Stage {
             room: stage.room,
@@ -406,7 +513,19 @@ impl Application {
         }))]
     }
 
-    pub(super) fn stage_changed(&mut self, change: StageChange, result: Result<(), String>) {
+    /// Discord's answer to a change on the stage `room`: one nothing here
+    /// waits for, as after the call moved to another stage, says nothing.
+    pub(super) fn stage_changed(
+        &mut self,
+        room: &str,
+        change: StageChange,
+        result: Result<(), String>,
+    ) {
+        let kept = &mut self.state.stage;
+        if kept.room.as_deref() != Some(room) || !kept.waiting.contains(&change) {
+            return;
+        }
+        kept.waiting.retain(|asked| *asked != change);
         let topic = matches!(change, StageChange::Start { .. } | StageChange::Topic(_));
         match result {
             Ok(()) if topic => self.state.stage.editor = None,

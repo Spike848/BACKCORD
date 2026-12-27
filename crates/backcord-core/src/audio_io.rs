@@ -703,6 +703,15 @@ pub fn others(
 #[cfg(feature = "discord")]
 type Hear = Box<dyn FnMut(Heard<'_>) + Send>;
 
+/// The frames of silence that go before the `coming` ones once speakers that
+/// keep `queue` queued ran dry, so as much waits again as when they started.
+/// Playing on with what comes alone, each frame a moment late would be
+/// heard as a crackle from then on.
+#[cfg(any(windows, test))]
+fn cushion(queue: u32, coming: u32) -> u32 {
+    queue.saturating_sub(coming)
+}
+
 #[cfg(all(feature = "discord", windows))]
 pub(crate) use platform::AppVolumes;
 
@@ -748,6 +757,16 @@ mod tests {
             .into_iter()
             .find(|(named, _)| *named == name)
             .map(|(_, health)| health)
+    }
+
+    /// A call's speakers keep 60 ms, and its frames are 20 ms: undeafened,
+    /// the first of them alone would leave nothing for a late second.
+    #[test]
+    fn speakers_that_ran_dry_get_their_cushion_back() {
+        assert_eq!(cushion(2880, 960) + 960, 2880);
+        // As much sound as they keep, or more, needs none.
+        assert_eq!(cushion(2880, 2880), 0);
+        assert_eq!(cushion(2880, 48_000), 0);
     }
 
     #[test]

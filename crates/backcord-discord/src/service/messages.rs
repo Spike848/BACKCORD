@@ -236,6 +236,13 @@ impl Discord {
         self.api.end_poll(channel, id).await
     }
 
+    /// The options given to the command the message `id` answers, by name,
+    /// as [`crate::commands::used_options`] writes them.
+    pub async fn used_options(&self, channel: &str, id: &str) -> Result<Vec<(String, String)>> {
+        let data = self.api.interaction_data(channel, id).await?;
+        Ok(crate::commands::used_options(&data))
+    }
+
     /// A channel's pinned messages, the latest pinned first: a server's
     /// channel, or with [`PRIVATE`] a DM.
     pub async fn pins(&self, guild: &str, channel: &str) -> Result<Vec<Message>> {

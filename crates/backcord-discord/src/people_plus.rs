@@ -10,8 +10,9 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    path::Path,
     sync::{
-        PoisonError, RwLock,
+        Mutex, PoisonError, RwLock,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -523,7 +524,12 @@ pub fn memory_file() -> Option<std::path::PathBuf> {
 /// What I Remember You kept.
 pub fn memory() -> Memory {
     memory_file()
-        .and_then(|file| crate::cache::read_own(&file))
+        .map(|file| memory_in(&file))
+        .unwrap_or_default()
+}
+
+fn memory_in(file: &Path) -> Memory {
+    crate::cache::read_own(file)
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
@@ -579,7 +585,8 @@ pub fn remember(
 
 /// I Remember You: keeps the people and servers this account has now, as
 /// [`remember`] takes them, while it's on; the file is written only when
-/// something new is met.
+/// something new is met, on a thread of its own: this is called on the
+/// window's, which a busy disk would hold.
 pub fn note(people: &[(String, String, Option<String>, bool)], servers: &[(String, String)]) {
     use std::hash::{Hash, Hasher};
     if !remember_on() {
@@ -598,10 +605,52 @@ pub fn note(people: &[(String, String, Option<String>, bool)], servers: &[(Strin
     let Some(file) = memory_file() else {
         return;
     };
-    let mut kept = memory();
-    if remember(&mut kept, people, servers, crate::service::now_ms())
+    drop(note_soon(file, people.to_vec(), servers.to_vec()));
+}
+
+/// Whom and which servers a snapshot had, as [`remember`] takes them.
+type Met = (
+    Vec<(String, String, Option<String>, bool)>,
+    Vec<(String, String)>,
+);
+
+/// What was met and isn't in the file yet, the oldest first.
+static MET: Mutex<Vec<Met>> = Mutex::new(Vec::new());
+/// Held while the file is changed.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+/// Adds `people` and `servers` to `file` on a thread of its own.
+fn note_soon(
+    file: std::path::PathBuf,
+    people: Vec<(String, String, Option<String>, bool)>,
+    servers: Vec<(String, String)>,
+) -> Option<std::thread::JoinHandle<()>> {
+    MET.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((people, servers));
+    std::thread::Builder::new()
+        .name("backcord-remember".into())
+        .spawn(move || keep_met(&file))
+        .inspect_err(|error| tracing::warn!(%error, "could not keep I Remember You's list"))
+        .ok()
+}
+
+/// Puts what was met in `file`, one thread at a time.
+fn keep_met(file: &Path) {
+    let _changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
+    let met = std::mem::take(&mut *MET.lock().unwrap_or_else(PoisonError::into_inner));
+    // Another thread put this one's in with its own.
+    if met.is_empty() {
+        return;
+    }
+    let mut kept = memory_in(file);
+    let mut changed = false;
+    for (people, servers) in &met {
+        changed |= remember(&mut kept, people, servers, crate::service::now_ms());
+    }
+    if changed
         && let Ok(json) = serde_json::to_vec_pretty(&kept)
-        && let Err(error) = crate::cache::write_own(&file, &json)
+        && let Err(error) = crate::cache::write_own(file, &json)
     {
         tracing::warn!(%error, "could not keep I Remember You's list");
     }
@@ -664,6 +713,26 @@ mod tests {
         AVATARS.set("901", "");
         assert!(generation() > before);
         assert_eq!(avatar("901"), None);
+    }
+
+    /// The window's thread read and wrote the file itself, as a friend or a
+    /// server came: a busy disk held the whole window.
+    #[test]
+    fn i_remember_you_never_waits_for_the_disk() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("i-remember-you.json");
+        let person = |id: &str| (id.to_owned(), format!("Person {id}"), None, true);
+        // The disk is busy with the last write.
+        let busy = CHANGING.lock().unwrap();
+        let first = note_soon(file.clone(), vec![person("1")], Vec::new());
+        let second = note_soon(file.clone(), vec![person("2")], Vec::new());
+        assert!(!file.exists(), "it came back before anything was written");
+        drop(busy);
+        for thread in [first, second].into_iter().flatten() {
+            thread.join().unwrap();
+        }
+        let kept = memory_in(&file);
+        assert_eq!(kept.people.keys().collect::<Vec<_>>(), ["1", "2"]);
     }
 
     #[test]

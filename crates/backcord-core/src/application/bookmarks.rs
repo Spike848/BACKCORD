@@ -78,6 +78,10 @@ pub struct Bookmarks {
     /// Those of `private` on disk, or soon to be, as this window last read or
     /// changed them: one gone from there since was taken away in another window.
     private_kept: std::collections::HashSet<String>,
+    /// The number of the read of them on its way ([`next_read`]), and whether
+    /// one was saved or taken away since it was asked for.
+    private_asked: Option<u64>,
+    private_changed: bool,
     /// Bookmark Folders' and Pin for Me's, kept on this computer only.
     pub shelf: Shelf,
 }
@@ -89,22 +93,34 @@ impl Bookmarks {
         if std::mem::take(&mut self.loading) {
             self.asked = false;
         }
+        self.kept_stopped();
+    }
+
+    /// The reads from disk on their way don't come: they're asked for again.
+    pub(super) fn kept_stopped(&mut self) {
+        if self.private_asked.take().is_some() {
+            self.private_read = false;
+        }
+        self.shelf.stopped();
     }
 
     /// Takes in the Private Bookmarks on disk now, which another window may
-    /// have added to or taken from.
+    /// have added to or taken from; whether any went.
     #[cfg(feature = "discord")]
-    pub(super) fn follow_private(&mut self, kept: Vec<Bookmark>) {
+    pub(super) fn follow_private(&mut self, kept: Vec<Bookmark>) -> bool {
         let on_disk = kept.iter().map(|kept| kept.item.clone()).collect();
         let before = std::mem::replace(&mut self.private_kept, on_disk);
+        let mut went = false;
         for item in before.difference(&self.private_kept) {
             if self.private.remove(item) {
+                went = true;
                 // One with a reminder went to Discord, and stays listed.
                 self.list
                     .retain(|listed| listed.item != *item || listed.due_at.is_some());
             }
         }
         self.take_private(kept);
+        went
     }
 
     /// Takes in the Private Bookmarks kept on disk, among those listed.
@@ -286,19 +302,20 @@ impl Application {
         not(feature = "discord"),
         allow(dead_code, reason = "only Discord uses it")
     )]
-    pub(super) fn ask_bookmarks(&mut self, session: Option<String>) -> Option<Effect> {
+    pub(super) fn ask_bookmarks(&mut self, session: Option<String>) -> Vec<Effect> {
         if !self.state.discord_online || self.state.preview {
-            return None;
+            return vec![];
         }
         let bookmarks = &mut self.state.bookmarks;
         if bookmarks.asked && bookmarks.session == session {
-            return None;
+            return vec![];
         }
         bookmarks.session = session;
-        self.load_bookmarks().pop()
+        self.load_bookmarks()
     }
 
-    /// Asks Discord for the bookmarks, as the inbox's Bookmarks opens.
+    /// Asks Discord for the bookmarks, as the inbox's Bookmarks opens, and
+    /// the disk for Private Bookmarks' own, which come first.
     pub(super) fn load_bookmarks(&mut self) -> Vec<Effect> {
         let bookmarks = &mut self.state.bookmarks;
         bookmarks.asked = true;
@@ -307,7 +324,9 @@ impl Application {
         }
         bookmarks.loading = true;
         bookmarks.error = None;
-        vec![Effect::Backend(Command::Discord(DiscordCommand::Bookmarks))]
+        let mut effects: Vec<Effect> = self.read_private_bookmarks(true).into_iter().collect();
+        effects.push(Effect::Backend(Command::Discord(DiscordCommand::Bookmarks)));
+        effects
     }
 
     /// Bookmarks the message `item`, or takes its bookmark away.
@@ -315,30 +334,69 @@ impl Application {
         self.save_message(item, saved, None)
     }
 
-    /// Reads Private Bookmarks' messages from disk, before the first is saved
-    /// or taken away, so it's known which are, and `again` as Discord's list
-    /// comes: another window on this folder may have changed them.
-    fn read_private_bookmarks(&mut self, again: bool) {
+    /// Has Private Bookmarks' messages read from disk, off the window's
+    /// thread, which a file another program holds kept waiting: as the first
+    /// is saved or taken away, so it's known which are, and `again` as
+    /// Discord's list is asked for: another window on this folder may have
+    /// changed them. [`Event::KeptBookmarks`] follows.
+    fn read_private_bookmarks(&mut self, again: bool) -> Option<Effect> {
         let read = std::mem::replace(&mut self.state.bookmarks.private_read, true);
         if self.state.preview || (read && !again) {
-            return;
+            return None;
         }
         #[cfg(feature = "discord")]
-        if let Some(kept) = backcord_discord::cache::read_private_bookmarks() {
-            let kept = kept.into_iter().map(private_bookmark).collect();
-            self.state.bookmarks.follow_private(kept);
+        if backcord_discord::cache::keeps_files() {
+            return Some(self.ask_private_bookmarks());
         }
+        None
+    }
+
+    #[cfg(feature = "discord")]
+    pub(super) fn ask_private_bookmarks(&mut self) -> Effect {
+        let number = next_read();
+        self.state.bookmarks.private_asked = Some(number);
+        self.state.bookmarks.private_changed = false;
+        Effect::Backend(Command::Discord(DiscordCommand::KeptBookmarks(number)))
+    }
+
+    /// Private Bookmarks' messages came from disk, or couldn't be read:
+    /// those known stay then.
+    #[cfg(feature = "discord")]
+    pub(super) fn private_bookmarks_came(
+        &mut self,
+        number: u64,
+        kept: Option<Vec<Bookmark>>,
+    ) -> Vec<Effect> {
+        let bookmarks = &mut self.state.bookmarks;
+        // Another account's, or an earlier read's.
+        if bookmarks.private_asked != Some(number) {
+            return vec![];
+        }
+        bookmarks.private_asked = None;
+        // One saved or taken away meanwhile may not be in what was read.
+        if bookmarks.private_changed {
+            return vec![self.ask_private_bookmarks()];
+        }
+        let went = kept.is_some_and(|kept| bookmarks.follow_private(kept));
+        // Discord's list, there already, had left out its own of one that
+        // went.
+        if went && !bookmarks.loading && self.state.discord_online {
+            return self.load_bookmarks();
+        }
+        vec![]
     }
 
     /// Reads from disk again what was read of the bookmarks for this account
     /// already, as it may have been nothing.
-    pub(super) fn read_bookmarks_again(&mut self) {
+    pub(super) fn read_bookmarks_again(&mut self) -> Vec<Effect> {
+        let mut effects = vec![];
         if self.state.bookmarks.private_read {
-            self.read_private_bookmarks(true);
+            effects.extend(self.read_private_bookmarks(true));
         }
         if !self.state.shelf_unread() {
-            self.read_shelf(true);
+            effects.extend(self.read_shelf(true));
         }
+        effects
     }
 
     /// Saves the message `item` as a bookmark, or with `due_at` (Unix
@@ -347,7 +405,13 @@ impl Application {
     /// other, as Discord keeps one save a message. A saved message the
     /// inbox lists knows its room, even with the message no longer there.
     fn save_message(&mut self, item: String, saved: bool, due_at: Option<u64>) -> Vec<Effect> {
-        self.read_private_bookmarks(false);
+        let mut effects: Vec<Effect> = self.read_private_bookmarks(false).into_iter().collect();
+        effects.extend(self.save_here(item, saved, due_at));
+        effects
+    }
+
+    /// [`Self::save_message`], by what's known of the bookmarks.
+    fn save_here(&mut self, item: String, saved: bool, due_at: Option<u64>) -> Vec<Effect> {
         let list = &mut self.state.bookmarks.list;
         let listed = list.iter().position(|bookmark| bookmark.item == item);
         // Private Bookmarks: a bookmark kept here only, or one kept so
@@ -492,6 +556,7 @@ impl Application {
         #[cfg(feature = "discord")]
         {
             let bookmarks = &mut self.state.bookmarks;
+            bookmarks.private_changed = true;
             let unkept: Vec<_> = bookmarks
                 .list
                 .iter()
@@ -683,8 +748,7 @@ impl Application {
     pub(super) fn bookmarks_event(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Bookmarks(result) => {
-                // Private Bookmarks' own, from disk, among Discord's.
-                self.read_private_bookmarks(true);
+                // Private Bookmarks' own stay among Discord's.
                 let bookmarks = &mut self.state.bookmarks;
                 bookmarks.loading = false;
                 match result {
@@ -766,6 +830,23 @@ impl Application {
             _ => vec![],
         }
     }
+}
+
+/// The number of a read of what's kept of the bookmarks: an answer to an
+/// earlier one, or for another account, isn't taken.
+#[cfg(feature = "discord")]
+pub(super) fn next_read() -> u64 {
+    static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Private Bookmarks' messages on disk for the login now, or none when they
+/// can't be read. It reads the disk, and tries again for a while: never on
+/// the window's thread.
+#[cfg(feature = "discord")]
+pub(crate) fn kept_privately() -> Option<Vec<Bookmark>> {
+    let kept = backcord_discord::cache::read_private_bookmarks()?;
+    Some(kept.into_iter().map(private_bookmark).collect())
 }
 
 /// A message of the timeline as the inbox shows it.

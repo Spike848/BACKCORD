@@ -1458,7 +1458,7 @@ fn profile_actions<'a>(
     } else if let Some((icon, label, message)) = look.offer.button(&id) {
         let accept = look.offer == Offer::Accept;
         let accent = theme.accent;
-        let face_ink = if accept { theme.on_accent } else { ink };
+        let face_ink = if accept { theme.accent_ink() } else { ink };
         let enabled = message.is_some();
         row = row.push(key_button(
             label,

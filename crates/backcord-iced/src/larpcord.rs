@@ -1610,7 +1610,7 @@ pub fn view<'a>(panel: &'a Panel, ctx: Ctx<'a>) -> Option<Element<'a, Message>> 
     ));
     body.push(form::note(
         theme,
-        tr("The email and phone show on My Account, and stay while Stream Proof is on."),
+        tr("The email and phone show on Account Info, and stay while Stream Proof is on."),
     ));
     // Badges.
     body.push(heading("BADGES"));
@@ -1875,7 +1875,8 @@ fn preview<'a>(ctx: Ctx<'a>, panel: &'a Panel) -> Element<'a, Message> {
             .decoration(decoration.as_deref(), true),
     );
     let pill = |words: &'static str, ground: iced::Color| {
-        container(text(tr(words)).size(11).font(BOLD).color(theme.on_accent))
+        let ink = crate::theme::ink_on(ground, theme.on_accent);
+        container(text(tr(words)).size(11).font(BOLD).color(ink))
             .padding([2, 8])
             .style(move |_| crate::style::rounded(ground, 8.0))
     };

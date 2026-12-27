@@ -207,13 +207,20 @@ The call's views and what they do are in `call/`.
   the camera goes on at once. Turning it off never asks.
 - On a Discord stage (`call/stage_channel.rs`) a bar over the tiles holds
   its topic, or that nobody started it, and what this account may do there,
-  its topic's field written in place; the tiles are its speakers, and a row
-  under them its audience, raised hands first, with Invite to Speak, then
-  the other speakers' Move to Audience, for a moderator. Over that row its
-  count, the requests to speak waiting, Search audience (`Call::audience_search`)
+  its topic and End Stage's question in dialogs (`server_dialogs/stage.rs`);
+  the tiles are its speakers, and a grid under them its audience, raised
+  hands first, with Invite to Speak for a moderator, who moves a speaker to
+  the audience from their menu. Over that grid its count, the requests to
+  speak waiting (a moderator's button that lists them,
+  `Call::stage_requests`), Search audience (`Call::audience_search`)
   and a moderator's Allow requests to speak from @everyone; the first time
   in an audience, Welcome to Stages! in its place until Got it!
-  (`stage_welcomed` in `layout.json`). The stage's size
+  (`stage_welcomed` in `layout.json`). Only the faces near those in view
+  are built (`faces_near`) and have their pictures asked for
+  (`audience_near`; the core asks by itself for a call's first 150 alone,
+  `CALL_PICTURES`), as thousands may listen; the grid tells where it's
+  scrolled only as it nears their end (`NearEnd`), and starts anew once it
+  was out of view. The stage's size
   leaves them their room (`stage_channel::height`). See
   [stages](../discord/voice.md#stages).
 - The controls under the stage, in this order: mute and
@@ -329,7 +336,9 @@ The call's views and what they do are in `call/`.
   where it may change it. Both open the core's `state.call_sound` in
   `server_dialogs/call_sound.rs`. With the soundboard's volume at 0, a
   sound's preview button says "Increase your Soundboard volume setting to
-  preview" and plays nothing.
+  preview" and plays nothing. While muted, the sounds Soundboard Everywhere
+  plays through the microphone (`SoundGroup::through_mic`) are faded and
+  don't play, and a line over them says to unmute, as in Suggested Sounds.
 - Someone's voice menu (`menus.rs` with the person's choices) has their
   user and stream volumes above its rows, which keep the core's order
   (the person menu's sorts them), and checkboxes for muting them

@@ -16,8 +16,8 @@ use std::{
 use backcord_core::emoji::table as emojis;
 use backcord_core::{
     application::{
-        Action, ForumInfo, ForumPost, ForumSort, ForumTagsInput, ForumViewChange, MenuChoice,
-        POST_TAGS,
+        Action, ForumInfo, ForumPost, ForumSeen, ForumSort, ForumTagsInput, ForumViewChange,
+        MenuChoice, POST_TAGS,
     },
     chat::{CustomEmoji, ForumTag, ForumTagEdit, Permission, ShownEmoji, Topic},
     network::Network,
@@ -91,6 +91,8 @@ pub struct Post {
     /// How far down the posts are scrolled, as their list last reported.
     scrolled: f32,
     shown: Option<u64>,
+    /// What the posts were last gathered from.
+    seen: Option<Seen>,
     /// What shows in place of the cards: searching, loading or an error;
     /// and whether there are none, and of a search.
     note: Option<String>,
@@ -116,6 +118,22 @@ pub struct Post {
     /// Where the bar's React to post is, as it's pressed: the picker opens
     /// under it.
     pub(crate) react_spot: std::cell::Cell<iced::Rectangle>,
+}
+
+/// What the forum's posts, cards and words are made from: the core's posts,
+/// the minute, Forum New First and its Only new, and the language.
+type Seen = (
+    Option<ForumSeen>,
+    u64,
+    bool,
+    bool,
+    backcord_iced_kit::i18n::Language,
+);
+
+#[cfg(test)]
+thread_local! {
+    /// How many times the forum's posts were gathered.
+    pub static GATHERED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// A forum post's bar, as Discord's client shows it under the header: React
@@ -325,9 +343,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .state()
                 .forum()
                 .is_some_and(|forum| forum.wants_more(cards) && !forum.loading());
-            // Only a page asked for changes what shows.
+            // Only a page asked for changes what shows, but for the
+            // pictures of the cards come near.
             if !(more && top > 0.0 && top + seen >= whole - NEAR_END) {
-                return Task::none();
+                return app.ask_scrolled(crate::sync::Scrolled::Forum);
             }
             app.client.dispatch(Action::MorePosts);
         }
@@ -431,6 +450,7 @@ pub fn forum_sync(app: &mut App) -> Task<Message> {
     }
     let state = app.client.state();
     let Some(forum) = state.forum() else {
+        app.forum_post.seen = None;
         if app.forum_post.shown.take().is_some() {
             app.forum_post.cards = Vec::new();
             app.forum_post.query.clear();
@@ -452,6 +472,33 @@ pub fn forum_sync(app: &mut App) -> Task<Message> {
         app.forum_post.scrolled = 0.0;
         posts_to_top()
     };
+    // Forum New First: new posts and those with new replies first, or
+    // alone.
+    let new_first = crate::settings::call_rules_page::is_on(
+        &app.layout.prefs,
+        crate::settings::call_rules_page::CallRules::ForumNewFirst,
+    );
+    let new_only = new_first && app.forum_post.new_only;
+    let now = backcord_core::clock::now_ms();
+    let covered = forum.editor.is_some() || state.new_post().is_some();
+    // Gathering thousands of posts, sorting them and looking through each
+    // is for when something of them changed, not for each event.
+    let seen = Some((
+        app.client.app.forum_seen(),
+        now / 60_000,
+        new_first,
+        new_only,
+        backcord_iced_kit::i18n::language(),
+    ));
+    if app.forum_post.seen == seen {
+        if covered || app.forum_post.note.is_some() || app.forum_post.empty {
+            app.forum_post.scrolled = 0.0;
+        }
+        return place;
+    }
+    app.forum_post.seen = seen;
+    #[cfg(test)]
+    GATHERED.set(GATHERED.get() + 1);
     let posts = app.client.app.forum_posts().unwrap_or_default();
     let cards = posts.active.len() + posts.older.len();
     let (note, empty) = match &posts.found {
@@ -471,13 +518,6 @@ pub fn forum_sync(app: &mut App) -> Task<Message> {
         ),
         None => (None, false),
     };
-    // Forum New First: new posts and those with new replies first, or
-    // alone.
-    let new_first = crate::settings::call_rules_page::is_on(
-        &app.layout.prefs,
-        crate::settings::call_rules_page::CallRules::ForumNewFirst,
-    );
-    let new_only = new_first && app.forum_post.new_only;
     let note = match note {
         None if new_only
             && posts.found.is_none()
@@ -493,11 +533,7 @@ pub fn forum_sync(app: &mut App) -> Task<Message> {
     app.forum_post.searched = posts.found.is_some();
     app.forum_post.failed = matches!(posts.found, Some(Some(Err(_))));
     // Something else in the list's place: the list comes back at its top.
-    if app.forum_post.note.is_some()
-        || empty
-        || forum.editor.is_some()
-        || state.new_post().is_some()
-    {
+    if app.forum_post.note.is_some() || empty || covered {
         app.forum_post.scrolled = 0.0;
     }
     app.forum_post.gallery = posts.gallery;
@@ -524,9 +560,9 @@ pub fn forum_sync(app: &mut App) -> Task<Message> {
     if tag_pictures != app.forum_post.tag_pictures {
         app.forum_post.tag_pictures = tag_pictures;
     }
-    let now = backcord_core::clock::now_ms();
     let mut hasher = std::hash::DefaultHasher::new();
     (&posts, &room, now / 60_000, new_first, new_only).hash(&mut hasher);
+    backcord_iced_kit::i18n::language().hash(&mut hasher);
     info.reaction.hash(&mut hasher);
     // How the content filters show each picture.
     let state = app.client.state();
@@ -636,6 +672,26 @@ fn card_tops(cards: &[Card]) -> Vec<f32> {
             top
         })
         .collect()
+}
+
+/// Which cards are in a view `tall`, `scrolled` down the list, or within
+/// `margin` of it.
+fn cards_near(
+    tops: &[f32],
+    cards: &[Card],
+    scrolled: f32,
+    tall: f32,
+    margin: f32,
+) -> std::ops::Range<usize> {
+    let total = match (tops.last(), cards.last()) {
+        (Some(top), Some(card)) => top + card_pitch(card),
+        _ => 0.0,
+    };
+    let offset = scrolled.min((total - tall).max(0.0));
+    let (from, to) = (offset - margin, offset + tall + margin);
+    let first = tops.partition_point(|top| top + CARD_GAP + CARD_TAGS < from);
+    let last = tops.partition_point(|top| *top <= to);
+    first..last.max(first)
 }
 
 /// How far the cards at the view's top, `scrolled` down the `old` ones, went
@@ -810,8 +866,9 @@ pub fn post_bar_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
     )
 }
 
-/// The pictures the forum's cards show: first pictures, custom emoji of
-/// tags and reactions.
+/// The pictures of the forum's cards in view and of those a window's height
+/// above and below, asked for before they scroll into it, or of a gallery's
+/// tiles built: first pictures, custom emoji of tags and reactions.
 pub fn forum_pictures(app: &App) -> Vec<&str> {
     let mut urls: Vec<&str> = app
         .forum_post
@@ -819,7 +876,25 @@ pub fn forum_pictures(app: &App) -> Vec<&str> {
         .iter()
         .map(String::as_str)
         .collect();
-    for card in &app.forum_post.cards {
+    let post = &app.forum_post;
+    let cards = if !post.gallery {
+        let tall = app.window.height;
+        let near = cards_near(
+            &card_tops(&post.cards),
+            &post.cards,
+            post.scrolled,
+            tall,
+            tall,
+        );
+        &post.cards[near]
+    } else if post.searched {
+        &post.cards[..]
+    } else {
+        let forum = app.client.state().forum();
+        let built = forum.map_or(0, backcord_core::application::ForumView::shown);
+        &post.cards[..built.min(post.cards.len())]
+    };
+    for card in cards {
         urls.extend(
             card.picture
                 .as_ref()
@@ -1102,14 +1177,10 @@ fn card_rows<'a>(ctx: crate::ctx::Ctx<'a>) -> crate::widgets::Rows<'a, Message> 
     };
     // The view is no taller than the window.
     let tall = ctx.look.window.height;
-    let offset = ctx.forum_post.scrolled.min((total - tall).max(0.0));
-    let (from, to) = (offset - NEAR_END, offset + tall + NEAR_END);
-    let first = tops.partition_point(|top| top + CARD_GAP + CARD_TAGS < from);
+    let near = cards_near(&tops, cards, ctx.forum_post.scrolled, tall, NEAR_END);
     let mut rows = crate::widgets::Rows::new(total);
-    for (index, (card, top)) in cards.iter().zip(tops).enumerate().skip(first) {
-        if top > to {
-            break;
-        }
+    for index in near {
+        let (card, top) = (&cards[index], tops[index]);
         if let Some(heading) = card.heading {
             rows.push(
                 u64::MAX - index as u64,
@@ -1164,7 +1235,7 @@ fn filter_row<'a>(
         if let Some(emoji) = &tag.emoji {
             chip = chip.push(post_emoji(ctx, emoji, 14));
         }
-        let ink = if lit { theme.on_accent } else { theme.text };
+        let ink = if lit { theme.accent_ink() } else { theme.text };
         let words = tag.name.clone();
         chip = chip.push(text(tag.name).size(14).font(SEMIBOLD).color(ink));
         let rest = if lit { theme.accent } else { theme.raised };
@@ -1195,7 +1266,7 @@ fn filter_row<'a>(
         crate::settings::call_rules_page::CallRules::ForumNewFirst,
     ) {
         let lit = ctx.forum_post.new_only;
-        let ink = if lit { theme.on_accent } else { theme.text };
+        let ink = if lit { theme.accent_ink() } else { theme.text };
         let rest = if lit { theme.accent } else { theme.raised };
         line = line.push(
             crate::widgets::press::press(
@@ -1681,7 +1752,7 @@ fn post_card<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
                 text(backcord_iced_kit::i18n::tr("NEW"))
                     .size(10)
                     .font(BOLD)
-                    .color(theme.on_accent),
+                    .color(theme.accent_ink()),
             )
             .padding([0, 5])
             .height(16)

@@ -996,6 +996,12 @@ pub fn read_kept(root: &Path) -> Kept {
 /// Changes `chatwin.json`, replaced whole: several windows write it. One
 /// that can't be read now stays as it is.
 fn update_kept(root: &Path, change: impl FnOnce(&mut Kept)) {
+    /// Held from the file being read until it's written: the window's thread
+    /// and the one that keeps its place change it both.
+    static CHANGING: Mutex<()> = Mutex::new(());
+    let _changing = CHANGING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let before: Kept = match kept_file::try_read(&root.join(FILE)) {
         Ok(kept) => kept,
         Err(error) => {
@@ -2191,6 +2197,25 @@ mod tests {
         assert_eq!(aside, b"not json");
         update_kept(root, |kept| kept.open.push("11".into()));
         assert_eq!(read_kept(root).open, ["11"]);
+    }
+
+    /// A chat window moved and closed at once kept its place on one thread
+    /// while the other took it off the list: either change could be lost, and
+    /// the window came back at the next start.
+    #[test]
+    fn two_threads_that_change_the_windows_kept_lose_nothing() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        std::thread::scope(|scope| {
+            for thread in 0..4 {
+                scope.spawn(move || {
+                    for number in 0..5 {
+                        update_kept(root, |kept| kept.open.push(format!("{thread}{number}")));
+                    }
+                });
+            }
+        });
+        assert_eq!(read_kept(root).open.len(), 20);
     }
 
     #[test]

@@ -188,6 +188,52 @@ impl Drop for Recording {
     }
 }
 
+/// The taps of [`Third`]'s low-pass.
+const TAPS: usize = 47;
+
+/// 48 kHz to 16 kHz, for dictation: one sample in three, after a low-pass
+/// at 7 kHz. What's over 8 kHz, as an "s" is, would come out as a lower
+/// sound that was never said.
+struct Third {
+    taps: [f32; TAPS],
+    /// The last samples of the frame before, then this one's.
+    samples: Vec<f32>,
+}
+
+impl Default for Third {
+    fn default() -> Self {
+        // A windowed sinc, with a Hamming window, of unit gain at 0 Hz.
+        let middle = (TAPS / 2) as f32;
+        let mut taps: [f32; TAPS] = std::array::from_fn(|at| {
+            let from = at as f32 - middle;
+            let turn = std::f32::consts::TAU * 7_000.0 / 48_000.0 * from;
+            let sinc = if from == 0.0 { 1.0 } else { turn.sin() / turn };
+            let window = std::f32::consts::PI * from / middle;
+            sinc * (0.54 + 0.46 * window.cos())
+        });
+        let sum: f32 = taps.iter().sum();
+        for tap in &mut taps {
+            *tap /= sum;
+        }
+        Self {
+            taps,
+            samples: vec![0.0; TAPS - 1],
+        }
+    }
+}
+
+impl Third {
+    /// Adds a frame, of a multiple of three samples, to `out`.
+    fn run(&mut self, frame: &[f32], out: &mut Vec<f32>) {
+        self.samples.extend_from_slice(frame);
+        out.extend(self.samples.windows(TAPS).step_by(3).map(|window| {
+            let both = window.iter().zip(&self.taps);
+            both.map(|(sample, tap)| sample * tap).sum::<f32>()
+        }));
+        self.samples.drain(..frame.len());
+    }
+}
+
 /// Records into `shared`'s take until it's stopped or full.
 fn record(microphone: Option<&str>, keep: Keep, shared: &Shared) -> Result<()> {
     let mut input = Input::<f32>::open(microphone, "Recording", RATE, 1, Duration::from_millis(20))
@@ -203,6 +249,7 @@ fn record(microphone: Option<&str>, keep: Keep, shared: &Shared) -> Result<()> {
     };
     let mut frame = vec![0f32; FRAME];
     let mut packet = vec![0u8; 4000];
+    let mut third = Third::default();
     let mut frames = 0u64;
     while !shared.stop.load(Ordering::Relaxed) && frames * 20 < MAX_MS {
         if let Err(error) = input.read(&mut frame) {
@@ -234,12 +281,7 @@ fn record(microphone: Option<&str>, keep: Keep, shared: &Shared) -> Result<()> {
                 take.ogg.push(&packet[..length]);
                 take.levels.push(peak);
             }
-            // 48 kHz to 16 kHz: each three samples' mean.
-            None => take.speech.extend(
-                frame
-                    .chunks_exact(3)
-                    .map(|three| three.iter().sum::<f32>() / 3.0),
-            ),
+            None => third.run(&frame, &mut take.speech),
         }
         shared.level.store(peak.to_bits(), Ordering::Relaxed);
         shared.elapsed.store(frames * 20, Ordering::Relaxed);
@@ -467,6 +509,27 @@ mod tests {
             file.extend_from_slice(&sample.to_le_bytes());
         }
         file
+    }
+
+    /// A 12 kHz hiss came out of dictation's recording as a loud 4 kHz tone.
+    #[test]
+    fn dictation_hears_no_sound_that_wasnt_there() {
+        let heard = |hertz: f32| {
+            let tone: Vec<f32> = (0..FRAME * 5)
+                .map(|at| (at as f32 * hertz * std::f32::consts::TAU / 48_000.0).sin())
+                .collect();
+            let (mut third, mut out) = (Third::default(), Vec::new());
+            for frame in tone.chunks_exact(FRAME) {
+                third.run(frame, &mut out);
+            }
+            assert_eq!(out.len(), FRAME * 5 / 3);
+            // Past the start, where the low-pass fills.
+            let kept = &out[FRAME / 3..];
+            (kept.iter().map(|one| one * one).sum::<f32>() / kept.len() as f32).sqrt()
+        };
+        let whole = std::f32::consts::FRAC_1_SQRT_2;
+        assert!((heard(1_000.0) - whole).abs() < 0.02, "speech stays");
+        assert!(heard(12_000.0) < 0.01);
     }
 
     #[test]

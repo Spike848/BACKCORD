@@ -776,6 +776,57 @@ fn a_closed_picker_lets_go_of_every_emoji_but_those_on_screen() {
     assert!(app.requested_pictures.contains(&shown));
 }
 
+/// A stage of thousands had every listener's avatar asked for at once, the
+/// window naming only those near its view.
+#[test]
+fn a_stages_crowd_isnt_asked_for_whole() {
+    use crate::application::picture_wants::CALL_PICTURES;
+    let mut app = connected();
+    let person = |index: usize| voice::Participant {
+        id: index.to_string(),
+        user: format!("Person {index}"),
+        person: index.to_string(),
+        local: index == 0,
+        muted: false,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        speaking: false.into(),
+        connected: true,
+        problem: None,
+        streaming: false,
+        video: None,
+        avatar: Some(format!("call-{index}.png")),
+        decoration: None,
+        audience: index > 0,
+        requested_to_speak: None,
+    };
+    app.apply(Event::Voice(voice::State {
+        phase: voice::Phase::Connected,
+        room: Some("lounge".into()),
+        participants: (0..2000).map(person).collect(),
+        ..Default::default()
+    }));
+    assert!(app.picture_requested("call-0.png"));
+    assert!(app.picture_requested(&format!("call-{}.png", CALL_PICTURES - 1)));
+    assert!(!app.picture_requested(&format!("call-{CALL_PICTURES}.png")));
+
+    // Those listed under a voice channel, too.
+    let rooms = &mut app.state.rooms;
+    let lounge = rooms.iter_mut().find(|room| room.id == "lounge").unwrap();
+    Arc::make_mut(lounge).people = (0..2000)
+        .map(|index| chat::VoicePerson {
+            id: index.to_string(),
+            avatar: Some(format!("listed-{index}.png")),
+            ..Default::default()
+        })
+        .collect();
+    let listed = pictures_on_screen(&app.state, &[], false, true)
+        .filter(|url| url.starts_with("listed-"))
+        .count();
+    assert!(listed <= CALL_PICTURES, "{listed}");
+}
+
 #[test]
 fn emoji_the_picker_let_go_of_are_called_off_and_not_kept_if_they_come() {
     let mut app = connected();

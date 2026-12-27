@@ -399,6 +399,12 @@ pub enum Command {
         room: String,
         item: String,
     },
+    /// What was given to the app's command an item answers.
+    /// [`Event::UsedOptions`] follows.
+    UsedOptions {
+        room: String,
+        item: String,
+    },
     /// Who voted for `answer` of a Discord poll, as [`Command::Reactors`]
     /// asks who reacted. [`Event::Reactors`] follows, with the answer's id
     /// as its key.
@@ -587,6 +593,11 @@ pub enum Command {
         room: String,
         items: Vec<String>,
         at_end: bool,
+    },
+    /// Join a Matrix room this account is invited to, or decline.
+    AnswerInvitation {
+        room: String,
+        accept: bool,
     },
     Recover(String),
     RefreshTrust,
@@ -950,6 +961,12 @@ pub enum DiscordCommand {
     /// Fetches this account's bookmarked messages; [`Event::Bookmarks`]
     /// follows.
     Bookmarks,
+    /// Reads Private Bookmarks' messages from this computer's disk, for the
+    /// login now; [`Event::KeptBookmarks`] follows, with the same number.
+    KeptBookmarks(u64),
+    /// Reads the bookmarks' folders and Pin for Me's messages from it;
+    /// [`Event::KeptShelf`] follows, with the same number.
+    KeptShelf(u64),
     /// Bookmarks the message `item` of `room`, or with `due_at` (Unix
     /// milliseconds) sets its reminder, or takes either away;
     /// [`Event::Bookmarked`] follows.
@@ -1134,10 +1151,12 @@ pub enum DiscordCommand {
     /// Join a Discord thread, by its room id, or leave it with `join`
     /// false, from the menu Discord's client names `location`; snapshots
     /// show it once Discord confirms it, and a failure comes back as
-    /// [`Event::Error`].
+    /// [`Event::Error`]. With `reopen` it's closed, and opens first, as
+    /// Discord lets nobody join a closed one.
     JoinThread {
         room: String,
         join: bool,
+        reopen: bool,
         location: &'static str,
     },
     /// Close a Discord thread or forum post, by room id, or open it again
@@ -2129,6 +2148,7 @@ impl Command {
             | Command::Vote { room, .. }
             | Command::SendPoll { room, .. }
             | Command::EndPoll { room, .. }
+            | Command::UsedOptions { room, .. }
             | Command::Voters { room, .. }
             | Command::RemoveReactor { room, .. }
             | Command::RemoveReactions { room, .. }
@@ -2161,9 +2181,11 @@ impl Command {
             Command::StartDm { discord: true, .. } => Route::Discord,
             Command::StartDm { discord: false, .. } => Route::Matrix,
             // Signing out of a build without Matrix unlinks Discord instead.
-            Command::Recover(_) | Command::RefreshTrust | Command::RetrySync | Command::Logout => {
-                Route::Matrix
-            }
+            Command::AnswerInvitation { .. }
+            | Command::Recover(_)
+            | Command::RefreshTrust
+            | Command::RetrySync
+            | Command::Logout => Route::Matrix,
         }
     }
 }

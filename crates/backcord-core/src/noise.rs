@@ -63,7 +63,7 @@ static SUPPRESSOR: AtomicU8 = AtomicU8::new(0);
 static LIMIT: AtomicU32 = AtomicU32::new(Strength::Medium.limit().to_bits());
 static SENSITIVITY: AtomicU32 = AtomicU32::new(DEFAULT_SENSITIVITY.to_bits());
 /// The voice gate finds its own sensitivity from the room's noise.
-static AUTOMATIC: AtomicBool = AtomicBool::new(false);
+static AUTOMATIC: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
 static DECLICK: AtomicBool = AtomicBool::new(true);
 /// Whether the strength is [`Strength::Max`].
 static MAXIMUM: AtomicBool = AtomicBool::new(false);
@@ -138,12 +138,12 @@ pub(crate) fn sensitivity() -> f32 {
 /// the room, rather than keep to [`set_sensitivity`]'s; a call going on takes
 /// it at its next block.
 pub fn set_automatic_sensitivity(on: bool) {
-    AUTOMATIC.store(on, Ordering::Relaxed);
+    AUTOMATIC.store(on);
 }
 
 #[cfg(feature = "discord")]
 pub(crate) fn automatic_sensitivity() -> bool {
-    AUTOMATIC.load(Ordering::Relaxed)
+    AUTOMATIC.load()
 }
 
 /// Takes what DeepFilterNet leaves of clicks out of every call's microphone,
@@ -222,10 +222,15 @@ mod denoise {
         mix: f32,
         /// A pair's samples, in full scale, before and after DeepFilterNet;
         /// RNNoise uses a block of `noisy`.
+        /// The right ear's come after the left's, here and below.
         noisy: Vec<f32>,
         clean: Vec<f32>,
         /// RNNoise's output is a block behind: the input it lines up with.
         previous: Vec<f32>,
+        /// Whether the last pair was a stereo sound's two ears, and the pairs
+        /// in a row whose ears were the same ([`Denoiser::ears`]).
+        two: bool,
+        pub(super) alike: u32,
         /// Takes clicks out of DeepFilterNet's output while asked to.
         declicker: Option<crate::declick::Declicker>,
         /// How many blocks in a row DeepFilterNet took for noise alone.
@@ -260,6 +265,11 @@ mod denoise {
 
     /// How far DeepFilterNet's output is behind its input, in samples.
     const DEEP_FILTER_NET_LAG: usize = 3 * BLOCK;
+    /// The pairs in a row, 5 s, whose ears are the same before they're taken
+    /// as one: by then both have the same behind them.
+    const ALIKE_PAIRS: u32 = 250;
+    /// The pairs of silence that push out all a suppressor holds.
+    const HELD_PAIRS: usize = 4;
 
     enum Network {
         DeepFilterNet(Box<DfTract>),
@@ -290,9 +300,11 @@ mod denoise {
                 network,
                 limit: f32::NAN,
                 mix: 0.0,
-                noisy: vec![0.0; PAIR * BLOCK],
-                clean: vec![0.0; PAIR * BLOCK],
-                previous: vec![0.0; BLOCK],
+                noisy: vec![0.0; 2 * PAIR * BLOCK],
+                clean: vec![0.0; 2 * PAIR * BLOCK],
+                previous: vec![0.0; 2 * BLOCK],
+                two: false,
+                alike: u32::MAX,
                 declicker: None,
                 noise: 0,
                 post_filter: false,
@@ -329,6 +341,15 @@ mod denoise {
             self.suppressor
         }
 
+        /// Lets go of the sound it still holds, for what comes next to have
+        /// none of it: 80 ms of silence, more than DeepFilterNet's 60 ms of
+        /// frames, lag and all. What it learnt of the noise stays.
+        pub(crate) fn forget(&mut self) {
+            for _ in 0..HELD_PAIRS {
+                self.pair(&mut [[0.0; BLOCK]; PAIR], Sent::Always, false);
+            }
+        }
+
         /// Takes the noise out of two 10 ms blocks of mono, in 16-bit range,
         /// in place, and returns whether each is speech. DeepFilterNet's
         /// output is 30 ms behind its input, 31 with the declicker, RNNoise's
@@ -345,6 +366,46 @@ mod denoise {
             sent: Sent,
             lightly: bool,
         ) -> [bool; PAIR] {
+            self.run(std::array::from_mut(pair), sent, lightly)
+        }
+
+        /// As [`Self::pair`], of a stereo sound's two ears, left and right, by
+        /// one decision: one network hears both, and what it takes out of
+        /// each frequency at a moment it takes out of both alike, so neither
+        /// ear goes quiet while the other plays and nothing moves between
+        /// them. Ears that are the same cost what one does; when they start
+        /// to differ both go on from the one there was, so nothing jumps.
+        pub(crate) fn ears(
+            &mut self,
+            ears: &mut [[[f32; BLOCK]; PAIR]; 2],
+            sent: Sent,
+        ) -> [bool; PAIR] {
+            self.alike = if ears[0] == ears[1] {
+                self.alike.saturating_add(1)
+            } else {
+                0
+            };
+            if self.alike < ALIKE_PAIRS {
+                return self.run(ears, sent, false);
+            }
+            let [left, right] = ears;
+            let speech = self.run(std::array::from_mut(left), sent, false);
+            *right = *left;
+            speech
+        }
+
+        /// What [`Self::pair`] does for one ear and [`Self::ears`] for two.
+        fn run<const EARS: usize>(
+            &mut self,
+            ears: &mut [[[f32; BLOCK]; PAIR]; EARS],
+            sent: Sent,
+            lightly: bool,
+        ) -> [bool; PAIR] {
+            let two = EARS == 2;
+            if two && !self.two {
+                self.previous.copy_within(..BLOCK, BLOCK);
+            }
+            self.two = two;
             let maximum = self.maximum;
             match &mut self.network {
                 Network::DeepFilterNet(network) => {
@@ -356,18 +417,21 @@ mod denoise {
                         let declicker = self.declicker.get_or_insert_with(|| {
                             crate::declick::Declicker::new(DEEP_FILTER_NET_LAG)
                         });
-                        for block in pair.iter() {
-                            declicker.input(block);
+                        for at in 0..PAIR {
+                            declicker.input(ears.each_ref().map(|ear| &ear[at][..]));
                         }
                     } else {
                         self.declicker = None;
                     }
-                    for (value, sample) in self.noisy.iter_mut().zip(pair.as_flattened()) {
+                    let noisy = &mut self.noisy[..EARS * PAIR * BLOCK];
+                    let clean = &mut self.clean[..EARS * PAIR * BLOCK];
+                    let samples = ears.as_flattened().as_flattened();
+                    for (value, sample) in noisy.iter_mut().zip(samples) {
                         *value = sample / FULL_SCALE;
                     }
-                    let noisy = ArrayView2::from_shape((1, PAIR * BLOCK), &self.noisy).unwrap();
-                    let clean =
-                        ArrayViewMut2::from_shape((1, PAIR * BLOCK), &mut self.clean).unwrap();
+                    let shape = (EARS, PAIR * BLOCK);
+                    let noisy_ears = ArrayView2::from_shape(shape, &*noisy).unwrap();
+                    let clean_ears = ArrayViewMut2::from_shape(shape, &mut *clean).unwrap();
                     // libDF skips its decoders below its lowest threshold,
                     // putting out the limit's mix of the block, and above
                     // its highest, passing the block as it is; they run for
@@ -383,17 +447,18 @@ mod denoise {
                         GAINS_UP_TO
                     };
                     let mut snr = [0.0; PAIR];
-                    if let Err(error) = network.process_frames(noisy, clean, &mut snr) {
+                    if let Err(error) = network.process_frames(noisy_ears, clean_ears, &mut snr) {
                         tracing::warn!(%error, "DeepFilterNet failed on a pair of blocks");
-                        self.clean.copy_from_slice(&self.noisy);
+                        clean.copy_from_slice(noisy);
                         snr = [f32::MIN; PAIR];
                     }
-                    for (sample, value) in pair.as_flattened_mut().iter_mut().zip(&self.clean) {
-                        *sample = value * FULL_SCALE;
+                    let samples = ears.as_flattened_mut().as_flattened_mut();
+                    for (sample, value) in samples.iter_mut().zip(clean) {
+                        *sample = *value * FULL_SCALE;
                     }
                     if let Some(declicker) = &mut self.declicker {
-                        for block in pair.iter_mut() {
-                            declicker.output(block);
+                        for at in 0..PAIR {
+                            declicker.output(ears.each_mut().map(|ear| &mut ear[at][..]));
                         }
                     }
                     snr.map(|snr| {
@@ -405,10 +470,16 @@ mod denoise {
                         snr >= SPEECH_SNR
                     })
                 }
-                Network::RNNoise(network) => pair.each_mut().map(|block| {
-                    let noisy = &mut self.noisy[..BLOCK];
-                    noisy.copy_from_slice(block);
-                    let probability = network.process_frame(block, noisy);
+                Network::RNNoise(network) => std::array::from_fn(|at| {
+                    let noisy = ears.each_ref().map(|ear| ear[at]);
+                    let mut blocks = ears.each_mut().map(|ear| &mut ear[at][..]);
+                    let probability = match (blocks.as_mut_slice(), noisy.as_slice()) {
+                        ([left, right], [noisy_left, noisy_right]) => {
+                            network.process_ears([left, right], [noisy_left, noisy_right])
+                        }
+                        ([one, ..], [noisy, ..]) => network.process_frame(one, noisy),
+                        _ => 0.0,
+                    };
                     // At Max, what RNNoise leaves outside speech, which it
                     // takes little of, comes down by up to DUCK dB as its
                     // speech estimate falls: back up in 5 ms as speech
@@ -417,28 +488,34 @@ mod denoise {
                         let target = ((probability - DUCK_FROM) / (SPEECH_PROBABILITY - DUCK_FROM))
                             .clamp(0.0, 1.0);
                         let target = DUCK_FLOOR + (1.0 - DUCK_FLOOR) * target;
-                        for sample in block.iter_mut() {
+                        for index in 0..BLOCK {
                             let rate = if target > self.duck {
                                 DUCK_UP
                             } else {
                                 DUCK_DOWN
                             };
                             self.duck += (target - self.duck) * rate;
-                            *sample *= self.duck;
+                            for block in &mut blocks {
+                                block[index] *= self.duck;
+                            }
                         }
                     } else {
                         self.duck = 1.0;
                     }
-                    if self.mix > 0.0 {
-                        for (sample, noisy) in block.iter_mut().zip(&self.previous) {
-                            *sample += (noisy - *sample) * self.mix;
+                    let previous = self.previous.chunks_exact_mut(BLOCK);
+                    for ((block, noisy), previous) in blocks.iter_mut().zip(&noisy).zip(previous) {
+                        if self.mix > 0.0 {
+                            for (sample, noisy) in block.iter_mut().zip(previous.iter()) {
+                                *sample += (noisy - *sample) * self.mix;
+                            }
                         }
+                        previous.copy_from_slice(noisy);
                     }
-                    self.previous.copy_from_slice(noisy);
                     probability >= SPEECH_PROBABILITY
                 }),
-                Network::Off(network) => pair.each_ref().map(|block| {
-                    network.process_frame(&mut self.clean[..BLOCK], block) >= SPEECH_PROBABILITY
+                Network::Off(network) => std::array::from_fn(|at| {
+                    network.process_frame(&mut self.clean[..BLOCK], &ears[0][at])
+                        >= SPEECH_PROBABILITY
                 }),
             }
         }
@@ -525,6 +602,73 @@ mod tests {
         10.0 * (before / after).log10()
     }
 
+    /// Hiss with a hum in it, a pair of blocks at a time.
+    fn hum(seed: &mut u32, index: usize) -> [[f32; BLOCK]; PAIR] {
+        let mut pair = [[0.0; BLOCK]; PAIR];
+        for (at, sample) in pair.as_flattened_mut().iter_mut().enumerate() {
+            *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let time = (index * PAIR * BLOCK + at) as f32 / 48_000.0;
+            let hum = (time * 150.0).fract() * std::f32::consts::TAU;
+            *sample = (*seed >> 16) as f32 / 65_536.0 * 500.0 - 250.0 + hum.sin() * 3000.0;
+        }
+        pair
+    }
+
+    /// Two ears that are the same come out as one does, whether they're taken
+    /// as one or as two, and nothing shows where it goes from one to the
+    /// other and back.
+    #[test]
+    fn two_ears_that_are_the_same_sound_as_one() {
+        for suppressor in [Suppressor::DeepFilterNet, Suppressor::RNNoise] {
+            let [mut one, mut two] =
+                [(); 2].map(|()| Denoiser::new(suppressor, Strength::Light.limit()));
+            let mut seed = 7;
+            for index in 0..60 {
+                let mut mono = hum(&mut seed, index);
+                let mut ears = [mono; 2];
+                // Taken as two for a while, then as one again.
+                two.alike = if (20..40).contains(&index) {
+                    0
+                } else {
+                    u32::MAX
+                };
+                one.pair(&mut mono, Sent::Gated, false);
+                two.ears(&mut ears, Sent::Gated);
+                assert!(ears[0] == mono, "{suppressor:?}, the left at {index}");
+                assert!(ears[1] == mono, "{suppressor:?}, the right at {index}");
+            }
+        }
+    }
+
+    /// What two ears that differ cost by one network, against one each as
+    /// before. Run it optimized, alone:
+    /// `cargo test --release two_ears_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measures time, for a quiet machine"]
+    fn two_ears_cost_less_than_two_networks() {
+        for suppressor in [Suppressor::DeepFilterNet, Suppressor::RNNoise] {
+            let mut seed = 11;
+            let frames: Vec<_> = (0..1000)
+                .map(|index| [hum(&mut seed, index), hum(&mut seed, index)])
+                .collect();
+            let [mut left, mut right, mut both] =
+                [(); 3].map(|()| Denoiser::new(suppressor, Strength::Light.limit()));
+            let started = Instant::now();
+            for mut ears in frames.clone() {
+                left.pair(&mut ears[0], Sent::Gated, false);
+                right.pair(&mut ears[1], Sent::Gated, false);
+            }
+            let before = started.elapsed();
+            let started = Instant::now();
+            for mut ears in frames {
+                both.ears(&mut ears, Sent::Gated);
+            }
+            let after = started.elapsed();
+            eprintln!("{suppressor:?}: 20 s of stereo took {before:?} by two, {after:?} by one");
+            assert!(after < before);
+        }
+    }
+
     #[test]
     fn a_lighter_strength_leaves_more_noise_and_off_leaves_it_all() {
         for suppressor in [Suppressor::DeepFilterNet, Suppressor::RNNoise] {
@@ -563,6 +707,44 @@ mod tests {
             } else {
                 assert!(max > full + 1.0, "full {full} dB, max {max} dB");
             }
+        }
+    }
+
+    /// What was said while muted never comes out after: at a strength that
+    /// lets some of the microphone through, 31 ms of it did.
+    #[test]
+    fn a_suppressor_that_forgets_puts_out_nothing_from_before() {
+        for suppressor in [
+            Suppressor::DeepFilterNet,
+            Suppressor::RNNoise,
+            Suppressor::Off,
+        ] {
+            let after = |forgets: bool| {
+                let mut denoiser = Denoiser::new(suppressor, Strength::Light.limit());
+                let mut seed = 3u32;
+                for _ in 0..20 {
+                    let mut pair = [[0.0; BLOCK]; PAIR];
+                    for sample in pair.as_flattened_mut() {
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        *sample = (seed >> 16) as f32 / 65536.0 * 10_000.0 - 5_000.0;
+                    }
+                    denoiser.pair(&mut pair, Sent::Never, false);
+                }
+                if forgets {
+                    denoiser.forget();
+                }
+                let mut loudest = 0f32;
+                for _ in 0..5 {
+                    let mut pair = [[0.0; BLOCK]; PAIR];
+                    denoiser.pair(&mut pair, Sent::Always, false);
+                    for sample in pair.as_flattened() {
+                        loudest = loudest.max(sample.abs());
+                    }
+                }
+                loudest
+            };
+            assert_eq!(after(false) > 100.0, suppressor != Suppressor::Off);
+            assert!(after(true) < 5.0, "{suppressor:?}: {}", after(true));
         }
     }
 

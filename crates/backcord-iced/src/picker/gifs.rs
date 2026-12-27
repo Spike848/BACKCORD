@@ -558,7 +558,7 @@ impl<'a> View<'a> {
                 } else {
                     (theme.sunken, theme.hover)
                 };
-                let ink = if on { theme.on_accent } else { theme.text };
+                let ink = if on { theme.accent_ink() } else { theme.text };
                 let words = label.clone();
                 let chip = button(
                     container(text(label).size(13).font(MEDIUM).color(ink))

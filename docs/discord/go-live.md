@@ -301,7 +301,9 @@ streams from BACKCORD's processes are skipped by process id. So are other Discor
 clients' (Discord, Vesktop, Equibop, WebCord, Legcord, ArmCord, by application
 name or program): with one of them in the call too, its sound echoed the call
 back to the people in it. The worker mixes them every 20 ms, waiting until an
-application has 40 ms queued and keeping at most 200 ms of each, and encodes
+application has 40 ms queued and keeping at most 200 ms of each, turning the
+whole down while loud sounds add up past full scale (`voice_limiter::Peaks`,
+as the call's mix does), and encodes
 Opus at 64 kbit/s, what Discord's client gives a stream's sound. Fallen more
 than 100 ms behind its clock (the PC slept, the thread was held up), the
 mixer lets the frames missed go and keeps time from then, rather than
@@ -437,7 +439,11 @@ sharing in another channel joins it first, once asked, and watches once the
 call is connected; Discord drops a watch sent before. The stream's sound, Opus
 on the streamer's audio SSRC, is DAVE-decrypted as audio and played by the
 worker through `audio_io.rs` on the call's speakers (`stream_audio::Player`),
-about 100 ms queued. It moves with them when others are chosen in the call
+about 100 ms queued. When the network stands still and then sends what
+waited at once, one 20 ms frame a second is skipped until the sound is back
+on time: a quiet one, or any while over 80 ms wait to spare (`Late`). At
+most 320 ms wait: what's older is let go of at once. A clip keeps the skipped
+ones too. It moves with them when others are chosen in the call
 (`Control::Speakers`). Being deafened doesn't silence it: only its own volume
 and mute do. BACKCORD's workers play as "BACKCORD", which sharing
 leaves out, so a stream you watch never reaches one you share. Watching a

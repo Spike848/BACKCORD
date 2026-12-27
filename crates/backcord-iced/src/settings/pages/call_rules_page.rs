@@ -408,8 +408,10 @@ impl<'a> Page<'a> {
                 options.push(form::note(
                     theme,
                     match left {
-                        Some(left) => tr("This call ends in {} min.")
-                            .replace("{}", &left.as_secs().div_ceil(60).to_string()),
+                        Some(left) => backcord_iced_kit::i18n::tf(
+                            "This call ends in {} min.",
+                            &[left.as_secs().div_ceil(60).to_string()],
+                        ),
                         None => tr("The timer starts as you join a call, and again when you change its length.").to_owned(),
                     },
                 ));

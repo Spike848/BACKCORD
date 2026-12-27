@@ -718,6 +718,78 @@ fn a_picture_read_after_a_reset_doesnt_come_back() {
     assert!(matches!(change.avatar, Some(None)));
 }
 
+/// A banner applied while the save is on its way was dropped without a
+/// word: it stays as a change, and the avatar that was saved doesn't.
+#[test]
+#[cfg(feature = "discord")]
+fn a_picture_chosen_while_the_profile_saves_stays_a_change() {
+    use chat::{OwnProfile, PickedPicture, ProfilePicture};
+    let mut app = discord_server();
+    app.state.discord_user = Some("1".into());
+    app.dispatch(Action::EditProfile);
+    // A banner takes Nitro.
+    app.state.profile_editor.as_mut().unwrap().premium = 2;
+    let profile = |avatar: &str| Event::OwnProfile {
+        server: None,
+        result: Ok(OwnProfile {
+            avatar: Some(avatar.into()),
+            ..Default::default()
+        }),
+    };
+    app.apply(profile("old.webp"));
+    let pick = |app: &mut Application, kind: ProfilePicture, bytes: &[u8]| {
+        let path = std::path::PathBuf::from("new.png");
+        let asked = app.dispatch(Action::PickProfilePicture {
+            kind,
+            path: path.clone(),
+        });
+        assert_eq!(asked.len(), 1, "{kind:?} is read");
+        app.apply(Event::ProfilePicture {
+            kind,
+            path,
+            result: Ok(PickedPicture {
+                mime: "image/png",
+                data: Arc::from(bytes),
+                preview: Arc::default(),
+                studio: None,
+            }),
+        });
+    };
+    let change = |app: &Application| app.state.profile_editor.as_ref().unwrap().change();
+    pick(&mut app, ProfilePicture::Avatar, b"face");
+    assert_eq!(app.dispatch(Action::SaveProfile).len(), 1);
+    pick(&mut app, ProfilePicture::Banner, b"sky");
+    app.apply(Event::ProfileSaved {
+        server: None,
+        result: Ok(()),
+    });
+    app.apply(profile("new.webp"));
+    let left = change(&app).expect("the banner is still to save");
+    assert!(matches!(&left.banner, Some(Some(picked)) if &*picked.data == b"sky"));
+    assert!(
+        left.avatar.is_none(),
+        "the avatar went, and isn't sent twice"
+    );
+    // Another of the kind that's being saved stays too.
+    assert_eq!(app.dispatch(Action::SaveProfile).len(), 1);
+    pick(&mut app, ProfilePicture::Banner, b"sea");
+    app.apply(Event::ProfileSaved {
+        server: None,
+        result: Ok(()),
+    });
+    app.apply(profile("new.webp"));
+    let left = change(&app).expect("the second banner");
+    assert!(matches!(&left.banner, Some(Some(picked)) if &*picked.data == b"sea"));
+    // With nothing chosen meanwhile, nothing is left.
+    assert_eq!(app.dispatch(Action::SaveProfile).len(), 1);
+    app.apply(Event::ProfileSaved {
+        server: None,
+        result: Ok(()),
+    });
+    app.apply(profile("new.webp"));
+    assert!(change(&app).is_none());
+}
+
 /// A colour's code is hexadecimal digits alone: a sign isn't one.
 #[test]
 fn a_colours_code_takes_no_sign() {

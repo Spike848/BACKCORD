@@ -48,6 +48,18 @@ pub enum PictureEdit {
     New(PickedPicture),
 }
 
+impl PictureEdit {
+    /// Whether `other` is this very choice: a picture by the bytes it was
+    /// read into, so one read again is another.
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Keep, Self::Keep) | (Self::Reset, Self::Reset) => true,
+            (Self::New(one), Self::New(two)) => Arc::ptr_eq(&one.data, &two.data),
+            _ => false,
+        }
+    }
+}
+
 /// What the editor held when it last saved, so that what Discord sends back
 /// afterwards replaces only what wasn't changed since.
 #[derive(Clone, Debug, Default)]
@@ -65,8 +77,11 @@ pub struct Sent {
     pub tag: Option<Option<String>>,
     /// The main profile's board as it was sent, when it changed.
     pub board: Option<Vec<crate::chat::ProfileWidget>>,
-    /// [`ProfileEditor::picture_edits`] then.
-    pub picture_edits: u32,
+    /// The avatar and the banner as they went, for [`PictureEdit::same`]:
+    /// one chosen since the save stays a change, and the other doesn't.
+    pub avatar: PictureEdit,
+    pub recent_avatar: Option<crate::chat::RecentAvatar>,
+    pub banner: PictureEdit,
 }
 
 /// A banner colour that isn't one, as written.
@@ -856,14 +871,19 @@ impl Application {
             Some(sent) => written == sent,
         };
         let kept = sent.as_ref().filter(|sent| sent.saved);
-        if kept.is_some_and(|sent| sent.picture_edits == editor.picture_edits) {
+        if let Some(sent) = kept {
             // The list has the new one once it's asked for again.
-            if editor.recent_avatar.is_some() || !matches!(editor.avatar, PictureEdit::Keep) {
+            if sent.recent_avatar.is_some() || !matches!(sent.avatar, PictureEdit::Keep) {
                 editor.recent_avatars = crate::chat::RecentAvatars::Unasked;
             }
-            editor.recent_avatar = None;
-            editor.avatar = PictureEdit::Keep;
-            editor.banner = PictureEdit::Keep;
+            // One chosen while the save was on its way stays a change.
+            if editor.avatar.same(&sent.avatar) && editor.recent_avatar == sent.recent_avatar {
+                editor.recent_avatar = None;
+                editor.avatar = PictureEdit::Keep;
+            }
+            if editor.banner.same(&sent.banner) {
+                editor.banner = PictureEdit::Keep;
+            }
         }
         match result {
             // What was saved stays in the editor if it can't be read back.
@@ -1067,15 +1087,18 @@ impl Application {
         self.load_pictures(pictures)
     }
 
-    /// Reads a picture chosen for the avatar or banner.
+    /// Reads a picture chosen for the avatar or banner. One chosen while a
+    /// save is on its way too: it didn't go with it, and stays a change.
     pub(super) fn pick_profile_picture(
         &mut self,
         kind: ProfilePicture,
         path: PathBuf,
     ) -> Vec<Effect> {
-        let Some(editor) = self.state.edited_profile().filter(|editor| {
-            editor.may_picture(kind) && editor.profile.is_some() && !editor.saving
-        }) else {
+        let Some(editor) = self
+            .state
+            .edited_profile()
+            .filter(|editor| editor.may_picture(kind) && editor.profile.is_some())
+        else {
             return vec![];
         };
         editor.reading = Some((kind, path.clone()));
@@ -1240,7 +1263,9 @@ impl Application {
             typing_style: editor.typing_style.clone(),
             tag: editor.chosen_tag.clone(),
             board: editor.board.clone(),
-            picture_edits: editor.picture_edits,
+            avatar: editor.avatar.clone(),
+            recent_avatar: editor.recent_avatar.clone(),
+            banner: editor.banner.clone(),
         });
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::SaveProfile {

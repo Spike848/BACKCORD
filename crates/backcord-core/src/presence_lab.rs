@@ -28,9 +28,14 @@ use std::{
     time::Duration,
 };
 
-use backcord_discord::{cache, service::Snapshot};
+use backcord_discord::{
+    cache::{self, FilesOf, Halves},
+    service::Snapshot,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::left_account::Turns;
 
 /// The most sessions kept: the oldest go first.
 pub const MOST: usize = 20_000;
@@ -179,14 +184,11 @@ enum Part {
 }
 
 impl Part {
-    /// Writes it; whether it's kept.
-    fn keep(&self) -> bool {
+    /// Writes it among the files of the login `of`; whether it's kept.
+    fn keep(&self, of: &FilesOf) -> bool {
         match self {
-            Self::Whole(lab) => cache::keep_presence_lab(Some(lab)),
-            Self::Latest(changes) => {
-                cache::keep_presence_lab_latest(changes);
-                true
-            }
+            Self::Whole(lab) => Halves::PresenceLab.keep_whole(lab, of),
+            Self::Latest(changes) => Halves::PresenceLab.keep_latest(Some(changes), of),
         }
     }
 }
@@ -679,19 +681,38 @@ impl Store {
     }
 }
 
-/// Held by the one writing, so an older one never lands last; [`STORE`]
-/// isn't held meanwhile, which the window reads.
-static WRITING: Mutex<()> = Mutex::new(());
+/// Whose turn it is to write the lab, and what the accounts left had to;
+/// [`STORE`] isn't held meanwhile, which the window reads.
+static TURNS: Turns<(Part, FilesOf)> = Turns::new(
+    |(part, of)| part.keep(of),
+    |(_, first), (_, then)| first.same_login(then),
+);
 
 /// Writes what `take` says is to be written.
 fn write_part(take: impl FnOnce(&mut Store) -> Option<Part>) {
-    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-    let part = {
+    let _writing = TURNS.turn();
+    let taken = {
         let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-        store.as_mut().and_then(take)
+        // Whose it is, while it's the store's: left from here on, it's still
+        // written as that login's.
+        FilesOf::now().and_then(|of| {
+            let store = store.as_mut()?;
+            let owner = store.owner.clone();
+            Some((take(store)?, of, owner))
+        })
     };
-    if part.is_some_and(|part| !part.keep()) {
-        with(|lab| lab.rewrite = true);
+    let Some((part, of, owner)) = taken else {
+        return;
+    };
+    if part.keep(&of) {
+        TURNS.let_go_of(&of);
+        return;
+    }
+    let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    match store.as_mut().filter(|store| store.owner == owner) {
+        Some(store) => store.lab.rewrite = true,
+        // Left meanwhile, nobody else has it any more.
+        None => TURNS.put_back((part, of), "backcord-lab-left"),
     }
 }
 
@@ -781,11 +802,12 @@ pub fn change(act: impl FnOnce(&mut Lab) -> bool) -> bool {
 pub fn clear() {
     with(Lab::empty);
     VERSION.fetch_add(1, Ordering::Relaxed);
-    if cache::keeps_files() {
-        std::thread::spawn(|| {
+    if let Some(of) = FilesOf::now() {
+        backcord_discord::threads::on_its_own("backcord-lab-clear", move || {
             {
-                let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-                cache::keep_presence_lab(None::<&()>);
+                let _writing = TURNS.turn();
+                TURNS.let_go_of(&of);
+                Halves::PresenceLab.delete(&of);
                 // Those logged meanwhile may have been written, and gone.
                 with(|lab| lab.rewrite = true);
             }
@@ -895,14 +917,16 @@ fn read(me: &str) {
     }
     *asked = Some(me.to_owned());
     let me = me.to_owned();
-    std::thread::spawn(move || load(&me));
+    backcord_discord::threads::on_its_own("backcord-lab-read", move || load(&me));
 }
 
 /// Reads the lab kept for the account `me`, unless it was; what was
 /// logged meanwhile goes after it. Another account's goes.
 fn load(me: &str) {
     let session = cache::current_session();
-    let halves = cache::Halves::PresenceLab;
+    // Left and signed in again: what was still to write is read too.
+    drop(TURNS.turn());
+    let halves = Halves::PresenceLab;
     let older = halves.whole_is_newer();
     let (whole, latest): (Option<Filed>, Option<Filed>) =
         (cache::presence_lab(), cache::presence_lab_latest());
@@ -962,11 +986,14 @@ fn changed() {
         return;
     }
     if !SAVING.swap(true, Ordering::AcqRel) {
-        std::thread::spawn(|| {
+        let started = backcord_discord::threads::on_its_own("backcord-lab-save", || {
             std::thread::sleep(SAVE_AFTER);
             SAVING.store(false, Ordering::Release);
             write();
         });
+        if !started {
+            SAVING.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -977,12 +1004,12 @@ pub fn flush() {
 }
 
 /// Writes the lab and lets go of it, as BACKCORD leaves its account: a
-/// write still waiting would keep it as the next account's.
+/// write still waiting would keep it as the next account's. It's written on
+/// another thread, as that account's whoever is linked by then.
 pub(crate) fn leave_account() {
     // First, so one still being read isn't put here after.
     *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
     {
-        let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         #[cfg(feature = "test-fixtures")]
         let ours = CHANGED.get();
         #[cfg(not(feature = "test-fixtures"))]
@@ -993,8 +1020,10 @@ pub(crate) fn leave_account() {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take_if(|store| store.owner.is_some() || ours);
-        if let Some(part) = left.and_then(|mut left| left.finish()) {
-            part.keep();
+        if let Some(part) = left.and_then(|mut left| left.finish())
+            && let Some(of) = FilesOf::now()
+        {
+            TURNS.leave((part, of), "backcord-lab-left");
         }
     }
     *LAST.lock().unwrap_or_else(PoisonError::into_inner) = None;

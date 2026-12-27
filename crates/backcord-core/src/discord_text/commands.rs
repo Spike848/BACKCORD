@@ -316,6 +316,7 @@ pub fn command(
         | Command::Reactors { room, .. }
         | Command::Vote { room, .. }
         | Command::EndPoll { room, .. }
+        | Command::UsedOptions { room, .. }
         | Command::Voters { room, .. }
         | Command::RemoveReactor { room, .. }
         | Command::RemoveReactions { room, .. }
@@ -554,6 +555,7 @@ pub fn command(
         } => channel.reactors(discord, events, item, key, after, limit),
         Command::Vote { item, answers, .. } => channel.vote(discord, done, &item, answers),
         Command::EndPoll { item, .. } => channel.end_poll(discord, done, &item),
+        Command::UsedOptions { item, .. } => channel.used_options(discord, events, item),
         Command::Voters {
             item,
             answer,

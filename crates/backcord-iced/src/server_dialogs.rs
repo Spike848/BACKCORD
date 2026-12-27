@@ -13,7 +13,7 @@
 use backcord_core::{
     application::{
         AccessInput, Action, AppState, ChannelAsk, ChannelDialog, FollowAction, INVITE_AGES,
-        INVITE_USES, InviteDialog, InvitePerson, PublishAction,
+        INVITE_USES, InviteDialog, InvitePerson, PublishAction, StageInput,
     },
     chat::{ChannelKind, ChannelSettings, MemberAnswer},
 };
@@ -52,6 +52,7 @@ mod membership;
 mod new_server;
 mod notifications;
 mod quests;
+mod stage;
 
 pub use events::{about_pictures, abouts_sync};
 
@@ -270,6 +271,8 @@ pub enum Event {
     CallSound(backcord_core::application::CallSoundInput),
     CallSoundList,
     PickCallSound,
+    /// The call's stage: its topic's dialog, and End Stage's question.
+    Stage(backcord_core::application::StageInput),
 }
 
 fn message(event: Event) -> Message {
@@ -280,6 +283,8 @@ fn message(event: Event) -> Message {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Which {
     EndEvent,
+    StageEnd,
+    StageTopic,
     CallSound,
     Events,
     NewServer,
@@ -308,6 +313,8 @@ enum Which {
 fn open(state: &AppState) -> Option<Which> {
     let shown = [
         (state.end_event.is_some(), Which::EndEvent),
+        (state.stage.ending, Which::StageEnd),
+        (state.stage.editor.is_some(), Which::StageTopic),
         (state.call_sound.is_some(), Which::CallSound),
         (state.events_dialog.is_some(), Which::Events),
         (state.new_server.is_some(), Which::NewServer),
@@ -884,6 +891,7 @@ impl Dialogs {
             Event::CopyEventLink(link) => return iced::clipboard::write(link),
             Event::SaveIcs(event) => return save_ics(cx, &event),
             Event::NewServer(action) => Action::NewServer(action),
+            Event::Stage(input) => Action::StageChannel(input),
             Event::NewServerIcon => {
                 return pick_picture(backcord_iced_kit::i18n::tr("Server icon"), |picked| {
                     message(Event::NewServerIconPicked(picked))
@@ -969,6 +977,15 @@ impl Dialogs {
                 };
                 (end(None), Some(end(Some(true))))
             }
+            Which::StageEnd => (
+                Event::Stage(StageInput::AskEnd(false)),
+                Some(Event::Stage(StageInput::End)),
+            ),
+            // Enter in its field saves it there; twice saves once.
+            Which::StageTopic => (
+                Event::Stage(StageInput::EditTopic(false)),
+                Some(Event::Stage(StageInput::SaveTopic)),
+            ),
             Which::Events => (
                 Event::Events(backcord_core::application::EventsAction::Close),
                 None,
@@ -1043,6 +1060,8 @@ impl<'a> View<'a> {
     fn view(self) -> Option<Element<'a, Message>> {
         match open(self.cx.state)? {
             Which::EndEvent => self.end_event_view(),
+            Which::StageEnd => self.stage_end_view(),
+            Which::StageTopic => self.stage_topic_view(),
             Which::CallSound => self.call_sound_view(),
             Which::Events => self.events_view(),
             Which::NewServer => self.new_server_view(),
@@ -1218,7 +1237,9 @@ impl<'a> View<'a> {
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let sent = invite.sent.contains(&person.id);
-        let sending = invite.sending.contains(&person.id);
+        // A guest's or temporary member's invite is the link being made.
+        let waits = (invite.making || invite.link.is_none()) && (invite.temporary || invite.guest);
+        let sending = waits || invite.sending.contains(&person.id);
         let mut words = column![
             crate::elide::elide(person.name.as_str())
                 .size(16)
@@ -1268,7 +1289,8 @@ impl<'a> View<'a> {
             theme,
             if copied { tr("Copied") } else { tr("Copy") },
             if copied { Kind::Plain } else { Kind::Primary },
-            (!link.is_empty()).then(|| message(Event::Copy(link.to_owned()))),
+            // While another is made, the one before isn't what's shown.
+            (!link.is_empty() && !invite.making).then(|| message(Event::Copy(link.to_owned()))),
         );
         container(
             row![

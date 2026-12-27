@@ -1055,6 +1055,7 @@ mod tests {
             "no soundboard"
         );
         app.state.voice.soundboard = Some(Arc::from(vec![voice::SoundGroup {
+            through_mic: Vec::new(),
             name: "Ours".into(),
             server: None,
             sounds: vec![voice::SoundChoice {

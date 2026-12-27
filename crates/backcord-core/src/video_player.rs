@@ -1456,6 +1456,34 @@ mod tests {
         assert_eq!(same, [0.1, 0.2, 0.3, 0.4]);
     }
 
+    /// A stereo sound's two sides stay apart and as loud against each other,
+    /// however it comes in parts.
+    #[test]
+    fn resampling_keeps_each_side_its_own() {
+        for rate in [24_000u32, 44_100, 96_000] {
+            let sound = |at: usize| (at as f32 * 0.05).sin();
+            let input = |share: f32| -> Vec<f32> {
+                (0..rate as usize / 5)
+                    .flat_map(|at| [sound(at), sound(at) * share])
+                    .collect()
+            };
+            for share in [0.0, 0.25, -1.0] {
+                let mut resampler = Resampler::new(rate, 2);
+                let mut heard = 0;
+                for part in input(share).chunks(2 * 577) {
+                    for frame in resampler.run(part).chunks_exact(2) {
+                        heard += 1;
+                        assert!(
+                            (frame[0] * share - frame[1]).abs() < 1e-5,
+                            "{rate}, {share}: {frame:?}"
+                        );
+                    }
+                }
+                assert!(heard > 9_000, "{rate}: {heard} frames");
+            }
+        }
+    }
+
     #[test]
     fn surround_folds_into_stereo() {
         assert_eq!(stereo(&[0.5]), [0.5, 0.5]);

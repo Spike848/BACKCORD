@@ -215,7 +215,25 @@ fn the_commands_used_lately_come_first() {
         ("503".into(), uses(2, vec![now - 1000])),
         ("502:10".into(), uses(9, vec![now - 2000, now - 1000])),
     ])));
-    assert_eq!(names(&app), ["echo", "config set", "config get", "ping"]);
+    // They're in a section of their own, and in their app's too.
+    let sections = |app: &Application| -> Vec<(String, String)> {
+        app.command_rows()
+            .into_iter()
+            .filter(|row| !row.built_in)
+            .map(|row| (row.section, row.name))
+            .collect()
+    };
+    let listed = |section: &str, names: &[&str]| -> Vec<(String, String)> {
+        names
+            .iter()
+            .map(|name| (section.to_owned(), (*name).to_owned()))
+            .collect()
+    };
+    let mut expected = listed(FREQUENT_SECTION, &["echo", "config set", "config get"]);
+    expected.extend(listed("500", &["ping", "echo", "config set", "config get"]));
+    assert_eq!(sections(&app), expected);
+    let last = app.command_rows().pop().expect("the built-in ones");
+    assert_eq!(last.section, BUILT_IN_SECTION);
     // Typing ranks by the name again.
     app.dispatch(Action::SetDraft("/p".into()));
     assert_eq!(names(&app), ["ping"]);
@@ -547,6 +565,9 @@ fn an_option_its_app_completes_asks_at_once_and_says_when_nothing_matches() {
     });
     assert_eq!(names(&app), ["mela"]);
     app.dispatch(Action::PickCommand(0));
+    // With nothing required left, the optional ones are offered.
+    assert_eq!(names(&app), ["where"]);
+    app.dispatch(Action::PickCommand(0));
     assert_eq!(names(&app), ["Casa", "Work"]);
     app.dispatch(Action::SetDraft("cas".into()));
     assert_eq!(names(&app), ["Casa"]);
@@ -607,7 +628,8 @@ fn an_option_changed_asks_again_for_what_goes_by_it() {
         });
         true
     };
-    assert!(asks(&mut app, Action::PickCommand(0)));
+    assert!(!asks(&mut app, Action::PickCommand(0)), "none is written");
+    assert!(asks(&mut app, Action::FocusCommandOption(0)));
     assert!(asks(&mut app, Action::FocusCommandOption(1)));
     assert!(!asks(&mut app, Action::FocusCommandOption(0)), "kept");
     assert!(asks(&mut app, Action::SetDraft("Rome".into())));
@@ -706,6 +728,8 @@ fn an_apps_command_of_a_built_in_name_comes_first() {
             .map(|command| command.name.as_str()),
         Some("shrug")
     );
+    // The first closes the options to add, listed on their own.
+    app.dispatch(Action::CloseCommand(false));
     app.dispatch(Action::CloseCommand(false));
     app.dispatch(Action::SetDraft("/shr".into()));
     let rows: Vec<(String, bool)> = app
@@ -818,6 +842,8 @@ fn a_name_two_apps_share_picks_the_one_listed_first() {
     let first = app.command_rows()[0].app.clone();
     app.dispatch(Action::PickCommand(0));
     let lit = app.state.command_draft().expect("picked").id();
+    // The first closes the options to add, listed on their own.
+    app.dispatch(Action::CloseCommand(false));
     app.dispatch(Action::CloseCommand(false));
     app.dispatch(Action::SetDraft("/play ".into()));
     let typed = app.state.command_draft().expect("typed").id();
@@ -877,4 +903,537 @@ fn an_options_names_match_in_any_case_and_alphabet() {
         assert_eq!(run.options[0]["value"], "e");
         assert_eq!(run.options[1]["value"], id, "{who}");
     }
+}
+
+/// In #general with an index of one command, `/book`, which needs a city and
+/// may take a room and a note.
+fn with_book() -> (Application, String) {
+    let (mut app, room) = in_discord_channel();
+    let index = serde_json::json!({
+        "version": "1",
+        "applications": [{"id": "500", "name": "Travel Agent", "flags": "0"}],
+        "application_commands": [
+            {"id": "508", "application_id": "500", "version": "1", "type": 1,
+             "name": "book", "description": "Books", "default_member_permissions": null,
+             "options": [
+                {"type": 3, "name": "city", "description": "Where", "required": true},
+                {"type": 4, "name": "room", "description": "Which room"},
+                {"type": 3, "name": "note", "description": "Anything else"}
+             ]}
+        ]
+    });
+    app.dispatch(Action::SetDraft("/".into()));
+    app.apply(Event::CommandIndex {
+        room: room.clone(),
+        index: Ok(Arc::new(crate::chat::CommandIndex::parse(&index, false))),
+    });
+    (app, room)
+}
+
+/// The options a run command carries, by name.
+fn given(effects: Vec<Effect>) -> Option<Vec<(String, serde_json::Value)>> {
+    let run = effects.into_iter().find_map(|effect| match effect {
+        Effect::Backend(Command::Discord(DiscordCommand::RunCommand(run))) => Some(run),
+        _ => None,
+    })?;
+    let options = run.options.as_array()?.iter();
+    Some(
+        options
+            .map(|option| {
+                let name = option["name"].as_str().unwrap_or_default();
+                (name.to_owned(), option["value"].clone())
+            })
+            .collect(),
+    )
+}
+
+/// The optional options wait behind "+N more": typed for there, picked, and
+/// taken off again with Backspace, which goes back option by option.
+#[test]
+fn optional_options_are_added_and_taken_off() {
+    let (mut app, _room) = with_book();
+    let row = app.command_rows().remove(0);
+    assert_eq!((row.required, row.optional), (vec!["city".to_owned()], 2));
+    app.dispatch(Action::SetDraft("/book".into()));
+    app.dispatch(Action::PickCommand(0));
+    let stops = |app: &Application| app.state.command_draft().expect("written").stops();
+    let focused = |app: &Application| app.state.command_draft().expect("written").focused;
+    let names = |app: &Application| -> Vec<String> {
+        app.command_rows().into_iter().map(|row| row.name).collect()
+    };
+    assert_eq!((focused(&app), stops(&app)), (0, vec![0, 3]));
+    app.dispatch(Action::SetDraft("Rome".into()));
+    app.dispatch(Action::FocusCommandOption(3));
+    assert_eq!(names(&app), ["room", "note"]);
+    assert_eq!(app.command_heading(&app.command_rows()), "OPTIONS");
+    // Words that find none run nothing.
+    app.dispatch(Action::SetDraft("zzz".into()));
+    assert!(names(&app).is_empty());
+    assert_eq!(given(app.dispatch(Action::Send)), None);
+    app.dispatch(Action::SetDraft("no".into()));
+    assert_eq!(names(&app), ["note"]);
+    app.dispatch(Action::PickCommand(0));
+    assert_eq!((focused(&app), stops(&app)), (2, vec![0, 2, 3]));
+    assert_eq!(app.state.draft(), "");
+    // Backspace takes it off, then goes back to the first, whose text stays.
+    app.dispatch(Action::CloseCommand(true));
+    assert_eq!((focused(&app), stops(&app)), (0, vec![0, 3]));
+    assert_eq!(app.state.draft(), "Rome");
+    // A name and its colon add it too.
+    app.dispatch(Action::FocusCommandOption(3));
+    app.dispatch(Action::SetDraft("room:".into()));
+    assert_eq!((focused(&app), app.state.draft()), (1, ""));
+    app.dispatch(Action::SetDraft("7".into()));
+    assert_eq!(
+        given(app.dispatch(Action::Send)),
+        Some(vec![
+            ("city".into(), "Rome".into()),
+            ("room".into(), 7.into())
+        ])
+    );
+    // From the first, empty, the command's name comes back.
+    app.dispatch(Action::SetDraft("/book ".into()));
+    app.dispatch(Action::CloseCommand(true));
+    assert!(app.state.command_draft().is_none());
+    assert_eq!(app.state.draft(), "/book");
+}
+
+/// A whole command pasted fills each option it names; one without names goes
+/// to the first, as before.
+#[test]
+fn a_whole_command_pasted_fills_its_options() {
+    let (mut app, _room) = with_book();
+    app.dispatch(Action::SetDraft(
+        "/book city: New York note:late, at: 9 room: 4".into(),
+    ));
+    assert_eq!(
+        given(app.dispatch(Action::Send)),
+        Some(vec![
+            ("city".into(), "New York".into()),
+            ("room".into(), 4.into()),
+            ("note".into(), "late, at: 9".into()),
+        ])
+    );
+    // A required one left out takes the composer.
+    app.dispatch(Action::SetDraft("/book room: 4".into()));
+    let command = app.state.command_draft().expect("written");
+    assert_eq!((command.focused, &*command.options[1].text), (0, "4"));
+    app.dispatch(Action::CloseCommand(false));
+    app.dispatch(Action::SetDraft("/book Rome by train".into()));
+    assert_eq!(app.state.draft(), "Rome by train");
+}
+
+/// A command half written waits in its channel as another is opened, and one
+/// may be written there meanwhile.
+#[test]
+fn each_channel_keeps_its_command() {
+    let (mut app, room) = with_book();
+    app.dispatch(Action::SetDraft("/book Rome".into()));
+    let serial = app.state.command_draft().expect("written").serial;
+    app.state.selected = Some("discord:10:99".into());
+    assert!(app.state.command_draft().is_none());
+    assert!(app.state.command_started(serial).is_some());
+    app.state.selected = Some(room);
+    let command = app.state.command_draft().expect("still there");
+    assert_eq!(
+        (command.serial, &*command.options[0].text),
+        (serial, "Rome")
+    );
+    assert_eq!(app.state.draft(), "Rome");
+}
+
+/// #general, "discord:10:21", open with its thread "discord:10:30", and what
+/// opens either as itself, its messages in.
+fn with_thread() -> Application {
+    use backcord_discord::{
+        ready::{Channel, Server, Thread},
+        service::{Snapshot, Status},
+    };
+    let mut app = connected();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        servers: vec![MarkedServer::from(Server {
+            id: "10".into(),
+            name: "Test".into(),
+            owner_id: Some("1".into()),
+            text_channels: vec![Channel {
+                id: "21".into(),
+                name: "general".into(),
+                ..Default::default()
+            }],
+            threads: vec![Channel {
+                id: "30".into(),
+                name: "Plans".into(),
+                parent: Some("21".into()),
+                thread: Some(Box::new(Thread {
+                    joined: true,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })],
+        ..Default::default()
+    }));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    go(&mut app, CHANNEL);
+    app
+}
+
+const CHANNEL: &str = "discord:10:21";
+const THREAD: &str = "discord:10:30";
+
+fn go(app: &mut Application, room: &str) {
+    app.dispatch(Action::Open(room.into()));
+    assert_eq!(app.state.selected.as_deref(), Some(room));
+    app.apply(Event::Timeline {
+        room: room.into(),
+        messages: timeline(vec![]),
+    });
+}
+
+/// With a command half written in a thread open as itself, the thread opened
+/// beside its channel showed the option's text as its message, and Enter
+/// posted it.
+#[test]
+fn an_options_text_is_never_a_threads_message_beside() {
+    let mut app = with_thread();
+    go(&mut app, THREAD);
+    writing_echo(&mut app, THREAD, "secret");
+    assert_eq!(app.state.draft_in(THREAD), "", "no draft of the thread's");
+    go(&mut app, CHANNEL);
+    app.dispatch(Action::OpenAside(THREAD.into()));
+    app.apply(Event::Timeline {
+        room: THREAD.into(),
+        messages: timeline(vec![]),
+    });
+    assert_eq!(app.state.aside_draft(), "");
+    assert!(sent(app.dispatch(Action::SendAside)).is_none());
+    // What's written beside is a message, and the option keeps its text.
+    app.dispatch(Action::SetAsideDraft("See you there".into()));
+    assert_eq!(app.state.aside_draft(), "See you there");
+    app.dispatch(Action::CloseAside);
+    go(&mut app, THREAD);
+    let command = app.state.command_draft().expect("still written");
+    assert_eq!(command.options[0].text, "secret");
+    assert_eq!(app.state.draft(), "secret");
+    // The command stopped, the message is there to send.
+    app.dispatch(Action::CloseCommand(false));
+    assert!(app.state.command_draft().is_none());
+    assert_eq!(app.state.draft(), "See you there");
+    assert_eq!(
+        sent(app.dispatch(Action::Send)).expect("sent").0,
+        "See you there"
+    );
+}
+
+/// Nor is it a scheduled message's text, a new thread's first message, or a
+/// draft kept on disk.
+#[test]
+fn an_options_text_is_taken_for_no_other_message() {
+    let (mut app, room) = in_discord_channel();
+    writing_echo(&mut app, &room, "");
+    let effects = app.dispatch(Action::SetDraft("secret".into()));
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Backend(Command::SaveDraft { .. }))),
+        "nothing on disk"
+    );
+    assert!(app.state.drafts.values().all(String::is_empty));
+    app.dispatch(Action::Schedule(ScheduleAction::Open));
+    let dialog = app.state.scheduled.dialog.as_ref().expect("the dialog");
+    assert_eq!(dialog.text, "");
+}
+
+/// "/ping" went in the option being written.
+#[test]
+fn use_command_takes_the_place_of_the_command_being_written() {
+    let (mut app, room) = in_discord_channel();
+    writing_echo(&mut app, &room, "hi");
+    app.dispatch(Action::SlashQuery("ping".into()));
+    assert!(app.state.command_draft().is_none());
+    assert_eq!(app.state.draft(), "/ping");
+    assert_eq!(app.state.slash_query(), Some("ping"));
+}
+
+/// The options to add list on their own once nothing is missing: one Escape
+/// closed them and threw the filled command away.
+#[test]
+fn escape_closes_the_options_to_add_before_the_command() {
+    let (mut app, _room) = with_book();
+    let fill = |app: &mut Application| {
+        app.dispatch(Action::SetDraft("/book Rome".into()));
+        app.dispatch(Action::FocusCommandOption(3));
+        app.dispatch(Action::SetDraft("no".into()));
+        assert_eq!(app.command_rows().len(), 1);
+        app.dispatch(Action::CloseCommand(false));
+        assert!(app.command_rows().is_empty(), "the list is closed");
+        assert_eq!(app.state.draft(), "", "with what was typed for it");
+        assert!(app.state.command_draft().is_some());
+    };
+    fill(&mut app);
+    // Typing there lists them again.
+    app.dispatch(Action::SetDraft("r".into()));
+    assert_eq!(app.command_rows().len(), 1);
+    app.dispatch(Action::CloseCommand(false));
+    assert_eq!(
+        given(app.dispatch(Action::Send)),
+        Some(vec![("city".into(), "Rome".into())])
+    );
+    fill(&mut app);
+    app.dispatch(Action::CloseCommand(false));
+    assert!(app.state.command_draft().is_none());
+    assert_eq!(app.state.draft(), "");
+}
+
+/// A command written whole while the commands loaded, its channel left and
+/// opened again, went as a message at Enter.
+#[test]
+fn a_draft_with_a_slash_is_read_again_as_its_channel_opens() {
+    let come = |app: &mut Application| {
+        app.apply(Event::CommandIndex {
+            room: CHANNEL.into(),
+            index: Ok(command_index()),
+        });
+    };
+    let picked = |app: &Application| {
+        let command = app.state.command_draft().expect("picked");
+        assert_eq!((&*command.name, app.state.draft()), ("echo", "a song"));
+    };
+    // The commands come while another channel is open.
+    let mut app = with_thread();
+    app.dispatch(Action::SetDraft("/".into()));
+    app.dispatch(Action::SetDraft("/echo a song".into()));
+    go(&mut app, THREAD);
+    come(&mut app);
+    go(&mut app, CHANNEL);
+    picked(&app);
+    // They come once it's back, Enter waiting for them.
+    let mut app = with_thread();
+    app.dispatch(Action::SetDraft("/".into()));
+    app.dispatch(Action::SetDraft("/echo a song".into()));
+    go(&mut app, THREAD);
+    go(&mut app, CHANNEL);
+    assert!(sent(app.dispatch(Action::Send)).is_none());
+    come(&mut app);
+    picked(&app);
+    // Kept on disk since the last start.
+    let mut app = with_thread();
+    app.apply(Event::Draft {
+        room: CHANNEL.into(),
+        body: "/echo a song".into(),
+    });
+    assert!(app.state.app_commands.loading(CHANNEL));
+    assert!(sent(app.dispatch(Action::Send)).is_none());
+    come(&mut app);
+    picked(&app);
+}
+
+/// #general open with its thread beside, `text` in the thread's composer.
+fn writing_beside(text: &str) -> Application {
+    let mut app = with_thread();
+    app.dispatch(Action::OpenAside(THREAD.into()));
+    app.apply(Event::Timeline {
+        room: THREAD.into(),
+        messages: timeline(vec![]),
+    });
+    app.dispatch(Action::SetAsideDraft(text.into()));
+    app
+}
+
+fn asks_for_commands(effects: &[Effect]) -> bool {
+    effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::Backend(Command::Discord(DiscordCommand::CommandIndex { .. }))
+        )
+    })
+}
+
+/// A thread beside runs no commands: Enter posted "/echo secret" there.
+#[test]
+fn a_command_beside_stays_until_its_thread_opens_in_full() {
+    let mut app = writing_beside("/echo secret");
+    assert_eq!(app.state.command_beside(), None);
+    // Not known yet, it's held, and the commands are asked for, once.
+    let effects = app.dispatch(Action::SendAside);
+    assert!(asks_for_commands(&effects));
+    assert!(sent(effects).is_none());
+    assert_eq!(app.state.command_beside(), Some(false));
+    let effects = app.dispatch(Action::SendAside);
+    assert!(!asks_for_commands(&effects) && sent(effects).is_none());
+    app.apply(Event::CommandIndex {
+        room: CHANNEL.into(),
+        index: Ok(command_index()),
+    });
+    // It's one: Undo Send holds no message of it either.
+    assert!(sent(app.dispatch(Action::SendAside)).is_none());
+    assert_eq!(app.state.command_beside(), Some(true));
+    app.dispatch(Action::Sendguard(SendguardAct::HoldAside(
+        std::time::SystemTime::now() + std::time::Duration::from_secs(5),
+    )));
+    assert!(app.sendguard_held().is_empty());
+    assert_eq!(app.state.aside_draft(), "/echo secret", "nothing is lost");
+    // Written over, the notice goes.
+    app.dispatch(Action::SetAsideDraft("/echo secrets".into()));
+    assert_eq!(app.state.command_beside(), None);
+    // In full it's the command.
+    app.dispatch(Action::ExpandAside);
+    assert_eq!(app.state.selected.as_deref(), Some(THREAD));
+    app.apply(Event::Timeline {
+        room: THREAD.into(),
+        messages: timeline(vec![]),
+    });
+    app.apply(Event::CommandIndex {
+        room: THREAD.into(),
+        index: Ok(command_index()),
+    });
+    let command = app.state.command_draft().expect("picked");
+    assert_eq!((&*command.name, app.state.draft()), ("echo", "secrets"));
+}
+
+/// What only looks like a command goes: a path at once, a word no command
+/// has once they're here, and a built-in command as its message.
+#[test]
+fn text_with_a_slash_goes_beside_when_it_is_no_command() {
+    let mut app = writing_beside("/etc/hosts is wrong");
+    let (body, _) = sent(app.dispatch(Action::SendAside)).expect("a path");
+    assert_eq!(body, "/etc/hosts is wrong");
+
+    let mut app = writing_beside("/shrug hi");
+    let (body, _) = sent(app.dispatch(Action::SendAside)).expect("a built-in one");
+    assert_eq!(body, r"hi ¯\_(ツ)_/¯");
+
+    let mut app = writing_beside("/nothing here");
+    assert!(sent(app.dispatch(Action::SendAside)).is_none());
+    app.apply(Event::CommandIndex {
+        room: CHANNEL.into(),
+        index: Ok(command_index()),
+    });
+    let (body, _) = sent(app.dispatch(Action::SendAside)).expect("no command");
+    assert_eq!(body, "/nothing here");
+}
+
+/// In #general, "See you there" waiting as a message behind `/echo hi`.
+fn with_a_message_behind() -> (Application, String) {
+    let (mut app, room) = in_discord_channel();
+    writing_echo(&mut app, &room, "hi");
+    app.dispatch(Action::KeepDraft {
+        room: room.clone(),
+        body: "See you there".into(),
+    });
+    assert_eq!(app.state.draft(), "hi");
+    (app, room)
+}
+
+fn saved(effects: &[Effect]) -> Option<&str> {
+    effects.iter().rev().find_map(|effect| match effect {
+        Effect::Backend(Command::SaveDraft { body, .. }) => Some(body.as_str()),
+        _ => None,
+    })
+}
+
+/// Use Command in place of a command cleared the message behind it too.
+#[test]
+fn a_message_behind_a_command_waits_behind_the_next() {
+    // Picked, run, and the message is back.
+    let (mut app, _room) = with_a_message_behind();
+    let effects = app.dispatch(Action::SlashQuery("ping".into()));
+    assert_eq!(app.state.draft(), "/ping");
+    assert_eq!(saved(&effects), Some("See you there\n/ping"), "on disk");
+    let effects = app.dispatch(Action::PickCommand(0));
+    assert_eq!(app.state.command_draft().expect("picked").name, "ping");
+    assert_eq!(saved(&effects), Some("See you there"));
+    assert!(given(app.dispatch(Action::Send)).is_some());
+    assert_eq!(app.state.draft(), "See you there");
+    // Deleted instead.
+    let (mut app, _room) = with_a_message_behind();
+    app.dispatch(Action::SlashQuery("ping".into()));
+    app.dispatch(Action::SetDraft(String::new()));
+    assert_eq!(app.state.draft(), "See you there");
+}
+
+/// A bot's text command went in the option of the command being written.
+#[test]
+fn a_bot_command_takes_the_place_of_the_command_being_written() {
+    let (mut app, room) = with_a_message_behind();
+    app.dispatch(Action::AskAboutMessage {
+        item: String::new(),
+        ask: crate::application::MessageAsk::BotCommand("!warn <@2> ".into()),
+    });
+    assert!(app.state.command_draft().is_some(), "asked first");
+    app.dispatch(Action::AnswerAboutMessage(true));
+    assert!(app.state.command_draft().is_none());
+    assert_eq!(app.state.draft(), "!warn <@2> ");
+    let (body, _) = sent(app.dispatch(Action::Send)).expect("sent");
+    assert_eq!(body.trim_end(), "!warn <@2>");
+    app.apply(Event::SendResult {
+        room,
+        body,
+        result: Ok(()),
+    });
+    assert_eq!(app.state.draft(), "See you there");
+}
+
+/// An app's name finds its commands, after those whose own name fits.
+#[test]
+fn an_apps_name_finds_its_commands() {
+    let (mut app, _room) = with_book();
+    let names = |app: &Application| -> Vec<String> {
+        app.command_rows().into_iter().map(|row| row.name).collect()
+    };
+    app.dispatch(Action::SetDraft("/agen".into()));
+    assert_eq!(names(&app), ["book"]);
+    app.dispatch(Action::SetDraft("/t".into()));
+    assert!(!names(&app).contains(&"book".to_owned()), "one letter");
+    // "tr" is only the app's.
+    app.dispatch(Action::SetDraft("/tr".into()));
+    assert_eq!(names(&app), ["book"]);
+}
+
+/// The uses made here come back at the next start, for the same account.
+#[test]
+fn the_uses_made_here_come_back() {
+    let (mut app, _room) = with_book();
+    app.dispatch(Action::SetDraft("/book Rome".into()));
+    app.dispatch(Action::Send);
+    let kept = app.commands_used_here().to_vec();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].0, "508");
+    let (mut next, _room) = with_book();
+    assert_eq!(next.command_rows()[0].section, "500");
+    next.restore_commands_used(&kept);
+    assert_eq!(next.command_rows()[0].section, FREQUENT_SECTION);
+    assert_eq!(next.commands_used_here(), kept);
+}
+
+/// What a command was used with is asked once, and again only after it
+/// failed; a channel shows by its name.
+#[test]
+fn what_a_command_was_used_with_is_asked_once() {
+    let (mut app, _room) = in_discord_channel();
+    let asks = |app: &mut Application| {
+        let effects = app.dispatch(Action::AskUsedOptions("d:5".into()));
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Backend(Command::UsedOptions { .. })))
+    };
+    assert!(app.state.used_options("d:5").is_none());
+    assert!(asks(&mut app));
+    assert_eq!(app.state.used_options("d:5"), Some(&None));
+    assert!(!asks(&mut app), "on its way");
+    app.apply(Event::UsedOptions {
+        item: "d:5".into(),
+        result: Err("no".into()),
+    });
+    assert!(asks(&mut app), "it failed");
+    app.apply(Event::UsedOptions {
+        item: "d:5".into(),
+        result: Ok(vec![("who".into(), "@Bob".into())]),
+    });
+    assert!(!asks(&mut app));
+    let used = app.state.used_options("d:5").expect("kept");
+    assert_eq!(*used, Some(Ok(vec![("who".into(), "@Bob".into())])));
 }

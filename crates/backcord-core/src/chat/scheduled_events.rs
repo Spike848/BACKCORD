@@ -28,6 +28,9 @@ pub struct ServerEvent {
     pub creator_id: Option<String>,
     pub creator: Option<String>,
     pub repeat: EventRepeat,
+    /// How many days UTC's calendar is ahead of the one its weekdays or
+    /// weekends are of: -1, 0 or 1.
+    pub repeat_shift: i8,
     /// This account's own answer for the occurrence a recurring event
     /// shows: interested in it alone, or not interested in it though in
     /// the series; none while it follows the series.
@@ -184,30 +187,29 @@ pub enum EventsCommand {
     /// The server's scheduled and active events, with their counts and
     /// this account's interest, into the server's [`ServerEvent`]s.
     /// [`EventsAnswer::Loaded`] follows.
-    Load {
-        guild: String,
-    },
+    Load { guild: String },
     /// Who is interested in an event. [`EventsAnswer::Users`] follows.
-    Users {
-        guild: String,
-        event: String,
-    },
+    Users { guild: String, event: String },
     /// Make an event, or change the one `event` names.
     /// [`EventsAnswer::Changed`] follows, as for the rest.
     Save {
         guild: String,
         event: Option<String>,
         draft: Box<EventDraft>,
+        /// The number its answer gives back, as for the rest.
+        ask: u64,
     },
     /// Start (2), end (3) or cancel (4) an event.
     Status {
         guild: String,
         event: String,
         status: u8,
+        ask: u64,
     },
     Delete {
         guild: String,
         event: String,
+        ask: u64,
     },
     /// Answer for a recurring event, step by step: for its series or the
     /// occurrence it shows. [`EventsAnswer::Rsvp`] follows.
@@ -224,6 +226,7 @@ pub enum EventsCommand {
         event: String,
         original: i64,
         change: Option<OccurrenceChange>,
+        ask: u64,
     },
 }
 
@@ -279,10 +282,11 @@ pub enum EventsAnswer {
         result: Result<Vec<EventPerson>, String>,
     },
     /// An event made, changed or deleted, by the id it had; none for one
-    /// made.
+    /// made. `ask` is the command's number.
     Changed {
         guild: String,
         event: Option<String>,
+        ask: u64,
         result: Result<(), String>,
     },
     /// The RSVP picker's answer went, or why it didn't.

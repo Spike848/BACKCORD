@@ -10,8 +10,9 @@
 //! "iPhone") keeps them when it's typed in lower case or comes next.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    path::Path,
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use backcord_core::backcord_discord::kept_file;
@@ -31,6 +32,10 @@ use crate::{
 pub const SHOWN: usize = 3;
 /// The file the learned words are kept in, in BACKCORD's folder.
 const FILE: &str = "word_suggestions.json";
+/// What's learned and not in its file yet, by the file.
+static WAITING: Mutex<BTreeMap<PathBuf, Kept>> = Mutex::new(BTreeMap::new());
+/// Held by the one writing: they share the file written beside it.
+static WRITING: Mutex<()> = Mutex::new(());
 /// The most words, and pairs of words, kept; the least used go first.
 const MOST_WORDS: usize = 4000;
 const MOST_PAIRS: usize = 12_000;
@@ -120,6 +125,23 @@ pub struct Predict {
     /// The messages learned, the newest last.
     learned: VecDeque<String>,
     learned_set: HashSet<String>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Writes the words that wait to be, on this thread: as BACKCORD closes too.
+pub(crate) fn flush() {
+    let _writing = lock(&WRITING);
+    loop {
+        // Let go of before it's written: the window's thread adds to it.
+        let next = lock(&WAITING).pop_first();
+        let Some((path, kept)) = next else {
+            return;
+        };
+        write(&path, &kept);
+    }
 }
 
 fn write(path: &Path, kept: &Kept) {
@@ -346,16 +368,10 @@ impl Predict {
 
     /// Writes what's learned to its file in `root`, off the window's thread.
     pub fn save(&self, root: &Path) {
-        let kept = self.kept();
-        let path = root.join(FILE);
-        std::thread::spawn(move || {
-            // One at a time: they share the file written beside it.
-            static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            let _writing = WRITING
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            write(&path, &kept);
-        });
+        // In place of one that waits: whichever thread comes first writes the
+        // newest, and an older one never lands after it.
+        lock(&WAITING).insert(root.join(FILE), self.kept());
+        backcord_core::backcord_discord::threads::on_its_own("backcord-words", flush);
     }
 
     /// What's learned, as its file keeps it.
@@ -580,6 +596,27 @@ mod tests {
             ("d:4", "tranquillo tranquillo"),
         ]);
         assert_eq!(predict.suggest("tutto tr")[0], "tranquillo");
+    }
+
+    /// Each save had a thread, and whichever came last left its words.
+    #[test]
+    fn the_newest_words_are_the_ones_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut predict = ready();
+        let busy = lock(&WRITING);
+        predict.save(folder.path());
+        predict.learn([("d:1", "stasera giochiamo")]);
+        predict.save(folder.path());
+        let waits = lock(&WAITING)
+            .get(&folder.path().join(FILE))
+            .map(|kept| kept.words.iter().any(|(word, _)| word == "giochiamo"));
+        assert_eq!(waits, Some(true), "the newest, in place of the first");
+        drop(busy);
+        // As BACKCORD closes: on disk, whatever the threads did by now.
+        flush();
+        let mut read = Predict::default();
+        read.load(folder.path());
+        assert!(read.words.contains_key("giochiamo"));
     }
 
     #[test]

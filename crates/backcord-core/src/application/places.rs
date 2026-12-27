@@ -32,6 +32,10 @@ pub struct ListedCategory {
     pub empty: bool,
 }
 
+/// Why Leave thread, or Following on a post, does nothing on a closed one.
+const LEAVE_CLOSED_THREAD: &str = "This thread is closed, and Discord lets nobody leave a closed thread. You can leave it once it's open again.";
+const LEAVE_CLOSED_POST: &str = "This post is closed, and Discord lets nobody stop following a closed post. You can once it's open again.";
+
 /// The server menu's choices its header's dropdown lists, in its order.
 const HEADER: [MenuChoice; 12] = [
     MenuChoice::Invite,
@@ -252,6 +256,9 @@ pub struct InviteDialog {
     pub guest: bool,
     /// The link, once Discord made it.
     pub link: Option<String>,
+    /// What `link` was made with: `max_age`, `max_uses`, `temporary` and
+    /// `guest`, which the dialog goes back to when a new one isn't made.
+    pub made: Option<(u32, u32, bool, bool)>,
     pub making: bool,
     pub error: Option<String>,
     /// Friends first, then the server's members, each once; not this
@@ -741,9 +748,12 @@ impl Application {
 
     /// Joins a Discord thread from a menu, or leaves it. It lists, or
     /// stops listing, once Discord confirms it; one left stays open, as in
-    /// Discord's client.
+    /// Discord's client. A closed one opens as it's joined, where this
+    /// account may open it: Discord lets nobody join it closed, nor leave
+    /// it. Leaving doesn't open it, which would bring it back in everyone's
+    /// list for nothing: it says why it can't.
     pub(super) fn join_thread(
-        &self,
+        &mut self,
         room: String,
         join: bool,
         location: &'static str,
@@ -756,10 +766,26 @@ impl Application {
         if !self.menu_choices(&room).contains(&choice) {
             return vec![];
         }
+        let closed = self.thread_status(&room).filter(|status| status.archived);
+        if let Some(status) = &closed
+            && !join
+        {
+            self.state.notice = Some(
+                if status.post {
+                    LEAVE_CLOSED_POST
+                } else {
+                    LEAVE_CLOSED_THREAD
+                }
+                .into(),
+            );
+            return vec![];
+        }
+        let reopen = closed.is_some_and(|status| !status.locked || status.manages);
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::JoinThread {
                 room,
                 join,
+                reopen,
                 location,
             },
         ))]
@@ -994,6 +1020,7 @@ impl Application {
             temporary: false,
             guest: false,
             link: None,
+            made: None,
             making: false,
             error: None,
             people: self.invite_people(server.map(|server| server.channels.as_slice())),
@@ -1118,9 +1145,13 @@ impl Application {
         if !listed || invite.sending.contains(&user) || invite.sent.contains(&user) {
             return vec![];
         }
-        // An Activity's link goes as it is, once Discord made it.
-        if invite.activity.is_some() {
-            let Some(link) = invite.link.clone() else {
+        // An Activity's link goes as it is, once Discord made it, and so
+        // does one for guests or temporary members: an invite made for them
+        // alone would let them in for good.
+        let limited = invite.temporary || invite.guest;
+        if invite.activity.is_some() || limited {
+            let link = invite.link.clone().filter(|_| !(limited && invite.making));
+            let Some(link) = link else {
                 return vec![];
             };
             invite.sending.push(user.clone());
@@ -1215,8 +1246,25 @@ impl Application {
                     Some(event) => format!("https://discord.gg/{code}?event={event}"),
                     None => format!("https://discord.gg/{code}"),
                 });
+                invite.made = Some((
+                    invite.max_age,
+                    invite.max_uses,
+                    invite.temporary,
+                    invite.guest,
+                ));
             }
-            Err(error) => invite.error = Some(error),
+            Err(error) => {
+                invite.error = Some(error);
+                // The link still there is the one made before.
+                if let Some(made) = invite.made {
+                    (
+                        invite.max_age,
+                        invite.max_uses,
+                        invite.temporary,
+                        invite.guest,
+                    ) = made;
+                }
+            }
         }
     }
 

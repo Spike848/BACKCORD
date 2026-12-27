@@ -493,7 +493,9 @@ their own volume times the speakers' (`volume::heard`), so BACKCORD calls
 set it on each track as above and Discord voice mixes with it. The
 microphone's volume (`mic_gain.rs`) is one gain ramped across each 10 ms
 block that never pushes a peak past 90% of full scale, so a boosted
-microphone doesn't clip on a shout. BACKCORD calls apply it inside LiveKit's
+microphone doesn't clip on a shout. In Discord calls a word that starts loud
+brings the gain down over the samples before its first such peak, at least
+1 ms, rather than between two samples, which would click. BACKCORD calls apply it inside LiveKit's
 WebRTC, through a capture hook in BACKCORD's patch to `webrtc-sys`; Discord
 voice in its own microphone thread, after the gate has heard the level.
 BACKCORD's own sounds keep their volume in Settings › Notifications.

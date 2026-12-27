@@ -190,14 +190,20 @@ impl AppState {
         }
     }
 
+    /// What the open room's composer holds: its draft, or, with a command
+    /// being written there, the text of the option it writes.
     pub fn draft(&self) -> &str {
+        if let Some(command) = self.command_draft() {
+            return command.typed();
+        }
         self.selected
             .as_ref()
             .and_then(|id| self.drafts.get(id))
             .map_or("", String::as_str)
     }
 
-    /// The draft of the room with this id, such as the thread beside's.
+    /// The draft of the room with this id, such as the thread beside's:
+    /// always a message's, never a command's option.
     pub fn draft_in(&self, room: &str) -> &str {
         self.drafts.get(room).map_or("", String::as_str)
     }
@@ -255,15 +261,15 @@ impl AppState {
     }
 
     /// Whether this device can write to a conversation: an encrypted Matrix
-    /// room from a verified device, or a Discord channel that allows it while
-    /// Discord is connected.
+    /// room from a verified device, once its invitation is accepted, or a
+    /// Discord channel that allows it while Discord is connected.
     pub fn writable(&self, room: &ChatRoom) -> bool {
         if !room.has_text() {
             false
         } else if room.network == Network::Discord {
             self.discord_online && !room.locked && !room.read_only && !self.recipient_blocked(room)
         } else {
-            self.preview || (self.trusted && room.encrypted)
+            !room.read_only && (self.preview || (self.trusted && room.encrypted))
         }
     }
 
@@ -340,6 +346,8 @@ impl AppState {
             || self.add_people.is_some()
             || self.switch_voice.is_some()
             || self.end_event.is_some()
+            || self.stage.editor.is_some()
+            || self.stage.ending
             || self.viewer.is_some()
     }
 

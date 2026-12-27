@@ -232,7 +232,10 @@ channel and see no other channel. Discord refuses it elsewhere.
 The dialog asks for one at once with the defaults of Discord's dialog,
 7 days and any number of uses, and makes another when asked with its
 other choices. Discord answers 204, with no invite, when a server paused
-invites, which the dialog says. A channel's invite lands people in it. A
+invites, which the dialog says; the link made before stays then, with its
+own choices. Invite beside a person sends them an invite of one use made for
+them, or, with temporary membership or a guest chosen, the dialog's own
+link, as the other would let them in for good. A channel's invite lands people in it. A
 server's lands them in the open channel when that's in the server (an open
 thread's channel, as an invite can't be to a thread), else
 in the first of its channels in Discord's order; each only where the
@@ -688,7 +691,13 @@ Create Event shows for those with Create Events (or Administrator), as the
 row does, and waits while a change to an event is on its way. Leaving a form
 with something written in it, by its X, Escape, a press beside it or Back
 from its first step, is held back once, with "What you wrote isn't sent yet.
-Try again to drop it."; a change to the form holds it back again. Edit, Start Event or End Event, Cancel Event and Delete show on
+Try again to drop it."; a change to the form holds it back again. One on its
+way to Discord isn't held, but it's kept (`AppState::event_sent`, the last
+eight): refused, or
+the connection lost, it comes back with why, at once over the list or its
+series, else once the form showing is left or the next time that server's
+Events opens; taken, it goes. Each change sent has a number its answer gives
+back, so another's refusal is never taken for its own. Edit, Start Event or End Event, Cancel Event and Delete show on
 an event for those with Manage Events, and on their own events for those
 with Create Events, as Discord allows. On a recurring event Edit is Edit
 this Event and Edit all Events in this Series, and Cancel Event is Cancel
@@ -768,8 +777,12 @@ this Event and Cancel all Events in this Series.
   `interval` (2 for every other week), with `by_weekday` (0 Monday to 6
   Sunday) for weekly and for weekdays or weekends, `by_n_weekday` (`n`,
   the week of the month, and `day`) for monthly, and `by_month` and
-  `by_month_day` for yearly, from the start's day on this computer's
-  calendar. An event's own rule reads back as the choice it is, one
+  `by_month_day` for yearly. These are of the start's day in UTC, as the
+  start itself is: near midnight it is the day before or after the one
+  on this computer's calendar, and weekdays go as 6, 0, 1, 2, 3 or 1 to 5
+  (weekends as 4, 5 or 6, 0), the shifted sets Discord takes. Those read
+  back as weekdays and weekends, and Events in series and Add to Calendar
+  follow them. An event's own rule reads back as the choice it is, one
   Discord's client doesn't offer as Does not repeat. An edit that changes
   neither the frequency nor the start leaves `recurrence_rule` out, which
   keeps the event's own; so does one that leaves Does not repeat with
@@ -1117,7 +1130,12 @@ leaving, and its notification settings (above), then closing and locking it
 archiving, locking or permissions. It sends `POST /channels/{id}/thread-members/@me` to join,
 though docs.discord.food says PUT, and `DELETE` to leave, each with the menu's
 `location` ("Context Menu", "Toolbar Overflow" or "Sidebar Overflow") and no
-body; Discord answers with THREAD_MEMBERS_UPDATE. A thread left stays on
+body; Discord answers with THREAD_MEMBERS_UPDATE. Discord refuses both on a
+closed thread (50083, "Thread is archived"), so joining one, or Follow on a
+closed post, opens it first (`"archived": false`) where it isn't locked or
+this account has Manage Threads (`Discord::join_closed_thread`). Leaving one,
+or Following on a closed post, asks Discord nothing and says why it can't:
+opening it first would bring it back in everyone's list for nothing. A thread left stays on
 screen, as in Discord's client, and stops listing in the sidebar once it's off
 it.
 
@@ -1179,12 +1197,16 @@ History, when the list opens and then a page of 25 at a time, from `GET /channel
 and an `offset`, as Discord's client asks; it never calls the
 `/threads/archived/` endpoints. The next page loads only as a scroll by
 hand ends within 200px of the list's end, as Discord's client does it, so
-a list too short to scroll loads no more. Archived threads the snapshot
+a list too short to scroll loads no more. A thread of the loaded pages that
+opened again no longer counts for `offset`, so the next page starts one
+earlier (`ThreadList::reopened`). Archived threads the snapshot
 knows are merged in where the pages reach, and none show before the first
 page answers. Search, which also needs Read Message
 History, runs on Enter with `name=` and no `archived`, so it finds active
 and archived threads, and its results replace the sections until it's
-cleared; the first search of a channel can answer 202 while Discord indexes
+cleared; past its first 25, the next pages come with `limit=25` and an
+`offset` as the list scrolls near its end or from Show more, a forum's search
+too. The first search of a channel can answer 202 while Discord indexes
 it, and BACKCORD asks again. A private thread shows only to its members and
 those with Manage Threads. The pages, the search's results and the channel
 objects the list found, from which a thread opens without another `GET
@@ -1289,7 +1311,7 @@ which a media channel always starts with), and a choice holds while the
 forum shows; Discord's client keeps it per forum in its settings, which
 BACKCORD doesn't write. Beside it are the forum's tags: a click shows only
 the posts with any tag chosen, and Clear
-shows them all. Where the forum has tags, Sort & View also says whether
+shows them all. A chosen tag that is deleted from the forum filters no more. Where the forum has tags, Sort & View also says whether
 posts show with any tag chosen or need all of them, starting as the
 forum's `default_tag_setting` says (`match_some`, or `match_all`). A
 forum the tags leave empty offers Clear Tags, and one without posts says
@@ -1309,7 +1331,7 @@ back with them, and Edit Tags closes; a refusal says why. Closing it with
 something changed says so once, and closes the next time. A new post leaves
 out a tag deleted since it was chosen.
 
-Above an open post's messages a 45px bar has "React to post", which opens the
+Above an open post's messages, but not over its age or spoiler gate, a 45px bar has "React to post", which opens the
 emoji picker for the post's first message (once it's loaded, with Add Reactions), and on the right
 "Follow" or "Following", which joins or leaves the thread as its menu does, and
 a button that copies the post's link.

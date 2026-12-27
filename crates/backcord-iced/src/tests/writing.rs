@@ -703,6 +703,133 @@ fn the_command_list_scrolls_past_its_eight_rows() {
     );
 }
 
+/// The rail beside the list goes to a section, and lights its first command;
+/// Page Down goes over several and stops at the last.
+#[test]
+fn the_command_lists_rail_goes_to_a_section() {
+    use crate::composer::{Event, Writing};
+    let (mut app, _folder) = with_commands(20);
+    assert!(shows(&app, "Status Bot"), "its section is named");
+    assert!(!shows(&app, "/nick"));
+    let _ = app.update(Message::Write(Event::CommandSection(1)));
+    let count = app.client.app.command_rows().len();
+    assert_eq!(app.composer.suggest.lit(count), 22, "the first built-in");
+    let down = app.composer.suggest.command_offset;
+    assert!(down > 20.0 * 44.0, "{down}");
+    let _ = app.update(Message::Write(Event::CommandSection(0)));
+    assert_eq!(app.composer.suggest.command_offset, 0.0);
+    let page = || {
+        let step = crate::field::Event::Step(crate::field::PAGE);
+        Message::Write(Event::Field(Writing::Draft, step))
+    };
+    let _ = app.update(page());
+    assert_eq!(app.composer.suggest.lit(count), 7);
+    for _ in 0..10 {
+        let _ = app.update(page());
+    }
+    assert_eq!(app.composer.suggest.lit(count), count - 1);
+}
+
+/// On its way to a section the list says where it is on every frame: that
+/// moves nothing, until it goes somewhere else.
+#[test]
+fn a_list_on_its_way_to_a_section_is_taken_as_there() {
+    use crate::composer::Event;
+    let (mut app, _folder) = with_commands(20);
+    let _ = app.update(Message::Write(Event::CommandSection(1)));
+    let there = app.composer.suggest.command_offset;
+    let mut says = |down: f32| {
+        let _ = app.update(Message::Write(Event::CommandsScrolled(down)));
+        app.composer.suggest.command_offset
+    };
+    for left in [300.0, 120.0, 0.0] {
+        assert_eq!(says(there - left), there, "{left} left");
+    }
+    assert_eq!(says(there - 60.0), there - 60.0, "a wheel took it back");
+}
+
+/// With two thousand commands the list is worked out once for all that's
+/// drawn and pressed between two syncs, and only the rows near its view are
+/// built.
+#[test]
+fn two_thousand_commands_are_gone_through_once_and_few_are_built() {
+    let (mut app, _folder) = with_commands(2_000);
+    let list = |app: &crate::app::App| crate::commands::command_list(app.ctx()).expect("open");
+    let first = list(&app);
+    assert!(first.rows.len() > 2_000);
+    assert!(std::rc::Rc::ptr_eq(&first, &list(&app)), "worked out once");
+    let mut built = 0;
+    {
+        let size = app.shell.frame;
+        let mut ui = Simulator::with_size(iced::Settings::default(), size, app.view());
+        let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+            if let iced_test::selector::Candidate::Text { content, .. } = &candidate {
+                built += usize::from(content.starts_with("/cmd"));
+            }
+            None::<()>
+        });
+    }
+    assert!((8..=16).contains(&built), "{built}");
+    assert!(std::rc::Rc::ptr_eq(&first, &list(&app)), "drawn from it");
+    let _ = app.sync();
+    assert!(
+        !std::rc::Rc::ptr_eq(&first, &list(&app)),
+        "a sync asks anew"
+    );
+}
+
+/// A list under a still pointer leaves the light alone; moved, it lights the
+/// row it's on, told from the list's foot.
+#[test]
+fn a_moved_pointer_lights_its_command() {
+    use crate::composer::Event;
+    let (mut app, _folder) = with_commands(20);
+    let at = |app: &mut crate::app::App, y: f32| {
+        let at = iced::Point::new(40.0, 8.0 * 44.0 - y);
+        let _ = app.update(Message::Write(Event::CommandPointer(at)));
+        app.composer.suggest.lit(1000)
+    };
+    assert_eq!(at(&mut app, 100.0), 0, "it opened there");
+    assert_eq!(at(&mut app, 100.0), 0);
+    assert_eq!(at(&mut app, 101.0), 2);
+}
+
+/// Enter runs a command that needs nothing more, though the options it may
+/// take are listed; the arrows go to them first.
+#[test]
+fn enter_runs_a_command_past_its_optional_options() {
+    use crate::composer::{Event, Writing};
+    let (mut app, _folder) = with_these_commands(&[serde_json::json!({
+        "id": "501", "application_id": "500", "version": "1", "type": 1,
+        "name": "roll", "description": "Rolls", "default_member_permissions": null,
+        "options": [{"type": 4, "name": "sides", "description": "How many"}]
+    })]);
+    interact(&mut app, |ui| {
+        ui.click("/roll").expect("roll in the list");
+    });
+    assert!(shows(&app, "+1 more"));
+    assert!(shows(&app, "How many"), "the option is offered");
+    assert_eq!(app.composer.suggest.pills.shown(), [1], "+1 more comes in");
+    let field = |event| Message::Write(Event::Field(Writing::Draft, event));
+    let _ = app.update(field(crate::field::Event::Step(1)));
+    let _ = app.update(field(crate::field::Event::Choose));
+    let focused = |app: &crate::app::App| {
+        let command = app.client.state().command_draft().expect("written");
+        command.focused
+    };
+    assert_eq!(focused(&app), 0);
+    assert!(!shows(&app, "+1 more"));
+    assert_eq!(app.composer.suggest.pills.shown(), [0], "then the option");
+    assert!(shows(&app, "How many"), "what it's for, over the composer");
+    let _ = app.update(field(crate::field::Event::BackFromEmpty));
+    assert_eq!(focused(&app), 1, "it's taken off");
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ui.tap_key(keyboard::Key::Named(key::Named::Enter));
+    });
+    assert!(app.client.state().command_draft().is_none(), "it ran");
+}
+
 /// A timeout says for how much longer, in minutes rounded up, and until
 /// when, by the twelve-hour clock when chosen: under the composer, and in
 /// the call's dock when it took this account out of voice.
@@ -1180,6 +1307,27 @@ fn slowmode_shows_and_counts_down_after_a_message() {
         !shows(&app, "Slowmode is enabled."),
         "managers aren't slowed"
     );
+}
+
+/// Its times take the form their count does in Italian, whose lines for
+/// several list both.
+#[test]
+fn a_slowmodes_description_reads_right_in_italian() {
+    let _italian = backcord_iced_kit::i18n::italian_here();
+    for (every, time) in [
+        (1, "1 secondo"),
+        (10, "10 secondi"),
+        (90, "1 minuto 30 secondi"),
+        (3_600, "1 ora"),
+        (7_200, "2 ore"),
+    ] {
+        assert_eq!(
+            crate::composer::slowmode_description(every),
+            format!(
+                "La modalità lenta è attiva. I membri possono inviare un messaggio ogni {time}."
+            )
+        );
+    }
 }
 
 /// The countdown reads itself again each second with nothing built, and only
@@ -1745,6 +1893,112 @@ fn a_named_command_asks_before_clearing_the_composer() {
     assert_eq!(app.composer.draft.text(), "/ping");
 }
 
+/// With a command half written, its option empty, Use Command wrote "/ping"
+/// in the option: it asks, then takes the command's place.
+#[test]
+fn a_named_command_asks_before_leaving_the_one_being_written() {
+    use crate::{dialogs::Event as Dialog, timeline::Event};
+    let (mut app, _folder) = with_commands(0);
+    interact(&mut app, |ui| {
+        ui.click("/echo").expect("echo in the list");
+    });
+    assert_eq!(app.composer.draft.text(), "");
+    let _ = app.update(Message::Timeline(Event::UseCommand("ping".into())));
+    assert!(shows(&app, "Clear message?"));
+    assert!(app.client.state().command_draft().is_some(), "still there");
+    let _ = app.update(Message::Dialog(Dialog::Answer(true)));
+    assert!(app.client.state().command_draft().is_none());
+    assert_eq!(app.composer.draft.text(), "/ping");
+}
+
+/// So does a bot's text command, from a person's menu.
+#[test]
+fn a_bot_command_asks_before_leaving_the_command_being_written() {
+    use crate::dialogs::Event as Dialog;
+    let (mut app, _folder) = with_commands(0);
+    interact(&mut app, |ui| {
+        ui.click("/echo").expect("echo in the list");
+    });
+    let _ = crate::mod_tools::write_command(&mut app, "!warn <@1> ");
+    assert!(shows(&app, "Clear message?"));
+    let command = app.client.state().command_draft().expect("still there");
+    assert_eq!(command.options[0].text, "");
+    let _ = app.update(Message::Dialog(Dialog::Answer(true)));
+    assert!(app.client.state().command_draft().is_none());
+    assert_eq!(app.composer.draft.text(), "!warn <@1> ");
+}
+
+/// Enter in a thread beside on what may be a command says why it stays,
+/// with the way to open the thread in full.
+#[test]
+fn a_command_in_a_thread_beside_offers_to_open_it_in_full() {
+    let (mut app, _folder) = in_general(0);
+    let thread = "discord:10:30";
+    super::change(&mut app, |state| {
+        let mut room = (*state.rooms[0]).clone();
+        room.id = thread.into();
+        room.name = "Plans".into();
+        room.parent = state.selected.clone();
+        state.rooms.push(std::sync::Arc::new(room));
+        state.aside = Some(Default::default());
+        let aside = state.aside.as_mut().expect("the thread beside");
+        aside.room = thread.into();
+        aside.ready = true;
+    });
+    let button = "Open in full";
+    assert!(!shows(&app, button));
+    crate::composer::replace_text(
+        &mut app,
+        crate::composer::Writing::Aside,
+        "/ping me".into(),
+        8,
+    );
+    let _ = app.update(Message::Thread(crate::thread::Event::Send));
+    assert!(shows(&app, button));
+    assert_eq!(app.drafts.aside.text(), "/ping me", "it stays");
+    interact(&mut app, |ui| {
+        ui.click(button).expect("the notice's button");
+    });
+    assert!(app.client.state().aside.is_none());
+    assert!(!shows(&app, button));
+}
+
+/// Escape closes the options to add, Enter still running the command; the
+/// next one stops it.
+#[test]
+fn escape_on_the_options_to_add_keeps_the_command() {
+    use crate::composer::{Event, Writing};
+    let (mut app, _folder) = with_these_commands(&[serde_json::json!({
+        "id": "501", "application_id": "500", "version": "1", "type": 1,
+        "name": "roll", "description": "Rolls", "default_member_permissions": null,
+        "options": [{"type": 4, "name": "sides", "description": "How many"}]
+    })]);
+    let escape = |app: &mut crate::app::App| {
+        let event = Event::Field(Writing::Draft, crate::field::Event::Escape);
+        let _ = app.update(Message::Write(event));
+    };
+    let pick = |app: &mut crate::app::App| {
+        interact(app, |ui| {
+            ui.click("/roll").expect("roll in the list");
+        });
+        assert!(shows(app, "How many"));
+        escape(app);
+        assert!(!shows(app, "How many"), "the list is closed");
+        assert!(!shows(app, "No options match your search"));
+        assert!(app.client.state().command_draft().is_some());
+    };
+    pick(&mut app);
+    escape(&mut app);
+    assert!(app.client.state().command_draft().is_none(), "stopped");
+    crate::composer::replace_text(&mut app, Writing::Draft, "/".into(), 1);
+    pick(&mut app);
+    interact(&mut app, |ui| {
+        ui.click(Id::new(COMPOSER)).expect("the composer");
+        ui.tap_key(keyboard::Key::Named(key::Named::Enter));
+    });
+    assert!(app.client.state().command_draft().is_none(), "it ran");
+}
+
 /// Fun Commands rewrite a message before it goes, and Sent From My Uname
 /// signs it.
 #[test]
@@ -2273,8 +2527,10 @@ fn a_file_chosen_for_a_command_doesnt_go_to_another() {
                            "options": [{"type": 11, "name": "file", "description": "Which",
                                         "required": true}]})
     };
-    let (mut app, _folder) =
+    let (mut app, folder) =
         with_these_commands(&[command("501", "scan"), command("502", "convert")]);
+    let picked = folder.path().join("a.png");
+    std::fs::write(&picked, "not really a picture").expect("a file");
     interact(&mut app, |ui| {
         ui.click("/convert").expect("convert in the list");
     });
@@ -2286,13 +2542,26 @@ fn a_file_chosen_for_a_command_doesnt_go_to_another() {
         let draft = app.client.state().command_draft().expect("still written");
         draft.options[0].file.clone()
     };
-    let chosen = |command: &str| {
-        Message::Write(Event::CommandFileChosen(command.into(), 0, "/a.png".into()))
-    };
+    let path = picked.to_string_lossy().into_owned();
+    let chosen =
+        |command: &str| Message::Write(Event::CommandFileChosen(command.into(), 0, path.clone()));
     let _ = app.update(chosen(&other));
     assert_eq!(file(&app), None, "chosen for the other command");
     let _ = app.update(chosen(&id));
-    assert_eq!(file(&app), Some("/a.png".into()));
+    assert_eq!(file(&app), Some(picked));
+    // One over the limit is refused there as anywhere, and the X takes off
+    // the one it has.
+    for room in &mut app.client.app.state.rooms {
+        std::sync::Arc::make_mut(room).upload_limit = 4;
+    }
+    let large = folder.path().join("large.txt");
+    std::fs::write(&large, "more than four").expect("a file");
+    let own = |file: String| Message::Write(Event::CommandFileChosen(id.clone(), 0, file));
+    let _ = app.update(own(String::new()));
+    assert_eq!(file(&app), None, "taken off");
+    let _ = app.update(own(large.to_string_lossy().into_owned()));
+    assert_eq!(file(&app), None);
+    assert!(app.uploads.drop.refusal.is_some(), "and says why");
 }
 
 /// A file pasted, dropped or chosen with the + in a command's file option is

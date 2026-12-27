@@ -360,6 +360,11 @@ pub enum Event {
     CommandFileChosen(String, usize, String),
     /// The commands' list scrolled to this far down.
     CommandsScrolled(f32),
+    /// The pointer moved over the commands' list: how far from its left and
+    /// up from its foot.
+    CommandPointer(iced::Point),
+    /// The rail beside the list was clicked: to this section of it.
+    CommandSection(usize),
     /// The voice message's button and bar.
     Voice(crate::voice_note::Event),
     /// "Your message is too long.": Upload as File (true), or Back.
@@ -662,25 +667,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::CommandFile(index) => crate::commands::command_file(app, index),
         Event::CommandFileChosen(command, index, value) => {
-            // Another command may be written by now: its option at that place
-            // doesn't take the file.
-            let takes = app
-                .client
-                .state()
-                .command_draft()
-                .filter(|draft| draft.id() == command)
-                .and_then(|draft| draft.options.get(index))
-                .is_some_and(|option| option.is_attachment());
-            if !takes {
-                return Task::none();
-            }
-            app.client
-                .dispatch(Action::SetCommandOption { index, value });
-            app.sync()
+            crate::uploads::option_file(app, &command, index, value)
         }
-        Event::CommandsScrolled(offset) => {
-            app.composer.suggest.command_offset = offset;
+        Event::CommandsScrolled(offset) => crate::commands::scrolled(app, offset),
+        Event::CommandPointer(at) => {
+            crate::commands::pointed(app, at);
             Task::none()
+        }
+        Event::CommandSection(at) => {
+            Task::batch([crate::commands::to_section(app, at), refocus(app)])
         }
         Event::Voice(event) => crate::voice_note::update(app, event),
         Event::SlowTick => {
@@ -757,7 +752,9 @@ fn text_file(text: &str) -> std::io::Result<std::path::PathBuf> {
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(TEXT_FILE);
     std::fs::write(&path, text)?;
-    std::thread::spawn(move || tidy_text_files(&all, stamp));
+    backcord_core::backcord_discord::threads::on_its_own("backcord-tidy-texts", move || {
+        tidy_text_files(&all, stamp);
+    });
     Ok(path)
 }
 
@@ -914,6 +911,13 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
     match event {
         field::Event::Edited(text, caret) => {
             edited(app, which, text, caret);
+            // Other words, another list: its first row is lit, and shows.
+            if which == Writing::Draft && crate::commands::command_list(app.ctx()).is_some() {
+                app.composer.suggest.set_index(0);
+                if app.composer.suggest.command_offset > 0.0 {
+                    return crate::commands::list_to_top(app);
+                }
+            }
             Task::none()
         }
         field::Event::Moved(caret) => {
@@ -930,18 +934,28 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
         },
         field::Event::Step(step) => {
             let count = crate::suggest::suggestion_count(app);
-            app.composer.suggest.step(step, count);
+            if which == Writing::Draft && crate::commands::waits(app.ctx()) {
+                app.composer.suggest.begin(step, count);
+            } else {
+                app.composer.suggest.step(step, count);
+            }
             crate::app::focus::tell_lit(|| crate::suggest::lit_words(app));
             if which == Writing::Draft && crate::commands::command_list(app.ctx()).is_some() {
                 let lit = app.composer.suggest.lit(count);
-                return crate::commands::keep_lit_in_view(app, lit, count);
+                return crate::commands::keep_lit_in_view(app, lit);
             }
             Task::none()
         }
         field::Event::Choose => crate::suggest::choose_suggestion(app, which),
         field::Event::Escape => {
             if crate::suggest::dismiss_suggestions(app) {
-                return Task::none();
+                // Closing the options to add, what was typed to find one goes
+                // with them.
+                return if which == Writing::Draft {
+                    app.sync()
+                } else {
+                    Task::none()
+                };
             }
             // With no list over it, Escape stops writing a command and
             // empties the composer.
@@ -1217,6 +1231,14 @@ fn plus(app: &mut App) -> Task<Message> {
                 Icon::Headphones,
             )
         });
+    }
+    // Discord's Use Apps: the same launcher as the Apps button's.
+    if look.enabled && crate::app_launcher::offered(app.ctx()) {
+        rows.push(MenuRow::new(
+            MenuAct::UseApps,
+            backcord_iced_kit::i18n::tr("Use Apps"),
+            Icon::Slash,
+        ));
     }
     rows.extend(crate::writing_extras::composer_rows(app));
     rows.extend(crate::compose_extras::composer_rows(app));
@@ -1614,7 +1636,9 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         .filter(|_| discord)
         .map(|until| timed_out_line(until, ctx.layout.prefs.twelve_hour_clock));
     let request = room.filter(|room| room.request).map(|room| {
-        if room.category == backcord_core::discord::SPAM {
+        if !discord {
+            backcord_iced_kit::i18n::t(format!("You're invited to {}", room.name))
+        } else if room.category == backcord_core::discord::SPAM {
             backcord_iced_kit::i18n::t(format!("Discord thinks {} may be spam", room.name))
         } else {
             backcord_iced_kit::i18n::t(format!("{} wants to message you", room.name))
@@ -1640,7 +1664,7 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
     } else if state.preview {
         ""
     } else if request.is_some() {
-        if discord_only {
+        if discord_only || !discord {
             ""
         } else {
             backcord_iced_kit::i18n::tr("Discord · not end-to-end encrypted.")
@@ -2031,16 +2055,15 @@ pub fn slowmode_description(every: u32) -> String {
     if seconds > 0 || parts.is_empty() {
         parts.push(plural(seconds, "{} second", "{} seconds"));
     }
-    backcord_iced_kit::i18n::t(format!(
+    backcord_iced_kit::i18n::tf(
         "Slowmode is enabled. Members can send one message every {}.",
-        parts.join(" ")
-    ))
+        &[parts.join(" ")],
+    )
 }
 
 /// `count` in the table's words for one (`one`) or more (`many`).
 fn plural(count: u32, one: &'static str, many: &'static str) -> String {
-    backcord_iced_kit::i18n::tr(if count == 1 { one } else { many })
-        .replace("{}", &count.to_string())
+    backcord_iced_kit::i18n::tf(if count == 1 { one } else { many }, &[count.to_string()])
 }
 
 /// Discord's words: `Message @sam` in a DM, `Message #general` in a
@@ -2103,6 +2126,7 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     .pastes()
     .tabs(commanding)
     .suggesting(crate::suggest::suggesting(ctx, Writing::Draft))
+    .enter_sends(crate::commands::waits(ctx))
     // Compose Mode, in Plugins: Enter breaks the line, Ctrl+Enter sends.
     .compose_mode(ctx.layout.prefs.compose_mode.unwrap_or(false))
     // Typing Settings' caret.
@@ -2350,7 +2374,8 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         });
     Popover::new(
         frame,
-        crate::suggest::suggestions_view(ctx, Writing::Draft),
+        crate::suggest::suggestions_view(ctx, Writing::Draft)
+            .or_else(|| crate::commands::option_bar(ctx)),
         Side::Above,
     )
     .into()
@@ -2660,17 +2685,67 @@ pub fn thread_notice<'a>(ctx: crate::ctx::Ctx<'a>, room: &str) -> Option<Element
     )
 }
 
-/// A message request's answer.
-fn request_bar<'a>(ctx: crate::ctx::Ctx<'a>, title: &str) -> Element<'a, Message> {
+/// Over the composer beside, whose room's commands run only with it open in
+/// full: what it holds may be one, and didn't go as a message.
+pub fn command_notice<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    use backcord_iced_kit::i18n::tr;
+    let words = if ctx.state.command_beside()? {
+        tr("Commands only run with the conversation open in full.")
+    } else {
+        tr(
+            "This may be a command, and they're still loading. Press Enter again in a moment, or open the conversation in full.",
+        )
+    };
     let theme = ctx.look.theme;
+    let line = row![
+        ctx.look.glyph(Icon::Slash, 16, theme.muted),
+        text(words)
+            .size(14)
+            .color(theme.secondary)
+            .width(Length::Fill),
+        controls::action(
+            theme,
+            tr("Open in full"),
+            controls::Kind::Primary,
+            Some(Message::Thread(crate::thread::Event::Expand)),
+        )
+        .small(),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let ground = theme.panel;
+    Some(
+        container(line)
+            .padding([8, 12])
+            .width(Length::Fill)
+            .style(move |_| rounded(ground, corners([10.0, 10.0, 0.0, 0.0])))
+            .into(),
+    )
+}
+
+/// A message request's answer, or a Matrix invitation's.
+fn request_bar<'a>(ctx: crate::ctx::Ctx<'a>, title: &str) -> Element<'a, Message> {
+    use backcord_iced_kit::i18n::tr;
+    let theme = ctx.look.theme;
+    let invited = ctx
+        .state
+        .selected_room()
+        .is_some_and(|room| room.network == Network::Matrix);
+    let (about, refuse) = if invited {
+        (
+            tr("Accept to join. Whoever is in the room can see that you declined."),
+            tr("Decline"),
+        )
+    } else {
+        (
+            tr("Accept to reply. Ignoring removes it without telling them."),
+            tr("Ignore"),
+        )
+    };
     let ground = theme.field;
     let words = column![
         text(title.to_owned()).size(16).font(BOLD).color(theme.text),
-        text(backcord_iced_kit::i18n::tr(
-            "Accept to reply. Ignoring removes it without telling them."
-        ))
-        .size(14)
-        .color(theme.secondary),
+        text(about).size(14).color(theme.secondary),
     ]
     .spacing(2)
     .width(Length::Fill)
@@ -2680,7 +2755,7 @@ fn request_bar<'a>(ctx: crate::ctx::Ctx<'a>, title: &str) -> Element<'a, Message
             words,
             controls::action(
                 theme,
-                backcord_iced_kit::i18n::tr("Ignore"),
+                refuse,
                 controls::Kind::Plain,
                 Some(Message::Write(Event::Answer(false)))
             ),

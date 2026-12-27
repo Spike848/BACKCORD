@@ -1527,7 +1527,8 @@ async fn moderates_as_discords_client_does() {
         .finish_mfa(id, Method::Totp, "123456")
         .await
         .unwrap();
-    assert_eq!(set.await.unwrap().unwrap().mfa_level, 1);
+    set.await.unwrap().unwrap();
+    assert_eq!(discord.guild_settings(guild).await.unwrap().mfa_level, 1);
     post_control(server, "/_control/guild-reset", "");
     snapshot_where(discord, |snapshot| {
         snapshot

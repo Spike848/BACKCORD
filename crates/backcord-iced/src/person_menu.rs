@@ -200,7 +200,10 @@ pub fn open_person_menu(
                 || tick.is_some()
                 || matches!(
                     choice,
-                    MenuChoice::Disconnect | MenuChoice::EditServerProfile
+                    MenuChoice::Disconnect
+                        | MenuChoice::InviteToSpeak
+                        | MenuChoice::MoveToAudience
+                        | MenuChoice::EditServerProfile
                 )
                 || !row.submenu.is_empty());
             row
@@ -1069,6 +1072,8 @@ fn voice_row(choice: MenuChoice) -> bool {
             | MenuChoice::ServerMute
             | MenuChoice::ServerDeafen
             | MenuChoice::Disconnect
+            | MenuChoice::InviteToSpeak
+            | MenuChoice::MoveToAudience
     )
 }
 

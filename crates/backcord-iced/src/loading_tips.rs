@@ -14,7 +14,7 @@ const TIPS: [&str; 21] = [
     "Click your avatar in the lower-left corner to set a custom status.",
     "Group DMs can have up to ten members.",
     "Drag and drop servers on top of each other to create server folders.",
-    "Share what you're playing by using the Game Activity settings.",
+    "Share what you're playing by using the Registered Games settings.",
     "Highlight text in your chat bar to bold, use italics, and more.",
     "Hide muted channels in a server by right clicking the server name.",
     "Customize BACKCORD's appearance in the user settings menu.",

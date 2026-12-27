@@ -150,6 +150,8 @@ pub struct Screen {
     automod: automod::Local,
     /// Bans' list's viewport, once scrolled.
     bans: Option<Scroll>,
+    /// Audit Log's list: the part in view, its rows' heights.
+    audit: moderation::AuditList,
     /// What's typed in the search of Audit Log's or Members' open filter.
     filter: String,
     /// The open dialog's field that took the keys when it showed.
@@ -233,6 +235,10 @@ pub enum Event {
     /// Opens or closes one of the form's optional lists.
     AutomodFold(automod::Area),
     Audit(AuditInput),
+    /// Audit Log's list was scrolled near the end of its rows built.
+    AuditSeen(Scroll),
+    /// Its rows' heights, by row id, as they were laid out.
+    AuditMeasured(Vec<(u64, f32)>),
     /// The search of Audit Log's or Members' open filter.
     Filter(String),
     Emoji(EmojiInput),
@@ -403,6 +409,7 @@ impl Screen {
                 if shown(cx) != before {
                     self.people.leave();
                     self.bans = None;
+                    self.audit = moderation::AuditList::default();
                     // Emoji's list starts at its top again too: with the
                     // offset kept, only the rows further down were built.
                     self.expressions = expressions::Local::default();
@@ -715,6 +722,14 @@ impl Screen {
                 }
                 _ => return Task::none(),
             },
+            Event::AuditSeen(scroll) => {
+                self.audit.scroll = Some(scroll);
+                return Task::none();
+            }
+            Event::AuditMeasured(heights) => {
+                self.audit.heights.extend(heights);
+                return Task::none();
+            }
             Event::Audit(input) => {
                 self.open = None;
                 Action::AuditLog(input)

@@ -356,6 +356,11 @@ fn tints(prefs: &Prefs) -> bool {
     .any(|plugin| is_on(prefs, plugin))
 }
 
+/// The theme as given to them, while one of them colours it.
+pub fn base(app: &App) -> Option<&Theme> {
+    app.look_extras.base.as_ref()
+}
+
 /// `theme` as they colour it, before the background makes it see-through:
 /// Nitro Client Themes' tint, else Wallpaper Colours'.
 pub fn restyle(app: &mut App, theme: Theme) -> Theme {
@@ -369,9 +374,21 @@ pub fn restyle(app: &mut App, theme: Theme) -> Theme {
     app.look_extras.nitro = nitro(prefs).map(|preset| preset.id);
     if let Some(preset) = nitro(prefs) {
         let theme = if preset.light == theme.dark {
-            // A light preset over a light theme, a dark one over a dark.
-            let (id, mut core) =
-                backcord_core::theme::chosen(Some(app.themes.chosen_id()), &app.themes.custom);
+            // A light preset over a light theme, a dark one over a dark: the
+            // theme being edited, as it's edited, or the one chosen.
+            let edited = app
+                .win
+                .settings
+                .get()
+                .and_then(|settings| settings.editor.as_ref())
+                .filter(|editor| editor.editing.as_deref().unwrap_or("editing") == theme.id)
+                .map(|editor| editor.theme);
+            let (id, mut core) = match edited {
+                Some(edited) => (theme.id.as_str(), edited),
+                None => {
+                    backcord_core::theme::chosen(Some(app.themes.chosen_id()), &app.themes.custom)
+                }
+            };
             backcord_core::theme::set_dark(&mut core, !preset.light);
             crate::themes::theme(id, &core)
         } else {
@@ -1161,7 +1178,7 @@ fn reshow(app: &mut App) {
         .look_extras
         .base
         .clone()
-        .unwrap_or_else(|| app.themes.shown());
+        .unwrap_or_else(|| crate::look_plugins::to_show(app));
     app.show_theme(base);
 }
 

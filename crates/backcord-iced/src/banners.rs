@@ -570,6 +570,7 @@ pub fn paced_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>
             PacedKind::Delete => "Deleting messages: {} of {}…",
             PacedKind::Move => "Moving members: {} of {}…",
             PacedKind::Members => "Changing members: {} of {}…",
+            PacedKind::Servers => "Changing servers: {} of {}…",
         },
         &counts,
     );

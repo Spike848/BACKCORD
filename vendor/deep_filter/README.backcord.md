@@ -66,5 +66,20 @@ The networks written out, marked `BACKCORD:` too:
 - `Networks` and `DfTract` hold either kind (`Plans`, `States`);
   `process_frames` runs either, and `process_raw` only tract's.
 
+Two ears by one decision, marked `BACKCORD:` too:
+
+- `DfTract::process_frames` on networks for one channel also takes a stereo
+  sound's two. The networks run once, on one spectrum made of both ears
+  (`one_of_both`): each frequency as strong as both on average, with the
+  phase of their sum or, where they clearly move against each other, of their
+  difference, held until they clearly move together (`Lean`). The gains, the deep filter's coefficients, the post-filter and
+  the attenuation limit then go alike on each ear's own spectrum (`Ears`,
+  `Ear`), so what the ears differ by stays as it came. libDF's own
+  `ReduceMask` shares only the gains: with two channels each still gets
+  coefficients of its own, which move the sound between the ears.
+- One channel and two can follow each other from call to call: `split_ears`
+  and `join_ears` go on from what the other held. One channel's output is
+  unchanged to the bit.
+
 Update by copying a newer commit's `libDF` over these and porting the changes
 again.

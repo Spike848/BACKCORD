@@ -406,7 +406,10 @@ pub(in crate::call) fn open_voice_menu(
             );
             row.disabled = !(crate::person_menu::acts(choice)
                 || ticked.is_some()
-                || choice == MenuChoice::Disconnect
+                || matches!(
+                    choice,
+                    MenuChoice::Disconnect | MenuChoice::InviteToSpeak | MenuChoice::MoveToAudience
+                )
                 || !row.submenu.is_empty());
             row
         })
@@ -678,6 +681,21 @@ pub fn choose_voice(
         (MenuChoice::ServerMute, Some(mute)) => Some(member(MemberChange::ServerMute(mute))),
         (MenuChoice::ServerDeafen, Some(deaf)) => Some(member(MemberChange::ServerDeafen(deaf))),
         (MenuChoice::Disconnect, _) => Some(member(MemberChange::Move(None))),
+        (MenuChoice::InviteToSpeak, _) => Some(Action::StageChannel(
+            backcord_core::application::StageInput::Invite(user.clone()),
+        )),
+        (MenuChoice::MoveToAudience, _) => {
+            use backcord_core::application::StageInput;
+            let own = app.client.state().voice.participants.iter();
+            let own = own.filter(|person| person.local);
+            Some(Action::StageChannel(
+                if own.map(|person| &person.id).any(|id| *id == user) {
+                    StageInput::ToAudience
+                } else {
+                    StageInput::MoveToAudience(user.clone())
+                },
+            ))
+        }
         // In the group DM whose call it is, which may not be the one open.
         (MenuChoice::RemoveFromGroup | MenuChoice::MakeGroupOwner, _) => {
             Some(Action::AskGroupMember {

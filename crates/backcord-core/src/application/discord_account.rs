@@ -97,6 +97,12 @@ impl Application {
 
     pub(super) fn answer_request(&self, accept: bool) -> Vec<Effect> {
         match self.state.selected_room() {
+            Some(room) if room.request && room.network == Network::Matrix => {
+                vec![Effect::Backend(Command::AnswerInvitation {
+                    room: room.id.clone(),
+                    accept,
+                })]
+            }
             Some(room) if room.request && self.state.discord_online => {
                 vec![Effect::Backend(Command::Discord(
                     DiscordCommand::AnswerRequest {
@@ -1555,6 +1561,7 @@ impl Application {
         state.oauth = None;
         state.scheduled_event = None;
         state.events_dialog = None;
+        state.event_sent.clear();
         state.event_starting = None;
         state.gift = None;
         state.leave = None;
