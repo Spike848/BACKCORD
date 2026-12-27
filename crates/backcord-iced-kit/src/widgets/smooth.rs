@@ -223,10 +223,10 @@ pub fn glide_to<M: Send + 'static>(id: impl Into<Id>, to: f32, near: f32) -> Tas
 }
 
 /// What [`glide_to`] tells the list; it goes on the next frame.
-struct GlideTo {
-    id: Id,
-    to: f32,
-    near: f32,
+pub(super) struct GlideTo {
+    pub(super) id: Id,
+    pub(super) to: f32,
+    pub(super) near: f32,
 }
 
 impl Operation for GlideTo {

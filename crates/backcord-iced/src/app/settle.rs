@@ -320,6 +320,7 @@ impl App {
         tasks.push(crate::account_lock::left_preview(self));
         // Hidden from a stream here, they hide too.
         crate::chatwin::tell_proof(self);
+        crate::account_lock::tell_proof(self);
         // How the account was left muted, for a call begun in one of them.
         crate::chatwin::tell_hushed(self);
         // Side by Side: the conversation beside folds away or comes back.

@@ -132,6 +132,22 @@ fn a_server_hides_in_its_hours_and_one_wake_waits_for_their_end() {
     assert_eq!(listed(&app).len(), 3);
 }
 
+/// The hours to choose open with the menu closed, chosen already or not.
+#[test]
+fn hide_at_certain_hours_closes_the_menu() {
+    let (mut app, _folder) = three();
+    turn_on(&mut app, PlaceTools::ServerHours);
+    for _ in 0..2 {
+        let _ = crate::place_menus::open_place_menu(&mut app, "two", Point::new(10.0, 10.0), false);
+        crate::menu_folds::unfold_all(&mut app);
+        let rows = &app.win.menu.as_ref().expect("a menu").rows;
+        let at = rows.iter().position(|row| row.key == "hours|two");
+        let _ = crate::menus::choose(&mut app, at.expect("its row"));
+        assert!(app.win.menu.is_none());
+        assert!(app.layout.prefs.ms1_text.contains_key("hours:two"));
+    }
+}
+
 #[test]
 fn a_servers_menu_has_its_note_workspaces_and_hours() {
     let (mut app, _folder) = three();

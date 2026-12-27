@@ -145,6 +145,7 @@ mod settle;
 pub mod skeleton;
 mod smooth;
 pub mod sorted;
+pub mod tab_row;
 pub mod tile_motion;
 pub mod turn;
 pub mod unroll;

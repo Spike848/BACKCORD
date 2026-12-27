@@ -48,6 +48,46 @@ fn watching(app: &mut App, watched: &[&str]) {
     });
 }
 
+/// Full screen comes beside the large tile's other buttons as the pointer
+/// does, and moves none.
+#[test]
+fn no_button_of_a_large_stream_moves_under_the_pointer() {
+    crate::tests::install_fonts();
+    let (mut app, _folder, _) = in_call();
+    watching(&mut app, &["bob"]);
+    let bob = |app: &App| {
+        use crate::call::stage::{Slot, on_stage};
+        let voice = &app.client.state().voice;
+        stage(app).0.iter().position(|slot| match slot {
+            Slot::Stream(index) => on_stage(voice)[*index].id == "bob",
+            _ => false,
+        })
+    };
+    let place = bob(&app);
+    let _ = crate::call::update(&mut app, Event::Focus(place));
+    let place = bob(&app);
+    let mut buttons = |pointed| {
+        app.call.pointed = pointed;
+        let frame = app.shell.frame;
+        let mut ui = iced_test::Simulator::with_size(Default::default(), frame, app.view());
+        let mut found = Vec::new();
+        let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+            if let iced_test::selector::Candidate::Container { bounds, .. } = candidate
+                && bounds.size() == iced::Size::new(32.0, 32.0)
+            {
+                found.push(bounds);
+            }
+            None::<()>
+        });
+        found
+    };
+    let (rest, over) = (buttons(None), buttons(place));
+    assert!(over.len() > rest.len(), "full screen came");
+    for button in rest {
+        assert!(over.contains(&button), "{button:?} moved: {over:?}");
+    }
+}
+
 /// How wide the two streams' tiles are, the stage's first ones.
 fn widths(app: &App) -> [f32; 2] {
     let tiles = stage(app).2;

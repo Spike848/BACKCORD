@@ -282,7 +282,21 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 iced::widget::scrollable::RelativeOffset::START,
             );
         }
-        Event::Later(room, later) => ToDoInput::Later { room, later },
+        Event::Later(room, later) => {
+            let there = |app: &App| app.client.state().bookmarks.to_do.is_later(&room);
+            let before = there(app);
+            let input = ToDoInput::Later {
+                room: room.clone(),
+                later,
+            };
+            dispatch(app, input);
+            let told = if !before && there(app) {
+                tell_added(app, InboxToDo::ReadLater)
+            } else {
+                Task::none()
+            };
+            return Task::batch([told, app.sync()]);
+        }
         Event::Continue(room) => {
             app.inbox = None;
             ToDoInput::Continue(room)
@@ -432,15 +446,43 @@ pub fn message_row(made: bool) -> MenuRow {
 
 /// That row chosen, by its key, in a menu over the message `item`.
 pub fn choose(app: &mut App, item: String, key: &str) -> Task<Message> {
-    dispatch(
-        app,
-        if key == UNMAKE {
-            ToDoInput::RemoveTask(item)
-        } else {
-            ToDoInput::TaskOf(item)
-        },
-    );
-    app.sync()
+    if key == UNMAKE {
+        dispatch(app, ToDoInput::RemoveTask(item));
+        return app.sync();
+    }
+    let there = |app: &App| app.client.state().bookmarks.to_do.has_task(&item);
+    let before = there(app);
+    dispatch(app, ToDoInput::TaskOf(item.clone()));
+    let told = if !before && there(app) {
+        tell_added(app, InboxToDo::Tasks)
+    } else {
+        Task::none()
+    };
+    Task::batch([told, app.sync()])
+}
+
+/// Says that something went to `list`, with a card that opens it: unless
+/// the inbox's To do is open, which shows it.
+fn tell_added(app: &mut App, list: InboxToDo) -> Task<Message> {
+    if app
+        .inbox
+        .as_ref()
+        .is_some_and(|inbox| inbox.tab == Tab::ToDo)
+    {
+        return Task::none();
+    }
+    app.shell.notices.added(list, label(list).to_owned())
+}
+
+/// Opens the inbox on `list` of its To do.
+pub fn open(app: &mut App, list: InboxToDo) -> Task<Message> {
+    let inbox = if app.inbox.is_none() {
+        window_bar::update(app, window_bar::Event::Inbox)
+    } else {
+        Task::none()
+    };
+    let tab = window_bar::update(app, window_bar::Event::InboxTab(Tab::ToDo));
+    Task::batch([inbox, tab, update(app, Event::Show(list))])
 }
 
 /// The pictures its list shows.
@@ -846,7 +888,7 @@ fn later<'a>(see: &See<'a>, inbox: &Inbox, slots: Slots) -> Option<Sorted<'a, Me
         let under = if place.unread {
             tr("New messages").to_owned()
         } else {
-            crate::place_menus::until(later.added_at / 1000, twelve)
+            crate::place_menus::sent(later.added_at / 1000, twelve)
         };
         let go = message(Event::Continue(later.room.clone()));
         let onward = action(&app.theme, tr("Continue"), Kind::Ghost, Some(go.clone()));

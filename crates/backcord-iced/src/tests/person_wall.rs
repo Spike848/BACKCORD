@@ -83,7 +83,7 @@ fn a_persons_menu_opens_the_wall_on_them_while_media_wall_is_on() {
     let wall = app.client.state().media_wall.as_ref().expect("open");
     let person = wall.person.as_ref().expect("theirs");
     assert_eq!((person.id.as_str(), wall.kind), ("4", WallKind::All));
-    let _ = app.told_stream_proof(true);
+    let _ = app.told_stream_proof(true, 1);
     assert!(app.client.state().media_wall.is_none(), "screen shared");
     assert!(crate::person_wall::person_rows(&app, "4").is_empty());
 }

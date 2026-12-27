@@ -27,6 +27,7 @@ use crate::{
     after,
     app::{App, Message},
     fonts::{BOLD, MEDIUM},
+    settings::inbox_to_do_page::InboxToDo,
     widgets::press::ByKeys as _,
 };
 
@@ -61,6 +62,8 @@ struct Card {
     /// It tells of something other than a message, which its conversation
     /// in front doesn't show.
     other: bool,
+    /// The list of the inbox's To do it tells of, which it opens.
+    to_do: Option<InboxToDo>,
     /// When it came: it slides in from then.
     since: std::time::Instant,
     /// When it was let go of, while it slides out.
@@ -107,6 +110,7 @@ impl Notices {
             body: alert.body.clone(),
             picture: alert.picture.clone(),
             other: alert.notice.is_some() || alert.event,
+            to_do: None,
             since: backcord_iced_kit::widgets::motion::moment(),
             left: None,
             // Come while the rest are held, it has all its time once let go.
@@ -167,6 +171,44 @@ impl Notices {
             notice: None,
             english_body: false,
         })
+    }
+
+    /// Tells that something went to `list` of the inbox's To do, in place of
+    /// what was told of it before: a card that opens the list.
+    pub fn added(&mut self, list: InboxToDo, name: String) -> Task<Message> {
+        self.cards.retain(|card| card.to_do.is_none());
+        let shown = self.note(backcord_iced_kit::i18n::tr("Added to To do"), name);
+        if let Some(card) = self.cards.last_mut() {
+            card.to_do = Some(list);
+        }
+        shown
+    }
+
+    /// The list of To do that the card `id` opens.
+    fn to_do(&self, id: u64) -> Option<InboxToDo> {
+        self.cards
+            .iter()
+            .find(|card| card.id == id && card.left.is_none())
+            .and_then(|card| card.to_do)
+    }
+
+    /// The inbox's To do shows: the card that tells of it slides out.
+    pub fn hide_to_do_card(&mut self) -> Task<Message> {
+        let card = self
+            .cards
+            .iter()
+            .find(|card| card.left.is_none() && card.to_do.is_some())
+            .map(|card| card.id);
+        card.and_then(|id| self.take(id))
+            .map_or_else(Task::none, |(_, out)| out)
+    }
+
+    /// Whether one tells of To do, for tests.
+    #[cfg(test)]
+    pub fn tells_to_do(&self) -> bool {
+        self.cards
+            .iter()
+            .any(|card| card.left.is_none() && card.to_do.is_some())
     }
 
     /// Lets go of a card: its conversation, unless it was already let go
@@ -255,6 +297,12 @@ fn message(event: Event) -> Message {
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    // Its list opens, and it goes as that shows.
+    if let Event::Open(id) = event
+        && let Some(list) = app.shell.notices.to_do(id)
+    {
+        return crate::inbox_to_do::open(app, list);
+    }
     match event {
         Event::Open(id) => match app.shell.notices.take(id) {
             Some((room, out)) if room.is_empty() => out,
@@ -333,7 +381,19 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
                     .padding(Padding::ZERO.right(4)),
             );
         }
-        let face = face.push(words).push(close);
+        let open = card.to_do.map(|_| -> Element<'_, Message> {
+            crate::controls::action(
+                theme,
+                backcord_iced_kit::i18n::tr("Open"),
+                crate::controls::Kind::Ghost,
+                Some(message(Event::Open(card.id))),
+            )
+            .into()
+        });
+        if open.is_some() {
+            face = face.align_y(Alignment::Center);
+        }
+        let face = face.push(words).push(open).push(close);
         let face = column![face]
             .push(time_left(card, app.shell.notices.held, theme.accent))
             .spacing(8);

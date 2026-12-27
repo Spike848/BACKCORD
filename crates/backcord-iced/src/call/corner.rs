@@ -397,7 +397,7 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
         Pip::Shared => {
             let sharing = voice.sharing.as_ref()?;
             (
-                backcord_iced_kit::i18n::tr("Your screen").to_owned(),
+                crate::call::stage::own_name(voice).to_owned(),
                 share_status(voice).to_owned(),
                 OWN_SCREEN.to_owned(),
                 sharing.phase == SharePhase::Live,

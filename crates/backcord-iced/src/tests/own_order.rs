@@ -12,6 +12,7 @@ use iced::Point;
 use super::{server::discord_server, shows};
 use crate::{
     app::{App, Message},
+    controls::Check,
     menus::MenuAct,
     own_order::{At, Event, OwnOrder, Placed, Spot, aim, kept, message},
     settings::place_tools_page::PlaceTools,
@@ -85,6 +86,31 @@ fn menu(app: &mut App, id: &str) -> Vec<String> {
         .filter(|row| matches!(row.act, MenuAct::PlaceTools))
         .map(|row| row.key.clone())
         .collect()
+}
+
+/// Chosen in the menu itself, it closes it: the list to drag is under it.
+#[test]
+fn arranging_closes_the_menu_it_was_chosen_in() {
+    let (mut app, _folder) = server();
+    let pick = |app: &mut App| {
+        let _ = crate::place_menus::open_place_menu(app, SERVER, Point::new(80.0, 44.0), true);
+        crate::menu_folds::unfold_all(app);
+        let rows = &app.win.menu.as_ref().expect("a menu").rows;
+        let key = format!("order|{SERVER}");
+        let at = rows.iter().position(|row| row.key == key).expect("its row");
+        let check = rows[at].check;
+        let _ = crate::menus::choose(app, at);
+        assert!(app.win.menu.is_none(), "closed");
+        assert!(app.sidebar.own.is_some(), "arranging");
+        check
+    };
+    assert_eq!(pick(&mut app), Check::None);
+    act(&mut app, Event::Take(LOUNGE.into()));
+    hold(&mut app, 50.0);
+    act(&mut app, Event::Drop);
+    act(&mut app, Event::Done);
+    // With an order kept it's ticked, and closes the menu all the same.
+    assert_eq!(pick(&mut app), Check::Current);
 }
 
 #[test]

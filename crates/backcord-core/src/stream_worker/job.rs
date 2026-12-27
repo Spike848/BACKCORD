@@ -177,6 +177,13 @@ pub enum Source {
     Board,
 }
 
+impl Source {
+    /// Nothing of this PC's screens or windows can be seen in it.
+    pub fn apart(&self) -> bool {
+        matches!(self, Self::Board | Self::File(_))
+    }
+}
+
 /// Whether the system's dialog, the screen sharing portal, picks the screen or
 /// window to share, rather than BACKCORD listing them: in a Wayland session.
 /// libwebrtc captures through the portal only there, and through X11 in any
@@ -325,6 +332,11 @@ pub fn picked_board() -> bool {
     picked(Source::Screen) == Source::Board
 }
 
+/// Whether what [`Source::Screen`] shares now is [`Source::apart`].
+pub fn picked_apart() -> bool {
+    picked(Source::Screen).apart()
+}
+
 /// What BACKCORD tells a running job.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -449,6 +461,8 @@ pub enum Report {
     Shares {
         /// It's the whiteboard.
         board: bool,
+        /// It's [`Source::apart`].
+        apart: bool,
         /// It isn't what was shared before; the same where the other
         /// couldn't be.
         another: bool,

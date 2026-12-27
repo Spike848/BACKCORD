@@ -112,7 +112,9 @@ out of its history (`copy_secret`).
   colours and buttons of two words or more say theirs; a control drawn by
   hand calls `form::note_name`), Voice in its advanced mode too, and the
   plug-ins are Plugins' own cards. No picture is scaled, drawn or played for
-  a page laid out so (`form::is_listing`). The pages come one a message
+  a page laid out so (`form::is_listing`). A button with an icon alone, as
+  Make a sound in each sound's row, is gone to by the words beside it
+  (`lands_on`). The pages come one a message
   (`Event::Gather`), 30 ms apart, from 400 ms after Settings open, so no
   frame waits for them all; words typed before the last find what's there by
   then, and the rest as it comes. They're kept until Settings close, and
@@ -1244,8 +1246,25 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   Stream leaves the window, Picture in Picture, a video popped out and the
   web player over it out of captures on Windows
   (`SetWindowDisplayAffinity`), and Auto Stream Proof follows this
-  account's Go Live, but leaves on what was turned on by hand. So does Turn
-  On with OBS or XSplit, which looks for `obs` and `XSplit.Core.exe` among
+  account's Go Live, but for a whiteboard or a video file, which show nothing
+  of this PC, and leaves on what was turned on by hand. A screen isn't shared
+  before the chats are hidden for real: the order waits until the main window,
+  Picture in Picture and those popped out of a call have presented a frame
+  drawn since (`iced_runtime::work::presented_at`) and each chat window and
+  account's window has answered that it has, then 100 ms more. A
+  window that hasn't after 400 ms (under a game in full screen, with the
+  graphics card busy), and the main window at once while it's minimized, is
+  left out of captures on Windows until it presents such a frame, and the share
+  goes on; each chat window and account's window does so for itself before it
+  answers. On this screen the window looks as ever. Where captures can't leave
+  it out, or a window answers nothing, nothing is shared after 2 seconds, what
+  was shared before stays, and a notice says so. The last thing picked counts,
+  and Toggle Screen Share pressed again calls it off. The accounts' windows
+  hide and show with the main one's (`account_lock::tell_proof`), and answer
+  in `stream-proof.done` in their folder; `windows/stream-proof.json` tells
+  one that starts meanwhile. With Local Blur and Blackout Stream off, or
+  Stream Proof turned off by hand, nothing waits. Turn
+  On with OBS or XSplit turns it on as well: it looks for `obs` and `XSplit.Core.exe` among
   the running programs every 15 seconds, only while it's on
   (`game_detection/broadcasters.rs`, which takes the game scan's own list
   while that's fresh). Turned off by hand, it stays off until the next

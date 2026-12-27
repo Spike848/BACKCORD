@@ -1234,7 +1234,16 @@ fn muted_until(seconds: u64, twelve_hour: bool) -> String {
     backcord_iced_kit::i18n::t(format!("Muted until {}", until(seconds, twelve_hour)))
 }
 
-/// When something ends, a Unix time: the time today, or the day too.
+/// When something happened, a Unix time, as the chat stamps its messages:
+/// the time today, "Yesterday at" it, or the date and the time.
+pub fn sent(seconds: u64, twelve_hour: bool) -> String {
+    use backcord_core::clock;
+    let now = clock::now_ms() / 1000;
+    backcord_iced_kit::i18n::t(clock::sent(seconds, now, twelve_hour, false))
+}
+
+/// When something ends, a Unix time: the time today, or the day too. In
+/// English: it goes in a sentence that's translated whole.
 pub fn until(seconds: u64, twelve_hour: bool) -> String {
     use backcord_core::clock;
     let now = clock::now_ms() / 1000;

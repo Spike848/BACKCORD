@@ -554,6 +554,7 @@ impl Sink {
             self.switched();
             report(Report::Shares {
                 board: false,
+                apart: false,
                 another: false,
                 done: self.done(),
             });

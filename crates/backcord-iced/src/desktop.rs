@@ -620,8 +620,11 @@ pub trait Desktop: Send + Sync {
     /// monitor's work area.
     fn fit_window(&self, _window: &dyn iced::window::Window) {}
     /// Stream Proof's Blackout Stream: screen captures and shares leave the
-    /// window out, where the desktop can.
-    fn hide_from_capture(&self, _window: &dyn iced::window::Window, _hidden: bool) {}
+    /// window out, where the desktop can; whether it's done. On this screen
+    /// the window looks as ever.
+    fn hide_from_capture(&self, _window: &dyn iced::window::Window, _hidden: bool) -> bool {
+        false
+    }
     /// Keeps the game overlay's window above the others, games in a window
     /// or in borderless full screen too, in its corner (`right`,
     /// `bottom`) of the monitor of the app in front, where the desktop

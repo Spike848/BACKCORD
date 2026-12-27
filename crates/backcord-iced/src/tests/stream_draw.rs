@@ -164,6 +164,39 @@ fn something_else_shared_starts_with_an_empty_sheet_and_the_pen_out() {
 }
 
 #[test]
+fn ctrl_z_takes_the_last_stroke_off_the_stream() {
+    use iced::keyboard::{Key, Modifiers, key};
+    let (mut app, _folder) = live();
+    let undo = || {
+        Message::Pressed(
+            Key::Character("z".into()),
+            Modifiers::CTRL,
+            key::Physical::Code(key::Code::KeyZ),
+            None,
+        )
+    };
+    let _ = app.update(undo());
+    assert!(inks(&mut app).is_empty(), "the pen isn't out");
+    told(&mut app, Draw::Open(true));
+    told(&mut app, Draw::Begin(stroke()));
+    let _ = app.update(undo());
+    assert_eq!(inks(&mut app), [Ink::Draw(Edit::Undo)]);
+}
+
+#[test]
+fn the_pen_taken_out_in_a_text_channel_opens_the_call() {
+    use backcord_core::application::Action;
+    let (mut app, _folder, room) = super::calls::in_call();
+    share(&mut app);
+    app.client.dispatch(Action::SelectRoom("general".into()));
+    let _ = app.sync();
+    assert_ne!(app.client.state().selected.as_deref(), Some(room.as_str()));
+    told(&mut app, Draw::Open(true));
+    assert_eq!(app.client.state().selected.as_deref(), Some(room.as_str()));
+    assert!(draw::at_hand(&app));
+}
+
+#[test]
 fn its_key_takes_the_pen_out_and_puts_it_away() {
     let (mut app, _folder) = live();
     let count = app.keybinds.count;

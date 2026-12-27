@@ -661,6 +661,8 @@ fn combos() -> Vec<(&'static str, Vec<Combo>)> {
                 ("Open Soundboard", &["Ctrl", "Shift", "B"]),
                 ("Start Voice Call", &["Ctrl", "'"]),
                 ("Answer Incoming Call", &["Ctrl", "Enter"]),
+                ("Undo on the whiteboard", &["Ctrl", "Z"]),
+                ("Redo on the whiteboard", &["Ctrl", "Shift", "Z"]),
             ],
         ),
         (

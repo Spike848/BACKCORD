@@ -422,7 +422,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   seconds or as long as chosen, at its × or once clicked, those over it
   sliding to their new places); a click opens the
   conversation as a notification's does, and one whose conversation comes in
-  front some other way goes by itself. A thin line at a card's foot counts
+  front some other way goes by itself. What a menu puts in the inbox's To do
+  is told with such a card too, which opens its list. A thin line at a card's foot counts
   its time down, but with Reduce motion; while the pointer is over the cards
   none goes, and each then has the time it had left. Settings › Notifications' "Show
   in-app notifications" (`in_app_notifications`, on unless turned off)
@@ -531,7 +532,10 @@ own, which a stream hands to the event loop as messages; nothing polls.
   Notifier's Friend Alerts, which Clear alerts empties, and while Keyword
   Notify is on its Keywords, which Clear keywords empties, and while Alert
   History is on its History, which Clear history empties, and To do while
-  one of its four plug-ins is on (`inbox_to_do.rs`)) and Help (18 px
+  one of its four plug-ins is on (`inbox_to_do.rs`); its tabs share the
+  panel's width while they fit, and past it scroll sideways, by the wheel, a
+  drag or the arrows, fading at a cut edge, the chosen one gliding into view
+  (`widgets/tab_row.rs`)) and Help (18 px
   glyphs in 32 px boxes), and minimize,
   maximize and close, drawn as 10 px strokes the way Discord's frame draws
   them; its ground moves the window after a 3 px drag, the pointer's

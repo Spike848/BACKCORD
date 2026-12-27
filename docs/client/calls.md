@@ -110,7 +110,10 @@ The call's views and what they do are in `call/`.
   (`720P 30FPS`, `SOURCE 60FPS`: the stream server's `max_resolution` and
   `max_framerate`, the highest said, at Discord's preset that holds them)
   and LIVE; on the large tile, or under the pointer, its sound on or off,
-  its menu (Stop Watching, Mute, its volume) and the full-screen button.
+  its menu (Stop Watching, Mute, its volume) and the full-screen button,
+  which comes left of the others, so none moves under the pointer.
+  On a small tile (`NOTES_ROOM`) its size and codec aren't written, and the
+  notices below are one sign that says them under the pointer.
   Phoenix's notices sit in its top left corner: "{name} minimised the
   app" while STREAM_UPDATE's `paused` says its streamer paused it, and
   "Reduced quality" on it, or on someone's camera, while the picture comes
@@ -300,9 +303,19 @@ The call's views and what they do are in `call/`.
   what was shared before doesn't show again.
   "Whiteboard" in the share menu's Devices (`call/board.rs`) shares a page
   this account draws on, for everyone in the call to watch in any client.
-  Its tile starts large, with the tools over it: pen, line, arrow, rectangle,
+  The call opens with its tile large and the tools over it: pen, line, arrow, rectangle,
   ellipse, eraser, seven colours, three widths, undo, redo, clear, pages and
-  "Save as picture", a PNG of the page; one button folds them away. The
+  "Save as picture", a PNG of the page; one button folds them away. All are
+  always there, greyed while they have nothing to do, so none moves; the
+  chosen one is washed in white, whatever the theme's accent. Ctrl+Z undoes,
+  Ctrl+Shift+Z or Ctrl+Y redoes (`board::key`), over a stream too, while no
+  field has the keys. The quality's line goes while the tools show, and the
+  other notes stand in a row above them. Sharing a whiteboard or a video file
+  alone (`StreamShowing.apart`) doesn't turn on Auto Stream Proof; a screen
+  picked in its place does, before its first picture: every order to go live
+  with a screen, a window or a camera, or to switch to one, passes
+  `App::share_hidden` (`stream_proof.rs`), which waits until the chats are
+  hidden in each window (see Stream Proof in [Settings](settings.md)). The
   hand is `call/stage/pad.rs`, the strokes `backcord_core`'s `ink.rs`. The
   pages stay in memory until BACKCORD closes, and are written nowhere else.
   The worker's side is in [Go Live](../discord/go-live.md).

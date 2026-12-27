@@ -41,7 +41,7 @@ pub fn cards(app: &App) -> Option<Column<'_, Message>> {
 
 fn card<'a>(app: &'a App, item: &'a ForYou) -> Element<'a, Message> {
     let theme = &app.theme;
-    let when = crate::place_menus::until(item.at / 1000, app.layout.prefs.twelve_hour_clock);
+    let when = crate::place_menus::sent(item.at / 1000, app.layout.prefs.twelve_hour_clock);
     let ink = if item.read {
         theme.secondary
     } else {

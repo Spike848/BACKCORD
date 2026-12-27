@@ -851,6 +851,7 @@ impl App {
             self.settle(),
             crate::call::fit_screen(self),
             crate::backdrop::follow_layers(self),
+            self.follow_covered(),
         ]);
         crate::timeline::selection::forget_gone_bio(self);
         if let Some(top) = top {

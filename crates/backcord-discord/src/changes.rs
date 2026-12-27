@@ -641,8 +641,8 @@ pub(crate) fn text<'a>(
 /// too, on a 404.
 const KNOWN_CODES: &[u64] = &[
     20011, 20013, 20042, 30001, 30003, 30007, 30008, 30018, 30019, 40002, 40003, 40007, 40011,
-    40012, 40032, 40069, 50001, 50013, 50020, 50045, 50050, 50051, 50054, 50097, 50164, 60003,
-    60005, 60008, 70007, 70009, 80000, 80004, 80007, 100021, 100023, 100024, 101988, 110000,
+    40012, 40032, 40069, 50001, 50013, 50020, 50045, 50050, 50051, 50054, 50097, 50164, 50270,
+    60003, 60005, 60008, 70007, 70009, 80000, 80004, 80007, 100021, 100023, 100024, 101988, 110000,
     160014, 228980, 637268,
 ];
 
@@ -680,6 +680,12 @@ fn misshapen(errors: &Value, deep: usize) -> bool {
     }
 }
 
+/// Whether `path` is a stream's preview, `/streams/KEY/preview`.
+fn is_stream_preview(path: &str) -> bool {
+    let path = path.split('?').next().unwrap_or_default();
+    path.contains("/streams/") && path.ends_with("/preview")
+}
+
 /// Discord refused a request: kept when it answers as if the route weren't
 /// there, or its body weren't right, and BACKCORD doesn't know the code.
 pub(crate) fn refused(method: &str, path: &str, status: u16, body: &Value) {
@@ -688,6 +694,8 @@ pub(crate) fn refused(method: &str, path: &str, status: u16, body: &Value) {
     let new = match status {
         410 => true,
         // A code of 0, or none, is the route's own "404: Not Found".
+        // A stream without a preview yet answers the same: nothing changed.
+        404 if is_stream_preview(path) => false,
         404 => !known && !code.is_some_and(|code| (10_000..20_000).contains(&code)),
         400 if body["captcha_key"].is_array() => false,
         400 if code == Some(INVALID_FORM_BODY) => misshapen(&body["errors"], 12),
@@ -1132,6 +1140,13 @@ mod tests {
         for (status, body) in &no {
             refused("POST", path, *status, body);
         }
+        // A stream has no preview until its first one is sent.
+        refused(
+            "GET",
+            "/streams/guild:1:2:3/preview?version=4",
+            404,
+            &json!({"code": 0, "message": "404: Not Found"}),
+        );
         assert!(whats().is_empty());
         refused(
             "POST",

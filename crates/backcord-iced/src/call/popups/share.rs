@@ -651,24 +651,21 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
             // picked goes live then, rather than nothing.
             let live = app.client.state().voice.sharing.is_some();
             let command = if share.switching && live {
-                if let Some(picked) = picked {
-                    backcord_core::stream_worker::pick(picked);
-                }
                 Command::SwitchLive
             } else {
-                backcord_core::stream_worker::pick(picked.unwrap_or(Source::Screen));
-                app.call.shared_before = true;
                 app.call.notify_friends = share.notify;
-                crate::game_rules::going_live(app);
                 Command::GoLive(share.quality, share.notify && share.in_server)
             };
             crate::call::popups::close_popup(app);
-            app.client
-                .dispatch(backcord_core::application::Action::Voice(command));
+            // It goes once no chat shows on the screen it may share.
+            let picked = picked.or_else(|| (!share.switching || !live).then_some(Source::Screen));
+            let shares = app.share_hidden(command, picked);
             if board {
                 crate::call::board::started(app);
+                // Its keys undo there, rather than in a field.
+                return Task::batch([shares, app.sync(), crate::call::board::no_field()]);
             }
-            return Task::batch([app.sync(), crate::composer::refocus(app)]);
+            return Task::batch([shares, app.sync(), crate::composer::refocus(app)]);
         }
     }
     Task::none()

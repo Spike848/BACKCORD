@@ -358,3 +358,35 @@ fn a_search_is_saved_named_and_searched_again() {
     }));
     assert!(!app.client.state().bookmarks.to_do.saved(&place, "tickets"));
 }
+
+/// A task made from a message's menu and a chat put off to read later are
+/// told of with a card that opens their list; none while To do is open.
+#[test]
+fn what_goes_to_the_to_do_is_told_with_a_card_that_opens_it() {
+    let (mut app, _folder) = with_message();
+    turn(&mut app, InboxToDo::Tasks, true);
+    turn(&mut app, InboxToDo::ReadLater, true);
+    let make = inbox_to_do::message_row(false).key;
+    let _ = inbox_to_do::choose(&mut app, "d:7".into(), &make);
+    assert!(shows(&app, "Added to To do") && shows(&app, "Tasks"));
+    super::interact(&mut app, |ui| {
+        let _ = ui.click("Open").expect("its button");
+    });
+    let tab = app.inbox.as_ref().map(|inbox| inbox.tab);
+    assert_eq!(tab, Some(Tab::ToDo));
+    assert!(shows(&app, "Bring the (spoiler) tonight"), "on its list");
+    assert!(!app.shell.notices.tells_to_do(), "the card goes");
+
+    // To do shows it already.
+    act(&mut app, Event::Later(GENERAL.into(), true));
+    assert!(!app.shell.notices.tells_to_do());
+    app.inbox = None;
+    // Taken off, nothing is told; put back, it is.
+    act(&mut app, Event::Later(GENERAL.into(), false));
+    assert!(!app.shell.notices.tells_to_do());
+    act(&mut app, Event::Later(GENERAL.into(), true));
+    assert!(app.shell.notices.tells_to_do());
+    // The same with the inbox opened by hand.
+    open(&mut app);
+    assert!(!app.shell.notices.tells_to_do());
+}

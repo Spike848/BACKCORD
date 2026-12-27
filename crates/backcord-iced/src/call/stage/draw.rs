@@ -20,7 +20,7 @@ use backcord_core::{
 use backcord_iced_kit::i18n::tr;
 use iced::{
     Element, Length, Padding, Task,
-    widget::{container, row, stack},
+    widget::{container, stack},
 };
 
 use super::{BOARD_BAR, Focus, OWN_SCREEN, pad::Pad, pad::Pen};
@@ -29,8 +29,6 @@ use crate::{
     call::board::{self, Press},
     layout::{Voice, store},
     pictures::Icon,
-    style::rounded,
-    tile,
 };
 
 /// The first colour, which reads on a dark screen and a light one.
@@ -118,17 +116,19 @@ fn pen(voice: &Voice, erases: bool) -> Pen {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let now = Instant::now();
     let stays = app.layout.voice.stream_ink_stays;
+    let begins = matches!(event, Event::Open(true) | Event::Begin(_));
     let inks = match event {
         Event::Open(true) => {
             if !offered(app) {
                 return Task::none();
             }
+            app.client.dispatch(Action::GoToCall);
             // This window's own zoom would move the picture from under it.
             app.video.zoom_to(OWN_SCREEN, 1.0, (0.0, 0.0));
             app.call.focus = Some(Focus::OwnScreen);
             super::place_videos(app);
             if app.call.drawing.on {
-                return Task::none();
+                return app.sync();
             }
             let sharing = app.client.state().voice.sharing.as_ref();
             app.call.drawing = Drawing {
@@ -203,7 +203,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     for ink in inks {
         app.client.dispatch(Action::Voice(Command::StreamInk(ink)));
     }
-    app.sync()
+    let synced = app.sync();
+    if begins {
+        // Out of the composer: the keys undo here from now on.
+        return Task::batch([synced, board::no_field()]);
+    }
+    synced
 }
 
 /// Keeps what changed of the pen for the next time, but the eraser.
@@ -293,15 +298,11 @@ pub(super) fn over<'a>(
     let pen = pen(voice, drawing.erases);
     let mut buttons = board::tools(look, pen, &drawing.sheet, |press| told(Event::Press(press)));
     let fades = tr("What you draw fades after 5 seconds");
-    let fades = tile::glass_button(look, Icon::Clock, fades, told(Event::Stays(!stays)));
-    buttons.push(board::lit(fades, !stays, look.theme.accent));
-    let done = tile::glass_button(look, Icon::X, tr("Stop drawing"), told(Event::Open(false)));
-    buttons.push(board::lit(done, false, look.theme.accent));
-    let bar = container(row(buttons).spacing(2).wrap().vertical_spacing(2))
-        .padding(4)
-        .max_width((width - 32.0).max(80.0))
-        .style(|_| rounded(tile::GLASS, 22));
-    let bar = container(iced::widget::opaque(bar))
+    let stay = Some(told(Event::Stays(!stays)));
+    buttons.push(board::icon(look, Icon::Clock, fades, !stays, stay));
+    let done = Some(told(Event::Open(false)));
+    buttons.push(board::icon(look, Icon::X, tr("Stop drawing"), false, done));
+    let bar = container(board::glass(buttons, (width - 32.0).max(80.0)))
         .center_x(Length::Fill)
         .padding(Padding {
             top: BOARD_BAR,

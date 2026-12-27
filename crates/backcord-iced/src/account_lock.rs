@@ -17,6 +17,10 @@
 //! What goes wrong on the way locks the window or leaves it as it is, and
 //! never opens it. The password's hash goes on that pipe only, never in an
 //! argument, the environment or a log.
+//!
+//! Stream Proof goes the same way ([`Told::Proof`]): an account's window has
+//! chats of its own on the screen the main one shares. It answers in a file
+//! in its folder once they're hidden, as the pipe goes one way only.
 
 use std::{
     cell::{Cell, RefCell},
@@ -37,7 +41,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     app::{App, Message},
     app_lock,
-    chatwin::{self, LockSet},
+    chatwin::{self, LockSet, Proof},
     layout::Prefs,
 };
 
@@ -58,6 +62,12 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_millis(50);
 /// How long after it could not listen a window tries again.
 const AGAIN: Duration = Duration::from_secs(30);
+/// In the folder of the accounts' windows while the main one hides its
+/// chats: how, for a window that starts meanwhile.
+const PROOF: &str = "stream-proof.json";
+/// In an account's window's folder: the last time it hid its chats, as the
+/// main window counts them.
+const COVERED: &str = "stream-proof.done";
 
 /// What the main window tells, each with App Lock's settings there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +80,8 @@ pub enum Told {
     Set(LockSet),
     /// It was opened with its password.
     Unlock(LockSet),
+    /// Whether the chats hide there, and how.
+    Proof(Proof),
     /// This window couldn't hear the main one for a while, or not what it
     /// said: that may have been a lock.
     #[serde(skip)]
@@ -83,6 +95,8 @@ thread_local! {
     static SET: RefCell<Option<LockSet>> = const { RefCell::new(None) };
     /// This window started on the preview, which has no account to lock.
     static PREVIEWED: Cell<bool> = const { Cell::new(false) };
+    /// Stream Proof as the accounts' windows were last told it.
+    static PROVED: Cell<Option<Proof>> = const { Cell::new(None) };
 }
 
 /// The App Lock a window on `root` without one of its own is under: the
@@ -193,6 +207,11 @@ fn borrow(app: &mut App, set: LockSet) {
 /// which may open again while it's still locked.
 pub fn start(app: &mut App) {
     PREVIEWED.set(app.client.state().preview);
+    if !chatwin::is_child()
+        && let Some(proof) = main_of(app.client.root()).and_then(proof_of)
+    {
+        app.start_lent(proof);
+    }
     if !app_lock::armed(&app.layout.prefs)
         && let Some(set) = over(app.client.root(), &usual(app))
     {
@@ -239,6 +258,9 @@ pub fn make_own() -> bool {
 
 /// An account's window hears the main one.
 pub fn hear(app: &mut App, told: Told) -> Task<Message> {
+    if let Told::Proof(proof) = told {
+        return app.lent_stream_proof(proof);
+    }
     let borrowed = borrows();
     // A chat window hears its own main one, and a password of this window's
     // own stays the only one.
@@ -309,6 +331,69 @@ pub fn tell_set(app: &App) {
         Some(false) => tell(app, Told::Set),
         // Nothing changed since the start.
         None => SET.set(Some(LockSet::of(prefs))),
+    }
+}
+
+/// Tells them whether the chats hide here, when that changed or they're asked
+/// again.
+pub fn tell_proof(app: &App) {
+    if chatwin::is_child() {
+        return;
+    }
+    let now = app.proof_lent();
+    if PROVED.replace(Some(now)) == Some(now) {
+        return;
+    }
+    // The tests tell nobody.
+    if !cfg!(test) {
+        keep_proof(app.client.root(), now);
+        hand_out(app.client.root(), &Told::Proof(now));
+    }
+}
+
+/// Leaves `proof` for the accounts' windows that start from now on.
+fn keep_proof(root: &Path, proof: Proof) {
+    let windows = root.join(WINDOWS);
+    let place = windows.join(PROOF);
+    let kept = if proof.active {
+        if !windows.is_dir() {
+            return;
+        }
+        serde_json::to_vec(&proof)
+            .map_err(std::io::Error::other)
+            .and_then(|json| std::fs::write(&place, json))
+    } else {
+        std::fs::remove_file(&place)
+    };
+    if let Err(error) = kept
+        && error.kind() != ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "an account's window that starts now won't hide its chats");
+    }
+}
+
+/// What the main window on `root` left there.
+fn proof_of(root: &Path) -> Option<Proof> {
+    let json = std::fs::read(root.join(WINDOWS).join(PROOF)).ok()?;
+    serde_json::from_slice(&json).ok()
+}
+
+/// Whether every account's window open under `root` has shown its chats
+/// hidden since it was asked for the `turn`th time.
+pub fn all_covered(root: &Path, turn: u64) -> bool {
+    chatwin::is_child()
+        || marks(root).iter().all(|mark| {
+            mark.parent()
+                .and_then(|folder| std::fs::read_to_string(folder.join(COVERED)).ok())
+                .is_some_and(|done| done.trim() == turn.to_string())
+        })
+}
+
+/// This account's window, on `root`, shows its chats hidden, as the main one
+/// asked for the `turn`th time.
+pub fn say_covered(root: &Path, turn: u64) {
+    if let Err(error) = std::fs::write(root.join(COVERED), turn.to_string()) {
+        tracing::warn!(%error, "the main window can't be told that the chats are hidden");
     }
 }
 
@@ -697,6 +782,36 @@ mod tests {
         assert!(root.join("layout.json").exists(), "left as it is");
     }
 
+    /// The main window shares its screen only once each account's window open
+    /// said it hid its chats this time, and one that starts later finds out.
+    #[test]
+    fn every_accounts_window_answers_before_a_screen_is_shared() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        assert!(all_covered(root, 5), "none is open");
+        let account = root.join("windows").join("7");
+        std::fs::create_dir_all(&account).expect("folders");
+        assert!(all_covered(root, 5), "it isn't open");
+        std::fs::write(account.join(format!("{MARK}a{MARK_END}")), "there").expect("written");
+        assert!(!all_covered(root, 5));
+        say_covered(&account, 4);
+        assert!(!all_covered(root, 5), "an earlier time");
+        say_covered(&account, 5);
+        assert!(all_covered(root, 5));
+        let mut proof = Proof {
+            active: true,
+            offered: true,
+            blur: true,
+            blackout: false,
+            turn: 5,
+        };
+        keep_proof(root, proof);
+        assert_eq!(proof_of(root), Some(proof));
+        proof.active = false;
+        keep_proof(root, proof);
+        assert_eq!(proof_of(root), None);
+    }
+
     #[test]
     fn the_hash_stays_out_of_a_log() {
         assert!(!format!("{:?}", Told::Lock(set(true, "digest"))).contains("digest"));
@@ -731,6 +846,13 @@ mod tests {
                 Told::Unlock(set(true, "a")),
                 Told::Idle(set(true, "a")),
                 Told::Set(set(false, "a")),
+                Told::Proof(Proof {
+                    active: true,
+                    offered: true,
+                    blur: true,
+                    blackout: false,
+                    turn: 5,
+                }),
             ];
             for told in &told {
                 hand_out(root, told);

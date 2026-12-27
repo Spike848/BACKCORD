@@ -18,4 +18,6 @@ a window that's otherwise as it was, and redraws one window rather than all;
 `src/work.rs` (new): tells a client when the event loop has work for the
 windows' thread, each step of it and when it's done; `vendor/iced_winit` calls
 it, and BACKCORD's side, which notes when a window stops answering, is
-`crates/backcord-iced/src/hangs.rs`.
+`crates/backcord-iced/src/hangs.rs`. It also keeps when what each window last
+presented was drawn (`presented_at`), which `crates/backcord-iced/src/stream_proof.rs`
+waits for before a screen is shared.

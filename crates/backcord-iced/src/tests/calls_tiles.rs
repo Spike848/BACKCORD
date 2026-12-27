@@ -1920,6 +1920,52 @@ fn a_live_screen_says_what_holds_it_back() {
     );
 }
 
+/// A small tile has neither the quality nor the warning written over its
+/// name; the large one has both.
+#[test]
+fn a_small_tile_keeps_its_notes_to_a_sign() {
+    use crate::call::{
+        details::NO_HARDWARE,
+        stage::{Slot, stage},
+    };
+    super::install_fonts();
+    let (mut app, _folder, _) = in_call();
+    change(&mut app, |state| {
+        state.voice.sharing = Some(voice::Sharing {
+            phase: voice::SharePhase::Live,
+            frames: std::sync::Arc::new(backcord_core::frames::Frames::create(16, 16).unwrap()),
+            viewers: vec![],
+            blurred: false,
+            showing: Default::default(),
+        });
+    });
+    let slots = stage(&app).0;
+    let own = slots.iter().position(|slot| *slot == Slot::OwnScreen);
+    let other = slots.iter().position(|slot| *slot != Slot::OwnScreen);
+    let own = own.expect("its tile");
+    let quality = "1920×1080 · 60 FPS · H264";
+    for (large, written) in [(other, false), (Some(own), true)] {
+        let _ = crate::call::update(&mut app, Event::Focus(large));
+        app.call.pointed = Some(own);
+        app.call.details.stats = Some(voice::LinkStats {
+            stream: Some(voice::StreamStats {
+                engine: "x264".into(),
+                codec: "H264".into(),
+                width: 1920,
+                height: 1080,
+                fps: 60,
+                target_kbps: 4000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let tile = stage(&app).2[own];
+        assert_eq!(tile.width >= 340.0, written, "{tile:?}");
+        assert_eq!(super::present(&app, NO_HARDWARE), written);
+        assert_eq!(super::present(&app, quality), written);
+    }
+}
+
 /// Show what limits my stream: a line on this account's live screen, in
 /// place of the network's notice where it says the same; nothing while off,
 /// or while nothing limits it.
@@ -1958,6 +2004,8 @@ fn a_live_screen_says_what_limits_it_once_asked_to() {
             ..Default::default()
         })
     };
+    // The large tile: a small one has no room for the words.
+    app.call.focus = Some(crate::call::Focus::OwnScreen);
     app.call.details.stats = stats(line.clone());
     let limited = "Limited by your connection";
     assert!(!shows(&app, limited), "off unless turned on");

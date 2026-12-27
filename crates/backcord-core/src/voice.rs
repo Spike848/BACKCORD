@@ -119,6 +119,9 @@ pub struct StreamShowing {
     pub view: Option<crate::on_air::View>,
     /// It's the whiteboard, to draw on: [`Command::Board`].
     pub board: bool,
+    /// Nothing of this PC's screens or windows is in it, nor will be as what
+    /// was asked for in its place takes over: a whiteboard or a video file.
+    pub apart: bool,
     /// How many times something else took the place of what was shared:
     /// what's drawn over one isn't for the next.
     pub changes: u32,

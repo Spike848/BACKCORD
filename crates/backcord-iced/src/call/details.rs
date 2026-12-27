@@ -1710,7 +1710,7 @@ fn stream_codes<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .stream
         .as_ref()
         .and_then(|stream| stream.privacy_code.as_deref())
-        .map(|code| (tr("Your screen").to_owned(), code));
+        .map(|code| (super::stage::own_name(voice).to_owned(), code));
     let watched = stats
         .incoming
         .iter()

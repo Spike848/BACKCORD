@@ -1183,6 +1183,15 @@ pub fn met(
     reveal.at.map(|_| (reveal.whole, reveal.spot))
 }
 
+/// The words to go to for the setting `label` of the page `section`: its
+/// own, or those beside it where it's a button with an icon alone.
+pub fn lands_on(section: Section, label: String) -> String {
+    if section == Section::Notifications && label == tr("Make a sound") {
+        return tr(super::pages::notifications::SOUND_NAMES[0]).to_owned();
+    }
+    label
+}
+
 /// How far under the page's top what was found shows.
 const ABOVE: f32 = 24.0;
 
@@ -1406,6 +1415,16 @@ const ENTRIES: &[Entry] = &[
         Section::Voice,
         "DEVICE ORDER",
         "rank priority plugged headset automatic switch audio ordine dispositivi priorità cuffie automatico",
+    ),
+    entry(
+        Section::Voice,
+        "SOUNDBOARD PLAYS ON",
+        "speakers output device headphones uscita altoparlanti cuffie dispositivo",
+    ),
+    advanced(
+        Section::Voice,
+        "Each microphone keeps its own noise settings",
+        "separate per device dispositivo",
     ),
     advanced(
         Section::Voice,
@@ -1652,6 +1671,16 @@ const ENTRIES: &[Entry] = &[
         Section::Notifications,
         "Disable All Notification Sounds",
         "mute silence quiet silenzia muto",
+    ),
+    entry(
+        Section::Notifications,
+        "Make a sound",
+        "maker create compose notes melody record microphone custom own note melodia componi registra microfono personalizzato",
+    ),
+    entry(
+        Section::Notifications,
+        "Import Pack",
+        "sound preset share file condividi preset suoni",
     ),
     entry(
         Section::Accessibility,
@@ -2214,6 +2243,29 @@ mod tests {
         );
         assert!(has("ATTIVITA", Section::Voice, "INPUT MODE"), "no accents");
         assert!(found("").is_empty() && found("zzqx").is_empty());
+    }
+
+    #[test]
+    fn the_sound_maker_and_its_neighbours_are_found() {
+        for words in ["make a sound", "crea un suono", "sound maker"] {
+            assert!(
+                has(words, Section::Notifications, "Make a sound"),
+                "{words}"
+            );
+        }
+        assert!(has("sound preset", Section::Notifications, "Import Pack"));
+        assert!(has(
+            "soundboard speakers",
+            Section::Voice,
+            "SOUNDBOARD PLAYS ON"
+        ));
+        assert!(has(
+            "noise per device",
+            Section::Voice,
+            "Each microphone keeps its own noise settings"
+        ));
+        let voice = lands_on(Section::Voice, "Make a sound".to_owned());
+        assert_eq!(voice, "Make a sound", "of that page alone");
     }
 
     #[test]

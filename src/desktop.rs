@@ -494,11 +494,12 @@ impl backcord_iced::Desktop for Shell {
         }
     }
 
-    fn hide_from_capture(&self, window: &dyn backcord_iced::Window, hidden: bool) {
+    fn hide_from_capture(&self, window: &dyn backcord_iced::Window, hidden: bool) -> bool {
         #[cfg(windows)]
         if let Some(window) = win32(window) {
             use windows_sys::Win32::UI::WindowsAndMessaging::{
-                SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+                GetWindowDisplayAffinity, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
+                WDA_NONE,
             };
             let affinity = if hidden {
                 WDA_EXCLUDEFROMCAPTURE
@@ -508,12 +509,23 @@ impl backcord_iced::Desktop for Shell {
             // SAFETY: the handle is the window's, alive while iced runs
             // this; it only says whether captures show the window, as
             // Electron's setContentProtection does.
-            let _ = unsafe { SetWindowDisplayAffinity(window, affinity) };
+            let set = unsafe { SetWindowDisplayAffinity(window, affinity) } != 0;
+            let mut now = WDA_NONE;
+            // SAFETY: the same handle, and `now` outlives the call.
+            let read = unsafe { GetWindowDisplayAffinity(window, &mut now) } != 0;
+            // Windows before 10's 2004 may keep another that captures show
+            // as black, which hides it as well.
+            let done = set && read && (now != WDA_NONE) == hidden;
+            if !done {
+                tracing::warn!(hidden, "captures don't show a window as asked");
+            }
             // The web player over it is a window of its own.
             crate::web_video::follow_capture(window);
+            return done;
         }
         #[cfg(not(windows))]
         let _ = (window, hidden);
+        false
     }
 
     fn hold_overlay(&self, window: &dyn backcord_iced::Window, right: bool, bottom: bool) {

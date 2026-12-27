@@ -279,7 +279,8 @@ impl Settings {
             self.more =
                 appearance::MORE_COLOURS | appearance::MORE_BACKGROUND | appearance::MORE_ISLAND;
         }
-        shown.chain(search::reveal(PAGE, label, false))
+        let words = search::lands_on(section, label);
+        shown.chain(search::reveal(PAGE, words, false))
     }
 
     /// The plug-in `card`, which the search found: the page it's at home

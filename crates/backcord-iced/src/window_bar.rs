@@ -35,6 +35,7 @@ use crate::{
     widgets::{
         Hover, ghost, motion,
         press::{Role, key_button, press},
+        tab_row,
     },
 };
 
@@ -54,6 +55,9 @@ const INBOX_CARDS: usize = 30;
 /// The widest and tallest a message's picture shows in the inbox.
 const INBOX_PICTURE: (f32, f32) = (360.0, 220.0);
 
+/// The inbox's row of tabs, and the size of their words.
+const INBOX_TABS: &str = "inbox-tabs";
+const INBOX_TAB: f32 = 14.0;
 /// The inbox's list, which a tab opens at its top.
 pub(crate) const INBOX_LIST: &str = "inbox-list";
 
@@ -506,10 +510,17 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             } else {
                 Task::none()
             };
+            // What was just put there shows.
+            let told = if tab == Tab::ToDo {
+                app.shell.notices.hide_to_do_card()
+            } else {
+                Task::none()
+            };
             // Every tab's list is in the same place, which keeps how far
             // the last one was scrolled.
             Task::batch([
                 read,
+                told,
                 app.sync(),
                 iced::widget::operation::snap_to(
                     iced::widget::Id::new(INBOX_LIST),
@@ -1524,23 +1535,47 @@ pub(crate) fn inbox_tool<'a>(
     .into()
 }
 
+/// The inbox's tabs, in their order: what each says, and which it is.
+fn inbox_tabs(app: &App) -> Vec<(&'static str, Tab)> {
+    use backcord_iced_kit::i18n::tr;
+    let prefs = &app.layout.prefs;
+    let mut tabs = vec![
+        (tr("For You"), Tab::ForYou),
+        (tr("Unreads"), Tab::Unreads),
+        (tr("Mentions"), Tab::Mentions),
+        (tr("Bookmarks"), Tab::Bookmarks),
+        (tr("Reminders"), Tab::Reminders),
+        (tr("Friend Alerts"), Tab::FriendAlerts),
+    ];
+    if prefs.keyword_notify.unwrap_or(false) {
+        tabs.push((tr("Keywords"), Tab::Keywords));
+    }
+    if crate::alert_extras::has_history(prefs) {
+        tabs.push((tr("History"), Tab::History));
+    }
+    if crate::inbox_to_do::any_on(prefs) {
+        tabs.push((tr("To do"), Tab::ToDo));
+    }
+    tabs
+}
+
 /// The inbox popout under the bar's Inbox button, as Discord's: Unreads
 /// and Mentions, a card for each channel or conversation with its newest
 /// messages, a check that marks it read, a click going there.
 pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     let inbox = app.inbox.as_ref()?;
-    if full_screen(app) || !crate::signin::workspace(app) {
+    if !crate::signin::workspace(app) {
         return None;
     }
     let theme = &app.theme;
     let feed = &app.client.state().inbox;
     let accent = theme.accent;
-    let tab = |label: &'static str, which: Tab| -> Element<'_, Message> {
+    // A narrow window's takes what there is, 8 px from both edges.
+    let width = INBOX_WIDTH.min(app.window.width - 16.0);
+    let tab = |label: &'static str, which: Tab, wide: f32| -> Element<'_, Message> {
         let selected = inbox.tab == which;
-        // On one line, as wide as its share: the longer words get more.
-        let share = label.chars().count().clamp(1, 40) as u16;
         let words = crate::elide::elide(label)
-            .size(14)
+            .size(INBOX_TAB)
             .font(BOLD)
             .color(if selected {
                 theme.text
@@ -1567,7 +1602,7 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
             .width(Length::Fill),
         )
         .padding(0)
-        .width(Length::FillPortion(share))
+        .width(wide)
         .on_press(open.clone())
         .style(lit_style(None, theme.wash(0.06), 4.0));
         press(label, Role::Page { selected }, theme.text, Some(open))
@@ -1639,28 +1674,25 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         .padding([0, 16])
         .height(56)
         .align_y(Alignment::Center);
-    let mut tabs = row![
-        tab(backcord_iced_kit::i18n::tr("For You"), Tab::ForYou),
-        tab(backcord_iced_kit::i18n::tr("Unreads"), Tab::Unreads),
-        tab(backcord_iced_kit::i18n::tr("Mentions"), Tab::Mentions),
-        tab(backcord_iced_kit::i18n::tr("Bookmarks"), Tab::Bookmarks),
-        tab(backcord_iced_kit::i18n::tr("Reminders"), Tab::Reminders),
-        tab(
-            backcord_iced_kit::i18n::tr("Friend Alerts"),
-            Tab::FriendAlerts
-        ),
-    ]
-    .spacing(4)
-    .padding([0, 12]);
-    if app.layout.prefs.keyword_notify.unwrap_or(false) {
-        tabs = tabs.push(tab(backcord_iced_kit::i18n::tr("Keywords"), Tab::Keywords));
+    let tabs = inbox_tabs(app);
+    // Each as wide as its words at least: they share the panel's width
+    // while they fit, and scroll sideways past it.
+    let natural: Vec<f32> = tabs
+        .iter()
+        .map(|(label, _)| tab_row::words_width(label, INBOX_TAB, BOLD).ceil() + 12.0)
+        .collect();
+    let widths = tab_row::tab_widths(&natural, width - 24.0, 4.0);
+    let mut chosen = (0.0, 0.0);
+    let mut start = 12.0;
+    let mut faces = row![].spacing(4).padding([0, 12]);
+    for ((label, which), wide) in tabs.into_iter().zip(widths) {
+        if inbox.tab == which {
+            chosen = (start, wide);
+        }
+        start += wide + 4.0;
+        faces = faces.push(tab(label, which, wide));
     }
-    if crate::alert_extras::has_history(&app.layout.prefs) {
-        tabs = tabs.push(tab(backcord_iced_kit::i18n::tr("History"), Tab::History));
-    }
-    if crate::inbox_to_do::any_on(&app.layout.prefs) {
-        tabs = tabs.push(tab(backcord_iced_kit::i18n::tr("To do"), Tab::ToDo));
-    }
+    let tabs = tab_row::tab_row(INBOX_TABS, faces, width, chosen, theme.raised);
     // Discord's empty inbox: its header, and a tip under it.
     let caught_up = |header: &'static str, tip: &'static str| -> Element<'_, Message> {
         container(
@@ -1712,8 +1744,6 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
             .height(Length::Fill)
             .into()
     };
-    // A narrow window's takes what there is, 8 px from both edges.
-    let width = INBOX_WIDTH.min(app.window.width - 16.0);
     let body: Element<'_, Message> = if inbox.tab == Tab::ToDo {
         match crate::inbox_to_do::body(app, inbox, width) {
             Ok(list) => list,
@@ -1859,8 +1889,8 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     let panel = motion::grow_from(panel, 1.0, 0.0);
     let at = Point::new(
         (app.window.width - width - 8.0).max(0.0),
-        // At the window's top under the desktop's own title bar, where
-        // Ctrl+I opens it.
+        // At the window's top under the desktop's own title bar and in
+        // full screen, where Ctrl+I opens it.
         bar_height(app) + 4.0,
     );
     let mut layers = stack![
@@ -1970,7 +2000,7 @@ fn friend_alerts(app: &App) -> Option<Element<'_, Message>> {
     let (ground, edge) = (theme.wash(0.03), theme.line);
     let mut list = column![].spacing(8).padding(12);
     for alert in alerts {
-        let when = crate::place_menus::until(alert.at / 1000, twelve);
+        let when = crate::place_menus::sent(alert.at / 1000, twelve);
         let words = column![
             row![
                 elide(alert.name.as_str())
@@ -2027,7 +2057,7 @@ fn keyword_hits(app: &App) -> Option<Element<'_, Message>> {
     let ground = theme.wash(0.03);
     let mut list = column![].spacing(8).padding(12);
     for hit in hits {
-        let when = crate::place_menus::until(hit.at / 1000, twelve);
+        let when = crate::place_menus::sent(hit.at / 1000, twelve);
         let words = column![
             row![
                 elide(hit.title.as_str())
@@ -2296,7 +2326,7 @@ fn inbox_message_to<'a>(
 ) -> Element<'a, Message> {
     let theme = &app.theme;
     let ctx = app.ctx();
-    let when = crate::place_menus::until(message.at / 1000, app.layout.prefs.twelve_hour_clock);
+    let when = crate::place_menus::sent(message.at / 1000, app.layout.prefs.twelve_hour_clock);
     let mut words = column![
         row![
             elide(message.author.as_str())

@@ -179,6 +179,12 @@ enum Ask {
         room: String,
         call: Option<LostCall>,
     },
+    /// The window of `room` shows its chats hidden, as asked for the
+    /// `turn`th time ([`Proof::turn`]): a screen may be shared.
+    Covered {
+        room: String,
+        turn: u64,
+    },
 }
 
 /// What the chat windows said, until the window's thread takes it in.
@@ -190,6 +196,8 @@ struct Said {
     calls: HashMap<String, LastVoice>,
     /// The windows that lost the graphics card ([`Ask::Lost`]).
     lost: Vec<(String, Option<LostCall>)>,
+    /// The last time each hid its chats ([`Ask::Covered`]).
+    covered: HashMap<String, u64>,
 }
 
 type Left = Mutex<Said>;
@@ -225,6 +233,7 @@ impl Ask {
             }
             Self::Untimed { channel } => is_snowflake(channel),
             Self::Command { text, .. } => text.trim_start().starts_with('/'),
+            Self::Covered { .. } => true,
             Self::Hushed { user, .. } => is_snowflake(user) || user.starts_with('@'),
             Self::Calling { call, .. } => call
                 .as_ref()
@@ -264,6 +273,10 @@ impl Ask {
             Self::Lost { room, call } => {
                 said(left).lost.push((room.clone(), call.clone()));
                 SAID_LEFT.notify_one();
+            }
+            // The main window looks for it while it waits.
+            Self::Covered { room, turn } => {
+                said(left).covered.insert(room.clone(), *turn);
             }
         }
     }
@@ -401,23 +414,16 @@ impl Guards {
 /// doesn't know of: it went on showing its messages to who watched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proof {
-    active: bool,
-    offered: bool,
-    blur: bool,
-    blackout: bool,
+    pub active: bool,
+    pub offered: bool,
+    pub blur: bool,
+    pub blackout: bool,
+    /// Which time the chats are asked to hide, for the answer once they are.
+    #[serde(default)]
+    pub turn: u64,
 }
 
 impl Proof {
-    fn of(app: &App) -> Self {
-        let prefs = &app.layout.prefs;
-        Self {
-            active: app.stream_proof.active,
-            offered: prefs.stream_proof.unwrap_or(true),
-            blur: prefs.stream_proof_blur.unwrap_or(true),
-            blackout: prefs.stream_proof_blackout.unwrap_or(false),
-        }
-    }
-
     fn line(self) -> String {
         json_line("proof", &self)
     }
@@ -428,9 +434,30 @@ pub fn tell_proof(app: &App) {
     if is_child() || WINDOWS.with_borrow(HashMap::is_empty) {
         return;
     }
-    let now = Proof::of(app);
+    let now = app.proof_told();
     if PROOF.replace(Some(now)) != Some(now) {
         tell_all(&now.line());
+    }
+}
+
+/// Whether every chat window has shown its chats hidden since the main
+/// window asked for the `turn`th time.
+pub fn all_covered(turn: u64) -> bool {
+    WINDOWS.with_borrow_mut(|windows| {
+        LEFT.with(|left| {
+            let left = said(left);
+            windows
+                .iter_mut()
+                .all(|(room, open)| left.covered.get(room) == Some(&turn) || !open.alive())
+        })
+    })
+}
+
+/// A chat window tells the main one that its chats are hidden, asked for the
+/// `turn`th time.
+pub fn say_covered(turn: u64) {
+    if let Some(room) = child_room() {
+        ask_main(&Ask::Covered { room, turn });
     }
 }
 
@@ -1560,7 +1587,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             prefs.stream_proof = Some(proof.offered);
             prefs.stream_proof_blur = Some(proof.blur);
             prefs.stream_proof_blackout = Some(proof.blackout);
-            app.told_stream_proof(proof.active)
+            app.told_stream_proof(proof.active, proof.turn)
         }
         Event::Commands(commands) if is_child() => {
             OWN.with_borrow_mut(|own| own.commands = commands);

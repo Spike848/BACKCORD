@@ -350,7 +350,7 @@ impl<'a> Page<'a> {
             parts.push(row(swatches).spacing(8).into());
             parts.push(form::note(
                 theme,
-                tr("The theme is made in the one you choose. Colours you changed by hand stay."),
+                tr("The theme is built on the colour you choose. Colours you changed by hand stay."),
             ));
         }
         if made.read.way != Way::Background {

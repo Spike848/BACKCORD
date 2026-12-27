@@ -436,6 +436,47 @@ fn a_search_goes_to_a_plugins_card() {
     assert!(homes.len() > 4, "only on {homes:?}");
 }
 
+/// The sound maker's button is an icon in each sound's row: a search for it
+/// opens Notifications at the first sound's.
+#[test]
+fn a_search_for_the_sound_maker_goes_to_the_first_sound() {
+    use iced_runtime::user_interface::{Cache, UserInterface};
+    let (mut app, _folder) = open();
+    gather(&mut app);
+    for words in ["crea un suono", "make a sound"] {
+        let _ = app.update(Message::Settings(Event::Open(Section::Account)));
+        search(&mut app, words);
+        let rows = app.win.settings.get().expect("open").found_rows();
+        assert!(
+            rows.iter().any(|row| row == "Make a sound"),
+            "{words}: {rows:?}"
+        );
+        let _ = app.update(Message::Settings(Event::FindFirst));
+        assert_eq!(section(&app), Some(Section::Notifications), "{words}");
+    }
+    let mut renderer = iced::futures::executor::block_on(
+        <iced::Renderer as iced::advanced::renderer::Headless>::new(
+            iced::Font::with_name("Fira Sans"),
+            iced::Pixels(16.0),
+            None,
+        ),
+    )
+    .expect("a renderer");
+    let mut ui = UserInterface::build(app.view(), app.shell.frame, Cache::default(), &mut renderer);
+    let mut at = |words: &str| {
+        crate::settings::met("settings-page", words, |reveal| {
+            ui.operate(&renderer, reveal);
+        })
+        .unwrap_or_else(|| panic!("{words} isn't on the page"))
+        .1
+    };
+    let words = crate::settings::lands_on(Section::Notifications, "Make a sound".to_owned());
+    assert_eq!(words, "Someone joins the call");
+    let first = at(&words);
+    assert!(at("SOUNDS").y < first.y, "in the list");
+    assert!(first.y < at("Someone leaves the call").y, "its first");
+}
+
 /// The best match first: a page of that very name above those that only
 /// have a setting like it.
 #[test]

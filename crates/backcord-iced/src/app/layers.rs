@@ -1227,6 +1227,9 @@ impl App {
         if !floats && let Some(task) = self.message_key(&key, named, modifiers) {
             return task;
         }
+        if !floats && let Some(task) = crate::call::board::key(self, &key, modifiers) {
+            return task;
+        }
         let held = press::held().filter(|_| !floats);
         if let Some(role) = held
             && let Some(task) = self.window_key(role, named, modifiers)

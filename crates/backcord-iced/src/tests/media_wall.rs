@@ -196,6 +196,6 @@ fn it_never_shows_a_locked_chat_nor_a_shared_screen() {
     app.layout.prefs.look_on.remove("password_protect");
     let _ = app.update(Message::MediaWall(Event::Open(room())));
     assert!(app.client.state().media_wall.is_some());
-    let _ = app.told_stream_proof(true);
+    let _ = app.told_stream_proof(true, 1);
     assert!(app.client.state().media_wall.is_none(), "screen shared");
 }

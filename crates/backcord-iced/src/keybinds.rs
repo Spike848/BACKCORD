@@ -329,14 +329,15 @@ fn toggle_go_live(app: &mut App) -> Task<Message> {
     if voice.sharing.is_some() {
         return crate::call::update(app, crate::call::Event::StopSharing);
     }
+    // Pressed again while it waits for the chats to hide, nothing goes live.
+    if let Some(off) = app.call_off_share() {
+        return Task::batch([off, app.sync()]);
+    }
     if app.call.shared_before {
         let quality = crate::game_rules::offered(app);
-        crate::game_rules::going_live(app);
-        app.client
-            .dispatch(backcord_core::application::Action::Voice(
-                backcord_core::voice::Command::GoLive(quality, app.call.notify_friends),
-            ));
-        return app.sync();
+        let live = backcord_core::voice::Command::GoLive(quality, app.call.notify_friends);
+        let shares = app.share_hidden(live, None);
+        return Task::batch([shares, app.sync()]);
     }
     let front = to_front(app);
     let open =

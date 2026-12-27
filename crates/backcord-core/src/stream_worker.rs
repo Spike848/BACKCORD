@@ -595,4 +595,6 @@ fn share_job(
 }
 
 #[cfg(test)]
+mod apart_tests;
+#[cfg(test)]
 mod tests;

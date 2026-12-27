@@ -270,6 +270,8 @@ struct Share {
     done: u32,
     /// The whiteboard was asked for last.
     board: bool,
+    /// What was asked for last is [`stream_worker::Source::apart`].
+    apart: bool,
 }
 
 /// Whether a stream shares sound, and the choice of the application it's of,
@@ -341,6 +343,7 @@ impl Share {
             stream_worker::Source::Screen
         };
         let board = source == stream_worker::Source::Screen && stream_worker::picked_board();
+        let apart = source == stream_worker::Source::Screen && stream_worker::picked_apart();
         let (sound, eyes) = (sound_choice(), crate::hide_eyes::Eyes::now());
         let (worker, frames, reports) = Worker::share(source, quality)?;
         state.sharing = Some(Sharing {
@@ -350,6 +353,7 @@ impl Share {
             blurred: false,
             showing: crate::voice::StreamShowing {
                 board,
+                apart,
                 ..Default::default()
             },
         });
@@ -365,6 +369,7 @@ impl Share {
             asked: 0,
             done: 0,
             board,
+            apart,
         })
     }
 
@@ -2171,7 +2176,12 @@ pub(crate) async fn call(
                                     Ok(()) => {
                                         going.asked = going.asked.saturating_add(1);
                                         going.board = stream_worker::picked_board();
+                                        going.apart = stream_worker::picked_apart();
                                         going.drop_preview();
+                                        // A screen may show from now on.
+                                        if let Some(sharing) = state.sharing.as_mut() {
+                                            sharing.showing.apart &= going.apart;
+                                        }
                                     }
                                     Err(error) => tracing::warn!(error = format!("{error:#}"), "could not switch what's shared"),
                                 }
@@ -2499,15 +2509,18 @@ pub(crate) async fn call(
                                 starting = Some(Box::pin(async move { discord.go_live(&guild, &channel).await }));
                             }
                         }
-                        Some(Report::Shares { board, another, done }) => {
+                        Some(Report::Shares { board, apart, another, done }) => {
+                            let mut next = true;
                             if let Some(going) = share.as_mut() {
                                 going.done = done;
+                                next = !going.switching() || going.apart;
                                 if another {
                                     going.drop_preview();
                                 }
                             }
                             if let Some(sharing) = state.sharing.as_mut() {
                                 sharing.showing.board = board;
+                                sharing.showing.apart = apart && next;
                                 sharing.showing.changes += u32::from(another);
                             }
                         }

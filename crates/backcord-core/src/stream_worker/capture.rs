@@ -96,6 +96,7 @@ pub(super) fn test_pattern(
             sink.switched();
             report(Report::Shares {
                 board: false,
+                apart: false,
                 another: false,
                 done: sink.done(),
             });
@@ -224,6 +225,7 @@ fn stays(sink: &Mutex<Sink>, current: &Source, report: &mut dyn FnMut(Report)) {
     sink.switched();
     report(Report::Shares {
         board: *current == Source::Board,
+        apart: current.apart(),
         another: false,
         done: sink.done(),
     });
@@ -326,6 +328,7 @@ pub(super) fn capture_screen(
                 sink.switched();
                 report(Report::Shares {
                     board: current == Source::Board,
+                    apart: current.apart(),
                     another,
                     done: sink.done(),
                 });

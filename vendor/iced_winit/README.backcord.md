@@ -24,6 +24,8 @@ moving picture had asked for.
   answering. The system's own loops, as a window is moved or resized, aren't
   work. A window's first frame, and all there is to do until any window has
   shown one (`presented` in `src/window.rs`), is told as a window opening.
+  A frame drawn whole and really presented is told there too, with when it was
+  drawn (`work::presented`).
 - `src/lib.rs`: `try_next` is `try_recv`, its new name in `futures`, twice; it
   does the same.
 

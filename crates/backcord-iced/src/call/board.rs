@@ -13,7 +13,8 @@ use backcord_core::{
 };
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
-    Alignment, Border, Color, Element, Length, Task,
+    Border, Color, Element, Length, Task,
+    keyboard::{Key, Modifiers},
     widget::{button, container, row, text, tooltip},
 };
 
@@ -27,6 +28,14 @@ use crate::{
     tile,
     widgets::press::{Role, press},
 };
+
+/// White over the bar's glass: a button chosen, and one under the pointer.
+const CHOSEN: f32 = 0.26;
+const POINTED: f32 = 0.14;
+/// The ink of what has nothing to do now.
+const IDLE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.3);
+/// Room for "50/50", so nothing moves as pages come.
+const PAGE_ROOM: f32 = 46.0;
 
 /// The tools, in the bar's order.
 const TOOLS: [(Tool, Icon, &str); 6] = [
@@ -184,8 +193,9 @@ pub fn shared(app: &App) -> bool {
 }
 
 /// The whiteboard was just asked for as the stream: the page goes to its
-/// worker, and its tile is large, ready to draw on.
+/// worker, and the call shows with its tile large, ready to draw on.
 pub fn started(app: &mut App) {
+    app.client.dispatch(Action::GoToCall);
     app.video.zoom_to(stage::OWN_SCREEN, 1.0, (0.0, 0.0));
     // A tile that isn't there yet can't stay large (`stage::keep_focus`).
     app.call.board.comes = app.client.state().voice.sharing.is_none();
@@ -208,6 +218,7 @@ pub fn follow(app: &mut App) {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let board = &mut app.call.board;
     let page = board.page;
+    let begins = matches!(event, Event::Begin(_));
     let edit = match event {
         Event::Begin(stroke) => Some(board.pages[page].begin(stroke)),
         Event::More(spots) => board.pages[page].more(spots),
@@ -238,7 +249,51 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         return Task::none();
     };
     app.client.dispatch(Action::Voice(Command::Board(edit)));
-    app.sync()
+    let synced = app.sync();
+    if begins {
+        // Out of the composer: the keys undo here from now on.
+        return Task::batch([synced, no_field()]);
+    }
+    synced
+}
+
+/// Takes the keys out of the field that has them.
+pub fn no_field() -> Task<Message> {
+    iced::widget::operation::focus(crate::app::NOBODY)
+}
+
+/// Its tools show, whole, over its large tile.
+pub fn tools_shown(app: &App) -> bool {
+    let sharing = app.client.state().voice.sharing.as_ref();
+    let showing = sharing.map(|sharing| sharing.showing);
+    showing.is_some_and(|showing| showing.board && !showing.paused) && !app.call.board.folded
+}
+
+/// Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y while the whiteboard is large, or the pen
+/// out over the stream; none for any other key, or with neither.
+pub fn key(app: &mut App, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+    if !modifiers.command() || modifiers.alt() || modifiers.logo() {
+        return None;
+    }
+    let Key::Character(letter) = key else {
+        return None;
+    };
+    let press = match (letter.to_lowercase().as_str(), modifiers.shift()) {
+        ("z", false) => Press::Undo,
+        ("z", true) | ("y", false) => Press::Redo,
+        _ => return None,
+    };
+    if !stage::stage_shown(app) {
+        return None;
+    }
+    if stage::draw::at_hand(app) {
+        return Some(stage::draw::update(app, stage::draw::Event::Press(press)));
+    }
+    let sharing = app.client.state().voice.sharing.as_ref();
+    let showing = sharing.map(|sharing| sharing.showing);
+    let drawn_on = showing.is_some_and(|showing| showing.board && !showing.paused)
+        && app.call.focus == Some(stage::Focus::OwnScreen);
+    drawn_on.then(|| update(app, Event::Press(press)))
 }
 
 /// Asks where, then draws the page there as a PNG, beside the window.
@@ -269,97 +324,145 @@ fn save(strokes: Vec<Stroke>, page: usize) -> Task<Message> {
     )
 }
 
-/// `face`, a round button of the bar, lit round while it's `chosen`.
-pub(super) fn lit<'a, M: 'a>(
-    face: impl Into<Element<'a, M>>,
-    chosen: bool,
-    accent: Color,
+/// One of the bar's round buttons around `inner`: washed in white while it's
+/// `chosen`, and with `ring` round it; without a `message` it does nothing,
+/// in its place all the same.
+fn round<'a, M: Clone + 'a>(
+    look: Look<'a>,
+    label: &'static str,
+    inner: impl Into<Element<'a, M>>,
+    (role, chosen, ring): (Role, bool, f32),
+    message: Option<M>,
 ) -> Element<'a, M> {
-    let ground = if chosen { accent } else { Color::TRANSPARENT };
-    container(face)
-        .padding(2)
-        .style(move |_| rounded(ground, 18))
-        .into()
+    let radius = tile::BUTTON / 2.0;
+    let face = button(container(inner).center(Length::Fill))
+        .padding(0)
+        .width(tile::BUTTON)
+        .height(tile::BUTTON)
+        .on_press_maybe(message.clone())
+        .style(move |_, status| button::Style {
+            background: Some(wash(chosen, controls::lights(status)).into()),
+            border: Border {
+                color: Color::WHITE,
+                width: ring,
+                radius: radius.into(),
+            },
+            ..Default::default()
+        });
+    let face = press(label, role, Color::WHITE, message)
+        .round(radius, -1.0)
+        .wrap(face);
+    tooltip(
+        face,
+        controls::tip(look.theme, label),
+        tooltip::Position::Bottom,
+    )
+    .gap(6)
+    .into()
 }
 
-/// A choice drawn as a dot `across` wide in `ink`.
+/// A button's ground: white alone, whatever the theme's accent is.
+fn wash(chosen: bool, pointed: bool) -> Color {
+    let white = |alpha| Color {
+        a: alpha,
+        ..Color::WHITE
+    };
+    if chosen {
+        white(CHOSEN)
+    } else if pointed {
+        white(POINTED)
+    } else {
+        Color::TRANSPARENT
+    }
+}
+
+/// A button with an icon, greyed without a `message`.
+pub(super) fn icon<'a, M: Clone + 'a>(
+    look: Look<'a>,
+    icon: Icon,
+    label: &'static str,
+    chosen: bool,
+    message: Option<M>,
+) -> Element<'a, M> {
+    let ink = if message.is_some() {
+        Color::WHITE
+    } else {
+        IDLE
+    };
+    let glyph = look.glyph(icon, 20, ink).boxed(tile::BUTTON);
+    round(look, label, glyph, (Role::Button, chosen, 0.0), message)
+}
+
+/// A choice drawn as a dot `across` wide in `ink`, ringed while chosen if
+/// it's a colour.
 fn dot<'a, M: Clone + 'a>(
     look: Look<'a>,
     label: &'static str,
     (ink, across): (Color, f32),
-    chosen: bool,
+    (chosen, colour): (bool, bool),
     message: M,
 ) -> Element<'a, M> {
-    let theme = look.theme;
-    let round =
-        container(iced::widget::Space::new().width(across).height(across)).style(move |_| {
-            container::Style {
-                background: Some(ink.into()),
-                border: Border {
-                    color: Color::from_rgba(1.0, 1.0, 1.0, 0.45),
-                    width: 1.0,
-                    radius: (across / 2.0).into(),
-                },
-                ..Default::default()
-            }
-        });
-    let face = button(container(round).center(Length::Fill))
-        .padding(0)
-        .width(tile::BUTTON)
-        .height(tile::BUTTON)
-        .on_press(message.clone())
-        .style(|_, _| button::Style {
-            background: Some(tile::GLASS.into()),
-            border: Border::default().rounded(tile::BUTTON / 2.0),
+    let dot = container(iced::widget::Space::new().width(across).height(across)).style(move |_| {
+        container::Style {
+            background: Some(ink.into()),
+            border: Border {
+                color: Color::from_rgba(1.0, 1.0, 1.0, 0.45),
+                width: 1.0,
+                radius: (across / 2.0).into(),
+            },
             ..Default::default()
-        });
-    let keys = press(label, Role::Option { chosen }, Color::WHITE, Some(message));
-    let face = keys.round(tile::BUTTON / 2.0, -1.0).wrap(face);
-    lit(
-        tooltip(face, controls::tip(theme, label), tooltip::Position::Bottom).gap(6),
-        chosen,
-        theme.accent,
-    )
+        }
+    });
+    let ring = if chosen && colour { 1.5 } else { 0.0 };
+    let look_of = (Role::Option { chosen }, chosen, ring);
+    round(look, label, dot, look_of, Some(message))
 }
 
-/// The tools, the colours, the widths, undo, redo and clear, as round glass
-/// buttons to put in a row that wraps: for the whiteboard, and for whatever
-/// else is drawn on with a [`Pen`] and a [`Sheet`].
+/// The tools, the colours, the widths, undo, redo and clear, as round
+/// buttons for [`glass`]: for the whiteboard, and for whatever else is drawn
+/// on with a [`Pen`] and a [`Sheet`]. All are always there, each in its
+/// place; what has nothing to do is greyed.
 pub fn tools<'a, M: Clone + 'a>(
     look: Look<'a>,
     pen: Pen,
     sheet: &Sheet,
     message: impl Fn(Press) -> M,
 ) -> Vec<Element<'a, M>> {
-    let accent = look.theme.accent;
     let mut buttons = Vec::new();
-    for (tool, icon, label) in TOOLS {
-        let face = tile::glass_button(look, icon, tr(label), message(Press::Tool(tool)));
-        buttons.push(lit(face, pen.tool == tool, accent));
+    for (tool, glyph, label) in TOOLS {
+        let press = message(Press::Tool(tool));
+        buttons.push(icon(look, glyph, tr(label), pen.tool == tool, Some(press)));
     }
     for (colour, label) in COLOURS {
         let chosen = pen.tool != Tool::Eraser && pen.colour == colour;
         let ink = (hex(colour), 18.0);
         let press = message(Press::Colour(colour));
-        buttons.push(dot(look, tr(label), ink, chosen, press));
+        buttons.push(dot(look, tr(label), ink, (chosen, true), press));
     }
     for (width, across, label) in WIDTHS {
+        let chosen = pen.width == width;
         let press = message(Press::Width(width));
         let ink = (Color::WHITE, across);
-        buttons.push(dot(look, tr(label), ink, pen.width == width, press));
+        buttons.push(dot(look, tr(label), ink, (chosen, false), press));
     }
-    // What has nothing to do is left out rather than dead.
-    for (shown, icon, label, press) in [
+    for (able, glyph, label, press) in [
         (sheet.can_undo(), Icon::Undo, "Undo", Press::Undo),
         (sheet.can_redo(), Icon::Redo, "Redo", Press::Redo),
         (!sheet.is_empty(), Icon::Trash, "Clear", Press::Clear),
     ] {
-        if shown {
-            let face = tile::glass_button(look, icon, tr(label), message(press));
-            buttons.push(lit(face, false, accent));
-        }
+        let press = able.then(|| message(press));
+        buttons.push(icon(look, glyph, tr(label), false, press));
     }
     buttons
+}
+
+/// The bar the buttons are on, `width` wide at most.
+pub(super) fn glass(buttons: Vec<Element<'_, Message>>, width: f32) -> Element<'_, Message> {
+    let bar = container(row(buttons).spacing(1).wrap().vertical_spacing(2))
+        .padding(4)
+        .max_width(width)
+        .style(|_| rounded(tile::GLASS, 20));
+    iced::widget::opaque(bar)
 }
 
 /// The bar over the whiteboard's large tile, `width` wide at most.
@@ -367,51 +470,61 @@ pub fn bar(app: &App, width: f32) -> Element<'_, Message> {
     let look = app.look();
     let board = &app.call.board;
     let told = |event| Message::Call(super::Event::Board(event));
-    let round = |icon, label, event| {
-        lit(
-            tile::glass_button(look, icon, label, told(event)),
-            false,
-            Color::TRANSPARENT,
-        )
-    };
-    let mut buttons = Vec::new();
+    let round =
+        |glyph, label, event: Option<Event>| icon(look, glyph, label, false, event.map(told));
     if board.folded {
-        buttons.push(round(Icon::Pencil, tr("Show tools"), Event::Fold(false)));
-    } else {
-        let press = |press| told(Event::Press(press));
-        buttons = tools(look, board.pen, board.sheet(), press);
-        if board.page > 0 {
-            let before = Event::Page(false);
-            buttons.push(round(Icon::ChevronLeft, tr("Previous page"), before));
-        }
-        if board.pages.len() > 1 {
-            let (page, pages) = (board.page + 1, board.pages.len());
-            let said = text(t(format!("Page {page} of {pages}")))
-                .size(14)
-                .color(Color::WHITE);
-            buttons.push(
-                container(said)
-                    .height(tile::BUTTON + 4.0)
-                    .padding([0, 6])
-                    .align_y(Alignment::Center)
-                    .into(),
-            );
-        }
-        if board.goes_on() {
-            let new = board.page + 1 == board.pages.len();
-            let (icon, label) = if new {
-                (Icon::Plus, tr("New page"))
-            } else {
-                (Icon::ChevronRight, tr("Next page"))
-            };
-            buttons.push(round(icon, label, Event::Page(true)));
-        }
-        buttons.push(round(Icon::Download, tr("Save as picture"), Event::Save));
-        buttons.push(round(Icon::ChevronUp, tr("Hide tools"), Event::Fold(true)));
+        let shows = round(Icon::Pencil, tr("Show tools"), Some(Event::Fold(false)));
+        return glass(vec![shows], width);
     }
-    let tools = container(row(buttons).spacing(2).wrap().vertical_spacing(2))
-        .padding(4)
-        .max_width(width)
-        .style(|_| rounded(tile::GLASS, 22));
-    iced::widget::opaque(tools)
+    let press = |press| told(Event::Press(press));
+    let mut buttons = tools(look, board.pen, board.sheet(), press);
+    let before = (board.page > 0).then_some(Event::Page(false));
+    buttons.push(round(Icon::ChevronLeft, tr("Previous page"), before));
+    let (page, pages) = (board.page + 1, board.pages.len());
+    let said = text(format!("{page}/{pages}"))
+        .size(13)
+        .color(Color::WHITE)
+        .wrapping(text::Wrapping::None);
+    let said = container(said)
+        .width(PAGE_ROOM)
+        .height(tile::BUTTON)
+        .center_x(PAGE_ROOM)
+        .center_y(tile::BUTTON);
+    let whole = controls::tip(look.theme, t(format!("Page {page} of {pages}")));
+    let said = tooltip(said, whole, tooltip::Position::Bottom).gap(6);
+    buttons.push(said.into());
+    let (glyph, label) = if page == pages {
+        (Icon::Plus, tr("New page"))
+    } else {
+        (Icon::ChevronRight, tr("Next page"))
+    };
+    let after = board.goes_on().then_some(Event::Page(true));
+    buttons.push(round(glyph, label, after));
+    buttons.push(round(
+        Icon::Download,
+        tr("Save as picture"),
+        Some(Event::Save),
+    ));
+    buttons.push(round(
+        Icon::ChevronUp,
+        tr("Hide tools"),
+        Some(Event::Fold(true)),
+    ));
+    glass(buttons, width)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_button_is_lit_in_white_alone() {
+        for (chosen, pointed) in [(true, false), (true, true), (false, true)] {
+            let Color { r, g, b, a } = wash(chosen, pointed);
+            assert_eq!((r, g, b), (1.0, 1.0, 1.0));
+            assert!(a > 0.0 && a < 0.5);
+        }
+        assert_eq!(wash(false, false).a, 0.0);
+        assert!(wash(true, false).a > wash(false, true).a);
+    }
 }

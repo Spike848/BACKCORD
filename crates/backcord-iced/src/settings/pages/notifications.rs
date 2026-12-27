@@ -23,7 +23,7 @@ use crate::{
 pub const PRESET_FIELD: &str = "settings-sound-preset";
 
 /// Each of BACKCORD's sounds, in `Sound::ALL`'s order.
-pub(super) const SOUND_NAMES: [&str; 20] = [
+pub(in crate::settings) const SOUND_NAMES: [&str; 20] = [
     "Someone joins the call",
     "Someone leaves the call",
     "Muting",
@@ -335,6 +335,8 @@ impl<'a> Page<'a> {
         if let Some(why) = &self.s.sound_note {
             parts.push(form::error(theme, why.as_str()).into());
         }
+        // Its button is an icon alone, in each sound's row.
+        form::note_name(tr("Make a sound"));
         let mut each = column![].spacing(12);
         for (index, (name, sound)) in SOUND_NAMES.iter().zip(Sound::ALL).enumerate() {
             let value = u32::from(voice.sound_percent(sound));

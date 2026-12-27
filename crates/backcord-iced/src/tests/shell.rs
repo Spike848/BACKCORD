@@ -2187,3 +2187,60 @@ fn the_overlay_keeps_the_full_speed_while_minimized() {
     app.follow_shown();
     assert!(!app.shell.told_shown);
 }
+
+/// With every tab on, in Italian, none of the inbox's is cut: they scroll
+/// sideways past the panel's width.
+#[test]
+fn the_inboxs_tabs_keep_their_words_whole() {
+    use crate::settings::{
+        Event as SettingsEvent, Pref,
+        inbox_to_do_page::{InboxToDo, Setting},
+    };
+    use backcord_iced_kit::i18n;
+    use iced_test::selector::Candidate;
+    let (mut app, _folder) = preview();
+    app.layout.prefs.keyword_notify = Some(true);
+    let _ = app.settings_apply(SettingsEvent::Pref(Pref::InboxToDo(Setting::On(
+        InboxToDo::Tasks,
+        true,
+    ))));
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    let _italian = i18n::italian_here();
+    let mut said = Vec::new();
+    interact(&mut app, |ui| {
+        let _ = ui.find(|candidate: Candidate<'_>| {
+            if let Candidate::Text { content, .. } = candidate {
+                said.push(content.to_owned());
+            }
+            None::<()>
+        });
+    });
+    for tab in [
+        "For You",
+        "Unreads",
+        "Mentions",
+        "Bookmarks",
+        "Reminders",
+        "Friend Alerts",
+        "Keywords",
+        "To do",
+    ] {
+        let tab = i18n::tr(tab);
+        assert!(said.iter().any(|words| words == tab), "{tab:?} in {said:?}");
+    }
+}
+
+/// The inbox's cards say when as the chat does: the date in numbers, not an
+/// English month.
+#[test]
+fn the_inbox_dates_as_the_chat_does() {
+    use backcord_core::clock;
+    let at = 1_700_000_000;
+    let sent = crate::place_menus::sent(at, false);
+    let now = clock::now_ms() / 1000;
+    assert_eq!(sent, clock::sent(at, now, false, false));
+    assert!(sent.contains("/2023 "), "{sent}");
+    let _italian = backcord_iced_kit::i18n::italian_here();
+    let yesterday = crate::place_menus::sent(now - 24 * 3600, false);
+    assert!(yesterday.starts_with("Ieri"), "{yesterday}");
+}

@@ -666,7 +666,7 @@ fn sharing_line<'a>(
             .align_x(Alignment::Start)
             .align_y(Alignment::Center),
         column![
-            crate::elide::elide(backcord_iced_kit::i18n::tr("Your screen"))
+            crate::elide::elide(super::stage::own_name(voice))
                 .size(14)
                 .line_height(18.0)
                 .font(BOLD)

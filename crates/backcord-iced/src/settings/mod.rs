@@ -27,7 +27,7 @@ pub mod keybinds;
 mod pages;
 mod search;
 #[cfg(test)]
-pub use search::{index, laid_out, met};
+pub use search::{index, laid_out, lands_on, met};
 pub(crate) mod share_theme;
 mod theme_parts;
 mod theme_preview;

@@ -52,8 +52,11 @@ pub use pad::Pen;
 pub const CONTROLS: f32 = 111.0;
 /// The controls' row under the stage: 8 px over the buttons, 16 under.
 const CONTROLS_HEIGHT: f32 = 8.0 + ROUND + 16.0;
-/// How far down the whiteboard's tile its tools are, under its notes.
-const BOARD_BAR: f32 = 52.0;
+/// How far down the large tile the drawing tools are, under two lines of
+/// notes: they stay there as notes come and go.
+const BOARD_BAR: f32 = 60.0;
+/// How wide a tile is before its notes are written on it.
+const NOTES_ROOM: f32 = 340.0;
 /// The arrow over the controls full screen, which folds them away.
 const FOLD_HEIGHT: f32 = 24.0;
 
@@ -1445,7 +1448,7 @@ fn stage_tile(
                 base.chip(tile::chip(
                     app.look(),
                     Vec::new(),
-                    backcord_iced_kit::i18n::tr("Your screen"),
+                    own_name(voice),
                     MEDIUM,
                     live,
                     note,
@@ -1651,12 +1654,23 @@ fn stage_tile(
             tile
         }
     };
-    let said = on_air
-        .into_iter()
-        .chain(limit.map(|limit| super::details::limit_words(limit).to_owned()))
-        .chain(info)
-        .collect();
-    if let Some(corner) = tile_notes(app, notes, said) {
+    let limit = limit.map(|limit| super::details::limit_words(limit).to_owned());
+    // The tools over it take the lines' place: what's left goes beside.
+    let tools = slot == Slot::OwnScreen
+        && large
+        && !away
+        && (super::board::tools_shown(app) || draw::shown(app));
+    let corner = if large || size.width >= NOTES_ROOM {
+        let said = on_air
+            .into_iter()
+            .chain(limit)
+            .chain(info.filter(|_| !tools))
+            .collect();
+        tile_notes(app, notes, said, tools)
+    } else {
+        small_notes(app, notes.into_iter().chain(limit).collect(), on_air)
+    };
+    if let Some(corner) = corner {
         tile = tile.top_left(corner);
     }
     if full {
@@ -1721,12 +1735,9 @@ fn stage_tile(
         } else {
             (Icon::Maximize, backcord_iced_kit::i18n::tr("Full screen"))
         };
-        corner_buttons.push(tile::glass_button(
-            glass,
-            icon,
-            label,
-            Message::Call(Event::Full(!full)),
-        ));
+        // Left of the others, which stay under the pointer as it comes.
+        let whole = Message::Call(Event::Full(!full));
+        corner_buttons.insert(0, tile::glass_button(glass, icon, label, whole));
     }
     // The large tile's full screen are under the call's own controls, which
     // offer the same.
@@ -1756,7 +1767,7 @@ fn stage_tile(
     }
     if !matches!(on_press, Message::Nothing) {
         let named = match slot {
-            Slot::OwnScreen => backcord_iced_kit::i18n::tr("Your screen").to_owned(),
+            Slot::OwnScreen => own_name(voice).to_owned(),
             Slot::Stream(index) | Slot::Person(index) => on_stage(voice)[index].user.clone(),
         };
         tile = tile.named(named, theme.text);
@@ -1774,11 +1785,13 @@ const REDUCED: &str = "Reduced quality";
 
 /// A tile's notices, each in the danger's colour on the glass, and under
 /// them, in white, what limits the live screen and its size, frame rate and
-/// codec, in its top left corner.
+/// codec, in its top left corner; `beside` one another, as few lines as they
+/// take, over the drawing tools.
 fn tile_notes<'a>(
     app: &App,
     notes: Vec<String>,
     said: Vec<String>,
+    beside: bool,
 ) -> Option<Element<'a, Message>> {
     if notes.is_empty() && said.is_empty() {
         return None;
@@ -1798,7 +1811,46 @@ fn tile_notes<'a>(
         .into_iter()
         .map(|note| glass(note, warning))
         .chain(said.into_iter().map(|line| glass(line, Color::WHITE)));
+    if beside {
+        return Some(
+            iced::widget::Row::with_children(lines)
+                .spacing(4)
+                .wrap()
+                .vertical_spacing(4)
+                .into(),
+        );
+    }
     Some(iced::widget::Column::with_children(lines).spacing(4).into())
+}
+
+/// On a tile too small for its notes: a sign that says them under the
+/// pointer, and what viewers get in place of the whole of it.
+fn small_notes<'a>(
+    app: &'a App,
+    notes: Vec<String>,
+    on_air: Option<String>,
+) -> Option<Element<'a, Message>> {
+    let sign = (!notes.is_empty()).then(|| -> Element<'a, Message> {
+        let glyph = app.look().glyph(Icon::TriangleAlert, 14, app.theme.danger);
+        let sign = container(glyph.boxed(22.0)).style(|_| crate::style::rounded(GLASS, 11));
+        let said = crate::controls::tip(&app.theme, notes.join("\n"));
+        iced::widget::tooltip(sign, said, iced::widget::tooltip::Position::Bottom)
+            .gap(4)
+            .into()
+    });
+    let on_air = on_air.and_then(|said| tile_notes(app, Vec::new(), vec![said], false));
+    let lines: Vec<Element<'a, Message>> = sign.into_iter().chain(on_air).collect();
+    (!lines.is_empty()).then(|| iced::widget::Column::with_children(lines).spacing(4).into())
+}
+
+/// What this account's own stream is called.
+pub fn own_name(voice: &voice::State) -> &'static str {
+    let sharing = voice.sharing.as_ref();
+    if sharing.is_some_and(|sharing| sharing.showing.board) {
+        backcord_iced_kit::i18n::tr("Your whiteboard")
+    } else {
+        backcord_iced_kit::i18n::tr("Your screen")
+    }
 }
 
 /// Whether the call offers sending emoji to everyone in it: a Discord

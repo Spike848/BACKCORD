@@ -1022,6 +1022,9 @@ async fn run_instance<P>(
                         window.pictures_at = pictures::due();
 
                         work::step(work::Step::Draw);
+                        // BACKCORD: when what this frame shows was drawn.
+                        let drawn_at = Instant::now();
+                        let mut shown = false;
                         let draw_span = debug::draw(id);
                         pictures::during(id, pictures::Phase::Draw, || {
                             interface.draw(
@@ -1063,10 +1066,19 @@ async fn run_instance<P>(
                             &mut window.surface,
                             window.state.viewport(),
                             window.state.background_color(),
-                            || window.raw.pre_present_notify(),
+                            || {
+                                shown = true;
+                                window.raw.pre_present_notify();
+                            },
                         ) {
                             Ok(()) => {
                                 present_span.finish();
+
+                                // BACKCORD: with a lost device it's fine
+                                // too, and shows nothing.
+                                if shown {
+                                    work::presented(id, drawn_at);
+                                }
                             }
                             Err(error) => match error {
                                 compositor::SurfaceError::OutOfMemory => {

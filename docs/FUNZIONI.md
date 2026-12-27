@@ -259,7 +259,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Leggi dopo** | Dal menu di una chat: resta in Da fare, nella posta in arrivo, e Continua la riapre al messaggio a cui eri arrivato. Resta su questo PC, cifrato. Spento di default. |
 | **Attività dai messaggi** | Dal menu di un messaggio nasce un'attività da spuntare in Da fare, dove ne scrivi anche di tue; quelle fatte scivolano in fondo. Restano su questo PC, cifrate. Spento di default. |
 | **Pagina delle bozze** | Tutti i messaggi iniziati e non inviati in un solo elenco, in Da fare: apri la chat o eliminali, con Annulla. Spento di default. |
-| **Aspettano te** | I messaggi diretti a cui non hai ancora risposto, chi aspetta da più tempo per primo, in Da fare; Non serve rispondere ne toglie uno. Spento di default. |
+| **In attesa di te** | I messaggi diretti a cui non hai ancora risposto, chi aspetta da più tempo per primo, in Da fare; Non serve rispondere ne toglie uno. Spento di default. |
 | **Ricerche salvate** | La stella accanto a una ricerca la tiene in cima al riquadro di ricerca di quel server o di quella chat, con il nome che le dai. |
 | **Menzioni recenti** | Ritrova chi ti ha menzionato; Segna come non letto e link ai messaggi. |
 | **Schede degli inviti** | Gli inviti nei messaggi diventano schede: entri con un clic. |
@@ -288,7 +288,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Metti in pausa la diretta** | Un pulsante nella chiamata, nel menu della diretta e una scorciatoia: chi guarda vede un'immagine ferma, tua o con il segno di pausa, e niente del tuo schermo. Si ferma anche l'audio della diretta, o no se preferisci. |
 | **Disegna sulla diretta** | Un pulsante nella chiamata e una scorciatoia: disegni sulla tua diretta mentre parli, con penna, linee, frecce, riquadri, gomma e colori, e chi guarda lo vede su qualsiasi client. I tratti svaniscono dopo 5 secondi, o restano finché non li cancelli. |
 | **Ingrandisci per chi guarda** | Dal menu della diretta: la rotella e il trascinamento sulla tua diretta scelgono la parte che chi guarda vede, fino a 4 volte più grande, con un movimento fluido. |
-| **Lavagna** | Nella scheda Dispositivi di Vai in diretta: una lavagna su cui disegni solo tu e che tutti nella chiamata vedono, da qualsiasi client. Penna, forme, gomma, colori, annulla e ripeti, più pagine e Salva come immagine. Le pagine restano solo in memoria. |
+| **Lavagna** | Nella scheda Dispositivi di Vai in diretta: una lavagna su cui disegni solo tu e che tutti nella chiamata vedono, da qualsiasi client. Penna, forme, gomma, colori, annulla e ripeti (anche Ctrl+Z e Ctrl+Y), più pagine e Salva come immagine. Le pagine restano solo in memoria. |
 | **Diretta di un file video** | Nella scheda Dispositivi di Vai in diretta, Un file video…: il file va in diretta al suo ritmo, in loop, con il suo audio. |
 | **Clip** | Salva gli ultimi secondi della chiamata, fino a 5 minuti, con la galleria delle clip. |
 | **Stage** | Pubblico, mano alzata, inviti a parlare e gestione da moderatore. |
@@ -671,7 +671,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Statistiche del canale** | Statistiche del canale nel menu di un canale: chi scrive di più e a che ore, dai messaggi già caricati. |
 | **Etichette colorate** | Assegna a un server, a un canale o a un DM un colore tuo dal suo menu, Etichetta colorata: un puntino sull'icona del server, il colore del nome per un canale o un DM. |
 | **Aree di lavoro** | Tre piccoli pulsanti in cima alla lista dei server, Giochi, Lavoro e Amici, o i nomi che dai tu: un clic mostra solo i server di quel gruppo, un altro clic li mostra tutti. Solo qui: su Discord non cambia niente. |
-| **Orari dei server** | Nasconde un server dalla lista dei server nelle ore e nei giorni che scegli, dal suo menu: il lavoro fuori dalla vista la sera, per esempio. Torna da solo. |
+| **Orari dei server** | Nasconde un server dalla lista dei server nelle ore e nei giorni che scegli, dal suo menu: per esempio quello del lavoro, la sera. Ricompare da solo. |
 | **Il mio ordine dei canali** | Trascina canali, canali vocali e categorie di un server in un ordine tuo, anche sotto un'altra categoria, dal menu del server. Lo vedi solo tu: su Discord non cambia niente, e un clic riporta l'ordine del server. |
 | **Cartella delle chat silenziose** | Mette i messaggi diretti silenziati, o senza messaggi da 30, 90 o 180 giorni, in una cartella in fondo alla lista. Un nuovo messaggio riporta fuori da solo quelli fermi. Niente viene chiuso o abbandonato. |
 | **Forum: prima i nuovi** | In un forum, i post nuovi e quelli con risposte che non hai letto vengono prima degli altri, e un pulsante Solo nuovi sopra i post mostra solo quelli. |

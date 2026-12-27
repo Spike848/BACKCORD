@@ -592,8 +592,8 @@ underlined. Under a dialog that takes the keys none fires.
   the oldest unread message.
 - Ctrl+I opens or closes the inbox; Ctrl+Shift+E, with it open, marks its top
   item read: the Unreads' first channel, or the Mentions' newest message.
-  Under the desktop's own title bar, which has no Inbox button, it opens at
-  the window's top right. Ctrl+P opens or closes the pins, Ctrl+U the member
+  Under the desktop's own title bar, which has no Inbox button, and in full
+  screen, it opens at the window's top right. Ctrl+P opens or closes the pins, Ctrl+U the member
   list.
 - Ctrl+E and Ctrl+S open or close the emoji and the sticker picker
   (Ctrl+G the GIFs, as before); Ctrl+Shift+U opens the file dialog to
@@ -624,6 +624,8 @@ underlined. Under a dialog that takes the keys none fires.
   them only then. Quick Reply's Ctrl+Up and Down (with Shift, to edit) and
   Quick Theme Switcher's Ctrl+Alt+T (with Shift, back) work while theirs
   are on too, unlisted there.
+- Ctrl+Z undoes and Ctrl+Shift+Z or Ctrl+Y redoes on the large whiteboard, or
+  with the pen out over this account's stream (`call::board::key`).
 - Ctrl+Enter answers a ringing call, with the microphone alone, from the
   composer too (`shortcuts::field_passes`); with Compose Mode on and
   something written, it sends that instead.

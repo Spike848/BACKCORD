@@ -554,7 +554,9 @@ pub fn menu_rows(app: &App, id: &str, server: bool) -> Vec<MenuRow> {
         }
         let own = kept(prefs, id).is_some();
         let mut rows = vec![MenuRow {
-            check: Check::Box(own),
+            // A tick, not a checkbox: those keep the menu open, over the
+            // list to drag.
+            check: if own { Check::Current } else { Check::None },
             ..MenuRow::new(
                 MenuAct::PlaceTools,
                 tr("My Channel Order"),

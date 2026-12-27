@@ -488,7 +488,7 @@ fn downloaded((session, month): (u64, u64)) -> String {
     ))
 }
 
-/// `bytes` as Settings shows a size: "512 MB", "1.5 GB".
+/// `bytes` as Settings shows a size: "40 KB", "512 MB", "1.5 GB".
 pub(super) fn size_text(bytes: u64) -> String {
     const MB: u64 = 1024 * 1024;
     if bytes >= 1024 * MB {
@@ -498,6 +498,8 @@ pub(super) fn size_text(bytes: u64) -> String {
         } else {
             format!("{}.{} GB", tenths / 10, tenths % 10)
         }
+    } else if (1..MB).contains(&bytes) {
+        format!("{} KB", bytes.div_ceil(1024))
     } else {
         format!("{} MB", bytes.div_ceil(MB))
     }
@@ -540,7 +542,9 @@ mod tests {
     #[test]
     fn sizes_read_as_settings_shows_them() {
         assert_eq!(super::size_text(0), "0 MB");
-        assert_eq!(super::size_text(1), "1 MB");
+        assert_eq!(super::size_text(1), "1 KB");
+        assert_eq!(super::size_text(300 * 1024), "300 KB");
+        assert_eq!(super::size_text(1024 * 1024), "1 MB");
         assert_eq!(super::size_text(512 * 1024 * 1024), "512 MB");
         assert_eq!(super::size_text(1024 * 1024 * 1024), "1 GB");
         assert_eq!(super::size_text(1536 * 1024 * 1024), "1.5 GB");

@@ -781,7 +781,7 @@ pub fn history(app: &App) -> Option<Column<'_, Message>> {
 fn card<'a>(app: &'a App, entry: &'a Entry) -> Element<'a, Message> {
     let theme = &app.theme;
     let twelve = app.layout.prefs.twelve_hour_clock;
-    let when = crate::place_menus::until(entry.at / 1000, twelve);
+    let when = crate::place_menus::sent(entry.at / 1000, twelve);
     let mut words = column![
         row![
             elide(entry.title.as_str())

@@ -5,16 +5,96 @@
 //! runs here. A button on the title bar, by the Inbox,
 //! or on the chat bar or the header turns it on and off; Extra Features
 //! say which and what it does.
+//!
+//! No screen or window is shared before the chats are hidden for real:
+//! [`App::share_hidden`] keeps the order to share it until each window of
+//! BACKCORD's that shows chats, the chat windows' and the accounts' too, has
+//! presented a frame drawn since they hid. One that hasn't after
+//! [`HELD_AFTER`], as under a game in full screen or with the graphics card
+//! busy, is left out of captures until it does, and the share goes on.
+//! Where captures can't leave a window out, or a window answers nothing, the
+//! share is called off after [`LIMIT`], and the window says so.
 
-use iced::Task;
+use std::time::{Duration, Instant};
 
-use crate::app::{App, Message};
+use backcord_core::{
+    application::Action,
+    stream_worker::{self, Source},
+    voice::Command,
+};
+use iced::{Task, window::Id};
+use iced_runtime::work;
+
+use crate::{
+    after,
+    app::{App, Message},
+    chatwin::Proof,
+};
+
+/// How long the windows have to hide their chats before a share is called off.
+const LIMIT: Duration = Duration::from_secs(2);
+/// How long a window has to show its chats hidden before captures leave it out.
+const HELD_AFTER: Duration = Duration::from_millis(400);
+/// How often one left out is looked at once nothing waits for it any more.
+const LOOK_LATER: Duration = Duration::from_secs(1);
+/// How often that's looked at meanwhile. Each look draws the windows again.
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
+/// How long after a window presented its frame the desktop surely shows it,
+/// rather than the one before.
+const SETTLES: Duration = Duration::from_millis(100);
+/// How long after the order to share a screen what the core says is surely
+/// of after it.
+const TOLD_BY: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug)]
 pub enum Event {
     Toggle,
     /// OBS or XSplit started or closed (`broadcasts`).
     Broadcasting(bool),
+    /// Time to see whether what waits may go on.
+    Look,
+    /// Time to see whether a window left out of captures may come back.
+    LookLater,
+    /// Whether captures leave that window out now, as asked.
+    HeldOut(Id, bool),
+}
+
+/// Whether captures leave a window out for what it may still show, whatever
+/// Blackout Stream says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Out {
+    No,
+    Asked,
+    Held,
+    /// They can't here.
+    Failed,
+}
+
+/// One of this BACKCORD's windows while the chats hide.
+struct Hiding {
+    window: Id,
+    /// When it was first seen to have presented them hidden.
+    drawn: Option<Instant>,
+    out: Out,
+}
+
+/// A screen, a window or a camera to share once the chats are hidden.
+struct Waits {
+    command: Command,
+    /// What was picked for it; none for what was picked last.
+    source: Option<Source>,
+    /// The call it was asked in.
+    room: Option<String>,
+    until: Instant,
+}
+
+/// Whoever told this window to hide its chats hears once they are.
+struct Answer {
+    /// The other end's [`StreamProof::turn`].
+    turn: u64,
+    /// The main window of another account, rather than a chat window's.
+    account: bool,
+    until: Instant,
 }
 
 /// Whether it's on, and whether this account was going live as the core
@@ -23,6 +103,31 @@ pub enum Event {
 pub struct StreamProof {
     pub active: bool,
     streaming: bool,
+    /// A screen waits to be shared: it's on already.
+    waits: Option<Waits>,
+    /// A screen was ordered shared then, and what the core says may still be
+    /// of before.
+    pub(crate) sent: Option<Instant>,
+    /// Instant Screenshare's order, given in the middle of a sync.
+    soon: Option<Command>,
+    /// Since when chats hide as they do now, while they do.
+    since: Option<Instant>,
+    /// Counts the times they were asked to, for the other windows to answer
+    /// the last one. Never one of another start's.
+    turn: u64,
+    /// When this window was last asked to hide them for a share.
+    asked: Option<Instant>,
+    /// Its windows, while they hide.
+    windows: Vec<Hiding>,
+    /// When every window was first known to show none, or to be out of
+    /// captures.
+    all_drawn: Option<Instant>,
+    answer: Option<Answer>,
+    /// An account's window: the main window's Stream Proof, while it's on.
+    lent: Option<Proof>,
+    /// A look is on its way, and one of those a second apart.
+    looking: bool,
+    looking_later: bool,
     /// Whether OBS or XSplit runs, as last looked; false while that's not
     /// asked for.
     broadcasting: bool,
@@ -67,6 +172,10 @@ impl App {
             Event::Toggle => {
                 let on = !self.stream_proof.active;
                 self.stream_proof.by_itself = false;
+                // Off by hand, it's off, whatever the main window shares.
+                if !on {
+                    self.stream_proof.lent = None;
+                }
                 self.set_stream_proof(on)
             }
             Event::Broadcasting(running) => {
@@ -77,24 +186,117 @@ impl App {
                 self.stream_proof.broadcasting = running;
                 self.follow(running)
             }
+            // The rest of it follows each message (`follow_covered`).
+            Event::Look => {
+                self.stream_proof.looking = false;
+                self.follow_stream()
+            }
+            Event::LookLater => {
+                self.stream_proof.looking_later = false;
+                Task::none()
+            }
+            Event::HeldOut(window, held) => {
+                let mut windows = self.stream_proof.windows.iter_mut();
+                if let Some(hiding) = windows.find(|hiding| hiding.window == window)
+                    && matches!(hiding.out, Out::Asked | Out::Held)
+                {
+                    hiding.out = if held { Out::Held } else { Out::Failed };
+                }
+                Task::none()
+            }
         }
     }
 
     /// Whether messages hide now: it's on, and Local Blur with it.
     pub fn stream_hidden(&self) -> bool {
         let prefs = &self.layout.prefs;
-        self.stream_proof.active
-            && prefs.stream_proof.unwrap_or(true)
-            && prefs.stream_proof_blur.unwrap_or(true)
+        self.stream_proof.lent.is_some_and(|lent| lent.blur)
+            || (self.stream_proof.active
+                && prefs.stream_proof.unwrap_or(true)
+                && prefs.stream_proof_blur.unwrap_or(true))
+    }
+
+    /// Whether anything keeps the chats from who watches this screen.
+    fn hides_chats(&self) -> bool {
+        self.stream_hidden() || self.capture_hidden()
     }
 
     /// A chat window: the main one says whether it's on, and how it hides.
-    pub(crate) fn told_stream_proof(&mut self, on: bool) -> Task<Message> {
+    /// It hears once the chats here are hidden.
+    pub(crate) fn told_stream_proof(&mut self, on: bool, turn: u64) -> Task<Message> {
         self.stream_proof.by_itself = false;
-        if self.stream_proof.active == on {
+        let told = if self.stream_proof.active == on {
             self.refresh_stream_proof()
         } else {
             self.set_stream_proof(on)
+        };
+        self.answer_later(on, turn, false);
+        told
+    }
+
+    /// An account's window: the main one shares this screen, or no longer
+    /// does. The person's own choice here stays as it is.
+    pub(crate) fn lent_stream_proof(&mut self, proof: Proof) -> Task<Message> {
+        self.stream_proof.lent = proof.active.then_some(proof);
+        self.close_panels();
+        let told = self.refresh_stream_proof();
+        self.answer_later(proof.active, proof.turn, true);
+        told
+    }
+
+    /// The same as this window starts: its first picture hides them already.
+    pub(crate) fn start_lent(&mut self, proof: Proof) {
+        self.stream_proof.lent = proof.active.then_some(proof);
+        self.stream_proof.since = self.hides_chats().then(Instant::now);
+        self.answer_later(proof.active, proof.turn, true);
+    }
+
+    fn answer_later(&mut self, on: bool, turn: u64, account: bool) {
+        self.stream_proof.asked = Some(Instant::now());
+        self.stream_proof.answer = on.then(|| Answer {
+            turn,
+            account,
+            until: Instant::now() + LIMIT,
+        });
+    }
+
+    /// What the chat windows and the accounts' windows are told.
+    pub(crate) fn proof_told(&self) -> Proof {
+        let prefs = &self.layout.prefs;
+        let lent = self.stream_proof.lent.is_some();
+        Proof {
+            active: self.stream_proof.active || lent,
+            offered: lent || prefs.stream_proof.unwrap_or(true),
+            blur: if lent {
+                self.stream_hidden()
+            } else {
+                prefs.stream_proof_blur.unwrap_or(true)
+            },
+            blackout: if lent {
+                self.capture_hidden()
+            } else {
+                prefs.stream_proof_blackout.unwrap_or(false)
+            },
+            turn: self.stream_proof.turn,
+        }
+    }
+
+    /// Whether the chats hide, for the accounts' windows.
+    pub(crate) fn proof_lent(&self) -> Proof {
+        Proof {
+            active: self.hides_chats(),
+            offered: true,
+            blur: self.stream_hidden(),
+            blackout: self.capture_hidden(),
+            turn: self.stream_proof.turn,
+        }
+    }
+
+    /// Neither panel hides its messages one by one.
+    fn close_panels(&mut self) {
+        if self.stream_hidden() {
+            self.missed = None;
+            crate::media_wall::wall_sync(self);
         }
     }
 
@@ -110,11 +312,7 @@ impl App {
                 .revealed
                 .retain(|key| !key.ends_with("/stream"));
         }
-        // Neither panel hides its messages one by one.
-        if self.stream_hidden() {
-            self.missed = None;
-            crate::media_wall::wall_sync(self);
-        }
+        self.close_panels();
         self.refresh_stream_proof()
     }
 
@@ -134,6 +332,19 @@ impl App {
             }
         }
         let hidden = self.capture_hidden();
+        let hides = self.hides_chats();
+        let proof = &mut self.stream_proof;
+        proof.since = hides.then(Instant::now);
+        proof.all_drawn = None;
+        if hides {
+            proof.turn = next_turn(proof.turn);
+            // One left out stays so until it draws again.
+            for hiding in &mut proof.windows {
+                hiding.drawn = None;
+            }
+        } else {
+            proof.windows.clear();
+        }
         // LarpCord shows the real profiles while it's on, but for the
         // email and phone.
         let larpcord = crate::larpcord::refresh(self);
@@ -141,27 +352,34 @@ impl App {
         self.dirty = true;
         // Every window that shows what BACKCORD does; the game overlay's is
         // always left out.
-        let windows = [
-            self.shell.window,
-            self.playback.pip.as_ref().map(|pip| pip.id),
-        ];
-        let popouts = self.call.popouts.iter().map(|popout| popout.id);
-        let capture = Task::batch(windows.into_iter().flatten().chain(popouts).map(|id| {
-            iced::window::run(id, move |window| {
-                crate::desktop::desktop().hide_from_capture(window, hidden);
-            })
-            .discard()
-        }));
+        let windows = self.own_windows().into_iter();
+        let capture = Task::batch(windows.map(|id| leave_out(id, hidden || self.held_out(id))));
         Task::batch([capture, larpcord, self.ask()])
+    }
+
+    /// The main window, Picture in Picture's and those popped out of a call.
+    fn own_windows(&self) -> Vec<Id> {
+        let pip = self.playback.pip.as_ref().map(|pip| pip.id);
+        let popouts = self.call.popouts.iter().map(|popout| popout.id);
+        let main = self.shell.window.into_iter();
+        main.chain(pip).chain(popouts).collect()
+    }
+
+    /// Whether captures leave that window out until it shows its chats hidden.
+    pub(crate) fn held_out(&self, window: Id) -> bool {
+        let mut windows = self.stream_proof.windows.iter();
+        windows
+            .any(|hiding| hiding.window == window && matches!(hiding.out, Out::Asked | Out::Held))
     }
 
     /// Whether captures leave BACKCORD's windows out now: it's on, and
     /// Blackout Stream with it.
     pub(crate) fn capture_hidden(&self) -> bool {
         let prefs = &self.layout.prefs;
-        self.stream_proof.active
-            && prefs.stream_proof.unwrap_or(true)
-            && prefs.stream_proof_blackout.unwrap_or(false)
+        self.stream_proof.lent.is_some_and(|lent| lent.blackout)
+            || (self.stream_proof.active
+                && prefs.stream_proof.unwrap_or(true)
+                && prefs.stream_proof_blackout.unwrap_or(false))
     }
 
     /// What `opened`, a window just asked for beside the main one, needs
@@ -179,14 +397,272 @@ impl App {
     }
 
     /// Auto Stream Proof: on as this account goes live, off as it stops
-    /// unless it was turned on by hand.
+    /// unless it was turned on by hand. A whiteboard or a video file shows
+    /// nothing of this window, so needs none.
     pub fn follow_stream(&mut self) -> Task<Message> {
-        let streaming = self.client.state().voice.sharing.is_some();
+        let sharing = self.client.state().voice.sharing.as_ref();
+        let live = sharing.is_some();
+        let apart = sharing.is_some_and(|sharing| sharing.showing.apart);
+        let proof = &mut self.stream_proof;
+        // A board still shown may wait for the screen's own dialog.
+        if !(live && apart) && proof.sent.is_some_and(|at| at.elapsed() >= TOLD_BY) {
+            proof.sent = None;
+        }
+        let streaming = proof.waits.is_some() || proof.sent.is_some() || (live && !apart);
         if streaming == self.stream_proof.streaming {
             return Task::none();
         }
         self.stream_proof.streaming = streaming;
         self.follow(streaming)
+    }
+
+    /// Goes live, or switches what's shared, with `command`: every order to
+    /// share passes here. At once with a whiteboard or a video file, or when
+    /// the person has nothing hide the chats; else they hide now, and it goes
+    /// once no window shows them (`follow_covered`). `source` is what was just
+    /// picked, or none for what was before. The last one asked for counts.
+    pub(crate) fn share_hidden(
+        &mut self,
+        command: Command,
+        source: Option<Source>,
+    ) -> Task<Message> {
+        let apart = source
+            .as_ref()
+            .map_or_else(stream_worker::picked_apart, Source::apart);
+        let waits = Waits {
+            command,
+            source,
+            room: self.client.state().voice.room.clone(),
+            until: Instant::now() + LIMIT,
+        };
+        if apart {
+            self.stream_proof.waits = None;
+            let follow = self.follow_stream();
+            return Task::batch([follow, self.share_now(waits, false)]);
+        }
+        self.stream_proof.waits = Some(waits);
+        let hides = self.follow_stream();
+        if self.hides_chats() {
+            // Asked again, also of windows that hid them before.
+            self.stream_proof.turn = next_turn(self.stream_proof.turn);
+            self.stream_proof.asked = Some(Instant::now());
+            self.stream_proof.all_drawn = None;
+            return hides;
+        }
+        let shares = match self.stream_proof.waits.take() {
+            Some(waits) => self.share_now(waits, true),
+            None => Task::none(),
+        };
+        Task::batch([hides, shares])
+    }
+
+    /// The same for what was picked last, after the message being taken in.
+    pub(crate) fn share_soon(&mut self, command: Command) {
+        self.stream_proof.soon = Some(command);
+    }
+
+    /// Lets go of a share still waiting for the chats to hide, if one is.
+    pub(crate) fn call_off_share(&mut self) -> Option<Task<Message>> {
+        self.stream_proof.waits.take()?;
+        Some(self.follow_stream())
+    }
+
+    /// What waits for the chats to hide, for the tests.
+    #[cfg(test)]
+    pub(crate) fn share_waits(&self) -> Option<&Command> {
+        self.stream_proof.waits.as_ref().map(|waits| &waits.command)
+    }
+
+    /// As if the windows had been asked to hide their chats long enough ago to
+    /// leave them out of captures, for the tests.
+    #[cfg(test)]
+    pub(crate) fn share_slow(&mut self) {
+        self.stream_proof.asked = Instant::now().checked_sub(HELD_AFTER);
+    }
+
+    /// As if what waits had waited as long as it may.
+    #[cfg(test)]
+    pub(crate) fn share_late(&mut self) {
+        if let Some(waits) = &mut self.stream_proof.waits {
+            waits.until = Instant::now();
+        }
+    }
+
+    fn share_now(&mut self, waits: Waits, screen: bool) -> Task<Message> {
+        let voice = &self.client.state().voice;
+        let live = voice.sharing.is_some();
+        let switches = matches!(waits.command, Command::SwitchLive);
+        // Its call or its stream ended meanwhile, or one began.
+        if voice.room != waits.room || live != switches {
+            return self.follow_stream();
+        }
+        if let Some(source) = waits.source {
+            // Only now: nothing else may share it before.
+            stream_worker::pick(source);
+            self.call.shared_before |= !switches;
+        }
+        if !switches {
+            crate::game_rules::going_live(self);
+        }
+        self.client.dispatch(Action::Voice(waits.command));
+        if !screen {
+            return Task::none();
+        }
+        self.stream_proof.sent = Some(Instant::now());
+        after(TOLD_BY + LOOK_AGAIN, Message::StreamProof(Event::Look))
+    }
+
+    /// After each message: shares what waited for the chats to hide once
+    /// they are, answers who asked this window to hide them, and lets
+    /// captures have a window back once it shows them hidden.
+    pub(crate) fn follow_covered(&mut self) -> Task<Message> {
+        let mut tasks = Vec::new();
+        if let Some(command) = self.stream_proof.soon.take() {
+            tasks.push(self.share_hidden(command, None));
+        }
+        tasks.push(self.follow_windows());
+        let proof = &self.stream_proof;
+        if proof.waits.is_some() || proof.answer.is_some() {
+            tasks.push(self.follow_waiting());
+        }
+        // Neither draws: what brings them back is a message.
+        let away = self.shell.minimized || self.shell.unseen;
+        let away = self.shell.window.filter(|_| away);
+        let proof = &mut self.stream_proof;
+        let mut held = proof
+            .windows
+            .iter()
+            .filter(|hiding| matches!(hiding.out, Out::Asked | Out::Held));
+        let comes_back = held.clone().any(|hiding| hiding.drawn.is_some());
+        let later = held.any(|hiding| Some(hiding.window) != away);
+        if proof.waits.is_some() || proof.answer.is_some() || comes_back {
+            if !proof.looking {
+                proof.looking = true;
+                tasks.push(after(LOOK_AGAIN, Message::StreamProof(Event::Look)));
+            }
+        } else if later && !proof.looking_later {
+            proof.looking_later = true;
+            tasks.push(after(LOOK_LATER, Message::StreamProof(Event::LookLater)));
+        }
+        Task::batch(tasks)
+    }
+
+    /// Notes when each window first shows its chats hidden. One that waits too
+    /// long for that, and the main window minimized, which draws nothing and
+    /// comes back with its last picture for an instant, are left out of
+    /// captures until they have drawn another.
+    fn follow_windows(&mut self) -> Task<Message> {
+        let Some(since) = self.stream_proof.since else {
+            return Task::none();
+        };
+        let windows = self.own_windows();
+        let hidden = self.capture_hidden();
+        let minimized = self.shell.window.filter(|_| self.shell.minimized);
+        let now = Instant::now();
+        let proof = &mut self.stream_proof;
+        let slow = (proof.waits.is_some() || proof.answer.is_some())
+            && proof
+                .asked
+                .is_some_and(|asked| now.duration_since(asked) >= HELD_AFTER);
+        proof
+            .windows
+            .retain(|hiding| windows.contains(&hiding.window));
+        for window in windows {
+            if !proof.windows.iter().any(|hiding| hiding.window == window) {
+                proof.windows.push(Hiding {
+                    window,
+                    drawn: None,
+                    out: Out::No,
+                });
+            }
+        }
+        let mut tasks = Vec::new();
+        for hiding in &mut proof.windows {
+            if hiding.drawn.is_none() && drawn_since(hiding.window, since) {
+                hiding.drawn = Some(now);
+            }
+            match (hiding.drawn, hiding.out) {
+                (None, Out::No) if slow || minimized == Some(hiding.window) => {
+                    hiding.out = Out::Asked;
+                    tasks.push(hold_out(hiding.window));
+                }
+                (Some(at), Out::Asked | Out::Held) if now.duration_since(at) >= SETTLES => {
+                    hiding.out = Out::No;
+                    tasks.push(leave_out(hiding.window, hidden));
+                }
+                _ => {}
+            }
+        }
+        Task::batch(tasks)
+    }
+
+    /// Whether captures show no chat in any of this BACKCORD's own windows.
+    fn own_covered(&self) -> bool {
+        let minimized = self.shell.window.filter(|_| self.shell.minimized);
+        let mut windows = self.stream_proof.windows.iter();
+        self.stream_proof.since.is_none()
+            || windows.all(|hiding| {
+                hiding.drawn.is_some()
+                    || hiding.out == Out::Held
+                    // Nothing of it shows, and nothing better can be done.
+                    || (hiding.out == Out::Failed && minimized == Some(hiding.window))
+            })
+    }
+
+    /// Whether leaving one of them out of captures wasn't tried yet, or its
+    /// answer is on its way: this thread was held up meanwhile.
+    fn still_tries(&self) -> bool {
+        let mut windows = self.stream_proof.windows.iter();
+        windows.any(|hiding| hiding.drawn.is_none() && matches!(hiding.out, Out::No | Out::Asked))
+    }
+
+    fn follow_waiting(&mut self) -> Task<Message> {
+        let turn = self.stream_proof.turn;
+        let drawn = self.own_covered()
+            && crate::chatwin::all_covered(turn)
+            && crate::account_lock::all_covered(self.client.root(), turn);
+        let now = Instant::now();
+        let hides = self.hides_chats();
+        let more = if self.still_tries() {
+            LIMIT
+        } else {
+            Duration::ZERO
+        };
+        // Once all hide, only the moment that takes to show is left.
+        let late = |until: Instant| !drawn && now >= until + more;
+        let proof = &mut self.stream_proof;
+        if !drawn {
+            proof.all_drawn = None;
+        }
+        let since = drawn.then(|| *proof.all_drawn.get_or_insert(now));
+        if let Some(answer) = proof.answer.take_if(|answer| drawn || late(answer.until))
+            && drawn
+        {
+            if answer.account {
+                crate::account_lock::say_covered(self.client.root(), answer.turn);
+            } else {
+                crate::chatwin::say_covered(answer.turn);
+            }
+        }
+        // Turned off by hand meanwhile, there's nothing to wait for.
+        let ready = !hides || since.is_some_and(|since| now.duration_since(since) >= SETTLES);
+        let proof = &mut self.stream_proof;
+        let Some(waits) = proof.waits.take_if(|waits| ready || late(waits.until)) else {
+            return Task::none();
+        };
+        let task = if ready {
+            self.share_now(waits, true)
+        } else {
+            tracing::warn!("a window didn't hide its chats in time: nothing is shared");
+            self.client.dispatch(Action::Notice(
+                backcord_iced_kit::i18n::tr(
+                    "Your screen wasn't shared: one of BACKCORD's windows didn't hide its chats in time. Bring BACKCORD's windows into view, or close them, and try again.",
+                )
+                .to_owned(),
+            ));
+            self.follow_stream()
+        };
+        Task::batch([task, self.sync()])
     }
 
     /// Whether something it follows goes on now: this account's stream, or
@@ -213,6 +689,35 @@ impl App {
         }
         Task::none()
     }
+}
+
+/// Whether what the window `id` shows was drawn after `since`.
+fn drawn_since(id: Id, since: Instant) -> bool {
+    work::presented_at(id).is_some_and(|drawn| drawn > since)
+}
+
+/// Has captures leave the window `id` out, or not.
+fn leave_out(id: Id, hidden: bool) -> Task<Message> {
+    iced::window::run(id, move |window| {
+        crate::desktop::desktop().hide_from_capture(window, hidden);
+    })
+    .discard()
+}
+
+/// The same until it shows its chats hidden; it's told whether they do.
+fn hold_out(window: Id) -> Task<Message> {
+    iced::window::run(window, |window| {
+        crate::desktop::desktop().hide_from_capture(window, true)
+    })
+    .map(move |held| Message::StreamProof(Event::HeldOut(window, held)))
+}
+
+/// The number after `last`, past any an earlier start gave.
+fn next_turn(last: u64) -> u64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |now| now.as_millis() as u64);
+    now.max(last + 1)
 }
 
 /// Whether it comes on while OBS or XSplit runs: only where chosen.

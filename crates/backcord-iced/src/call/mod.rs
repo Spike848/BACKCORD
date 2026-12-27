@@ -1442,11 +1442,7 @@ pub fn call_sync(app: &mut App) {
                 backcord_core::stream_worker::pick(backcord_core::stream_worker::Source::Screen);
             }
             let quality = crate::game_rules::offered(app);
-            crate::game_rules::going_live(app);
-            app.client
-                .dispatch(Action::Voice(backcord_core::voice::Command::GoLive(
-                    quality, false,
-                )));
+            app.share_soon(backcord_core::voice::Command::GoLive(quality, false));
         }
     }
     app.call.ready = ready;

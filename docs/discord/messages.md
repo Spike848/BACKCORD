@@ -1766,7 +1766,9 @@ in `mi1_on`), with a button for each list that's on. The core keeps them
 (`application/to_do.rs`), the window shows them (`inbox_to_do.rs`), and Discord
 hears of none of it. Stream Proof hides them with the messages, and Password
 Protect keeps its locked places, and their threads, out of every list. Only
-the rows near the view are built, and only their pictures loaded.
+the rows near the view are built, and only their pictures loaded. A chat put
+off or a task made from a menu is told of with a card, "Added to To do", whose
+Open goes to its list (`notices.rs`); none while To do is open.
 
 What can't be read from disk isn't taken for nothing: the list says so, and
 it's read again every minute until it can be. A change with no login to keep

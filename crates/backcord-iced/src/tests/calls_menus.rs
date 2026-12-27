@@ -342,9 +342,10 @@ fn a_stream_ended_while_switching_goes_live_anew() {
     let count = app.call.share_listing.expect("listing");
     let _ = crate::call::update(&mut app, listed(count));
     app.call.share.as_mut().expect("the window").switching = true;
-    app.call.shared_before = false;
     let _ = crate::call::update(&mut app, Event::Share(ShareEvent::Go));
-    assert!(app.call.shared_before, "it went live");
+    let goes = app.share_waits();
+    let live = matches!(goes, Some(backcord_core::voice::Command::GoLive(..)));
+    assert!(live, "it goes live once the chats are hidden");
     assert!(app.call.share.is_none());
 }
 

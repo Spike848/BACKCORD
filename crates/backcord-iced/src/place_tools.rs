@@ -423,8 +423,11 @@ pub fn rows(prefs: &Prefs, id: &str, server: bool) -> Vec<MenuRow> {
         });
     }
     if server && is_on(prefs, PlaceTools::ServerHours) {
+        let hidden = !text(prefs, &format!("{HOURS}{id}")).is_empty();
         rows.push(MenuRow {
-            check: Check::Box(!text(prefs, &format!("{HOURS}{id}")).is_empty()),
+            // A tick, not a checkbox, which would keep the menu open over
+            // the hours to choose.
+            check: if hidden { Check::Current } else { Check::None },
             ..MenuRow::new(
                 MenuAct::PlaceTools,
                 tr("Hide at Certain Hours"),

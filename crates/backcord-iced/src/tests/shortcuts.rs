@@ -269,6 +269,12 @@ fn ctrl_i_opens_the_inbox_ctrl_p_the_pins_and_ctrl_u_folds_the_members() {
         crate::window_bar::inbox_view(&app).is_some(),
         "it shows under the desktop's own title bar too"
     );
+    app.shell.full_screen = true;
+    assert!(
+        crate::window_bar::inbox_view(&app).is_some(),
+        "and in full screen"
+    );
+    app.shell.full_screen = false;
     press(&mut app, letter("i"), Modifiers::CTRL);
     assert!(app.inbox.is_none());
     // The preview's rooms have no pins of their own: as a Discord

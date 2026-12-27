@@ -103,7 +103,7 @@ pub mod look_extras_page;
 pub mod look_plugins;
 mod messages;
 pub mod mute_topics_page;
-mod notifications;
+pub(super) mod notifications;
 mod notify_plugins;
 pub mod outside_services_page;
 pub mod outside_window_page;
