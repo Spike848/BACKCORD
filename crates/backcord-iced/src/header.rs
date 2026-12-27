@@ -25,6 +25,7 @@ use crate::{
     fonts::{MEDIUM, SEMIBOLD},
     looks::Status,
     markdown::{self, Body},
+    panel_windows::{Panel, with_menu},
     people::StatusInk,
     pictures::{Face, Icon},
     sidebar::room_icon,
@@ -202,7 +203,8 @@ pub fn header(state: &AppState, was: &Header, link: u32) -> Header {
 }
 
 /// Whether the member list shows: beside the timeline or, with no room for
-/// both, over it once its button here opens it.
+/// both, over it once its button here opens it. Not in a window of its own
+/// (`panel_windows::members_listed`).
 pub fn members_shown(app: &App) -> bool {
     // A minimized window has no width: the list stays as it was, rather than
     // go and be asked for again as the window comes back.
@@ -216,7 +218,8 @@ pub fn members_shown(app: &App) -> bool {
     app.header.members_available
         && open
         && !crate::thread::aside_shown(app)
-        && !crate::search::search_shown(app)
+        && !crate::search::beside(app)
+        && !app.panels.is_out(crate::panel_windows::Panel::Members)
 }
 
 /// Discord's small round dot between a name and its topic, with room
@@ -654,17 +657,25 @@ fn placed_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> (Vec<Element<'a, Message>>, f
     if let Some(signal) = header_signal(ctx) {
         buttons.push(signal);
     }
+    // Lit too while it's in a window of its own, which a press brings
+    // forward; a right press has the panel's menu.
+    let out = ctx.open.out;
+    let listed = shown || out.members;
+    if header.members_available && !header.direct {
+        buttons.push(with_menu(
+            header_icon_button(
+                ctx,
+                Icon::Users,
+                members,
+                Message::Members(crate::members::Event::Toggle),
+                listed,
+            ),
+            Panel::Members,
+        ));
+    }
     let mut push = |icon, label, message, lit| {
         buttons.push(header_icon_button(ctx, icon, label, message, lit));
     };
-    if header.members_available && !header.direct {
-        push(
-            Icon::Users,
-            members,
-            Message::Members(crate::members::Event::Toggle),
-            shown,
-        );
-    }
     // A thread's, after its member list, as in Discord's toolbar.
     if header.thread {
         push(
@@ -675,6 +686,7 @@ fn placed_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> (Vec<Element<'a, Message>>, f
         );
     }
     if header.profile_available
+        && !out.profile
         && crate::conversation::side_alone(ctx.look.window.width, ctx.layout)
     {
         // No room for the panel beside the chat: the profile in full.
@@ -686,20 +698,25 @@ fn placed_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> (Vec<Element<'a, Message>>, f
         );
     } else if header.profile_available {
         let open = ctx.state.profile_panel;
-        let label = if open {
+        let label = if open && !out.profile {
             backcord_iced_kit::i18n::tr("Hide profile")
         } else {
             backcord_iced_kit::i18n::tr("Show profile")
         };
-        push(
-            Icon::User,
-            label,
-            Message::Profile(crate::profile::Event::TogglePanel),
-            open,
-        );
+        buttons.push(with_menu(
+            header_icon_button(
+                ctx,
+                Icon::User,
+                label,
+                Message::Profile(crate::profile::Event::TogglePanel),
+                open,
+            ),
+            Panel::Profile,
+        ));
     }
     if header.members_available && header.direct {
-        buttons.push(members_toggle(ctx, members, shown));
+        let toggle = members_toggle(ctx, members, listed);
+        buttons.push(with_menu(toggle, Panel::Members));
     }
     let counted =
         !header.members_available && !header.profile_available && !header.members.is_empty();

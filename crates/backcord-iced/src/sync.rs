@@ -838,6 +838,7 @@ impl App {
         crate::call::call_sync(self);
         tasks.push(crate::call::popout::popout_sync(self));
         tasks.push(crate::pip::sync(self));
+        tasks.push(crate::panel_windows::sync(self));
         tasks.push(crate::playback::clip_sync(self));
         tasks.push(crate::overlay::sync(self));
         {
@@ -1044,7 +1045,9 @@ impl App {
     /// DM's list shows as a server channel's does.
     fn roster_source(&self) -> Option<Arc<Vec<backcord_core::chat::ChatMember>>> {
         match &self.client.state().members {
-            Some(Ok(members)) if crate::header::members_shown(self) => Some(members.clone()),
+            Some(Ok(members)) if crate::panel_windows::members_listed(self) => {
+                Some(members.clone())
+            }
             _ => None,
         }
     }

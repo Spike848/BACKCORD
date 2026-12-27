@@ -925,7 +925,7 @@ fn attach_aside(app: &App) -> Task<Message> {
 /// New Thread form.
 pub fn aside_shown(app: &App) -> bool {
     (app.aside.is_some() || app.client.state().new_thread().is_some())
-        && !crate::search::search_shown(app)
+        && !crate::search::beside(app)
 }
 
 /// The panel's width, as dragged and kept, or the chat's whole column

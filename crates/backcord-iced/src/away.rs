@@ -39,12 +39,17 @@ pub enum Event {
     Used,
     /// Trim Memory When Away's timer.
     Trim,
+    /// The time to let go of what wasn't used for an hour
+    /// (`sleep_parts.rs`).
+    Rest,
 }
 
 /// Whether Discord heard nobody is using BACKCORD.
 #[derive(Default)]
 pub struct Away {
     pub inactive: bool,
+    /// The timer of [`Event::Rest`] runs.
+    pub look_due: bool,
 }
 
 /// Whether a window event is input Discord's web client counts as someone
@@ -66,26 +71,33 @@ pub fn watch_away() -> Task<Message> {
     crate::after(QUIET, Message::Away(Event::Check))
 }
 
+/// How long nobody has used it.
+pub(crate) fn quiet() -> Duration {
+    Duration::from_millis(now_ms().saturating_sub(LAST_USE.load(Ordering::Relaxed)))
+}
+
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Check if app.away.inactive => Task::none(),
         Event::Check => {
-            let quiet =
-                Duration::from_millis(now_ms().saturating_sub(LAST_USE.load(Ordering::Relaxed)));
+            let look = crate::sleep_parts::watch(app);
+            let quiet = quiet();
             if quiet < QUIET {
-                return crate::after(QUIET - quiet, Message::Away(Event::Check));
+                let check = crate::after(QUIET - quiet, Message::Away(Event::Check));
+                return Task::batch([look, check]);
             }
             app.away.inactive = true;
             tell_away(app);
             // Trim Memory When Away, once it has been quiet long enough.
             if app.layout.prefs.trim_memory == Some(true) {
-                return crate::after(TRIM_AFTER - QUIET, Message::Away(Event::Trim));
+                let trim = crate::after(TRIM_AFTER - QUIET, Message::Away(Event::Trim));
+                return Task::batch([look, trim]);
             }
-            Task::none()
+            look
         }
+        Event::Rest => crate::sleep_parts::rest(app),
         Event::Trim => {
-            let quiet =
-                Duration::from_millis(now_ms().saturating_sub(LAST_USE.load(Ordering::Relaxed)));
+            let quiet = quiet();
             if app.away.inactive
                 && quiet >= TRIM_AFTER
                 && app.layout.prefs.trim_memory == Some(true)

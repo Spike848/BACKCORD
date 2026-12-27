@@ -16,6 +16,10 @@ moving picture had asked for.
   a move must ask for a redraw, as it must when nothing plays.
 - `src/lib.rs` `Action::Run`: what the closure asks for through
   `pictures::ask` redraws that window alone.
+- `src/lib.rs`: after a round of messages every window is drawn again, but
+  where each of them said which one shows it (`pictures::only`): then that one
+  alone, and any whose widgets were outdated. Their views are all built anew
+  as ever.
 - `src/lib.rs` `Control::ChangeFlow`: the loop sleeps until the earliest time
   any window asked for. Stock kept an earlier one that nothing waited for any
   more, and woke for it.

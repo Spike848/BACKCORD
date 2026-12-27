@@ -223,6 +223,8 @@ pub enum Icon {
     /// Where someone is online: the desktop app, a phone, the web, a VR
     /// headset (a console is [`Icon::Gamepad`]).
     Monitor,
+    /// A small window in front of another: open in a window of its own.
+    OwnWindow,
     Smartphone,
     Globe,
     VrHeadset,
@@ -614,6 +616,7 @@ impl Icon {
             Icon::GamepadOff => icon!("gamepad-off.svg"),
             Icon::Timestamp => icon!("calendar-clock.svg"),
             Icon::Monitor => icon!("monitor.svg"),
+            Icon::OwnWindow => icon!("own-window.svg"),
             Icon::Smartphone => icon!("smartphone.svg"),
             Icon::Globe => icon!("globe.svg"),
             Icon::VrHeadset => icon!("vr-headset.svg"),
@@ -1036,7 +1039,7 @@ fn blur(values: &mut [f32], side: usize, radius: usize) {
 impl Icon {
     /// Every icon but the linked services' logos, as Themes' Icons lists
     /// them to put a picture of one's own in place of.
-    pub const ALL: [Self; 225] = [
+    pub const ALL: [Self; 226] = [
         Self::Heart,
         Self::HeartFilled,
         Self::SkipBack,
@@ -1070,6 +1073,7 @@ impl Icon {
         Self::GamepadOff,
         Self::Timestamp,
         Self::Monitor,
+        Self::OwnWindow,
         Self::Smartphone,
         Self::Globe,
         Self::VrHeadset,

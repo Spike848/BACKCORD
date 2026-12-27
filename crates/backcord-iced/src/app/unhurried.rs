@@ -32,12 +32,14 @@ const UNSEEN_PAUSE: Duration = Duration::from_millis(500);
 
 static SEEN: Seen = Seen::new();
 
-/// Whether someone may be looking at the window: it's in front, and nothing
+/// Whether someone may be looking at the window: it, or a panel's own
+/// (`panel_windows`), is in front, and nothing
 /// hides it. Minimized, in the tray or behind other programs' windows it
 /// isn't, and each batch of what friends are up to would build and draw all
 /// of it.
 pub fn looked_at(app: &App) -> bool {
-    app.shell.focused && !(app.shell.unseen && !app.others_show())
+    (app.shell.focused || app.panels.focused().is_some())
+        && !(app.shell.unseen && !app.others_show())
 }
 
 /// What can be seen.

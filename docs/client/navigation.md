@@ -168,7 +168,8 @@ a double click unsets it. In a small window the member list shows narrower
 than it's kept, so the chat keeps 200 px (`members::fitted`); with no room
 for both (`conversation::side_alone`) it waits for its button in the header,
 then lies over the chat as a search's results do, until another conversation
-opens. Everything that
+opens. In a window of its own ([the window](window.md)) it fills that window,
+with no edge to drag. Everything that
 places itself by either panel reads `sidebar::width`, `members::fitted` or `conversation::navigation`,
 never the panels' own widths.
 

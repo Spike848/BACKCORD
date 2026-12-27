@@ -243,6 +243,19 @@ fn closing_to_the_tray_lets_go_of_the_microphone_settings_and_the_videos() {
 }
 
 #[test]
+fn the_trays_icon_is_made_once_after_the_window_opened() {
+    let (mut app, _folder) = preview();
+    with_tray(&mut app, true);
+    let _ = app.update(Message::Shell(Event::StartTray));
+    assert!(app.shell.tray.is_some(), "there already: it stays");
+    app.shell.tray_due = true;
+    let _ = app.quit();
+    assert!(!app.shell.tray_due, "none comes after quitting");
+    let _ = app.update(Message::Shell(Event::StartTray));
+    assert!(app.shell.tray.is_none());
+}
+
+#[test]
 fn closing_without_a_tray_or_with_close_to_tray_off_quits() {
     let (mut app, _folder) = preview();
     with_tray(&mut app, false);

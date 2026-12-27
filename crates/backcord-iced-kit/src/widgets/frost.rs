@@ -104,7 +104,17 @@ fn shown(kind: Kind) -> Option<(Arc<Glass>, Rectangle, Rectangle, Option<Color>)
                 Some((glass, crop, area, Some(veil)))
             })
         }
-        Kind::Area => None,
+        Kind::Area | Kind::Plain => None,
+    }
+}
+
+/// `kind`, but none in a window beside the main one: the glass is a copy of
+/// what the main window shows.
+fn here(kind: Kind) -> Kind {
+    if super::ghost::building() {
+        Kind::Plain
+    } else {
+        kind
     }
 }
 
@@ -117,6 +127,8 @@ enum Kind {
     Panel,
     /// No glass: the background itself, kept where it's drawn.
     Area,
+    /// No glass, and nothing kept ([`here`]).
+    Plain,
 }
 
 /// A panel with the glass under it, filling it, its corners cut round as
@@ -131,7 +143,7 @@ impl<'a, M> Frost<'a, M> {
     pub fn new(radius: [f32; 4], content: impl Into<Element<'a, M, Theme, Renderer>>) -> Self {
         Self {
             radius,
-            kind: Kind::Menu,
+            kind: here(Kind::Menu),
             content: content.into(),
         }
     }
@@ -139,7 +151,7 @@ impl<'a, M> Frost<'a, M> {
     /// A profile card with its own glass under it ([`set_profile_glass`]).
     pub fn profile(radius: [f32; 4], content: impl Into<Element<'a, M, Theme, Renderer>>) -> Self {
         Self {
-            kind: Kind::Profile,
+            kind: here(Kind::Profile),
             ..Self::new(radius, content)
         }
     }
@@ -148,7 +160,7 @@ impl<'a, M> Frost<'a, M> {
     /// it ([`set_panel_glass`]), the window's veil over that.
     pub fn panel(content: impl Into<Element<'a, M, Theme, Renderer>>) -> Self {
         Self {
-            kind: Kind::Panel,
+            kind: here(Kind::Panel),
             ..Self::new([0.0; 4], content)
         }
     }
@@ -157,7 +169,7 @@ impl<'a, M> Frost<'a, M> {
     /// glass. It draws no glass of its own.
     pub fn area(content: impl Into<Element<'a, M, Theme, Renderer>>) -> Self {
         Self {
-            kind: Kind::Area,
+            kind: here(Kind::Area),
             ..Self::new([0.0; 4], content)
         }
     }

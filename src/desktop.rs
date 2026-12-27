@@ -494,6 +494,16 @@ impl backcord_iced::Desktop for Shell {
         }
     }
 
+    #[cfg(windows)]
+    fn release_mouse(&self) {
+        crate::window_place::release_mouse();
+    }
+
+    #[cfg(windows)]
+    fn mouse_held(&self) -> bool {
+        crate::window_place::mouse_held()
+    }
+
     fn hide_from_capture(&self, window: &dyn backcord_iced::Window, hidden: bool) -> bool {
         #[cfg(windows)]
         if let Some(window) = win32(window) {

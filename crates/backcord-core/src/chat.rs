@@ -1723,6 +1723,9 @@ pub enum DiscordCommand {
     /// Adds what the Discord side's memory is taken by to the sheet, each
     /// part when it's worked out; no event follows. See [`crate::held`].
     Weigh(crate::held::Sheet),
+    /// Lets go of the messages' previews nothing used for this long, which
+    /// come from the disk again; no event follows.
+    RestPreviews(std::time::Duration),
     /// A Discord wishlist by its id; [`Event::Wishlist`] follows.
     Wishlist {
         id: String,
@@ -2672,7 +2675,9 @@ pub(crate) async fn run_once(
                         break;
                     }
                     // Nothing is held for an account that isn't linked.
-                    Command::Discord(DiscordCommand::Weigh(_)) if discord.is_none() => {}
+                    Command::Discord(
+                        DiscordCommand::Weigh(_) | DiscordCommand::RestPreviews(_),
+                    ) if discord.is_none() => {}
                     command => match discord.as_mut() {
                         Some(discord) => discord.command(command, &events),
                         None => crate::discord_text::without(

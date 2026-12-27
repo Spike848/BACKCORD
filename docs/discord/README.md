@@ -880,9 +880,13 @@ from when that connect began:
 `startup: window … ms | cached snapshot shown … | gateway connect … | hello … |
 READY … ms (… KB wire, … KB json, N of M servers partial) | first snapshot
 published …` (`startup.rs`). A start logs another, once both happened:
-`startup: settings … ms | window … | first frame … | chat shown …`: when the
-window had read its settings and could be made, when it opened and first drew,
-and when the open chat first had messages, from the disk or from Discord.
+`startup: settings … ms | fonts … | graphics … | window … | first frame … |
+presented … | session restored … | chat shown …`: when the window had read its
+settings and could be made, when the threads that read the fonts and make the
+graphics card's device and pipelines were done (`-` on the processor), when the
+window opened, began its first frame and handed it to the screen, when the
+account as last saved went to it, and when the open chat first had messages,
+from the disk or from Discord. A start that shows no chat logs none.
 An account's HTTP client is made beside reading its saved files, at the start
 and when switching account (`Discord::start`). A first start, with no
 build number kept, reads Discord's page and its update server at once before

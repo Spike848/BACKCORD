@@ -128,6 +128,10 @@ pub struct Open {
     /// conversation.
     pub members: bool,
     pub aside: bool,
+    /// The panels out in windows of their own, and whether the view being
+    /// made is one of theirs: it fills its window, under its bar.
+    pub out: crate::panel_windows::Out,
+    pub apart: bool,
 }
 
 /// What a screen asks of the root, after its update: the whole list of

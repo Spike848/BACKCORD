@@ -5,7 +5,7 @@
 //! requests, the profile's mutual friends, Active Now and who reacted all
 //! draw their people with these.
 
-use std::{borrow::Cow, cell::RefCell, collections::HashMap};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, time::Instant};
 
 use backcord_core::{application::AppState, chat::ChatRoom};
 use iced::{
@@ -341,15 +341,24 @@ impl<'a> crate::ctx::Ctx<'a> {
     }
 }
 
-// With the bytes they take together.
+/// The styled names drawn, each with when it was last, and their bytes.
+type Styled = (HashMap<String, (crate::paint::NamePicture, Instant)>, usize);
+
 thread_local! {
-    static STYLED: RefCell<(HashMap<String, crate::paint::NamePicture>, usize)> =
+    static STYLED: RefCell<Styled> =
         RefCell::new((HashMap::new(), 0));
 }
 
 /// The bytes of the styled names kept, and how many there are.
 pub fn styled_held() -> (usize, usize) {
     STYLED.with_borrow(|(kept, bytes)| (*bytes, kept.len()))
+}
+
+/// The styled names not drawn for `unused` before the last one was go.
+pub fn rest_styled(unused: std::time::Duration) {
+    STYLED.with_borrow_mut(|(kept, bytes)| {
+        crate::sleep_parts::unused_go(kept, unused, |name| *bytes -= name.bytes());
+    });
 }
 
 /// `name` painted in `style` at `size`, at `opacity`: each painted once
@@ -379,9 +388,10 @@ fn styled_picture<'a>(
             }
             let picture = crate::paint::NamePicture::new(style, name, size, weight);
             *bytes += picture.bytes();
-            kept.insert(key.clone(), picture);
+            kept.insert(key.clone(), (picture, Instant::now()));
         }
-        let picture = &kept[&key];
+        let (picture, used) = kept.get_mut(&key).expect("just made");
+        *used = Instant::now();
         iced::widget::container(picture.view_faded(opacity))
             .clip(true)
             .into()

@@ -188,6 +188,11 @@ pub fn opens<'a>(
 }
 
 impl Shown {
+    /// Where it was clicked.
+    pub fn at(&self) -> Point {
+        self.at
+    }
+
     /// The card of `server`'s tag, clicked at `at`: Discord is asked first,
     /// so a card that failed before loads afresh.
     pub fn open(

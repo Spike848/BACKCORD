@@ -46,6 +46,10 @@ const RELEASE_AFTER: Duration = Duration::from_millis(500);
 /// of milliseconds for each language, which the first frame waited for.
 const SPELLER_AFTER: Duration = Duration::from_millis(400);
 
+/// How long after the window opens the tray's icon is made: its pictures are
+/// drawn and Windows' taskbar is waited for, which the first frame did too.
+const TRAY_AFTER: Duration = Duration::from_millis(300);
+
 /// How this start of BACKCORD opens.
 pub struct Start {
     /// To the tray, with a saved session, as starting at sign-in does.
@@ -122,6 +126,8 @@ pub struct Shell {
     /// down from ([`App::fit_zoom`]), until the next size told.
     pub fitted_from: Option<(Size, f32)>,
     pub tray: Option<Box<dyn Tray>>,
+    /// The tray's icon is still to be made ([`App::start_tray`]).
+    pub tray_due: bool,
     /// The number last put on the taskbar's icon (`Desktop::taskbar_badge`).
     pub badge: Option<u64>,
     pub notifier: Option<Box<dyn Notifier>>,
@@ -210,6 +216,8 @@ pub enum Event {
     Release,
     /// The window has shown for a moment: its fields' speller is made.
     Speller,
+    /// A moment after the first window opened: the tray's icon is made.
+    StartTray,
     /// The zoom level's note is due to go.
     ZoomNoted(u64),
     /// An in-app notification's card was clicked, dismissed, or went.
@@ -277,6 +285,8 @@ pub struct Lost {
     pub focused: bool,
     pub pip: bool,
     pub popouts: Vec<LostPopout>,
+    /// The panels out in windows of their own.
+    pub panels: Vec<crate::panel_windows::Panel>,
 }
 
 /// A video popped out of the call as the GPU was lost: its key, whether it
@@ -377,6 +387,7 @@ impl App {
                     at: popout.at,
                 })
                 .collect(),
+            panels: self.panels.shown(),
         };
         let any = lost.main || lost.pip || !lost.popouts.is_empty() || self.overlay.id.is_some();
         let minimized = lost.minimized;
@@ -433,6 +444,9 @@ impl App {
         if lost.pip {
             opening.push(crate::pip::open(self));
         }
+        for panel in lost.panels {
+            opening.push(crate::panel_windows::open(self, panel));
+        }
         // The overlay comes back with it, as it's wanted.
         opening.push(self.sync());
         Task::batch(opening)
@@ -455,11 +469,13 @@ impl App {
     }
 
     /// Whether a window of BACKCORD's beside the main one is open: the
-    /// overlay, Picture in Picture, or a video popped out of the call.
+    /// overlay, Picture in Picture, a video popped out of the call, or a
+    /// panel's.
     pub fn others_show(&self) -> bool {
         (self.overlay.id.is_some() && !self.overlay.hidden)
             || self.playback.pip.is_some()
             || !self.call.popouts.is_empty()
+            || self.panels.any()
     }
 
     /// Starts the tray, notifications and listening for later starts, then
@@ -474,7 +490,7 @@ impl App {
         backcord_iced_kit::widgets::motion::set_screen_period(crate::video::screen_period());
         // A chat window has neither: they're the main window's.
         if !crate::chatwin::is_child() {
-            self.shell.tray = desktop.tray(tell.clone());
+            self.shell.tray_due = true;
             self.shell.notifier = desktop.notifier(self.client.root(), tell.clone());
         }
         let lost = tell.clone();
@@ -508,7 +524,10 @@ impl App {
         self.place_as_kept();
         let chat_window = crate::chatwin::start_child(self);
         crate::uploads::tidy_all();
-        self.show_tray();
+        // A start with a window makes the icon once it opened.
+        if start.background {
+            self.start_tray();
+        }
         // Once at start with the check on.
         if self.layout.prefs.checks_updates() {
             crate::updates::look_for_updates(self, true);
@@ -551,6 +570,10 @@ impl App {
                 crate::call::popout::pop_in(self, id)
             }
             Event::CloseRequested(id) if crate::pip::is_pip(self, id) => crate::pip::close(self),
+            Event::CloseRequested(id) if crate::panel_windows::is_panel(self, id) => {
+                let back = crate::panel_windows::closed(self, id);
+                Task::batch([window::close(id), back])
+            }
             Event::CloseRequested(id) if crate::overlay::is_overlay(self, id) => {
                 self.overlay = self.overlay.fresh();
                 window::close(id)
@@ -581,12 +604,16 @@ impl App {
                 };
                 if focused {
                     return Task::batch([
+                        crate::panel_windows::entered(self, None),
                         level,
                         self.system_changed(),
                         window::request_user_attention(id, None),
                     ]);
                 }
                 level
+            }
+            Event::Focused(id, focused) if crate::panel_windows::is_panel(self, id) => {
+                crate::panel_windows::focused(self, id, focused)
             }
             Event::Focused(id, focused) => crate::call::popout::focused(self, id, focused),
             Event::Closed(id) => {
@@ -600,10 +627,14 @@ impl App {
                 if crate::overlay::is_overlay(self, id) {
                     self.overlay = self.overlay.fresh();
                 }
-                Task::none()
+                crate::panel_windows::closed(self, id)
             }
             Event::Release => {
                 desktop::desktop().release_memory();
+                Task::none()
+            }
+            Event::StartTray => {
+                self.start_tray();
                 Task::none()
             }
             Event::Speller => {
@@ -655,6 +686,8 @@ impl App {
                 if self.shell.window != Some(id) {
                     if crate::pip::is_pip(self, id) {
                         crate::pip::rescaled(self, scale);
+                    } else if crate::panel_windows::is_panel(self, id) {
+                        crate::panel_windows::rescaled(self, id, scale);
                     } else {
                         crate::call::popout::rescaled(self, id, scale);
                     }
@@ -706,6 +739,9 @@ impl App {
             Event::ResizedIn(id, size) if crate::pip::is_pip(self, id) => {
                 crate::pip::resized(self, size);
                 Task::none()
+            }
+            Event::ResizedIn(id, size) if crate::panel_windows::is_panel(self, id) => {
+                crate::panel_windows::resized(self, id, size)
             }
             Event::ResizedIn(id, _) if crate::overlay::is_overlay(self, id) => Task::none(),
             // Another window's, closed by now.
@@ -1379,6 +1415,9 @@ impl App {
         if self.composer.spelling.speller().is_none() {
             tasks.push(after(SPELLER_AFTER, Message::Shell(Event::Speller)));
         }
+        if self.shell.tray_due {
+            tasks.push(after(TRAY_AFTER, Message::Shell(Event::StartTray)));
+        }
         // The call's videos show again.
         crate::call::stage::place_videos(self);
         Task::batch(tasks)
@@ -1413,6 +1452,8 @@ impl App {
     /// tray to show it, or with the setting off, quits.
     pub fn close_requested(&mut self) -> Task<Message> {
         crate::chatwin::closing(self);
+        // Closed as soon as it opened: it still goes to the tray.
+        self.start_tray();
         let to_tray = self.layout.prefs.close_to_tray.unwrap_or(true)
             && self
                 .shell
@@ -1481,6 +1522,8 @@ impl App {
         } else {
             crate::voice_note::out_of_sight(self)
         };
+        // The panels in windows of their own close with it.
+        let panels = crate::panel_windows::close_all(self);
         crate::widgets::ghost::forget();
         // Its web view is a window inside this one.
         crate::web_video::close(self);
@@ -1526,7 +1569,7 @@ impl App {
         self.win.pictures.forget();
         self.win.icons.forget();
         crate::picker::forget_made();
-        Task::batch([voice, settled])
+        Task::batch([voice, panels, settled])
     }
 
     /// Ends BACKCORD: the icon goes first, rather than when the desktop next
@@ -1536,6 +1579,7 @@ impl App {
         // next change is seen to.
         crate::call::mute_after_sleep(self);
         self.shell.tray = None;
+        self.shell.tray_due = false;
         // A ringing call's notification would stay up with nothing to answer.
         if let Some(notifier) = &self.shell.notifier {
             for room in self.shell.rung.drain(..) {
@@ -1555,6 +1599,17 @@ impl App {
             return leaving;
         }
         iced::exit()
+    }
+
+    /// Makes the tray's icon, once a start.
+    fn start_tray(&mut self) {
+        if !std::mem::take(&mut self.shell.tray_due) {
+            return;
+        }
+        if let Some(tell) = self.shell.tell.clone() {
+            self.shell.tray = desktop::desktop().tray(tell);
+            self.show_tray();
+        }
     }
 
     /// The tray icon's unread dot, for a mention or an unread DM as Discord
@@ -2118,6 +2173,9 @@ impl App {
         if crate::pip::is_pip(self, id) {
             return crate::pip::view(self);
         }
+        if crate::panel_windows::is_panel(self, id) {
+            return crate::panel_windows::view(self, id);
+        }
         if self.shell.window == Some(id) {
             let start = std::time::Instant::now();
             let view = self.view();
@@ -2143,6 +2201,9 @@ impl App {
         }
         if crate::pip::is_pip(self, id) {
             return crate::pip::title();
+        }
+        if let Some(title) = crate::panel_windows::title(self, id) {
+            return title;
         }
         if let Some(title) = crate::chatwin::title(self) {
             return title;

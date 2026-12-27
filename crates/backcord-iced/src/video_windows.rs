@@ -1,6 +1,7 @@
 //! Where the windows a video goes in alone were left (a stream or a camera
-//! popped out, Picture in Picture): the next of its kind opens there, at
-//! that size, on that monitor. Kept on Windows, which says where a window
+//! popped out, Picture in Picture), and those of the panels
+//! (`panel_windows`): the next of its kind opens there, at that size, on that
+//! monitor. Kept on Windows, which says where a window
 //! is, one place for each kind, with nothing of whose video it was.
 
 use iced::{Size, Task, window};
@@ -8,6 +9,7 @@ use iced::{Size, Task, window};
 use crate::{
     app::{App, Message},
     desktop,
+    panel_windows::Panel,
 };
 
 /// The key of [`Places`] in `layout.json`.
@@ -24,6 +26,23 @@ pub struct Places {
     pub popout: Option<Place>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pip: Option<Place>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub members: Option<Place>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<Place>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Place>,
+}
+
+impl Places {
+    /// Where the window of `panel` was.
+    pub fn of(self, panel: Panel) -> Option<Place> {
+        match panel {
+            Panel::Members => self.members,
+            Panel::Search => self.search,
+            Panel::Profile => self.profile,
+        }
+    }
 }
 
 /// A window's size in the desktop's own units, and its frame's top left
@@ -75,6 +94,13 @@ pub fn placed(app: &mut App, id: window::Id, position: [i32; 2]) {
         }
         popout.at = Some(position);
         places.popout = Some(place(popout.size));
+    } else if let Some((panel, size)) = app.panels.sized(id) {
+        let kept = match panel {
+            Panel::Members => &mut places.members,
+            Panel::Search => &mut places.search,
+            Panel::Profile => &mut places.profile,
+        };
+        *kept = Some(place(size));
     } else {
         return;
     }

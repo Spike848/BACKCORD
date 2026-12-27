@@ -1,4 +1,4 @@
-# Tutte le funzioni (736)
+# Tutte le funzioni (737)
 
 Ogni singola cosa che BACKCORD sa fare, nessuna esclusa. [Torna alla pagina principale](../README.md).
 
@@ -154,6 +154,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Anteprima ZIP** | La scheda di uno ZIP ha la freccia dei file di testo: elenca i file contenuti con le dimensioni, senza estrarre nulla. |
 | **Picture in Picture** | Un video in riproduzione in un messaggio ha un pulsante nei controlli che lo sposta in una finestrella sopra le altre app, che continua a suonare anche con BACKCORD ridotto a icona. |
 | **Video sull'altro schermo** | Su Windows, un video staccato dalla chiamata o in Picture in Picture si riapre dove l'avevi lasciato, con la sua dimensione; con due monitor un pulsante lo sposta sull'altro. |
+| **Pannelli in finestre separate** | L'elenco dei membri, i risultati della ricerca e il profilo accanto a un messaggio diretto si aprono in una finestra separata, col pulsante nel pannello o col tasto destro sul suo pulsante in alto, da portare su un altro schermo. Seguono il canale aperto, tengono posto e dimensione e tornano accanto alla chat quando chiudi la finestra. Chi è in un canale vocale si trascina dall'elenco ai canali. |
 | **Controllo link** | Controlla link segue ogni link redirect per redirect senza aprirlo e mostra dove porta davvero, con certificato e domini sosia. Segnala anche i rickroll. |
 | **Anteprima PDF** | La scheda di un PDF ha la freccia dei file di testo: mostra le prime tre pagine, disegnate su questo computer. |
 | **Colori dei ruoli ovunque** | Le menzioni nei messaggi e i nomi nei canali vocali e nei riquadri della chiamata prendono il colore del ruolo più alto, come i nomi in chat. |

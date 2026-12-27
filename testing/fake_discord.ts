@@ -1104,7 +1104,12 @@ function collectiblePicture(sku: string, animated: boolean): Uint8Array {
 // `deaf` or `channel_id`, null to disconnect them, changes the voice state
 // of someone in the server's voice, which VOICE_STATE_UPDATE says, and GET
 // /_control/voice-changes lists each. POST /_control/voice-reset puts Carol
-// and Dave back in the Lounge as they started. Moves answer with a rate
+// and Dave back in the Lounge as they started. POST /_control/voice-batch
+// with [{"user", "channel"}], a null channel out of voice, moves those people
+// and tells it in one VOICE_STATE_UPDATE_BATCH, whose real shape isn't known:
+// "voice_states" beside "guild_id", with ?servers in each of "guilds", and
+// with ?also each state alone after it too; with ?raw the body is the event.
+// Moves answer with a rate
 // limit's headers, 10 in each 10 seconds, and a 429 beyond them; POST
 // /_control/move-limit with {limit, window}, in seconds, sets another, and
 // GET says it, with how many moves it refused. POST /_control/voice-crowd
@@ -2896,7 +2901,7 @@ function dispatch(name: string, data: unknown) {
   for (const ws of sockets) if (ws.data.identified) send(ws, 0, data, name);
   for (const session of parked.values()) session.missed.push({ name, data });
   // Each move in voice may start or end a channel's session.
-  if (name === "VOICE_STATE_UPDATE") syncVoiceStarted();
+  if (name === "VOICE_STATE_UPDATE" || name === "VOICE_STATE_UPDATE_BATCH") syncVoiceStarted();
 }
 
 /** A role of "Server" as Discord sends it. */
@@ -14173,6 +14178,28 @@ const server = Bun.serve<SocketData>({
         moved(id, undefined, origin);
       });
       return new Response(`${count} people in Crowd\n`);
+    }
+    if (req.method === "POST" && path === "/_control/voice-batch") {
+      const query = new URL(req.url).searchParams;
+      const asked: any = await req.json().catch(() => []);
+      if (query.has("raw")) {
+        dispatch("VOICE_STATE_UPDATE_BATCH", asked);
+        return new Response("sent\n");
+      }
+      const states = [];
+      for (const { user, channel } of asked) {
+        const who = userById.get(user);
+        if (!who) return new Response(`nobody is ${user}\n`, { status: 404 });
+        const before = voice.get(user);
+        const session = before?.session ?? `voice-${who.username}`;
+        if (channel) voice.set(user, { self_mute: false, self_deaf: false, ...before, guild: GUILD, channel, session });
+        else voice.delete(user);
+        states.push({ ...wireVoiceState(user, voice.get(user)), session_id: session, member: memberIn(GUILD, who) });
+      }
+      const bare = states.map(({ guild_id: _, ...state }) => state);
+      dispatch("VOICE_STATE_UPDATE_BATCH", query.has("servers") ? { guilds: [{ id: GUILD, voice_states: bare }] } : { guild_id: GUILD, voice_states: bare });
+      if (query.has("also")) for (const state of states) dispatch("VOICE_STATE_UPDATE", state);
+      return new Response(`told of ${states.length} at once\n`);
     }
     if (req.method === "POST" && path === "/_control/voice-reset") {
       // Bob, Carol and Dave back in the Lounge as they started, after a

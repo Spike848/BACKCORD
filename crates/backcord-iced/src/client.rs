@@ -139,6 +139,15 @@ impl Client {
         }
     }
 
+    /// Has the backend let go of the messages' previews nothing used for
+    /// `unused`.
+    pub fn rest_previews(&self, unused: std::time::Duration) {
+        use backcord_core::chat::{Command, DiscordCommand};
+        if let Some(backend) = &self.backend {
+            drop(backend.send(Command::Discord(DiscordCommand::RestPreviews(unused))));
+        }
+    }
+
     /// The backend's runtime, for what runs beside the window.
     pub fn runtime(&self) -> &BackgroundRuntime {
         &self.runtime

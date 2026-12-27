@@ -319,6 +319,10 @@ impl App {
             Event::EffectTick(_) if !crate::profile::effects_play(self) => {
                 crate::profile::hold_effects(self)
             }
+            // In its own window it isn't hidden: that one comes forward.
+            Event::TogglePanel if self.panels.is_out(crate::panel_windows::Panel::Profile) => {
+                crate::panel_windows::open(self, crate::panel_windows::Panel::Profile)
+            }
             Event::ActivityMenu(privacy) => {
                 let mut rows = vec![crate::menus::MenuRow::new(
                     crate::menus::MenuAct::AllActivity,

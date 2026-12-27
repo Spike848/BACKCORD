@@ -710,7 +710,7 @@ impl App {
             Layer::RoleCard => state.role.is_some(),
             Layer::Selection => self.timeline.selection.is_some(),
             Layer::TagsMenu => self.forum_post.tags_menu || self.forum_post.sort_menu,
-            Layer::Search => crate::search::search_shown(self),
+            Layer::Search => crate::search::beside(self),
             Layer::Editing => self.composer.editing.is_some(),
             Layer::Compose => state.compose().is_some(),
             Layer::AsideForm => crate::thread::aside_shown(self) && state.new_thread().is_some(),
@@ -1134,6 +1134,10 @@ impl App {
             _ => None,
         };
         self.opening.escaped = named == Some(key::Named::Escape);
+        // With a panel's own window in front the keys are that one's.
+        if let Some(task) = crate::panel_windows::key(self, &key, named, modifiers) {
+            return task;
+        }
         let ctrl_c = modifiers.command() && key.as_ref() == keyboard::Key::Character("c");
         // A bio's selection copies over the layer it's in: one's own card
         // from the account panel takes the keys.
@@ -1518,6 +1522,42 @@ impl App {
                 Task::batch([read, crate::timeline::scroll::to_present(self)])
             }
         }
+    }
+
+    /// The cards open, the topmost first; not the full profile, which is a
+    /// dialog.
+    fn cards_open(&self) -> Vec<Layer> {
+        let over = self.cards.role_over;
+        [
+            Layer::TagCard,
+            Layer::ExpressionCard,
+            Layer::ServerCard,
+            if over { Layer::RoleCard } else { Layer::Card },
+            if over { Layer::Card } else { Layer::RoleCard },
+        ]
+        .into_iter()
+        .filter(|layer| match layer {
+            Layer::Card => self.profiles.card.is_some(),
+            layer => self.is_open(*layer),
+        })
+        .collect()
+    }
+
+    /// Closes the topmost card, as Escape does; none open, nothing.
+    pub fn shut_top_card(&mut self) -> Option<Task<Message>> {
+        let top = self.cards_open().first().copied()?;
+        Some(self.shut(top))
+    }
+
+    /// Closes every card, as a press outside them does: a note being written
+    /// on one is kept.
+    pub fn shut_cards(&mut self) -> Task<Message> {
+        let open = self.cards_open();
+        Task::batch(open.into_iter().map(|layer| match layer {
+            // Not through `update`: App Lock, shutting, takes no message.
+            Layer::Card => self.profile_event(crate::profile::Event::Close),
+            layer => self.shut(layer),
+        }))
     }
 
     /// Closes `layer` as Escape does.

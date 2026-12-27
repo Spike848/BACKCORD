@@ -82,6 +82,8 @@ impl App {
             open: crate::ctx::Open {
                 members: crate::header::members_shown(self),
                 aside: crate::thread::aside_shown(self),
+                out: self.panels.out(),
+                apart: false,
             },
         }
     }
@@ -272,7 +274,7 @@ impl App {
         // window's size, a zoom, the sidebar's edge or Focus View, which
         // sync nothing.
         if self.roster.members.is_none()
-            && crate::header::members_shown(self)
+            && crate::panel_windows::members_listed(self)
             && matches!(self.client.state().members, Some(Ok(_)))
         {
             self.show_roster(false);

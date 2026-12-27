@@ -32,9 +32,9 @@ use backcord_core::{
     chat,
 };
 use iced::{
-    Element, Length, Point, Task,
+    Alignment, Element, Length, Point, Task,
     advanced::{graphics::text::Version, image::Handle},
-    widget::{column, container, opaque, stack},
+    widget::{column, container, opaque, row, stack},
 };
 
 use crate::{
@@ -1053,21 +1053,34 @@ pub fn full_profile_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
     ]))
 }
 
+/// `panel` with the button that takes it to its own window at its top right,
+/// where it has no foot for one.
+fn with_button<'a>(ctx: crate::ctx::Ctx<'a>, panel: Element<'a, Message>) -> Element<'a, Message> {
+    let button = crate::panel_windows::button(ctx, crate::panel_windows::Panel::Profile);
+    match button {
+        Some(button) => stack![
+            panel,
+            container(button.below())
+                .align_right(Length::Fill)
+                .padding(8),
+        ]
+        .into(),
+        None => panel,
+    }
+}
+
 /// The profile docked beside a one-to-one DM, filling its height, with
 /// View Full Profile at its foot.
 pub fn profile_panel_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let shown = ctx.profiles.panel.as_ref()?;
     let theme = ctx.look.theme;
     if let Some(standing) = bump::standing(ctx, shown, ctx.profiles.panel_revealed.as_ref()) {
-        return Some(bump::panel(ctx, shown, standing));
+        return Some(with_button(ctx, bump::panel(ctx, shown, standing)));
     }
     // The Terminal theme's: plain lines, no decoration.
     if crate::terminal::on(theme) {
-        return Some(
-            scroll_view(crate::terminal::profile(ctx, shown, false))
-                .height(Length::Fill)
-                .into(),
-        );
+        let lines = scroll_view(crate::terminal::profile(ctx, shown, false)).height(Length::Fill);
+        return Some(with_button(ctx, lines.into()));
     }
     let inks = inks(ctx, &shown.look, Mode::Docked);
     // A frame worn lies inside the panel: the card narrows and drops for it.
@@ -1076,13 +1089,21 @@ pub fn profile_panel_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Me
     let body = crate::profile::body::profile_body(ctx, shown, Mode::Docked, width);
     let scroll = scroll_view(body).height(Length::Fill);
     let foot = container(
-        action(
-            theme,
-            backcord_iced_kit::i18n::tr("View Full Profile"),
-            Kind::Plain,
-            Some(Message::Profile(Event::Enlarge(None, true))),
-        )
-        .wide(PANEL_BUTTON),
+        row![
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("View Full Profile"),
+                Kind::Plain,
+                Some(Message::Profile(Event::Enlarge(None, true))),
+            )
+            .wide(PANEL_BUTTON)
+        ]
+        .push(crate::panel_windows::button(
+            ctx,
+            crate::panel_windows::Panel::Profile,
+        ))
+        .spacing(8)
+        .align_y(Alignment::Center),
     )
     .padding([0.0, 16.0])
     .height(PANEL_FOOT);
@@ -1412,6 +1433,7 @@ pub fn inks(ctx: crate::ctx::Ctx<'_>, look: &Look, mode: Mode) -> look::Inks {
 /// the chat, which a narrow window hasn't (the header opens it in full).
 pub fn panel_shown(app: &App) -> bool {
     app.header.profile_available
+        && !app.panels.is_out(crate::panel_windows::Panel::Profile)
         && app.profiles.panel.is_some()
         && !crate::conversation::side_alone(app.window.width, &app.layout)
 }

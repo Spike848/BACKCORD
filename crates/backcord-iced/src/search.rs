@@ -872,9 +872,24 @@ pub fn searching_messages(
         .map(|result| &result.found.message)
 }
 
-/// Whether the search's results show beside the conversation.
+/// Whether the search's results show, here or in their own window.
 pub fn search_shown(app: &App) -> bool {
     app.client.state().search_shown().is_some()
+}
+
+/// How wide the results are drawn: all of a window of their own.
+fn panel_width(cx: Ctx<'_>) -> f32 {
+    if cx.open.apart {
+        cx.look.window.width
+    } else {
+        width(cx.look.window.width, cx.layout)
+    }
+}
+
+/// Whether they show beside the conversation: not while they're in a window of
+/// their own (`panel_windows`).
+pub fn beside(app: &App) -> bool {
+    search_shown(app) && !app.panels.is_out(crate::panel_windows::Panel::Search)
 }
 
 /// Lets go of the result cards, laid out in the old theme's inks.
@@ -1214,7 +1229,10 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
     let head = column![
         container(
             row![
-                container(title).width(Length::Fill),
+                crate::panel_windows::with_menu(
+                    container(title).width(Length::Fill).into(),
+                    crate::panel_windows::Panel::Search,
+                ),
                 (!search.query.trim().is_empty()).then(|| {
                     let saved = state.bookmarks.to_do.saved(&search.place, &search.query);
                     let (place, query) = (search.place.clone(), search.query.trim().to_owned());
@@ -1222,6 +1240,8 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
                 }),
                 filters,
                 sort,
+                crate::panel_windows::button(cx, crate::panel_windows::Panel::Search)
+                    .map(|button| button.below()),
                 cx.look
                     .icon_button(
                         Icon::X,
@@ -1416,7 +1436,7 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
                 .height(Length::Fill)
                 .style(move |_| fill(ground)),
         ]
-        .width(width(cx.look.window.width, cx.layout))
+        .width(panel_width(cx))
         .height(Length::Fill)
         .into(),
     )
@@ -1479,7 +1499,7 @@ fn channel_heading<'a>(cx: Ctx<'a>, heading: &'a Heading, room: &str) -> Element
         .elided();
     // A thread's leaves room for its channel's chip.
     let most = if heading.parent.is_some() {
-        width(cx.look.window.width, cx.layout) * 0.6
+        panel_width(cx) * 0.6
     } else {
         f32::INFINITY
     };

@@ -161,6 +161,8 @@ pub fn shut(app: &mut App) -> Task<Message> {
     }
     crate::call::stage::place_videos(app);
     crate::playback::rest(app);
+    // The panels in windows of their own go, and come back with the rest.
+    let panels = crate::panel_windows::lock(app);
     // Nor is what was open drawn going once it's unlocked, or kept till then.
     crate::widgets::ghost::forget();
     // An Activity's question can't be read under the lock: it's refused.
@@ -188,7 +190,7 @@ pub fn shut(app: &mut App) -> Task<Message> {
         Some(left) if !app.lock.waiting => wait(app, left),
         _ => Task::none(),
     };
-    Task::batch([voice, waits, operation::focus(FIELD)])
+    Task::batch([voice, panels, waits, operation::focus(FIELD)])
 }
 
 /// Windows was locked, or the computer goes to sleep: it locks with them,
@@ -222,7 +224,8 @@ pub fn open(app: &mut App) -> Task<Message> {
     let reads = app.reads();
     app.client
         .dispatch(backcord_core::application::Action::Reading(reads));
-    Task::batch([app.sync(), crate::composer::refocus(app)])
+    let panels = crate::panel_windows::unlock(app);
+    Task::batch([app.sync(), panels, crate::composer::refocus(app)])
 }
 
 /// Whether `message` is let go while locked: what a person asks for that
@@ -259,6 +262,8 @@ pub fn refuses(message: &Message) -> bool {
         | Message::OpenPicker(..)
         | Message::Menu(_)
         | Message::PersonMenu(..)
+        | Message::PanelWindow(_)
+        | Message::InPanel(..)
         | Message::Combos(_)
         | Message::FirstSteps(_)
         | Message::Link(..)

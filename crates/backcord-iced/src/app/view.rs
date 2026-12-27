@@ -74,6 +74,57 @@ impl App {
         unseen(whole, self.shell.unseen)
     }
 
+    /// What's open in the panel's window `id`, over it: the cards and the
+    /// menu opened there, each as [`App::whole`] lays it.
+    pub fn layers_beside<'a>(
+        &'a self,
+        id: iced::window::Id,
+        ctx: crate::ctx::Ctx<'a>,
+    ) -> Vec<Element<'a, Message>> {
+        let mut layers = Vec::new();
+        if self.panels.cards_in(Some(id)) {
+            let (cards, profiles) = (&self.cards, &self.profiles);
+            let mut role = crate::info_cards::role_layers(cards, profiles, ctx);
+            if !self.cards.role_over
+                && let Some([behind, card]) = role.take()
+            {
+                layers.extend([behind, self.popup(L(Layer::RoleCard), card)]);
+            }
+            if let Some(card) = crate::profile::card_view(ctx) {
+                let close = Message::Profile(crate::profile::Event::Close);
+                layers.extend([outside(close, false), self.popup(L(Layer::Card), card)]);
+            }
+            if let Some([behind, card]) = role {
+                layers.extend([behind, self.popup(L(Layer::RoleCard), card)]);
+            }
+            if let Some([behind, card]) = crate::info_cards::server_layers(cards, profiles, ctx) {
+                layers.extend([behind, self.popup(L(Layer::ServerCard), card)]);
+            }
+            if let Some([behind, card]) = crate::info_cards::expression_layers(cards, profiles, ctx)
+            {
+                layers.extend([behind, self.popup(L(Layer::ExpressionCard), card)]);
+            }
+            if let Some(card) = self.win.tag_card.get().or(self.win.tag_card.leaving()) {
+                layers.extend(
+                    crate::tag_card::layers(card, ctx)
+                        .into_iter()
+                        .map(|layer| self.popup(L(Layer::TagCard), layer)),
+                );
+            }
+        }
+        if self.panels.menu_in(Some(id))
+            && let Some(menu) = self.win.menu.as_ref()
+            && let Some(menu) = crate::menus::view(menu, ctx)
+        {
+            let close = Message::Menu(crate::menus::Event::Close);
+            layers.extend([
+                backcord_iced_kit::controls::menu_outside(close),
+                shuts(menu, "menu", 0, Kind::Menu),
+            ]);
+        }
+        layers
+    }
+
     fn whole(&self) -> Element<'_, Message> {
         // Whatever this returns, what it no longer shows goes at its end.
         let _viewing = self.win.pictures.view();
@@ -269,7 +320,12 @@ impl App {
         // A role's card, under the card of someone on it; over the profile
         // it was opened from, with Clickable Roles.
         let mut role_over = None;
-        if let Some(role) = crate::info_cards::role_layers(&self.cards, &self.profiles, self.ctx())
+        // The cards opened in a panel's own window show there
+        // ([`App::layers_beside`]).
+        let cards_here = self.panels.cards_in(None);
+        if cards_here
+            && let Some(role) =
+                crate::info_cards::role_layers(&self.cards, &self.profiles, self.ctx())
         {
             if self.cards.role_over {
                 role_over = Some(role);
@@ -280,7 +336,7 @@ impl App {
                     .push(self.popup(L(Layer::RoleCard), card));
             }
         }
-        if let Some(card) = crate::profile::card_view(self.ctx()) {
+        if cards_here && let Some(card) = crate::profile::card_view(self.ctx()) {
             layers = layers
                 .push(outside(
                     Message::Profile(crate::profile::Event::Close),
@@ -413,22 +469,24 @@ impl App {
                 .push(self.popup(L(Layer::RoleCard), card));
         }
         // A mutual server's, over the profile that lists it.
-        if let Some([behind, card]) =
-            crate::info_cards::server_layers(&self.cards, &self.profiles, self.ctx())
+        if cards_here
+            && let Some([behind, card]) =
+                crate::info_cards::server_layers(&self.cards, &self.profiles, self.ctx())
         {
             layers = layers
                 .push(behind)
                 .push(self.popup(L(Layer::ServerCard), card));
         }
-        if let Some([behind, card]) =
-            crate::info_cards::expression_layers(&self.cards, &self.profiles, self.ctx())
+        if cards_here
+            && let Some([behind, card]) =
+                crate::info_cards::expression_layers(&self.cards, &self.profiles, self.ctx())
         {
             layers = layers
                 .push(behind)
                 .push(self.popup(L(Layer::ExpressionCard), card));
         }
         // A server tag's, over the profile or the messages it's on.
-        if let Some(card) = self.win.tag_card.get().or(self.win.tag_card.leaving()) {
+        if cards_here && let Some(card) = self.win.tag_card.get().or(self.win.tag_card.leaving()) {
             layers = layers.extend(
                 crate::tag_card::layers(card, self.ctx())
                     .into_iter()
@@ -520,6 +578,7 @@ impl App {
             .win
             .menu
             .as_ref()
+            .filter(|_| self.panels.menu_in(None))
             .and_then(|menu| crate::menus::view(menu, self.ctx()))
         {
             let menu = shuts(menu, "menu", 0, Kind::Menu);
@@ -697,6 +756,7 @@ impl App {
             layers.width(Length::Fill).height(Length::Fill),
             &self.pressed,
         )
+        .hears(self.panels.focused().is_none())
         .telling(self.keyed.is_some().then_some(Message::Nothing));
         // Fingers, and presses just beside a control.
         let content = crate::widgets::near::Near::new(content);

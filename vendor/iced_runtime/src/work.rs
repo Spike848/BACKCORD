@@ -52,14 +52,24 @@ pub struct Watch {
 
 thread_local! {
     static WATCH: Cell<Option<Watch>> = const { Cell::new(None) };
+    static FIRST: Cell<Option<fn()>> = const { Cell::new(None) };
     /// An entry for each window there was: a few bytes each.
     static PRESENTED: RefCell<Vec<(Id, Instant)>> =
         const { RefCell::new(Vec::new()) };
 }
 
+/// Has `then` called once, as this thread's next frame was handed to the
+/// screen: a client's first, to time its start.
+pub fn on_presented(then: fn()) {
+    FIRST.set(Some(then));
+}
+
 /// The `window`'s widgets, as they were at `drawn`, were handed to the
 /// screen. Not said of a frame the renderer dropped.
 pub fn presented(window: Id, drawn: Instant) {
+    if let Some(first) = FIRST.take() {
+        first();
+    }
     PRESENTED.with_borrow_mut(|all| {
         match all.iter_mut().find(|(id, _)| *id == window) {
             Some((_, last)) => *last = drawn,
@@ -122,6 +132,19 @@ mod tests {
         let second = first + std::time::Duration::from_secs(1);
         presented(one, second);
         assert_eq!(presented_at(one), Some(second));
+    }
+
+    #[test]
+    fn the_next_frame_presented_is_told_once() {
+        thread_local! {
+            static CALLED: Cell<u32> = const { Cell::new(0) };
+        }
+        on_presented(|| CALLED.set(CALLED.get() + 1));
+        assert_eq!(CALLED.get(), 0, "nothing presented yet");
+        for _ in 0..2 {
+            presented(Id::unique(), Instant::now());
+        }
+        assert_eq!(CALLED.get(), 1);
     }
 
     #[test]

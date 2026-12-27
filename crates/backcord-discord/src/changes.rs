@@ -4,12 +4,12 @@
 //! their route, and kinds (of messages, channels, components, relationships)
 //! newer than it. Settings' "What Discord changed" lists them.
 //!
-//! Only names and shapes are kept: an event's name, a route with every id
+//! Only names and shapes are kept: an event's name and its fields', a route with every id
 //! taken out, a status, an error code, a field's name and its JSON type.
 //! Never a value, an id, a person's name, a message or a token. It holds by
 //! construction: the fields and places are BACKCORD's own words, a route
-//! keeps only the words in [`ROUTE_WORDS`], an event's name only capitals, and a
-//! number only what's small enough to be a kind or a code ([`What::safe`]).
+//! keeps only the words in [`ROUTE_WORDS`], an event's name only capitals, a new
+//! event's fields only names in small letters ([`plain`]), and a number only what's small enough to be a kind or a code ([`What::safe`]).
 //!
 //! It asks Discord nothing and sends nothing. Whoever reads a payload calls
 //! here only once it failed to, so what works costs nothing; what fails costs
@@ -42,6 +42,10 @@ const MOST_KIND: u64 = 9_999;
 const MOST_CODE: u64 = 99_999_999;
 /// The error code of a body that isn't as Discord wants it.
 const INVALID_FORM_BODY: u64 = 50035;
+/// The most fields kept of a new event, and the most items looked at in each
+/// of its lists.
+const MOST_FIELDS: usize = 64;
+const MOST_ITEMS: usize = 16;
 
 /// A JSON value's type, or that it isn't there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -79,6 +83,89 @@ impl Shape {
             Self::List => "list",
             Self::Object => "object",
         }
+    }
+}
+
+/// A field of a new event, by its path in it (`voice_states[].user_id`), and
+/// its type: never what it holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Field {
+    path: String,
+    shape: Shape,
+}
+
+impl Field {
+    fn of(path: &str, value: &Value) -> Self {
+        Self {
+            path: path.to_owned(),
+            shape: Shape::of(Some(value)),
+        }
+    }
+
+    /// Whether it may be kept: each step is a field's name, or [`UNNAMED`].
+    fn safe(&self) -> bool {
+        self.path.split('.').count() <= 3
+            && self.path.split('.').all(|step| {
+                let name = step.strip_suffix("[]").unwrap_or(step);
+                step == "[]" || name == UNNAMED || plain(name)
+            })
+    }
+}
+
+/// Whether `name` reads as a field's, `like_this`: no id, code or token does.
+fn plain(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+}
+
+/// The fields of an event's `data`, two levels deep.
+fn shapes(data: &Value) -> Vec<Field> {
+    let mut found = Vec::new();
+    shapes_in(data, "", true, &mut found);
+    found
+}
+
+/// Adds the fields of `value`, which is at `path`, and those one level
+/// `deeper`.
+fn shapes_in(value: &Value, path: &str, deeper: bool, found: &mut Vec<Field>) {
+    match value {
+        Value::Object(fields) => {
+            // One with ids for names is a map, whose names may be anyone's.
+            let map = fields
+                .keys()
+                .any(|name| name.starts_with(|first: char| first.is_ascii_digit()));
+            for (name, inner) in fields.iter().take(MOST_FIELDS) {
+                let name = if !map && plain(name) { name } else { UNNAMED };
+                let path = if path.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{path}.{name}")
+                };
+                learn(found, Field::of(&path, inner));
+                if deeper {
+                    shapes_in(inner, &path, false, found);
+                }
+            }
+        }
+        Value::Array(items) => {
+            let path = format!("{path}[]");
+            for item in items.iter().take(MOST_ITEMS) {
+                learn(found, Field::of(&path, item));
+                if item.is_object() {
+                    shapes_in(item, &path, deeper, found);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Adds `field` to those `found`, once and while there's room.
+fn learn(found: &mut Vec<Field>, field: Field) {
+    if found.len() < MOST_FIELDS && !found.contains(&field) {
+        found.push(field);
     }
 }
 
@@ -208,6 +295,21 @@ pub struct Change {
     /// BACKCORD knew it; 0 until then.
     #[serde(default)]
     pub build: u64,
+    /// A new event's fields, all those seen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<Field>,
+}
+
+impl Change {
+    /// Its fields and their types, as code says them; empty for none.
+    pub fn fields_text(&self) -> String {
+        let fields: Vec<String> = self
+            .fields
+            .iter()
+            .map(|field| format!("{}: {}", field.path, field.shape.name()))
+            .collect();
+        fields.join(", ")
+    }
 }
 
 /// The file.
@@ -249,12 +351,37 @@ impl Book {
                 last: now,
                 count: 1,
                 build,
+                fields: Vec::new(),
             };
             self.changes.insert(what, change);
         }
+        self.touched();
+    }
+
+    /// Something changed: written now, or once [`EVERY`] has passed.
+    fn touched(&mut self) {
         self.dirty = true;
         if self.written.is_none_or(|at| at.elapsed() >= EVERY) {
             self.write();
+        }
+    }
+
+    /// Adds to a change what `fields` it came with.
+    fn shaped(&mut self, what: &What, fields: Vec<Field>) {
+        let Some(change) = self.changes.get_mut(what) else {
+            return;
+        };
+        let known = change.fields.len();
+        for field in fields.into_iter().filter(Field::safe) {
+            learn(&mut change.fields, field);
+        }
+        self.dirty |= change.fields.len() != known;
+    }
+
+    /// Lets go of a change BACKCORD follows now.
+    fn forget(&mut self, what: &What) {
+        if self.changes.remove(what).is_some() {
+            self.touched();
         }
     }
 
@@ -276,10 +403,14 @@ impl Book {
     /// Takes in what the file had, under what was seen meanwhile.
     fn take(&mut self, kept: Kept) {
         self.looked = self.looked.max(kept.looked);
-        for old in kept.changes {
-            if !old.what.safe() {
+        for mut old in kept.changes {
+            // One noted before BACKCORD knew it's of no use isn't new either.
+            let ignored = matches!(&old.what, What::Event(name) if ignored(name));
+            if !old.what.safe() || ignored {
                 continue;
             }
+            let fields = std::mem::take(&mut old.fields);
+            let what = old.what.clone();
             if let Some(change) = self.changes.get_mut(&old.what) {
                 change.first = change.first.min(old.first);
                 change.last = change.last.max(old.last);
@@ -290,6 +421,7 @@ impl Book {
             } else {
                 self.changes.insert(old.what.clone(), old);
             }
+            self.shaped(&what, fields);
         }
         // Once all are in, whichever order the file has them in.
         self.keep_newest(MOST);
@@ -426,9 +558,13 @@ pub fn report(version: &str, changes: &[Change]) -> String {
         crate::client::known_build_number()
     );
     for change in changes {
+        let fields = match change.fields_text() {
+            none if none.is_empty() => none,
+            fields => format!(" | fields {fields}"),
+        };
         let _ = writeln!(
             report,
-            "- {}: {} | {} to {}, {} times, build {}",
+            "- {}: {} | {} to {}, {} times, build {}{fields}",
             change.what.title(),
             change.what.detail(),
             day(change.first),
@@ -506,6 +642,9 @@ const IGNORED_EVENTS: &[&str] = &[
     "PRIVATE_CHANNEL_INTEGRATION_CREATE",
     "PRIVATE_CHANNEL_INTEGRATION_DELETE",
     "PRIVATE_CHANNEL_INTEGRATION_UPDATE",
+    // Undocumented; by its name, that a reaction's push notification went.
+    // The reaction itself comes as MESSAGE_REACTION_ADD.
+    "REACTION_NOTIFICATION_SENT",
     "RECENT_MENTION_DELETE",
     "SPEED_TEST_CREATE",
     "SPEED_TEST_DELETE",
@@ -529,13 +668,31 @@ const IGNORED_EVENTS: &[&str] = &[
     "VIRTUAL_CURRENCY_BALANCE_UPDATE",
 ];
 
+fn ignored(name: &str) -> bool {
+    IGNORED_EVENTS.contains(&name)
+}
+
 /// A gateway event BACKCORD doesn't handle came.
 pub fn event(name: &str) {
-    if IGNORED_EVENTS.contains(&name) {
+    event_with(name, &Value::Null);
+}
+
+/// The same, with its `data`, whose fields' names and types are kept.
+pub fn event_with(name: &str, data: &Value) {
+    if ignored(name) {
         return;
     }
     let name = if named(name) { name } else { UNNAMED };
-    note(What::Event(name.to_owned()));
+    let what = What::Event(name.to_owned());
+    note(what.clone());
+    let fields = shapes(data);
+    with(|book| book.shaped(&what, fields));
+}
+
+/// An event told as new could be read after all: it isn't new any longer.
+pub(crate) fn event_read(name: &str) {
+    let what = What::Event(name.to_owned());
+    with(|book| book.forget(&what));
 }
 
 /// A gateway message with an opcode BACKCORD doesn't act on came. Those it
@@ -1069,6 +1226,40 @@ mod tests {
         assert!(list().is_empty());
     }
 
+    #[test]
+    fn a_new_events_fields_are_kept_two_levels_deep() {
+        on_this_thread_alone();
+        let data = json!({"guild_id": "1", "states": [{"user": {"id": "2"}}, {"user": null}],
+            "ids": ["3"], "by_id": {"4": {"nick": "ann"}, "ann": 1}});
+        event_with("SOMETHING_NEW", &data);
+        event_with("SOMETHING_NEW", &data);
+        event_with("SOMETHING_NEW", &json!({"guild_id": null}));
+        let changes = list();
+        assert_eq!((changes.len(), changes[0].count), (1, 3));
+        let text = changes[0].fields_text();
+        let mut fields: Vec<&str> = text.split(", ").collect();
+        fields.sort_unstable();
+        assert_eq!(
+            fields,
+            [
+                "by_id.(unnamed): number",
+                "by_id.(unnamed): object",
+                "by_id: object",
+                "guild_id: null",
+                "guild_id: text",
+                "ids: list",
+                "ids[]: text",
+                "states: list",
+                "states[].user: null",
+                "states[].user: object",
+                "states[]: object",
+            ]
+        );
+        assert!(report("1", &changes).contains("| fields "));
+        event_read("SOMETHING_NEW");
+        assert!(list().is_empty());
+    }
+
     /// Those BACKCORD reads aren't among those it ignores.
     #[test]
     fn no_event_is_both_read_and_ignored() {
@@ -1199,6 +1390,7 @@ mod tests {
             last: 100 + number,
             count: 1,
             build: 7,
+            fields: Vec::new(),
         };
         for newest_first in [true, false] {
             let mut book = Book::default();
@@ -1238,6 +1430,7 @@ mod tests {
                     last: 1,
                     count: 1,
                     build: kept,
+                    fields: Vec::new(),
                 }],
             });
             assert_eq!(build(&book), shown);
@@ -1254,6 +1447,16 @@ mod tests {
             last: 20,
             count: 3,
             build: 7,
+            fields: vec![
+                Field {
+                    path: "voice_states[].user_id".into(),
+                    shape: Shape::Text,
+                },
+                Field {
+                    path: "ann said hello".into(),
+                    shape: Shape::Text,
+                },
+            ],
         };
         let kept = Kept {
             looked: 15,
@@ -1262,6 +1465,8 @@ mod tests {
                 old(What::Event("NEW_THING".into())),
                 // A file someone wrote in by hand.
                 old(What::Event("ann said hello".into())),
+                // Known since to be of no use.
+                old(What::Event("REACTION_NOTIFICATION_SENT".into())),
             ],
         };
         let kept = serde_json::to_vec(&kept).unwrap();
@@ -1270,6 +1475,9 @@ mod tests {
         assert_eq!(changes.len(), 2);
         assert_eq!((changes[0].first, changes[0].last), (10, 50));
         assert_eq!((changes[0].count, changes[0].build), (4, 7));
+        for change in &changes {
+            assert_eq!(change.fields_text(), "voice_states[].user_id: text");
+        }
         assert_eq!(book.looked, 15);
     }
 
@@ -1291,6 +1499,13 @@ mod tests {
             event(secret);
         }
         event(&format!("EVENT_{id}"));
+        event_with(
+            "NEW_THING",
+            &json!({
+                id: "ann", "ann": {"hello there": "ann", "AbCdEf": 1}, "user": {"note": "hello there"},
+                "ann@example.com": [secrets], "list": [{"MTIz.abc.def": "ANN_SECRET", "name": "ann"}],
+            }),
+        );
         event("");
         let number: u64 = id.parse().unwrap();
         opcode(number);

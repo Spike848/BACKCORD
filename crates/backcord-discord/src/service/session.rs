@@ -35,7 +35,7 @@ use crate::{
     message::{self, Names},
     ready,
     settings::{self, Away},
-    token,
+    token, voice_batch,
 };
 
 /// What outlasts a session: the handle's channels and what BACKCORD has on screen.
@@ -573,6 +573,7 @@ async fn connected_session(
         bot_members: Default::default(),
         bot_chunks: mpsc::unbounded_channel(),
         asked_in_call: std::collections::HashSet::new(),
+        heard: Default::default(),
         // Discord asks for a wait of up to two seconds first.
         deletes_due: Box::pin(tokio::time::sleep(Duration::from_millis(
             rand::random_range(1..=2000),
@@ -676,6 +677,8 @@ struct Session<'a> {
     /// Those in this account's call whose server profile it asked for, by
     /// server and user, to tell bots: each asked once a session.
     asked_in_call: std::collections::HashSet<(String, String)>,
+    /// Each person's last voice state, as they come alone and in batches.
+    heard: voice_batch::Heard,
     /// READY's partial servers whose deletes Discord couldn't say, and the
     /// wait before asking with op 30.
     unsynced: Vec<String>,
@@ -1363,8 +1366,24 @@ impl Session<'_> {
         });
     }
 
-    /// Takes in a dispatched event; an error ends the session.
-    async fn event(&mut self, mut dispatch: Dispatch) -> Result<()> {
+    /// Takes in a dispatched event; an error ends the session. A batch of
+    /// voice states is taken in one by one, before a snapshot shows any.
+    async fn event(&mut self, dispatch: Dispatch) -> Result<()> {
+        if dispatch.event != Event::VoiceStateUpdateBatch {
+            return self.one_event(dispatch, false).await;
+        }
+        // Custom plug-ins that hear all of the gateway get it as it came too.
+        crate::plugin_feed::set_me(&self.tracker.me);
+        crate::plugin_feed::push(dispatch.event.name(), &dispatch.data);
+        for data in voice_batch::expand(&dispatch.data, &self.tracker.me) {
+            let event = Event::VoiceStateUpdate;
+            self.one_event(Dispatch { event, data }, true).await?;
+        }
+        Ok(())
+    }
+
+    /// Takes in one event, a voice state perhaps `batched` with others.
+    async fn one_event(&mut self, mut dispatch: Dispatch, batched: bool) -> Result<()> {
         self.place_ephemeral(&mut dispatch);
         let (event, data) = (&dispatch.event, &dispatch.data);
         // A server update that no join or stream waits for moves one
@@ -1389,6 +1408,14 @@ impl Session<'_> {
                     .map(str::to_owned)
             })
             .flatten();
+        // A voice state that came both alone and in a batch, and is still
+        // so: who tells of voice states, or counts them, had it.
+        let told = *event == Event::VoiceStateUpdate
+            && self.heard.again(data, batched)
+            && data["user_id"].as_str().is_some_and(|user| {
+                let guild = data["guild_id"].as_str().unwrap_or(ready::PRIVATE);
+                self.tracker.voice_channel_of(guild, user) == data["channel_id"].as_str()
+            });
         // New Server Settings: a server just joined, before the tracker
         // knows it.
         let new_server = (*event == Event::GuildCreate)
@@ -1482,6 +1509,9 @@ impl Session<'_> {
             data,
             message.as_ref(),
         ) {
+            if told {
+                break;
+            }
             let mut live = live;
             if let Live::Typing {
                 guild: Some(guild),
@@ -1678,7 +1708,9 @@ impl Session<'_> {
             super::auto_delete::note(data, &self.tracker.me);
         }
         // Risky automations weigh what came.
-        super::automate::note(&self.tracker, event, data, voice_before.as_deref());
+        if !told {
+            super::automate::note(&self.tracker, event, data, voice_before.as_deref());
+        }
         // Giveaway Joiner and Channel Bridge too.
         super::automations::note(
             &self.tracker.me,
@@ -1688,11 +1720,15 @@ impl Session<'_> {
         );
         // Custom plug-ins hear each event as it came.
         crate::plugin_feed::set_me(&self.tracker.me);
-        crate::plugin_feed::push(event.name(), data);
+        if !told {
+            crate::plugin_feed::push(event.name(), data);
+        }
         // The IRC bridge and the folder mirror hear its messages (`outside_window`).
         crate::message_feed::push(event.name(), data);
         // Surveillance and Message Statistics hear it too.
-        crate::live_watch::note(event.name(), data, &self.tracker.me);
+        if !told {
+            crate::live_watch::note(event.name(), data, &self.tracker.me);
+        }
         if *event == Event::UserUpdate {
             self.shared.lists.user_changed(&self.tracker, data);
             let _ = self.shared.live.send(Live::Names);
@@ -2587,6 +2623,42 @@ mod tests {
             .unwrap();
         dispatch(&mut peer, 7, "VOICE_STATE_UPDATE", state(true)).await;
         assert!(sent_voice(&mut peer).await["channel_id"].is_null());
+
+        // Batches go the same way, the server's id in what holds the state;
+        // the same state alone after its batch isn't told again, and one
+        // without a channel or a session tells nothing.
+        let batch = |state: Value| json!({"guild_id": "10", "voice_states": [state]});
+        let left = json!({"user_id": "7", "channel_id": null, "session_id": "mine"});
+        let mut alone = left.clone();
+        alone["guild_id"] = "10".into();
+        let events = [
+            ("VOICE_STATE_UPDATE_BATCH", batch(left)),
+            ("VOICE_STATE_UPDATE", alone),
+            (
+                "VOICE_STATE_UPDATE_BATCH",
+                batch(json!({"user_id": "7", "session_id": "mine"})),
+            ),
+            (
+                "VOICE_STATE_UPDATE_BATCH",
+                batch(json!({"user_id": "7", "channel_id": null})),
+            ),
+            ("VOICE_STATE_UPDATE_BATCH", batch(state(false))),
+        ];
+        for (sequence, (name, data)) in (8..).zip(events) {
+            dispatch(&mut peer, sequence, name, data).await;
+        }
+        for wanted in ["in", "left", "in"] {
+            let told = async {
+                loop {
+                    match heard.recv().await.unwrap() {
+                        Live::VoiceChannel { .. } => break "in",
+                        Live::VoiceLeft { .. } => break "left",
+                        _ => {}
+                    }
+                }
+            };
+            assert_eq!(timeout(WAIT, told).await.unwrap(), wanted);
+        }
 
         session.abort();
     }

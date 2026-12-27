@@ -23,6 +23,7 @@ use crate::{
     fonts::{MEDIUM, SEMIBOLD},
     header,
     looks::{self, Chip, MemberLine, MemberLook},
+    panel_windows::{self, Panel},
     people::StatusInk,
     people::{NameInk, Person},
     pictures::{Face, Icon},
@@ -210,11 +211,16 @@ const LIST: &str = "members";
 
 /// Scrolls the list back to its first line.
 pub fn to_top() -> Task<Message> {
+    to(0.0)
+}
+
+/// Scrolls the list this far down.
+pub fn to(y: f32) -> Task<Message> {
     iced::widget::operation::scroll_to(
         LIST,
         iced::widget::scrollable::AbsoluteOffset {
             x: None,
-            y: Some(0.0),
+            y: Some(y),
         },
     )
 }
@@ -289,8 +295,10 @@ pub struct ActivityCard {
 /// How many of the Activity panel's cards show.
 /// The Activity panel's height, which the list starts below.
 pub fn activity_height(app: &App) -> f32 {
-    app.roster
-        .activity_height(app.client.state(), crate::header::members_shown(app))
+    app.roster.activity_height(
+        app.client.state(),
+        crate::panel_windows::members_listed(app),
+    )
 }
 
 /// What the counts' line over the rows says, when there's a count: how
@@ -346,7 +354,7 @@ pub fn summary_height(state: &AppState) -> f32 {
 /// something is written in it, and the thread or conversation beside.
 fn uncover(app: &mut App) -> Task<Message> {
     let mut tasks = Vec::new();
-    if crate::search::search_shown(app) {
+    if crate::search::beside(app) {
         let mut cx = crate::ctx::cx!(app);
         tasks.push(app.searching.update(crate::search::Event::Clear, &mut cx));
     }
@@ -426,10 +434,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         // Its shortcut where nothing lists members: a list out of sight
         // would be hidden, and stay so.
         Event::Toggle if !app.header.members_available => Task::none(),
+        // In its own window it isn't hidden: that one comes forward.
+        Event::Toggle if app.panels.is_out(Panel::Members) => {
+            crate::panel_windows::open(app, Panel::Members)
+        }
         Event::Toggle => {
             // In a search's or a thread's place it shows, rather than be
             // hidden, and stay so, out of sight.
-            let covered = crate::search::search_shown(app) || crate::thread::aside_shown(app);
+            let covered = crate::search::beside(app) || crate::thread::aside_shown(app);
             let uncovered = if covered { uncover(app) } else { Task::none() };
             if crate::conversation::side_alone(app.window.width, &app.layout) {
                 app.roster.over = covered || !app.roster.over;
@@ -462,8 +474,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             else {
                 return Task::none();
             };
-            let top = header::HEIGHT + 1.0 + PANEL_TOP + ACTIVITY_HEAD + index as f32 * CARD_PITCH;
-            let left = list_left(app.window.width, &app.layout);
+            let (left, top) = corner(app);
+            let top = top + PANEL_TOP + ACTIVITY_HEAD + index as f32 * CARD_PITCH;
             let at = Point::new(left - 8.0 - profile::WIDTH, top - 16.0);
             app.open_card(card.id.clone(), at)
         }
@@ -498,6 +510,19 @@ fn list_left(window: f32, layout: &crate::layout::Layout) -> f32 {
     window - crate::free_layout::right_width(layout) - fitted(window, layout)
 }
 
+/// The list's top left corner in the window what's done now was done in: the
+/// main one, or its own, where a card has no room beside it and lies over it.
+fn corner(app: &App) -> (f32, f32) {
+    if app.panels.acting().is_some() {
+        (0.0, crate::panel_windows::BAR)
+    } else {
+        (
+            list_left(app.window.width, &app.layout),
+            header::HEIGHT + 1.0,
+        )
+    }
+}
+
 /// A member's line was clicked: their card opens beside the list, its
 /// top 16 px above the row's.
 pub fn open_member(app: &mut App, id: &str) -> Task<Message> {
@@ -514,14 +539,13 @@ pub fn open_member(app: &mut App, id: &str) -> Task<Message> {
     else {
         return Task::none();
     };
-    let top = header::HEIGHT
-        + 1.0
+    let (left, top) = corner(app);
+    let top = top
         + activity_height(app)
         + summary_height(app.client.state())
         + TOP
         + index as f32 * pitch()
         - app.roster.scroll.offset;
-    let left = list_left(app.window.width, &app.layout);
     let at = Point::new(left - 8.0 - profile::WIDTH, top - 16.0);
     let user = look.id.clone();
     app.open_card(user, at)
@@ -813,13 +837,34 @@ impl<'a> View<'a> {
         let (first, last) = self.s.scroll.range(self.s.lines.len(), pitch(), TOP);
         let total = TOP + self.s.lines.len() as f32 * pitch() + 10.0;
         let mut rows = Rows::new(total);
+        // In a window of its own who is in voice is dragged from it onto the
+        // voice channels; beside the chat a press goes on as ever.
+        let voiced = if self.cx.open.apart {
+            crate::people::voice_spots(self.cx.state)
+        } else {
+            HashMap::new()
+        };
+        // With no counts' line the button is on the first heading's.
+        let bare = self.cx.state.member_counts().is_none();
         for (index, line) in self.s.lines.iter().enumerate().take(last).skip(first) {
             let top = TOP + index as f32 * pitch();
             let (id, row) = match line {
                 MemberLine::Heading { text, icon } => {
-                    (text.as_str(), self.heading_row(text, icon.as_deref()))
+                    let heading = self.heading_row(text, icon.as_deref());
+                    let heading = if bare && index == 0 {
+                        row![container(heading).width(Length::Fill)]
+                            .push(self.window_button())
+                            .align_y(Alignment::Center)
+                            .into()
+                    } else {
+                        heading
+                    };
+                    (text.as_str(), heading)
                 }
-                MemberLine::Member(look) => (look.id.as_str(), self.member_row(look)),
+                MemberLine::Member(look) => {
+                    let room = voiced.get(look.id.as_str()).map(|(room, ..)| *room);
+                    (look.id.as_str(), self.member_row(look, room))
+                }
             };
             rows.push(key(id), top, tall(), container(row).padding([0, 8]));
         }
@@ -876,6 +921,14 @@ impl<'a> View<'a> {
             .push(list)
             .push(crate::view_extras::date_line(self.cx))
             .into();
+        // All of a window of its own, whose edges size it.
+        if self.cx.open.apart {
+            return container(list)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| fill(ground))
+                .into();
+        }
         let list = container(row![bar(edge, 1, Length::Fill), list])
             .width(fitted(self.cx.look.window.width, self.cx.layout))
             .height(Length::Fill)
@@ -893,6 +946,11 @@ impl<'a> View<'a> {
         iced::widget::stack![list, splitter].into()
     }
 
+    /// The button that takes the list to its own window.
+    fn window_button(self) -> Option<controls::IconButton<'a, Message>> {
+        panel_windows::button(self.cx, Panel::Members).map(|button| button.size(24.0, 16).below())
+    }
+
     /// The counts' line over the rows, pinned as they scroll, in a
     /// heading's look.
     fn summary_row(self) -> Option<Element<'a, Message>> {
@@ -903,14 +961,20 @@ impl<'a> View<'a> {
         {
             summary = with_voice(summary, count);
         }
+        // On its one line: with the voice count it can be wider than the list.
+        let words = container(
+            crate::elide::elide(summary)
+                .size(14)
+                .font(MEDIUM)
+                .color(crate::style::heading(self.cx.look.theme)),
+        )
+        .width(Length::Fill);
+        let words = panel_windows::with_menu(words.into(), Panel::Members);
         Some(
             container(
-                // On its one line: with the voice count it can be wider than
-                // the list.
-                crate::elide::elide(summary)
-                    .size(14)
-                    .font(MEDIUM)
-                    .color(crate::style::heading(self.cx.look.theme)),
+                row![words]
+                    .push(self.window_button())
+                    .align_y(Alignment::Center),
             )
             .padding(Padding {
                 top: 12.0,
@@ -971,7 +1035,9 @@ impl<'a> View<'a> {
     /// presence, the name in its style's font and its role's
     /// colour, the role icon, server tag, APP tag, crown, boosting gem and
     /// timeout's clock, the activity line, and the nameplate behind it all.
-    fn member_row(self, look: &'a MemberLook) -> Element<'a, Message> {
+    /// With `voiced`, the voice channel they're in, a drag takes them out of
+    /// it, onto another in the main window.
+    fn member_row(self, look: &'a MemberLook, voiced: Option<&'a str>) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let pointed = self.cx.pointed.member.as_ref() == Some(&look.id);
         // The member whose card is open.
@@ -1211,30 +1277,50 @@ impl<'a> View<'a> {
         )
         .interaction(iced::mouse::Interaction::Pointer)
         .on_enter(Message::Members(Event::Point(id.clone(), true)))
-        .on_exit(Message::Members(Event::Point(id, false)))
-        .on_press(Message::Members(Event::Open(open_id.clone())));
+        .on_exit(Message::Members(Event::Point(id, false)));
+        // Dragged, a press is their card's only once it's let go.
+        let area = if voiced.is_some() {
+            area
+        } else {
+            area.on_press(Message::Members(Event::Open(open_id.clone())))
+        };
         let keyed = Message::Members(Event::Open(open_id));
         let role = Role::Row {
             list: Listed::Members,
             selected,
         };
-        press(look.name.as_str(), role, theme.text, Some(keyed))
-            .round(8.0, -1.0)
-            .wrap(RightPress::new(area, move |at| {
-                Message::PersonMenu(menu_id.clone(), at + origin)
-            }))
+        let area = RightPress::new(area, move |at| {
+            Message::PersonMenu(menu_id.clone(), at + origin)
+        });
+        let pressed = press(look.name.as_str(), role, theme.text, Some(keyed.clone()));
+        let Some(room) = voiced else {
+            return pressed.round(8.0, -1.0).wrap(area);
+        };
+        let user = look.id.clone();
+        let drags = crate::widgets::Drags::new(area)
+            .click(keyed)
+            .dropped(Message::Arrange(crate::arrange::Event::Drop))
+            .drag(move |_| {
+                Message::Arrange(crate::arrange::Event::Take(room.to_owned(), user.clone()))
+            });
+        pressed.round(8.0, -1.0).wrap(drags)
     }
 
     /// Where the member list's rows start in the window, which a right
     /// click's point is taken from.
     fn member_list_origin(self) -> Vector {
+        let (left, top) = if self.cx.open.apart {
+            (0.0, panel_windows::BAR)
+        } else {
+            (
+                list_left(self.cx.look.window.width, self.cx.layout) + 1.0,
+                header::HEIGHT + 1.0,
+            )
+        };
         Vector::new(
-            list_left(self.cx.look.window.width, self.cx.layout) + 1.0,
+            left,
             // Drawn only while the list shows.
-            header::HEIGHT
-                + 1.0
-                + self.s.activity_height(self.cx.state, true)
-                + summary_height(self.cx.state),
+            top + self.s.activity_height(self.cx.state, true) + summary_height(self.cx.state),
         )
     }
 

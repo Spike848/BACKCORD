@@ -150,7 +150,9 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     };
     // The panel beside the chat, frosted over the background as the lists,
     // and what the Terminal theme's box round it says.
-    let (side, side_title) = if let Some(search) = crate::search::view(&app.searching, app.ctx()) {
+    let (side, side_title) = if crate::search::beside(app)
+        && let Some(search) = crate::search::view(&app.searching, app.ctx())
+    {
         (Some(search), "Search results")
     } else if !crate::age_gate::up(app.ctx())
         && let Some(aside) = crate::thread::aside_view(app.ctx())
@@ -178,7 +180,7 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     // In a narrow column the results, the thread or the members lie over the
     // whole chat, which keeps its state under them.
     let alone = side_alone(app.window.width, &app.layout)
-        && (crate::search::search_shown(app)
+        && (crate::search::beside(app)
             || crate::thread::aside_shown(app)
             || crate::header::members_shown(app));
     let covered = alone && side.is_some();
@@ -243,7 +245,7 @@ pub fn chat_right(app: &App) -> f32 {
 /// that lies over the whole chat ([`side_alone`]), whose own width stays.
 pub fn side_width(app: &App) -> f32 {
     let alone = side_alone(app.window.width, &app.layout);
-    if crate::search::search_shown(app) {
+    if crate::search::beside(app) {
         if alone {
             0.0
         } else {

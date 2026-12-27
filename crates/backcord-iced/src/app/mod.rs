@@ -331,6 +331,8 @@ pub struct App {
     pub fun: crate::fun::Fun,
     /// Free Layout's Arrange mode, while on (`free_layout.rs`).
     pub arranging: bool,
+    /// The panels in windows of their own (`panel_windows.rs`).
+    pub panels: crate::panel_windows::Panels,
     /// Staff Scanner's watch (`mod_tools.rs`).
     pub scanner: crate::mod_tools::Scanner,
     /// Channel Gallery: open over the window.
@@ -746,6 +748,7 @@ impl App {
             notes: Default::default(),
             fun: Default::default(),
             arranging: false,
+            panels: Default::default(),
             scanner: Default::default(),
             gallery_open: false,
             media_wall: crate::media_wall::Wall::default(),
@@ -844,6 +847,7 @@ impl App {
         }
         crate::timeline::keys::follow_press(self);
         let fits = crate::timeline::scroll::take_fit(self);
+        let began = crate::panel_windows::begins(self, &message);
         let task = self.handle_message(message);
         let task = Task::batch([
             fits,
@@ -853,6 +857,7 @@ impl App {
             crate::backdrop::follow_layers(self),
             self.follow_covered(),
         ]);
+        let task = crate::panel_windows::ends(self, began, task);
         crate::timeline::selection::forget_gone_bio(self);
         if let Some(top) = top {
             self.focus_backstop(top);
@@ -867,7 +872,7 @@ impl App {
         crate::call::lights::set_unseen(unseen);
         unhurried::set_seen(
             !unhurried::looked_at(self),
-            crate::header::members_shown(self),
+            crate::panel_windows::members_listed(self),
         );
         // The bar comes and goes with full screen, and the room under it
         // with it.
@@ -1102,6 +1107,9 @@ impl App {
                 Task::none()
             }
             Message::Menu(event) => crate::menus::update(self, event),
+            Message::PanelWindow(event) => crate::panel_windows::update(self, event),
+            // Its window is noted by now (`panel_windows::begins`).
+            Message::InPanel(_, message) => self.handle_message(*message),
             Message::PersonMenu(user, at) => {
                 if let Some(task) = crate::picks::open_if_picked(self, &user, at) {
                     return task;

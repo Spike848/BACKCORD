@@ -5,10 +5,17 @@
 //! hello 350 | READY 900 ms (40 KB wire, 300 KB json, 30 of 31 servers
 //! partial) | first snapshot published 950`
 //!
-//! and one once the window has drawn and the open chat shows messages,
-//! `settings` being when the window had read its own and could be made:
+//! and one at the end of the start, once the window's first frame went to the
+//! screen and the open chat shows messages:
 //!
-//! `startup: settings 60 ms | window 120 | first frame 180 | chat shown 240`
+//! `startup: settings 60 ms | fonts 40 | graphics 110 | window 120 | first frame
+//! 180 | presented 190 | session restored 150 | chat shown 240`
+//!
+//! `settings` is when the window had read its own and could be made, `fonts` and
+//! `graphics` when their threads were done (`-` on the processor), `first frame`
+//! when the window began to draw it, `presented` when it was handed to the
+//! screen, and `session restored` when the account as last saved went to the
+//! window (`-` when there was none before the chat).
 //!
 //! Times are from the process's start ([`begin`]). Each later IDENTIFY
 //! logs a `reconnect:` line, its times from when it began connecting.
@@ -27,6 +34,9 @@ static SETTINGS: AtomicU64 = AtomicU64::new(u64::MAX);
 static WINDOW: AtomicU64 = AtomicU64::new(u64::MAX);
 static CACHED: AtomicU64 = AtomicU64::new(u64::MAX);
 static FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
+static PRESENTED: AtomicU64 = AtomicU64::new(u64::MAX);
+static FONTS: AtomicU64 = AtomicU64::new(u64::MAX);
+static GRAPHICS: AtomicU64 = AtomicU64::new(u64::MAX);
 static CHAT: AtomicU64 = AtomicU64::new(u64::MAX);
 /// Whether the line of what was seen went.
 static SEEN: AtomicBool = AtomicBool::new(false);
@@ -68,6 +78,17 @@ pub fn settings_read() {
     let _ = SETTINGS.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
 }
 
+/// The window's fonts are ready.
+pub fn fonts_ready() {
+    let _ = FONTS.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
+}
+
+/// The graphics card's device and pipelines, made ahead of the window, are
+/// ready.
+pub fn graphics_ready() {
+    let _ = GRAPHICS.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
+}
+
 /// The window opened.
 pub fn window_opened() {
     let _ = WINDOW.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
@@ -80,7 +101,14 @@ pub fn cached_shown() {
 
 /// The window draws: its first frame.
 pub fn first_frame() {
-    seen(&FRAME);
+    let _ = FRAME.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
+}
+
+/// A window's first frame was handed to the screen.
+pub fn presented() {
+    // Said from another thread, its beginning may come after its end.
+    first_frame();
+    seen(&PRESENTED);
 }
 
 /// Whether the window drew once, so nothing need listen for it.
@@ -105,20 +133,49 @@ fn seen(mark: &AtomicU64) {
         let at = mark.load(Ordering::SeqCst);
         (at != u64::MAX).then_some(at)
     };
-    if let (Some(frame), Some(chat)) = (at(&FRAME), at(&CHAT))
-        && !SEEN.swap(true, Ordering::Relaxed)
-    {
-        let line = seen_line(at(&SETTINGS), at(&WINDOW), frame, chat);
+    if at(&PRESENTED).is_some() && at(&CHAT).is_some() && !SEEN.swap(true, Ordering::Relaxed) {
+        let line = seen_line(&Seen {
+            settings: at(&SETTINGS),
+            fonts: at(&FONTS),
+            graphics: at(&GRAPHICS),
+            window: at(&WINDOW),
+            frame: at(&FRAME),
+            presented: at(&PRESENTED),
+            restored: at(&CACHED),
+            chat: at(&CHAT),
+        });
         tracing::info!("{line}");
     }
 }
 
-fn seen_line(settings: Option<u64>, window: Option<u64>, frame: u64, chat: u64) -> String {
+/// The start's steps, in milliseconds from the process's start; none for one
+/// that didn't happen.
+#[derive(Default)]
+struct Seen {
+    settings: Option<u64>,
+    fonts: Option<u64>,
+    graphics: Option<u64>,
+    window: Option<u64>,
+    frame: Option<u64>,
+    presented: Option<u64>,
+    restored: Option<u64>,
+    chat: Option<u64>,
+}
+
+/// `scripts/weight-history.ps1` reads `first frame` from it.
+fn seen_line(seen: &Seen) -> String {
     let at = |mark: Option<u64>| mark.map_or_else(|| "-".to_owned(), |at| at.to_string());
     format!(
-        "startup: settings {} ms | window {} | first frame {frame} | chat shown {chat}",
-        at(settings),
-        at(window)
+        "startup: settings {} ms | fonts {} | graphics {} | window {} | first frame {} | \
+         presented {} | session restored {} | chat shown {}",
+        at(seen.settings),
+        at(seen.fonts),
+        at(seen.graphics),
+        at(seen.window),
+        at(seen.frame),
+        at(seen.presented),
+        at(seen.restored),
+        at(seen.chat)
     )
 }
 
@@ -223,12 +280,26 @@ mod tests {
     #[test]
     fn says_when_the_window_drew_and_the_chat_showed() {
         assert_eq!(
-            seen_line(Some(60), Some(120), 180, 240),
-            "startup: settings 60 ms | window 120 | first frame 180 | chat shown 240"
+            seen_line(&Seen {
+                settings: Some(60),
+                fonts: Some(40),
+                graphics: Some(110),
+                window: Some(120),
+                frame: Some(180),
+                presented: Some(190),
+                restored: Some(150),
+                chat: Some(240),
+            }),
+            "startup: settings 60 ms | fonts 40 | graphics 110 | window 120 | first frame 180 | \
+             presented 190 | session restored 150 | chat shown 240"
         );
         assert_eq!(
-            seen_line(None, None, 180, 240),
-            "startup: settings - ms | window - | first frame 180 | chat shown 240"
+            seen_line(&Seen {
+                frame: Some(180),
+                ..Seen::default()
+            }),
+            "startup: settings - ms | fonts - | graphics - | window - | first frame 180 | \
+             presented - | session restored - | chat shown -"
         );
         first_frame();
         assert!(drew(), "nothing listens for frames from here on");

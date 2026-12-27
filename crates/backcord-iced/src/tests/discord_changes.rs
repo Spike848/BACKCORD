@@ -31,10 +31,16 @@ fn the_page_lists_marks_and_clears_what_changed() {
     // Come back to later, it's new since the page was open.
     open(&mut app, Section::Help);
     std::thread::sleep(std::time::Duration::from_millis(5));
-    changes::event("GUILD_TELEPORT_END");
+    changes::event_with(
+        "GUILD_TELEPORT_END",
+        &serde_json::json!({"guild_id": "1", "states": [{"user_id": "2"}]}),
+    );
     open(&mut app, Section::DiscordChanges);
     assert!(present(&app, "New event") && present(&app, "GUILD_TELEPORT_START"));
     assert!(present(&app, "GUILD_TELEPORT_END") && is_new(&app, "GUILD_TELEPORT_END"));
+    // Its fields and their types, two levels deep, and none of their values.
+    let fields = "guild_id: text, states: list, states[]: object, states[].user_id: text";
+    assert!(present(&app, &i18n::tf("Fields: {}", &[fields.to_owned()])));
     // Opened once more, it isn't new any longer.
     std::thread::sleep(std::time::Duration::from_millis(5));
     open(&mut app, Section::Help);

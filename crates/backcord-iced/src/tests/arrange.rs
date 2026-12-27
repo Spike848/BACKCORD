@@ -271,6 +271,29 @@ fn someone_dragged_onto_another_voice_channel_moves_as_move_to_does() {
     assert!(app.sidebar.moving_person.is_none());
 }
 
+/// From the member list's own window: nothing follows the pointer until it
+/// comes over the main one, whose channels take the drop.
+#[test]
+fn someone_dragged_from_the_member_lists_window_drops_on_a_channel() {
+    use crate::panel_windows::{self, Panel};
+    let (mut app, _folder) = voice_server(&["30"]);
+    let _ = app.update(Message::PanelWindow(panel_windows::Event::Open(
+        Panel::Members,
+    )));
+    let id = app.panels.ids().next().expect("out");
+    let take = Message::Arrange(Event::Take(LOUNGE.into(), "4".into()));
+    let _ = app.update(Message::InPanel(id, Box::new(take)));
+    let at = |app: &App| app.sidebar.moving_person.as_ref().map(|moving| moving.at.x);
+    assert!(app.panels.dragged && at(&app).is_some_and(|x| x < 0.0));
+    app.client.sent.clear();
+    drop_on(&mut app, DEN);
+    assert!(app.sidebar.moving_person.is_none());
+    assert_eq!(moved_to(&app, DEN), ["4"]);
+    // One begun in the main window is its own again.
+    let _ = app.update(Message::Arrange(Event::Take(LOUNGE.into(), "4".into())));
+    assert!(!app.panels.dragged && at(&app).is_some_and(|x| x >= 0.0));
+}
+
 /// A voice channel pinned to the list's top, by who may arrange channels,
 /// takes someone dragged onto it and waits for Voice Double Click's second
 /// click, as where it isn't pinned.

@@ -357,12 +357,16 @@ impl App {
         Task::batch([capture, larpcord, self.ask()])
     }
 
-    /// The main window, Picture in Picture's and those popped out of a call.
-    fn own_windows(&self) -> Vec<Id> {
+    /// The main window, Picture in Picture's, those popped out of a call and
+    /// the panels'.
+    pub(crate) fn own_windows(&self) -> Vec<Id> {
         let pip = self.playback.pip.as_ref().map(|pip| pip.id);
         let popouts = self.call.popouts.iter().map(|popout| popout.id);
         let main = self.shell.window.into_iter();
-        main.chain(pip).chain(popouts).collect()
+        main.chain(pip)
+            .chain(popouts)
+            .chain(self.panels.ids())
+            .collect()
     }
 
     /// Whether captures leave that window out until it shows its chats hidden.

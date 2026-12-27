@@ -451,6 +451,10 @@ impl Chat {
                 self.pictures.prefetch(&self.discord, urls);
                 return;
             }
+            Command::Discord(DiscordCommand::RestPreviews(unused)) => {
+                self.channels.rest_previews(unused);
+                return;
+            }
             Command::Discord(DiscordCommand::Weigh(sheet)) => {
                 sheet.add(self.channels.held());
                 // Some milliseconds on a large account: beside the messages.

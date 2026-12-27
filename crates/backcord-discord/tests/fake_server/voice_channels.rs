@@ -912,3 +912,74 @@ async fn sets_a_voice_channels_status() {
         ])
     );
 }
+
+/// Discord's undocumented VOICE_STATE_UPDATE_BATCH, as the fake guesses it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn takes_in_voice_states_sent_in_batches() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        snapshot,
+        lounge,
+        bob,
+        ..
+    } = Fixture::start("takes_in_voice_states_sent_in_batches").await;
+    let room = snapshot
+        .servers
+        .iter()
+        .flat_map(|server| &server.voice_channels)
+        .find(|found| found.name == "Create Room")
+        .unwrap()
+        .id
+        .clone();
+    let named = |name: &str| {
+        let found = snapshot.voice[&lounge].iter().find(|one| one.name == name);
+        found.unwrap().user_id.clone()
+    };
+    let (carol, dave) = (named("Carol"), named("Dave"));
+    let is_in = |snapshot: &Snapshot, channel: &str, user: &str| {
+        let members = snapshot.voice.get(channel);
+        members.is_some_and(|members| members.iter().any(|one| one.user_id == user))
+    };
+
+    // Dave moves and Carol leaves: the first snapshot with one has both.
+    let moves = serde_json::json!([
+        {"user": dave, "channel": room}, {"user": carol, "channel": null}]);
+    post_control(server, "/_control/voice-batch", &moves.to_string());
+    let moved = snapshot_where(&discord, |snapshot| {
+        is_in(snapshot, &room, &dave) || !is_in(snapshot, &lounge, &carol)
+    })
+    .await;
+    assert!(is_in(&moved, &room, &dave) && !is_in(&moved, &lounge, &dave));
+    assert!(!is_in(&moved, &lounge, &carol) && is_in(&moved, &lounge, &bob));
+
+    // One that can't be read moves nobody, and its fields are kept. Then one
+    // by servers, its states sent alone too, is read, and it isn't new.
+    let odd = serde_json::json!({"voice_states": [{"user_id": bob}]});
+    post_control(server, "/_control/voice-batch?raw", &odd.to_string());
+    let noted = || {
+        backcord_discord::changes::list()
+            .into_iter()
+            .find(|change| change.what.detail() == "VOICE_STATE_UPDATE_BATCH")
+    };
+    timeout(WAIT, async {
+        while noted().is_none_or(|change| change.fields.is_empty()) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the odd batch is noted");
+    let back = serde_json::json!([
+        {"user": dave, "channel": lounge}, {"user": carol, "channel": lounge}]);
+    post_control(
+        server,
+        "/_control/voice-batch?servers&also",
+        &back.to_string(),
+    );
+    let back = snapshot_where(&discord, |snapshot| is_in(snapshot, &lounge, &dave)).await;
+    assert!(is_in(&back, &lounge, &carol) && is_in(&back, &lounge, &bob));
+    assert!(!is_in(&back, &room, &dave));
+    assert!(noted().is_none());
+}

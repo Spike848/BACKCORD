@@ -337,7 +337,7 @@ fn server_boost_and_gift_inventory_show_what_was_bought() {
     use backcord_core::application::{BoostQuestion, InventoryInput};
     let (mut app, _folder) = preview();
     open(&mut app, Section::Extras);
-    assert!(shows(&app, "Billing Settings"));
+    assert!(super::present(&app, "Billing Settings"));
     open(&mut app, Section::ServerBoost);
     assert!(shows(&app, "YOUR PLAN"));
     assert!(shows(&app, "No Nitro"), "the preview's account has none");

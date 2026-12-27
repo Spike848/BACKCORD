@@ -322,6 +322,24 @@ fn broken_data_events_leave_the_account_standing() {
     });
 }
 
+/// VOICE_STATE_UPDATE_BATCH, whose shape Discord doesn't say.
+#[test]
+fn broken_data_voice_batches_are_read_or_left() {
+    let states = json!([voice_state(ANN), voice_state(ME)]);
+    let batches = vec![
+        json!({"guild_id": GUILD, "voice_states": states}),
+        json!({"guilds": [{"id": GUILD, "voice_states": states}]}),
+        states,
+    ];
+    let mut tracker = account(&ready());
+    throw_json("voice batches", batches, 16 * MIB, move |batch| {
+        for state in crate::voice_batch::read(batch).states {
+            tracker.apply(&Event::VoiceStateUpdate, &state);
+        }
+        tracker.snapshot();
+    });
+}
+
 #[test]
 fn broken_data_messages_are_read_or_left() {
     throw_json("messages", vec![message()], 16 * MIB, |value| {

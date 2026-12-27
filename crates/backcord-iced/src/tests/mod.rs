@@ -842,6 +842,7 @@ mod on_air;
 mod outside_services;
 mod outside_window;
 mod own_order;
+mod panel_windows;
 mod people;
 mod permissions;
 mod person_wall;

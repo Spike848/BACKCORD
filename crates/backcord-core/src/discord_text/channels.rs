@@ -7,7 +7,8 @@ use std::{collections::VecDeque, sync::Mutex};
 /// own handles; closing a channel leaves only this bounded cache owning pixels.
 #[derive(Default)]
 pub(super) struct PreviewCache {
-    pictures: VecDeque<(String, Arc<Picture>)>,
+    /// The one used last at the end, each with when it was.
+    pictures: VecDeque<(String, Arc<Picture>, Instant)>,
     bytes: usize,
     /// Data Saver was on as it was last used: those kept are its lighter
     /// copies, some of them.
@@ -46,14 +47,15 @@ impl PreviewCache {
 
     pub(super) fn get(&mut self, url: &str) -> Option<Arc<Picture>> {
         self.follow_saver();
-        let index = self.pictures.iter().position(|(key, _)| key == url)?;
-        let kept = self.pictures.remove(index).unwrap();
+        let index = self.pictures.iter().position(|(key, ..)| key == url)?;
+        let mut kept = self.pictures.remove(index).unwrap();
         // One whose file was cleared would show its first frame alone.
         if kept.1.stuck() {
             self.bytes -= kept.1.bytes();
             return None;
         }
         let picture = kept.1.clone();
+        kept.2 = Instant::now();
         self.pictures.push_back(kept);
         Some(picture)
     }
@@ -74,7 +76,7 @@ impl PreviewCache {
     }
 
     fn keep(&mut self, url: String, picture: Arc<Picture>) {
-        if let Some(index) = self.pictures.iter().position(|(key, _)| key == &url) {
+        if let Some(index) = self.pictures.iter().position(|(key, ..)| key == &url) {
             self.bytes -= self.pictures.remove(index).unwrap().1.bytes();
         }
         let bytes = picture.bytes();
@@ -85,12 +87,27 @@ impl PreviewCache {
         // One whose file alone takes more, as it isn't on the disk, is kept
         // by itself: it would download again.
         while self.bytes + bytes > most
-            && let Some((_, oldest)) = self.pictures.pop_front()
+            && let Some((_, oldest, _)) = self.pictures.pop_front()
         {
             self.bytes -= oldest.bytes();
         }
         self.bytes += bytes;
-        self.pictures.push_back((url, picture));
+        self.pictures.push_back((url, picture, Instant::now()));
+    }
+
+    /// Lets go of the previews nothing used for `unused` by `now`: they come
+    /// from the disk again. One whose file isn't there stays, as it would
+    /// download again.
+    fn rest(&mut self, now: Instant, unused: Duration) {
+        let bytes = &mut self.bytes;
+        self.pictures.retain(|(_, picture, used)| {
+            let stays = now.saturating_duration_since(*used) < unused
+                || picture.bytes() > picture.rgba.len();
+            if !stays {
+                *bytes -= picture.bytes();
+            }
+            stays
+        });
     }
 }
 
@@ -158,6 +175,15 @@ impl Channels {
             },
             Row::new("Pictures", "Previews of files", previews as u64, pictures).part(),
         ]
+    }
+
+    /// Lets go of the previews no row used for `unused`. The rows of the open
+    /// channels hold their own.
+    pub(super) fn rest_previews(&self, unused: Duration) {
+        self.previews
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .rest(Instant::now(), unused);
     }
 
     /// Forgets who stopped typing in `room`, and says who still is, when
@@ -449,6 +475,26 @@ mod tests {
         cache.insert("oversized".into(), picture(PREVIEW_CACHE_BYTES + 1));
         assert!(cache.get("oversized").is_none());
         assert_eq!(cache.bytes, PREVIEW_CACHE_BYTES / 2 + 64);
+    }
+
+    #[test]
+    fn previews_unused_for_an_hour_go_unless_they_would_download_again() {
+        const HOUR: Duration = Duration::from_secs(60 * 60);
+        let gif = include_bytes!("../../../../testing/fixtures/gifs/hello.gif");
+        let moving = Arc::new(crate::chat::decode_picture(gif, 60, 45).unwrap());
+        assert!(moving.bytes() > moving.rgba.len(), "its file is in memory");
+        let mut cache = PreviewCache::default();
+        let shown = picture(64);
+        cache.insert("shown".into(), shown.clone());
+        cache.insert("moving".into(), moving.clone());
+        let now = Instant::now();
+        cache.rest(now + HOUR - Duration::from_secs(60), HOUR);
+        assert_eq!(cache.pictures.len(), 2, "not an hour yet");
+        cache.rest(now + HOUR, HOUR);
+        assert!(cache.get("shown").is_none());
+        assert_eq!(shown.rgba.len(), 64, "its row's own handle stays");
+        assert!(cache.get("moving").is_some());
+        assert_eq!(cache.bytes, moving.bytes());
     }
 
     #[test]

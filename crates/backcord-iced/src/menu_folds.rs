@@ -232,6 +232,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::Smooth
         | MenuAct::Grid
         | MenuAct::PopOut
+        | MenuAct::PanelWindow(..)
         | MenuAct::VerifyEncryption
         | MenuAct::StopWatchingStream
         | MenuAct::AutomationExtras => Fold::Top,

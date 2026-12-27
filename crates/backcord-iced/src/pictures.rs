@@ -1224,6 +1224,9 @@ pub struct Fitter {
     asked: HashMap<FitKey, Arc<AtomicBool>>,
     /// What the view being built shows.
     shown: std::collections::HashSet<FitKey>,
+    /// What the windows beside the main one showed since its last view: a
+    /// view is the main window's, and theirs are built between two of them.
+    elsewhere: std::collections::HashSet<FitKey>,
     /// What each picture was drawn with in the last view, and in the view
     /// being built: a copy, or the picture itself at its own size
     /// ([`Fitter::drew`]), by the picture and whether it's cut to cover.
@@ -1274,6 +1277,7 @@ impl Fitter {
             done: HashMap::new(),
             asked: Default::default(),
             shown: Default::default(),
+            elsewhere: Default::default(),
             last: HashMap::new(),
             drawn: HashMap::new(),
         };
@@ -1375,6 +1379,7 @@ impl Fitter {
             wanted.store(false, Ordering::Relaxed);
         }
         self.shown.clear();
+        self.elsewhere.clear();
         self.last.clear();
         self.drawn.clear();
     }
@@ -1434,14 +1439,15 @@ impl Fitter {
 
     /// A view begins: what it shows is noted afresh.
     pub fn begin(&mut self) {
-        self.shown.clear();
+        self.elsewhere = std::mem::take(&mut self.shown);
     }
 
     /// A view was built: copies it didn't show, and those of pictures the
     /// core let go of, go, and those asked for it didn't show aren't made;
     /// what it drew stands in for the next view.
     pub fn end(&mut self) {
-        let shown = &self.shown;
+        let mut shown = std::mem::take(&mut self.shown);
+        shown.extend(self.elsewhere.drain());
         self.done
             .retain(|key, (picture, _)| shown.contains(key) && picture.strong_count() > 0);
         self.asked.retain(|key, wanted| {
@@ -2068,6 +2074,24 @@ mod tests {
         fitter.begin();
         assert!(fitter.get(&picture, 30, 20, true).is_none());
         assert_eq!(fitter.asked.len(), 1, "asked for again");
+    }
+
+    /// A window beside the main one is built between two of its views: a copy
+    /// only that one shows is kept through the next, and let go once neither
+    /// shows it.
+    #[test]
+    fn a_copy_another_window_shows_stays_wanted() {
+        let picture = small_gif(20);
+        let (mut fitter, _copies) = super::Fitter::new();
+        fitter.begin();
+        fitter.end();
+        assert!(fitter.get(&picture, 30, 20, true).is_none());
+        fitter.begin();
+        fitter.end();
+        assert_eq!(fitter.asked.len(), 1, "the other window shows it");
+        fitter.begin();
+        fitter.end();
+        assert!(fitter.asked.is_empty(), "nor does that one any more");
     }
 
     /// The frame a picture stopped playing at shows until its still's copy

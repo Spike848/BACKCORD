@@ -160,6 +160,7 @@ pub mod unread;
 pub mod unsent;
 pub mod upload_progress;
 pub mod voice;
+mod voice_batch;
 mod voice_connection;
 pub mod wardrobe;
 mod web_door;

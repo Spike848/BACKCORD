@@ -1299,7 +1299,7 @@ impl Connection {
                         self.losing.send_replace(false);
                         self.own.resumed();
                     }
-                    Event::Other(ref name) => crate::changes::event(name),
+                    Event::Other(ref name) => crate::changes::event_with(name, &data),
                     _ => {}
                 }
                 return Ok(Some(Dispatch { event, data }));

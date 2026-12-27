@@ -157,6 +157,10 @@ pub enum Message {
     Menu(crate::menus::Event),
     /// Someone's menu, at the pointer, by their id; the person dialog.
     PersonMenu(String, Point),
+    /// The member list, the search's results or a profile in a window of its
+    /// own, and what that window's widgets send (`panel_windows.rs`).
+    PanelWindow(crate::panel_windows::Event),
+    InPanel(iced::window::Id, Box<Message>),
     Person(crate::person_menu::Event),
     /// The delete confirmation's answers, and the masked link question's
     /// (`dialogs.rs`).

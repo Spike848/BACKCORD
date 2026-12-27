@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <b>⚡ Chat pronta in 0,15 s</b> &nbsp;·&nbsp; <b>🦀 100% nativo in Rust</b> &nbsp;·&nbsp; <b>🧰 <a href="docs/FUNZIONI.md">736 funzioni</a></b> &nbsp;·&nbsp; <b>🪟 Windows</b> &nbsp;·&nbsp; <b>🐧 Linux</b>
+  <b>⚡ Chat pronta in 0,15 s</b> &nbsp;·&nbsp; <b>🦀 100% nativo in Rust</b> &nbsp;·&nbsp; <b>🧰 <a href="docs/FUNZIONI.md">737 funzioni</a></b> &nbsp;·&nbsp; <b>🪟 Windows</b> &nbsp;·&nbsp; <b>🐧 Linux</b>
 </p>
 
 <h2 align="center">✨ Dirette rifatte dall'I.A.</h2>
@@ -99,7 +99,7 @@
   </tr>
 </table>
 
-<p align="center"><a href="docs/FUNZIONI.md"><b>📋 Guarda tutte le 736 funzioni →</b></a></p>
+<p align="center"><a href="docs/FUNZIONI.md"><b>📋 Guarda tutte le 737 funzioni →</b></a></p>
 
 <h2 align="center">⬇️ Parti in un minuto</h2>
 

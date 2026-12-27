@@ -591,6 +591,16 @@ pub trait Desktop: Send + Sync {
     /// Moves `window` to the monitor after the one it's on, to the same
     /// part of it, shrunk where it's larger than its work area.
     fn to_other_monitor(&self, _window: &dyn iced::window::Window) {}
+    /// The mouse button held in one of BACKCORD's windows is heard by
+    /// whichever the pointer is over from now on, as a drag from one to
+    /// another needs. Only Windows gives it back: elsewhere the window
+    /// pressed in hears of it until it's let go.
+    fn release_mouse(&self) {}
+    /// Whether a button of the mouse is down, wherever it was pressed; so it
+    /// says where the desktop doesn't.
+    fn mouse_held(&self) -> bool {
+        true
+    }
     /// The longest between a double click's two presses.
     fn double_click_time(&self) -> std::time::Duration {
         std::time::Duration::from_millis(500)

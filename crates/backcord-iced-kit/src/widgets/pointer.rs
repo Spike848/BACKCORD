@@ -111,6 +111,8 @@ pub struct RightPress<'a, M> {
     spot: Option<&'a std::cell::Cell<Point>>,
     /// Sent with each press noted, for an app that acts on where it was.
     told: Option<M>,
+    /// The press a key stands for is this window's.
+    hears: bool,
 }
 
 impl<'a, M: Clone> RightPress<'a, M> {
@@ -124,6 +126,7 @@ impl<'a, M: Clone> RightPress<'a, M> {
                 on: Some(Box::new(on)),
                 spot: None,
                 told: None,
+                hears: true,
             },
         )
     }
@@ -141,6 +144,7 @@ impl<'a, M: Clone> RightPress<'a, M> {
                 on: None,
                 spot: Some(spot),
                 told: None,
+                hears: true,
             },
         )
     }
@@ -151,6 +155,13 @@ impl<M: Clone> Wrap<'_, RightPress<'_, M>, M> {
     /// itself sends: a press costs no message without it.
     pub fn telling(mut self, message: Option<M>) -> Self {
         self.hooks.told = message;
+        self
+    }
+
+    /// Whether the press a key stands for is made in this window: of
+    /// several, only in the one with the focus.
+    pub fn hears(mut self, hears: bool) -> Self {
+        self.hooks.hears = hears;
         self
     }
 }
@@ -179,6 +190,7 @@ impl<M: Clone> Hooks<M> for RightPress<'_, M> {
         // The press a key stands for, on the control with the keys: the Menu
         // key's right one, or a link's.
         if let Some(spot) = self.spot
+            && self.hears
             && let iced::Event::Window(window::Event::RedrawRequested(_)) = event
             && let Some((asked, button)) = super::press::press_asked()
         {

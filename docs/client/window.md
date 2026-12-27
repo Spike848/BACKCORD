@@ -45,7 +45,8 @@ overlay's transparent window shows what's under it (Vulkan's and a window
 handle's swap chains are opaque there). A start that opens a window looks
 for the adapters, which starts the graphics driver, on a thread of its own
 (`iced_wgpu::start_ahead`) beside what the start reads from disk, and makes
-the likely card's device and pipelines there too; one in the
+the likely card's device and pipelines there too, and the fonts are read on
+another; one in the
 tray leaves the driver alone until a window opens. The tests draw with tiny-skia, as
 wgpu is off until chosen.
 
@@ -292,6 +293,33 @@ made hidden, put there and shown. Move to other monitor in their buttons
 (`Desktop::to_other_monitor`) shows with more than one monitor, whose number
 is asked as the window is drawn, never on a timer. A monitor of another
 scale changes a window's size as it comes there, so it's fitted a second time.
+
+The member list, the search's results and a DM's profile panel go in windows
+of their own too (`panel_windows.rs`), by the button in each, or a right
+click on its button in the header: more windows of the same process, as the
+videos', drawn from the same `App`, with no copy of the state, nor another
+connection. While one is out the main window doesn't show it
+(`header::members_shown`, `search::beside`, `profile::panel_shown`) and the
+chat takes its room; its button in the header, lit, brings its window forward.
+It follows the open channel, says so where that has none, and keeps its size
+and place as the videos' do, one for each of the three. What its widgets send
+comes as `Message::InPanel` with its window's id, so a menu or a card opened
+there shows there (`Panels::menu_in`, `cards_in`, `App::layers_beside`);
+dialogs, the picker and the full profile open in the main window, which comes
+forward. A menu or a card closes as another window takes the keys. With the
+keys in one, Escape closes the menu, then the card, then the window; Tab and
+the arrows go round what's in it, Discord's shortcuts work, and typing goes
+nowhere. Someone in a voice channel is dragged from the list's window onto the
+main window's channels: on Windows the press is let go of
+(`Desktop::release_mouse`), so the window under the pointer hears the rest;
+elsewhere the drop isn't heard there. They close with the main window, as App
+Lock shuts (which brings them back as it opens), and as the account is left.
+Stream Proof hides them and waits for their frames with the others'
+(`App::own_windows`). None is offered in a chat window. With none out nothing
+is kept; a pointer over one's list or its scrolling redraws that window alone
+(`pictures::only`, vendored iced_runtime), and each keeps what's drawn going
+from it to itself (`ghost::Own`), without the main window's glass.
+
 Where the window was is kept with them on Windows alone
 (`placement.position`, the frame's top left corner in the desktop's
 pixels): Wayland doesn't say where a window is, and on X11 a monitor gone
@@ -316,7 +344,8 @@ updates, the window's icon and, on Wayland, files dragged over it. They
 tell the window what they hear through a `Tell`, from threads of their
 own, which a stream hands to the event loop as messages; nothing polls.
 
-- The tray (`shell.rs`): its icon, with the unread dot for a mention or an
+- The tray (`shell.rs`): its icon, made 300 ms after a start's window opened
+  (at once by `--background`, and by a window closed sooner), with the unread dot for a mention or an
   unread DM, and Disconnect in its menu during a call; Open BACKCORD, and a
   click on it, brings the window back with the click's activation token.
   Closing to it closes Settings as their own button does, and the call's

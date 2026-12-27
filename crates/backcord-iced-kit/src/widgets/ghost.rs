@@ -20,6 +20,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -158,7 +159,99 @@ struct Going {
     since: Instant,
 }
 
+/// What [`apart`] keeps of a window of its own, as the thread keeps the main
+/// window's: what may go from it, what's going, and its frames. Freed with
+/// the window.
+#[derive(Default)]
+struct World {
+    slots: HashMap<&'static str, HashMap<u64, Slot>>,
+    going: Vec<Going>,
+    frame: u64,
+    next: bool,
+    tips: Option<Instant>,
+}
+
+impl World {
+    /// Changes places with what the thread keeps.
+    fn trade(&mut self) {
+        SLOTS.with_borrow_mut(|slots| std::mem::swap(slots, &mut self.slots));
+        GOING.with_borrow_mut(|going| std::mem::swap(going, &mut self.going));
+        self.frame = FRAME.replace(self.frame);
+        self.next = NEXT.replace(self.next);
+        self.tips = TIPS.replace(self.tips);
+    }
+}
+
+/// A window beside the main one with frames of its own to follow
+/// ([`apart`]): kept by whoever opened it, for as long as it's open.
+#[derive(Clone, Default)]
+pub struct Own(Rc<RefCell<World>>);
+
+impl Own {
+    /// Runs `with` with this window's drawings and frames in place of the
+    /// main one's.
+    fn within<T>(&self, with: impl FnOnce() -> T) -> T {
+        self.0.borrow_mut().trade();
+        let made = with();
+        self.0.borrow_mut().trade();
+        made
+    }
+
+    /// Makes a view of this window's with `with`: its tooltips follow its
+    /// frames, and no panel in it shows the main window's glass
+    /// ([`super::frost`]).
+    pub fn build<T>(&self, with: impl FnOnce() -> T) -> T {
+        let outer = BUILDING.replace(Some(self.clone()));
+        let made = with();
+        BUILDING.set(outer);
+        made
+    }
+}
+
+/// Whether the view being made is a window's of its own ([`Own::build`]).
+pub(super) fn building() -> bool {
+    BUILDING.with_borrow(Option::is_some)
+}
+
+/// All of a window beside the main one, [`host`] in it: what goes from it is
+/// drawn going there, and never by the main window's frames, nor the other
+/// way round.
+pub fn apart<'a, M: 'a>(window: impl Into<Element<'a, M>>, own: &Own) -> Element<'a, M> {
+    Wrap::new(window, Apart { own: own.clone() }).into()
+}
+
+struct Apart {
+    own: Own,
+}
+
+impl<M> Hooks<M> for Apart {
+    type State = Stateless;
+
+    fn update(
+        &mut self,
+        _state: &mut Stateless,
+        _event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        self.own.within(|| child.update(shell));
+    }
+
+    fn draw(
+        &self,
+        _state: &Stateless,
+        renderer: &mut Renderer,
+        _at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        self.own.within(|| child(renderer));
+    }
+}
+
 thread_local! {
+    /// The window beside the main one whose view is being made.
+    static BUILDING: RefCell<Option<Own>> = const { RefCell::new(None) };
     /// What's in the window and would be drawn going, by its place. One for
     /// each thread, as the window draws on one.
     static SLOTS: RefCell<HashMap<&'static str, HashMap<u64, Slot>>> =
@@ -911,10 +1004,15 @@ fn tips() -> bool {
 /// tooltip tells what's in it of no event, so it knows it opened from the
 /// frames it wasn't drawn in, and [`host`] asks for its next ones.
 pub fn tip<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Element<'a, M> {
-    Wrap::new(content, Tip).into()
+    let own = BUILDING.with_borrow(Clone::clone);
+    Wrap::new(content, Tip { own }).into()
 }
 
-struct Tip;
+/// `own`: the window it's in, but for the main one. iced draws it in its
+/// overlay layer, out of [`apart`]'s reach.
+struct Tip {
+    own: Option<Own>,
+}
 
 /// The frame it was last drawn in, and since when it pops.
 #[derive(Default)]
@@ -953,7 +1051,11 @@ impl<M> Hooks<M> for Tip {
         at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let t = state.open(FRAME.get(), NEXT.get(), draw_time());
+        let open = || state.open(FRAME.get(), NEXT.get(), draw_time());
+        let t = match &self.own {
+            Some(own) => own.within(open),
+            None => open(),
+        };
         if t >= 1.0 {
             child(renderer);
             return;
@@ -1028,6 +1130,31 @@ mod tests {
         assert!(!sweep(start));
         assert!(going().is_empty() && SLOTS.with_borrow(|slots| slots["popup"].is_empty()));
         set_reduce_motion(false);
+    }
+
+    /// What goes from a window beside the main one is drawn by its own
+    /// frames alone, and what goes from the main one never in it.
+    #[test]
+    fn a_window_beside_keeps_what_goes_from_it_to_itself() {
+        set_phoenix(true);
+        let bounds = Rectangle::with_size(iced::Size::new(100.0, 50.0));
+        let start = Instant::now();
+        let own = Own::default();
+        own.within(|| {
+            popup(1, Leave::Fade).keep(drawing(), bounds, 1);
+            assert!(sweep(start));
+            assert_eq!(going(), [(1, Leave::Fade)]);
+        });
+        assert!(
+            going().is_empty() && !sweep(start),
+            "none of the main one's"
+        );
+        popup(2, Leave::Fade).keep(drawing(), bounds, 1);
+        assert!(sweep(start));
+        own.within(|| assert_eq!(going(), [(1, Leave::Fade)]));
+        assert_eq!(going(), [(2, Leave::Fade)]);
+        forget();
+        assert!(!building() && own.build(building) && !building());
     }
 
     /// Locked, closed or on another account, nothing drawn before is kept,

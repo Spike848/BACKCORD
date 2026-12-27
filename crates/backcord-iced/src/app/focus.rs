@@ -43,6 +43,10 @@ use super::{App, Message};
 pub const START: &str = backcord_iced_kit::widgets::near::SCREEN;
 /// The container after the window's content.
 pub const END: &str = "focus-end";
+/// The container round a panel in a window of its own that hasn't the keys
+/// (`panel_windows`): the widgets of every window are met together, and what's
+/// in it isn't gone among from another.
+pub const APART: &str = "focus-apart";
 /// The container round each message of the open conversation, and round the
 /// one stepped on: what's in them Tab goes among only from that one.
 pub const MESSAGE: &str = "focus-message";
@@ -367,6 +371,10 @@ struct Find {
     /// whose container was just met.
     message: Option<bool>,
     begun: Option<bool>,
+    /// What's met now is in a window without the keys ([`APART`]), and one's
+    /// container was just met.
+    apart: bool,
+    leaves: bool,
 }
 
 impl Find {
@@ -384,6 +392,8 @@ impl Find {
             row: None,
             message: None,
             begun: None,
+            apart: false,
+            leaves: false,
         }
     }
 
@@ -533,7 +543,10 @@ impl Operation for Find {
         // What a message's container holds is met here, right after it.
         let around = self.message;
         self.message = self.begun.take().or(around);
+        let apart = self.apart;
+        self.apart |= std::mem::take(&mut self.leaves);
         operate(self);
+        self.apart = apart;
         self.message = around;
     }
 
@@ -541,6 +554,13 @@ impl Operation for Find {
         let Some(id) = id else {
             return;
         };
+        if self.apart {
+            return;
+        }
+        if *id == Id::new(APART) {
+            self.leaves = true;
+            return;
+        }
         let popup = *id == Id::new(POPUP);
         // A context menu has the keys to itself: its rows are lit by them,
         // and only its quick reactions and sliders are gone among.
@@ -590,6 +610,9 @@ impl Operation for Find {
         let index = self.fields;
         self.fields += 1;
         let said = self.said.take();
+        if self.apart {
+            return;
+        }
         if said.is_some() && state.is_focused() {
             self.held = Some((self.scopes.len(), self.open));
         }
@@ -777,6 +800,10 @@ impl Operation<Point> for Where {
     }
 
     fn container(&mut self, id: Option<&Id>, _: Rectangle) {
+        // A panel's own window with the keys is met after the main one.
+        if id.is_some_and(|id| *id == Id::new(START)) {
+            self.past = false;
+        }
         self.past |= id.is_some_and(|id| *id == Id::new(END));
     }
 
@@ -1174,6 +1201,27 @@ mod tests {
     }
 
     /// Meets a control as `press` shows itself, with the keys on it or not.
+    /// A panel's own window is met after the main one: gone among with the
+    /// keys, passed over without them.
+    #[test]
+    fn a_window_without_the_keys_is_passed_over() {
+        let met = |scope: &str| {
+            let mut find = Find::new(Way::Next);
+            find.container(Some(&Id::new(DIMMED)), at(0.0));
+            find.focusable(None, at(0.0), &mut Typed(false));
+            find.container(Some(&Id::new(END)), at(0.0));
+            find.container(Some(&Id::from(scope.to_owned())), at(0.0));
+            find.traverse(&mut |inside| {
+                inside.focusable(None, at(0.0), &mut Typed(false));
+                inside.container(Some(&Id::new(POPUP)), at(0.0));
+                inside.focusable(None, at(0.0), &mut Typed(false));
+            });
+            (find.fields, find.target().map(|field| field.index))
+        };
+        assert_eq!(met(APART), (3, Some(0)), "counted, never gone to");
+        assert_eq!(met(START), (3, Some(2)));
+    }
+
     fn control(find: &mut Find, role: Role, focused: bool, pressed: u64) {
         let mut said = Said {
             words: "Go".into(),

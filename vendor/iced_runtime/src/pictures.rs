@@ -60,6 +60,51 @@ thread_local! {
     static WINDOW: Cell<Option<(Id, Phase)>> = const { Cell::new(None) };
     static DUE: Cell<Option<Instant>> = const { Cell::new(None) };
     static ASKED: RefCell<Option<Ask>> = const { RefCell::new(None) };
+    static ONLY: Cell<Option<Id>> = const { Cell::new(None) };
+    static CHANGED: RefCell<Changed> = const { RefCell::new(Changed::none()) };
+}
+
+/// The windows that show what the messages of one round changed.
+#[derive(Debug, Default)]
+pub struct Changed {
+    all: bool,
+    windows: Vec<Id>,
+}
+
+impl Changed {
+    const fn none() -> Self {
+        Self {
+            all: false,
+            windows: Vec::new(),
+        }
+    }
+
+    /// Whether `window` is one of them.
+    pub fn shows(&self, window: Id) -> bool {
+        self.all || self.windows.contains(&window)
+    }
+}
+
+/// Says, as a message is handled, that what it changed shows in `window`
+/// alone: the others keep what they last drew. A message that says nothing
+/// has every window drawn again.
+pub fn only(window: Id) {
+    ONLY.set(Some(window));
+}
+
+/// A message was handled.
+pub fn handled() {
+    let only = ONLY.take();
+    CHANGED.with_borrow_mut(|changed| match only {
+        Some(window) => changed.windows.push(window),
+        None => changed.all = true,
+    });
+}
+
+/// Takes the windows that show what the messages handled since the last call
+/// changed.
+pub fn take_changed() -> Changed {
+    CHANGED.take()
 }
 
 /// Has `painter` draw the pictures of this thread's windows.
@@ -173,6 +218,22 @@ mod tests {
         assert_eq!((window(), due()), (None, Some(now)), "the earliest");
         during(id, Phase::Update, || {});
         assert_eq!(due(), None, "each redraw asks anew");
+    }
+
+    #[test]
+    fn a_message_may_say_which_window_shows_it() {
+        let (one, other) = (Id::unique(), Id::unique());
+        only(one);
+        handled();
+        let changed = take_changed();
+        assert!(changed.shows(one) && !changed.shows(other));
+        // One that says nothing counts for every window.
+        only(one);
+        handled();
+        handled();
+        let changed = take_changed();
+        assert!(changed.shows(one) && changed.shows(other));
+        assert!(!take_changed().shows(one), "each round anew");
     }
 
     #[test]

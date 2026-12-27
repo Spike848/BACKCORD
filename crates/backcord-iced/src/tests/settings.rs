@@ -304,10 +304,10 @@ fn account_folds_its_pages_and_a_search_finds_them() {
     assert!(!present(&app, "Themes"));
 }
 
-/// The column has Discord's groups and pages in Discord's order, then
-/// BACKCORD's own, then What's New and the way out.
+/// The column has what's used most first, what's alike together and billing
+/// last, then What's New and the way out.
 #[test]
-fn the_column_follows_discords_settings_then_backcords_own() {
+fn the_column_goes_from_what_is_used_most_to_billing() {
     let (mut app, _folder) = preview();
     open(&mut app, Section::Account);
     let mut above = 0.0;
@@ -317,38 +317,39 @@ fn the_column_follows_discords_settings_then_backcords_own() {
         "User Settings",
         "Password & Security",
         "Account Status",
-        "Family Center",
-        "Authorized Apps",
         "Devices",
         "Connections",
-        "Clips",
+        "Authorized Apps",
+        "Family Center",
+        "App Settings",
+        "Themes",
+        "Chat",
+        "Notifications",
+        "Voice & Video",
+        "Keybinds",
+        "Language",
+        "Accessibility",
+        "Performance",
+        "Advanced",
+        "PLUGINS",
+        "Plugins",
+        "Privacy & Security",
+        "Security",
         "Data & Privacy",
+        "Streamer Mode",
+        "Services & Privacy",
+        "Games & Clips",
+        "Game Overlay",
+        "Clips",
+        "BACKCORD",
+        "Updates",
+        "Help",
         "Billing Settings",
         "Nitro",
         "Server Boost",
         "Subscriptions",
         "Gift Inventory",
         "Billing",
-        "App Settings",
-        "Themes",
-        "Accessibility",
-        "Voice & Video",
-        "Chat",
-        "Notifications",
-        "Keybinds",
-        "Language",
-        "Streamer Mode",
-        "Advanced",
-        "Activity Settings",
-        "Game Overlay",
-        "BACKCORD",
-        "Performance",
-        "Security",
-        "Services & Privacy",
-        "Updates",
-        "Help",
-        "PLUGINS",
-        "Plugins",
         "What's New",
         "Back to sign in",
     ] {
@@ -616,30 +617,30 @@ fn settings_sections_fold_kept_and_open_in_a_search() {
     assert!(!shows(&app, "Show seconds"), "folded again after it");
 
     // The column's groups fold under their names.
-    assert!(shows(&app, "Gift Inventory"));
+    assert!(shows(&app, "Family Center"));
     interact(&mut app, |ui| {
-        ui.click("Billing Settings").expect("the group's name");
+        ui.click("User Settings").expect("the group's name");
     });
-    assert!(!shows(&app, "Gift Inventory"), "the group folded");
+    assert!(!shows(&app, "Family Center"), "the group folded");
     assert!(
         app.layout
             .prefs
             .folded_settings
-            .contains(&crate::settings::nav_key("Billing Settings"))
+            .contains(&crate::settings::nav_key("User Settings"))
     );
-    let _ = app.update(Message::Settings(Event::Search("gift".into())));
-    assert!(shows(&app, "Gift Inventory"), "found by the search");
+    let _ = app.update(Message::Settings(Event::Search("family".into())));
+    assert!(shows(&app, "Family Center"), "found by the search");
     let _ = app.update(Message::Settings(Event::Search(String::new())));
 
     // Both unfold again with a click.
     interact(&mut app, |ui| {
-        ui.click("Billing Settings").expect("the group's name");
+        ui.click("User Settings").expect("the group's name");
     });
     interact(&mut app, |ui| {
         ui.click("CLOCK").expect("the heading");
     });
     assert!(app.layout.prefs.folded_settings.is_empty());
-    assert!(shows(&app, "Gift Inventory") && shows(&app, "Show seconds"));
+    assert!(shows(&app, "Family Center") && shows(&app, "Show seconds"));
 }
 
 /// The window tall enough that Appearance's switches under the eleven

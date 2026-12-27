@@ -594,63 +594,34 @@ const ACCOUNT_PAGES: [Section; 3] = [
     Section::AccountStatus,
 ];
 
-/// The column's groups and their sections, as Discord's settings group and
-/// order them, then BACKCORD's own. The first group starts with Account and
-/// its pages.
-const GROUPS: [(&str, &[Section]); 6] = [
+/// The column's groups and their sections, the user's own order: what's used
+/// most first, what's alike together, and what costs money last. The first
+/// group starts with Account and its pages.
+const GROUPS: [(&str, &[Section]); 7] = [
     (
         "User Settings",
         &[
             Section::Account,
             Section::PasswordSecurity,
             Section::AccountStatus,
-            Section::FamilyCenter,
-            Section::AuthorizedApps,
             Section::Devices,
             Section::Connections,
-            Section::Clips,
-            Section::Privacy,
-            Section::DataPrivacy,
-        ],
-    ),
-    (
-        "Billing Settings",
-        &[
-            Section::Nitro,
-            Section::ServerBoost,
-            Section::Subscriptions,
-            Section::GiftInventory,
-            Section::Billing,
+            Section::AuthorizedApps,
+            Section::FamilyCenter,
         ],
     ),
     (
         "App Settings",
         &[
             Section::Appearance,
-            Section::Accessibility,
-            Section::Voice,
             Section::Messages,
             Section::Notifications,
+            Section::Voice,
             Section::Keybinds,
             Section::Language,
-            Section::StreamerMode,
-            Section::Advanced,
-        ],
-    ),
-    (
-        "Activity Settings",
-        &[Section::ActivityPrivacy, Section::Games, Section::Overlay],
-    ),
-    (
-        "BACKCORD",
-        &[
+            Section::Accessibility,
             Section::Performance,
-            Section::Security,
-            Section::Services,
-            Section::DiscordChanges,
-            Section::Discord,
-            Section::About,
-            Section::Help,
+            Section::Advanced,
         ],
     ),
     (
@@ -662,6 +633,40 @@ const GROUPS: [(&str, &[Section]); 6] = [
             Section::BackyPresenceLab,
             Section::BackySendTrail,
             Section::Stalking,
+        ],
+    ),
+    (
+        "Privacy & Security",
+        &[
+            Section::Security,
+            Section::DataPrivacy,
+            Section::Privacy,
+            Section::ActivityPrivacy,
+            Section::StreamerMode,
+            Section::Services,
+        ],
+    ),
+    (
+        "Games & Clips",
+        &[Section::Games, Section::Overlay, Section::Clips],
+    ),
+    (
+        "BACKCORD",
+        &[
+            Section::DiscordChanges,
+            Section::Discord,
+            Section::About,
+            Section::Help,
+        ],
+    ),
+    (
+        "Billing Settings",
+        &[
+            Section::Nitro,
+            Section::ServerBoost,
+            Section::Subscriptions,
+            Section::GiftInventory,
+            Section::Billing,
         ],
     ),
 ];

@@ -3,12 +3,13 @@
 Settings (`settings/`) is a card over the window dimmed by 70%, 72 px in
 from its edges, down to 12 px where a small or zoomed window has no room to
 spare (`margin`), and at most 1400 px wide, centred; on its left, on the chat's ground, the account with Edit Profile,
-a search that keeps the sections whose names hold it, the sections in
-Discord's groups and order: User Settings, Billing Settings, App Settings
-and Activity Settings; then BACKCORD's own, BACKCORD (Performance,
-Security, Services & Privacy, What Discord changed, Blocked accounts, Updates
-and Help) and PLUGINS (Plugins, Tools and
-Backy's pages); then What's New, which opens Updates, and Log Out, which
+a search that keeps the sections whose names hold it, the sections from what's
+used most to what costs money: User Settings (the account, its devices and
+connections), App Settings (from Themes to Performance and Advanced), PLUGINS
+(Plugins, Tools and Backy's pages), Privacy & Security (Security, Data &
+Privacy, Content & Social, Activity Privacy, Streamer Mode, Services &
+Privacy), Games & Clips, BACKCORD (What Discord changed, Blocked accounts,
+Updates and Help) and Billing Settings; then What's New, which opens Updates, and Log Out, which
 asks first on whatever page shows (Back to sign in in the preview); and
 which build this is, which a click copies. Blocked accounts, Content &
 Social, Registered Games and Activity Privacy show only outside the
@@ -625,6 +626,12 @@ out of its history (`copy_secret`).
   goes AFK, so the phone gets notifications, never showing idle;
   moving pictures play on. Input while someone is using
   it costs no message, only a time noted; one timer checks it.
+  What wasn't used for an hour goes (`sleep_parts.rs`), looked at every 30
+  minutes while someone uses BACKCORD and a last time an hour after: the
+  emoji picker's pictures, styled names not drawn, the previews of messages
+  no row holds and, once nobody used BACKCORD for the hour, avatars and icons
+  off screen. All come back from the disk or are drawn again; what Discord
+  would be asked for again, drafts, chats and scroll places stay.
 - Content & Social (`pages/privacy.rs`), the Discord account's own
   settings: Allow DMs from other server members, which asks (Server
   Privacy, No or Yes, inline under it) whether the change goes for the
@@ -693,6 +700,11 @@ out of its history (`copy_secret`).
   answers and messages it can't read, with the field gone or of another type,
   requests refused with 404, 410 or 400 and a code it has no words for on that
   route, and message, channel, component and relationship types newer than it.
+  A new event has its fields too, two levels deep, by name and type
+  (`voice_states[].user_id: text`): only names in small letters, and none of an
+  object with ids for names, so what an unknown event is can be read off the
+  report. An event BACKCORD then manages to read leaves the list
+  (`changes::event_read`), as [voice batches](../discord/voice.md#voice-states-in-batches) do.
   Each has when it was first and last seen, how many times, and Discord's
   build number then. Names and types alone are kept, never a value: a route
   keeps only the words in `ROUTE_WORDS`, so a new route's words go there. The
@@ -1040,7 +1052,7 @@ closes; its error stays in it. Discord's protocol is in
 
 ## Billing Settings
 
-The group after User Settings has Nitro, Subscriptions and Billing, which
+The last group has Nitro, Subscriptions and Billing, which
 open on Discord, and (`pages/inventory.rs`) Server
 Boost and Gift Inventory, which a search finds by their names or by Transfer
 Boost, Active Boosts, Redeem Codes and Gifts I Purchased. Each page reads

@@ -73,6 +73,7 @@ impl App {
             seen_aside,
             searching,
             forum_post,
+            panels,
             reading_later,
             deleted_drafts,
 
@@ -251,6 +252,7 @@ impl App {
         *missed = None;
         *seen_aside = None;
         *searching = Default::default();
+        panels.account_left();
         forum_post.query.clear();
     }
 }

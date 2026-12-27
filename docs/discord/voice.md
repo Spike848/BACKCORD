@@ -256,6 +256,23 @@ the list scrolls or shows another server, as a dialog, the quick switcher
 or a ringing call covers the window, and as its channel empties, is deleted
 or is filtered out by the channel search.
 
+## Voice states in batches
+
+In a call Discord also sends `VOICE_STATE_UPDATE_BATCH`, seen hundreds of
+times in an hour and documented nowhere, so its shape isn't known.
+`voice_batch.rs` takes from it each object of a list that has a `user_id` and
+a `channel_id`, in the event, in one of its fields or in each of a list of
+servers, with the server's id from the state or from what holds it. Each goes
+on in order as a `VOICE_STATE_UPDATE` (`Session::event`), and one snapshot
+shows them all. A state with no `channel_id`, or no server's id at all, is
+left, as is this account's own without a `session_id`: nobody leaves a call by
+guess. Until a batch is read whole, What Discord changed lists the event with
+its fields. A state that comes both alone and in a batch is told once to what
+counts or tells of them: plug-ins' "voice", Surveillance, automations and this
+account's own call. Plug-ins that hear the whole gateway get the batch as it
+came, then its states. Untested against Discord's own: only the fake's
+`POST /_control/voice-batch` was read.
+
 ## A voice channel's status
 
 As in Discord's client, a voice channel's status, the line its people set

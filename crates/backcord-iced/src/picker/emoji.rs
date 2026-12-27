@@ -20,6 +20,7 @@ use std::{
     collections::{HashMap, HashSet},
     hash::{Hash, Hasher},
     sync::OnceLock,
+    time::Instant,
 };
 
 use backcord_core::emoji::table as emojis;
@@ -73,11 +74,23 @@ struct Made {
     bytes: usize,
     /// Counts the pictures' uses, so the one longest unused goes first.
     uses: u64,
+    /// When one was last used.
+    used: Option<Instant>,
 }
 
 impl Made {
+    fn rest(&mut self, now: Instant, unused: std::time::Duration) {
+        if self
+            .used
+            .is_some_and(|used| now.saturating_duration_since(used) >= unused)
+        {
+            *self = Self::default();
+        }
+    }
+
     fn get(&mut self, key: (&'static str, u32)) -> Option<Handle> {
         self.uses += 1;
+        self.used = Some(Instant::now());
         let (handle, used) = self.pictures.get_mut(&key)?;
         *used = self.uses;
         Some(handle.clone())
@@ -87,6 +100,7 @@ impl Made {
     /// [`MADE_MOST`], an eighth of it at a time.
     fn keep(&mut self, key: (&'static str, u32), handle: Handle) {
         self.uses += 1;
+        self.used = Some(Instant::now());
         self.bytes += weight(&handle);
         if let Some((old, _)) = self.pictures.insert(key, (handle, self.uses)) {
             self.bytes -= weight(&old);
@@ -108,6 +122,14 @@ impl Made {
                 self.bytes -= weight(&handle);
             }
         }
+    }
+}
+
+/// The pictures made go once none was used for `unused`: an open picker
+/// holds those it shows.
+pub fn rest_made(unused: std::time::Duration) {
+    if let Ok(mut made) = made().lock() {
+        made.rest(Instant::now(), unused);
     }
 }
 
@@ -1363,6 +1385,19 @@ mod tests {
         let before = kept.bytes;
         kept.keep(("a", 0), picture());
         assert_eq!(kept.bytes, before);
+    }
+
+    #[test]
+    fn the_pictures_made_go_an_hour_after_the_last_use() {
+        const HOUR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+        let mut kept = Made::default();
+        kept.keep(("a", 0), Handle::from_rgba(1, 1, vec![0; 4]));
+        let used = kept.used.expect("just used");
+        kept.rest(used + HOUR - std::time::Duration::from_secs(60), HOUR);
+        assert_eq!(kept.bytes, 4, "not an hour yet");
+        kept.rest(used + HOUR, HOUR);
+        assert!(kept.pictures.is_empty() && kept.bytes == 0);
+        assert_eq!(kept.used, None);
     }
 
     /// They stayed for the session, in the tray too, where nobody sees them.

@@ -267,6 +267,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 }
             }
         }
+        // The button went up over another app, which told nobody.
+        Event::At(_) if !crate::panel_windows::still_held(app) => {
+            app.sidebar.moving_person = None;
+        }
         Event::At(at) => {
             if let Some(arranging) = &mut app.sidebar.arranging {
                 arranging.y = at.y;
@@ -422,12 +426,23 @@ fn start_moving(app: &mut App, place: String, user: String) {
         Vec::new()
     };
     let along = others.iter().map(|one| one.pick.user.clone()).collect();
+    // From the member list's own window: the pointer isn't in this one yet,
+    // so it's level with the list's middle, which scrolls nothing.
+    app.panels.dragged = app.panels.acting().is_some();
+    let at = if app.panels.dragged {
+        // The window under the pointer hears it from here on.
+        crate::desktop::desktop().release_mouse();
+        let (top, bottom) = side_list_span(app);
+        Point::new(AWAY, f32::midpoint(top, bottom))
+    } else {
+        app.pressed.get()
+    };
     app.sidebar.moving_person = Some(Moving {
         place,
         user,
         targets: HashSet::new(),
         hovered: None,
-        at: app.pressed.get(),
+        at,
         name,
         avatar,
         others,
@@ -579,6 +594,10 @@ fn drag_y(app: &App) -> Option<f32> {
         .or(app.sidebar.moving_person.as_ref().map(|moving| moving.at.y))
 }
 
+/// How far left of the window the pointer is taken to be while someone is
+/// dragged from a window beside it and hasn't come over it.
+const AWAY: f32 = -10_000.0;
+
 /// What ends a drag.
 fn ending(event: &iced::Event) -> Option<Message> {
     match event {
@@ -608,12 +627,16 @@ pub fn arrange_subscription(app: &App) -> Option<Subscription<Message>> {
         return Some(iced::event::listen_with(|event, _, _| ending(&event)));
     }
     let y = drag_y(app)?;
-    let follow = iced::event::listen_with(|event, _, _| match event {
-        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-            Some(message(Event::At(position)))
-        }
-        event => ending(&event),
-    });
+    let main = app.shell.window;
+    let follow = iced::event::listen_with(|event, _, id| Some((event, id)))
+        .with(main)
+        .filter_map(|(main, (event, id))| match event {
+            // Another window's pointer is in its own places.
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => main
+                .is_none_or(|main| main == id)
+                .then(|| message(Event::At(position))),
+            event => ending(&event),
+        });
     let (top, bottom) = side_list_span(app);
     if y < top + EDGE || y > bottom - EDGE {
         let scroll = iced::window::frames().map(|now| message(Event::Scroll(now)));
@@ -640,7 +663,11 @@ impl<'a> crate::sidebar::View<'a> {
     /// Who is dragged, just below the pointer so the channel they'd drop
     /// on stays readable, and how far down the list.
     pub fn moving_view(self) -> Option<(Element<'a, Message>, f32)> {
-        let moving = self.s.moving_person.as_ref()?;
+        let moving = self
+            .s
+            .moving_person
+            .as_ref()
+            .filter(|moving| moving.at.x > AWAY)?;
         let theme = self.cx.look.theme;
         // Faint all through: each part fades by `GHOST`.
         let own = self

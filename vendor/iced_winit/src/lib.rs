@@ -972,11 +972,16 @@ async fn run_instance<P>(
                                     );
                                 }
 
+                                // BACKCORD: as after any round of messages.
+                                let changed = pictures::take_changed();
+
                                 for (window_id, window) in
                                     window_manager.iter_mut()
                                 {
                                     // We are already redrawing this window
-                                    if window_id == id {
+                                    if window_id == id
+                                        || !changed.shows(window_id)
+                                    {
                                         continue;
                                     }
 
@@ -1233,7 +1238,9 @@ async fn run_instance<P>(
                         }
 
                         work::step(work::Step::Event);
-                        let mut uis_stale = false;
+                        // BACKCORD: which, as only those are drawn again
+                        // where no message was for the others.
+                        let mut uis_stale = Vec::new();
 
                         for (id, window) in window_manager.iter_mut() {
                             let interact_span = debug::interact(id);
@@ -1288,7 +1295,7 @@ async fn run_instance<P>(
                                     window.request_redraw(_redraw_request);
                                 }
                                 user_interface::State::Outdated => {
-                                    uis_stale = true;
+                                    uis_stale.push(id);
                                 }
                             }
 
@@ -1318,7 +1325,7 @@ async fn run_instance<P>(
                             );
                         }
 
-                        if !messages.is_empty() || uis_stale {
+                        if !messages.is_empty() || !uis_stale.is_empty() {
                             let cached_interfaces: FxHashMap<_, _> =
                                 ManuallyDrop::into_inner(user_interfaces)
                                     .into_iter()
@@ -1356,8 +1363,15 @@ async fn run_instance<P>(
                                 );
                             }
 
-                            for (_id, window) in window_manager.iter_mut() {
-                                window.redraw();
+                            // BACKCORD: a message may be for one window
+                            // alone (`pictures::only`).
+                            let changed = pictures::take_changed();
+
+                            for (id, window) in window_manager.iter_mut() {
+                                if changed.shows(id) || uis_stale.contains(&id)
+                                {
+                                    window.redraw();
+                                }
                             }
                         }
 
@@ -1441,6 +1455,7 @@ where
     for message in messages.drain(..) {
         work::step(work::Step::Message);
         let task = runtime.enter(|| program.update(message));
+        pictures::handled();
 
         if let Some(mut stream) = runtime::task::into_stream(task) {
             let waker = futures::task::noop_waker_ref();

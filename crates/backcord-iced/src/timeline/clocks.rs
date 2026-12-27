@@ -97,7 +97,7 @@ pub(super) fn minutes_shown(app: &App) -> bool {
             .as_ref()
             .is_some_and(|aside| crate::polls::open_poll(&aside.messages, app.minute))
         || app.timeline.clocks.relative
-        || (crate::header::members_shown(app) && !app.roster.activity_cards.is_empty())
+        || (crate::panel_windows::members_listed(app) && !app.roster.activity_cards.is_empty())
         || crate::active_now::active_now_minutes(app)
         || crate::status::popover_playing(app)
 }

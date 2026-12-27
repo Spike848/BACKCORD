@@ -10,6 +10,7 @@ use windows_sys::Win32::{
     },
     UI::{
         HiDpi::GetDpiForWindow,
+        Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, VK_LBUTTON, VK_RBUTTON},
         WindowsAndMessaging::{
             GetSystemMetrics, GetWindowRect, IsIconic, IsZoomed, SM_CMONITORS, SW_MAXIMIZE,
             SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
@@ -185,6 +186,25 @@ pub fn monitors() -> usize {
     // SAFETY: only reads a number Windows keeps.
     let count = unsafe { GetSystemMetrics(SM_CMONITORS) };
     usize::try_from(count).unwrap_or(1).max(1)
+}
+
+/// Lets go of the mouse a window of this thread took as its button went down,
+/// so the window under the pointer hears of it.
+pub fn release_mouse() {
+    // SAFETY: it takes nothing, and changes only which of this thread's
+    // windows has the mouse. winit hears of it (`WM_CAPTURECHANGED`) and
+    // counts no button as held.
+    unsafe { ReleaseCapture() };
+}
+
+/// Whether the mouse's left or right button is down: which of them clicks is
+/// the person's choice, and this tells the button itself.
+pub fn mouse_held() -> bool {
+    [VK_LBUTTON, VK_RBUTTON].into_iter().any(|button| {
+        // SAFETY: only reads whether a button is down now.
+        let state = unsafe { GetAsyncKeyState(i32::from(button)) };
+        state < 0
+    })
 }
 
 /// Adds a monitor to the list `EnumDisplayMonitors` was given.

@@ -162,8 +162,9 @@ Changes, marked `BACKCORD port` in the source:
   the window needs them. That thread also makes the device and pipelines of
   the card the window most likely draws with (`compositor.rs` `make`), used
   when the window's surface takes that card; the pipelines are made again
-  if its format or antialiasing differ, and all of it if the card does. With
-  no such adapter, an instance of every backend is made, as stock does.
+  if its format or antialiasing differ, and all of it if the card does.
+  `start_ahead` takes what to call once it's done, for the log's `startup:`
+  line. With no such adapter, an instance of every backend is made, as stock does.
 - `src/engine.rs` `Engine::new`: the quads' and pictures' pipelines are made
   at once, on two threads, as compiling their shaders is most of the work and
   the window waits for both. The meshes' are made with the first mesh drawn

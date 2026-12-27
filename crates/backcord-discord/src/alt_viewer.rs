@@ -7,7 +7,7 @@
 //! played: only the gateway and the stream's signalling stay open.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
 };
 
@@ -21,9 +21,10 @@ use tokio::{
 
 use crate::{
     event::Event,
-    gateway::{Gateway, Reconnects},
+    gateway::{Dispatch, Gateway, Reconnects},
     ready::PRIVATE,
     stream::{self, Opening},
+    voice_batch,
 };
 
 /// How the alt stands, for BadgeFarmer's dialog.
@@ -653,6 +654,24 @@ fn log_sessions(name: &str, own: &str, sessions: &Value) {
 /// member, join request is already closed".
 const ALREADY_ACCEPTED: u64 = 150_009;
 
+/// The gateway's next event. A batch's voice states wait in `batched` and
+/// come after it, each as a VOICE_STATE_UPDATE.
+async fn next_event(
+    gateway: &mut Gateway,
+    batched: &mut VecDeque<Value>,
+    me: &str,
+) -> Result<Dispatch> {
+    if let Some(data) = batched.pop_front() {
+        let event = Event::VoiceStateUpdate;
+        return Ok(Dispatch { event, data });
+    }
+    let dispatch = gateway.next().await?;
+    if dispatch.event == Event::VoiceStateUpdateBatch {
+        batched.extend(voice_batch::expand(&dispatch.data, me));
+    }
+    Ok(dispatch)
+}
+
 /// Agrees to a server's rules for the account behind `api`, as its form for
 /// new members asks. A form asking more (answers the server's moderators
 /// read, or their approval) is left to the person.
@@ -853,6 +872,8 @@ async fn follow(
     let mut said: Option<Status> = None;
     let mut look = tokio::time::interval(LOOK_EVERY);
 
+    // A batch's voice states not taken in yet.
+    let mut batched = VecDeque::new();
     let mut halted = false;
     // Whether the server's rules were seen to this run.
     let mut checked = false;
@@ -1155,7 +1176,7 @@ async fn follow(
                     next_live = Instant::now() + WATCH_AGAIN;
                 }
             }
-            dispatch = gateway.next() => {
+            dispatch = next_event(&mut gateway, &mut batched, &me) => {
                 let dispatch = match dispatch {
                     Ok(dispatch) => dispatch,
                     Err(error) => break Err(error),

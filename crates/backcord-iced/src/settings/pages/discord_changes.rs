@@ -85,23 +85,24 @@ fn card<'a>(theme: &Theme, change: &Change, new: bool) -> Element<'a, Message> {
         ],
     );
     let ground = theme.sidebar;
-    container(
-        column![
-            title,
-            text(change.what.detail())
-                .size(13)
-                .font(Font::MONOSPACE)
-                .wrapping(text::Wrapping::WordOrGlyph)
-                .color(theme.secondary),
-            text(seen).size(12).color(theme.muted),
-        ]
+    let code = |code: String| {
+        text(code)
+            .size(13)
+            .font(Font::MONOSPACE)
+            .wrapping(text::Wrapping::WordOrGlyph)
+            .color(theme.secondary)
+    };
+    let mut about = column![title, code(change.what.detail())]
         .spacing(4)
-        .width(Length::Fill),
-    )
-    .padding(16)
-    .width(Length::Fill)
-    .style(move |_| crate::style::rounded(ground, 8))
-    .into()
+        .width(Length::Fill);
+    if !change.fields.is_empty() {
+        about = about.push(code(tf("Fields: {}", &[change.fields_text()])));
+    }
+    container(about.push(text(seen).size(12).color(theme.muted)))
+        .padding(16)
+        .width(Length::Fill)
+        .style(move |_| crate::style::rounded(ground, 8))
+        .into()
 }
 
 /// A day and time, here, as Backup's copies show theirs.

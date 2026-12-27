@@ -282,7 +282,8 @@ cost at rest, and the log's last two `startup:` lines (`-Log PATH` for a
 `--data-dir` of its own). What to run it for:
 
 - A start: quit BACKCORD, start it and open the script once the chat shows.
-  `settings`, `window`, `first frame` and `chat shown` are milliseconds from
+  `settings`, `fonts`, `graphics`, `window`, `first frame`, `presented`,
+  `session restored` and `chat shown` are milliseconds from
   the process's start, the chat's from the disk when it was kept. From
   `settings` to `window` is making the window and what's left of the GPU's
   start. The first start after the

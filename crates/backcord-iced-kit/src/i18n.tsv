@@ -12897,7 +12897,8 @@ Subscriptions	Abbonamenti
 Billing	Fatturazione
 Streamer Mode	Modalità streamer
 What's New	Novità
-Activity Settings	Impostazioni attività
+Privacy & Security	Privacy e sicurezza
+Games & Clips	Giochi e clip
 Open on Discord	Apri su Discord
 Enable Streamer Mode	Attiva modalità streamer
 Turns it on now, as its button does.	La attiva subito, come fa il suo pulsante.
@@ -13316,6 +13317,7 @@ What Discord changed	Cosa è cambiato su Discord
 BACKCORD notices by itself when Discord sends something it doesn't know, or no longer sends what it needs. Only names and types are kept, on this computer: no messages, names of people, ids or passwords. Nothing is sent.	BACKCORD si accorge da solo quando Discord manda qualcosa che non conosce, o non manda più quello che gli serve. Restano solo nomi tecnici e tipi, su questo computer: niente messaggi, nomi di persone, ID o password. Non viene inviato niente.
 Nothing noticed so far.	Per ora niente di nuovo.
 New event	Evento nuovo
+Fields: {}	Campi: {}
 New gateway message	Messaggio nuovo del gateway
 New call message	Messaggio nuovo delle chiamate
 Answer BACKCORD can't read	Risposta che BACKCORD non sa leggere
@@ -13792,3 +13794,7 @@ The direct messages where the last word is the other person's, the longest wait 
 That wasn't saved: BACKCORD has no linked account on this computer to save it for.	Non è stato salvato: su questo computer BACKCORD non ha un account collegato per cui salvarlo.
 What's kept here couldn't be read, so some may be missing. BACKCORD tries again every minute.	Impossibile leggere ciò che è salvato qui: potrebbe mancare qualcosa. BACKCORD riprova ogni minuto.
 Added to To do	Aggiunta a Da fare
+Open in Its Own Window	Apri in una finestra separata
+This conversation has no member list.	Questa conversazione non ha un elenco dei membri.
+Search in BACKCORD and the results show here.	Cerca in BACKCORD e i risultati compaiono qui.
+Open a direct message to see that person's profile here.	Apri un messaggio diretto per vedere qui il profilo di quella persona.

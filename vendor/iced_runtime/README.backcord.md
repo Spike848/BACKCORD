@@ -13,11 +13,15 @@ in `src/user_interface.rs`.
 `src/pictures.rs` (new): how a client has moving pictures alone drawn again, in
 a window that's otherwise as it was, and redraws one window rather than all;
 `vendor/iced_winit` runs it, and BACKCORD's side is
-`crates/backcord-iced/src/swaps.rs`.
+`crates/backcord-iced/src/swaps.rs`. It also keeps which windows show what a
+round of messages changed (`only`, `handled`, `take_changed`): a message that
+says one has the others keep what they last drew
+(`crates/backcord-iced/src/panel_windows.rs`).
 
 `src/work.rs` (new): tells a client when the event loop has work for the
 windows' thread, each step of it and when it's done; `vendor/iced_winit` calls
 it, and BACKCORD's side, which notes when a window stops answering, is
 `crates/backcord-iced/src/hangs.rs`. It also keeps when what each window last
 presented was drawn (`presented_at`), which `crates/backcord-iced/src/stream_proof.rs`
-waits for before a screen is shared.
+waits for before a screen is shared, and calls once as the first frame was
+(`on_presented`), for the log's `startup:` line.

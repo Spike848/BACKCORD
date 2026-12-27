@@ -138,6 +138,8 @@ events! {
     ChannelRecipientAdd = "CHANNEL_RECIPIENT_ADD",
     ChannelRecipientRemove = "CHANNEL_RECIPIENT_REMOVE",
     VoiceStateUpdate = "VOICE_STATE_UPDATE",
+    /// Several voice states at once: see `voice_batch.rs`.
+    VoiceStateUpdateBatch = "VOICE_STATE_UPDATE_BATCH",
     StageInstanceCreate = "STAGE_INSTANCE_CREATE",
     StageInstanceUpdate = "STAGE_INSTANCE_UPDATE",
     StageInstanceDelete = "STAGE_INSTANCE_DELETE",
@@ -317,6 +319,7 @@ mod tests {
             ("CHANNEL_RECIPIENT_ADD", Event::ChannelRecipientAdd),
             ("CHANNEL_RECIPIENT_REMOVE", Event::ChannelRecipientRemove),
             ("VOICE_STATE_UPDATE", Event::VoiceStateUpdate),
+            ("VOICE_STATE_UPDATE_BATCH", Event::VoiceStateUpdateBatch),
             ("STAGE_INSTANCE_CREATE", Event::StageInstanceCreate),
             ("STAGE_INSTANCE_UPDATE", Event::StageInstanceUpdate),
             ("STAGE_INSTANCE_DELETE", Event::StageInstanceDelete),

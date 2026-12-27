@@ -208,6 +208,9 @@ pub enum MenuAct {
     /// A camera or stream popped out into a window of its own, by its
     /// video's key.
     PopOut,
+    /// A panel out in a window of its own, or back beside the chat
+    /// (`panel_windows.rs`).
+    PanelWindow(crate::panel_windows::Panel, bool),
     /// Someone's verification in the call's end-to-end encryption: the
     /// call's details open on Privacy, where their code is.
     VerifyEncryption,
@@ -1715,6 +1718,8 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             focus
         }
         MenuAct::PopOut => Task::batch([focus, crate::call::popout::pop_out(app, row.key.clone())]),
+        MenuAct::PanelWindow(panel, true) => crate::panel_windows::open(app, panel),
+        MenuAct::PanelWindow(panel, false) => crate::panel_windows::close(app, panel),
         MenuAct::SideBySide => {
             let on = ticked.unwrap_or(!crate::call::stage::side::shown(app));
             crate::call::stage::side::turn(app, on);
@@ -2174,6 +2179,7 @@ pub fn act(
         | MenuAct::Smooth
         | MenuAct::Grid
         | MenuAct::PopOut
+        | MenuAct::PanelWindow(..)
         | MenuAct::VerifyEncryption
         | MenuAct::Notify(_)
         | MenuAct::MuteDm(_)

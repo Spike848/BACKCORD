@@ -282,6 +282,7 @@ again. `tests/plugin_audit.rs` counts what the timers send, and
 | Update waiting for a chat window's call | 2 s | one waits |
 | Folder mirror | 2 s, 10 s when idle | on |
 | Window stops answering (`hang_watch.rs`) | 2 s | the window's thread has work; at rest its thread sleeps until woken |
+| Parts unused for an hour let go (`sleep_parts.rs`) | 30 min | someone uses BACKCORD, and until an hour after |
 | Settings' Memory (`memory_table.rs`) | 10 s | Settings' Performance shows |
 
 A paused video's sound thread sleeps until a control comes (`rest` in

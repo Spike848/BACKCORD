@@ -121,6 +121,7 @@ mod saved_groups;
 mod saved_replies;
 mod server_archive;
 mod shader_background;
+mod sleep_parts;
 mod slot;
 mod small_tools;
 mod sound_extras;
@@ -238,6 +239,7 @@ mod overlay;
 mod own_order;
 mod paint;
 mod palette;
+mod panel_windows;
 mod people;
 mod people_plus;
 mod perf;
@@ -464,6 +466,16 @@ pub fn run(
     options: Options,
 ) -> anyhow::Result<Exit> {
     backcord_core::quiet_call::raise_window_thread();
+    // The fonts are read from the program's file beside all that follows,
+    // until the window's first words need them.
+    let read_fonts = || {
+        fonts::install(TWEMOJI);
+        backcord_core::backcord_discord::startup::fonts_ready();
+    };
+    let fonts_read = std::thread::Builder::new()
+        .name("backcord-fonts".into())
+        .spawn(read_fonts);
+    iced_runtime::work::on_presented(backcord_core::backcord_discord::startup::presented);
     // The settings are read once for all of the start.
     let kept = layout::Layout::read(&root);
     // The renderer first: each picture is made in its format.
@@ -485,7 +497,7 @@ pub fn run(
     // The graphics driver starts beside what's read here, for the window.
     // In the tray there's none yet.
     if !options.background {
-        iced_wgpu::start_ahead();
+        iced_wgpu::start_ahead(backcord_core::backcord_discord::startup::graphics_ready);
     }
     BUILD.set(options.build).ok();
     desktop::install(options.desktop);
@@ -511,7 +523,9 @@ pub fn run(
         client.dispatch(Action::Restore);
     }
     // Beside the account's files, which are being read from here on.
-    fonts::install(TWEMOJI);
+    if !fonts_read.is_ok_and(|reading| reading.join().is_ok()) {
+        read_fonts();
+    }
     let test_size = test_size();
     let size = test_size.unwrap_or(SIZE);
     // iced calls `boot` once; the client goes into the window then. It runs

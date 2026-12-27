@@ -38,16 +38,18 @@ fn wanted() -> bool {
 /// Looks for the adapters on a thread, for the window about to open, then
 /// makes the device and compiles the pipelines there too: together most of
 /// what the window waited for once it was made. Only for a start that opens
-/// one: what's found is held until it does.
-pub fn start_ahead() {
+/// one: what's found is held until it does. `ready_then` is called on that
+/// thread once all is made.
+pub fn start_ahead(ready_then: fn()) {
     if !wanted() || !crate::enabled::enabled() {
         return;
     }
     let looking = std::thread::Builder::new()
         .name("backcord-gpu-start".to_owned())
-        .spawn(|| {
+        .spawn(move || {
             let mut ready = look();
             ready.made = crate::window::compositor::make(&ready.adapters);
+            ready_then();
             ready
         });
     *AHEAD.lock().unwrap_or_else(PoisonError::into_inner) =

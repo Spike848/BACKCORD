@@ -317,7 +317,7 @@ function Test-Rules {
   & $same 'the order, with the old one measured again' ((@(Get-Builds ($runs + $old) 'idle') | ForEach-Object { "$($_.build)$($_.runs)" }) -join ' ') 'a2 b3'
   & $same 'another state' @(Get-Builds @($old, (& $made 'b' 200.0 0.5 50.0 'call')) 'idle').Count 1
   & $same 'the exit code' (Get-ExitCode @([pscustomobject]@{ Verdict = 'unsure' }, [pscustomobject]@{ Verdict = 'worse' })) 1
-  & $same 'the first frame' (Read-Start @('x startup: settings 60 ms | window 120 | first frame 180 | chat shown 240', 'x startup: window 9 ms | cached snapshot shown 1 | y')) 180
+  & $same 'the first frame' (Read-Start @('x startup: settings 60 ms | window 120 | first frame 180 | presented 190 | session restored 150 | chat shown 240', 'x startup: window 9 ms | cached snapshot shown 1 | y')) 180
   $file = [IO.Path]::GetTempFileName()
   try {
     Add-Run $file $old; Add-Run $file (& $made 'b' 215.5 0.5); [IO.File]::AppendAllText($file, '{"v":1,"bui', $plain)
