@@ -573,6 +573,8 @@ fn the_large_tile_flies_to_the_whole_screen_and_back() {
         screen: [client[0] + 400, client[1] + 300],
     };
     let _ = app.update(Message::Call(Event::FlightPlaced(step, Some(place))));
+    assert_eq!(at(&app).0, Phase::Taking, "not drawn as it was yet");
+    next(&mut app);
     let (phase, path, growing) = at(&app);
     assert_eq!(phase, Phase::Growing);
     assert!(full_shown(&app));
@@ -624,6 +626,9 @@ fn the_large_tile_flies_to_the_whole_screen_and_back() {
     let _ = app.update(Message::Call(Event::Theatre(true)));
     assert_eq!(at(&app).0, Phase::Taking);
     let step = at(&app).2;
+    // Drawn first, told where it is after.
+    next(&mut app);
+    assert_eq!(at(&app).0, Phase::Taking, "its place isn't told yet");
     let _ = app.update(Message::Call(Event::FlightPlaced(step, Some(place))));
     assert!(crate::call::stage::theatre_shown(&app));
     draw(&app);
@@ -641,6 +646,79 @@ fn the_large_tile_flies_to_the_whole_screen_and_back() {
     let _ = app.update(Message::Call(Event::Full(true)));
     assert!(of_window(&app).is_none() && full_shown(&app));
     assert_eq!(app.call.screen, Some((id, false)));
+}
+
+/// A tile still gliding from a double click's first press flies from where
+/// it's drawn then, and in a window that has the screen's size already, whose
+/// size won't change, the way begins with the next frame.
+#[test]
+fn a_gliding_tile_flies_from_where_it_is_and_waits_for_no_size() {
+    use crate::app::Message;
+    use crate::call::flight::of_window;
+    use backcord_iced_kit::widgets::{come, flight::Phase, motion, tile_motion::Way};
+    super::install_fonts();
+    let (mut app, _folder, _) = in_call();
+    super::change(&mut app, |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.local = false;
+        state.voice.participants.push(bob);
+    });
+    app.call.focus = Some(crate::call::Focus::Person("preview-bob".into()));
+    super::drawn(&mut iced_test::Simulator::with_size(
+        iced::Settings::default(),
+        app.shell.frame,
+        app.view(),
+    ));
+    motion::set_phoenix(true);
+    come::set_arrivals(true);
+    // Halfway: it's drawn 200 px left of its place, its glide only begun.
+    let place = {
+        let mut glides = app.call.glides.borrow_mut();
+        let tile = glides.at.get_mut("preview-bob").expect("his tile");
+        let to = Rectangle::new(
+            tile.0.position() - iced::Vector::new(200.0, 0.0),
+            tile.0.size(),
+        );
+        let ahead = std::time::Duration::from_secs(60);
+        (tile.1, tile.2) = (Way::between(to, tile.0), motion::moment() + ahead);
+        tile.0
+    };
+    let _ = app.update(Message::Call(Event::Full(true)));
+    let at = |app: &App| of_window(app).expect("on its way").at();
+    let (_, path, step) = at(&app);
+    let stage = app.call.flights.stage_at.get();
+    assert!((path.home.x - (stage.x + place.x - 200.0)).abs() < 1.0);
+    assert!((path.home.width - place.width).abs() < 1.0);
+    // As large as the screen: nothing of the window will change.
+    let frame = app.shell.frame;
+    let client = [frame.width as i32, frame.height as i32];
+    let whole = crate::ScreenPlace {
+        at: [0, 0],
+        client,
+        screen: client,
+    };
+    let _ = app.update(Message::Call(Event::FlightPlaced(step, Some(whole))));
+    let _ = app.update(Message::Call(Event::Flight(step)));
+    let (phase, path, _) = at(&app);
+    assert_eq!(phase, Phase::Growing);
+    assert!(path.covers(frame), "it has the screen: nothing to wait for");
+    assert!((path.home.x - (stage.x + place.x - 200.0)).abs() < 1.0);
+    // Never told, it begins all the same.
+    let _ = app.update(Message::Call(Event::Full(false)));
+    for _ in 0..3 {
+        let step = at(&app).2;
+        let _ = app.update(Message::Call(Event::Flight(step)));
+    }
+    let _ = app.update(Message::Call(Event::Full(true)));
+    let step = at(&app).2;
+    let _ = app.update(Message::Call(Event::Flight(step)));
+    assert_eq!(at(&app).0, Phase::Taking);
+    let _ = app.update(Message::Call(Event::Flight(step)));
+    assert_eq!(at(&app).0, Phase::Growing);
+    come::set_arrivals(false);
+    motion::set_phoenix(false);
 }
 
 /// A video popped out goes over its whole screen the same way, and Escape
@@ -677,6 +755,7 @@ fn a_popped_out_video_flies_to_its_whole_screen_and_back() {
     let (phase, _, step) = at(&app).expect("on its way");
     assert_eq!(phase, Phase::Taking);
     let _ = app.update(Message::Call(Event::FlightPlaced(step, None)));
+    next(&mut app);
     assert!(app.call.popouts[0].taken, "its window has the screen");
     assert_eq!(app.call.screen, None, "BACKCORD's own hasn't");
     let _ = app.view_of(id);

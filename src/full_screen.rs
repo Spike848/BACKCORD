@@ -83,9 +83,12 @@ pub fn place(window: HWND) -> Option<ScreenPlace> {
 
 /// Just before winit puts `window` full screen: a maximized one takes the
 /// whole monitor now, without being restored first. `softly`, the still
-/// picture covers it all until [`lift`].
+/// picture covers it all until [`lift`], but for a window at the monitor's
+/// corner, as a maximized one is: its last frame stays where it was, and
+/// taking the picture would only hold up the next.
 pub fn cover(window: HWND, softly: bool) {
-    if softly {
+    let stays = place(window).is_some_and(|place| place.at == [0, 0]);
+    if softly && !stays {
         draw_curtain(window);
     }
     // SAFETY: only reads the window's state.

@@ -239,7 +239,8 @@ taken down as the drag starts, so nothing that ends the picking meanwhile
 leaves anyone behind. The channels at least one of them may go to stay
 bright; let go on one, those who may go do, those there already stay, and a
 notice names the rest. Their rows all dim, and what follows the pointer
-shows up to three of their faces and how many more go along ("+2"). With
+shows up to three of their faces and how many more go along ("+2"), in a
+neutral pill, never the accent's or an unread count's red. With
 Ctrl still held, a press on someone picked drags them too; anywhere else it
 starts the selection box, and a click without a move still lets them go.
 They move together: up to four requests at once, as fast as Discord's own

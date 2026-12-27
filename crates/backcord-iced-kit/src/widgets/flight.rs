@@ -38,9 +38,17 @@ pub const LENGTH: Duration = Duration::from_millis(260);
 pub const LIFT: Duration = Duration::from_millis(140);
 /// The part of the way after which its name, marks and buttons fade in.
 const EXTRAS_FROM: f32 = 0.6;
-/// How many frames at its new size a window has drawn before what's in it
-/// moves: the first is the one the change held up.
+/// How many frames at its new size a window whose corner moved has drawn
+/// before what's in it moves: the first shows under the still picture, which
+/// goes once it's there. One whose corner stays has none, and moves at once.
 const STEADY: u8 = 2;
+/// How many frames at its old size it waits for one that tells nothing of
+/// its screen: it has it already.
+const UNCHANGED: u8 = 3;
+/// How long it waits for the screen's size, when that's another.
+const PATIENCE: Duration = Duration::from_millis(250);
+/// How far along its first frame is: it moves in that one already.
+const HEAD: Duration = Duration::from_millis(8);
 
 thread_local! {
     /// How much shows of what a tile has over its picture ([`extra`]).
@@ -105,6 +113,15 @@ impl Path {
         match self.screen {
             Some(screen) => near(size, screen),
             None => !near(size, self.window),
+        }
+    }
+
+    /// How many frames of the window over the screen come before it moves.
+    fn frames(&self) -> u8 {
+        if self.screen.is_some() && self.offset == Vector::ZERO {
+            1
+        } else {
+            STEADY
         }
     }
 
@@ -192,6 +209,9 @@ pub struct Flight {
     since: Cell<Option<Instant>>,
     /// The frames drawn at the size waited for, and the last one's time.
     steady: Cell<(u8, Option<Instant>)>,
+    /// Those drawn at another meanwhile, and the first one's time.
+    waited: Cell<(u8, Option<Instant>)>,
+    waits: Cell<Option<Instant>>,
     /// The end of this part was told.
     told: Cell<bool>,
     /// The window as it was last drawn before it all.
@@ -207,6 +227,8 @@ impl Flight {
             from: 0.0,
             since: Cell::new(None),
             steady: Cell::default(),
+            waited: Cell::default(),
+            waits: Cell::default(),
             told: Cell::default(),
             past: RefCell::default(),
         }
@@ -236,6 +258,8 @@ impl Flight {
         self.from = 0.0;
         self.since.set(None);
         self.steady.set((0, None));
+        self.waited.set((0, None));
+        self.waits.set(None);
         self.told.set(false);
     }
 
@@ -300,12 +324,20 @@ impl Flight {
     /// Whether the frame at `now` is another one after enough at the size
     /// waited for.
     fn steadies(&self, now: Instant) -> bool {
-        let (frames, last) = self.steady.get();
-        // One frame may tell its time more than once.
-        if last != Some(now) {
-            self.steady.set((frames.saturating_add(1), Some(now)));
+        count(&self.steady, now) >= STEADY
+    }
+
+    /// Whether it may begin to move in a window of `size` at `now`: over the
+    /// screen, or when its size doesn't change after all.
+    fn ready(&self, size: Size, now: Instant) -> bool {
+        if self.path.covers(size) {
+            return count(&self.steady, now) >= self.path.frames();
         }
-        self.steady.get().0 >= STEADY
+        let first = self.waits.get().unwrap_or(now);
+        self.waits.set(Some(first));
+        let frames = count(&self.waited, now);
+        self.path.screen.is_none() && frames >= UNCHANGED
+            || now.saturating_duration_since(first) >= PATIENCE
     }
 
     fn tell<M: Clone>(&self, shell: &mut Shell<'_, M>, word: &M) {
@@ -313,6 +345,18 @@ impl Flight {
             shell.publish(word.clone());
         }
     }
+}
+
+/// Counts the frame at `now` in `frames`, once: one frame may tell its time
+/// more than once.
+fn count(frames: &Cell<(u8, Option<Instant>)>, now: Instant) -> u8 {
+    let (counted, last) = frames.get();
+    if last == Some(now) {
+        return counted;
+    }
+    let counted = counted.saturating_add(1);
+    frames.set((counted, Some(now)));
+    counted
 }
 
 /// How much shows of a tile's name, marks and buttons `along` its way: they'd
@@ -608,8 +652,8 @@ impl<M: Clone> Hooks<M> for Flies<'_, M> {
                 }
                 next_frame(shell, event);
             } else if flight.since.get().is_none() {
-                if flight.path.covers(size) && flight.steadies(now) {
-                    flight.since.set(Some(now));
+                if flight.ready(size, now) {
+                    flight.since.set(Some(now.checked_sub(HEAD).unwrap_or(now)));
                     shell.publish(there.clone());
                 }
                 next_frame(shell, event);
@@ -915,6 +959,36 @@ mod tests {
         assert!(!flight.steadies(now));
         assert!(!flight.steadies(now), "the same frame, told again");
         assert!(flight.steadies(now + Duration::from_millis(16)));
+        // Where its corner stays, or its size does, it moves in its first
+        // frame there.
+        let mut flight = Flight::new(Path {
+            offset: Vector::ZERO,
+            ..path()
+        });
+        flight.go(Phase::Growing);
+        assert!(!flight.ready(WINDOW, now), "the screen's size is to come");
+        assert!(flight.ready(SCREEN, now));
+        let same = Flight::new(Path {
+            screen: Some(WINDOW),
+            offset: Vector::ZERO,
+            ..path()
+        });
+        assert!(same.ready(WINDOW, now), "it has the screen already");
+        // Nothing told of the screen: three frames of the same size.
+        let untold = Flight::new(Path {
+            screen: None,
+            ..path()
+        });
+        let frame = |at: u32| now + Duration::from_millis(16) * at;
+        assert!(!untold.ready(WINDOW, frame(0)));
+        assert!(!untold.ready(WINDOW, frame(0)), "the same frame");
+        assert!(!untold.ready(WINDOW, frame(1)));
+        assert!(untold.ready(WINDOW, frame(2)));
+        // One told that never comes isn't waited for long.
+        let never = Flight::new(path());
+        assert!(!never.ready(WINDOW, now));
+        assert!(!never.ready(WINDOW, now + PATIENCE / 2));
+        assert!(never.ready(WINDOW, now + PATIENCE));
         flight.go(Phase::Lifting);
         assert!(!flight.up());
         assert_eq!(flight.veil(now), 1.0);

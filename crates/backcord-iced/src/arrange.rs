@@ -625,6 +625,13 @@ fn side_list_span(app: &App) -> (f32, f32) {
         .list_span(app.shell.frame.height - app.window.height)
 }
 
+/// The ground and the ink of how many more go along: a veil of the text's
+/// colour, calm in every theme, where the accent may be red and would read
+/// as something unread.
+pub(crate) fn count_colours(theme: &crate::theme::Theme) -> (iced::Color, iced::Color) {
+    (faded(theme.text, 0.12), theme.text)
+}
+
 impl<'a> crate::sidebar::View<'a> {
     /// Who is dragged, just below the pointer so the channel they'd drop
     /// on stays readable, and how far down the list.
@@ -660,7 +667,7 @@ impl<'a> crate::sidebar::View<'a> {
                         .padding(iced::Padding::ZERO.left(FACE_STEP * (place + 1) as f32)),
                 );
             }
-            let (accent, ink) = (theme.accent, theme.accent_ink());
+            let (ground, ink) = count_colours(theme);
             let badge = container(
                 iced::widget::text(format!("+{more}"))
                     .size(12)
@@ -668,7 +675,7 @@ impl<'a> crate::sidebar::View<'a> {
                     .color(ink),
             )
             .padding([1, 6])
-            .style(move |_| rounded(accent, 8));
+            .style(move |_| rounded(ground, 8));
             row![faces.push(own), container(name).width(Length::Fill), badge]
         }
         .spacing(8)

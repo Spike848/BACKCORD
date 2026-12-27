@@ -635,6 +635,20 @@ fn several_carried_by_the_pointer_all_move() {
     assert_eq!(moved_to(&app, DEN), ["4", "3", "7"]);
 }
 
+/// How many go along shows in the text's colours, whatever the accent: a
+/// red one made it look like something unread.
+#[test]
+fn how_many_go_along_is_never_a_red_mark() {
+    let mut theme = crate::theme::Theme::new("test", true);
+    theme.text = iced::Color::WHITE;
+    theme.danger = iced::Color::from_rgb8(0xDA, 0x37, 0x3C);
+    theme.accent = theme.danger;
+    let (ground, ink) = crate::arrange::count_colours(&theme);
+    assert_eq!(ink, theme.text);
+    assert_eq!(iced::Color { a: 1.0, ..ground }, theme.text);
+    assert!(ground.a < 0.2, "a veil, not a mark: {}", ground.a);
+}
+
 /// With Ctrl still held, a press on someone picked and a move drags them
 /// all, with no selection box; a click without a move lets that one go.
 #[test]

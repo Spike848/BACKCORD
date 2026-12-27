@@ -158,11 +158,14 @@ pub(super) fn large_key(app: &App) -> Option<String> {
     Some(slot_key(&app.client.state().voice, slot))
 }
 
-/// Where the tile now large was last drawn on the stage, perhaps small yet.
+/// Where the tile now large is drawn on the stage at this moment, perhaps
+/// small yet, or gliding.
 pub(super) fn large_place(app: &App) -> Option<Rectangle> {
     let key = large_key(app)?;
+    let now = backcord_iced_kit::widgets::motion::moment();
     let glides = app.call.glides.borrow();
-    glides.at.get(&key).map(|(place, ..)| *place)
+    let (place, from, since) = glides.at.get(&key)?;
+    Some(tile_motion::glided(*from, *since, now).over(*place))
 }
 
 /// Where the large tile goes on a stage whose tiles have `room`.

@@ -11,7 +11,7 @@
 use std::{
     cell::Cell,
     sync::atomic::{AtomicU32, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use backcord_iced_kit::{
@@ -56,6 +56,12 @@ pub struct Flying {
     window: window::Id,
     /// The window takes the screen for it, or leaves it after.
     switches: bool,
+    /// Before it begins: the window's place was told, and the window was
+    /// drawn as it was.
+    placed: bool,
+    drawn: bool,
+    /// When it was asked for, for the log.
+    asked: Instant,
     /// Videos stay made at the size they are for as long as it's kept,
     /// however it ends.
     _sizes: Held,
@@ -97,6 +103,9 @@ impl Flying {
             what,
             window,
             switches,
+            placed: false,
+            drawn: false,
+            asked: Instant::now(),
             _sizes: sizes,
         }
     }
@@ -364,22 +373,9 @@ fn radius(what: What) -> f32 {
     }
 }
 
-/// `what` leaves its place for the whole screen.
-fn enter(app: &mut App, what: What, id: window::Id) -> Task<Message> {
-    let frame = app.shell.frame;
-    let switches = app.call.flights.over.is_none() && !app.shell.full_screen;
-    let path = Path {
-        home: middle(frame),
-        window: frame,
-        screen: Some(frame),
-        offset: Vector::ZERO,
-        fit: fit(app, what),
-        radius: radius(what),
-    };
-    // From here the window shows as it was, and its places are those.
-    let flying = Flying::new(Flight::new(path), what, id, switches, app.video.hold());
-    let step = flying.step;
-    app.call.flights.now = Some(flying);
+/// Has the flight of `what`, not begun yet, start from where that's drawn
+/// now, gliding to another place perhaps, and keeps that for the way back.
+fn keep_home(app: &mut App, what: What) {
     let below_bar = Vector::new(0.0, crate::window_bar::bar_height(app));
     let stage = stage::theatre_room(app).then(|| app.call.flights.stage_at.get() + below_bar);
     let home = match (what, stage) {
@@ -394,20 +390,70 @@ fn enter(app: &mut App, what: What, id: window::Id) -> Task<Message> {
     .filter(|home| home.width >= 1.0 && home.height >= 1.0);
     let room = app.call.flights.stage_room.get();
     let flights = &mut app.call.flights;
-    if let Some(flying) = &mut flights.now {
-        flying.flight.path.home = home.unwrap_or(middle(frame));
-        let kept = Some(Home {
-            path: flying.flight.path,
-            stage: stage.map(|stage| (stage.position(), room)),
-            switched: switches,
-        });
-        if what == What::Tile {
-            flights.tile = kept;
-        } else {
-            flights.call = kept;
-        }
+    let Some(flying) = &mut flights.now else {
+        return;
+    };
+    let path = &mut flying.flight.path;
+    path.home = home.unwrap_or(middle(path.window));
+    let kept = Some(Home {
+        path: *path,
+        stage: stage.map(|stage| (stage.position(), room)),
+        switched: flying.switches,
+    });
+    if what == What::Tile {
+        flights.tile = kept;
+    } else {
+        flights.call = kept;
     }
-    if switches || app.call.flights.over.is_some() {
+}
+
+/// Asks where window `id`, of size `frame`, is on its screen, while it's drawn
+/// as it is: the answer's there by the time it was. Where the desktop doesn't
+/// tell, it's taken to be in the middle of its monitor.
+fn ask_place(id: window::Id, step: u32, frame: Size) -> Task<Message> {
+    let told = move |place| Message::Call(Event::FlightPlaced(step, place));
+    window::run(id, |window| desktop().screen_place(window)).then(move |place| {
+        if place.is_some() {
+            return Task::done(told(place));
+        }
+        window::monitor_size(id)
+            .map(move |screen| told(screen.map(|screen| centred(frame, screen))))
+    })
+}
+
+/// A window of `frame` in the middle of `screen`, in the same units.
+fn centred(frame: Size, screen: Size) -> ScreenPlace {
+    let whole = |size: Size| [size.width.round() as i32, size.height.round() as i32];
+    let (client, screen) = (whole(frame), whole(screen));
+    ScreenPlace {
+        at: [(screen[0] - client[0]) / 2, (screen[1] - client[1]) / 2],
+        client,
+        screen,
+    }
+}
+
+/// `what` leaves its place for the whole screen.
+fn enter(app: &mut App, what: What, id: window::Id) -> Task<Message> {
+    let frame = app.shell.frame;
+    let switches = app.call.flights.over.is_none() && !app.shell.full_screen;
+    let path = Path {
+        home: middle(frame),
+        window: frame,
+        // Told as its place is, where the window's to change.
+        screen: (!switches).then_some(frame),
+        offset: Vector::ZERO,
+        fit: fit(app, what),
+        radius: radius(what),
+    };
+    // From here the window shows as it was, and its places are those.
+    let flying = Flying::new(Flight::new(path), what, id, switches, app.video.hold());
+    let step = flying.step;
+    app.call.flights.now = Some(flying);
+    keep_home(app, what);
+    if switches {
+        return Task::batch([ask_place(id, step, frame), late(step)]);
+    }
+    if app.call.flights.over.is_some() {
         return late(step);
     }
     // The desktop had the window full screen: it only goes on top.
@@ -506,9 +552,12 @@ pub fn done(app: &mut App, step: u32) -> Task<Message> {
     };
     let (what, id, switches) = (flying.what, flying.window, flying.switches);
     match flying.flight.phase() {
-        Phase::Taking if switches => window::run(id, |window| desktop().screen_place(window))
-            .map(move |place| Message::Call(Event::FlightPlaced(step, place))),
-        Phase::Taking => flying.go(Phase::Growing),
+        // Its window's place isn't told yet: it begins once it is, or late.
+        Phase::Taking if switches && !flying.placed && !flying.drawn => {
+            flying.drawn = true;
+            Task::none()
+        }
+        Phase::Taking => begin(app, step),
         Phase::Shrinking if switches => {
             let late = flying.go(Phase::Back);
             let back = if what == What::Out {
@@ -553,8 +602,8 @@ fn settle(app: &mut App, what: What, id: window::Id, grown: bool) -> Task<Messag
     left
 }
 
-/// Where the window is on its screen, read once it was drawn as it was: it
-/// takes the screen, and what flies grows once it has.
+/// Where the window is on its screen: it's gone from once the window was drawn
+/// as it was too.
 pub fn placed(app: &mut App, step: u32, place: Option<ScreenPlace>) -> Task<Message> {
     let Some(flying) = flying(app, step) else {
         return Task::none();
@@ -568,17 +617,31 @@ pub fn placed(app: &mut App, step: u32, place: Option<ScreenPlace>) -> Task<Mess
         path.offset = Vector::new(place.at[0] as f32 * unit, place.at[1] as f32 * unit);
         Size::new(place.screen[0] as f32 * unit, place.screen[1] as f32 * unit)
     });
-    let path = *path;
-    let (what, id) = (flying.what, flying.window);
-    let late = flying.go(Phase::Growing);
-    let flights = &mut app.call.flights;
-    let kept = match what {
-        What::Tile => flights.tile.as_mut(),
-        What::Call => flights.call.as_mut(),
-        What::Out => None,
+    flying.placed = true;
+    if flying.drawn {
+        begin(app, step)
+    } else {
+        Task::none()
+    }
+}
+
+/// The window was drawn as it was: it takes the screen, and what flies grows,
+/// in the next frame where the window's size stays, else once it has.
+fn begin(app: &mut App, step: u32) -> Task<Message> {
+    let Some(flying) = flying(app, step) else {
+        return Task::none();
     };
-    if let Some(kept) = kept {
-        kept.path = path;
+    let what = flying.what;
+    if what != What::Out {
+        keep_home(app, what);
+    }
+    let Some(flying) = self::flying(app, step) else {
+        return Task::none();
+    };
+    let (path, id, switches) = (flying.flight.path, flying.window, flying.switches);
+    let late = flying.go(Phase::Growing);
+    if !switches {
+        return late;
     }
     let taken = if what == What::Out {
         let popout = app.call.popouts.iter_mut().find(|popout| popout.id == id);
@@ -595,8 +658,18 @@ pub fn placed(app: &mut App, step: u32, place: Option<ScreenPlace>) -> Task<Mess
 }
 
 /// It begins to move, a frame of the window at its new size shown.
-pub fn there() -> Task<Message> {
+pub fn there(app: &App, step: u32) -> Task<Message> {
     desktop().lift_curtain();
+    let mut all = app.call.flights.now.iter().chain(
+        app.call
+            .popouts
+            .iter()
+            .filter_map(|popout| popout.flight.as_ref()),
+    );
+    if let Some(flying) = all.find(|flying| flying.step == step) {
+        let waited = flying.asked.elapsed().as_millis();
+        tracing::debug!(waited, "a tile begins to move to the whole screen");
+    }
     Task::none()
 }
 
@@ -650,7 +723,8 @@ fn follow_popouts(app: &mut App) -> Task<Message> {
                 let whole = Path {
                     home: Rectangle::with_size(size),
                     window: size,
-                    screen: Some(size),
+                    // Told as its place is, on its way there.
+                    screen: (!full).then_some(size),
                     offset: Vector::ZERO,
                     fit,
                     radius: 0.0,
@@ -663,6 +737,9 @@ fn follow_popouts(app: &mut App) -> Task<Message> {
                 };
                 let flying = Flying::new(flight, What::Out, id, true, app.video.hold());
                 tasks.push(late(flying.step));
+                if full {
+                    tasks.push(ask_place(id, flying.step, size));
+                }
                 popout.flight = Some(flying);
             }
         }
@@ -698,7 +775,7 @@ pub fn flies<'a>(
     look: Look,
 ) -> Element<'a, Message> {
     let flight = flying.map(|flying| {
-        let there = Message::Call(Event::FlightThere);
+        let there = Message::Call(Event::FlightThere(flying.step));
         (&flying.flight, there, flying.done())
     });
     flight::flies(screen, flight, look)
@@ -767,5 +844,16 @@ mod tests {
             }
         });
         assert_eq!(asked, ["level", "picture", "screen"]);
+    }
+
+    /// A window as large as its monitor has it already, one that isn't is in
+    /// its middle.
+    #[test]
+    fn an_untold_place_is_the_monitors_middle() {
+        let screen = Size::new(1120.0, 760.0);
+        let whole = centred(screen, screen);
+        assert_eq!((whole.at, whole.client), ([0, 0], whole.screen));
+        let inside = centred(Size::new(920.0, 660.0), screen);
+        assert_eq!(inside.at, [100, 50]);
     }
 }

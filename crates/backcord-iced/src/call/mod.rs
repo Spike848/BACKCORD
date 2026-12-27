@@ -563,7 +563,7 @@ pub enum Event {
     /// The part of a flight over the whole screen by this number is over;
     /// it begins to move; where its window is on the screen ([`flight`]).
     Flight(u32),
-    FlightThere,
+    FlightThere(u32),
     FlightPlaced(u32, Option<crate::ScreenPlace>),
     /// The corner picture begins to follow the pointer that holds it, and
     /// is let go, dragged or only clicked.
@@ -1276,7 +1276,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::none();
         }
         Event::Flight(step) => return flight::done(app, step),
-        Event::FlightThere => return flight::there(),
+        Event::FlightThere(step) => return flight::there(app, step),
         Event::FlightPlaced(step, place) => return flight::placed(app, step, place),
         // Only the view it asks for: its title goes while it's dragged.
         Event::Carried => return Task::none(),

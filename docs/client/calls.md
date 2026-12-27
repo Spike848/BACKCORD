@@ -140,9 +140,10 @@ The call's views and what they do are in `call/`.
   Phoenix animations on, and Reduce motion off, it goes there in one move
   (`call/flight.rs`, kit `widgets/flight.rs`): the window is drawn once more
   and that drawing kept; the window takes the screen, the drawing and the
-  tile staying where they were on it; once two frames came at that size the
-  tile grows from its place in 260 ms, eased out, its picture whole and never
-  stretched, its corners going square, the rest fading to black. Going back
+  tile staying where they were on it; the tile then grows from where it's drawn
+  at that moment, gliding perhaps (`stage::large_place`), in 260 ms, eased
+  out, its picture whole and never stretched, its corners going square, the
+  rest fading to black. Going back
   it shrinks to its place over black, then the window goes back, then the
   rest comes back in 140 ms. Turned midway, it goes back from where it is.
   No video is asked for at another size until it's over
@@ -150,7 +151,12 @@ The call's views and what they do are in `call/`.
   doesn't come is over after 900 ms, and at rest nothing asks for a frame.
   On Windows a maximized window takes its monitor in one jump, not restored
   first, and a still picture of the monitor covers the few frames about each
-  jump (`src/full_screen.rs`), but where BACKCORD is left out of captures.
+  jump (`src/full_screen.rs`), but where BACKCORD is left out of captures, and
+  going there from the monitor's corner, where nothing jumps. The wait before
+  it moves: one frame that keeps the drawing, then none where the window's size
+  stays, one frame at the new size from the corner, two from elsewhere. A
+  desktop that tells nothing of the screen is given three frames, a size that
+  doesn't come 250 ms. The debug log says how long it was.
   The call full screen, below, and a video popped out do the same. A
   right click opens the person's voice menu.
 - How the tiles move, as Discord's Phoenix client (kit
