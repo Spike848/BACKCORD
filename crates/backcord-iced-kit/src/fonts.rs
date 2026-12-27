@@ -1072,6 +1072,29 @@ mod tests {
         assert_eq!(faces_from(&file), faces);
     }
 
+    /// What Discord's built-in commands write (/shrug, /tableflip, /unflip)
+    /// has kana and other signs no font of the window's has: each still a
+    /// box has been asked of the system, which has no font for it.
+    #[test]
+    fn the_built_in_commands_faces_are_asked_of_the_system() {
+        crate::testing::install_fonts();
+        let faces = ["¯\\_(ツ)_/¯", "(╯°□°)╯︵ ┻━┻", "┬─┬ノ( º _ ºノ)"];
+        for face in faces {
+            shape(face, 400, false);
+        }
+        load_wanted();
+        for c in faces.concat().chars().filter(|&c| needs_glyph(c)) {
+            let boxed = shape(&c.to_string(), 400, false)
+                .iter()
+                .any(|(glyph, _)| *glyph == 0);
+            let chosen = CHOSEN.lock().expect("chosen fonts");
+            assert!(
+                !boxed || chosen.iter().any(|(known, _)| *known == c),
+                "{c:?} was never asked for"
+            );
+        }
+    }
+
     /// Choosing a face puts its faces, upright and italic, under the
     /// window's family in place of the ones there before, and keeps every
     /// face under its own family too. A database of its own, so no other

@@ -11173,6 +11173,8 @@ Stopped: {} of {} members changed.	Fermato: {0} di {1} {1#membro modificato|memb
 Stopped: {} of {} servers changed.	Fermato: {0} di {1} server {1#modificato|modificati}.
 Stopped: {} of {} messages deleted. Not done: {}	Fermato: {0} di {1} {1#messaggio eliminato|messaggi eliminati}. Non riusciti: {2}
 Stopped: {} of {} members moved. Not done: {}	Fermato: {0} di {1} {1#membro spostato|membri spostati}. Non riusciti: {2}
+Not moved: {}. That channel is closed to them.	Non spostati: {}. Quel canale è chiuso per loro.
+Not moved: {}. That channel is closed to them. {}	Non spostati: {}. Quel canale è chiuso per loro. {}
 Stopped: {} of {} members changed. Not done: {}	Fermato: {0} di {1} {1#membro modificato|membri modificati}. Non riusciti: {2}
 Stopped: {} of {} servers changed. Not done: {}	Fermato: {0} di {1} server {1#modificato|modificati}. Non riusciti: {2}
 {} of {} messages forwarded. {}	{0} di {1} {1#messaggio inoltrato|messaggi inoltrati}. {2}

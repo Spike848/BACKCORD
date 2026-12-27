@@ -46,6 +46,17 @@ struct Fake {
     muted: Mutex<Vec<String>>,
     bulk_calls: AtomicUsize,
     requests: AtomicUsize,
+    /// How long it takes to answer a change to a member, how many it was
+    /// asked at once at the most, and when each came.
+    latency: Duration,
+    /// Its requests are on their way as they come, rather than waiting for
+    /// Discord's limits.
+    sends: bool,
+    flying: AtomicUsize,
+    most: AtomicUsize,
+    asked: Mutex<Vec<tokio::time::Instant>>,
+    /// When it last answered a member's change with a 429.
+    limited: Mutex<Option<tokio::time::Instant>>,
 }
 
 impl Fake {
@@ -99,7 +110,21 @@ impl Doer for Fake {
 
     async fn member(&self, guild: &str, user: &str, change: MemberChange) -> Result<(), Failure> {
         assert_eq!(guild, "10");
-        self.next(user)?;
+        self.asked.lock().unwrap().push(tokio::time::Instant::now());
+        let flying = self.flying.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(flying, Ordering::SeqCst);
+        if self.sends {
+            backcord_discord::unsent::going();
+        }
+        if !self.latency.is_zero() {
+            tokio::time::sleep(self.latency).await;
+        }
+        self.flying.fetch_sub(1, Ordering::SeqCst);
+        let answer = self.next(user);
+        if matches!(answer, Err(Failure::Wait(_))) {
+            *self.limited.lock().unwrap() = Some(tokio::time::Instant::now());
+        }
+        answer?;
         self.moved.lock().unwrap().push((user.to_owned(), change));
         Ok(())
     }
@@ -117,7 +142,26 @@ const QUICK: Pace = Pace {
     gap: Duration::ZERO,
     jitter: Duration::ZERO,
     backoff: Duration::from_millis(1),
+    together: 1,
+    quiet: Duration::ZERO,
 };
+
+/// As [`QUICK`], four at once, as people are moved.
+const TOGETHER: Pace = Pace {
+    together: 4,
+    ..QUICK
+};
+
+/// The moves of this many people, "0" and on, to Den.
+fn moves(count: usize) -> Vec<PacedStep> {
+    (0..count)
+        .map(|user| PacedStep::Member {
+            server: "discord:10".into(),
+            user: user.to_string(),
+            change: MemberChange::Move(Some("discord:10:13".into())),
+        })
+        .collect()
+}
 
 /// A message id sent `ms` after Discord's epoch.
 fn id_at(ms: u64, index: u64) -> String {
@@ -148,8 +192,12 @@ fn ids(steps: &[PacedStep]) -> Vec<String> {
 }
 
 async fn run_quick(fake: &Fake, steps: Vec<PacedStep>) -> (Report, usize) {
+    run_at(fake, steps, QUICK).await
+}
+
+async fn run_at(fake: &Fake, steps: Vec<PacedStep>, pace: Pace) -> (Report, usize) {
     let heard = AtomicUsize::new(0);
-    let report = run(fake, steps, QUICK, now(), &|| false, &|_, _, _| {
+    let report = run(fake, steps, pace, now(), &|| false, &|_, _, _| {
         heard.fetch_add(1, Ordering::SeqCst);
     })
     .await;
@@ -242,27 +290,207 @@ async fn a_bulk_delete_refused_goes_one_at_a_time() {
 #[tokio::test]
 async fn moves_everyone_picked_through_429s_and_a_500() {
     let fake = Fake::default();
-    let steps: Vec<PacedStep> = (0..60)
-        .map(|user| PacedStep::Member {
-            server: "discord:10".into(),
-            user: user.to_string(),
-            change: MemberChange::Move(Some("discord:10:13".into())),
-        })
-        .collect();
     for user in (0..60).step_by(7) {
         fake.trouble(&user.to_string(), &[Trouble::TooMany(1)]);
     }
     fake.trouble("30", &[Trouble::Broken, Trouble::Unreachable]);
-    let (report, heard) = run_quick(&fake, steps).await;
+    let (report, heard) = run_at(&fake, moves(60), TOGETHER).await;
     assert_eq!((report.done, report.total, heard), (60, 60, 60));
     assert!(report.failures.is_empty());
     let moved = fake.moved.into_inner().unwrap();
-    assert_eq!(moved.len(), 60);
+    let users: std::collections::HashSet<&str> =
+        moved.iter().map(|(user, _)| user.as_str()).collect();
+    assert_eq!((moved.len(), users.len()), (60, 60), "each once");
     assert!(
         moved
             .iter()
             .all(|(_, change)| *change == MemberChange::Move(Some("discord:10:13".into())))
     );
+}
+
+/// People go four at once, no more, and one refused doesn't stop the rest.
+#[tokio::test]
+async fn people_moved_go_four_at_once() {
+    let fake = Fake {
+        latency: Duration::from_millis(10),
+        ..Fake::default()
+    };
+    fake.trouble("2", &[Trouble::Forbidden]);
+    let (report, heard) = run_at(&fake, moves(10), TOGETHER).await;
+    assert_eq!((report.done, heard), (9, 10));
+    assert_eq!(report.failures, ["Missing Permissions"]);
+    assert_eq!(fake.most.load(Ordering::SeqCst), 4);
+    // The others stay one at a time.
+    let fake = Fake {
+        latency: Duration::from_millis(1),
+        ..Fake::default()
+    };
+    run_quick(&fake, moves(5)).await;
+    assert_eq!(fake.most.load(Ordering::SeqCst), 1);
+}
+
+/// A 429 holds everyone not asked for yet, for as long as it says, and then
+/// all go.
+#[tokio::test]
+async fn a_429_holds_the_moves_after_it_and_loses_none() {
+    let fake = Fake {
+        latency: Duration::from_millis(5),
+        ..Fake::default()
+    };
+    fake.trouble("1", &[Trouble::TooMany(150)]);
+    let (report, _) = run_at(&fake, moves(12), TOGETHER).await;
+    assert_eq!((report.done, report.failures.len()), (12, 0));
+    let limited = fake.limited.into_inner().unwrap().expect("a 429");
+    let after: Vec<Duration> = fake
+        .asked
+        .into_inner()
+        .unwrap()
+        .into_iter()
+        .filter(|asked| *asked > limited)
+        .map(|asked| asked - limited)
+        .collect();
+    assert!(!after.is_empty());
+    assert!(
+        after.iter().all(|wait| *wait >= Duration::from_millis(140)),
+        "{after:?}"
+    );
+}
+
+/// Stop ends the moves too: those on their way end, and no more go.
+#[tokio::test]
+async fn stop_ends_the_moves() {
+    let fake = Fake::default();
+    let report = run(
+        &fake,
+        moves(50),
+        TOGETHER,
+        now(),
+        &|| fake.requests.load(Ordering::SeqCst) >= 10,
+        &|_, _, _| {},
+    )
+    .await;
+    assert!(report.stopped);
+    assert!((10..=13).contains(&report.done), "{}", report.done);
+}
+
+/// Stopped while Discord's limits hold them, the moves asked for never go,
+/// at once rather than after the wait; those on their way keep their
+/// outcome.
+#[tokio::test]
+async fn stop_ends_moves_held_by_the_limits_and_keeps_those_sent() {
+    let stopped_at_four = |fake: &Fake| fake.asked.lock().unwrap().len() >= 4;
+    let held = Fake {
+        latency: Duration::from_secs(60),
+        ..Fake::default()
+    };
+    let report = tokio::time::timeout(
+        Duration::from_secs(20),
+        run(
+            &held,
+            moves(8),
+            TOGETHER,
+            now(),
+            &|| stopped_at_four(&held),
+            &|_, _, _| {},
+        ),
+    )
+    .await
+    .expect("it ends without the wait");
+    assert!(report.stopped);
+    assert_eq!(report.done, 0);
+    assert!(held.moved.lock().unwrap().is_empty());
+    let sent = Fake {
+        latency: Duration::from_millis(700),
+        sends: true,
+        ..Fake::default()
+    };
+    let report = run(
+        &sent,
+        moves(8),
+        TOGETHER,
+        now(),
+        &|| stopped_at_four(&sent),
+        &|_, _, _| {},
+    )
+    .await;
+    assert!(report.stopped);
+    assert_eq!((report.done, sent.moved.lock().unwrap().len()), (4, 4));
+}
+
+/// People moved don't wait for the deletions going on, and Stop on one
+/// leaves the other going.
+#[test]
+fn moves_have_a_turn_and_a_stop_of_their_own() {
+    let deleting = turn(PacedKind::Delete).blocking_lock();
+    drop(turn(PacedKind::Move).blocking_lock());
+    drop(deleting);
+    let raised = |kind| EPOCHS[lane(kind)].load(Ordering::SeqCst);
+    let (deletions, moves) = (raised(PacedKind::Delete), raised(PacedKind::Move));
+    stop(PacedKind::Move);
+    assert!(raised(PacedKind::Move) > moves);
+    assert_eq!(raised(PacedKind::Delete), deletions);
+    assert_eq!(lane(PacedKind::Members), lane(PacedKind::Delete));
+}
+
+/// What a job of two moves tells the core, each answered after `latency`,
+/// with 40 ms before it says how far it is.
+async fn told(latency: Duration) -> Vec<Event> {
+    let fake = Fake {
+        latency,
+        ..Fake::default()
+    };
+    let (done, _deleted) = tokio::sync::mpsc::unbounded_channel();
+    let (events, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let pace = Pace {
+        quiet: Duration::from_millis(40),
+        ..TOGETHER
+    };
+    let steps = moves(2);
+    job(
+        &fake,
+        PacedKind::Move,
+        steps,
+        pace,
+        &|| false,
+        &done,
+        &events,
+    )
+    .await;
+    drop(events);
+    let mut told = Vec::new();
+    while let Some(event) = heard.recv().await {
+        told.push(event);
+    }
+    told
+}
+
+/// People moved in a moment never say how far they are, so no banner
+/// flashes; a job that takes longer says it though nothing ended yet.
+#[tokio::test]
+async fn a_short_job_says_only_that_it_ended() {
+    let short = told(Duration::ZERO).await;
+    assert!(matches!(
+        short.as_slice(),
+        [Event::PacedDone {
+            done: 2,
+            total: 2,
+            ..
+        }]
+    ));
+    let long = told(Duration::from_millis(200)).await;
+    assert!(matches!(
+        long.first(),
+        Some(Event::PacedProgress {
+            done: 0,
+            failed: 0,
+            total: 2,
+            ..
+        })
+    ));
+    assert!(matches!(
+        long.last(),
+        Some(Event::PacedDone { done: 2, .. })
+    ));
 }
 
 #[tokio::test]
@@ -334,5 +562,14 @@ fn each_kind_keeps_its_pace() {
         let wait = delete.wait();
         assert!(wait >= Duration::from_millis(350) && wait <= Duration::from_millis(600));
     }
-    assert_eq!(Pace::of(PacedKind::Move).gap, Duration::from_millis(450));
+    for kind in [PacedKind::Members, PacedKind::Servers] {
+        let pace = Pace::of(kind);
+        assert_eq!((pace.gap, pace.together), (Duration::from_millis(300), 1));
+    }
+    assert_eq!((delete.together, delete.quiet), (1, Duration::ZERO));
+    let moves = Pace::of(PacedKind::Move);
+    assert_eq!(
+        (moves.gap, moves.together, moves.quiet),
+        (Duration::ZERO, 4, Duration::from_secs(1))
+    );
 }

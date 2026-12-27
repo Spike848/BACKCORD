@@ -574,16 +574,14 @@ pub fn stage_full_view(app: &App) -> Option<Element<'_, Message>> {
     .view(app.look());
     // The call's controls over it while the pointer moves, as over the
     // call full screen, the button back at their right.
-    let theme = &app.theme;
-    let exit = crate::controls::round_button(
-        app.look()
-            .glyph(Icon::Minimize, crate::controls::ROUND_GLYPH, theme.text),
-        backcord_iced_kit::i18n::tr("Exit full screen"),
-        theme.raised,
-        theme,
-        Some(Message::Call(Event::Full(false))),
-    );
-    let screen = iced::widget::stack![viewer, crate::call::stage::full_screen_controls(app, exit)];
+    let screen = iced::widget::stack![
+        viewer,
+        crate::call::flight::controls(
+            app,
+            crate::call::flight::What::Tile,
+            crate::call::stage::full_screen_controls(app, crate::call::stage::exit_full()),
+        )
+    ];
     // Tab goes among its own controls, never what it covers.
     let screen = container(screen)
         .id(iced::widget::Id::new(crate::app::focus::START))
@@ -591,7 +589,11 @@ pub fn stage_full_view(app: &App) -> Option<Element<'_, Message>> {
         .height(Length::Fill);
     let away = crate::call::stage::controls_away(app);
     let screen = crate::call::awake::Rest::new(screen, away);
-    Some(crate::call::over_screen(app, screen))
+    Some(crate::call::flight::over(
+        app,
+        crate::call::flight::What::Tile,
+        screen,
+    ))
 }
 
 /// A message's video full screen: its name, Save and Exit full screen

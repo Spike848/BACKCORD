@@ -68,6 +68,76 @@ fn a_call_in_a_voice_channel_is_on_no_stage() {
     assert!(stage(&mut app, StageInput::End).is_none());
 }
 
+/// A click on a stage joins it and shows it at once, where a voice channel
+/// waits for a second click, as Discord's client does.
+#[test]
+fn a_stage_opens_as_its_joined() {
+    let mut app = on_stage(Some("News"), true, true, false);
+    app.state.voice = voice::State::default();
+    let general = "discord:10:11";
+    app.dispatch(Action::Open(general.into()));
+    assert_eq!(app.state.selected.as_deref(), Some(general));
+    let joins = |effects: &[Effect]| {
+        effects.iter().any(|effect| {
+            matches!(effect, Effect::Backend(Command::Voice(voice::Command::Join(room))) if room == HALL)
+        })
+    };
+    assert!(joins(&app.dispatch(Action::SelectRoom(HALL.into()))));
+    assert_eq!(app.state.selected.as_deref(), Some(HALL));
+    assert!(!app.state.voice_chat, "its stage, not its chat");
+
+    // The same channel as a plain voice one leaves what's on screen.
+    app.state.voice = voice::State::default();
+    change_server(&mut app, |server| server.voice_channels[0].stage = false);
+    app.dispatch(Action::Open(general.into()));
+    assert!(joins(&app.dispatch(Action::SelectRoom(HALL.into()))));
+    assert_eq!(app.state.selected.as_deref(), Some(general));
+}
+
+/// Whether `effects` join the stage.
+fn joins_hall(effects: &[Effect]) -> bool {
+    effects.iter().any(|effect| {
+        matches!(effect, Effect::Backend(Command::Voice(voice::Command::Join(room))) if room == HALL)
+    })
+}
+
+/// A stage's chat open before it's joined stays open as a click joins it.
+#[test]
+fn a_stages_open_chat_stays_as_its_joined() {
+    let mut app = on_stage(Some("News"), true, true, false);
+    app.state.voice = voice::State::default();
+    app.dispatch(Action::OpenChat(HALL.into()));
+    assert!(app.state.voice_chat, "its chat");
+    let shown = app.state.selection_version;
+    assert!(joins_hall(&app.dispatch(Action::SelectRoom(HALL.into()))));
+    assert_eq!(app.state.selected.as_deref(), Some(HALL));
+    assert!(app.state.voice_chat, "still open");
+    assert_eq!(app.state.selection_version, shown, "nothing opened anew");
+}
+
+/// Join voice from another place shows a stage, in its server; a plain
+/// voice channel leaves what's on screen, and so does any join that nobody
+/// pressed there.
+#[test]
+fn a_stage_joined_from_elsewhere_opens_too() {
+    use crate::application::Navigation;
+    let joined = |stage: bool, join: fn(String) -> Action| {
+        let mut app = on_stage(Some("News"), true, true, false);
+        app.state.voice = voice::State::default();
+        change_server(&mut app, |server| server.voice_channels[0].stage = stage);
+        app.dispatch(Action::Open("discord:10:11".into()));
+        app.dispatch(Action::Navigate(Navigation::DirectMessages));
+        assert!(joins_hall(&app.dispatch(join(HALL.into()))));
+        app.state.selected.as_deref() == Some(HALL)
+            && app.state.navigation == Navigation::Server("discord:10".into())
+    };
+    assert!(joined(true, Action::JoinAndShow));
+    assert!(joined(true, Action::JoinVoiceQuietly));
+    assert!(!joined(true, Action::RequestJoinVoice), "a rejoin");
+    assert!(!joined(false, Action::JoinAndShow));
+    assert!(!joined(false, Action::JoinVoiceQuietly));
+}
+
 #[test]
 fn the_audience_raises_a_hand_and_says_yes_to_an_invitation() {
     // Members without Request to Speak may only lower a hand.

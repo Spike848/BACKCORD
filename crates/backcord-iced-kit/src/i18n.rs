@@ -1158,6 +1158,14 @@ mod tests {
             ),
             "7 di 10 membri spostati. Non riusciti: Permessi mancanti (×2); Messaggio sconosciuto; …"
         );
+        // With those left out of it named first.
+        assert_eq!(
+            translate(
+                "Not moved: Dave, Hal. That channel is closed to them. 1 of 3 members moved. Not done: Missing Permissions (×2)",
+                0
+            ),
+            "Non spostati: Dave, Hal. Quel canale è chiuso per loro. 1 di 3 membri spostati. Non riusciti: Permessi mancanti (×2)"
+        );
     }
 
     #[test]

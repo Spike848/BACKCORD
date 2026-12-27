@@ -539,8 +539,7 @@ fn in_voice_menu(app: &mut App) -> Task<Message> {
 /// of Friends in Voice's, which joins that friend's voice channel.
 pub fn choose(app: &mut App, key: &str, ticked: Option<bool>) -> Task<Message> {
     if let Some(room) = key.strip_prefix(JOIN_VOICE) {
-        app.client
-            .dispatch(Action::RequestJoinVoice(room.to_owned()));
+        app.client.dispatch(Action::JoinAndShow(room.to_owned()));
         return app.sync();
     }
     let list = &mut app.layout.friends_list;

@@ -54,7 +54,8 @@ server it touches. A right click on one of several picked opens their
 menu: how many, then Mark as read, Mute server and Unmute server for all
 of them. A server left, or of an account switched from, is picked no more.
 Whatever is picked (people, DMs, messages, servers) goes with a left
-click let go anywhere that doesn't take it, without Ctrl; a box or a drag
+click let go anywhere that doesn't take it, without Ctrl, unless it ends a
+drag; a box or a drag
 stops when another press comes, the window loses its focus or the pointer
 leaves it, so nothing stays held in mid-air.
 A folder opens and closes on a click, its servers on a strip of its
@@ -233,7 +234,23 @@ pointer is outlined in the same green, they follow the pointer just below
 it, and the list scrolls near its ends; let go anywhere else, beside the
 list included, or Escape, and nothing moves. The drag stops once no
 channel listed takes them, as when another list shows. One of several
-picked with Ctrl and a click takes them all along, as their menu's Move to.
+picked takes them all along, wherever each is by the drop: those picked are
+taken down as the drag starts, so nothing that ends the picking meanwhile
+leaves anyone behind. The channels at least one of them may go to stay
+bright; let go on one, those who may go do, those there already stay, and a
+notice names the rest. Their rows all dim, and what follows the pointer
+shows up to three of their faces and how many more go along ("+2"). With
+Ctrl still held, a press on someone picked drags them too; anywhere else it
+starts the selection box, and a click without a move still lets them go.
+They move together: up to four requests at once, as fast as Discord's own
+limits allow (`discord_text/paced.rs`, `backcord_discord::limits`), a 429
+waited out with none lost. A banner says how far it is, with Stop, only
+once it has gone on for a second, and all moved sooner is told by no notice.
+Moves have a turn, a banner and a Stop of their own, so they neither wait
+for a long deletion nor stop it. Stop lets nothing more go, not even what
+waits for Discord's limits or to be confirmed (`backcord_discord::unsent`);
+what is on its way keeps its outcome. One notice names those who may not go
+and why any other failed, and the next group's move puts it away.
 Nothing floats over the list for channels with something new out of view:
 Alt+Shift+Up and Down open the next unread one, with Ctrl the next mention.
 The list stays where it's scrolled as any drag starts and ends: what's

@@ -1633,7 +1633,12 @@ impl App {
             let speakers = state.voice.participants.iter();
             let audience = crate::call::stage_channel::audience_near(self);
             for person in speakers.filter(|person| !person.listens()).chain(audience) {
-                want(person.avatar.as_deref()); // The game they play, its icon in its pill.
+                want(person.avatar.as_deref());
+                // A listener's decoration, as a tile's below.
+                if person.listens() {
+                    want(state.cosmetics.decoration(person.decoration.as_deref()));
+                }
+                // The game they play, its icon in its pill.
                 want(
                     crate::call::stage::game(self, person)
                         .and_then(|game| game.large_image.as_deref()),
@@ -1983,8 +1988,10 @@ impl App {
                 }
             }
             Scrolled::Audience => {
+                let cosmetics = self.client.state().cosmetics;
                 for person in crate::call::stage_channel::audience_near(self) {
                     want(person.avatar.as_deref());
+                    want(cosmetics.decoration(person.decoration.as_deref()));
                 }
             }
         }

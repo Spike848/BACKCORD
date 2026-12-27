@@ -2,7 +2,7 @@
 //! or the member list: their rows lit, and one menu, a right click on any
 //! of them, acting on them all, as the core's `picks.rs` offers.
 
-use backcord_core::application::{Action, MenuChoice, PersonAsk};
+use backcord_core::application::{Action, MenuChoice, PersonAsk, Picked};
 use iced::{Point, Task, widget::operation};
 
 use crate::{
@@ -191,9 +191,18 @@ pub fn choose(app: &mut App, choice: MenuChoice, ticked: Option<bool>) -> Task<M
 
 /// Everyone picked moved to the voice channel `to`, then the picking ends.
 pub fn move_picked(app: &mut App, to: &str) -> Task<Message> {
-    // One at a time, paced, so Discord moves every one.
+    let picked = app.client.state().picked.clone();
+    move_people(app, &picked, to)
+}
+
+/// `people` moved to the voice channel `to`, wherever each is now; a notice
+/// names those who may not go. Then the picking ends.
+pub fn move_people(app: &mut App, people: &[Picked], to: &str) -> Task<Message> {
+    let going = app.client.app.move_group(people, to);
+    app.client.dispatch(Action::GroupMove(going.refused));
+    // As one job, so Discord moves every one.
     app.client.begin_paced();
-    for action in app.client.app.move_picked(to) {
+    for action in going.moves {
         app.client.dispatch(action);
     }
     app.client.end_paced();

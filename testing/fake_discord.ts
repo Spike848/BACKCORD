@@ -13999,6 +13999,8 @@ const server = Bun.serve<SocketData>({
     if (req.method === "POST" && path === "/_control/stage") {
       if (!stageMade) {
         stageMade = true;
+        // Its chat, beside the stage, as any voice channel's.
+        messages.set(TOWN_HALL, []);
         dispatch("CHANNEL_CREATE", guildChannels().find((made) => made.id === TOWN_HALL));
       }
       return new Response("Town Hall is a stage in Server\n");

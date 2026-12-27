@@ -60,6 +60,12 @@ impl Discord {
                 id,
                 methods: required.methods.clone(),
             });
+            crate::unsent::asking();
+            let _waits = mfa::Waits {
+                prompts: &self.mfa,
+                live: &self.live,
+                id,
+            };
             match answered.await {
                 Ok(mfa::Answer::Token(confirmed)) => token = Some(confirmed),
                 Ok(mfa::Answer::Cancelled) | Err(_) => return Err(mfa::Cancelled.into()),

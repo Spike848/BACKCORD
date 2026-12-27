@@ -1125,10 +1125,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Boxed(area, done) => return boxed(app, area, done),
         Event::Elsewhere => {
             // Ctrl adds to what's picked; a drag or a menu has its own
-            // use for the click.
+            // use for the click. This may come before the drop itself.
             if app.modifiers.control()
                 || app.rail.drag.is_some()
-                || app.sidebar.arranging.is_some()
+                || app.sidebar.dragging()
+                || app.sidebar.dm_moving.is_some()
                 || app.win.menu.is_some()
             {
                 return Task::none();

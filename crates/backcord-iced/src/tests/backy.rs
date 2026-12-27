@@ -583,12 +583,17 @@ fn mutual_scanner_lists_cached_members_with_mutuals_and_asks_discord_nothing() {
     set(&mut app, Setting::MutualServer(server.clone()));
     assert_eq!(app.layout.prefs.mutual_scanner_servers, [server]);
     // Cara's and Dave's profiles, opened: another server, a mutual friend.
-    backcord_core::mutual_scanner::learn(
-        "3",
-        vec![("77".into(), "Elsewhere".into())],
-        vec![("4".into(), "Dave".into())],
-    );
-    backcord_core::mutual_scanner::learn("4", Vec::new(), vec![("3".into(), "Cara".into())]);
+    // What's learned is the process's: a test that signs out meanwhile
+    // clears it, so it's learned again before each look.
+    let learn = || {
+        backcord_core::mutual_scanner::learn(
+            "3",
+            vec![("77".into(), "Elsewhere".into())],
+            vec![("4".into(), "Dave".into())],
+        );
+        backcord_core::mutual_scanner::learn("4", Vec::new(), vec![("3".into(), "Cara".into())]);
+    };
+    learn();
     app.client.sent.clear();
     backy(&mut app, Event::Mutual(Mutual::Refresh));
     assert!(app.client.sent.is_empty(), "no request: the cache alone");
@@ -604,6 +609,7 @@ fn mutual_scanner_lists_cached_members_with_mutuals_and_asks_discord_nothing() {
     assert!(shows(&app, "Already your friend"));
 
     set(&mut app, Setting::MutualSkipFriends(true));
+    learn();
     backy(&mut app, Event::Mutual(Mutual::Refresh));
     assert_eq!(scanner(&app), ["Cara"], "Dave is a friend already");
     assert!(app.client.sent.is_empty());
@@ -622,6 +628,7 @@ fn mutual_scanner_lists_cached_members_with_mutuals_and_asks_discord_nothing() {
     // with no run kept and nothing more asked.
     app.client.sent.clear();
     set(&mut app, Setting::MutualSkipFriends(false));
+    learn();
     backcord_core::mutual_scanner::learn("6", Vec::new(), vec![("4".into(), "Dave".into())]);
     backy(&mut app, Event::Tick);
     assert!(scanner(&app).contains(&"Gus".to_owned()));

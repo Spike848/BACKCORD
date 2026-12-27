@@ -60,7 +60,9 @@ member list, the DMs, and the lists still to come build on it.
   `application/picks.rs` holds them in `AppState.picked`): their rows
   stay lit, a second Ctrl click lets one go (a box dragged with Ctrl held,
   from anywhere on the sidebar list, picks everyone in voice it touches,
-  adding to those picked; without Ctrl a press on someone drags them), and
+  adding to those picked; without Ctrl a press on someone drags them, and
+  with it on someone picked already, all of them going together, see
+  [navigation](navigation.md)), and
   a plain click, or a right
   click on someone not picked, ends the picking. A right click on one of
   two or more picked opens their menu: "N people picked", then what every

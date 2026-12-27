@@ -613,8 +613,12 @@ impl Application {
         // Bulk Actions, a chat's export or a scheduled message sent.
         self.stop_deleting();
         self.mass_stopped();
-        self.state.paced = None;
-        self.state.paced_jobs = 0;
+        // One waiting to be confirmed would keep the next login's from going.
+        if self.paced_going() {
+            #[cfg(feature = "discord")]
+            crate::discord_text::stop_paced_now();
+        }
+        self.forget_paced();
         self.export_stopped();
         self.scheduled_unanswered();
         self.state.unsent = Arc::default();

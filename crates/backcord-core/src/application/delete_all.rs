@@ -226,9 +226,9 @@ impl Application {
             )));
             self.chat_exported(room, 0, Some(crate::chat_export::ExportEnd::Stopped));
         }
-        effects.extend(self.stop_paced());
-        self.state.paced = None;
-        self.state.paced_jobs = 0;
+        effects.extend(self.stop_all_paced());
+        // A step waiting to be confirmed would wait for good.
+        effects.extend(self.cancel_every_mfa());
         self.stop_deleting();
         // Until the account goes its snapshots still come, and would start
         // again the run just stopped.

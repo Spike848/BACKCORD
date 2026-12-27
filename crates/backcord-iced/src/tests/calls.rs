@@ -960,7 +960,9 @@ fn a_stage_shows_its_topic_speakers_and_audience() {
     assert!(shows(&app, "Edit Topic") && shows(&app, "End Stage"));
     assert!(shows(&app, "Move to Audience"), "her own, as a speaker");
     assert!(shows(&app, "AUDIENCE — 2"));
-    assert!(shows(&app, "Invite to Speak"));
+    // Under the pointer on each listener, and with the keys.
+    assert!(!super::placed(&app, "Invite to Speak").is_empty());
+    assert!(!shows(&app, "Invite to Speak"), "no button in every cell");
     // The tiles are the speakers': Alice alone.
     let (slots, ..) = crate::call::stage::stage(&app);
     assert_eq!(slots.len(), 1);
@@ -1007,7 +1009,8 @@ fn a_stage_shows_its_topic_speakers_and_audience() {
         state.voice_chat = false;
         state.voice.participants[0].requested_to_speak = None;
     });
-    assert!(shows(&app, "Town news") && shows(&app, "Sposta nel pubblico"));
+    assert!(shows(&app, "Town news"));
+    assert!(!super::placed(&app, "Sposta nel pubblico").is_empty());
 }
 
 /// Over a stage's audience, the requests waiting, its search and for a
@@ -1067,7 +1070,13 @@ fn a_stages_audience_searches_counts_hands_and_welcomes() {
     });
     assert!(shows(&app, "1 request to speak pending"));
     assert!(shows(&app, "Allow requests to speak from @everyone"));
-    assert!(shows(&app, "Member"), "Carol's raised hand, to a moderator");
+    assert!(
+        !super::placed(&app, "Carol, Member").is_empty(),
+        "Carol's raised hand, to a moderator"
+    );
+    let _ = update(&mut app, StageEvent::Requests(true));
+    assert!(shows(&app, "Member"), "in words by her request");
+    let _ = update(&mut app, StageEvent::Requests(false));
     assert!(crate::call::stage_channel::moderates(&app, "1"));
     let alice = app.client.state().voice.participants[0].clone();
     assert!(
@@ -1102,6 +1111,7 @@ fn a_stages_audience_searches_counts_hands_and_welcomes() {
         state.voice.participants[0].audience = true;
     });
     assert!(shows(&app, "Welcome to Stages!"));
+    assert!(shows(&app, "AUDIENCE — 3") && shows(&app, "Bob"), "with it");
     interact(&mut app, |ui| {
         ui.click("Got it!").expect("Got it!");
     });
@@ -1198,7 +1208,8 @@ fn a_stages_requests_are_answered_and_a_listener_shares_nothing() {
             state.voice.participants[2].requested_to_speak,
         ) = (false, Some(1));
     });
-    assert!(shows(&app, "Invited") && shows(&app, "AUDIENCE — 2"));
+    assert!(!super::placed(&app, "Carol, Invited").is_empty());
+    assert!(shows(&app, "AUDIENCE — 2"));
     assert_eq!(crate::call::stage::stage(&app).0.len(), 1, "Alice's tile");
 
     // This account in the audience, then invited, with another channel open.
@@ -1237,6 +1248,316 @@ fn a_stages_requests_are_answered_and_a_listener_shares_nothing() {
     let _ = update(&mut app, StageEvent::Requests(true));
     assert!(shows(&app, "Torna al pubblico") || shows(&app, "1 richiesta di parola in attesa"));
     assert!(shows(&app, "Bob"));
+}
+
+/// Lounge as a live stage of Alice's own server, open and joined with
+/// `people`: each one's id and name, whether they listen and whether their
+/// hand is raised. Alice is "1".
+fn on_stage(people: &[(&str, &str, bool, bool)]) -> (App, tempfile::TempDir) {
+    use backcord_core::backcord_discord::ready::StageInstance;
+    let (mut app, folder) = super::server::discord_server(0, |server, _| {
+        server.voice_channels[0].stage = true;
+        server.owner_id = Some("1".into());
+        server.stages = vec![StageInstance {
+            id: "90".into(),
+            channel: "14".into(),
+            topic: "Game night".into(),
+        }];
+    });
+    app.layout.stage_welcomed = true;
+    let room = "discord:10:14";
+    app.client.dispatch(Action::Open(room.into()));
+    let _ = app.sync();
+    let participants = people
+        .iter()
+        .map(|&(id, name, audience, hand)| voice::Participant {
+            id: id.into(),
+            user: name.into(),
+            person: id.into(),
+            local: id == "1",
+            muted: audience,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            speaking: false.into(),
+            connected: true,
+            problem: None,
+            streaming: false,
+            video: None,
+            avatar: None,
+            decoration: None,
+            audience,
+            requested_to_speak: hand.then_some(1),
+        })
+        .collect();
+    super::change(&mut app, |state| {
+        state.voice.room = Some(room.into());
+        state.voice.phase = voice::Phase::Connected;
+        state.voice.participants = participants;
+    });
+    (app, folder)
+}
+
+/// With nobody speaking the audience starts at the page's top; with someone
+/// speaking the tiles take about half and the audience follows them in the
+/// same page. Everyone's name is as far down as their neighbours', a raised
+/// hand or an invitation changing nothing.
+#[test]
+fn a_stages_audience_takes_the_room_the_tiles_leave() {
+    let (mut app, _folder) = on_stage(&[
+        ("1", "Alice", true, false),
+        ("2", "Bob", true, false),
+        ("3", "Carol", true, true),
+        ("4", "Dave", false, true),
+    ]);
+    let rows = |app: &mut App| {
+        let mut at = Vec::new();
+        interact(app, |ui| {
+            at = ["Bob", "Carol", "Dave"]
+                .map(|name| last(ui, name).y)
+                .to_vec();
+        });
+        at
+    };
+    let quiet = rows(&mut app);
+    assert_eq!(crate::call::stage::stage_size(&app).height, 0.0);
+    assert!(
+        quiet.iter().all(|y| (y - quiet[0]).abs() < 0.5),
+        "{quiet:?}"
+    );
+    let room = crate::call::stage::stage_room(&app).height;
+    let top = app.window.height - room - crate::call::stage::CONTROLS;
+    assert!(quiet[0] < top + 0.5 * room, "{quiet:?} in {room}");
+
+    super::change(&mut app, |state| {
+        state.voice.participants.iter_mut().for_each(|person| {
+            if person.local {
+                person.audience = false;
+            }
+        });
+    });
+    let tiles = crate::call::stage::stage_size(&app).height;
+    assert!((0.44..=0.61).contains(&(tiles / room)), "{tiles} of {room}");
+    assert!(shows(&app, "AUDIENCE — 3") && shows(&app, "Bob"));
+    // Scrolled past, the tiles are out of sight, as far as they go.
+    let _ = crate::call::update(&mut app, Event::Scrolled(9000.0));
+    let content = crate::call::stage::stage(&app).3;
+    assert!((app.call.scrolled - content).abs() < 0.5);
+}
+
+/// The bar keeps its line on the live stage whole at every width, in
+/// Italian: its buttons go to icons, then under it.
+#[test]
+fn a_stages_bar_keeps_its_words_whole() {
+    let _italian = backcord_iced_kit::i18n::italian_here();
+    let (mut app, _folder) = on_stage(&[("1", "Alice", false, false), ("2", "Bob", true, false)]);
+    for chat in [false, true] {
+        super::change(&mut app, |state| state.voice_chat = chat);
+        for wide in (1000..=1600).step_by(100) {
+            app.window = Size::new(wide as f32, 760.0);
+            app.shell.frame = app.window;
+            assert!(shows(&app, "Game night"), "{wide} {chat}");
+            assert!(
+                shows(&app, "Stage in diretta · 1 sta parlando"),
+                "{wide} {chat}"
+            );
+            for button in ["Modifica argomento", "Termina Stage", "Sposta nel pubblico"] {
+                let at = super::placed(&app, button);
+                assert!(
+                    at.iter().any(|at| at.width > 27.0),
+                    "{button} at {wide} {chat}: {at:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A moderator's search over the audience keeps room to write in at every
+/// width, in both languages, with requests waiting beside the count.
+#[test]
+fn the_audiences_search_is_never_squeezed() {
+    use crate::call::stage_channel::AUDIENCE_SEARCH;
+    let (mut app, _folder) = on_stage(&[
+        ("1", "Alice", false, false),
+        ("2", "Bob", true, true),
+        ("3", "Carol", true, true),
+    ]);
+    let mut check = |language: &str| {
+        for chat in [false, true] {
+            super::change(&mut app, |state| state.voice_chat = chat);
+            for wide in (1000..=1600).step_by(30) {
+                app.window = Size::new(wide as f32, 760.0);
+                app.shell.frame = app.window;
+                let mut ui = iced_test::Simulator::with_size(
+                    iced::Settings::default(),
+                    app.shell.frame,
+                    app.view(),
+                );
+                let search = ui
+                    .find(iced::widget::Id::new(AUDIENCE_SEARCH))
+                    .expect("the search");
+                let search = search.visible_bounds().expect("in view");
+                assert!(
+                    search.width > 119.5,
+                    "{language} at {wide}, chat {chat}: {search:?}"
+                );
+            }
+        }
+    };
+    check("English");
+    let _italian = backcord_iced_kit::i18n::italian_here();
+    check("Italian");
+}
+
+/// More's list closes, not only out of sight, once the row holds all its
+/// buttons or the call no longer shows, so the keys go to the composer.
+#[test]
+fn more_closes_with_what_its_for() {
+    let (mut app, _folder) = on_stage(&[("1", "Alice", false, false), ("2", "Bob", true, false)]);
+    let narrow = |app: &mut App, narrow: bool| {
+        super::change(app, |state| {
+            state.voice.can_film = true;
+            state.voice.soundboard = Some(Default::default());
+            state.voice_chat = narrow;
+        });
+        app.window = Size::new(if narrow { 1000.0 } else { 1620.0 }, 760.0);
+        app.shell.frame = app.window;
+        let _ = app.settle();
+    };
+    let more = |app: &mut App| {
+        let _ = crate::call::update(app, Event::Open(Popup::More));
+        let _ = app.settle();
+        assert_eq!(app.call.popup, Some(Popup::More), "it stays while narrow");
+    };
+    narrow(&mut app, true);
+    more(&mut app);
+    narrow(&mut app, false);
+    assert_eq!(app.call.popup, None, "wide enough for all");
+    narrow(&mut app, true);
+    assert_eq!(app.call.popup, None, "it doesn't come back by itself");
+    more(&mut app);
+    app.client.dispatch(Action::Open("discord:10:11".into()));
+    let _ = app.sync();
+    let _ = app.settle();
+    assert_eq!(app.call.popup, None, "another channel shows");
+}
+
+/// Join from the switcher, Friends in Voice and a channel's menu shows a
+/// stage as it's joined.
+#[test]
+fn a_stage_joined_from_the_windows_menus_shows() {
+    use crate::app::Message;
+    use backcord_core::application::MenuChoice;
+    let hall = "discord:10:14";
+    let presses: [fn(&mut App, &str); 4] = [
+        |app, room| {
+            let _ = app.update(Message::Switcher(crate::switcher::Event::Join(room.into())));
+        },
+        |app, room| {
+            let _ = crate::friends::choose(app, &format!("join_voice:{room}"), None);
+        },
+        |app, room| {
+            let _ = crate::place_menus::choose_place(app, room.into(), MenuChoice::JoinVoice);
+        },
+        |app, room| {
+            let _ = crate::place_menus::choose_place(app, room.into(), MenuChoice::JoinQuietly);
+        },
+    ];
+    for (at, press) in presses.into_iter().enumerate() {
+        let (mut app, _folder) = super::server::discord_server(0, |server, _| {
+            server.voice_channels[0].stage = true;
+        });
+        app.client.app.state.discord_online = true;
+        app.client.dispatch(Action::Open("discord:10:11".into()));
+        let _ = app.sync();
+        press(&mut app, hall);
+        assert_eq!(app.client.state().selected.as_deref(), Some(hall), "{at}");
+    }
+}
+
+/// A listener's decoration is asked for with their picture, and so is
+/// one's near the view alone.
+#[test]
+fn a_listeners_decoration_is_asked_for() {
+    let (mut app, _folder) = on_stage(&[("1", "Alice", false, false), ("2", "Bob", true, false)]);
+    let worn = "https://cdn.discordapp.com/avatar-decoration-presets/a_bob.png";
+    super::change(&mut app, |state| {
+        state.voice.participants[1].decoration = Some(worn.into());
+    });
+    assert!(app.pictures_shown(false).iter().any(|url| *url == worn));
+}
+
+/// The button that leaves keeps its whole size, inside the call, from the
+/// widest window to the narrowest with the chat beside the call, on a stage
+/// and in a DM's call; what doesn't fit is behind More, whose list does it.
+#[test]
+fn leaving_is_whole_at_every_width() {
+    let whole = |app: &App, leaves: &str, at: &str| {
+        // The dock's is among them.
+        let found = super::placed(app, leaves);
+        let stage = crate::call::stage::stage_size(app).width;
+        let left = crate::free_layout::left_width(&app.layout);
+        let whole = |leave: &Rectangle| {
+            (leave.width - 76.0).abs() < 0.5
+                && (leave.height - 52.0).abs() < 0.5
+                && leave.x >= left
+                && leave.x + leave.width <= left + stage
+        };
+        assert!(
+            found.iter().any(whole),
+            "{found:?} at {at}, the call {stage} wide from {left}"
+        );
+    };
+    let (mut app, _folder) = on_stage(&[("1", "Alice", false, false), ("2", "Bob", true, false)]);
+    super::change(&mut app, |state| {
+        state.voice.can_film = true;
+        state.voice.soundboard = Some(Default::default());
+    });
+    let mut more = false;
+    for chat in [false, true] {
+        super::change(&mut app, |state| state.voice_chat = chat);
+        for wide in (780..=1620).step_by(60) {
+            app.window = Size::new(wide as f32, 760.0);
+            app.shell.frame = app.window;
+            whole(&app, "Leave voice", &format!("{wide}, chat {chat}"));
+            more |= crate::call::stage::more_menu(&app).is_some();
+        }
+    }
+    assert!(more, "the narrowest hold some behind More");
+    // The narrowest with its chat: the full screen button is in the list.
+    app.window = Size::new(1000.0, 760.0);
+    app.shell.frame = app.window;
+    assert!(super::placed(&app, "Full screen call").is_empty());
+    let _ = crate::call::update(&mut app, Event::Open(Popup::More));
+    assert!(shows(&app, "Full screen call"));
+    interact(&mut app, |ui| {
+        ui.click("Full screen call").expect("its line");
+    });
+    assert_eq!(app.call.popup, None, "it goes as one is chosen");
+    assert!(app.call.theatre);
+
+    // A DM's call, over its messages.
+    let (mut app, _folder) = super::preview();
+    super::change(&mut app, |state| {
+        let riley = state
+            .rooms
+            .iter_mut()
+            .find(|room| room.id == "riley")
+            .expect("Riley's DM");
+        std::sync::Arc::make_mut(riley).capabilities.dm_calls = true;
+    });
+    app.client.dispatch(Action::Open("riley".into()));
+    let _ = app.sync();
+    super::change(&mut app, |state| {
+        state.voice.room = Some("riley".into());
+        state.voice.phase = voice::Phase::Connected;
+        state.voice.can_film = true;
+    });
+    for wide in (800..=1600).step_by(100) {
+        app.window = Size::new(wide as f32, 760.0);
+        app.shell.frame = app.window;
+        whole(&app, "Leave voice", &format!("{wide} in a DM"));
+    }
 }
 
 /// A stage's audience of hundreds builds only the faces near what's in

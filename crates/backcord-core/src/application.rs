@@ -833,9 +833,11 @@ pub struct AppState {
     pub storage: Option<&'static str>,
     pub notice: Option<String>,
     /// The paced bulk action going on, for its banner, and how many are
-    /// going on or waiting.
+    /// going on or waiting; people's moves, which go beside them, have a
+    /// banner of their own.
     pub paced: Option<PacedRun>,
     pub paced_jobs: usize,
+    pub paced_moves: Option<PacedRun>,
     /// Shared with the networks' lists they're shown from.
     pub rooms: Vec<Arc<ChatRoom>>,
     pub servers: Vec<Arc<ChatServer>>,
@@ -1377,6 +1379,13 @@ pub struct Application {
     /// The account whose Delete all DMs run left was looked for, since it
     /// connected.
     wipe_asked: Option<String>,
+    /// The paced jobs that move people, going on and waiting: the names of
+    /// those left out of each, as they may not go there.
+    move_jobs: std::collections::VecDeque<Vec<String>>,
+    /// The names of those left out of the group being moved now.
+    move_refused: Vec<String>,
+    /// The notice the last moves gave.
+    move_notice: Option<String>,
     /// How many Delete all DMs runs started, the last one's number.
     wipe_run: u64,
     /// The same for Delete my messages in servers: the account whose run

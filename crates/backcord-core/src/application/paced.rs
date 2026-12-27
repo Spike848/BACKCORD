@@ -115,11 +115,25 @@ fn summary(
     }
 }
 
+/// The notice that names those who may not go where a group goes.
+fn not_moved(names: &[String]) -> String {
+    format!(
+        "Not moved: {}. That channel is closed to them.",
+        names.join(", ")
+    )
+}
+
 impl Application {
     /// `effects` with Discord's deletions and menu changes to members
     /// gathered into paced jobs, one for each kind; a job of one goes as
-    /// it was. The rest go as they are.
+    /// it was, unless others were left out of it, whom its notice names too.
+    /// The rest go as they are.
     pub fn pace(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
+        let mut refused = std::mem::take(&mut self.move_refused);
+        // Joining along with them may have put another notice away.
+        if !refused.is_empty() && self.state.notice.is_none() {
+            self.tell_moves(not_moved(&refused));
+        }
         let mut rest = Vec::new();
         let mut jobs: Vec<(PacedKind, Vec<(PacedStep, Effect)>)> = Vec::new();
         for effect in effects {
@@ -137,18 +151,28 @@ impl Application {
             }
         }
         for (kind, mut steps) in jobs {
-            if steps.len() == 1 {
+            let alone = kind != PacedKind::Move || refused.is_empty();
+            if steps.len() == 1 && alone {
                 rest.extend(steps.pop().map(|(_, effect)| effect));
                 continue;
             }
             let steps: Vec<PacedStep> = steps.into_iter().map(|(step, _)| step).collect();
-            self.state.paced_jobs += 1;
-            self.state.paced.get_or_insert(PacedRun {
-                kind,
-                done: 0,
-                failed: 0,
-                total: steps.len(),
-            });
+            // People moved go in a moment: their banner waits for the job
+            // to say it's taking longer.
+            if kind == PacedKind::Move {
+                if refused.is_empty() {
+                    self.forget_move_notice();
+                }
+                self.move_jobs.push_back(std::mem::take(&mut refused));
+            } else {
+                self.state.paced_jobs += 1;
+                self.state.paced.get_or_insert(PacedRun {
+                    kind,
+                    done: 0,
+                    failed: 0,
+                    total: steps.len(),
+                });
+            }
             rest.push(Effect::Backend(Command::Discord(DiscordCommand::Paced {
                 kind,
                 steps,
@@ -187,12 +211,63 @@ impl Application {
             .collect()
     }
 
-    /// Stop on the banner: the job going on stops, and those waiting.
-    pub(super) fn stop_paced(&self) -> Vec<Effect> {
-        if self.state.paced.is_none() {
+    /// Stop on a banner: the job going on stops, and those waiting in its
+    /// turn; people's moves and the other kinds don't stop each other.
+    pub(super) fn stop_paced(&self, kind: PacedKind) -> Vec<Effect> {
+        let none = match kind {
+            PacedKind::Move => self.move_jobs.is_empty() && self.state.paced_moves.is_none(),
+            _ => self.state.paced.is_none(),
+        };
+        if none {
             return vec![];
         }
-        vec![Effect::Backend(Command::Discord(DiscordCommand::StopPaced))]
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::StopPaced(kind),
+        ))]
+    }
+
+    /// Stops every paced job, and forgets them.
+    pub(super) fn stop_all_paced(&mut self) -> Vec<Effect> {
+        let mut effects = self.stop_paced(PacedKind::Move);
+        effects.extend(self.stop_paced(PacedKind::Delete));
+        self.forget_paced();
+        effects
+    }
+
+    /// No word of the paced jobs can come any more.
+    pub(super) fn forget_paced(&mut self) {
+        self.state.paced = None;
+        self.state.paced_jobs = 0;
+        self.state.paced_moves = None;
+        self.move_jobs.clear();
+    }
+
+    /// Whether a paced job goes on or waits.
+    pub(super) fn paced_going(&self) -> bool {
+        self.state.paced_jobs > 0 || !self.move_jobs.is_empty()
+    }
+
+    /// A group is about to be moved: the last moves' notice goes, and those
+    /// who may not go, `refused`, are named.
+    pub(super) fn group_move(&mut self, refused: Vec<String>) {
+        self.forget_move_notice();
+        if !refused.is_empty() {
+            self.tell_moves(not_moved(&refused));
+        }
+        self.move_refused = refused;
+    }
+
+    fn tell_moves(&mut self, notice: String) {
+        self.move_notice = Some(notice.clone());
+        self.state.notice = Some(notice);
+    }
+
+    /// Puts the last moves' notice away, if it still shows.
+    fn forget_move_notice(&mut self) {
+        let last = self.move_notice.take();
+        if last.is_some() && self.state.notice == last {
+            self.state.notice = None;
+        }
     }
 
     /// How far the job going on is.
@@ -203,12 +278,17 @@ impl Application {
         failed: usize,
         total: usize,
     ) {
-        self.state.paced = Some(PacedRun {
+        let run = PacedRun {
             kind,
             done,
             failed,
             total,
-        });
+        };
+        if kind == PacedKind::Move {
+            self.state.paced_moves = Some(run);
+        } else {
+            self.state.paced = Some(run);
+        }
     }
 
     /// A job ended: the notice says how it went, and the banner goes once
@@ -221,6 +301,9 @@ impl Application {
         failures: &[String],
         stopped: bool,
     ) {
+        if kind == PacedKind::Move {
+            return self.moves_done(done, total, failures, stopped);
+        }
         self.state.paced_jobs = self.state.paced_jobs.saturating_sub(1);
         if self.state.paced_jobs == 0 {
             self.state.paced = None;
@@ -231,6 +314,27 @@ impl Application {
             return;
         }
         self.state.notice = Some(summary(kind, done, total, failures, stopped));
+    }
+
+    /// People's moves ended: all moved before the banner showed, there's
+    /// nothing to say, nor where those left out of them are named already.
+    /// If any failed, one notice tells of both.
+    fn moves_done(&mut self, done: usize, total: usize, failures: &[String], stopped: bool) {
+        let shown = self.state.paced_moves.take().is_some();
+        let refused = self.move_jobs.pop_front().unwrap_or_default();
+        if stopped && done == 0 && self.state.notice.is_some() {
+            return;
+        }
+        let whole = !stopped && failures.is_empty();
+        if whole && (!shown || !refused.is_empty()) {
+            return;
+        }
+        let went = summary(PacedKind::Move, done, total, failures, stopped);
+        self.tell_moves(if refused.is_empty() {
+            went
+        } else {
+            format!("{} {went}", not_moved(&refused))
+        });
     }
 }
 
@@ -364,11 +468,77 @@ mod tests {
             paced.as_slice(),
             [Effect::Backend(Command::Discord(DiscordCommand::Paced { kind: PacedKind::Move, steps }))] if steps.len() == 3
         ));
-        assert_eq!(app.state.paced_jobs, 2);
+        assert_eq!((app.state.paced_jobs, app.move_jobs.len()), (1, 1));
+        // Each has its banner, and its Stop.
+        app.paced_progress(PacedKind::Move, 1, 0, 3);
+        assert_eq!(app.state.paced.as_ref().map(|run| run.total), Some(250));
+        assert!(matches!(
+            app.stop_paced(PacedKind::Move).as_slice(),
+            [Effect::Backend(Command::Discord(
+                DiscordCommand::StopPaced(PacedKind::Move)
+            ))]
+        ));
         app.paced_done(PacedKind::Delete, 250, 250, &[], false);
-        assert!(app.state.paced.is_some(), "the moves are still to go");
-        app.paced_done(PacedKind::Move, 3, 3, &[], false);
         assert!(app.state.paced.is_none());
+        assert!(app.state.paced_moves.is_some(), "the moves go on");
+        assert!(app.stop_paced(PacedKind::Delete).is_empty());
+        app.paced_done(PacedKind::Move, 3, 3, &[], false);
+        assert!(!app.paced_going() && app.state.paced_moves.is_none());
         assert_eq!(app.state.notice.as_deref(), Some("3 of 3 members moved."));
+    }
+
+    /// A few people moved show no banner and no notice when it's done in a
+    /// moment; one refused does say so.
+    #[test]
+    fn people_moved_in_a_moment_show_nothing_but_what_failed() {
+        let mut app = Application::default();
+        let moves = || {
+            Vec::from(["2", "3"].map(|user| {
+                Effect::Backend(Command::Discord(DiscordCommand::Member {
+                    server: "discord:10".into(),
+                    user: user.into(),
+                    change: MemberChange::Move(Some("discord:10:13".into())),
+                }))
+            }))
+        };
+        app.pace(moves());
+        assert!(app.state.paced_moves.is_none(), "no banner yet");
+        app.paced_done(PacedKind::Move, 2, 2, &[], false);
+        assert_eq!(app.state.notice, None);
+        app.pace(moves());
+        let failures = ["Missing Permissions".to_owned()];
+        app.paced_done(PacedKind::Move, 1, 2, &failures, false);
+        assert_eq!(
+            app.state.notice.as_deref(),
+            Some("1 of 2 members moved. Not done: Missing Permissions")
+        );
+        // Tried again, and it works: the failure before is told no more.
+        app.pace(moves());
+        assert_eq!(app.state.notice, None);
+        app.paced_done(PacedKind::Move, 2, 2, &[], false);
+        assert_eq!(app.state.notice, None);
+        // Those who may not go are named, and still are if another fails.
+        let closed = "Not moved: Dave, Hal. That channel is closed to them.";
+        app.group_move(vec!["Dave".into(), "Hal".into()]);
+        app.pace(moves());
+        app.paced_done(PacedKind::Move, 2, 2, &[], false);
+        assert_eq!(app.state.notice.as_deref(), Some(closed));
+        app.group_move(vec!["Dave".into(), "Hal".into()]);
+        let one = app.pace(moves().into_iter().take(1).collect());
+        assert!(matches!(
+            one.as_slice(),
+            [Effect::Backend(Command::Discord(DiscordCommand::Paced { steps, .. }))]
+                if steps.len() == 1
+        ));
+        app.paced_done(PacedKind::Move, 0, 1, &failures, false);
+        assert_eq!(
+            app.state.notice,
+            Some(format!(
+                "{closed} 0 of 1 members moved. Not done: Missing Permissions"
+            ))
+        );
+        // The next group puts it away.
+        app.group_move(Vec::new());
+        assert_eq!(app.state.notice, None);
     }
 }

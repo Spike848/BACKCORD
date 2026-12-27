@@ -108,7 +108,7 @@ pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
             crate::call::details::read_link(app);
             return Task::none();
         }
-        Popup::Live | Popup::Limit => app.call.popup = Some(popup),
+        Popup::Live | Popup::Limit | Popup::More => app.call.popup = Some(popup),
         Popup::Henchmen => {
             app.client
                 .dispatch(backcord_core::application::Action::Henchmen(
@@ -135,6 +135,14 @@ pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
         }
     }
     Task::batch([app.sync(), operation::focus(NOBODY)])
+}
+
+/// More goes with what it's for: once the row holds all its buttons, or the
+/// call no longer shows. Left open unseen, it would take the keys.
+pub(crate) fn follow_more(app: &mut App) {
+    if app.call.popup == Some(Popup::More) && !crate::call::stage::more_shown(app) {
+        close_popup(app);
+    }
 }
 
 pub fn close_popup(app: &mut App) {
@@ -187,7 +195,8 @@ pub fn stop_mic_test(app: &mut App) {
 }
 
 /// The popup open from a control, above it.
-pub fn call_popup_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+pub fn call_popup_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
+    let ctx = app.ctx();
     let popup = ctx.call.popup?;
     let (panel, width) = match popup {
         Popup::Input => (
@@ -220,6 +229,11 @@ pub fn call_popup_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
             limit::LIMIT_WIDTH,
         ),
         Popup::Room => (room::room_menu(ctx), room::ROOM_WIDTH),
+        // Gone once the call is wide enough for all it lists.
+        Popup::More => (
+            crate::call::stage::more_menu(app)?,
+            crate::call::stage::MORE_WIDTH,
+        ),
         Popup::Henchmen => (henchmen::henchmen_menu(ctx), henchmen::HENCHMEN_WIDTH),
         Popup::Activities => (
             crate::call::activities::menu(ctx),
@@ -270,7 +284,7 @@ pub fn call_popup_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
 }
 
 /// A row of a popup, lit under the pointer, which Tab and the arrows reach.
-fn popup_row<'a>(
+pub(super) fn popup_row<'a>(
     ctx: crate::ctx::Ctx<'a>,
     label: impl Into<Cow<'a, str>>,
     subtitle: Option<Cow<'a, str>>,

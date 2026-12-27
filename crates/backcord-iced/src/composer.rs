@@ -170,8 +170,15 @@ fn chat_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
 }
 
 /// Message Preview's box over the composer: the draft as it'll look sent.
+/// An app command's option isn't a message, so it has none, and neither has
+/// a `/` word while commands are offered for it.
 fn preview_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let (laid, body) = ctx.composer.preview.as_ref()?;
+    if ctx.state.command_draft().is_some()
+        || crate::commands::command_list(ctx).is_some_and(|list| !list.rows.is_empty())
+    {
+        return None;
+    }
     if laid.as_str() != ctx.state.draft() {
         return None;
     }
@@ -1058,6 +1065,7 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
             Task::none()
         }
         field::Event::Tab(back) => crate::commands::command_tab(app, back),
+        field::Event::Past(back) => crate::commands::command_past(app, back),
         field::Event::BackFromEmpty => {
             if crate::commands::close_command(app, true) {
                 return app.sync();
@@ -2088,7 +2096,8 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     } else {
         message_to(header)
     };
-    let commanding = ctx.state.command_draft().is_some();
+    let command = crate::commands::command_line(ctx);
+    let commanding = command.is_some();
     let placeholder = crate::commands::command_placeholder(ctx).unwrap_or(placeholder);
     // Terminal: the prompt before the field says where it goes.
     let placeholder = if crate::terminal::on(theme) && !replying && !commanding {
@@ -2111,12 +2120,11 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
             selection: theme.selection,
         },
     )
-    .padding(Padding {
-        // Under the pills, 10 px from them.
-        top: if commanding { 10.0 } else { PAD },
-        right: 6.0,
-        bottom: PAD,
-        left: 6.0,
+    .padding(if commanding {
+        // As tall as a pill, a line of 24 px in it.
+        Padding::from([(crate::commands::PILL - 24.0) / 2.0, 6.0])
+    } else {
+        Padding::from([PAD, 6.0])
     })
     .enabled(look.enabled)
     .markdown()
@@ -2131,9 +2139,15 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     .compose_mode(ctx.layout.prefs.compose_mode.unwrap_or(false))
     // Typing Settings' caret.
     .caret_look(crate::look_more::caret(&ctx.layout.prefs));
-    // Always in a column after the same kind of widget, so the field
-    // keeps its state (the keys) as the pills come and go.
-    let pills = crate::commands::command_pills(ctx);
+    // Always in the same widget, so the field keeps its state (the keys) as
+    // a command comes and goes, whichever of its pills it's in.
+    let field = match command {
+        Some(line) => {
+            let pad = Padding::from([(HEIGHT - crate::commands::PILL) / 2.0, 6.0]);
+            field::Inline::among(field, line.parts, line.at, line.pill, pad)
+        }
+        None => field::Inline::alone(field),
+    };
     // Terminal: endcord's prompt before the field, `[channel] > `.
     let lead: Element<'a, Message> = if crate::terminal::on(theme) {
         container(crate::terminal::words(
@@ -2146,7 +2160,7 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     } else {
         Space::new().width(0).into()
     };
-    let field = row![lead, column![pills, field]];
+    let field = row![lead, field];
     // A tab's button is lit while its tab shows, the emoji's also while
     // the emoji picker alone is open over the composer.
     let shown = ctx

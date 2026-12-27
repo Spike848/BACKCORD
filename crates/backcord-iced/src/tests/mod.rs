@@ -316,6 +316,48 @@ fn keyed(app: &App) -> Vec<(String, press::Role, bool)> {
     met.controls
 }
 
+/// Where each control whose words hold `words` is laid out, a list's as if
+/// it weren't scrolled.
+fn placed(app: &App, words: &str) -> Vec<iced::Rectangle> {
+    use iced::advanced::widget::Operation;
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    struct Place<'a> {
+        words: &'a str,
+        at: Vec<iced::Rectangle>,
+    }
+
+    impl Operation for Place<'_> {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn custom(&mut self, _: Option<&Id>, at: iced::Rectangle, state: &mut dyn std::any::Any) {
+            if let Some(said) = state.downcast_ref::<press::Said>()
+                && said.words.contains(self.words)
+            {
+                self.at.push(at);
+            }
+        }
+    }
+
+    let mut renderer = iced::futures::executor::block_on(
+        <iced::Renderer as iced::advanced::renderer::Headless>::new(
+            iced::Font::with_name("Fira Sans"),
+            iced::Pixels(16.0),
+            None,
+        ),
+    )
+    .expect("a renderer");
+    let mut ui = UserInterface::build(app.view(), app.shell.frame, Cache::default(), &mut renderer);
+    let mut place = Place {
+        words,
+        at: Vec::new(),
+    };
+    ui.operate(&renderer, &mut place);
+    place.at
+}
+
 /// Whether Tab reaches a control in what's topmost whose words hold `words`.
 fn tabs_to(app: &App, words: &str) -> bool {
     keyed(app)

@@ -862,13 +862,7 @@ impl Application {
         let Some(id) = state.voice.room.clone().filter(|_| state.voice.active()) else {
             return vec![];
         };
-        let showing = state
-            .selected_room()
-            .is_some_and(|room| room.id == id && state.in_scope(room))
-            && state.dm_screen.is_none()
-            && state.browse.is_none()
-            && state.boosts_page.is_none();
-        if showing {
+        if self.showing(&id) {
             return vec![];
         }
         self.open(id, false)
@@ -925,8 +919,9 @@ impl Application {
     /// as it is, as Discord's client does: the call shows in the voice dock
     /// until the channel is clicked again, or the dock's channel name. A
     /// voice channel whose chat mentions you opens on its chat as it joins,
-    /// as Discord's does, and one that can't be joined shows. Restoring a
-    /// selection, for example on navigation, never joins.
+    /// as Discord's does, a stage opens on its stage, and one that can't be
+    /// joined shows. Restoring a selection, for example on navigation, never
+    /// joins.
     pub(super) fn select_room(&mut self, id: String) -> Vec<Effect> {
         backcord_discord::devtools::event(
             backcord_discord::devtools::Kind::Event,
@@ -951,8 +946,29 @@ impl Application {
         } else {
             vec![]
         };
-        effects.extend(self.dispatch(Action::RequestJoinVoice(id)));
+        effects.extend(self.dispatch(Action::JoinAndShow(id)));
         effects
+    }
+
+    /// Shows the stage `id` as it's joined, as Discord's client does, unless
+    /// it shows already: its chat stays open. Nothing for any other room, or
+    /// one that can't be joined.
+    pub(super) fn show_stage(&mut self, id: &str) -> Vec<Effect> {
+        if !self.is_stage(id) || !self.state.can_join_voice(id) || self.showing(id) {
+            return vec![];
+        }
+        self.open(id.to_owned(), false)
+    }
+
+    /// Whether the room `id` is what's on screen, its call or its chat.
+    fn showing(&self, id: &str) -> bool {
+        let state = &self.state;
+        state
+            .selected_room()
+            .is_some_and(|room| room.id == id && state.in_scope(room))
+            && state.dm_screen.is_none()
+            && state.browse.is_none()
+            && state.boosts_page.is_none()
     }
 
     pub(super) fn message_person(&mut self, user: String) -> Vec<Effect> {

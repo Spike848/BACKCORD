@@ -823,6 +823,24 @@ fn a_held_back_request_asks_for_two_factor_authentication() {
         ))]
     ));
     assert!(app.mfa_prompt().is_none());
+
+    // The account going cancels every one waiting, before it goes.
+    for id in [9, 10] {
+        app.apply(Event::MfaRequired {
+            id,
+            methods: vec![MfaMethod::Password],
+        });
+    }
+    let cancelled: Vec<u64> = app
+        .stop_every_deletion()
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Backend(Command::Discord(DiscordCommand::CancelMfa(id))) => Some(*id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cancelled, [9, 10]);
+    assert!(app.mfa_prompt().is_none());
 }
 
 fn prompt_answer(app: &Application) -> String {

@@ -871,7 +871,13 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
   stage. The call's participants are its speakers, then its audience
   (`Participant::listens`: suppressed, or invited and not yet answered); the
   tiles are the speakers alone, and the audience shows in a grid under them,
-  raised hands first, with their count. A stage's page before joining shows
+  raised hands first, with their count; with nobody speaking it has the
+  whole view. A click on a stage channel joins it and opens its view at once,
+  as Discord's client does (`Application::select_room`), and so do Join in
+  the quick switcher, Friends in Voice and the channel's menu
+  (`Action::JoinAndShow`), Join Without Entrance Sound too; its chat already
+  open stays. A plain voice channel leaves what's on screen, and so does a
+  call joined again by itself. A stage's page before joining shows
   its topic, how many speak and listen, and Join Stage.
 - **The microphone.** While this account is suppressed, or invited and
   hasn't said yes, its microphone sends nothing: the call closes it, shows
@@ -880,9 +886,9 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
   it: it never opens unasked. Moved to the audience, a camera or a stream
   ends.
 - **Over the tiles**, the topic while the stage is live, and what this
-  account may do there (in a call under 700 px wide Edit Topic and End Stage
-  are icons, under 480 px all but Accept and Decline are, those two alone show while
-  invited, and the audience's tick and search go on lines of their own): in the audience Request to Speak (with Request to
+  account may do there (quiet buttons, End Stage alone red; where the words
+  would be cut they are icons, then on a line under them, and invited in a
+  narrow call Accept and Decline show alone): in the audience Request to Speak (with Request to
   Speak on the stage) or Lower Hand, `PATCH
   /guilds/{id}/voice-states/@me` with `request_to_speak_timestamp` now or
   null; as a speaker Move to Audience (`suppress: true`); invited, "You're
@@ -896,7 +902,7 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
   a speaker; Edit Topic (`PATCH /stage-instances/{channel}`), the same dialog,
   and End Stage (`DELETE`), which asks first and offers Leave Quietly too; in
   the audience, Become a Speaker. Under the tiles each of the
-  audience has Invite to Speak, and so has their menu, as a speaker's has
+  audience has Invite to Speak under the pointer, and so has their menu, as a speaker's has
   Move to Audience,
   `PATCH /guilds/{id}/voice-states/{user}` with `suppress` false or true:
   Discord marks an invitation with a request's time until it's answered.
@@ -914,7 +920,7 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
   answers about the first say nothing.
 - **Who is who.** A Stage Moderator (the three permissions above, from
   their roles) wears a shield beside their name and on their tile. Beside a
-  raised hand, a moderator sees how new its person is, as Discord's client
+  raised hand (under the pointer; in words by each request), a moderator sees how new its person is, as Discord's client
   says it: New to Discord (an account, by its id's time, made in the last
   week), New Member (joined in the last week, by the member's
   `joined_at`), Visitor (Non-Member) for a guest, Member with Role(s), or
@@ -937,7 +943,7 @@ call's view shows, and `discord_text/stage.rs` sends the changes.
   waiting, and Search audience, which keeps those whose names hold it.
   The first time this account is in an audience, Welcome to Stages! (its
   mic muted until invited, leaving without noise, asking to speak) takes
-  the audience's place until Got it!, which the layout remembers.
+  a card over the audience until Got it!, which the layout remembers.
 - **Invite** beside a live topic opens the invite dialog for the stage
   channel, "Invite friends to Stage", whose link lands in it.
 - **Video.** A server lets so many be on a stage while video shows

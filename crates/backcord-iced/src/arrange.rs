@@ -14,13 +14,17 @@
 //! (`Application::move_to`): the channels Move to offers stay bright and
 //! the rest dim, the one under the pointer is outlined, they follow the
 //! pointer just below it, and let go anywhere else, or Escape, nothing
-//! moves. One of several picked (`picks.rs`) takes them all along. The
+//! moves. One of several picked (`picks.rs`) takes them all along, as they
+//! were picked when the drag started, whatever lets go of the picks
+//! meanwhile, and wherever each is by then: the channels at least one of
+//! them may go to stay bright, their rows dim, and how many more come along
+//! shows beside who was pressed. The
 //! list stays where it's scrolled while a drag starts and ends: what's
 //! dragged is a layer over it, in a stack that's always there.
 
 use std::collections::HashSet;
 
-use backcord_core::application::{Action, Navigation};
+use backcord_core::application::{Action, Navigation, Picked};
 use backcord_core::chat::VoicePerson;
 use iced::{
     Alignment, Element, Length, Point, Subscription, Task,
@@ -45,6 +49,9 @@ pub const LINE: f32 = 4.0;
 /// How faint the dragged row is, and the rows it can't land among.
 const GHOST: f32 = 0.6;
 pub const DIM: f32 = 0.3;
+/// How many faces what follows the pointer shows, and how far apart.
+const FACES: usize = 3;
+const FACE_STEP: f32 = 12.0;
 
 /// The places of the sidebar's rows, while it lists a Discord server's
 /// channels in full.
@@ -92,6 +99,34 @@ pub struct Moving {
     /// What follows the pointer.
     pub(crate) name: String,
     pub(crate) avatar: Option<String>,
+    /// The others picked as the drag started, who go along.
+    pub(crate) others: Vec<Along>,
+}
+
+/// Someone picked who goes along with the one dragged.
+#[derive(Clone, Debug)]
+pub struct Along {
+    pub(crate) pick: Picked,
+    pub(crate) name: String,
+    pub(crate) avatar: Option<String>,
+}
+
+impl Moving {
+    /// Whether `user` is dragged, or goes along.
+    pub fn takes(&self, user: &str) -> bool {
+        self.user == user || self.others.iter().any(|along| along.pick.user == user)
+    }
+
+    /// Everyone who goes, the one dragged first.
+    fn group(&self) -> Vec<Picked> {
+        let dragged = Picked {
+            place: self.place.clone(),
+            user: self.user.clone(),
+        };
+        std::iter::once(dragged)
+            .chain(self.others.iter().map(|along| along.pick.clone()))
+            .collect()
+    }
 }
 
 /// Where DMs dragged would land: a DM's row, a folder's heading, or the
@@ -362,6 +397,28 @@ fn start_moving(app: &mut App, place: String, user: String) {
         return;
     };
     let (name, avatar) = (person.name.clone(), person.avatar.clone());
+    // Taken now: a click let go elsewhere may end the picking before the
+    // drop comes.
+    let (core, state) = (&app.client.app, app.client.state());
+    let others = if crate::picks::picked(state, &user) {
+        state
+            .picked
+            .iter()
+            .filter(|pick| pick.user != user)
+            // Someone who isn't in voice has nowhere to be moved from.
+            .filter_map(|pick| {
+                let now = core.picked_now(pick);
+                let person = core.voice_person(&now.place, &now.user)?;
+                Some(Along {
+                    name: person.name.clone(),
+                    avatar: person.avatar.clone(),
+                    pick: now,
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     app.sidebar.moving_person = Some(Moving {
         place,
         user,
@@ -370,6 +427,7 @@ fn start_moving(app: &mut App, place: String, user: String) {
         at: app.pressed.get(),
         name,
         avatar,
+        others,
     });
     moving_targets(app);
     // A busy voice channel's card would cover the list.
@@ -388,14 +446,16 @@ fn voice_person_listed<'a>(app: &'a App, place: &str, user: &str) -> Option<&'a 
     })
 }
 
-/// The voice channels listed that someone dragged may drop on, again
-/// as the list changes; the drag stops once there's none, as when they
-/// left the channel or another list shows.
+/// The voice channels listed that someone dragged, or one going along, may
+/// drop on, again as the list changes; the drag stops once there's none, as
+/// when they left the channel (all of several did) or another list shows.
 pub fn moving_targets(app: &mut App) {
     let Some(moving) = &app.sidebar.moving_person else {
         return;
     };
-    let offered = app.client.app.move_targets(&moving.place, &moving.user);
+    let core = &app.client.app;
+    let group = moving.group();
+    let offered = core.group_move_targets(&group);
     let targets: HashSet<String> = offered
         .into_iter()
         .map(|(room, _)| room)
@@ -406,7 +466,14 @@ pub fn moving_targets(app: &mut App) {
                 .any(|row| matches!(row, SideRow::Room(listed) if listed.id == *room))
         })
         .collect();
-    let listed = voice_person_listed(app, &moving.place, &moving.user).is_some();
+    let listed = if moving.others.is_empty() {
+        voice_person_listed(app, &moving.place, &moving.user).is_some()
+    } else {
+        group.iter().any(|pick| {
+            let now = core.picked_now(pick);
+            voice_person_listed(app, &now.place, &now.user).is_some()
+        })
+    };
     match &mut app.sidebar.moving_person {
         Some(moving) if listed && !targets.is_empty() => moving.targets = targets,
         _ => app.sidebar.moving_person = None,
@@ -425,13 +492,15 @@ fn finish_moving(app: &mut App) -> Task<Message> {
         && (top..bottom).contains(&moving.at.y);
     let Some(room) = moving
         .hovered
+        .clone()
         .filter(|room| within && moving.targets.contains(room))
     else {
         return Task::none();
     };
-    // One of several picked takes them all along, as their menu's Move to.
-    if crate::picks::picked(app.client.state(), &moving.user) {
-        return crate::picks::move_picked(app, &room);
+    // One of several picked takes them all along, those the drag started
+    // with, even if nobody is picked any more.
+    if !moving.others.is_empty() || crate::picks::picked(app.client.state(), &moving.user) {
+        return crate::picks::move_people(app, &moving.group(), &room);
     }
     match app.client.app.move_to(&moving.place, &moving.user, &room) {
         Some(action) => {
@@ -563,14 +632,45 @@ impl<'a> crate::sidebar::View<'a> {
         let moving = self.s.moving_person.as_ref()?;
         let theme = self.cx.look.theme;
         // Faint all through: each part fades by `GHOST`.
-        let face = row![
-            self.cx
-                .avatar(moving.avatar.as_deref(), &moving.name, 22.0, 11.0, GHOST),
-            elide(moving.name.as_str())
-                .size(16)
-                .font(MEDIUM)
-                .color(faded(theme.text, GHOST)),
-        ]
+        let own = self
+            .cx
+            .avatar(moving.avatar.as_deref(), &moving.name, 22.0, 11.0, GHOST);
+        let name = elide(moving.name.as_str())
+            .size(16)
+            .font(MEDIUM)
+            .color(faded(theme.text, GHOST));
+        let more = moving.others.len();
+        let face = if more == 0 {
+            row![own, name]
+        } else {
+            // A few of those going along peek out from behind, and how many
+            // they are.
+            let shown = more.min(FACES - 1);
+            let mut faces = iced::widget::Stack::new().push(
+                iced::widget::Space::new()
+                    .width(22.0 + FACE_STEP * shown as f32)
+                    .height(22),
+            );
+            for (place, along) in moving.others.iter().enumerate().take(shown).rev() {
+                let face = self
+                    .cx
+                    .avatar(along.avatar.as_deref(), &along.name, 22.0, 11.0, GHOST);
+                faces = faces.push(
+                    container(face)
+                        .padding(iced::Padding::ZERO.left(FACE_STEP * (place + 1) as f32)),
+                );
+            }
+            let (accent, ink) = (theme.accent, theme.accent_ink());
+            let badge = container(
+                iced::widget::text(format!("+{more}"))
+                    .size(12)
+                    .font(BOLD)
+                    .color(ink),
+            )
+            .padding([1, 6])
+            .style(move |_| rounded(accent, 8));
+            row![faces.push(own), container(name).width(Length::Fill), badge]
+        }
         .spacing(8)
         .padding(iced::Padding {
             left: 4.0,

@@ -191,6 +191,15 @@ impl Application {
         effects
     }
 
+    /// Closes every prompt, as the account goes: the requests waiting on
+    /// them fail rather than wait for good.
+    pub(super) fn cancel_every_mfa(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.state.mfa)
+            .into_iter()
+            .map(|prompt| Effect::Backend(Command::Discord(DiscordCommand::CancelMfa(prompt.id))))
+            .collect()
+    }
+
     pub(super) fn mfa_finished(&mut self, id: u64, result: Result<(), String>) -> Vec<Effect> {
         let Some(index) = self.state.mfa.iter().position(|prompt| prompt.id == id) else {
             return vec![];

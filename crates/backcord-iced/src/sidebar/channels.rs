@@ -392,12 +392,18 @@ impl<'a> super::View<'a> {
                 } else {
                     Event::Select(room.id.clone())
                 };
-                Drags::new(inset)
+                let drags = Drags::new(inset)
                     .click(Message::Side(click))
                     .head(room.row_height())
-                    .tracking(moving && onto.is_some(), move |on| over(None, on))
-                    .drag(move |_| Message::Arrange(crate::arrange::Event::Refused(id.clone())))
-                    .into()
+                    .tracking(moving && onto.is_some(), move |on| over(None, on));
+                // With Ctrl held a press starts the list's selection box.
+                if self.cx.modifiers.control() {
+                    drags.into()
+                } else {
+                    drags
+                        .drag(move |_| Message::Arrange(crate::arrange::Event::Refused(id.clone())))
+                        .into()
+                }
             }
             None if onto.is_some() => Drags::new(inset)
                 .tracking(moving, move |on| over(None, on))

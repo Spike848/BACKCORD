@@ -124,6 +124,7 @@ pub mod come;
 mod cosmetic;
 mod drag;
 pub mod flames;
+pub mod flight;
 mod fold;
 pub mod frost;
 pub mod ghost;
@@ -195,6 +196,12 @@ pub trait Hooks<M> {
     /// what puts a scrolled list on the screen's pixels.
     fn nudge(&self, _at: At) -> Vector {
         Vector::ZERO
+    }
+
+    /// The part of the child that shows as it's drawn, where it's drawn:
+    /// what draws in layers of its own keeps to it.
+    fn seen(&self, at: At) -> Rectangle {
+        at.viewport
     }
 
     /// An event; `child.update` hands it on, when the hook wants it to.
@@ -515,6 +522,7 @@ impl<H: Hooks<M>, M> Widget<M, Theme, Renderer> for Wrap<'_, H, M> {
     ) {
         use iced::advanced::Renderer as _;
         let shift = self.hooks.shift() + self.hooks.nudge(Self::at(layout, cursor, viewport));
+        let seen = self.hooks.seen(Self::at(layout, cursor, viewport));
         let child_layout = Self::child_layout(layout);
         let mut child = |renderer: &mut Renderer| {
             let draw = |renderer: &mut Renderer| {
@@ -525,7 +533,7 @@ impl<H: Hooks<M>, M> Widget<M, Theme, Renderer> for Wrap<'_, H, M> {
                     style,
                     child_layout,
                     cursor - shift,
-                    &(*viewport - shift),
+                    &(seen - shift),
                 );
             };
             if shift == Vector::ZERO {

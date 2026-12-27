@@ -1,9 +1,11 @@
 //! Apps' commands in the composer: `/` opens the list of the commands that
 //! fit the channel over the composer, by app, with a rail of the apps beside
 //! it, or says they're coming or that none match; with a command picked, its
-//! options show as pills over the text, which writes the focused one, and
-//! the list offers the values that option may take. The optional ones wait
-//! behind "+N more". Tab and Shift+Tab move between the pills, Enter runs
+//! name and its options stand on the composer's own line, a pill each, the
+//! text in the pill of the one being written, and the list offers the values
+//! that option may take. The optional ones wait
+//! behind "+N more". Tab, Shift+Tab and the arrows past a value's ends move
+//! between the pills, Enter runs
 //! the command (or, on a file option without one, picks the file), Escape
 //! stops writing it, and Backspace in an empty option goes back to the one
 //! before, and from the first puts the command's name back. What they show
@@ -13,7 +15,7 @@
 use backcord_core::application::{
     Action, BUILT_IN_SECTION, CommandDraft, CommandRow, FREQUENT_SECTION,
 };
-use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Instant};
+use std::{cell::Cell, collections::BTreeMap, ops::Range, rc::Rc, time::Instant};
 
 use iced::{
     Alignment, Color, Element, Length, Padding, Point, Rectangle, Size, Task,
@@ -40,21 +42,31 @@ const SHOWN: usize = 8;
 /// The list's scrollable, which the arrows move to keep the lit row in
 /// view.
 const LIST: &str = "command-list";
-/// A section's name over its commands, and the one kept over the list.
+/// A section's name over its commands, and the one kept over the list, as
+/// tall, for one to push the other up; an option's line with no list.
 const HEADER: f32 = 28.0;
-const HEADING: f32 = 24.0;
+const HEADING: f32 = HEADER;
+const BAR: f32 = 36.0;
 /// The rail of apps beside the list: its width, and each one's slot.
 const RAIL: &str = "command-rail";
 const RAIL_WIDTH: f32 = 44.0;
 const RAIL_SLOT: f32 = 40.0;
+/// How light the ground of the rail's mark is.
+const MARK: f32 = 0.24;
 /// How long a scroll to a row or a section is taken to last at most: past
 /// it, where the list says it is counts again.
 const ON_ITS_WAY: std::time::Duration = std::time::Duration::from_millis(500);
 /// How far below its place a pill, or what's over the composer, comes from.
 const RISE: f32 = 6.0;
-/// A pill's height.
-const PILL: f32 = 26.0;
-/// The widest a value shows in its pill: the composer has it whole.
+/// A pill's height, its text's size (the field's) and how light its ground
+/// is, at rest and while it's written.
+pub const PILL: f32 = 26.0;
+const INK: u32 = 16;
+const REST: f32 = 0.09;
+const LIT: f32 = 0.2;
+/// The widest a name shows in its pill, and a value that isn't written: the
+/// field has it whole.
+const NAME_MOST: f32 = 200.0;
 const VALUE_MOST: f32 = 240.0;
 
 /// Enter with a command being written: a file option without its file
@@ -85,6 +97,32 @@ pub fn command_tab(app: &mut App, back: bool) -> Task<Message> {
         .unwrap_or(0);
     let next = stops[(at + if back { count - 1 } else { 1 }) % count];
     focus_option(app, next)
+}
+
+/// Left at the start of the option's text, or Right at its end: to the end of
+/// the one before, or the start of the next; past the first and the last,
+/// nowhere.
+pub fn command_past(app: &mut App, back: bool) -> Task<Message> {
+    let Some(command) = app.client.state().command_draft() else {
+        return Task::none();
+    };
+    let stops = command.stops();
+    let at = stops.iter().position(|stop| *stop == command.focused);
+    let next = at.and_then(|at| {
+        if back {
+            at.checked_sub(1)
+        } else {
+            Some(at + 1)
+        }
+    });
+    let Some(next) = next.and_then(|next| stops.get(next).copied()) else {
+        return Task::none();
+    };
+    let goes = focus_option(app, next);
+    app.composer
+        .draft
+        .caret_to(if back { usize::MAX } else { 0 });
+    goes
 }
 
 /// Whether Enter runs the command though the options to add are listed:
@@ -138,6 +176,12 @@ pub fn close_command(app: &mut App, back: bool) -> bool {
     true
 }
 
+/// The icon of the app whose command is being written, on the composer's line.
+pub fn command_icon(app: &App) -> Option<String> {
+    let (_, icon) = app.client.state().command_draft()?.app();
+    icon.map(str::to_owned)
+}
+
 /// The pictures the list shows: apps' icons, people's avatars.
 pub fn command_pictures(app: &App) -> Vec<String> {
     command_list(app.ctx())
@@ -189,6 +233,22 @@ impl Places {
         self.total - self.view()
     }
 
+    /// The furthest down a jump to a section goes: a short last one comes to
+    /// the top too, over room that's gone as the list scrolls back up.
+    fn reach(&self) -> f32 {
+        let last = self.sections.iter().skip(1).next_back();
+        last.map_or(0.0, |(_, top)| top + HEADER).max(self.most())
+    }
+
+    /// The section whose header comes in over the one named over the list
+    /// scrolled to `offset`, and how far it has pushed that up.
+    fn pushing(&self, offset: f32) -> Option<(usize, f32)> {
+        let next = self.current(offset) + 1;
+        let (_, top) = self.sections.get(next)?;
+        let up = offset - top;
+        (up > 0.0).then_some((next, up.min(HEADER)))
+    }
+
     /// The section at the top of the list scrolled to `offset`.
     fn current(&self, offset: f32) -> usize {
         self.sections
@@ -220,11 +280,27 @@ pub fn command_list_view<'a>(
     let commands = command.is_none();
     let view = places.view();
     let offset = ctx.composer.suggest.command_offset;
-    let offset = offset.min(places.most()).max(0.0);
+    let offset = offset.min(places.reach()).max(0.0);
     let current = places.current(offset);
     let focused = command.and_then(|command| command.options.get(command.focused));
-    let top: Element<'a, Message> = if let Some((first, _)) = places.sections.get(current) {
-        section_head(ctx, &rows[*first])
+    let named = |at: usize| {
+        let (first, _) = places.sections.get(at)?;
+        let head = container(section_head(ctx, &rows[*first]))
+            .padding([0, 6])
+            .height(HEADER)
+            .align_y(Alignment::Center);
+        Some(head)
+    };
+    let top: Element<'a, Message> = if let Some(head) = named(current) {
+        // The next one's header, coming up under it, pushes it out.
+        let mut heads = crate::widgets::Rows::new(HEADING).clipped();
+        let pushing = places.pushing(offset);
+        let up = pushing.map_or(0.0, |(_, up)| up);
+        heads.push(current as u64, -up, HEADER, head);
+        if let Some((next, head)) = pushing.and_then(|(next, _)| Some((next, named(next)?))) {
+            heads.push(next as u64, HEADER - up, HEADER, head);
+        }
+        heads.into()
     } else if let Some(option) = focused.filter(|_| !rows.is_empty()) {
         option_head(ctx, option)
     } else {
@@ -234,9 +310,11 @@ pub fn command_list_view<'a>(
             .color(theme.muted)
             .into()
     };
+    // A section's header has its own room at its sides.
+    let sides = if places.sections.is_empty() { 6 } else { 0 };
     let mut list = column![
         container(top)
-            .padding([0, 6])
+            .padding([0, sides])
             .height(HEADING)
             .align_y(Alignment::Center)
     ];
@@ -248,13 +326,12 @@ pub fn command_list_view<'a>(
         return list.padding(6);
     }
     let margin = crate::sync::MARGIN;
-    let mut built = crate::widgets::Rows::new(places.total);
-    for (first, top) in places.sections.iter().skip(1) {
-        if top + HEADER > offset - margin && *top < offset + view + margin {
-            let head = container(section_head(ctx, &rows[*first]))
-                .padding([0, 6])
-                .height(HEADER)
-                .align_y(Alignment::Center);
+    let mut built = crate::widgets::Rows::new(places.total.max(offset + view));
+    for (at, (first, top)) in places.sections.iter().enumerate().skip(1) {
+        if top + HEADER > offset - margin
+            && *top < offset + view + margin
+            && let Some(head) = named(at)
+        {
             built.push(u64::MAX - *first as u64, *top, HEADER, head);
         }
     }
@@ -344,7 +421,8 @@ fn rail<'a>(ctx: crate::ctx::Ctx<'a>, shown: &CommandList, current: usize) -> El
             Rectangle::new(Point::new(0.0, top), Size::new(side, side))
         },
         current,
-        theme.active,
+        // Clear at a glance: the list's own lit ground was hardly seen.
+        theme.wash(MARK),
         10.0,
         shown.key,
     );
@@ -438,7 +516,7 @@ pub fn option_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> 
     let said = container(said)
         .padding([0, 12])
         .width(Length::Fill)
-        .height(HEADING + 12.0)
+        .height(BAR)
         .align_y(Alignment::Center)
         .clip(true);
     Some(over_field(said, ground, edge))
@@ -564,7 +642,6 @@ pub fn to_section(app: &mut App, at: usize) -> Task<Message> {
     };
     app.composer.suggest.set_index(first);
     let to = if at == 0 { 0.0 } else { top + HEADER };
-    let to = to.min(places.most());
     Task::batch([rail_follows(places, to), glide_list(app, to)])
 }
 
@@ -582,7 +659,7 @@ pub fn pointed(app: &mut App, at: Point) {
     };
     let places = &list.places;
     let suggest = &mut app.composer.suggest;
-    let offset = suggest.command_offset.min(places.most()).max(0.0);
+    let offset = suggest.command_offset.min(places.reach()).max(0.0);
     let down = offset + places.view() - at.y;
     let row = places.between(down, down + 0.1).next();
     if let Some(row) = row.filter(|row| places.tops[*row] <= down) {
@@ -602,7 +679,7 @@ pub fn keep_lit_in_view(app: &mut App, lit: usize) -> Task<Message> {
     };
     let view = places.view();
     let offset = app.composer.suggest.command_offset;
-    let offset = offset.min(places.most()).max(0.0);
+    let offset = offset.min(places.reach()).max(0.0);
     let next = if top < offset {
         top
     } else if top + ROW > offset + view {
@@ -637,15 +714,18 @@ fn command_row<'a>(
         .spacing(10)
         .align_y(Alignment::Center)
         .height(Length::Fill);
-    if let Some(icon) = &choice.icon {
-        face = face.push(ctx.avatar(Some(icon), &choice.name, 24.0, 12.0, 1.0));
-    } else if commands {
-        let ground = theme.accent_soft;
+    if commands && choice.built_in {
+        let ground = theme.wash(REST);
         face = face.push(
-            container(text("/").size(14).font(BOLD).color(theme.accent))
+            container(ctx.look.glyph(Icon::Slash, 14, theme.muted))
                 .center(24)
                 .style(move |_| rounded(ground, 12)),
         );
+    } else if commands {
+        // The app's icon or, without one, its letter, as in the rail.
+        face = face.push(ctx.avatar(choice.icon.as_deref(), &choice.app, 24.0, 12.0, 1.0));
+    } else if let Some(icon) = &choice.icon {
+        face = face.push(ctx.avatar(Some(icon), &choice.name, 24.0, 12.0, 1.0));
     }
     let name = crate::elide::elide(format!(
         "{}{}",
@@ -874,150 +954,259 @@ fn eased<'a>(
     come::enters(pill, since, come::How::Rise(RISE))
 }
 
-/// The command's name and its options' pills over the composer's
-/// text, wrapping onto as many rows as they take; an empty row without
-/// a command.
-pub fn command_pills<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+/// What stands on the composer's line with its field while a command is
+/// written: the parts, the one the field comes before, and the parts in one
+/// pill with it with that pill's ground.
+pub struct Line<'a> {
+    pub parts: Vec<Element<'a, Message>>,
+    pub at: usize,
+    pub pill: Option<(Range<usize>, Color)>,
+}
+
+/// The app's icon, the command's name and its options, each a pill of its
+/// name and its value: the field is the value of the one being written. With
+/// none written it ends the line, after "+N more". None without a command.
+pub fn command_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Line<'a>> {
     let state = ctx.state;
-    let Some(command) = state.command_draft() else {
-        return container(row![].wrap()).into();
-    };
+    let command = state.command_draft()?;
     let theme = ctx.look.theme;
+    let (app, icon) = command.app();
+    // Cut to the line: with its subcommands' a name may be longer.
+    let name = crate::elide::elide(format!("/{}", command.name))
+        .size(INK)
+        .font(BOLD)
+        .color(theme.text);
+    let name = container(name).width(Length::Shrink);
+    let on_line = |part: Element<'a, Message>| -> Element<'a, Message> {
+        container(part)
+            .height(PILL)
+            .align_y(Alignment::Center)
+            .into()
+    };
+    let mut line = Line {
+        parts: vec![
+            on_line(ctx.avatar(icon, app, 20.0, 10.0, 1.0)),
+            on_line(name.into()),
+        ],
+        at: 0,
+        pill: None,
+    };
     let errors = state.option_errors(command);
-    let soft = theme.accent_soft;
-    let mut pills = row![
-        container(
-            text(format!("/{}", command.name))
-                .size(14)
-                .font(BOLD)
-                .color(theme.accent)
-                .wrapping(text::Wrapping::None)
-        )
-        .padding([0, 6])
-        .height(PILL)
-        .align_y(Alignment::Center)
-        .style(move |_| rounded(soft, 4))
-    ]
-    .spacing(6);
     for (index, (option, error)) in command.options.iter().zip(errors).enumerate() {
         if !command.shows(index) {
             continue;
         }
-        let focused = index == command.focused;
         let value = option.shown();
-        let mut face = row![].spacing(4).align_y(Alignment::Center);
-        if option.is_attachment() {
-            face = face.push(ctx.look.glyph(Icon::File, 14, theme.muted));
-        }
-        face = face.push(
-            text(format!("{}:", option.name))
-                .size(14)
-                .font(SEMIBOLD)
-                .color(theme.muted),
-        );
-        if !value.is_empty() {
-            // On one line, cut short: a long text ran past the composer.
-            let line: String = value
-                .chars()
-                .take(200)
-                .map(|letter| if letter.is_whitespace() { ' ' } else { letter })
-                .collect();
-            let long = line
-                .chars()
-                .map(|letter| if letter.is_ascii() { 7.0 } else { 14.0 })
-                .sum::<f32>()
-                > VALUE_MOST;
-            let line = crate::elide::elide(line).size(14).color(theme.text);
-            face = face.push(if long {
-                container(line).width(VALUE_MOST)
-            } else {
-                container(line.shrink())
-            });
-        }
-        // A file chosen by mistake goes with its X.
-        if option.is_attachment() && option.file.is_some() {
-            face = face.push(
-                button(ctx.look.glyph(Icon::X, 12, theme.muted))
-                    .padding(2)
-                    .on_press(Message::Write(Event::CommandFileChosen(
-                        command.id(),
-                        index,
-                        String::new(),
-                    )))
-                    .style(lit_style(None, theme.hover, 4.0))
-                    .by_keys(backcord_iced_kit::i18n::tr("Remove attachment"), theme.text),
-            );
-        }
-        if let Some(error) = &error {
-            face = face.push(
-                text(backcord_iced_kit::i18n::t(error))
-                    .size(12)
-                    .color(theme.danger_text),
-            );
-        }
-        let edge = if focused { theme.accent } else { theme.line };
-        let ground = if focused { theme.active } else { theme.raised };
-        let faint = !option.required && value.is_empty() && !focused;
-        let alpha = if faint { 0.6 } else { 1.0 };
-        let message = if option.is_attachment() {
+        let press = Message::Write(if option.is_attachment() {
             Event::CommandFile(index)
         } else {
             Event::CommandOption(index)
-        };
-        let pill = button(
-            container(face)
-                .height(Length::Fill)
-                .align_y(Alignment::Center),
-        )
-        .padding([0, 6])
-        .height(PILL)
-        .on_press(Message::Write(message))
-        .style(move |_, _| button::Style {
-            background: Some(crate::style::faded(ground, alpha).into()),
-            border: crate::style::edge(crate::style::faded(edge, alpha), 4.0),
-            ..Default::default()
-        })
-        .by_keys(option.name.as_str(), theme.text);
-        pills = pills.push(eased(ctx, index, pill));
+        });
+        // A file chosen by mistake goes with its X.
+        let takes_off = option.file.as_ref().map(|_| {
+            button(ctx.look.glyph(Icon::X, 12, theme.muted))
+                .padding(2)
+                .on_press(Message::Write(Event::CommandFileChosen(
+                    command.id(),
+                    index,
+                    String::new(),
+                )))
+                .style(lit_style(None, theme.hover, 4.0))
+                .by_keys(backcord_iced_kit::i18n::tr("Remove attachment"), theme.text)
+        });
+        if index == command.focused {
+            let first = line.parts.len();
+            let name = button(option_name(ctx, option, false, 1.0))
+                .padding(0)
+                .on_press(press)
+                .style(lit_style(None, Color::TRANSPARENT, 4.0))
+                .by_keys(option.name.as_str(), theme.text);
+            line.parts.push(eased(ctx, index, name));
+            // What's typed is the field's; a file's name shows before it.
+            if option.file.is_some() {
+                line.parts.push(on_line(option_value(ctx, &value)));
+            }
+            line.at = line.parts.len();
+            if let Some(takes_off) = takes_off {
+                line.parts.push(on_line(takes_off));
+            }
+            line.pill = Some((first..line.parts.len(), theme.wash(LIT)));
+        } else {
+            let faint = !option.required && value.is_empty();
+            let alpha = if faint { 0.6 } else { 1.0 };
+            let mut face =
+                row![option_name(ctx, option, value.is_empty(), alpha)].align_y(Alignment::Center);
+            if !value.is_empty() {
+                face = face.push(option_value(ctx, &value));
+            }
+            if let Some(takes_off) = takes_off {
+                face = face.push(container(takes_off).padding(Padding::ZERO.right(4)));
+            }
+            let pill = pill_button(theme, face, press, theme.wash(REST * alpha));
+            let pill = pill.by_keys(option.name.as_str(), theme.text);
+            line.parts.push(eased(ctx, index, pill));
+        }
+        if let Some(error) = &error {
+            let error = text(backcord_iced_kit::i18n::t(error))
+                .size(12)
+                .color(theme.danger_text);
+            // As tall as a pill on one line, and taller where it wraps.
+            line.parts.push(container(error).padding([5, 0]).into());
+        }
     }
     if command.more() > 0 {
         let on = command.on_more();
-        let (ground, edge) = if on {
-            (theme.active, theme.accent)
+        let (ground, ink) = if on {
+            (LIT, theme.text)
         } else {
-            (theme.raised, theme.line)
+            (REST, theme.muted)
         };
         let more = backcord_iced_kit::i18n::tf("+{} more", &[command.more().to_string()]);
-        let pill = button(
-            container(text(more.clone()).size(14).color(theme.muted))
-                .height(Length::Fill)
-                .align_y(Alignment::Center),
-        )
+        let face = container(text(more.clone()).size(14).color(ink)).padding([0, 8]);
+        let press = Message::Write(Event::CommandOption(command.options.len()));
+        let pill = pill_button(theme, face, press, theme.wash(ground)).by_keys(more, theme.text);
+        line.parts.push(eased(ctx, command.options.len(), pill));
+    }
+    if line.pill.is_none() {
+        line.at = line.parts.len();
+    }
+    Some(line)
+}
+
+/// A pill of the composer's line, on `ground`, a little lighter under the
+/// pointer.
+fn pill_button<'a>(
+    theme: &crate::theme::Theme,
+    face: impl Into<Element<'a, Message>>,
+    press: Message,
+    ground: Color,
+) -> button::Button<'a, Message> {
+    let face = container(face)
+        .height(Length::Fill)
+        .align_y(Alignment::Center);
+    button(face)
+        .padding(0)
+        .height(PILL)
+        .on_press(press)
+        .style(lit_style(Some(ground), theme.wash(LIT), 4.0))
+}
+
+/// An option's name, the darker part of its pill: all of it while it has
+/// no value.
+fn option_name<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    option: &'a backcord_core::application::OptionDraft,
+    whole: bool,
+    alpha: f32,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let mut face = row![].spacing(4).align_y(Alignment::Center);
+    if option.is_attachment() {
+        face = face.push(ctx.look.glyph(Icon::File, 14, theme.secondary));
+    }
+    let name = text(option.name.as_str())
+        .size(INK)
+        .color(crate::style::faded(theme.secondary, alpha))
+        .wrapping(text::Wrapping::None);
+    face = face.push(container(name).max_width(NAME_MOST).clip(true));
+    let ground = Color {
+        a: if theme.dark { 0.3 } else { 0.1 },
+        ..Color::BLACK
+    };
+    let corners = if whole {
+        iced::border::radius(4)
+    } else {
+        iced::border::left(4)
+    };
+    container(face)
         .padding([0, 6])
         .height(PILL)
-        .on_press(Message::Write(Event::CommandOption(command.options.len())))
-        .style(move |_, _| button::Style {
-            background: Some(ground.into()),
-            border: crate::style::edge(edge, 4.0),
-            ..Default::default()
-        })
-        .by_keys(more, theme.text);
-        pills = pills.push(eased(ctx, command.options.len(), pill));
-    }
-    container(pills.wrap().vertical_spacing(6))
-        .padding(Padding::ZERO.left(6).top(crate::composer::PAD - 4.0))
-        .width(Length::Fill)
+        .align_y(Alignment::Center)
+        .style(move |_| rounded(ground, corners))
         .into()
 }
 
-/// What the empty field says while a command is written.
+/// An option's value on one line, cut short: a long text ran past the
+/// composer.
+fn option_value<'a>(ctx: crate::ctx::Ctx<'a>, value: &str) -> Element<'a, Message> {
+    let line: String = value
+        .chars()
+        .take(200)
+        .map(|letter| if letter.is_whitespace() { ' ' } else { letter })
+        .collect();
+    let long = line
+        .chars()
+        .map(|letter| if letter.is_ascii() { 8.0 } else { 16.0 })
+        .sum::<f32>()
+        > VALUE_MOST;
+    let line = crate::elide::elide(line)
+        .size(INK)
+        .color(ctx.look.theme.text);
+    let line = if long {
+        container(line).width(VALUE_MOST)
+    } else {
+        container(line.shrink())
+    };
+    line.padding([0, 6]).into()
+}
+
+/// What the empty field says while a command is written: nothing in an
+/// option's pill, as what it's for shows over the composer, but how to
+/// choose a file.
 pub fn command_placeholder(ctx: crate::ctx::Ctx<'_>) -> Option<String> {
     let command = ctx.state.command_draft()?;
     Some(match command.options.get(command.focused) {
         None => backcord_iced_kit::i18n::t(format!("Press Enter to run /{}", command.name)),
-        Some(option) if option.is_attachment() => {
+        Some(option) if option.is_attachment() && option.file.is_none() => {
             backcord_iced_kit::i18n::t(format!("Press Enter to choose a file for {}", option.name))
         }
-        Some(option) => option.description.clone(),
+        Some(_) => String::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sections of ten, one and two commands.
+    fn places() -> Places {
+        let row = |section: &str| CommandRow {
+            app: section.to_owned(),
+            icon: None,
+            name: "command".to_owned(),
+            description: String::new(),
+            built_in: false,
+            section: section.to_owned(),
+            required: Vec::new(),
+            optional: 0,
+        };
+        let mut rows: Vec<CommandRow> = (0..10).map(|_| row("first")).collect();
+        rows.extend([row("second"), row("third"), row("third")]);
+        Places::of(&rows)
+    }
+
+    /// The next section's header pushes up the one over the list as it comes
+    /// under it, and takes its place.
+    #[test]
+    fn a_sections_header_pushes_the_one_before_up() {
+        let places = places();
+        let second = 10.0 * ROW;
+        assert_eq!(places.pushing(0.0), None);
+        assert_eq!(places.pushing(second), None, "right under it");
+        assert_eq!(places.current(second + 10.0), 0);
+        assert_eq!(places.pushing(second + 10.0), Some((1, 10.0)));
+        assert_eq!(places.current(second + HEADER), 1);
+        assert_eq!(places.pushing(second + HEADER), None);
+    }
+
+    /// A jump to a last section too short to fill the list still puts it at
+    /// the top, so the header and the rail's mark are its.
+    #[test]
+    fn a_short_last_section_comes_to_the_top() {
+        let places = places();
+        assert!(places.reach() > places.most());
+        assert_eq!(places.current(places.reach()), 2);
+        assert_eq!(places.pushing(places.reach()), None);
+        assert_eq!(places.tops[11], places.reach(), "its first command");
+    }
 }

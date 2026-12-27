@@ -154,6 +154,7 @@ pub mod translate;
 pub mod transport_cc;
 pub mod typing_style;
 pub mod unread;
+pub mod unsent;
 pub mod upload_progress;
 pub mod voice;
 mod voice_connection;

@@ -46,6 +46,9 @@ pub struct Marquee<'a, M> {
     /// A press starts a box even where the list took it (Ctrl held over
     /// rows that pick on a press).
     forced: bool,
+    /// A move the list took ends a press even a forced one's box hasn't
+    /// started from.
+    yielding: bool,
     /// Whether a press may start a box at all; a box already started goes
     /// on until it's let go.
     enabled: bool,
@@ -72,6 +75,7 @@ impl<'a, M> Marquee<'a, M> {
             on_change: Box::new(on_change),
             ink,
             forced: false,
+            yielding: false,
             enabled: true,
             held_down: false,
             on_start: None,
@@ -107,6 +111,14 @@ impl<'a, M> Marquee<'a, M> {
     #[must_use]
     pub fn forced(mut self, forced: bool) -> Self {
         self.forced = forced;
+        self
+    }
+
+    /// Whether a row that takes the pointer's move (one dragged) keeps a
+    /// forced press from becoming a box, as it does any other.
+    #[must_use]
+    pub fn yielding(mut self, yielding: bool) -> Self {
+        self.yielding = yielding;
         self
     }
 
@@ -547,7 +559,10 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
                     && let Some(position) = cursor.land().position()
                 {
                     // The list took the move first (a row dragged): no box.
-                    if !held.dragging && shell.is_event_captured() && !self.forced {
+                    if !held.dragging
+                        && shell.is_event_captured()
+                        && (!self.forced || self.yielding)
+                    {
                         held.from = None;
                         return;
                     }

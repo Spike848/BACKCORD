@@ -512,6 +512,352 @@ fn the_large_tile_full_screen_puts_the_window_full_screen() {
     assert_eq!(app.call.screen, None);
 }
 
+/// With animations, the large tile goes over the whole screen in one move
+/// from its place, and back: the window is drawn as it was, takes the
+/// screen, and only then does the tile grow; back, it shrinks first. Turned
+/// midway it goes back from where it is. Its camera is asked for at another
+/// size only once it's over, and at rest nothing flies.
+#[test]
+fn the_large_tile_flies_to_the_whole_screen_and_back() {
+    use crate::app::Message;
+    use crate::call::{flight::of_window, stage::full_shown};
+    use backcord_iced_kit::widgets::{come, flight::Phase, motion};
+    use iced::keyboard::{Key, key};
+    super::install_fonts();
+    let (mut app, _folder, _) = in_call();
+    let feed = backcord_core::picture::Feed::new();
+    let camera = feed.clone();
+    super::change(&mut app, move |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.local = false;
+        bob.video = Some(camera);
+        state.voice.participants.push(bob);
+    });
+    app.video.put("preview-bob", (64, 36));
+    let id = app.shell.window.expect("a window");
+    app.call.focus = Some(crate::call::Focus::Person("preview-bob".into()));
+    let _ = app.update(Message::Nothing);
+    crate::call::stage::place_videos(&mut app);
+    let small = feed.shown_at().expect("its tile shows");
+    let draw = |app: &App| {
+        super::drawn(&mut iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            app.shell.frame,
+            app.view(),
+        ));
+    };
+    draw(&app);
+    motion::set_phoenix(true);
+    come::set_arrivals(true);
+    let at = |app: &App| of_window(app).expect("on its way").at();
+    let next = |app: &mut App| {
+        let step = at(app).2;
+        let _ = app.update(Message::Call(Event::Flight(step)));
+    };
+
+    let _ = app.update(Message::Call(Event::Full(true)));
+    let (phase, path, step) = at(&app);
+    assert_eq!(phase, Phase::Taking);
+    assert!(!full_shown(&app), "the window shows as it was");
+    assert_eq!(app.call.screen, None, "and is as large");
+    let frame = app.shell.frame;
+    assert!(path.home.width > 1.0 && path.home.width < frame.width);
+    assert_eq!(path.frame(0.0, frame), path.home, "from its tile");
+    draw(&app);
+    let client = [frame.width as i32, frame.height as i32];
+    let place = crate::ScreenPlace {
+        at: [100, 50],
+        client,
+        screen: [client[0] + 400, client[1] + 300],
+    };
+    let _ = app.update(Message::Call(Event::FlightPlaced(step, Some(place))));
+    let (phase, path, growing) = at(&app);
+    assert_eq!(phase, Phase::Growing);
+    assert!(full_shown(&app));
+    assert_eq!(app.call.screen, Some((id, false)));
+    let screen = Size::new(frame.width + 400.0, frame.height + 300.0);
+    assert!((path.frame(0.0, screen).x - path.home.x - 100.0).abs() < 0.5);
+    draw(&app);
+
+    // Turned midway, and again.
+    let _ = app.update(Message::Call(Event::Full(false)));
+    assert_eq!(at(&app).0, Phase::Shrinking);
+    assert!(full_shown(&app), "drawn until it's back");
+    let _ = app.update(Message::Call(Event::Full(true)));
+    assert_eq!(at(&app).0, Phase::Growing);
+    let _ = app.update(Message::Call(Event::Flight(growing)));
+    assert_eq!(at(&app).0, Phase::Growing, "an earlier part's end is late");
+    assert_eq!(feed.shown_at(), Some(small), "asked for as it was");
+    next(&mut app);
+    assert!(of_window(&app).is_none(), "at rest");
+    assert!(full_shown(&app));
+    assert_ne!(feed.shown_at(), Some(small), "at the screen's size now");
+    draw(&app);
+
+    // Back, by Escape: first the tile, then the window.
+    let _ = app.update(Message::Key(
+        Key::Named(key::Named::Escape),
+        Default::default(),
+    ));
+    let (phase, back, _) = at(&app);
+    assert_eq!(phase, Phase::Shrinking);
+    assert_eq!(app.call.screen, Some((id, false)), "the screen's still");
+    assert!((back.home.x - path.home.x).abs() < 1.0);
+    assert!((back.home.width - path.home.width).abs() < 1.0);
+    draw(&app);
+    next(&mut app);
+    assert_eq!(at(&app).0, Phase::Back);
+    assert_eq!(app.call.screen, None, "the window goes back");
+    assert!(full_shown(&app), "under black");
+    next(&mut app);
+    assert_eq!(at(&app).0, Phase::Lifting);
+    assert!(!full_shown(&app));
+    draw(&app);
+    next(&mut app);
+    assert!(of_window(&app).is_none(), "at rest");
+    assert_eq!(feed.shown_at(), Some(small));
+
+    // The call over the whole screen goes the same way, and what's left
+    // midway for want of a call goes back too.
+    let _ = app.update(Message::Call(Event::Theatre(true)));
+    assert_eq!(at(&app).0, Phase::Taking);
+    let step = at(&app).2;
+    let _ = app.update(Message::Call(Event::FlightPlaced(step, Some(place))));
+    assert!(crate::call::stage::theatre_shown(&app));
+    draw(&app);
+    let _ = app.update(Message::Call(Event::Theatre(false)));
+    assert_eq!(at(&app).0, Phase::Shrinking);
+    for _ in 0..3 {
+        next(&mut app);
+    }
+    assert!(of_window(&app).is_none());
+    assert_eq!(app.call.screen, None);
+
+    // Without them it's all at once.
+    come::set_arrivals(false);
+    motion::set_phoenix(false);
+    let _ = app.update(Message::Call(Event::Full(true)));
+    assert!(of_window(&app).is_none() && full_shown(&app));
+    assert_eq!(app.call.screen, Some((id, false)));
+}
+
+/// A video popped out goes over its whole screen the same way, and Escape
+/// in its window brings it back.
+#[test]
+fn a_popped_out_video_flies_to_its_whole_screen_and_back() {
+    use crate::app::Message;
+    use backcord_iced_kit::widgets::{come, flight::Phase, motion};
+    use iced::keyboard::{Key, key};
+    let (mut app, _folder, _) = in_call();
+    super::change(&mut app, |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.local = false;
+        bob.video = Some(backcord_core::picture::Feed::new());
+        state.voice.participants.push(bob);
+    });
+    let _ = app.update(Message::Call(Event::PopOut("preview-bob".into())));
+    let id = app.call.popouts[0].id;
+    motion::set_phoenix(true);
+    come::set_arrivals(true);
+    let at = |app: &App| {
+        app.call.popouts[0]
+            .flight
+            .as_ref()
+            .map(|flying| flying.at())
+    };
+    let next = |app: &mut App| {
+        let step = at(app).expect("on its way").2;
+        let _ = app.update(Message::Call(Event::Flight(step)));
+    };
+    let _ = app.update(Message::Call(Event::PopoutFull(id, true)));
+    let (phase, _, step) = at(&app).expect("on its way");
+    assert_eq!(phase, Phase::Taking);
+    let _ = app.update(Message::Call(Event::FlightPlaced(step, None)));
+    assert!(app.call.popouts[0].taken, "its window has the screen");
+    assert_eq!(app.call.screen, None, "BACKCORD's own hasn't");
+    let _ = app.view_of(id);
+    next(&mut app);
+    assert!(at(&app).is_none() && app.call.popouts[0].over);
+    let _ = app.update(Message::Shell(crate::shell::Event::Focused(id, true)));
+    let _ = app.update(Message::Key(
+        Key::Named(key::Named::Escape),
+        Default::default(),
+    ));
+    assert_eq!(at(&app).map(|at| at.0), Some(Phase::Shrinking));
+    next(&mut app);
+    assert!(!app.call.popouts[0].taken);
+    next(&mut app);
+    next(&mut app);
+    assert!(at(&app).is_none() && !app.call.popouts[0].over);
+    come::set_arrivals(false);
+    motion::set_phoenix(false);
+}
+
+/// A popped out window over its whole screen is on top only while it's in
+/// front, Escape brings back the one with the keys, and one closed midway,
+/// by the desktop or with a lost GPU, holds no video's size after it; made
+/// again, it has the size it had before.
+#[test]
+fn popped_out_videos_full_screen_know_the_one_in_front_and_leave_nothing_held() {
+    use crate::app::Message;
+    use crate::shell::Event as Shell;
+    use backcord_iced_kit::widgets::{come, motion};
+    use iced::{
+        keyboard::{Key, key},
+        window::Level,
+    };
+    let (mut app, _folder, _) = in_call();
+    super::change(&mut app, |state| {
+        for name in ["bob", "amy"] {
+            let mut person = state.voice.participants[0].clone();
+            person.id = format!("preview-{name}");
+            person.person = name.into();
+            person.local = false;
+            person.video = Some(backcord_core::picture::Feed::new());
+            state.voice.participants.push(person);
+        }
+    });
+    let _ = app.update(Message::Call(Event::PopOut("preview-bob".into())));
+    let _ = app.update(Message::Call(Event::PopOut("preview-amy".into())));
+    let (bob, amy) = (app.call.popouts[0].id, app.call.popouts[1].id);
+    let focus = |app: &mut App, id, focused| {
+        let _ = app.update(Message::Shell(Shell::Focused(id, focused)));
+    };
+    let own = app.call.popouts[0].size;
+    focus(&mut app, bob, true);
+    let _ = app.update(Message::Call(Event::PopoutFull(bob, true)));
+    let _ = app.update(Message::Call(Event::PopoutFull(amy, true)));
+    assert!(app.call.popouts.iter().all(|popout| popout.taken));
+    let screen = Size::new(1920.0, 1080.0);
+    let _ = app.update(Message::Shell(Shell::ResizedIn(bob, screen)));
+    assert_eq!(app.call.popouts[0].size, screen);
+    assert_eq!(app.call.popouts[0].own_size(), own);
+    let level = |app: &App, at: usize| app.call.popouts[at].level();
+    assert_eq!(level(&app, 0), Level::AlwaysOnTop);
+    assert_eq!(level(&app, 1), Level::Normal);
+    // Another app comes to the front, over it; Stay on Top still keeps it.
+    focus(&mut app, bob, false);
+    assert_eq!(level(&app, 0), Level::Normal);
+    let _ = app.update(Message::Call(Event::PopoutOnTop(bob, true)));
+    assert_eq!(level(&app, 0), Level::AlwaysOnTop);
+    // Escape in the second's window is the second's.
+    focus(&mut app, amy, true);
+    let _ = app.update(Message::Key(
+        Key::Named(key::Named::Escape),
+        Default::default(),
+    ));
+    assert!(app.call.popouts[0].full && !app.call.popouts[1].full);
+
+    motion::set_phoenix(true);
+    come::set_arrivals(true);
+    let _ = app.update(Message::Call(Event::PopoutFull(amy, true)));
+    assert!(app.call.popouts[1].flight.is_some() && app.video.holding());
+    let _ = app.update(Message::Shell(Shell::Closed(amy)));
+    assert!(!app.video.holding(), "closed midway, it holds nothing");
+    let _ = app.update(Message::Call(Event::PopoutFull(bob, false)));
+    assert!(app.video.holding());
+    let _ = app.update(Message::Shell(Shell::CloseLost));
+    assert!(!app.video.holding());
+    let lost = app.shell.lost.as_ref().expect("to be opened again");
+    assert_eq!(lost.popouts, [("preview-bob".to_owned(), true, own)]);
+    come::set_arrivals(false);
+    motion::set_phoenix(false);
+}
+
+/// A double click on a tile takes it full screen, in the grid and large
+/// alike, though the first click made it large or went back to the grid; a
+/// third does nothing more. Two clicks apart in time are each their own.
+#[test]
+fn a_double_click_on_a_tile_takes_it_full_screen() {
+    use crate::{
+        app::Message,
+        call::{Focus, stage::full_shown},
+    };
+    let bob = Focus::Person("preview-bob".into());
+    for large in [false, true] {
+        let (mut app, _folder, _) = in_call();
+        super::change(&mut app, |state| {
+            let mut bob = state.voice.participants[0].clone();
+            bob.id = "preview-bob".into();
+            bob.person = "bob".into();
+            bob.local = false;
+            state.voice.participants.push(bob);
+        });
+        let place = crate::call::stage::staged(&app)
+            .slot(&bob)
+            .expect("his tile");
+        app.call.focus = large.then(|| bob.clone());
+        app.pressed.set(Point::new(400.0, 300.0));
+        let tile = |app: &mut App, to| {
+            let _ = app.update(Message::Call(Event::Tile("preview-bob".into(), to)));
+        };
+        let [first, second] = if large {
+            [None, Some(place)]
+        } else {
+            [Some(place), None]
+        };
+        // One click acts at once.
+        tile(&mut app, first);
+        assert_eq!(app.call.focus.is_some(), !large);
+        assert!(!full_shown(&app));
+        // Long after, another is one of its own.
+        if let Some(clicked) = &mut app.call.clicked {
+            clicked.age(std::time::Duration::from_secs(2));
+        }
+        tile(&mut app, second);
+        assert_eq!(app.call.focus.is_some(), large);
+        assert!(!full_shown(&app));
+        if let Some(clicked) = &mut app.call.clicked {
+            clicked.age(std::time::Duration::from_secs(2));
+        }
+        tile(&mut app, first);
+        assert!(!full_shown(&app));
+        tile(&mut app, second);
+        assert!(full_shown(&app), "a double click");
+        assert_eq!(app.call.focus, Some(bob.clone()));
+        // A third, on what the window still shows or beside it.
+        tile(&mut app, first);
+        let _ = app.update(Message::Call(Event::Focus(None)));
+        assert!(full_shown(&app));
+        assert_eq!(app.call.focus, Some(bob.clone()));
+        // Back by a double click on it: one more there does nothing either.
+        let _ = app.update(Message::Call(Event::Full(false)));
+        tile(&mut app, None);
+        assert_eq!(app.call.focus, Some(bob.clone()), "still large");
+    }
+    // The first click moved the tiles: the second, where the first was, is
+    // still the first's, whatever is there now.
+    let (mut app, _folder, _) = in_call();
+    super::change(&mut app, |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.local = false;
+        state.voice.participants.push(bob);
+    });
+    let you = app.client.state().voice.participants[0].id.clone();
+    let place = crate::call::stage::staged(&app)
+        .slot(&bob)
+        .expect("his tile");
+    app.pressed.set(Point::new(400.0, 300.0));
+    let _ = app.update(Message::Call(Event::Tile(
+        "preview-bob".into(),
+        Some(place),
+    )));
+    let _ = app.update(Message::Call(Event::Tile(you.clone(), Some(0))));
+    assert!(full_shown(&app));
+    assert_eq!(app.call.focus, Some(bob));
+    // Elsewhere, another's tile is only made large.
+    let _ = app.update(Message::Call(Event::Full(false)));
+    app.pressed.set(Point::new(40.0, 30.0));
+    let _ = app.update(Message::Call(Event::Tile(you, Some(0))));
+    assert!(!full_shown(&app));
+}
+
 /// A stream watched full screen that ends gives the grid back, and the next
 /// tile made large is large, not full screen; Watch Stream on another keeps
 /// full screen for that one.

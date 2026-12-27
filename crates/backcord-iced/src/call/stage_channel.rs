@@ -3,20 +3,25 @@
 //! there: Request to Speak or Lower Hand in the audience, Move to Audience
 //! as a speaker, Accept and Decline when invited; and for its moderators
 //! Start Stage, Edit Topic and End Stage, each in a dialog
-//! (`server_dialogs/stage.rs`). The tiles are its speakers alone; under
-//! them its audience in a grid that scrolls down, the raised hands first,
-//! each with Invite to Speak for a moderator. A click on one opens their
-//! card, a right click their menu, where a speaker is moved to the audience.
-//! The live topic says how many speak, and Invite opens the invite dialog
-//! for the stage. Over the audience, its count, the requests to speak
-//! waiting (for a moderator a button that lists them, each to invite or
-//! dismiss), its search and, for moderators, Allow requests to speak from
-//! @everyone; a raised hand shows a moderator how new its person is, and a
-//! Stage Moderator wears a shield. The first time in an audience, Welcome to
-//! Stages! takes the audience's place until Got it!. A button waits while
-//! Discord hasn't answered it, and while the call isn't connected. The core
+//! (`server_dialogs/stage.rs`). Its buttons are words, then icons, then on a
+//! line of their own as the call narrows, so its words are never cut. The
+//! tiles are its speakers alone; under them, scrolling with them in one page
+//! (`page`), its audience in a grid, the raised hands first, each with
+//! Invite to Speak under the pointer for a moderator. A click on one opens
+//! their card, a right click their menu, where a speaker is moved to the
+//! audience. With nobody speaking the audience has the whole page. The live
+//! topic says how many speak, and Invite opens the invite dialog for the
+//! stage. Over the audience, its count, the requests to speak waiting (for a
+//! moderator a button that lists them, each to invite or dismiss), its
+//! search and, for moderators, Allow requests to speak from @everyone; a
+//! raised hand tells a moderator how new its person is, and a Stage
+//! Moderator wears a shield. The first time in an audience, Welcome to
+//! Stages! is a card over it until Got it!. A button waits while Discord
+//! hasn't answered it, and while the call isn't connected. The core
 //! keeps the stage (`Application::call_stage`, `AppState::stage`); this is
 //! its view, with the dock's line of it.
+
+use std::collections::HashMap;
 
 use backcord_core::application::{Action, CallStage, StageInput, StageRole, Standing};
 use backcord_core::chat::StageChange;
@@ -29,41 +34,60 @@ use iced::{
 use crate::widgets::press::ByKeys as _;
 use crate::{
     app::{App, Message},
-    controls::{Kind, action, field},
+    controls::{Kind, action, field, round_button_of},
     ctx::Ctx,
-    fonts::BOLD,
-    pictures::Icon,
-    widgets::{At, Hooks, Inner, RightPress, Stateless, Wrap, scroll_view},
+    fonts::{BOLD, REGULAR},
+    pictures::{Face, Icon},
+    style::rounded,
+    widgets::{At, Hooks, Hover, Inner, RightPress, Stateless, Wrap, scroll_view},
 };
 
-/// The bar over the tiles, and Welcome to Stages! under them.
-pub const BAR: f32 = 56.0;
-pub const AUDIENCE: f32 = 156.0;
+/// The bar over the tiles.
+const BAR: f32 = 56.0;
+/// What its buttons add to it on a line of their own, in a narrow call.
+const UNDER: f32 = 40.0;
+/// The bar's edges, its glyph, and the room between its parts.
+const EDGE: f32 = 16.0;
+const GLYPH: f32 = 20.0;
+const GAP: f32 = 12.0;
+/// A button of its as an icon, and the room a word's button has round it.
+const ICON: f32 = 28.0;
+const ROUND_WORDS: f32 = 32.0;
+/// The least of a long topic beside the bar's buttons.
+const TOPIC: f32 = 160.0;
 /// The audience's edges and its first line, over its faces.
 const HEAD: f32 = 46.0;
 /// What each line more over the audience adds to it, in a narrow call.
 const HEAD_LINE: f32 = 30.0;
-/// Under these widths of the call its words don't fit in Italian: some
-/// buttons are icons, then all but those an invitation asks for.
-const NARROW: f32 = 700.0;
+/// About how tall Welcome to Stages! is, over the audience.
+const WELCOME: f32 = 130.0;
+/// How wide the audience's search is, and the least of it: with less room it
+/// goes on a line of its own.
+const SEARCH: f32 = 180.0;
+const SEARCH_LEAST: f32 = 120.0;
+/// The arrow after the requests' words with the gap before it, and a tick's
+/// box with the gap after it.
+const ARROW: f32 = 14.0 + 4.0;
+const TICK: f32 = 18.0 + 6.0;
+/// Under this width of the call a request's buttons are icons.
 const TIGHT: f32 = 480.0;
 /// What an error under the bar's line adds to it.
 const ERROR: f32 = 32.0;
-/// How wide each of the audience is, their name cut to it.
-const FACE: f32 = 84.0;
+/// The least of the audience's width each has, their name cut to it, and
+/// how tall each is, the same whatever they show.
+const FACE: f32 = 96.0;
+const FACE_TALL: f32 = 86.0;
+/// Their avatar, and the room over it for its decoration.
+const AVATAR: f32 = 52.0;
+const OVER: f32 = 6.0;
+/// The button on their avatar's corner.
+const CORNER: f32 = 24.0;
 /// The room between two of them, across and down.
 const FACE_GAP: f32 = 12.0;
-/// How tall each is, and with what a moderator sees and does under it.
-const FACE_TALL: f32 = 56.0;
-const MODERATED_TALL: f32 = 120.0;
 /// How tall each request to speak is in the moderators' list.
 const REQUEST: f32 = 36.0;
-/// The most of the audience in view at once, and how much more is built
-/// over it and under it.
-const IN_VIEW: f32 = 264.0;
+/// How much more of the audience is built over what's in view and under it.
 const REACH: f32 = 480.0;
-/// A window lower than this shows one line of the audience at a time.
-const LOW: f32 = 720.0;
 /// The topic's field, for focus and the tests.
 pub const TOPIC_FIELD: &str = "stage-topic";
 /// The audience's search field.
@@ -222,15 +246,22 @@ pub fn audience_near(app: &App) -> Vec<&Participant> {
         return all;
     };
     let mut people = listed(app, all, shown.moderator);
-    let near = grid(app, shown.moderator).near(people.len(), app.call.audience_scrolled);
+    let near =
+        grid(app, shown.moderator).near(people.len(), app.call.audience_scrolled, in_view(app));
     people.drain(near).collect()
 }
 
+/// How much of the page of tiles and audience is in view at once.
+fn in_view(app: &App) -> f32 {
+    crate::call::stage::stage_room(app).height
+}
+
 /// How those listed under the tiles are laid out: so many side by side,
-/// each line so tall.
+/// each so wide, and each line so tall.
 #[derive(Clone, Copy, Debug)]
 struct Grid {
     columns: usize,
+    wide: f32,
     tall: f32,
 }
 
@@ -239,18 +270,22 @@ fn grid(app: &App, moderator: bool) -> Grid {
     if requests_listed(app, moderator) {
         Grid {
             columns: 1,
+            wide: width(app) - 2.0 * EDGE,
             tall: REQUEST,
         }
     } else {
-        faces(app, moderator)
+        faces(app)
     }
 }
 
-fn faces(app: &App, moderator: bool) -> Grid {
-    let across = (width(app) - 32.0 + FACE_GAP) / (FACE + FACE_GAP);
+/// As many side by side as fit, sharing the width out.
+fn faces(app: &App) -> Grid {
+    let across = width(app) - 2.0 * EDGE + FACE_GAP;
+    let columns = (across / (FACE + FACE_GAP)).floor().max(1.0);
     Grid {
-        columns: across.floor().max(1.0) as usize,
-        tall: if moderator { MODERATED_TALL } else { FACE_TALL },
+        columns: columns as usize,
+        wide: (across / columns - FACE_GAP).max(0.0),
+        tall: FACE_TALL,
     }
 }
 
@@ -265,16 +300,17 @@ impl Grid {
         (lines as f32 * self.pitch() - FACE_GAP).max(0.0)
     }
 
-    /// Which of `count` are built, `offset` down: whole lines, those in
-    /// view and those within [`REACH`] of it. A stage may have thousands
-    /// listening, and each face asks what marks it wears.
-    fn near(self, count: usize, offset: f32) -> std::ops::Range<usize> {
+    /// Which of `count` are built, `offset` down with `view` of them in
+    /// view: whole lines, those in view and those within [`REACH`] of it. A
+    /// stage may have thousands listening, and each face asks what marks it
+    /// wears.
+    fn near(self, count: usize, offset: f32, view: f32) -> std::ops::Range<usize> {
         let lines = count.div_ceil(self.columns);
         // Fewer than when it was scrolled there, they're at their end.
         let end = (self.height(lines) - self.tall).max(0.0);
         let offset = offset.clamp(0.0, end);
         let first = ((offset - REACH) / self.pitch()).floor().max(0.0) as usize;
-        let last = ((offset + IN_VIEW + REACH) / self.pitch()).ceil() as usize;
+        let last = ((offset + view + REACH) / self.pitch()).ceil() as usize;
         let last = (last * self.columns).min(count);
         (first * self.columns).min(last)..last
     }
@@ -292,12 +328,19 @@ pub fn face_down(app: &App, moderator: bool, at: usize) -> f32 {
 pub fn row_shown(app: &App) -> bool {
     let state = app.client.state();
     app.shell.window.is_some()
-        && shown(app).is_some()
-        && !crate::call::stage::theatre_shown(app)
         && state.browse.is_none()
         && state.boosts_page.is_none()
-        && !welcome(app)
         && heard(app)
+        && crowd(app)
+}
+
+/// Whether the tiles have the audience under them, in one page that
+/// scrolls: full screen shows the tiles alone.
+pub fn crowd(app: &App) -> bool {
+    shown(app).is_some()
+        && !crate::call::stage::theatre_shown(app)
+        && !crate::call::stage::full_shown(app)
+        && (heard(app) || welcome(app))
 }
 
 /// Round the audience's faces: tells where they're scrolled once half of
@@ -320,11 +363,38 @@ impl Hooks<Message> for NearEnd {
         child: &mut Inner<'_, '_, Message>,
     ) {
         child.update(shell);
-        let from = at.viewport.y - at.bounds.y;
+        // Under the tiles, still at its start.
+        let from = (at.viewport.y - at.bounds.y).max(0.0);
         if at.viewport.height > 0.0 && (from - self.built).abs() > REACH / 2.0 {
             // Said once until the faces are built anew.
             self.built = from;
             shell.publish(stage(StageEvent::AudienceScrolled(from)));
+        }
+    }
+}
+
+/// Round the tiles over the audience: tells how far they're scrolled away,
+/// for which cameras are in sight, and nothing more once they all are.
+struct TilesSeen {
+    told: f32,
+}
+
+impl Hooks<Message> for TilesSeen {
+    type State = Stateless;
+
+    fn update(
+        &mut self,
+        _: &mut Stateless,
+        _: &iced::Event,
+        at: At,
+        shell: &mut iced::advanced::Shell<'_, Message>,
+        child: &mut Inner<'_, '_, Message>,
+    ) {
+        child.update(shell);
+        let from = (at.viewport.y - at.bounds.y).clamp(0.0, at.bounds.height);
+        if at.viewport.height > 0.0 && (from - self.told).abs() > 0.5 {
+            self.told = from;
+            shell.publish(Message::Call(crate::call::Event::Scrolled(from)));
         }
     }
 }
@@ -340,24 +410,28 @@ fn error(app: &App) -> Option<&String> {
     app.client.state().stage.error.as_ref()
 }
 
-/// How high the bar is: taller while it says an error.
-fn bar_height(app: &App) -> f32 {
-    BAR + if error(app).is_some() { ERROR } else { 0.0 }
-}
-
-/// How much of the call's height the stage's bar and audience take.
+/// How much of the call's height the stage's bar takes: more while its
+/// buttons are under its words, and while it says an error.
 pub fn height(app: &App) -> f32 {
     let Some(shown) = shown(app) else {
         return 0.0;
     };
-    bar_height(app)
-        + if welcome(app) {
-            AUDIENCE
-        } else if heard(app) {
-            audience_height(app, shown.moderator)
-        } else {
-            0.0
-        }
+    BAR + if form(app, &shown).under { UNDER } else { 0.0 }
+        + if error(app).is_some() { ERROR } else { 0.0 }
+}
+
+/// How tall the tiles are in `room`: all of it without an audience, none
+/// while nobody speaks, and else about half, more while the audience leaves
+/// some, or one of them is large.
+pub fn tiles_tall(app: &App, room: f32) -> f32 {
+    if !crowd(app) {
+        return room;
+    }
+    if crate::call::stage::staged(app).slots().is_empty() {
+        return 0.0;
+    }
+    let least = if app.call.focus.is_some() { 0.6 } else { 0.45 };
+    (room - audience_tall(app)).clamp(room * least, room * 0.6)
 }
 
 /// How wide the call is: the conversation's column, less its chat.
@@ -370,52 +444,298 @@ fn width(app: &App) -> f32 {
     }
 }
 
-/// How many lines the audience's count, requests, tick and search take.
-fn head_lines(app: &App, moderator: bool) -> u8 {
-    match (width(app), moderator) {
-        (width, true) if width < TIGHT => 3,
-        (width, _) if width < TIGHT => 2,
-        (width, true) if width < NARROW => 2,
-        _ => 1,
+/// The audience's count, over it.
+fn count_words(count: usize) -> String {
+    backcord_iced_kit::i18n::t(format!("AUDIENCE — {count}"))
+}
+
+/// The requests to speak waiting, or the way back from their list.
+fn hands_words(hands: usize) -> String {
+    let tr = backcord_iced_kit::i18n::tr;
+    match hands {
+        0 => tr("Back to the audience").to_owned(),
+        1 => tr("1 request to speak pending").to_owned(),
+        _ => backcord_iced_kit::i18n::t(format!("{hands} requests to speak pending")),
     }
 }
 
-/// As tall as its faces up to three lines of them, two for a moderator,
-/// whose are taller, and one in a low window; the rest scroll. Neither the
-/// search nor the requests' list changes it.
-fn audience_height(app: &App, moderator: bool) -> f32 {
-    let people = &app.client.state().voice.participants;
-    let count = people.iter().filter(|person| person.listens()).count();
-    let faces = faces(app, moderator);
-    let most = match (app.window.height < LOW, moderator) {
-        (true, _) => 1,
-        (false, true) => 2,
-        (false, false) => 3,
-    };
-    let lines = count.div_ceil(faces.columns).clamp(1, most);
-    HEAD + f32::from(head_lines(app, moderator) - 1) * HEAD_LINE + faces.height(lines)
+/// The moderators' tick's words.
+fn everyone_words() -> &'static str {
+    backcord_iced_kit::i18n::tr("Allow requests to speak from @everyone")
 }
 
-/// One of the bar's buttons: `label` in words, or under the pointer on its
-/// `icon`.
-fn choice<'a>(
-    app: &'a App,
-    icon: Option<Icon>,
+/// How many lines the audience's count, requests, tick and search take, none
+/// of their words cut and the search no narrower than [`SEARCH_LEAST`]: one,
+/// then the tick and the search under the rest, then each on its own.
+fn head_lines(app: &App, moderator: bool) -> u8 {
+    let people = app.client.state().voice.participants.iter();
+    let (count, hands) = people
+        .filter(|person| person.listens())
+        .fold((0, 0), |(count, hands), person| {
+            (count + 1, hands + usize::from(raised(person)))
+        });
+    let mut first = measured(&count_words(count), 12.0, BOLD);
+    if hands > 0 || requests_listed(app, moderator) {
+        first += GAP + measured(&hands_words(hands), 12.0, REGULAR);
+        first += if moderator { ARROW } else { 0.0 };
+    }
+    let tick = if moderator {
+        TICK + measured(everyone_words(), 12.0, REGULAR) + GAP
+    } else {
+        0.0
+    };
+    // What's before the search is pushed from it by a room of its own.
+    let search = GAP + SEARCH_LEAST;
+    let room = width(app) - 2.0 * EDGE;
+    if first + GAP + tick + search <= room {
+        1
+    } else if !moderator || tick + search <= room {
+        2
+    } else {
+        3
+    }
+}
+
+/// About how tall the audience is whole, with what's over it.
+fn audience_tall(app: &App) -> f32 {
+    let moderator = shown(app).is_some_and(|shown| shown.moderator);
+    let people = &app.client.state().voice.participants;
+    let count = people.iter().filter(|person| person.listens()).count();
+    let faces = faces(app);
+    let lines = count.div_ceil(faces.columns);
+    let welcome = if welcome(app) { WELCOME } else { 0.0 };
+    welcome
+        + HEAD
+        + f32::from(head_lines(app, moderator) - 1) * HEAD_LINE
+        + faces.height(lines)
+        + EDGE
+}
+
+/// How wide `words` are on one line, shaped once rather than each time the
+/// bar asks how it fits, and again once the fonts change.
+fn measured(words: &str, size: f32, font: iced::Font) -> f32 {
+    use iced::advanced::graphics::text::{Version, font_system};
+    type Known = (Option<Version>, HashMap<String, (f32, f32)>);
+    /// The most kept: the bar's few words, and the topics seen lately.
+    const MOST: usize = 64;
+    thread_local! {
+        static KNOWN: std::cell::RefCell<Known> = std::cell::RefCell::default();
+    }
+    let version = font_system().read().expect("font system").version();
+    KNOWN.with_borrow_mut(|(of, known)| {
+        if *of != Some(version) || known.len() >= MOST {
+            *of = Some(version);
+            known.clear();
+        }
+        match known.get(words) {
+            Some(&(of, wide)) if of == size => wide,
+            _ => {
+                let wide = crate::message::text_wide(words, size, font).ceil();
+                known.insert(words.to_owned(), (size, wide));
+                wide
+            }
+        }
+    })
+}
+
+/// One of the bar's buttons: an icon with its words, or the icon alone with
+/// them under the pointer.
+struct Choice {
+    icon: Icon,
     label: &'static str,
     kind: Kind,
     press: Option<Message>,
-) -> Element<'a, Message> {
-    match icon {
-        Some(icon) => {
-            let danger = matches!(kind, Kind::Danger);
-            let button = app.ctx().look.icon_button(icon, label, press);
-            if danger {
-                button.danger(None).into()
-            } else {
-                button.into()
-            }
+    /// Always the icon alone.
+    bare: bool,
+}
+
+impl Choice {
+    fn new(icon: Icon, label: &'static str, kind: Kind, press: Option<Message>) -> Self {
+        Self {
+            icon,
+            label,
+            kind,
+            press,
+            bare: false,
         }
-        None => action(&app.theme, label, kind, press).into(),
+    }
+
+    /// How wide it is, in words or as its icon.
+    fn wide(&self, icons: bool) -> f32 {
+        if icons || self.bare {
+            ICON
+        } else {
+            measured(self.label, 15.0, BOLD) + ROUND_WORDS
+        }
+    }
+
+    fn view(self, app: &App, icons: bool) -> Element<'_, Message> {
+        if !icons && !self.bare {
+            return action(&app.theme, self.label, self.kind, self.press).into();
+        }
+        let button = app
+            .ctx()
+            .look
+            .icon_button(self.icon, self.label, self.press);
+        if self.kind == Kind::Danger {
+            button.danger(None).into()
+        } else {
+            button.into()
+        }
+    }
+}
+
+/// What this account may do on the stage, as the bar's buttons: quiet ones,
+/// but End Stage. An invitation's answers aren't among them.
+fn choices(app: &App, shown: &CallStage) -> Vec<Choice> {
+    let ctx = app.ctx();
+    let tr = backcord_iced_kit::i18n::tr;
+    let mut choices = Vec::new();
+    if shown.topic.is_some() {
+        choices.push(Choice {
+            bare: true,
+            ..Choice::new(
+                Icon::UserPlus,
+                tr("Invite friends to Stage"),
+                Kind::Ghost,
+                Some(stage(StageEvent::InviteFriends)),
+            )
+        });
+    }
+    let edit = || connected(ctx).then(|| stage(StageEvent::EditTopic(true)));
+    if shown.moderator && shown.topic.is_some() {
+        choices.push(Choice::new(
+            Icon::Pencil,
+            tr("Edit Topic"),
+            Kind::Ghost,
+            edit(),
+        ));
+        choices.push(Choice::new(
+            Icon::X,
+            tr("End Stage"),
+            Kind::Danger,
+            asks(ctx, &StageChange::End, StageEvent::AskEnd(true)),
+        ));
+    } else if shown.moderator {
+        choices.push(Choice::new(
+            Icon::Stage,
+            tr("Start Stage"),
+            Kind::Plain,
+            edit(),
+        ));
+    }
+    match shown.role {
+        StageRole::Invited => {}
+        StageRole::Audience { .. } if shown.moderator => choices.push(Choice::new(
+            Icon::Mic,
+            tr("Become a Speaker"),
+            Kind::Plain,
+            asks(ctx, &StageChange::Speak, StageEvent::Speak),
+        )),
+        StageRole::Audience { hand: true } => choices.push(Choice::new(
+            Icon::X,
+            tr("Lower Hand"),
+            Kind::Plain,
+            asks(ctx, &StageChange::Hand(false), StageEvent::Hand(false)),
+        )),
+        StageRole::Audience { hand: false } => choices.push(Choice::new(
+            Icon::Hand,
+            tr("Request to Speak"),
+            Kind::Plain,
+            asks(ctx, &StageChange::Hand(true), StageEvent::Hand(true))
+                .filter(|_| shown.may_request),
+        )),
+        StageRole::Speaker => choices.push(Choice::new(
+            Icon::Users,
+            tr("Move to Audience"),
+            Kind::Ghost,
+            asks(ctx, &StageChange::Audience, StageEvent::ToAudience),
+        )),
+    }
+    choices
+}
+
+/// The bar's second line while the stage is live, as Discord's says it.
+fn live_line(app: &App) -> String {
+    format!(
+        "{} · {}",
+        backcord_iced_kit::i18n::tr("Live stage"),
+        speaking(speakers(app))
+    )
+}
+
+/// How the bar fits the call's width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Form {
+    /// Its buttons are their icons alone.
+    icons: bool,
+    /// An invitation's words and answers stand alone, the rest back once
+    /// it's answered.
+    alone: bool,
+    /// The buttons are on a line under the words.
+    under: bool,
+}
+
+/// The roomiest form that cuts none of the bar's words: its buttons in
+/// words, then as icons, then under them.
+fn form(app: &App, shown: &CallStage) -> Form {
+    let tr = backcord_iced_kit::i18n::tr;
+    let room = width(app) - 2.0 * EDGE;
+    let choices = choices(app, shown);
+    let buttons = |icons: bool| {
+        choices
+            .iter()
+            .map(|choice| GAP + choice.wide(icons))
+            .sum::<f32>()
+    };
+    let words = GLYPH
+        + GAP
+        + match &shown.topic {
+            Some(topic) => {
+                measured(&live_line(app), 12.0, REGULAR).max(measured(topic, 16.0, BOLD).min(TOPIC))
+            }
+            // It wraps, on two lines.
+            None => measured(unstarted(shown), 14.0, REGULAR) / 2.0 + ROUND_WORDS,
+        };
+    let whole = |icons: bool| Form {
+        icons,
+        alone: false,
+        under: false,
+    };
+    if shown.role != StageRole::Invited {
+        return if words + buttons(false) <= room {
+            whole(false)
+        } else if words + buttons(true) <= room {
+            whole(true)
+        } else {
+            Form {
+                under: true,
+                ..whole(buttons(false) - GAP > room)
+            }
+        };
+    }
+    let invited = measured(tr("You're invited to speak."), 14.0, BOLD);
+    let answers = [tr("Decline"), tr("Accept")]
+        .iter()
+        .map(|label| GAP + ROUND_WORDS + measured(label, 15.0, BOLD))
+        .sum::<f32>();
+    if words + buttons(true) + GAP + invited + answers <= room {
+        return whole(true);
+    }
+    Form {
+        alone: true,
+        under: GLYPH + GAP + invited + answers > room,
+        ..whole(true)
+    }
+}
+
+/// What the bar says while nobody started the stage.
+fn unstarted(shown: &CallStage) -> &'static str {
+    let tr = backcord_iced_kit::i18n::tr;
+    if shown.moderator {
+        tr("Nobody started this stage. Start it with a topic for its audience.")
+    } else {
+        tr("Nobody started this stage yet.")
     }
 }
 
@@ -484,67 +804,60 @@ fn tick<'a>(
     )
 }
 
-/// Welcome to Stages!, in the audience's place, with Got it!.
-fn welcome_panel(app: &App) -> Element<'_, Message> {
+/// Welcome to Stages!, a card over the audience until Got it!.
+fn welcome_card(app: &App) -> Element<'_, Message> {
     let theme = &app.theme;
     let tr = backcord_iced_kit::i18n::tr;
+    let raised = theme.raised;
     let bullet = |words: &'static str| {
         row![
             text("•").size(13).color(theme.muted),
-            text(tr(words)).size(13).color(theme.text),
+            text(tr(words)).size(13).color(theme.secondary),
         ]
         .spacing(6)
     };
-    // Longer words, or a narrow call, scroll in the audience's place.
-    let page = crate::widgets::scroll_view(
+    container(
         column![
-            text(tr("Welcome to Stages!"))
-                .size(16)
-                .font(BOLD)
-                .color(theme.text),
+            row![
+                container(
+                    text(tr("Welcome to Stages!"))
+                        .size(14)
+                        .font(BOLD)
+                        .color(theme.text)
+                )
+                .width(Length::Fill),
+                action(
+                    theme,
+                    tr("Got it!"),
+                    Kind::Plain,
+                    Some(stage(StageEvent::Welcomed)),
+                )
+                .small(),
+            ]
+            .spacing(GAP)
+            .align_y(Alignment::Center),
             bullet("Your mic will be muted unless you are invited to speak."),
             bullet("You can leave and rejoin anytime without making noise."),
             bullet("Request to speak to join the conversation!"),
-            action(
-                theme,
-                tr("Got it!"),
-                Kind::Primary,
-                Some(stage(StageEvent::Welcomed)),
-            ),
         ]
-        .width(Length::Fill)
-        .padding([8, 16])
-        .spacing(6),
+        .spacing(4),
     )
-    .height(Length::Fill);
-    container(page)
-        .height(AUDIENCE)
-        .width(Length::Fill)
-        .clip(true)
-        .into()
+    .padding([8, 12])
+    .width(Length::Fill)
+    .style(move |_| rounded(raised, 8))
+    .into()
 }
 
 /// The bar over the tiles: the topic and what this account may do.
 pub fn bar(app: &App) -> Option<Element<'_, Message>> {
     let shown = shown(app)?;
+    let form = form(app, &shown);
     let theme = &app.theme;
     let tr = backcord_iced_kit::i18n::tr;
     let ctx = app.ctx();
     let ink = theme.text;
-    let mut line = row![ctx.look.glyph(Icon::Stage, 20, theme.live)]
-        .spacing(12)
-        .align_y(Alignment::Center);
-    let width = width(app);
-    let tight = width < TIGHT;
-    let invited = shown.role == StageRole::Invited;
-    // Even as icons the rest would leave its answers no width: it comes
-    // back once the invitation is answered.
-    let alone = tight && invited;
-    // An invitation's words and answers need the room.
-    let small = |icon: Icon| (invited || width < NARROW).then_some(icon);
-    let least = |icon: Icon| tight.then_some(icon);
     let words: Element<'_, Message> = match &shown.topic {
-        _ if alone => backcord_iced_kit::elide::elide(tr("You're invited to speak."))
+        _ if form.alone => backcord_iced_kit::elide::elide(tr("You're invited to speak."))
             .size(14)
             .font(BOLD)
             .color(ink)
@@ -554,111 +867,46 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
                 .size(16)
                 .font(BOLD)
                 .color(ink),
-            backcord_iced_kit::elide::elide(format!(
-                "{} · {}",
-                tr("Live stage"),
-                speaking(speakers(app))
-            ))
-            .size(12)
-            .color(theme.live),
+            backcord_iced_kit::elide::elide(live_line(app))
+                .size(12)
+                .color(theme.live),
         ]
         .spacing(2)
         .into(),
-        None => text(if shown.moderator {
-            tr("Nobody started this stage. Start it with a topic for its audience.")
-        } else {
-            tr("Nobody started this stage yet.")
-        })
-        .size(14)
-        .color(theme.muted)
-        .into(),
+        None => text(unstarted(&shown)).size(14).color(theme.muted).into(),
     };
-    line = line.push(container(words).width(Length::Fill).clip(true));
-    if shown.topic.is_some() && !alone {
-        line = line.push(ctx.look.icon_button(
-            Icon::UserPlus,
-            tr("Invite friends to Stage"),
-            stage(StageEvent::InviteFriends),
-        ));
-    }
-    if shown.moderator && !alone {
-        if shown.topic.is_some() {
-            line = line.push(choice(
-                app,
-                small(Icon::Pencil),
-                tr("Edit Topic"),
-                Kind::Plain,
-                connected(ctx).then(|| stage(StageEvent::EditTopic(true))),
-            ));
-            line = line.push(choice(
-                app,
-                small(Icon::X),
-                tr("End Stage"),
-                Kind::Danger,
-                asks(ctx, &StageChange::End, StageEvent::AskEnd(true)),
-            ));
-        } else {
-            line = line.push(choice(
-                app,
-                least(Icon::Stage),
-                tr("Start Stage"),
-                Kind::Primary,
-                connected(ctx).then(|| stage(StageEvent::EditTopic(true))),
-            ));
+    let mut buttons = row![].spacing(GAP).align_y(Alignment::Center);
+    if !form.alone {
+        for choice in choices(app, &shown) {
+            buttons = buttons.push(choice.view(app, form.icons));
         }
     }
-    match shown.role {
-        StageRole::Invited => {
-            if !tight {
-                line = line.push(
-                    text(tr("You're invited to speak."))
-                        .size(14)
-                        .font(BOLD)
-                        .color(ink),
-                );
-            }
-            let (decline, accept) = answers(ctx);
-            line = line.push(decline).push(accept);
+    if shown.role == StageRole::Invited {
+        if !form.alone {
+            buttons = buttons.push(
+                text(tr("You're invited to speak."))
+                    .size(14)
+                    .font(BOLD)
+                    .color(ink)
+                    .wrapping(text::Wrapping::None),
+            );
         }
-        StageRole::Audience { .. } if shown.moderator => {
-            line = line.push(choice(
-                app,
-                least(Icon::Mic),
-                tr("Become a Speaker"),
-                Kind::Primary,
-                asks(ctx, &StageChange::Speak, StageEvent::Speak),
-            ));
-        }
-        StageRole::Audience { hand: true } => {
-            line = line.push(choice(
-                app,
-                least(Icon::X),
-                tr("Lower Hand"),
-                Kind::Plain,
-                asks(ctx, &StageChange::Hand(false), StageEvent::Hand(false)),
-            ));
-        }
-        StageRole::Audience { hand: false } => {
-            line = line.push(choice(
-                app,
-                least(Icon::Hand),
-                tr("Request to Speak"),
-                Kind::Primary,
-                asks(ctx, &StageChange::Hand(true), StageEvent::Hand(true))
-                    .filter(|_| shown.may_request),
-            ));
-        }
-        StageRole::Speaker => {
-            line = line.push(choice(
-                app,
-                least(Icon::Headphones),
-                tr("Move to Audience"),
-                Kind::Plain,
-                asks(ctx, &StageChange::Audience, StageEvent::ToAudience),
-            ));
-        }
+        let (decline, accept) = answers(ctx);
+        buttons = buttons.push(decline).push(accept);
     }
-    let mut bar = column![line].spacing(4);
+    let mut line = row![
+        ctx.look.glyph(Icon::Stage, GLYPH as u32, theme.live),
+        container(words).width(Length::Fill).clip(true),
+    ]
+    .spacing(GAP)
+    .align_y(Alignment::Center);
+    let mut bar = column![].spacing(4);
+    if form.under {
+        bar = bar.push(line.height(BAR - 16.0)).push(buttons.height(36));
+    } else {
+        line = line.push(buttons);
+        bar = bar.push(line);
+    }
     if let Some(error) = error(app) {
         bar = bar.push(row![
             backcord_iced_kit::form::error(theme, backcord_iced_kit::i18n::t(error.clone()))
@@ -675,7 +923,7 @@ pub fn bar(app: &App) -> Option<Element<'_, Message>> {
                 bottom: 8.0,
                 left: 16.0,
             })
-            .height(bar_height(app))
+            .height(height(app))
             .width(Length::Fill)
             .clip(true)
             .into(),
@@ -746,25 +994,50 @@ pub fn dock_line<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
     )
 }
 
-/// The audience under the tiles, raised hands first; over it its count, the
-/// requests waiting, its search and for a moderator Allow requests to speak
-/// from @everyone. A moderator's press on the requests lists them in its
-/// place. Welcome to Stages! takes its place the first time.
-pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
-    let shown = shown(app)?;
+/// The tiles with the audience under them, in one page that scrolls: raised
+/// hands first; over it its count, the requests waiting, its search and for
+/// a moderator Allow requests to speak from @everyone. A moderator's press
+/// on the requests lists them in its place. With nobody speaking it starts
+/// at the page's top. Welcome to Stages! is over it the first time. None
+/// while the tiles are alone.
+pub fn page(app: &App) -> Option<Element<'_, Message>> {
+    let shown = shown(app).filter(|_| crowd(app))?;
+    let tiles = Wrap::new(
+        crate::call::stage::stage_view(app),
+        TilesSeen {
+            told: app.call.scrolled,
+        },
+    );
+    let mut under = column![].spacing(FACE_GAP).width(Length::Fill);
     if welcome(app) {
-        return Some(welcome_panel(app));
+        under = under.push(welcome_card(app));
     }
+    under = under.extend(audience_under(app, &shown));
+    Some(
+        scroll_view(column![tiles, container(under).padding([8.0, EDGE])].width(Length::Fill))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+    )
+}
+
+/// The audience with what's over it, as [`page`] has it; none while nobody
+/// listens.
+fn audience_under<'a>(app: &'a App, shown: &CallStage) -> Option<Element<'a, Message>> {
     let all = audience(app);
     if all.is_empty() {
         return None;
     }
     let theme = &app.theme;
     let requests = requests_listed(app, shown.moderator);
-    let head = head(app, &shown, &all);
+    let head = head(app, shown, &all);
     let people = listed(app, all, shown.moderator);
     let grid = grid(app, shown.moderator);
-    let near = grid.near(people.len(), app.call.audience_scrolled);
+    let near = grid.near(people.len(), app.call.audience_scrolled, in_view(app));
+    // In a crowd its pictures keep their frames, as the call's tiles do.
+    let players = &app.ctx().pictures.players;
+    let crowded = near.len() >= crate::call::stage::CROWD;
+    let _thrifty = crowded.then(|| players.thrifty(crate::call::stage::CROWD_GAP));
     let lines = people.len().div_ceil(grid.columns);
     let (before, after) = (
         near.start / grid.columns,
@@ -787,48 +1060,33 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
         let mut side = row![].spacing(FACE_GAP).align_y(Alignment::Start);
         for &person in line {
             let one = if requests {
-                request(app, &shown, person)
+                request(app, shown, person)
             } else {
-                face(app, &shown, person)
+                face(app, shown, person, grid.wide)
             };
             side = side.push(one);
         }
         list = list.push(container(side).height(grid.tall).clip(true));
     }
     list = list.extend(lines_away(grid, after));
-    Some(
-        container(
-            column![
-                head,
-                scroll_view(Wrap::new(
-                    list,
-                    NearEnd {
-                        built: app.call.audience_scrolled,
-                    },
-                ))
-                .width(Length::Fill)
-                .height(Length::Fill),
-            ]
-            .spacing(6),
-        )
-        .padding([8, 16])
-        .height(audience_height(app, shown.moderator))
-        .width(Length::Fill)
-        .clip(true)
-        .into(),
-    )
+    let list = Wrap::new(
+        list,
+        NearEnd {
+            built: app.call.audience_scrolled,
+        },
+    );
+    Some(column![head, list].spacing(6).width(Length::Fill).into())
 }
 
 /// What's over the audience, on as many lines as the call's width asks.
 fn head<'a>(app: &'a App, shown: &CallStage, all: &[&'a Participant]) -> Element<'a, Message> {
     let theme = &app.theme;
     let tr = backcord_iced_kit::i18n::tr;
-    let t = backcord_iced_kit::i18n::t;
     let count = all.len();
     let hands = all.iter().filter(|person| raised(person)).count();
     let requests = requests_listed(app, shown.moderator);
     let mut head = row![
-        text(t(format!("AUDIENCE — {count}")))
+        text(count_words(count))
             .size(12)
             .font(BOLD)
             .color(theme.muted),
@@ -836,11 +1094,7 @@ fn head<'a>(app: &'a App, shown: &CallStage, all: &[&'a Participant]) -> Element
     .spacing(12)
     .align_y(Alignment::Center);
     if hands > 0 || requests {
-        let words = match hands {
-            0 => tr("Back to the audience").to_owned(),
-            1 => tr("1 request to speak pending").to_owned(),
-            _ => t(format!("{hands} requests to speak pending")),
-        };
+        let words = hands_words(hands);
         let said = text(words.clone())
             .size(12)
             .color(theme.live)
@@ -891,7 +1145,7 @@ fn head<'a>(app: &'a App, shown: &CallStage, all: &[&'a Participant]) -> Element
         head = head.push(tick(
             app,
             shown.everyone_requests,
-            tr("Allow requests to speak from @everyone"),
+            everyone_words(),
             (connected(app.ctx()) && !waits)
                 .then(|| stage(StageEvent::EveryoneRequests(!shown.everyone_requests))),
         ));
@@ -913,17 +1167,19 @@ fn head<'a>(app: &'a App, shown: &CallStage, all: &[&'a Participant]) -> Element
         )
         .size(12)
         .padding([4, 8])
-        .width(180)
+        .width(SEARCH)
         .on_input_maybe((!requests).then_some(|typed| stage(StageEvent::Search(typed)))),
     );
     heads.push(head).into()
 }
 
-/// Someone listening, whose card a click opens and whose menu a right click.
+/// Someone listening, `said` to the keys, whose card a click opens and whose
+/// menu a right click.
 fn with_menu<'a>(
     app: &'a App,
     shown: &CallStage,
     person: &'a Participant,
+    said: String,
     who: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let (room, user) = (shown.room.clone(), person.id.clone());
@@ -933,7 +1189,7 @@ fn with_menu<'a>(
         .padding(0)
         .on_press(open)
         .style(|_, _| iced::widget::button::Style::default())
-        .by_keys(person.user.clone(), app.theme.text);
+        .by_keys(said, app.theme.text);
     RightPress::new(who, move |_| {
         Message::Call(crate::call::Event::Person(
             room.clone(),
@@ -944,75 +1200,122 @@ fn with_menu<'a>(
     .into()
 }
 
-/// One of the audience: their picture and name with its marks, and for a
-/// moderator how new one who raised a hand is, and Invite to Speak.
-fn face<'a>(app: &'a App, shown: &CallStage, person: &'a Participant) -> Element<'a, Message> {
+/// One of the audience, `wide` across: their avatar with its decoration, both
+/// playing, and their name in the middle under it, beside it that they
+/// moderate and their raised hand, which tells a moderator how new they are.
+/// For a moderator Invite to Speak is a button on the avatar's corner under
+/// the pointer or with the keys, as it is in their menu; one invited has a
+/// mark that says so. Each is as tall as the others.
+fn face<'a>(
+    app: &'a App,
+    shown: &CallStage,
+    person: &'a Participant,
+    wide: f32,
+) -> Element<'a, Message> {
+    /// What a mark beside the name takes, and "(Guest)".
+    const MARK: f32 = 18.0;
+    const GUEST: f32 = 54.0;
     let theme = &app.theme;
     let tr = backcord_iced_kit::i18n::tr;
     let ctx = app.ctx();
     let marked = app.client.app.stage_person(&shown.room, &person.id);
-    // Each as wide as the others, a long name cut with "…", so neighbours
-    // never run into each other.
-    let mut name = row![
+    let mut marks: Vec<Element<'a, Message>> = Vec::new();
+    let mut taken = 0.0;
+    // The marks' words are said with the name.
+    let mut said = person.user.clone();
+    let mut say = |words: &str| {
+        said.push_str(", ");
+        said.push_str(words);
+    };
+    if app.client.app.discord_guest(&shown.room, &person.id) {
+        let guest = text(tr("(Guest)"))
+            .size(12)
+            .color(theme.muted)
+            .wrapping(text::Wrapping::None);
+        marks.push(guest.into());
+        taken += GUEST;
+    }
+    if marked.is_some_and(|marked| marked.moderator) {
+        say(tr("Stage Moderator"));
+        marks.push(moderator_mark(app));
+        taken += MARK;
+    }
+    if raised(person) {
+        let hand = ctx.look.glyph(Icon::Hand, 14, theme.live);
+        marks.push(match marked.filter(|_| shown.moderator) {
+            Some(marked) => {
+                say(standing(marked.standing));
+                told(app, hand, standing(marked.standing))
+            }
+            None => hand.into(),
+        });
+        taken += MARK;
+    }
+    if person.invited() {
+        let mark = ctx.look.glyph(Icon::Mic, 14, theme.live);
+        say(tr("Invited"));
+        marks.push(told(app, mark, tr("Invited")));
+        taken += MARK;
+    }
+    // A long name is cut with "…" to what they leave.
+    let name = row![
         backcord_iced_kit::elide::elide(person.user.as_str())
             .size(12)
             .color(crate::call::stage::marked_ink(person).unwrap_or(theme.text))
+            .reserve(taken)
     ]
+    .extend(marks)
     .spacing(4)
-    .align_y(Alignment::Center);
-    if app.client.app.discord_guest(&shown.room, &person.id) {
-        name = name.push(text(tr("(Guest)")).size(12).color(theme.muted));
-    }
-    if marked.is_some_and(|marked| marked.moderator) {
-        name = name.push(moderator_mark(app));
-    }
-    if raised(person) {
-        name = name.push(ctx.look.glyph(Icon::Hand, 14, theme.live));
-    }
-    let who = column![
-        ctx.avatar(person.avatar.as_deref(), &person.user, 32.0, 16.0, 1.0),
-        name,
-    ]
-    .spacing(4)
-    .width(FACE)
-    .align_x(Alignment::Center);
-    let mut face = column![with_menu(app, shown, person, who)]
-        .spacing(4)
-        .width(FACE)
+    .align_y(Alignment::Center)
+    .width(Length::Shrink);
+    let decoration = ctx.state.cosmetics.decoration(person.decoration.as_deref());
+    let avatar = ctx.face(
+        Face::new(person.avatar.as_deref(), &person.user, AVATAR).decoration(decoration, true),
+    );
+    let who = column![avatar, name]
+        .spacing(OVER)
+        .padding(Padding::ZERO.top(OVER))
+        .width(wide)
+        .height(FACE_TALL)
         .align_x(Alignment::Center);
-    if !shown.moderator {
-        return face.into();
+    let who = with_menu(app, shown, person, said, who);
+    if !shown.moderator || person.local || person.invited() {
+        return who;
     }
-    if raised(person)
-        && let Some(marked) = marked
-    {
-        face = face.push(
-            backcord_iced_kit::elide::elide(standing(marked.standing))
-                .size(11)
-                .color(theme.muted)
-                .centred(),
-        );
-    }
-    if person.invited() {
-        face = face.push(text(tr("Invited")).size(11).color(theme.live));
-    } else if !person.local {
-        face = face.push(
-            action(
-                theme,
-                tr("Invite to Speak"),
-                Kind::Plain,
-                asks(
-                    ctx,
-                    &StageChange::Invite(person.id.clone()),
-                    StageEvent::Invite(person.id.clone()),
-                ),
-            )
-            .small()
-            // Two lines: a face is too narrow for its words on one.
-            .height(44.0),
-        );
-    }
-    face.into()
+    let invite = round_button_of(
+        ctx.look.glyph(Icon::Mic, 14, theme.text),
+        tr("Invite to Speak"),
+        theme.raised,
+        theme,
+        asks(
+            ctx,
+            &StageChange::Invite(person.id.clone()),
+            StageEvent::Invite(person.id.clone()),
+        ),
+        CORNER,
+    );
+    // Over the avatar's bottom right.
+    let invite = container(invite).padding(Padding {
+        top: OVER + AVATAR - CORNER + 2.0,
+        left: (wide + AVATAR) / 2.0 - CORNER + 4.0,
+        ..Padding::ZERO
+    });
+    Hover::new(who, invite).into()
+}
+
+/// `mark`, saying `words` under the pointer.
+fn told<'a>(
+    app: &'a App,
+    mark: impl Into<Element<'a, Message>>,
+    words: &'static str,
+) -> Element<'a, Message> {
+    iced::widget::tooltip(
+        mark,
+        crate::controls::tip(&app.theme, words),
+        iced::widget::tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
 }
 
 /// One of the requests to speak, as its moderator answers it: who asks and
@@ -1031,7 +1334,7 @@ fn request<'a>(app: &'a App, shown: &CallStage, person: &'a Participant) -> Elem
     .spacing(8)
     .align_y(Alignment::Center);
     let mut line = row![
-        container(with_menu(app, shown, person, who))
+        container(with_menu(app, shown, person, person.user.clone(), who))
             .width(Length::Fill)
             .clip(true)
     ]
@@ -1054,7 +1357,7 @@ fn request<'a>(app: &'a App, shown: &CallStage, person: &'a Participant) -> Elem
             .icon_button(Icon::Check, tr("Invite to Speak"), invite)
             .into()
     } else {
-        action(theme, tr("Invite to Speak"), Kind::Primary, invite)
+        action(theme, tr("Invite to Speak"), Kind::Plain, invite)
             .small()
             .into()
     };
@@ -1084,11 +1387,9 @@ pub fn moderates(app: &App, user: &str) -> bool {
 /// The shield beside a Stage Moderator's name, which says so under the
 /// pointer.
 pub fn moderator_mark(app: &App) -> Element<'_, Message> {
-    iced::widget::tooltip(
+    told(
+        app,
         app.ctx().look.glyph(Icon::Shield, 12, app.theme.muted),
-        crate::controls::tip(&app.theme, backcord_iced_kit::i18n::tr("Stage Moderator")),
-        iced::widget::tooltip::Position::Top,
+        backcord_iced_kit::i18n::tr("Stage Moderator"),
     )
-    .gap(6)
-    .into()
 }

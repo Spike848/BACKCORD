@@ -1564,19 +1564,32 @@ pub fn round_button<'a, M: Clone + 'a>(
     theme: &Theme,
     message: Option<M>,
 ) -> Element<'a, M> {
+    round_button_of(face, label, fill, theme, message, ROUND)
+}
+
+/// A [`round_button`] `side` across, where a row has less room or the
+/// button sits on a face.
+pub fn round_button_of<'a, M: Clone + 'a>(
+    face: impl Into<Element<'a, M>>,
+    label: impl text::IntoFragment<'a>,
+    fill: Color,
+    theme: &Theme,
+    message: Option<M>,
+    side: f32,
+) -> Element<'a, M> {
     let lit = crate::theme::mix(fill, theme.overlay, 0.9);
     let enabled = message.is_some();
     let label = label.into_fragment();
     let keys =
-        press(label.to_string(), Role::Button, theme.text, message.clone()).round(ROUND / 2.0, 2.0);
-    let face = button(iced::widget::container(face).center(ROUND))
+        press(label.to_string(), Role::Button, theme.text, message.clone()).round(side / 2.0, 2.0);
+    let face = button(iced::widget::container(face).center(side))
         .padding(0)
-        .width(ROUND)
-        .height(ROUND)
+        .width(side)
+        .height(side)
         .on_press_maybe(message)
         .style(move |_, status| button::Style {
             background: Some(if enabled && lights(status) { lit } else { fill }.into()),
-            border: Border::default().rounded(ROUND / 2.0),
+            border: Border::default().rounded(side / 2.0),
             ..Default::default()
         });
     iced::widget::tooltip(

@@ -47,6 +47,7 @@ mod upload_bar;
 pub use activity::ACTIVITY_CARD;
 pub use attachments::files;
 pub use embed::estimate as embed_estimate;
+pub(crate) use embed::wide as text_wide;
 pub use event::EVENT_CARD;
 pub use game_invite::GAME_INVITE_CARD;
 pub use gift::GIFT_CARD;

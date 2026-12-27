@@ -612,7 +612,7 @@ pub fn choose_suggestion(app: &mut App, which: Writing) -> Task<Message> {
 
 /// The pictures the suggestions show, to ask for.
 pub fn suggestion_pictures(app: &App) -> Vec<String> {
-    let mut urls = Vec::new();
+    let mut urls: Vec<String> = crate::commands::command_icon(app).into_iter().collect();
     match shown_suggestions(app.ctx()) {
         Some(Shown::Commands(..)) => urls.extend(crate::commands::command_pictures(app)),
         Some(Shown::Mentions(found)) => {

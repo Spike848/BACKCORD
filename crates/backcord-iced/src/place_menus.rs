@@ -604,7 +604,7 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
         MenuChoice::OpenInNewWindow => return crate::chatwin::open(app, &place),
         MenuChoice::OpenBeside => return crate::split::open(app, &place),
         MenuChoice::MarkRead => Action::MarkRead(place),
-        MenuChoice::JoinVoice => Action::RequestJoinVoice(place),
+        MenuChoice::JoinVoice => Action::JoinAndShow(place),
         MenuChoice::JoinQuietly => Action::JoinVoiceQuietly(place),
         MenuChoice::JoinWithSecondAccount => return crate::call_tools::double_join(app, place),
         MenuChoice::NotifyWhenFree | MenuChoice::JoinWhenFree => {

@@ -11,7 +11,7 @@ use iced::{
     window,
 };
 
-use super::Event;
+use super::{Event, flight};
 use crate::{
     app::{App, Message},
     fonts::BOLD,
@@ -37,6 +37,39 @@ pub struct Popout {
     /// Its display's scale factor, once told: it may be on another display
     /// than BACKCORD's window.
     pub scale: Option<f32>,
+    /// It's meant to be over its whole screen, it is (`flight`), and its
+    /// window has the screen.
+    pub full: bool,
+    pub over: bool,
+    pub taken: bool,
+    /// On its way there or back, and the way it went there.
+    pub flight: Option<flight::Flying>,
+    pub path: Option<backcord_iced_kit::widgets::flight::Path>,
+    /// Its window's size before it took the screen.
+    pub before: Option<Size>,
+    /// Its window is in front, with the keys.
+    pub focused: bool,
+}
+
+impl Popout {
+    /// Where its window is among the others: on top as chosen, and over the
+    /// whole screen only while it's in front, so another app can come over
+    /// it.
+    pub fn level(&self) -> window::Level {
+        if self.on_top || self.taken && self.focused {
+            window::Level::AlwaysOnTop
+        } else {
+            window::Level::Normal
+        }
+    }
+
+    /// Its window's own size, the one it goes back to while it has the
+    /// screen or is on its way.
+    pub fn own_size(&self) -> Size {
+        self.before
+            .filter(|_| self.taken || self.flight.is_some())
+            .unwrap_or(self.size)
+    }
 }
 
 /// Pops `key`'s video out into its own window; one already out comes to the
@@ -79,6 +112,13 @@ pub(crate) fn pop_out_at(app: &mut App, key: String, size: Size) -> Task<Message
         on_top: false,
         size,
         scale: None,
+        full: false,
+        over: false,
+        taken: false,
+        flight: None,
+        path: None,
+        before: None,
+        focused: false,
     });
     crate::call::stage::place_videos(app);
     app.hide_opened(opened).chain(App::read_scale(id))
@@ -108,6 +148,8 @@ pub fn is_popout(app: &App, id: window::Id) -> bool {
 pub fn closed(app: &mut App, id: window::Id) {
     if is_popout(app, id) {
         app.call.popouts.retain(|popout| popout.id != id);
+        // Closed on its way, no frame of it lifts the still picture.
+        crate::desktop::desktop().lift_curtain();
         crate::call::stage::place_videos(app);
     }
 }
@@ -142,14 +184,37 @@ pub fn stay_on_top(app: &mut App, id: window::Id, on: bool) -> Task<Message> {
         return Task::none();
     };
     popout.on_top = on;
-    window::set_level(
-        id,
-        if on {
-            window::Level::AlwaysOnTop
-        } else {
-            window::Level::Normal
-        },
-    )
+    window::set_level(id, popout.level())
+}
+
+/// Its window came in front, or another did.
+pub fn focused(app: &mut App, id: window::Id, focused: bool) -> Task<Message> {
+    let popout = app.call.popouts.iter_mut().find(|popout| popout.id == id);
+    let Some(popout) = popout else {
+        return Task::none();
+    };
+    popout.focused = focused;
+    if popout.taken {
+        window::set_level(id, popout.level())
+    } else {
+        Task::none()
+    }
+}
+
+/// It goes over its whole screen, or back into its window.
+pub fn fill(app: &mut App, id: window::Id, on: bool) {
+    let popout = app.call.popouts.iter_mut().find(|popout| popout.id == id);
+    if let Some(popout) = popout {
+        popout.full = on;
+    }
+}
+
+/// The one over its whole screen with the keys, if any, which Escape brings
+/// back.
+pub fn filled(app: &App) -> Option<window::Id> {
+    let mut popouts = app.call.popouts.iter();
+    let popout = popouts.find(|popout| popout.full && popout.focused)?;
+    Some(popout.id)
 }
 
 /// After the call changed: a video gone (the stream ended or is no longer
@@ -210,8 +275,9 @@ pub fn title(app: &App, id: window::Id) -> String {
 }
 
 /// The popped out window `id`: its video fitted in black, and under the pointer
-/// its name over a shade, Stay on Top (or Remove From Top) and Return to
-/// BACKCORD.
+/// its name over a shade, Stay on Top (or Remove From Top), Full screen and
+/// Return to BACKCORD. A double click takes it over the whole screen, or
+/// back.
 pub fn popout_view(app: &App, id: window::Id) -> Element<'_, Message> {
     let Some(popout) = found(app, id) else {
         return Space::new().into();
@@ -254,6 +320,15 @@ pub fn popout_view(app: &App, id: window::Id) -> Element<'_, Message> {
     } else {
         (Icon::Pin, backcord_iced_kit::i18n::tr("Stay on Top"), true)
     };
+    let (full_icon, full_label) = if popout.full {
+        (
+            Icon::Minimize,
+            backcord_iced_kit::i18n::tr("Exit full screen"),
+        )
+    } else {
+        (Icon::Maximize, backcord_iced_kit::i18n::tr("Full screen"))
+    };
+    let fill = Message::Call(Event::PopoutFull(id, !popout.full));
     let bar = container(
         row![
             container(
@@ -270,6 +345,7 @@ pub fn popout_view(app: &App, id: window::Id) -> Element<'_, Message> {
                 top_label,
                 Message::Call(Event::PopoutOnTop(id, top)),
             ),
+            tile::glass_button(app.look(), full_icon, full_label, fill.clone()),
             tile::glass_button(
                 app.look(),
                 Icon::X,
@@ -290,8 +366,19 @@ pub fn popout_view(app: &App, id: window::Id) -> Element<'_, Message> {
         .width(Length::Fill)
         .height(Length::Fill)
         .align_y(Alignment::Start);
-    stack![Hover::new(base, over)]
+    let flying = popout.flight.as_ref();
+    let over =
+        backcord_iced_kit::widgets::flight::controls(over, flying.map(|flying| &flying.flight));
+    let screen = stack![iced::widget::mouse_area(Hover::new(base, over)).on_double_click(fill)]
         .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+    let look = backcord_iced_kit::widgets::flight::Look {
+        room: popout.size,
+        fill: Color::BLACK,
+        behind: Color::BLACK,
+        fades: false,
+        // No window of BACKCORD's behind it, only what the desktop shows.
+        bare: true,
+    };
+    flight::whole(flying, flight::flies(flying, screen, look))
 }

@@ -33,6 +33,9 @@ and the app uses them with its one `Message`, so nothing is mapped:
   wouldn't read on is deepened (`theme::faces`). A label too long for its
   room ends in "…"; so do a menu row's, a dropdown's and a choice's, and a
   row of choices breaks into the lines its column has room for.
+- `field::Inline`: the composer's `field::Field` on a wrapping line of other
+  parts, in a pill of its own as wide as its text, keeping the keys as it
+  goes from one place to another (an app command's options);
 - `controls::field`: the single-line field, by any id;
   `controls::field_style` its look on a ground of the caller's (a colour
   code's field gone red, a name that shows its ground only when lit).

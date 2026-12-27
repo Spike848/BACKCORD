@@ -316,6 +316,7 @@ fn a_pinned_voice_channel_takes_drops_and_clicks_as_any_other() {
         at: Point::ORIGIN,
         name: "Dave".into(),
         avatar: None,
+        others: Vec::new(),
     });
     interact(&mut app, |ui| {
         let lounge = ui
@@ -330,6 +331,48 @@ fn a_pinned_voice_channel_takes_drops_and_clicks_as_any_other() {
         })]);
     });
     assert!(app.sidebar.move_aimed(PINNED_LOUNGE), "he may drop there");
+
+    // Dragged with Ctrl held it's the selection box's press, which asks
+    // nothing; without, it asks why it can't move.
+    app.sidebar.moving_person = None;
+    app.modifiers = iced::keyboard::Modifiers::CTRL;
+    press_and_move(&mut app, "Lounge", 5.0, false);
+    assert!(app.client.state().reorder_ask.is_none());
+    app.modifiers = iced::keyboard::Modifiers::default();
+    press_and_move(&mut app, "Lounge", 5.0, false);
+    assert!(app.client.state().reorder_ask.is_some());
+}
+
+/// Someone picked who changed channel since stays picked, once, where they
+/// are now, as a box with Ctrl goes over them.
+#[test]
+fn a_ctrl_box_keeps_someone_picked_who_changed_channel() {
+    let (mut app, _folder) = three_picked();
+    super::change(&mut app, |state| {
+        for room in &mut state.rooms {
+            let room = Arc::make_mut(room);
+            room.people.retain(|person| person.id != "7");
+            if room.id == DEN {
+                room.people.push(backcord_core::chat::VoicePerson {
+                    id: "7".into(),
+                    name: "Hal".into(),
+                    ..Default::default()
+                });
+            }
+        }
+    });
+    app.modifiers = iced::keyboard::Modifiers::CTRL;
+    let all = iced::Rectangle::new(Point::ORIGIN, iced::Size::new(300.0, 5000.0));
+    let _ = app.update(Message::Side(crate::sidebar::Event::Boxed(all, true)));
+    let places: Vec<&str> = app
+        .client
+        .state()
+        .picked
+        .iter()
+        .filter(|pick| pick.user == "7")
+        .map(|pick| pick.place.as_str())
+        .collect();
+    assert_eq!(places, [DEN]);
 }
 
 /// Several picked, one of them dragged onto another voice channel moves
@@ -435,4 +478,203 @@ fn with_ctrl_a_box_picks_people_in_voice_and_nobody_is_dragged() {
     let picked = &app.client.state().picked;
     assert!(!picked.is_empty(), "the box picked who it touched");
     assert!(picked.iter().all(|pick| pick.place == LOUNGE));
+}
+
+/// Dave, with Cara and Hal, in the Lounge, all three picked; Discord takes
+/// what's sent.
+fn three_picked() -> (App, tempfile::TempDir) {
+    let (mut app, folder) = voice_server(&["30"]);
+    super::change(&mut app, |state| {
+        state.discord_online = true;
+        let lounge = state
+            .rooms
+            .iter_mut()
+            .find(|room| room.id == LOUNGE)
+            .expect("the Lounge");
+        let lounge = std::sync::Arc::make_mut(lounge);
+        for (id, name) in [("3", "Cara"), ("7", "Hal")] {
+            lounge.people.push(backcord_core::chat::VoicePerson {
+                id: id.into(),
+                name: name.into(),
+                ..Default::default()
+            });
+        }
+    });
+    for user in ["4", "3", "7"] {
+        app.client.dispatch(Action::Pick {
+            place: LOUNGE.into(),
+            user: user.into(),
+        });
+    }
+    let _ = app.sync();
+    app.client.sent.clear();
+    (app, folder)
+}
+
+/// Whom Discord was asked to move to `to`, in a job or alone.
+fn moved_to(app: &App, to: &str) -> Vec<String> {
+    use backcord_core::chat::{Command, DiscordCommand, MemberChange, PacedStep};
+    let goes = |change: &MemberChange| *change == MemberChange::Move(Some(to.to_owned()));
+    let mut moved = Vec::new();
+    for command in &app.client.sent {
+        match command {
+            Command::Discord(DiscordCommand::Member { user, change, .. }) if goes(change) => {
+                moved.push(user.clone());
+            }
+            Command::Discord(DiscordCommand::Paced { steps, .. }) => {
+                moved.extend(steps.iter().filter_map(|step| match step {
+                    PacedStep::Member { user, change, .. } if goes(change) => Some(user.clone()),
+                    _ => None,
+                }));
+            }
+            _ => {}
+        }
+    }
+    moved
+}
+
+/// Presses the left button on `name`'s row, and moves `by` px down.
+fn press_and_move(app: &mut App, name: &str, by: f32, release: bool) {
+    interact(app, |ui| {
+        let row = ui
+            .find(name)
+            .expect("their row")
+            .visible_bounds()
+            .expect("in view");
+        let from = Point::new(row.center_x(), row.center_y());
+        ui.point_at(from);
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))]);
+        if by > 0.0 {
+            let to = Point::new(from.x, from.y + by);
+            ui.point_at(to);
+            ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved {
+                position: to,
+            })]);
+        }
+        if release {
+            ui.simulate([iced::Event::Mouse(mouse::Event::ButtonReleased(
+                mouse::Button::Left,
+            ))]);
+        }
+    });
+}
+
+/// The button let go sends the drop and the click elsewhere that ends the
+/// picking, in either order: everyone picked moves all the same.
+#[test]
+fn everyone_picked_moves_whichever_of_the_drop_and_the_click_comes_first() {
+    use crate::rail::Event::Elsewhere;
+    for elsewhere_first in [true, false] {
+        let (mut app, _folder) = three_picked();
+        let _ = app.update(Message::Arrange(Event::Take(LOUNGE.into(), "3".into())));
+        let over = Point::new(crate::rail::WIDTH + 100.0, app.shell.frame.height / 2.0);
+        let _ = app.update(Message::Arrange(Event::At(over)));
+        let _ = app.update(Message::Arrange(Event::Onto(DEN.into(), true)));
+        if elsewhere_first {
+            let _ = app.update(Message::Rail(Elsewhere));
+            assert_eq!(app.client.state().picked.len(), 3, "a drag is on");
+        }
+        let _ = app.update(Message::Arrange(Event::Drop));
+        let _ = app.update(Message::Rail(Elsewhere));
+        assert_eq!(moved_to(&app, DEN), ["3", "4", "7"], "{elsewhere_first}");
+        assert!(app.client.state().picked.is_empty());
+        assert!(app.sidebar.moving_person.is_none());
+        assert!(app.client.state().paced.is_none(), "no banner at once");
+    }
+    // Whatever else ends the picking while they're dragged takes nobody
+    // away.
+    let (mut app, _folder) = three_picked();
+    let _ = app.update(Message::Arrange(Event::Take(LOUNGE.into(), "3".into())));
+    app.client.dispatch(Action::ClearPicks);
+    let _ = app.sync();
+    drop_on(&mut app, DEN);
+    assert_eq!(moved_to(&app, DEN), ["3", "4", "7"]);
+}
+
+/// The same with the pointer: Dave pressed and moved, carried over Den and
+/// let go there, which the window hears too as a click nothing took.
+#[test]
+fn several_carried_by_the_pointer_all_move() {
+    let (mut app, _folder) = three_picked();
+    press_and_move(&mut app, "Dave", 5.0, false);
+    let moving = app.sidebar.moving_person.as_ref().expect("Dave is dragged");
+    assert_eq!(moving.others.len(), 2);
+    assert!(["4", "3", "7"].iter().all(|user| app.sidebar.carried(user)));
+    assert!(!app.sidebar.carried("1"), "Alice wasn't picked");
+    assert!(shows(&app, "+2"), "how many go along");
+    let mut over = Point::ORIGIN;
+    interact(&mut app, |ui| {
+        let den = ui
+            .find("Den")
+            .expect("Den")
+            .visible_bounds()
+            .expect("in view");
+        over = Point::new(den.center_x(), den.center_y());
+        ui.point_at(over);
+        ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved {
+            position: over,
+        })]);
+    });
+    let _ = app.update(Message::Arrange(Event::At(over)));
+    assert!(app.sidebar.move_aimed(DEN));
+    let mut heard = Vec::new();
+    interact(&mut app, |ui| {
+        ui.point_at(over);
+        heard = ui.simulate([iced::Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Left,
+        ))]);
+    });
+    assert!(
+        heard.contains(&iced::event::Status::Ignored),
+        "nothing took the release: the window's own watch hears it"
+    );
+    let _ = app.update(Message::Rail(crate::rail::Event::Elsewhere));
+    let _ = app.update(Message::Arrange(Event::Drop));
+    assert_eq!(moved_to(&app, DEN), ["4", "3", "7"]);
+}
+
+/// With Ctrl still held, a press on someone picked and a move drags them
+/// all, with no selection box; a click without a move lets that one go.
+#[test]
+fn with_ctrl_someone_picked_drags_and_a_click_lets_them_go() {
+    let (mut app, _folder) = three_picked();
+    app.modifiers = iced::keyboard::Modifiers::CTRL;
+    press_and_move(&mut app, "Dave", 5.0, false);
+    let moving = app.sidebar.moving_person.as_ref().expect("Dave is dragged");
+    assert_eq!(moving.others.len(), 2);
+    assert!(app.sidebar.boxing.is_none(), "no selection box");
+    drop_on(&mut app, DEN);
+    assert_eq!(moved_to(&app, DEN), ["4", "3", "7"]);
+
+    let (mut app, _folder) = three_picked();
+    app.modifiers = iced::keyboard::Modifiers::CTRL;
+    press_and_move(&mut app, "Dave", 0.0, true);
+    assert!(app.sidebar.moving_person.is_none());
+    let picked: Vec<&str> = app
+        .client
+        .state()
+        .picked
+        .iter()
+        .map(|pick| pick.user.as_str())
+        .collect();
+    assert_eq!(picked, ["3", "7"]);
+}
+
+/// The channels at least one of them may go to take the drop: those who may
+/// go there do, and a notice names the rest.
+#[test]
+fn a_channel_closed_to_some_takes_the_others_and_says_who_stays() {
+    let (mut app, _folder) = three_picked();
+    let _ = app.update(Message::Arrange(Event::Take(LOUNGE.into(), "4".into())));
+    // Vault takes Cara alone.
+    let vault = "discord:10:14";
+    assert!(!app.sidebar.arrange_dimmed(Some(vault), true));
+    drop_on(&mut app, vault);
+    assert_eq!(moved_to(&app, vault), ["3"]);
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("Not moved: Dave, Hal. That channel is closed to them.")
+    );
 }

@@ -83,7 +83,7 @@ fn with_icon<'a>(
 
 /// How wide `content` is on one line; past any card's width, without
 /// shaping it, for a long one.
-fn wide(content: &str, size: f32, font: Font) -> f32 {
+pub(crate) fn wide(content: &str, size: f32, font: Font) -> f32 {
     use iced::advanced::{
         graphics::text::Paragraph,
         text::{self, LineHeight, Paragraph as _, Shaping, Wrapping},

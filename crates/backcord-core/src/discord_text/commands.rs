@@ -1181,6 +1181,13 @@ pub fn live(
         let _ = events.send(Event::MfaRequired { id: *id, methods });
         return;
     }
+    if let Ok(Live::MfaGone(id)) = &event {
+        let _ = events.send(Event::MfaFinished {
+            id: *id,
+            result: Ok(()),
+        });
+        return;
+    }
     if let Ok(Live::ServerSettings { guild, settings }) = &event {
         let _ = events.send(Event::ServerSettingsChanged {
             server: discord::server_id(guild),

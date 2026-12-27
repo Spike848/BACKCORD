@@ -496,6 +496,12 @@ pub fn call_layers(app: &App) -> Vec<Element<'_, Message>> {
     // Over the window: a card's video playing leaves them out, which is
     // all of it.
     if let Some(theatre) = crate::call::stage::theatre_view(app) {
+        // The tile over it hides it: on its way there or back too, over the
+        // window as it was. Its state is kept.
+        let theatre = backcord_iced_kit::widgets::hide::Hide::new(
+            theatre,
+            crate::call::stage::full_shown(app),
+        );
         layers.push(crate::web_video::cover(theatre));
     }
     if let Some(full) = crate::call::corner::stage_full_view(app) {

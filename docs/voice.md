@@ -26,8 +26,8 @@ Phoenix's tooltip (Muted, Server Muted, Deafened, Server Deafened). MatrixRTC do
 BACKCORD calls only your own shows. Clicking a voice channel joins it and leaves
 what's on screen as it was, as Discord's client does: the call shows in the
 dock, and clicking the channel again, or the channel's line in the dock, opens
-it. A voice channel whose chat mentions you opens on its chat as it joins, as
-in Discord, and one you can't join opens without joining. Clicking another one
+it. A stage channel opens as you join it, as in Discord. A voice channel whose
+chat mentions you opens on its chat as it joins, as in Discord, and one you can't join opens without joining. Clicking another one
 during a call opens a dialog that asks before leaving the current one, and
 confirming joins it the same way. Coming back to a server that had a voice
 channel selected shows it without joining.

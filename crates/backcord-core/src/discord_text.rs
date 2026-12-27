@@ -83,6 +83,7 @@ mod own_people;
 mod own_profile;
 mod ownership;
 mod paced;
+pub(crate) use paced::stop_now as stop_paced_now;
 mod people;
 mod quests;
 mod reaction_notices;

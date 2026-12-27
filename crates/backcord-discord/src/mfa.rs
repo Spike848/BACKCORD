@@ -19,6 +19,8 @@ use std::{
 use serde_json::Value;
 use tokio::sync::oneshot;
 
+use crate::service::Live;
+
 /// Discord's code for a request that needs two-factor authentication.
 pub const MFA_REQUIRED: u64 = 60003;
 /// Discord's code for a code, password or backup code it didn't take.
@@ -218,6 +220,12 @@ impl Prompts {
         self.lock().get(&id).map(|waiting| waiting.ticket.clone())
     }
 
+    /// Lets go of a prompt whose request no longer waits; whether it was
+    /// still open.
+    fn forget(&self, id: u64) -> bool {
+        self.lock().remove(&id).is_some()
+    }
+
     /// Ends a prompt with the person's answer.
     pub(crate) fn answer(&self, id: u64, answer: Answer) {
         if let Some(waiting) = self.lock().remove(&id) {
@@ -229,6 +237,22 @@ impl Prompts {
         self.waiting
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// A request waiting on a prompt: given up before the person answered, the
+/// prompt goes with it, which [`Live::MfaGone`] says.
+pub(crate) struct Waits<'a> {
+    pub prompts: &'a Prompts,
+    pub live: &'a tokio::sync::broadcast::Sender<Live>,
+    pub id: u64,
+}
+
+impl Drop for Waits<'_> {
+    fn drop(&mut self) {
+        if self.prompts.forget(self.id) {
+            let _ = self.live.send(Live::MfaGone(self.id));
+        }
     }
 }
 
@@ -281,6 +305,28 @@ mod tests {
         prompts.answer(id, Answer::Cancelled);
         assert!(matches!(answered.await, Ok(Answer::Token(token)) if token == "token"));
         assert!(prompts.ticket(id).is_none());
+    }
+
+    /// A request given up while it waits takes its prompt away; one
+    /// answered says nothing more.
+    #[test]
+    fn a_request_given_up_closes_its_prompt() {
+        let prompts = Prompts::default();
+        let (live, mut heard) = tokio::sync::broadcast::channel(4);
+        let (id, answered) = prompts.ask("t".into(), None);
+        let waits = |id| Waits {
+            prompts: &prompts,
+            live: &live,
+            id,
+        };
+        drop((waits(id), answered));
+        assert!(prompts.ticket(id).is_none());
+        assert!(matches!(heard.try_recv(), Ok(Live::MfaGone(gone)) if gone == id));
+        let (id, _answered) = prompts.ask("t".into(), None);
+        let waiting = waits(id);
+        prompts.answer(id, Answer::Cancelled);
+        drop(waiting);
+        assert!(heard.try_recv().is_err());
     }
 
     #[tokio::test]

@@ -1392,7 +1392,7 @@ impl Application {
         // The account is kept before unlinking, which forgets the saved
         // entries holding the linked login and what each signs in with:
         // after it, the email to type was already gone.
-        let mut effects = Vec::new();
+        let mut effects = self.cancel_every_mfa();
         let user = snapshot
             .user_id
             .clone()

@@ -205,13 +205,6 @@ impl App {
         let navigation: Element<'_, Message> = navigation.into();
         // Collapsible UI may hide the channel list in Focus View.
         let conversation = crate::conversation::conversation(self);
-        // It comes back softly from under the call full screen.
-        let back = &self.call.screen_back;
-        let conversation = crate::widgets::come::enters(
-            conversation,
-            back.get().is_some().then_some(back),
-            crate::widgets::come::How::Grow(0.98),
-        );
         let base: Element<'_, Message> = if crate::conversation::hides_channels(layout) {
             row![conversation]
         } else {
@@ -263,6 +256,7 @@ impl App {
             || crate::call::stage::full_shown(self)
             || crate::call::stage::theatre_shown(self) && !crate::call::stage::theatre_chat(self);
         let under = backcord_iced_kit::widgets::unseen::unseen(under, unseen);
+        let under = crate::call::flight::under(self, under);
         self.solid_look.set(true);
         // What opens over the window, in a stack of its own, as large as
         // the window, so the window can be taken without it for the menus'
@@ -374,7 +368,7 @@ impl App {
         if let Some(viewer) = crate::call::corner::clip_viewer(self) {
             layers = layers.push(viewer);
         }
-        if let Some(popup) = crate::call::popups::call_popup_view(self.ctx()) {
+        if let Some(popup) = crate::call::popups::call_popup_view(self) {
             layers = layers
                 .push(outside(Message::Call(crate::call::Event::Close), false))
                 .push(self.popup(L(Layer::CallPopup), popup));
@@ -711,7 +705,13 @@ impl App {
         let content = crate::widgets::ghost::host(content, self.backdrop.capturing);
         // Round the title bar's too, whose place moves the content's.
         crate::web_video::host(
-            crate::widgets::ghost::host_over(self.frame_layers(content), self.backdrop.capturing),
+            crate::call::flight::whole(
+                crate::call::flight::of_window(self),
+                crate::widgets::ghost::host_over(
+                    self.frame_layers(content),
+                    self.backdrop.capturing,
+                ),
+            ),
             self.playback.web.as_ref(),
             // Over the window: the web view, a window of its own over
             // BACKCORD's, would show through it. The picker over the list

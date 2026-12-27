@@ -1102,6 +1102,14 @@ impl App {
         modifiers: keyboard::Modifiers,
         text: Option<&str>,
     ) -> Task<Message> {
+        // A video popped out over its whole screen: Escape in its window
+        // brings it back, and closes nothing in this one.
+        if key == keyboard::Key::Named(key::Named::Escape)
+            && let Some(id) = crate::call::popout::filled(self)
+        {
+            crate::call::popout::fill(self, id, false);
+            return Task::none();
+        }
         // App Lock: what's typed goes to the password's field, never to what
         // the lock hides.
         if self.lock.locked {

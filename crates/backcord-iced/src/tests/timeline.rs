@@ -192,12 +192,10 @@ fn a_paced_deletion_shows_how_far_it_is_and_stops() {
     interact(&mut app, |ui| {
         ui.click("Stop").expect("the banner's Stop");
     });
-    assert!(
-        app.client
-            .sent
-            .iter()
-            .any(|command| matches!(command, Command::Discord(DiscordCommand::StopPaced)))
-    );
+    assert!(app.client.sent.iter().any(|command| matches!(
+        command,
+        Command::Discord(DiscordCommand::StopPaced(PacedKind::Delete))
+    )));
     app.client.apply(backcord_core::chat::Event::PacedDone {
         kind: PacedKind::Delete,
         done: 38,
@@ -208,6 +206,38 @@ fn a_paced_deletion_shows_how_far_it_is_and_stops() {
     let _ = app.sync();
     assert!(app.client.state().paced.is_none(), "the banner went");
     assert!(shows(&app, "Stopped: 38 of 250 messages deleted."));
+
+    // People's moves have a banner of their own beside it, whose Stop stops
+    // them alone.
+    let run = |kind| {
+        Some(PacedRun {
+            kind,
+            done: 2,
+            failed: 0,
+            total: 9,
+        })
+    };
+    change(&mut app, |state| {
+        state.paced = run(PacedKind::Delete);
+        state.paced_moves = run(PacedKind::Move);
+    });
+    assert!(shows(&app, "Moving members: 2 of 9…"));
+    assert!(shows(&app, "Deleting messages: 2 of 9…"));
+    change(&mut app, |state| state.paced = None);
+    app.client.sent.clear();
+    interact(&mut app, |ui| {
+        ui.click("Stop").expect("the moves' Stop");
+    });
+    let stopped: Vec<PacedKind> = app
+        .client
+        .sent
+        .iter()
+        .filter_map(|command| match command {
+            Command::Discord(DiscordCommand::StopPaced(kind)) => Some(*kind),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stopped, [PacedKind::Move]);
 }
 
 /// "Delete my messages" deletes this account's own of those picked, and

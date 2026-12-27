@@ -1306,13 +1306,13 @@ composer offers the slash commands:
   USER_SETTINGS_PROTO_UPDATE, ranked as places are. A command sent here
   counts at once, and the last 200 are kept on this device by account
   (`command_uses` in `layout.json`); BACKCORD doesn't write the counts back.
-- A picked command shows as pills over the composer, one for each required
+- A picked command shows on the composer's own line, after its app's icon and its name: a pill for each required
   option and each optional one added, then "+N more" for the rest: there the
   list offers them, by name as typed, and a name with a colon adds it. Enter
   runs the command from there while nothing is typed or lit. Each pill is as wide as its name, value and error up to the composer's width,
-  wrapping onto more rows as needed, and the composer's text writes the
-  focused one. Tab and Shift+Tab move
-  between them, as does a click on a pill. Escape closes the list, the options
+  wrapping onto more rows as needed, and the focused one's value is
+  written inside it. Tab and Shift+Tab move
+  between them, as do Left and Right past the value's ends and a click on a pill. Escape closes the list, the options
   to add too, then stops writing the command.
   Backspace in an empty option takes its file off, then an optional option
   itself, and goes to the one before; in the first it puts the command's name

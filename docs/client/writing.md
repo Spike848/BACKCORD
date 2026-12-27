@@ -271,7 +271,8 @@ until turned off and the rest off until turned on (`settings/pages/composing.rs`
   (`Application::preview_text`): it goes through what sending changes
   (`Application::outgoing_body`, which a message, an edit, a post's first
   message and a forward's note all go out through) and back through what
-  shows a message, so its mentions, times and emoji are a message's.
+  shows a message, so its mentions, times and emoji are a message's. An app
+  command's option, and a `/` word while commands are listed for it, have none.
 
 Three more, from `settings/pages/quick_tools.rs` (the window's side is
 `quick_tools.rs`, the core's `backcord_core::quick_tools`):
@@ -324,23 +325,27 @@ word is left.
 Apps' commands (`commands.rs`):
 `/` in a Discord channel opens the list of the commands that fit it over
 the composer (or says they're coming over bones of rows, or that none
-match), each with its app's icon and name, and the lit one with what it
+match), each with its app's icon (or its letter, a slash for Discord's own) and name, and the lit one with what it
 takes, eight rows in view and the rest a wheel away (only the rows near the
 view are built; Up, Down, Page Up and Page Down scroll it to keep the lit
 one in view, and the pointer lights the row it moves to). With nothing typed
-it's in sections, the one read named over the list, and a rail of their icons
+it's in sections, the one read named over the list until the next one's name
+pushes it up (`Places::pushing`; a jump brings even a short last one to the
+top), and a rail of their icons
 at its left follows it, each named in a tooltip, and goes to one at a click.
 The list rises as it comes and goes as a menu does, its height eases
 to its rows (`unroll::eases`), the lit row's ground and the rail's mark glide
 to the next (`motion::thumb`), a scroll to a row or a section is smooth
 (`glide_to`), and a new pill rises in. It's worked out once between two syncs
 (`Listed`), however many commands there are. One taken, or its whole
-name and a space typed, shows its options as pills over the text, which
-writes the focused one, the optional ones behind "+N more"; the focused
+name and a space typed, stands on the composer's own line (`command_line`,
+laid out by the kit's `field::Inline`): the app's icon, its name, and a pill for each option, its name in a
+darker part and its value, the field itself in the lighter pill of the one written, then "+N more" for the
+optional ones; the line wraps when it's long, and is as tall as without a command while it fits. The focused
 one's name and what it's for show over the composer, with the option's
-values, or that none match where the app suggests them and has none. A long value is cut short in its pill, and a
+values, or that none match where the app suggests them and has none. A command's name is cut to the line, a long value is cut short in its pill, and a
 file's pill has an X that takes the file off. Tab and Shift+Tab move between the
-pills, a click takes one (a file's opens the file dialog), Enter runs the
+pills, as do Left and Right past a value's ends (`field::Event::Past`), a click takes one (a file's opens the file dialog), Enter runs the
 command (or asks for a file option's file), Escape closes the list (the
 options to add too, with what was typed to find one: Enter then runs the
 command) and then the command (at once where no list shows), the room's

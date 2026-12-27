@@ -24,6 +24,9 @@
 //! The header's search box draws its filters as Discord's does: runs of the
 //! text as pills, keys in semibold ([`Field::pills`]), and some removed
 //! whole by Backspace or Delete at their edge or inside ([`Field::atoms`]).
+//!
+//! The composer's field may stand among other parts on its line, in a pill of
+//! its own ([`Inline`]), as an app command's option does.
 
 use std::{
     cell::RefCell,
@@ -52,6 +55,10 @@ use iced::{
 };
 
 use iced_wgpu::swap::Shape;
+
+mod inline;
+
+pub use inline::Inline;
 
 use crate::{
     bidi, field_emoji,
@@ -108,6 +115,10 @@ pub enum Event {
     Tab(bool),
     /// Backspace in an empty field that passes Tab on.
     BackFromEmpty,
+    /// Left with the caret at the text's start (`true`), or Right at its
+    /// end, in a field that passes Tab on: out of the text, to the option
+    /// before or the next one's.
+    Past(bool),
 }
 
 /// What a field's spellcheck asks of the app: the byte ranges of the
@@ -333,6 +344,17 @@ impl Draft {
         });
     }
 
+    /// Puts the caret at `at` in the text, or at its end past it, nothing
+    /// selected.
+    pub fn caret_to(&self, at: usize) {
+        let mut inner = self.0.borrow_mut();
+        let held = whole(&inner.editor);
+        inner.editor.move_to(Cursor {
+            position: position(&held, field_emoji::inward(&held, at)),
+            selection: None,
+        });
+    }
+
     /// A key typed while nothing had the keys, at the end of the text, as
     /// the field would take it with its caret there.
     pub fn type_at_end(&self, typed: &Typed) {
@@ -550,8 +572,10 @@ pub struct Field<'a, M> {
     compose: bool,
     /// Ctrl+V asks the app (`Event::Paste`).
     pastes: bool,
-    /// Tab and Backspace at its start go to the app.
+    /// Tab, Backspace at its start and the arrows out of it go to the app.
     tabs: bool,
+    /// As wide as its text rather than its room: it's in a pill ([`Inline`]).
+    hugs: bool,
     /// Takes no input, its text greyed.
     enabled: bool,
     /// Discord's Markdown shows as it's written: its marks greyed, what
@@ -597,6 +621,11 @@ pub struct PillInks {
 const PILL_HEIGHT: f32 = 22.0;
 const PILL_RADIUS: f32 = 4.0;
 const PILL_PAD: f32 = 1.0;
+
+/// The room past its text a field as wide as it has, for the caret, and the
+/// least it's wide.
+const HUG_SPARE: f32 = 3.0;
+const HUG_LEAST: f32 = 24.0;
 
 /// The room a one-line field lays its text out in: more than any line.
 const UNWRAPPED: f32 = 100_000.0;
@@ -686,6 +715,7 @@ impl<'a, M: Clone> Field<'a, M> {
             compose: false,
             pastes: false,
             tabs: false,
+            hugs: false,
             enabled: true,
             markdown: false,
             spelling: None,
@@ -708,7 +738,8 @@ impl<'a, M: Clone> Field<'a, M> {
         self
     }
 
-    /// Tab and Backspace at an empty field's start go to the app.
+    /// Tab, Backspace in an empty field, and Left and Right past the text's
+    /// ends go to the app.
     pub fn tabs(mut self, tabs: bool) -> Self {
         self.tabs = tabs;
         self
@@ -1022,6 +1053,36 @@ impl<M: Clone> Field<'_, M> {
         inner.scroll_x = scroll.clamp(least, most);
     }
 
+    /// How wide it is round its text, or its placeholder, in `room`.
+    fn hug(&self, inner: &Inner, room: f32, rtl: bool) -> f32 {
+        use iced::advanced::text::Paragraph as _;
+        let text = if !inner.editor.is_empty() || inner.preedit.is_some() {
+            // Room for the caret too, after a line's last space. Right to
+            // left it's at the right of the whole room.
+            let caret = self.caret(inner).filter(|_| !rtl).map_or(0.0, |at| at.x);
+            inner.editor.min_bounds().width.max(caret)
+        } else if self.placeholder.is_empty() {
+            0.0
+        } else {
+            iced::advanced::graphics::text::Paragraph::with_text(text::Text {
+                content: self.placeholder.as_str(),
+                bounds: Size::INFINITE,
+                size: self.size.into(),
+                line_height: LineHeight::Absolute(self.line.into()),
+                font: self.font,
+                align_x: text::Alignment::Default,
+                align_y: iced::alignment::Vertical::Top,
+                shaping: text::Shaping::Advanced,
+                wrapping: Wrapping::None,
+            })
+            .min_width()
+        };
+        (text + HUG_SPARE + self.pad.x())
+            .ceil()
+            .max(HUG_LEAST)
+            .min(room)
+    }
+
     /// Where the text's corner is drawn: the text's room, less the scroll.
     fn origin(&self, inner: &Inner, text_bounds: Rectangle) -> Point {
         Point::new(text_bounds.x - inner.scroll_x, text_bounds.y)
@@ -1249,6 +1310,26 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                 inner.spelled = None;
             }
         }
+        let width = if self.hugs {
+            let first = inner.editor.buffer().layout_runs().next();
+            let rtl = first.is_some_and(|run| run.rtl);
+            let hugged = self.hug(&inner, width, rtl);
+            // Right to left, a text is at the right of the room it's laid
+            // out in.
+            if rtl && hugged < width {
+                inner.editor.update(
+                    Size::new((hugged - self.pad.x()).max(1.0), most),
+                    self.font,
+                    self.size.into(),
+                    LineHeight::Absolute(self.line.into()),
+                    wrapping,
+                    &mut PlainText::new(&()),
+                );
+            }
+            hugged
+        } else {
+            width
+        };
         let content = inner.editor.min_bounds().height.clamp(self.line, most);
         self.follow_caret(&mut inner, width - self.pad.x());
         inner.height = content + self.pad.y();
@@ -1745,6 +1826,15 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     {
                         return publish(shell, Event::UpFromEmpty);
                     }
+                    (Some(arrow @ (key::Named::ArrowLeft | key::Named::ArrowRight)), _)
+                        if self.tabs
+                            && !modifiers.shift()
+                            && !command
+                            && !modifiers.alt()
+                            && at_edge(&inner, arrow == key::Named::ArrowLeft) =>
+                    {
+                        return publish(shell, Event::Past(arrow == key::Named::ArrowLeft));
+                    }
                     (Some(named), _) if motion(named).is_some() => {
                         let motion = motion(named).expect("checked");
                         let motion = if command { motion.widen() } else { motion };
@@ -2156,6 +2246,22 @@ impl Highlighter for Runs {
 
     fn current_line(&self) -> usize {
         self.line
+    }
+}
+
+/// Whether nothing is selected and the caret can't go further left, or
+/// right: at the text's start or its end, as the text runs.
+fn at_edge(inner: &Inner, left: bool) -> bool {
+    if inner.editor.copy().is_some() {
+        return false;
+    }
+    let first = inner.editor.buffer().layout_runs().next();
+    let rtl = first.is_some_and(|run| run.rtl);
+    let at = offset(&inner.editor, inner.editor.cursor().position);
+    if left != rtl {
+        at == 0
+    } else {
+        at == whole(&inner.editor).len()
     }
 }
 

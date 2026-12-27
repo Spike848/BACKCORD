@@ -703,6 +703,21 @@ fn the_command_list_scrolls_past_its_eight_rows() {
     );
 }
 
+/// A text that starts with a slash and no command fits is a message, so it's
+/// previewed as one.
+#[test]
+fn a_path_is_previewed_and_a_command_being_looked_for_isnt() {
+    let (mut app, _folder) = with_commands(0);
+    let mut write = |words: &str| {
+        let at = words.len();
+        crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, words.into(), at);
+        let _ = app.sync();
+        shows(&app, "Preview")
+    };
+    assert!(!write("/pi"), "/ping is offered");
+    assert!(write("/usr/share is a folder"));
+}
+
 /// The rail beside the list goes to a section, and lights its first command;
 /// Page Down goes over several and stops at the last.
 #[test]
@@ -711,6 +726,10 @@ fn the_command_lists_rail_goes_to_a_section() {
     let (mut app, _folder) = with_commands(20);
     assert!(shows(&app, "Status Bot"), "its section is named");
     assert!(!shows(&app, "/nick"));
+    // No row has a slash for its app's icon, and what's typed so far isn't
+    // previewed as a message under the list.
+    assert!(!shows(&app, "/"));
+    assert!(!shows(&app, "Preview"));
     let _ = app.update(Message::Write(Event::CommandSection(1)));
     let count = app.client.app.command_rows().len();
     assert_eq!(app.composer.suggest.lit(count), 22, "the first built-in");
@@ -828,6 +847,106 @@ fn enter_runs_a_command_past_its_optional_options() {
         ui.tap_key(keyboard::Key::Named(key::Named::Enter));
     });
     assert!(app.client.state().command_draft().is_none(), "it ran");
+}
+
+/// A command's name longer than the composer's line is cut to it.
+#[test]
+fn a_long_commands_name_stays_in_the_composer() {
+    use crate::composer::{Event, Writing};
+    let name = "announcement-".repeat(12);
+    let (mut app, _folder) = with_these_commands(&[serde_json::json!({
+        "id": "501", "application_id": "500", "version": "1", "type": 1,
+        "name": name, "description": "Says it", "default_member_permissions": null
+    })]);
+    let choose = Event::Field(Writing::Draft, crate::field::Event::Choose);
+    let _ = app.update(Message::Write(choose));
+    let command = app.client.state().command_draft().expect("written");
+    assert_eq!(command.name, name);
+    let edge = crate::conversation::chat_right(&app);
+    let mut ui = Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let mut found = Vec::new();
+    let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+        if let iced_test::selector::Candidate::Text {
+            content, bounds, ..
+        } = candidate
+            && content.starts_with("/announcement-")
+        {
+            found.push((content.to_owned(), bounds));
+        }
+        None::<()>
+    });
+    assert!(!found.is_empty(), "its name shows");
+    for (shown, at) in found {
+        assert!(shown.ends_with('…'), "{shown}");
+        assert!(at.x + at.width < edge, "{at:?} past {edge}");
+    }
+}
+
+/// A command's options stand on the composer's own line, which stays as tall:
+/// the field in the pill of the one written, whose ends Left and Right leave
+/// for the pill beside, and a click goes to any.
+#[test]
+fn a_commands_options_are_written_inside_their_pills() {
+    let option = |name: &str, required: bool| {
+        serde_json::json!({"type": 3, "name": name, "description": "Some words",
+                           "required": required})
+    };
+    let (mut app, _folder) = with_these_commands(&[serde_json::json!({
+        "id": "501", "application_id": "500", "version": "1", "type": 1,
+        "name": "pick", "description": "Picks", "default_member_permissions": null,
+        "options": [option("shape", true), option("colour", true), option("size", false)]
+    })]);
+    // Room for all of it on one line, beside the channels and the members.
+    let wide = iced::Size::new(1500.0, 760.0);
+    app.shell.frame = wide;
+    let _ = app.update(Message::Shell(crate::shell::Event::Resized(wide)));
+    interact(&mut app, |ui| {
+        ui.click("/pick").expect("pick in the list");
+    });
+    let focused = |app: &crate::app::App| {
+        let command = app.client.state().command_draft().expect("written");
+        command.focused
+    };
+    assert_eq!(focused(&app), 0);
+    {
+        let size = app.shell.frame;
+        let mut ui = Simulator::with_size(iced::Settings::default(), size, app.view());
+        let name = ui.find("/pick").expect("the command's name");
+        let name = name.visible_bounds().expect("in view");
+        let field = ui.find(Id::new(COMPOSER)).expect("the field");
+        let field = field.visible_bounds().expect("in view");
+        let off = field.center_y() - name.center_y();
+        assert!(off.abs() < 3.0, "on one line: {off}");
+        assert!(field.x > name.x + name.width, "after the name");
+        assert!(field.width < 60.0, "as wide as its text: {}", field.width);
+    }
+    assert_eq!(app.composer.draft.height(), crate::composer::HEIGHT);
+    assert!(shows(&app, "colour"));
+    assert!(shows(&app, "+1 more"));
+    let press = |app: &mut crate::app::App, words: &str, keys: &[key::Named]| {
+        interact(app, |ui| {
+            ui.click(Id::new(COMPOSER)).expect("the field");
+            ui.typewrite(words);
+            for named in keys {
+                ui.tap_key(keyboard::Key::Named(*named));
+            }
+        });
+    };
+    press(&mut app, "hi", &[key::Named::ArrowRight]);
+    assert_eq!(focused(&app), 1, "past the end of the first");
+    assert!(app.composer.draft.is_empty());
+    assert!(shows(&app, "hi"), "the first shows its value");
+    press(&mut app, "", &[key::Named::ArrowLeft]);
+    assert_eq!(focused(&app), 0, "back past the start of the second");
+    assert_eq!(app.composer.draft.text(), "hi");
+    assert!(!shows(&app, "Preview"), "an option isn't a message");
+    assert_eq!(app.composer.draft.caret(), 2, "at the end of the first");
+    press(&mut app, "", &[key::Named::Home, key::Named::ArrowLeft]);
+    assert_eq!(focused(&app), 0, "nothing before the first");
+    interact(&mut app, |ui| {
+        ui.click("colour").expect("its pill");
+    });
+    assert_eq!(focused(&app), 1, "a click takes it");
 }
 
 /// A timeout says for how much longer, in minutes rounded up, and until

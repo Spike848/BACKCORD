@@ -90,7 +90,9 @@ impl<'a> super::View<'a> {
         let theme = self.cx.look.theme;
         let id = format!("person:{room}:{}", person.id);
         let pointed = self.cx.pointed.side.as_deref() == Some(id.as_str());
-        let opacity = if person.elsewhere && !pointed {
+        let opacity = if self.s.carried(&person.id) {
+            crate::arrange::DIM
+        } else if person.elsewhere && !pointed {
             0.5
         } else {
             1.0
@@ -378,7 +380,8 @@ impl<'a> super::View<'a> {
             }
         }
         // Picked with others, its row stays lit as a selected one.
-        let ground = if crate::picks::picked(self.cx.state, &person.id) {
+        let picked = crate::picks::picked(self.cx.state, &person.id);
+        let ground = if picked {
             theme.active
         } else if pointed {
             theme.hover
@@ -414,7 +417,9 @@ impl<'a> super::View<'a> {
         // A click opens their card; pressed and moved, they're dragged
         // toward another voice channel, where their menu's Move to offers
         // one.
-        // With Ctrl held a press starts the list's selection box instead.
+        // With Ctrl held a press starts the list's selection box instead,
+        // but on someone picked already, who drags with the rest; let go
+        // without moving, it lets them go.
         // The keys step onto it as onto the list's rows.
         let name = person.name.clone();
         let mut drags = Drags::new(menu)
@@ -423,7 +428,7 @@ impl<'a> super::View<'a> {
                 user.clone(),
             )))
             .dropped(Message::Arrange(crate::arrange::Event::Drop));
-        if !self.cx.modifiers.control() {
+        if picked || !self.cx.modifiers.control() {
             drags = drags.drag(move |_| {
                 Message::Arrange(crate::arrange::Event::Take(room.clone(), user.clone()))
             });

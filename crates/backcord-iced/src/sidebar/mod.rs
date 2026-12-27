@@ -190,6 +190,14 @@ impl Sidebar {
         })
     }
 
+    /// Whether `user`, listed in voice, is dragged or goes along: their row
+    /// dims.
+    pub fn carried(&self, user: &str) -> bool {
+        self.moving_person
+            .as_ref()
+            .is_some_and(|moving| moving.takes(user))
+    }
+
     /// A drag of either kind is on, and the rows follow it.
     pub fn dragging(&self) -> bool {
         self.arranging.is_some() || self.moving_person.is_some()
@@ -284,8 +292,14 @@ fn boxed(app: &mut App, area: Rectangle, done: bool) -> Task<Message> {
             let first = at + GAP + room.row_height() + room.lines_height() + GAP;
             for (index, person) in room.people.iter().enumerate() {
                 let pick = (room.id.clone(), person.id.clone());
-                if touches(first + index as f32 * PERSON, PERSON) && !people.contains(&pick) {
-                    people.push(pick);
+                if !touches(first + index as f32 * PERSON, PERSON) {
+                    continue;
+                }
+                // Picked already, where they are now: picked twice, by the
+                // channel they were in too, they'd be let go.
+                match people.iter_mut().find(|(_, user)| *user == person.id) {
+                    Some(known) => *known = pick,
+                    None => people.push(pick),
                 }
             }
         }
@@ -909,7 +923,9 @@ impl<'a> View<'a> {
                 Message::Side(Event::Boxed(area, done))
             })
             .enabled(control)
-            .forced(control);
+            .forced(control)
+            // Someone picked drags with Ctrl held too.
+            .yielding(true);
         // What's dragged follows the pointer, faint, over the list;
         // someone dragged from a voice channel, below it. Always a stack,
         // the list its first layer, so the list keeps where it's scrolled

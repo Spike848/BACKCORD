@@ -561,6 +561,7 @@ impl Api {
                 ..crate::devtools::Request::default()
             });
             let started = std::time::Instant::now();
+            crate::unsent::going();
             let sending = client.execute(request);
             let patience = if method == Method::GET {
                 self.silence
@@ -672,12 +673,14 @@ impl Api {
                 return Err(refusal(status, &body));
             }
             if status != StatusCode::TOO_MANY_REQUESTS {
+                crate::unsent::answered();
                 self.limits.update(&route, response.headers());
                 if !check {
                     return Ok(response);
                 }
                 return checked(response, self.stall).await;
             }
+            crate::unsent::refused();
             let headers = response.headers().clone();
             let body = body(response, self.stall).await;
             self.limits.limited(&route, &headers, &body);
@@ -1080,6 +1083,50 @@ mod tests {
         for method in [super::Method::GET, super::Method::POST] {
             api.json(api.request(method, "/slow")).await.unwrap();
         }
+    }
+
+    /// Stopped while Discord's limits hold it, a request never goes; one
+    /// that went keeps its answer.
+    #[tokio::test]
+    async fn a_request_stopped_in_its_wait_is_never_sent() {
+        use crate::unsent::unless_stopped;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut api = super::Api::anonymous().unwrap();
+        api.base = format!("http://{}", listener.local_addr().unwrap());
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        tokio::spawn({
+            let asked = asked.clone();
+            async move {
+                loop {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let mut request = [0; 4096];
+                    let _ = socket.read(&mut request).await.unwrap();
+                    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+                    let answer =
+                        b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 2\r\n\r\n{}";
+                    socket.write_all(answer).await.unwrap();
+                }
+            }
+        });
+        // Stopped at once, it was on its way already.
+        let sent = api.json(api.request(super::Method::POST, "/x"));
+        assert!(unless_stopped(sent, &|| true).await.unwrap().is_ok());
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let route = super::limits::route(&super::Method::POST, "/x");
+        api.limits.limited(
+            &route,
+            &reqwest::header::HeaderMap::new(),
+            &serde_json::json!({"retry_after": 30.0}),
+        );
+        let held = api.json(api.request(super::Method::POST, "/x"));
+        let stopped = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            unless_stopped(held, &|| true),
+        );
+        assert!(stopped.await.expect("it ends at once").is_none());
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     /// An answer without end filled the memory. A refusal's status still

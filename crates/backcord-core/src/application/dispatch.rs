@@ -273,7 +273,11 @@ impl Application {
             Action::RequestDeleteMany(items) => self.request_delete_many(items),
             Action::DeleteNow(item) => self.delete_now(item),
             Action::DeleteManyNow(items) => self.delete_many_now(items),
-            Action::StopPaced => self.stop_paced(),
+            Action::StopPaced(kind) => self.stop_paced(kind),
+            Action::GroupMove(refused) => {
+                self.group_move(refused);
+                vec![]
+            }
             Action::Vote { item, answers } => self.vote(item, answers),
             Action::OpenPollDraft => self.open_poll_draft(),
             Action::EditPoll(edit) => self.edit_poll(edit),
@@ -537,12 +541,19 @@ impl Application {
             Action::LogoutKeeping => self.logout_keeping(),
             Action::Preview => self.start_preview(),
             Action::RequestJoinVoice(id) => self.request_join_voice(id),
+            Action::JoinAndShow(id) => {
+                let mut effects = self.show_stage(&id);
+                effects.extend(self.request_join_voice(id));
+                effects
+            }
             Action::JoinVoiceQuietly(id) => {
+                let mut effects = self.show_stage(&id);
                 #[cfg(feature = "discord")]
                 if let Some((_, channel)) = discord::parse_room(&id) {
                     crate::soundboard::join_quietly(channel);
                 }
-                self.request_join_voice(id)
+                effects.extend(self.request_join_voice(id));
+                effects
             }
             Action::StartVideoCall(id) => self.request_video_call(id),
             Action::NavigateBack => self.walk_history(true),

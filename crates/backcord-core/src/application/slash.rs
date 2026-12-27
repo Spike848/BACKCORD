@@ -261,6 +261,11 @@ impl CommandDraft {
         &self.typed
     }
 
+    /// Its app's name, and its icon's address.
+    pub fn app(&self) -> (&str, Option<&str>) {
+        (&self.app_name, self.app_icon.as_deref())
+    }
+
     /// Which command it is and where it's written: its room, its app and its
     /// name, so a file dialog's answer finds the command it was opened for.
     pub fn id(&self) -> String {

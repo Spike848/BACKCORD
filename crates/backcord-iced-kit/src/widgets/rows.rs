@@ -50,6 +50,8 @@ pub struct Rows<'a, M> {
     /// How long that takes, and whether those that come and leave pop.
     lasts: Duration,
     pops: bool,
+    /// Whether it's cut to its box ([`Rows::clipped`]).
+    clips: bool,
 }
 
 /// How long a list's rows take to glide to their places.
@@ -145,6 +147,7 @@ impl<'a, M> Rows<'a, M> {
             leaving: 0,
             lasts: GLIDE,
             pops: false,
+            clips: false,
         }
     }
 
@@ -206,6 +209,12 @@ impl<'a, M> Rows<'a, M> {
     /// out of them.
     pub fn popping(mut self) -> Self {
         self.pops = true;
+        self
+    }
+
+    /// Cut to the list's own box, for rows placed partly out of it.
+    pub fn clipped(mut self) -> Self {
+        self.clips = true;
         self
     }
 
@@ -532,16 +541,24 @@ impl<M> Widget<M, Theme, Renderer> for Rows<'_, M> {
             }
             return;
         }
-        for ((child, state), layout) in self.children[..self.staying()]
-            .iter()
-            .zip(&tree.children)
-            .zip(layout.children())
-        {
-            if layout.bounds().intersects(viewport) {
-                child
-                    .as_widget()
-                    .draw(state, renderer, theme, style, layout, cursor, viewport);
+        let rows = |renderer: &mut Renderer, viewport: &Rectangle| {
+            for ((child, state), layout) in self.children[..self.staying()]
+                .iter()
+                .zip(&tree.children)
+                .zip(layout.children())
+            {
+                if layout.bounds().intersects(viewport) {
+                    child
+                        .as_widget()
+                        .draw(state, renderer, theme, style, layout, cursor, viewport);
+                }
             }
+        };
+        if !self.clips {
+            rows(renderer, viewport);
+        } else if let Some(within) = layout.bounds().intersection(viewport) {
+            use iced::advanced::Renderer as _;
+            renderer.with_layer(within, |renderer| rows(renderer, &within));
         }
     }
 

@@ -515,6 +515,31 @@ pub trait Desktop: Send + Sync {
     fn fits_windows(&self) -> bool {
         false
     }
+    /// The longest between a double click's two presses.
+    fn double_click_time(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(500)
+    }
+    /// Whether [`Desktop::cover_screen`] and [`Desktop::uncover_screen`] see
+    /// to a maximized window going full screen: elsewhere it's restored
+    /// first, and maximized again after.
+    fn covers_screens(&self) -> bool {
+        false
+    }
+    /// Where what `window` draws is on its monitor. None where the desktop
+    /// doesn't say, or it's minimized.
+    fn screen_place(&self, _window: &dyn iced::window::Window) -> Option<ScreenPlace> {
+        None
+    }
+    /// Just before `window` goes full screen: a maximized one takes the
+    /// whole monitor in one jump. `softly`, a still picture of the monitor
+    /// covers the frames about the jump until [`Desktop::lift_curtain`].
+    fn cover_screen(&self, _window: &dyn iced::window::Window, _softly: bool) {}
+    /// Just before `window` leaves full screen, covered the same way.
+    fn leave_screen(&self, _window: &dyn iced::window::Window, _softly: bool) {}
+    /// Once it has: one maximized before is again, in one jump.
+    fn uncover_screen(&self, _window: &dyn iced::window::Window) {}
+    /// A frame at the window's new size was shown.
+    fn lift_curtain(&self) {}
     /// Moves and shrinks a window not yet shown where it must to fit its
     /// monitor's work area.
     fn fit_window(&self, _window: &dyn iced::window::Window) {}
@@ -665,6 +690,15 @@ pub struct WebPlace {
     pub height: i32,
     pub shown: [i32; 4],
     pub cuts: Vec<[i32; 4]>,
+}
+
+/// See [`Desktop::screen_place`]: in pixels, how far the corner of what the
+/// window draws is from the monitor's, how large that is, and the monitor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenPlace {
+    pub at: [i32; 2],
+    pub client: [i32; 2],
+    pub screen: [i32; 2],
 }
 
 /// See [`Desktop::paste_reader`].

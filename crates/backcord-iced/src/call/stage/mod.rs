@@ -6,7 +6,6 @@
 //! account isn't in shows its Join instead.
 
 use crate::widgets::scroll_view;
-use backcord_core::application::StageRole;
 use backcord_core::emoji::table as emojis;
 use backcord_core::voice::{self, SharePhase};
 use backcord_iced_kit::widgets::tile_motion::{self, Way};
@@ -16,7 +15,7 @@ use iced::{
 };
 
 use super::{
-    Event, Popup,
+    Event,
     awake::{Rest, Rise, Stirs},
     voice_ready,
 };
@@ -34,7 +33,10 @@ use crate::{
     widgets::{Spot, press::key_button},
 };
 
+mod buttons;
 mod layout;
+pub use buttons::{Control, MORE_WIDTH, exit_full, more_menu, more_shown};
+use buttons::{call_controls, controls_bar, theatre_button};
 pub use layout::{
     CORNER, Focus, Pip, Slot, Stage, fake_muted, light, on_stage, problem, share_status, shown_at,
     tiles,
@@ -105,8 +107,14 @@ pub fn theatre_room(app: &App) -> bool {
 }
 
 /// The call is over the whole screen, its tiles alone with its chat
-/// beside them when that's open; see [`theatre_view`].
+/// beside them when that's open; see [`theatre_view`]. On its way there
+/// and back, while it's drawn over the window (`flight`).
 pub fn theatre_shown(app: &App) -> bool {
+    super::flight::shows(app, super::flight::What::Call).unwrap_or_else(|| theatre_meant(app))
+}
+
+/// The call is meant to be over the whole screen.
+pub(super) fn theatre_meant(app: &App) -> bool {
     app.call.theatre && app.shell.window.is_some() && theatre_room(app)
 }
 
@@ -121,14 +129,71 @@ pub fn theatre_chat(app: &App) -> bool {
         }
 }
 
-/// The large tile is over the whole window.
+/// The large tile is over the whole window, or on its way there or back.
 pub fn full_shown(app: &App) -> bool {
+    super::flight::shows(app, super::flight::What::Tile).unwrap_or_else(|| full_meant(app))
+}
+
+/// The large tile is meant to be over the whole window.
+pub(super) fn full_meant(app: &App) -> bool {
     app.call.full && app.client.state().voice.active() && app.call.focus.is_some()
+}
+
+/// The large tile's place among the stage's.
+fn large_slot(app: &App) -> Option<usize> {
+    app.call
+        .focus
+        .as_ref()
+        .and_then(|focus| staged(app).slot(focus))
+}
+
+/// There's a tile large.
+pub(super) fn large_shown(app: &App) -> bool {
+    large_slot(app).is_some()
+}
+
+/// The large tile's video, by its key.
+pub(super) fn large_key(app: &App) -> Option<String> {
+    let slot = *staged(app).slots().get(large_slot(app)?)?;
+    Some(slot_key(&app.client.state().voice, slot))
+}
+
+/// Where the tile now large was last drawn on the stage, perhaps small yet.
+pub(super) fn large_place(app: &App) -> Option<Rectangle> {
+    let key = large_key(app)?;
+    let glides = app.call.glides.borrow();
+    glides.at.get(&key).map(|(place, ..)| *place)
+}
+
+/// Where the large tile goes on a stage whose tiles have `room`.
+pub(super) fn large_back(app: &App, room: Size) -> Option<Rectangle> {
+    let place = large_slot(app)?;
+    let count = staged(app).slots().len();
+    let (places, _) = tiles(count, Some(place), room, false);
+    places.get(place).copied()
+}
+
+/// The room under the tiles over the whole screen, where the controls show
+/// over the stage's foot: people's tiles stay above them.
+fn stage_foot(app: &App, count: usize) -> f32 {
+    if theatre_shown(app) && !full_shown(app) && count > 1 {
+        CONTROLS_HEIGHT + FOLD_HEIGHT
+    } else {
+        0.0
+    }
 }
 
 /// The stage's size where it shows: full screen, in a voice channel
 /// under its header, or above a DM's messages.
 pub fn stage_size(app: &App) -> Size {
+    let room = stage_room(app);
+    let tall = crate::call::stage_channel::tiles_tall(app, room.height);
+    Size::new(room.width, tall)
+}
+
+/// The room between what's over the stage and its controls: the tiles', and
+/// under them, scrolling with them, a Discord stage's audience.
+pub fn stage_room(app: &App) -> Size {
     if full_shown(app) {
         return app.window;
     }
@@ -160,9 +225,9 @@ pub fn stage_size(app: &App) -> Size {
     } else {
         below_header
     };
-    // A stage's bar and audience take their part.
-    let stage = crate::call::stage_channel::height(app);
-    Size::new(width, (height - CONTROLS - stage).max(0.0))
+    // A stage's bar takes its part.
+    let bar = crate::call::stage_channel::height(app);
+    Size::new(width, (height - CONTROLS - bar).max(0.0))
 }
 
 /// The stage's tiles, the one shown large, where each goes, and how tall
@@ -172,13 +237,7 @@ pub fn stage(app: &App) -> (Vec<Slot>, Option<usize>, Vec<Rectangle>, f32) {
     let slots = stage.slots();
     let focused = app.call.focus.as_ref().and_then(|focus| stage.slot(focus));
     let mut size = stage_size(app);
-    // Over the whole screen the controls show over the stage's foot: people's
-    // tiles stay above them.
-    let foot = if theatre_shown(app) && !full_shown(app) && slots.len() > 1 {
-        CONTROLS_HEIGHT + FOLD_HEIGHT
-    } else {
-        0.0
-    };
+    let foot = stage_foot(app, slots.len());
     size.height -= foot;
     let (tiles, content) = tiles(slots.len(), focused, size, full_shown(app));
     (slots, focused, tiles, content + foot)
@@ -255,8 +314,14 @@ pub fn keep_focus(app: &mut App) {
 /// large; and has [`video::frames`] look for frames from those that
 /// show: cameras, the stream watched, the screen shared (only while the
 /// window is in front: else its last frame stays still), a message's
-/// video. With the call off screen, the corner's shows there.
+/// video. With the call off screen, the corner's shows there. While
+/// something goes over the whole screen or back all stays as it was, and
+/// is told once at the end: no video is asked for, made or kept at another
+/// size on the way.
 pub fn place_videos(app: &mut App) {
+    if super::flight::holds(app) {
+        return;
+    }
     let shown = stage_shown(app);
     if !shown {
         // Shown again, its tiles are there at once, and no drawing of one
@@ -270,16 +335,22 @@ pub fn place_videos(app: &mut App) {
     if !shown || app.call.pointed.is_some_and(|place| place >= slots.len()) {
         app.call.pointed = None;
     }
-    let height = stage_size(app).height;
+    let height = stage_room(app).height;
     // Where the stage is scrolled to now: with fewer tiles it scrolls less
     // far, or not at all, and off screen its scroll starts again at the
     // top; its view says nothing of either. A tile in sight is then never
     // taken for one scrolled away, its last frame dropped and its camera
     // stopped.
-    app.call.scrolled = if !shown || content <= height + 0.5 {
+    // Over a stage's audience the tiles scroll wholly away.
+    let most = if crate::call::stage_channel::crowd(app) {
+        content
+    } else {
+        content - height
+    };
+    app.call.scrolled = if !shown || most <= 0.5 {
         0.0
     } else {
-        app.call.scrolled.clamp(0.0, content - height)
+        app.call.scrolled.clamp(0.0, most)
     };
     let corner = corner(app);
     let voice = &app.client.state().voice;
@@ -509,6 +580,97 @@ pub fn focus_tile(app: &mut App, place: Option<usize>) {
     place_videos(app);
 }
 
+/// A tile pressed on the stage, for the second press of a double click.
+#[derive(Debug)]
+pub struct Clicked {
+    /// Whose or which tile, by what it shows (`slot_key`).
+    tile: String,
+    at: std::time::Instant,
+    spot: iced::Point,
+    /// It was a double click's already: what's pressed there meanwhile is
+    /// that click going on, and does nothing.
+    spent: bool,
+}
+
+#[cfg(test)]
+impl Clicked {
+    /// As if it had been pressed `by` earlier.
+    pub fn age(&mut self, by: std::time::Duration) {
+        self.at = self.at.checked_sub(by).expect("the clock goes back so far");
+    }
+}
+
+/// How far the pointer may move between a double click's presses.
+const SAME_SPOT: f32 = 4.0;
+
+/// The tile showing `tile` was pressed: `to` goes large, or none does, at
+/// once; pressed twice, that tile goes full screen instead, wherever the
+/// first press put it.
+pub fn press_tile(app: &mut App, tile: String, to: Option<usize>) {
+    // On its way there, the window still shows as it was.
+    if app.call.full || pressed_twice(app, Some(&tile)) {
+        return;
+    }
+    app.call.clicked = Some(Clicked {
+        tile,
+        at: std::time::Instant::now(),
+        spot: app.pressed.get(),
+        spent: false,
+    });
+    focus_tile(app, to);
+}
+
+/// Whether this press, on `tile` or beside them all, belongs to a double
+/// click: a second one soon on the same tile, or where the first was, whose
+/// tile the first press may have moved from under the pointer. The first's
+/// tile then goes full screen.
+pub fn pressed_twice(app: &mut App, tile: Option<&str>) -> bool {
+    let spot = app.pressed.get();
+    let Some(first) = &app.call.clicked else {
+        return false;
+    };
+    let there = spot.distance(first.spot) <= SAME_SPOT;
+    // One already used up takes only what's pressed right there.
+    let same = there || !first.spent && tile == Some(first.tile.as_str());
+    if !same || first.at.elapsed() > crate::desktop::desktop().double_click_time() {
+        return false;
+    }
+    if first.spent {
+        return true;
+    }
+    let stage = staged(app);
+    let voice = &app.client.state().voice;
+    let place = stage
+        .slots()
+        .iter()
+        .position(|slot| slot_key(voice, *slot) == first.tile);
+    let Some(focus) = place.and_then(|place| stage.focus_at(place)) else {
+        return false;
+    };
+    app.call.focus = Some(focus);
+    app.call.full = true;
+    wake_controls(app);
+    app.call.pointed = None;
+    if let Some(first) = &mut app.call.clicked {
+        first.spent = true;
+    }
+    place_videos(app);
+    true
+}
+
+/// The large tile left full screen, by a double click perhaps: a press more
+/// there is that click going on.
+pub fn spend_click(app: &mut App) {
+    if let Some(tile) = large_key(app) {
+        app.call.clicked = Some(Clicked {
+            tile,
+            at: std::time::Instant::now(),
+            spot: app.pressed.get(),
+            spent: true,
+        });
+    }
+}
+
 /// A frame by its key, fitted into its tile with `corners` cut round
 /// on `behind` (none full screen), and ringed while the lamp is lit.
 pub fn frame<'a>(
@@ -618,7 +780,11 @@ pub fn theatre_view(app: &App) -> Option<Element<'_, Message>> {
     let size = stage_size(app);
     let mut stage = stack![
         stage_view(app),
-        full_screen_controls(app, theatre_button(app)),
+        super::flight::controls(
+            app,
+            super::flight::What::Call,
+            full_screen_controls(app, theatre_button(app)),
+        ),
     ];
     let has_chat = app
         .client
@@ -668,32 +834,7 @@ pub fn theatre_view(app: &App) -> Option<Element<'_, Message>> {
             .height(Length::Fill),
     );
     let screen = Rest::new(screen, controls_away(app));
-    Some(crate::call::over_screen(app, screen))
-}
-
-/// The button that puts the voice channel's call over the whole screen,
-/// or back.
-fn theatre_button(app: &App) -> Element<'_, Message> {
-    let theme = &app.theme;
-    let on = theatre_shown(app);
-    let (icon, label) = if on {
-        (
-            Icon::Minimize,
-            backcord_iced_kit::i18n::tr("Exit full screen"),
-        )
-    } else {
-        (
-            Icon::Maximize,
-            backcord_iced_kit::i18n::tr("Full screen call"),
-        )
-    };
-    controls::round_button(
-        crate::pictures::neon_look(app).glyph(icon, ROUND_GLYPH, theme.text),
-        label,
-        theme.raised,
-        theme,
-        Some(Message::Call(Event::Theatre(!on))),
-    )
+    Some(super::flight::over(app, super::flight::What::Call, screen))
 }
 
 /// The voice channel's chat beside its call, as Discord shows it: a head
@@ -773,6 +914,8 @@ pub fn call_panel(app: &App) -> Element<'_, Message> {
     let size = stage_size(app);
     let stage: Element<'_, Message> = if full_shown(app) {
         Space::new().width(size.width).height(size.height).into()
+    } else if let Some(page) = crate::call::stage_channel::page(app) {
+        page
     } else {
         stage_view(app)
     };
@@ -795,7 +938,6 @@ pub fn call_panel(app: &App) -> Element<'_, Message> {
     column![line]
         .push(crate::call::stage_channel::bar(app))
         .push(container(stage).height(Length::Fill).clip(true))
-        .push(crate::call::stage_channel::audience_row(app))
         .push(call_controls(app))
         .into()
 }
@@ -986,6 +1128,17 @@ fn join_view(app: &App) -> Element<'_, Message> {
 /// The stage: the tiles where they go, scrolled when they're taller
 /// than it.
 pub fn stage_view(app: &App) -> Element<'_, Message> {
+    if full_shown(app) {
+        return stage_tiles(app);
+    }
+    // Where it is, for what goes over the whole screen from it.
+    let mut room = stage_size(app);
+    room.height -= stage_foot(app, staged(app).slots().len());
+    app.call.flights.stage_room.set(room);
+    backcord_iced_kit::widgets::flight::notes(stage_tiles(app), &app.call.flights.stage_at)
+}
+
+fn stage_tiles(app: &App) -> Element<'_, Message> {
     let size = stage_size(app);
     let full = full_shown(app);
     let (slots, focused, tiles, content) = stage(app);
@@ -1077,6 +1230,10 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
     drop(glides);
     // There always, so the stage keeps its shape as they speak and stop.
     let grid = layers.push(glows).width(size.width).height(content);
+    // Over a stage's audience they scroll with it, in its page.
+    if !full && crate::call::stage_channel::crowd(app) {
+        return grid.into();
+    }
     if content <= size.height + 0.5 {
         return container(grid)
             .width(size.width)
@@ -1093,8 +1250,8 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
 
 /// The tiles from which the call's moving pictures play thriftily
 /// (`Players::thrifty`), and the least time between one's frames then.
-const CROWD: usize = 10;
-const CROWD_GAP: std::time::Duration = std::time::Duration::ZERO;
+pub(super) const CROWD: usize = 10;
+pub(super) const CROWD_GAP: std::time::Duration = std::time::Duration::ZERO;
 
 /// The addresses of the decorations worn on the call's tiles while the
 /// stage shows: of those whose tile shows their avatar, not their camera.
@@ -1172,7 +1329,7 @@ fn stage_tile(
     // first, rather than its streamer's.
     let mut stream_right: Option<String> = None;
     let mut viewers = None;
-    let mut on_press = Message::Call(Event::Focus(Some(place)));
+    let mut on_press = Message::Call(Event::Tile(slot_key(voice, slot), Some(place)));
     let mut right = None;
     // Phoenix's notices over a camera or stream, and its size, frame rate
     // and codec while the pointer is on it.
@@ -1503,10 +1660,11 @@ fn stage_tile(
     if large {
         if full {
             on_press = Message::Nothing;
-            tile = tile.on_double(Message::Call(Event::Full(false)));
+            // Again on its way back, it turns to the whole screen again.
+            tile = tile.on_double(Message::Call(Event::Full(!app.call.full)));
         } else {
             // A click on the large tile shows the grid again, as Discord's.
-            on_press = Message::Call(Event::Focus(None));
+            on_press = Message::Call(Event::Tile(slot_key(voice, slot), None));
         }
     }
     if let Some(user) = stream_right {
@@ -1854,13 +2012,16 @@ pub fn stream_viewers<'a>(
     viewers(app.ctx(), &people, names)
 }
 
+/// The ground of the button that says the stream is blurred.
+const BLURRED: Color = hex(0x00F0_B232);
+
 /// While this account shares its screen, the button that sends the
 /// stream blurred whole, to hide what's on it, and sharp again, the stream
 /// going on: amber with its words while it blurs, so it's never forgotten.
-pub fn blur_button(app: &App, compact: bool) -> Option<Element<'_, Message>> {
+fn blur_button(app: &App, compact: bool, side: f32) -> Option<Element<'_, Message>> {
     let theme = &app.theme;
     let blurred = app.client.state().voice.sharing.as_ref()?.blurred;
-    let amber = crate::style::hex(0x00F0_B232);
+    let amber = BLURRED;
     let (icon, words, ink) = if blurred {
         (
             Icon::EyeOff,
@@ -1887,8 +2048,8 @@ pub fn blur_button(app: &App, compact: bool) -> Option<Element<'_, Message>> {
         (theme.raised, theme.hover)
     };
     let press = button(container(face).center_y(Length::Fill))
-        .height(ROUND)
-        .padding([0, 16])
+        .height(side)
+        .padding([0.0, (side - 20.0) / 2.0])
         .on_press(Message::Call(Event::BlurStream(!blurred)))
         .style(controls::lit_style(Some(ground), lit, ROUND / 2.0));
     let press = key_button(
@@ -1985,7 +2146,7 @@ pub fn rest_controls(app: &mut App) {
 /// over a shade, `exit` at their right, with a small arrow over them that
 /// folds them away, and brings them back pointing up. Laid over the whole
 /// stage, it hears the pointer move there.
-pub fn full_screen_controls<'a>(app: &'a App, exit: Element<'a, Message>) -> Element<'a, Message> {
+pub fn full_screen_controls(app: &App, exit: Control) -> Element<'_, Message> {
     let theme = &app.theme;
     let mut layer = column![Space::new().height(Length::Fill)].width(Length::Fill);
     if controls_awake(app) {
@@ -2054,339 +2215,6 @@ pub fn full_screen_controls<'a>(app: &'a App, exit: Element<'a, Message>) -> Ele
         ));
     }
     Stirs::new(layer.height(Length::Fill), !controls_awake(app)).into()
-}
-
-/// The call's controls under the stage: mute, deafen, the soundboard, the
-/// camera, share the screen, and leave; a call that may go over the whole
-/// screen has its button at their right.
-fn call_controls(app: &App) -> Element<'_, Message> {
-    controls_bar(app, theatre_room(app).then(|| theatre_button(app)))
-}
-
-/// The call's controls in a row, centred, with `side` at their right
-/// when there's room for it: under the stage, or over it full screen.
-fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element<'a, Message> {
-    let theme = &app.theme;
-    let voice = &app.client.state().voice;
-    // Its icons in Neon icons and text's glow, the red buttons in a red one.
-    let neon = crate::pictures::neon(&app.layout.prefs);
-    let look = crate::pictures::neon_on(app.look(), &app.layout.prefs);
-    let red_glow = move |style: iced::widget::button::Style| iced::widget::button::Style {
-        shadow: if neon > 0 {
-            let strength = f32::from(neon) / 100.0;
-            iced::Shadow {
-                color: faded(look.neon_ink(theme.danger), 0.25 + 0.45 * strength),
-                offset: iced::Vector::ZERO,
-                blur_radius: 6.0 + 8.0 * strength,
-            }
-        } else {
-            style.shadow
-        },
-        ..style
-    };
-    // How tight the bar must go to fit the stage's width beside the
-    // full-screen button at its right: 0 as it is; 1 the blur's glyph
-    // alone and closer buttons; 2 the red buttons as narrow as the round
-    // ones; 3 without the full-screen button.
-    let watching = !voice.watching.is_empty();
-    let sharing = voice.sharing.is_some();
-    // Room mode's square, while it's on.
-    let room = app.layout.prefs.room_mode.unwrap_or(false);
-    // The received quality's limit, beside the soundboard.
-    let limit_offered = voice.can_film || !voice.participants.is_empty();
-    // Summon Henchmen's, in a Discord call, once its plug-in is on.
-    let henchmen_offered = app.layout.prefs.summon_henchmen.unwrap_or(false)
-        && voice.room.as_deref().is_some_and(|room| {
-            backcord_core::network::Network::of(room) == backcord_core::network::Network::Discord
-        });
-    let rounds = usize::from(limit_offered)
-        + usize::from(henchmen_offered)
-        + usize::from(room)
-        + usize::from(voice.soundboard.is_some())
-        + usize::from(effects_offered(voice))
-        + usize::from(voice.can_film)
-        + usize::from(can_share(app.ctx()) || sharing)
-        + 2 * usize::from(watching);
-    let wides = 1 + usize::from(watching);
-    let beside = side.is_some();
-    let space = stage_size(app).width;
-    let needs = |tight: u8| {
-        let gap = if tight >= 1 { 8.0 } else { 12.0 };
-        let wide = if tight >= 2 { ROUND } else { 76.0 };
-        let blur = match (sharing, tight >= 1) {
-            (false, _) => 0.0,
-            (true, true) => ROUND,
-            (true, false) => 170.0,
-        };
-        let count = rounds + wides + usize::from(sharing);
-        let side = if beside && tight < 3 {
-            2.0 * (ROUND + 16.0)
-        } else {
-            0.0
-        };
-        rounds as f32 * ROUND + wides as f32 * wide + blur + gap * (count - 1) as f32 + 32.0 + side
-    };
-    let tight = (0..3u8).find(|tight| needs(*tight) <= space).unwrap_or(3);
-    let gap = if tight >= 1 { 8.0 } else { 12.0 };
-    let wide = if tight >= 2 { ROUND } else { 76.0 };
-    let ready = voice_ready(voice);
-    let when = |message: Message| ready.then_some(message);
-    let face = |icon| look.lively(icon, ROUND_GLYPH, theme.text);
-    // Mute and Deafen stay in the dock and on their keys; the bar starts
-    // at the soundboard.
-    let mut controls = row![].spacing(gap).align_y(Alignment::Center);
-    if voice.soundboard.is_some() {
-        controls = controls.push(app.ctx().spot(controls::round_button(
-            face(Icon::Soundboard),
-            backcord_iced_kit::i18n::tr("Open Soundboard"),
-            theme.raised,
-            theme,
-            when(Message::Call(Event::Open(Popup::QuickSounds))),
-        )));
-    }
-    // Summon Henchmen, beside the soundboard: this account's other saved
-    // accounts join the call, a press again dismisses them, and a right
-    // click opens the menu choosing who comes.
-    if henchmen_offered {
-        let henchmen = &app.client.state().henchmen;
-        let label = if henchmen.on {
-            backcord_iced_kit::i18n::t(format!(
-                "Dismiss Henchmen ({} in the call)",
-                henchmen.in_call()
-            ))
-        } else {
-            backcord_iced_kit::i18n::tr("Summon Henchmen").to_owned()
-        };
-        controls = controls.push(
-            app.ctx().spot(
-                mouse_area(controls::round_button(
-                    face(Icon::Users),
-                    label,
-                    if henchmen.on {
-                        faded(theme.accent, 0.3)
-                    } else {
-                        theme.raised
-                    },
-                    theme,
-                    when(Message::Call(Event::Summon)),
-                ))
-                .on_right_press(Message::Call(Event::Open(Popup::Henchmen))),
-            ),
-        );
-    }
-    // The limit on the cameras and streams received, lit while one is set.
-    if limit_offered {
-        let limited = !app.layout.voice.receive_limit().is_none();
-        controls = controls.push(app.ctx().spot(controls::round_button(
-            face(Icon::Tv),
-            backcord_iced_kit::i18n::tr("Received quality limit"),
-            if limited {
-                faded(theme.accent, 0.3)
-            } else {
-                theme.raised
-            },
-            theme,
-            Some(Message::Call(Event::Open(Popup::Limit))),
-        )));
-    }
-    // An emoji for everyone in the call, as Discord's voice channel
-    // effects; the picker opens over the button.
-    if effects_offered(voice) {
-        controls = controls.push(controls::round_button(
-            face(Icon::Smile),
-            backcord_iced_kit::i18n::tr("Send an emoji"),
-            theme.raised,
-            theme,
-            when(Message::Call(Event::Effects)),
-        ));
-    }
-    // Why a stage takes no camera nor stream of this account's, as in the
-    // dock.
-    let refused = app
-        .client
-        .app
-        .stage_video_refused()
-        .map(backcord_iced_kit::i18n::tr);
-    // As in the dock, the camera's button opens its menu: the camera, its
-    // quality, on or off.
-    if voice.can_film {
-        let on = voice.camera_phase != voice::CameraPhase::Off;
-        let starting = voice.camera_phase == voice::CameraPhase::Starting;
-        let camera = controls::round_button(
-            face(if on { Icon::Video } else { Icon::VideoOff }),
-            if let Some(why) = refused.filter(|_| !on) {
-                why
-            } else if starting {
-                backcord_iced_kit::i18n::tr("Starting camera...")
-            } else if on {
-                backcord_iced_kit::i18n::tr("Turn off camera")
-            } else {
-                backcord_iced_kit::i18n::tr("Turn on camera")
-            },
-            if on {
-                faded(theme.live, 0.22)
-            } else {
-                theme.raised
-            },
-            theme,
-            when(Message::Call(Event::Open(Popup::Camera))).filter(|_| on || refused.is_none()),
-        );
-        controls = controls.push(app.ctx().spot(camera));
-    }
-    if can_share(app.ctx()) || sharing {
-        // While live, it opens the stream's menu, as Discord's.
-        let share = controls::round_button(
-            face(Icon::ScreenShare),
-            if sharing {
-                backcord_iced_kit::i18n::tr("Stream settings")
-            } else {
-                refused.unwrap_or_else(|| backcord_iced_kit::i18n::tr("Share your screen"))
-            },
-            if sharing {
-                faded(theme.live, 0.22)
-            } else {
-                theme.raised
-            },
-            theme,
-            when(Message::Call(Event::Open(if sharing {
-                Popup::Live
-            } else {
-                Popup::Share
-            })))
-            .filter(|_| sharing || refused.is_none()),
-        );
-        controls = controls.push(app.ctx().spot(share));
-    }
-    if room {
-        controls = controls.push(app.ctx().spot(controls::round_button(
-            face(Icon::Users),
-            backcord_iced_kit::i18n::tr("Room mode"),
-            if app.call.popup == Some(Popup::Room) {
-                faded(theme.accent, 0.3)
-            } else {
-                theme.raised
-            },
-            theme,
-            Some(Message::Call(Event::Open(Popup::Room))),
-        )));
-    }
-    // Watching someone's stream: the menu ("...") of the one shown large,
-    // full screen, and stopping, as Discord's bar has them.
-    if let Some(watched) = corner_watched(app) {
-        controls = controls.push(controls::round_button(
-            face(Icon::Ellipsis),
-            backcord_iced_kit::i18n::tr("More Options"),
-            theme.raised,
-            theme,
-            Some(Message::Call(Event::StreamMenu(watched.to_owned()))),
-        ));
-    }
-    // Full screen, the button back is at the bar's right.
-    if watching && !full_shown(app) {
-        controls = controls.push(controls::round_button(
-            face(Icon::Maximize),
-            backcord_iced_kit::i18n::tr("Full screen"),
-            theme.raised,
-            theme,
-            Some(Message::Call(Event::Full(true))),
-        ));
-    }
-    let leaving = voice.phase == voice::Phase::Leaving;
-    let (danger, danger_hover) = (theme.danger, theme.danger_hover);
-    let opacity = if leaving { 0.5 } else { 1.0 };
-    if watching {
-        let stop = button(
-            look.glyph(Icon::ScreenShareOff, ROUND_GLYPH, theme.on_danger)
-                .boxed(Length::Fill),
-        )
-        .width(wide)
-        .height(ROUND)
-        .padding(0)
-        .on_press(Message::Call(Event::StopWatching(None)))
-        .style(move |t, s| {
-            red_glow(controls::lit_style(Some(danger), danger_hover, ROUND / 2.0)(t, s))
-        });
-        let stop = key_button(
-            backcord_iced_kit::i18n::tr("Stop Watching"),
-            theme.text,
-            ROUND / 2.0,
-            Some(Message::Call(Event::StopWatching(None))),
-            stop,
-        );
-        controls = controls.push(
-            iced::widget::tooltip(
-                stop,
-                controls::tip(theme, backcord_iced_kit::i18n::tr("Stop Watching")),
-                iced::widget::tooltip::Position::Top,
-            )
-            .gap(6),
-        );
-    }
-    let leave = button(
-        container(look.lively(Icon::PhoneOff, ROUND_GLYPH, theme.on_danger)).center(Length::Fill),
-    )
-    .width(wide)
-    .height(ROUND)
-    .padding(0)
-    .on_press_maybe((!leaving).then_some(Message::Call(Event::Leave)))
-    .style(move |t, s| {
-        red_glow(controls::lit_style(
-            Some(faded(danger, opacity)),
-            faded(danger_hover, opacity),
-            ROUND / 2.0,
-        )(t, s))
-    });
-    // Nobody hears one of a stage's audience go, as Discord's says.
-    let leaves = match app.client.app.call_stage() {
-        Some(stage) if stage.role != StageRole::Speaker => {
-            backcord_iced_kit::i18n::tr("Leave Quietly")
-        }
-        _ => backcord_iced_kit::i18n::tr("Leave voice"),
-    };
-    let leave = key_button(
-        leaves,
-        theme.text,
-        ROUND / 2.0,
-        (!leaving).then_some(Message::Call(Event::Leave)),
-        leave,
-    );
-    let leave = iced::widget::tooltip(
-        leave,
-        controls::tip(theme, leaves),
-        iced::widget::tooltip::Position::Top,
-    )
-    .gap(6);
-    // Blurring the stream, beside leaving, while sharing.
-    if let Some(blur) = blur_button(app, tight >= 1) {
-        controls = controls.push(blur);
-    }
-    let bar = container(controls.push(leave))
-        .padding(Padding {
-            top: 8.0,
-            bottom: 16.0,
-            left: 16.0,
-            right: 16.0,
-        })
-        .center_x(Length::Fill)
-        .height(CONTROLS_HEIGHT);
-    // A voice channel's call goes over the whole screen from its bottom
-    // right, and back.
-    let Some(side) = side.filter(|_| tight < 3) else {
-        return bar.into();
-    };
-    stack![
-        bar,
-        container(side)
-            .padding(Padding {
-                top: 8.0,
-                right: 16.0,
-                bottom: 16.0,
-                left: 0.0,
-            })
-            .width(Length::Fill)
-            .align_x(Alignment::End),
-    ]
-    .into()
 }
 
 /// The frames of the screen this account shares, by their key.

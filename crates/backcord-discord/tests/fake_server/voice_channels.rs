@@ -464,6 +464,9 @@ async fn runs_a_stage() {
             .any(|channel| channel.id == hall && channel.stage)
     })
     .await;
+    // Its chat is asked for as any channel's.
+    let chat = discord.history(guild, hall, Span::Latest).await.unwrap();
+    assert!(chat.messages.is_empty());
     discord.join(guild, hall).await.unwrap();
     let me = fixture.snapshot.user_id.clone().unwrap();
     let mine = |snapshot: &Snapshot| {

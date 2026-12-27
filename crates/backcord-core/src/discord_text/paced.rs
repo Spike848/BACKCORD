@@ -1,20 +1,25 @@
 //! Bulk actions on many picked things, as one job: the messages picked
 //! with Ctrl deleted, the people picked in voice moved, muted, deafened or
 //! disconnected, and Voice Chat Utilities' "… All". Their steps go one at
-//! a time, a little apart as suits what they do; a 429 waits as long as
+//! a time, a little apart as suits what they do, but for people moved in
+//! voice, who go together: up to four requests on their way at once, each
+//! let out as Discord's own headers allow (`backcord_discord::limits`),
+//! and all of them held while a 429 lasts. A 429 waits as long as
 //! Discord asks and goes again, a failure of Discord's own or of the
 //! network goes again after a growing pause, and nothing is dropped: each
 //! step either goes or says why it didn't. A bot signed in deletes up to a
 //! hundred recent messages of a server channel with Discord's bulk delete,
 //! one at a time where Discord refuses it. Jobs asked for while one runs
-//! wait their turn; Stop ends the one going on and those waiting.
+//! wait their turn, but people moved, whose jobs have a turn of their own;
+//! Stop ends the one going on and those waiting in its turn, at once: a step
+//! not sent yet never is, and one on its way keeps its outcome.
 
 use std::{
     collections::VecDeque,
     future::Future,
     sync::{
         OnceLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
 };
 
@@ -23,24 +28,31 @@ use crate::chat::{MemberChange, NotificationChange, PacedKind, PacedStep};
 
 /// How far apart a job's steps go beyond what Discord's limits ask: `gap`
 /// and up to `jitter` more, at random; and the first pause after a
-/// failure of Discord's own, doubled at each one after.
+/// failure of Discord's own, doubled at each one after. With `together`
+/// over 1, that many are on their way at once, with no gap but what
+/// Discord's limits ask; and `quiet` is how long the job goes before it
+/// says how far it is, so a short one shows no banner.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pace {
     pub gap: Duration,
     pub jitter: Duration,
     pub backoff: Duration,
+    pub together: usize,
+    pub quiet: Duration,
 }
 
 impl Pace {
-    /// Deletions 350 to 600 ms apart, moves about half a second, other
-    /// changes to members, and to servers' mutes, 300 to 450 ms.
+    /// Deletions 350 to 600 ms apart, moves four at a time with no gap,
+    /// other changes to members, and to servers' mutes, 300 to 450 ms.
     pub(super) const fn of(kind: PacedKind) -> Self {
-        let (gap, jitter) = match kind {
-            PacedKind::Delete => (350, 250),
-            PacedKind::Move => (450, 150),
-            PacedKind::Members | PacedKind::Servers => (300, 150),
+        let (gap, jitter, together, quiet) = match kind {
+            PacedKind::Delete => (350, 250, 1, 0),
+            PacedKind::Move => (0, 0, 4, 1000),
+            PacedKind::Members | PacedKind::Servers => (300, 150, 1, 0),
         };
         Self {
+            together,
+            quiet: Duration::from_millis(quiet),
             gap: Duration::from_millis(gap),
             jitter: Duration::from_millis(jitter),
             backoff: Duration::from_secs(1),
@@ -52,6 +64,8 @@ impl Pace {
         gap: Duration::from_millis(300),
         jitter: Duration::from_millis(150),
         backoff: Duration::from_secs(1),
+        together: 1,
+        quiet: Duration::ZERO,
     };
 
     /// The pause before the next step.
@@ -123,7 +137,11 @@ where
 {
     let (mut waits, mut tries) = (0, 0);
     loop {
-        let wait = match once().await {
+        let answer = backcord_discord::unsent::unless_stopped(once(), stopped).await;
+        let Some(answer) = answer else {
+            return Err(None);
+        };
+        let wait = match answer {
             Ok(()) => return Ok(()),
             Err(Failure::Wait(wait)) if waits < RATE_TRIES => {
                 waits += 1;
@@ -299,8 +317,89 @@ async fn step<D: Doer>(doer: &D, step: &PacedStep) -> Result<(), Failure> {
     }
 }
 
-/// Carries out `steps`, one batch at a time, `pace` apart, telling
-/// `went` of each step as it goes or fails, with the counts so far.
+/// A duration in whole milliseconds.
+fn millis(wait: Duration) -> u64 {
+    u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Carries out `steps` with `pace.together` of them on their way at once,
+/// in order, each as soon as another ends. Discord's limits hold each
+/// request back as its headers say; a 429 all the same holds every one not
+/// sent yet for as long as it asks.
+async fn run_together<D: Doer>(
+    doer: &D,
+    steps: Vec<PacedStep>,
+    pace: Pace,
+    stopped: &(dyn Fn() -> bool + Sync),
+    went: &(dyn Fn(&PacedStep, bool, &Report) + Sync),
+) -> Report {
+    use futures_util::{StreamExt as _, stream::FuturesUnordered};
+    let mut report = Report {
+        total: steps.len(),
+        ..Report::default()
+    };
+    let began = tokio::time::Instant::now();
+    // Until when none goes, in milliseconds since `began`.
+    let held = AtomicU64::new(0);
+    let mut waiting = steps.into_iter().peekable();
+    let mut flying = FuturesUnordered::new();
+    loop {
+        while !report.stopped && flying.len() < pace.together && waiting.peek().is_some() {
+            if stopped() {
+                report.stopped = true;
+                break;
+            }
+            let Some(one) = waiting.next() else {
+                break;
+            };
+            let held = &held;
+            flying.push(async move {
+                let result = attempt(&pace, stopped, || async {
+                    loop {
+                        let left = held
+                            .load(Ordering::SeqCst)
+                            .saturating_sub(millis(began.elapsed()));
+                        if left == 0 {
+                            break;
+                        }
+                        if !pause(Duration::from_millis(left), stopped).await {
+                            // `attempt` sees the stop, and ends.
+                            return Err(Failure::Wait(Duration::ZERO));
+                        }
+                    }
+                    let result = step(doer, &one).await;
+                    if let Err(Failure::Wait(wait)) = &result {
+                        let until = millis(began.elapsed()).saturating_add(millis(*wait));
+                        held.fetch_max(until, Ordering::SeqCst);
+                    }
+                    result
+                })
+                .await;
+                (one, result)
+            });
+        }
+        let Some((one, result)) = flying.next().await else {
+            break;
+        };
+        match result {
+            Ok(()) => {
+                report.done += 1;
+                went(&one, true, &report);
+            }
+            Err(None) => report.stopped = true,
+            Err(Some(why)) => {
+                tracing::warn!(%why, step = ?one, "a bulk step failed");
+                report.failures.push(why);
+                went(&one, false, &report);
+            }
+        }
+    }
+    report
+}
+
+/// Carries out `steps`, one batch at a time, `pace` apart, or several at
+/// once where it says so, telling `went` of each step as it goes or fails,
+/// with the counts so far.
 pub(super) async fn run<D: Doer>(
     doer: &D,
     steps: Vec<PacedStep>,
@@ -309,6 +408,9 @@ pub(super) async fn run<D: Doer>(
     stopped: &(dyn Fn() -> bool + Sync),
     went: &(dyn Fn(&PacedStep, bool, &Report) + Sync),
 ) -> Report {
+    if pace.together > 1 {
+        return run_together(doer, steps, pace, stopped, went).await;
+    }
     let mut report = Report {
         total: steps.len(),
         ..Report::default()
@@ -368,13 +470,30 @@ pub(super) async fn run<D: Doer>(
     report
 }
 
-/// Raised by Stop: a job started before it stops.
-static EPOCH: AtomicU64 = AtomicU64::new(0);
+/// Which turn a kind's jobs take: people moved have their own, so they
+/// don't wait for hundreds of deletions.
+fn lane(kind: PacedKind) -> usize {
+    usize::from(kind == PacedKind::Move)
+}
 
-/// Held by the job going on, which the others wait for.
-fn turn() -> &'static tokio::sync::Mutex<()> {
-    static TURN: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
-    TURN.get_or_init(|| tokio::sync::Mutex::new(()))
+/// Raised by Stop, for each turn: a job of it started before it stops.
+static EPOCHS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+
+/// Held by the job going on, which the others of its turn wait for.
+fn turn(kind: PacedKind) -> &'static tokio::sync::Mutex<()> {
+    static TURNS: OnceLock<[tokio::sync::Mutex<()>; 2]> = OnceLock::new();
+    &TURNS.get_or_init(Default::default)[lane(kind)]
+}
+
+/// Stops the jobs that take `kind`'s turn.
+fn stop(kind: PacedKind) {
+    EPOCHS[lane(kind)].fetch_add(1, Ordering::SeqCst);
+}
+
+/// Stops every job, once the backend that ran them can hear no command.
+pub(crate) fn stop_now() {
+    stop(PacedKind::Delete);
+    stop(PacedKind::Move);
 }
 
 /// Starts or stops a paced job, or gives back any other command.
@@ -389,12 +508,81 @@ pub(super) fn command(
             start(kind, steps, discord, done, events);
             None
         }
-        Command::Discord(DiscordCommand::StopPaced) => {
-            EPOCH.fetch_add(1, Ordering::SeqCst);
+        Command::Discord(DiscordCommand::StopPaced(kind)) => {
+            stop(kind);
             None
         }
         command => Some(command),
     }
+}
+
+/// Carries out a job, telling the core how far it is, once it has gone on
+/// for `pace.quiet`, and how it went.
+async fn job<D: Doer>(
+    doer: &D,
+    kind: PacedKind,
+    steps: Vec<PacedStep>,
+    pace: Pace,
+    stopped: &(dyn Fn() -> bool + Sync),
+    done: &UnboundedSender<Done>,
+    events: &UnboundedSender<Event>,
+) {
+    let total = steps.len();
+    let began = tokio::time::Instant::now();
+    let (gone, failed) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let progress = || {
+        let _ = events.send(Event::PacedProgress {
+            kind,
+            done: gone.load(Ordering::SeqCst),
+            failed: failed.load(Ordering::SeqCst),
+            total,
+        });
+    };
+    let went = |step: &PacedStep, ok: bool, report: &Report| {
+        if ok
+            && let PacedStep::Delete { room, item, .. } = step
+            && let Some(id) = sent_id(item)
+        {
+            let _ = done.send(Done::Deleted {
+                room: room.clone(),
+                id: id.to_owned(),
+                result: Ok(()),
+            });
+        }
+        gone.store(report.done, Ordering::SeqCst);
+        failed.store(report.failures.len(), Ordering::SeqCst);
+        if began.elapsed() >= pace.quiet {
+            progress();
+        }
+    };
+    // Its banner comes when the quiet ends, though no step ends then.
+    let late = async {
+        if !pace.quiet.is_zero() {
+            tokio::time::sleep(pace.quiet).await;
+            progress();
+        }
+        std::future::pending::<Report>().await
+    };
+    let now_ms = crate::clock::now_ms();
+    let report = tokio::select! {
+        report = run(doer, steps, pace, now_ms, stopped, &went) => report,
+        report = late => report,
+    };
+    tracing::info!(
+        ?kind,
+        done = report.done,
+        total = report.total,
+        failed = report.failures.len(),
+        stopped = report.stopped,
+        "a paced bulk action ended"
+    );
+    let _ = events.send(Event::PacedDone {
+        kind,
+        done: report.done,
+        total: report.total,
+        failures: report.failures,
+        stopped: report.stopped,
+    });
 }
 
 fn start(
@@ -418,54 +606,22 @@ fn start(
             return;
         }
     };
-    let epoch = EPOCH.load(Ordering::SeqCst);
+    let raised = &EPOCHS[lane(kind)];
+    let epoch = raised.load(Ordering::SeqCst);
     let (done, events) = (done.clone(), events.clone());
     tokio::spawn(async move {
-        let _turn = turn().lock().await;
-        let stopped = move || EPOCH.load(Ordering::SeqCst) != epoch;
-        let went = |step: &PacedStep, ok: bool, report: &Report| {
-            if ok
-                && let PacedStep::Delete { room, item, .. } = step
-                && let Some(id) = sent_id(item)
-            {
-                let _ = done.send(Done::Deleted {
-                    room: room.clone(),
-                    id: id.to_owned(),
-                    result: Ok(()),
-                });
-            }
-            let _ = events.send(Event::PacedProgress {
-                kind,
-                done: report.done,
-                failed: report.failures.len(),
-                total: report.total,
-            });
-        };
-        let now_ms = crate::clock::now_ms();
-        let report = run(
+        let _turn = turn(kind).lock().await;
+        let stopped = || raised.load(Ordering::SeqCst) != epoch || events.is_closed();
+        job(
             &Live(discord),
+            kind,
             steps,
             Pace::of(kind),
-            now_ms,
             &stopped,
-            &went,
+            &done,
+            &events,
         )
         .await;
-        tracing::info!(
-            ?kind,
-            done = report.done,
-            total = report.total,
-            failed = report.failures.len(),
-            stopped = report.stopped,
-            "a paced bulk action ended"
-        );
-        let _ = events.send(Event::PacedDone {
-            kind,
-            done: report.done,
-            total: report.total,
-            failures: report.failures,
-            stopped: report.stopped,
-        });
     });
 }
 

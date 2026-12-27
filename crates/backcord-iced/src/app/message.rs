@@ -85,7 +85,7 @@ pub enum Message {
     /// first (`banners::offline_banner`).
     NetworkSignIn,
     /// Stop on the banner of a bulk action on many picked (`banners.rs`).
-    StopPaced,
+    StopPaced(backcord_core::chat::PacedKind),
     /// Wait for a spot in a full voice channel, or stop waiting
     /// (`banners.rs`).
     WaitForSpot(Option<backcord_core::application::SpotWait>),

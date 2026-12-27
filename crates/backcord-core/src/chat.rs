@@ -1497,15 +1497,17 @@ pub enum DiscordCommand {
     StopPurgeSent,
     /// A bulk action on many picked things, as one job: its steps one at a
     /// time, paced for `kind` and waiting out Discord's limits, none of
-    /// them dropped; jobs asked for while one runs wait their turn.
+    /// them dropped; jobs asked for while one runs wait their turn, those
+    /// that move people in a turn of their own.
     /// [`Event::PacedProgress`] follows each step, [`Event::PacedDone`]
     /// the end.
     Paced {
         kind: PacedKind,
         steps: Vec<PacedStep>,
     },
-    /// Stop the paced jobs, the one going on and those waiting.
-    StopPaced,
+    /// Stop the paced jobs that take this kind's turn, the one going on and
+    /// those waiting: people's moves, or all the others.
+    StopPaced(PacedKind),
     /// Solo media or Solo testo: one run over the chat `room` that
     /// deletes what `mode` doesn't keep, reading only the messages after
     /// `after` when there is one, others' messages too with `others`;

@@ -351,7 +351,7 @@ impl App {
                 .call
                 .popouts
                 .iter()
-                .map(|popout| (popout.key.clone(), popout.on_top, popout.size))
+                .map(|popout| (popout.key.clone(), popout.on_top, popout.own_size()))
                 .collect(),
         };
         let any = lost.main || lost.pip || !lost.popouts.is_empty() || self.overlay.id.is_some();
@@ -553,7 +553,7 @@ impl App {
                 }
                 level
             }
-            Event::Focused(..) => Task::none(),
+            Event::Focused(id, focused) => crate::call::popout::focused(self, id, focused),
             Event::Closed(id) => {
                 // Closed by the desktop rather than by BACKCORD.
                 if self.shell.window == Some(id) {
@@ -840,6 +840,8 @@ impl App {
         let frame = self.shell.frame;
         if self.shell.window.is_none()
             || self.shell.full_screen
+            // The screen's size, or on the way there or back.
+            || crate::call::flight::switching(self)
             || frame.width < crate::view_extras::min_size(&self.layout.prefs).width
             || frame.height < crate::view_extras::min_size(&self.layout.prefs).height
         {

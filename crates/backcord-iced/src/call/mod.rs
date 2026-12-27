@@ -34,6 +34,7 @@ pub mod corner;
 pub mod details;
 pub mod dm;
 pub mod dock;
+pub(crate) mod flight;
 pub mod lights;
 pub mod microphone_notice;
 pub mod new_device;
@@ -284,10 +285,10 @@ pub struct Call {
     /// Whether that window was maximized as it went full screen, to be
     /// maximized again on leaving.
     pub screen_maximized: bool,
-    /// Since when the call full screen comes in, and since when what's
-    /// under it comes back.
-    pub screen_since: std::cell::Cell<Option<std::time::Instant>>,
-    pub screen_back: std::cell::Cell<Option<std::time::Instant>>,
+    /// What goes over the whole screen, or back, and from where.
+    pub flights: flight::Flights,
+    /// The stage's tile pressed last, for a double click.
+    pub clicked: Option<stage::Clicked>,
     /// Whose face is held on room mode's square, by Discord user id.
     pub room_drag: Option<String>,
     /// When the pointer last moved over the call full screen, whose
@@ -335,6 +336,9 @@ pub enum Popup {
     /// Summon Henchmen's button's, from a right click: which saved accounts
     /// come, and how each stands.
     Henchmen,
+    /// More's, in the call's row of buttons: those a narrow call leaves no
+    /// room for.
+    More,
 }
 
 /// What's done to the call, or in it.
@@ -367,6 +371,8 @@ pub enum Event {
     HenchRow(String),
     /// In its menu: Edit Profile for this saved account.
     HenchEdit(String),
+    /// A button of the call's pressed in More's list, which goes.
+    FromMore(Box<Event>),
     /// Something done on the Discord stage the call is on.
     Stage(stage_channel::StageEvent),
     /// Something done in the Activities menu.
@@ -395,6 +401,9 @@ pub enum Event {
     StreamMenuAt(String, iced::Point),
     /// A tile shown large, by its place, or none.
     Focus(Option<usize>),
+    /// The tile showing this was pressed: the one at the place goes large,
+    /// or none; a second press soon after takes it full screen.
+    Tile(String, Option<usize>),
     Full(bool),
     /// The call over the whole screen, or back.
     Theatre(bool),
@@ -549,6 +558,13 @@ pub enum Event {
     PopOut(String),
     PopIn(iced::window::Id),
     PopoutOnTop(iced::window::Id, bool),
+    /// A popped out window over its whole screen, or back.
+    PopoutFull(iced::window::Id, bool),
+    /// The part of a flight over the whole screen by this number is over;
+    /// it begins to move; where its window is on the screen ([`flight`]).
+    Flight(u32),
+    FlightThere,
+    FlightPlaced(u32, Option<crate::ScreenPlace>),
     /// The corner picture begins to follow the pointer that holds it, and
     /// is let go, dragged or only clicked.
     Carried,
@@ -790,7 +806,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::StopWatching(user) => Action::Voice(Command::StopWatching(user)),
         Event::Focus(place) => {
-            crate::call::stage::focus_tile(app, place);
+            // Beside the tiles, where the first press of a double click had
+            // one.
+            if place.is_some() || !stage::pressed_twice(app, None) {
+                stage::focus_tile(app, place);
+            }
+            return Task::none();
+        }
+        Event::Tile(tile, to) => {
+            stage::press_tile(app, tile, to);
             return Task::none();
         }
         Event::Full(full) => {
@@ -801,6 +825,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     .map(|user| Focus::Stream(user.to_owned()))
                     .filter(|focus| crate::call::stage::staged(app).slot(focus).is_some());
                 app.call.focus = watched;
+            }
+            if app.call.full && !full {
+                stage::spend_click(app);
             }
             app.call.full = full && app.call.focus.is_some();
             crate::call::stage::wake_controls(app);
@@ -868,6 +895,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::none();
         }
         Event::Open(popup) => return crate::call::popups::open_popup(app, popup),
+        Event::FromMore(event) => {
+            crate::call::popups::close_popup(app);
+            return update(app, *event);
+        }
         Event::Effects => {
             let at = app.pressed.get();
             return crate::picker::open_picker(
@@ -1240,6 +1271,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::batch([back, popout::pop_in(app, id)]);
         }
         Event::PopoutOnTop(id, on) => return popout::stay_on_top(app, id, on),
+        Event::PopoutFull(id, on) => {
+            popout::fill(app, id, on);
+            return Task::none();
+        }
+        Event::Flight(step) => return flight::done(app, step),
+        Event::FlightThere => return flight::there(),
+        Event::FlightPlaced(step, place) => return flight::placed(app, step, place),
         // Only the view it asks for: its title goes while it's dragged.
         Event::Carried => return Task::none(),
         Event::Dropped => {
@@ -1708,83 +1746,19 @@ pub fn toggle_on_join(app: &mut App, deafen: bool) {
     play(app, sound);
 }
 
-/// When what the screen shows next starts coming in: once the desktop has
-/// changed the window's size, unless it keeps it, so that isn't seen.
-fn softly(kept: bool) -> std::time::Instant {
-    let waits = if kept { 0 } else { 90 };
-    crate::widgets::motion::moment() + std::time::Duration::from_millis(waits)
-}
-
-/// The call full screen, which grows softly over the whole screen and
-/// fades as it goes.
-pub fn over_screen<'a>(
-    app: &'a App,
-    screen: impl Into<iced::Element<'a, Message>>,
-) -> iced::Element<'a, Message> {
-    use crate::widgets::{come, ghost};
-    let since = Some(&app.call.screen_since);
-    let screen = come::enters(screen, since, come::How::Grow(0.95));
-    ghost::leaves(screen, "call-screen", 0, 0, ghost::Leave::Fade)
-}
-
 /// The large tile full screen takes the whole screen: the window goes
 /// full screen as it shows and back as it goes, by whichever path (the
-/// button, a double click, Escape, the tile or the call gone). A window
-/// the desktop made full screen before stays so. Run after every update;
-/// it asks nothing while neither changed.
+/// button, a double click, Escape, the tile or the call gone), in one move
+/// from the tile's place and back ([`flight`]). A window the desktop made
+/// full screen before stays so. Run after every update; it asks nothing
+/// while neither changed.
 pub fn fit_screen(app: &mut App) -> Task<Message> {
-    use iced::window;
-    let window = app.shell.window;
     // Leaving the channel's call for another view leaves its full screen.
-    if app.call.theatre && !crate::call::stage::theatre_shown(app) {
+    if app.call.theatre && !stage::theatre_meant(app) {
         app.call.theatre = false;
         app.call.theatre_chat = false;
     }
-    let wanted = (crate::call::stage::full_shown(app) || crate::call::stage::theatre_shown(app))
-        .then_some(window)
-        .flatten();
-    match (app.call.screen, wanted) {
-        (Some((made, _)), Some(id)) if made == id => Task::none(),
-        (None, None) => Task::none(),
-        (_, Some(id)) => {
-            let already = app.shell.full_screen;
-            app.call.screen = Some((id, already));
-            app.call.screen_since.set(Some(softly(already)));
-            // Over the taskbar: kept on top while it has the keys (see
-            // `App::shell_event`), so the taskbar can't draw into it.
-            let on_top = window::set_level(id, window::Level::AlwaysOnTop);
-            app.call.screen_maximized = !already && app.shell.maximized;
-            if already {
-                return on_top;
-            }
-            // A maximized window without the desktop's title bar keeps to
-            // the room the taskbar leaves: it's restored first.
-            let full = window::set_mode(id, window::Mode::Fullscreen).chain(on_top);
-            if app.call.screen_maximized {
-                window::maximize(id, false).chain(full)
-            } else {
-                full
-            }
-        }
-        (Some((made, already)), None) => {
-            app.call.screen = None;
-            app.call.screen_back.set(Some(softly(already)));
-            let maximized = std::mem::take(&mut app.call.screen_maximized);
-            if window != Some(made) {
-                return Task::none();
-            }
-            let level = window::set_level(made, window::Level::Normal);
-            if already {
-                return level;
-            }
-            let windowed = level.chain(window::set_mode(made, window::Mode::Windowed));
-            if maximized {
-                windowed.chain(window::maximize(made, true))
-            } else {
-                windowed
-            }
-        }
-    }
+    flight::follow(app)
 }
 
 /// Noise suppression off, or back on to the kind last used before Off

@@ -268,3 +268,29 @@ fn a_dm_carried_onto_another_makes_a_folder_that_moves_as_the_rails() {
     set_phoenix(false);
     assert!(!went.is_empty(), "they go into it");
 }
+
+/// Several DMs picked and dragged go together, whether the drop or the
+/// click elsewhere that ends the picking comes first.
+#[test]
+fn dms_picked_go_together_whichever_message_comes_first() {
+    use crate::rail::Event::Elsewhere;
+    for elsewhere_first in [true, false] {
+        let (mut app, _folder, dms) = dm_home();
+        let _ = app.sync();
+        app.sidebar.dm_picked = vec![dms[0].clone(), dms[2].clone()];
+        let _ = app.update(Message::Arrange(Drag::TakeDm(dms[0].clone())));
+        let onto = DmTarget::Room(dms[1].clone());
+        let _ = app.update(Message::Arrange(Drag::OntoDm(onto, true)));
+        if elsewhere_first {
+            let _ = app.update(Message::Rail(Elsewhere));
+            assert_eq!(app.sidebar.dm_picked.len(), 2, "a drag is on");
+        }
+        let _ = app.update(Message::Arrange(Drag::Drop));
+        let _ = app.update(Message::Rail(Elsewhere));
+        let mut together = app.client.state().dm_folders[0].rooms.clone();
+        let mut wanted = dms[..3].to_vec();
+        together.sort();
+        wanted.sort();
+        assert_eq!(together, wanted, "{elsewhere_first}");
+    }
+}

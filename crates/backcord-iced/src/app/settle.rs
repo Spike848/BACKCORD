@@ -255,6 +255,7 @@ impl App {
         crate::compose_extras::place_sync(self);
         // Someone's volume moved as their menu went is kept.
         crate::call::popups::person::keep_left_volume(self);
+        crate::call::popups::follow_more(self);
         // A sync may close a screen the core closed, whose close asks
         // more; a few passes are enough for any chain the screens make.
         for _ in 0..PASSES {

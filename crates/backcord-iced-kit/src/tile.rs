@@ -17,7 +17,7 @@ use crate::{
     fonts::BOLD,
     icons::Icon,
     style::rounded,
-    widgets::{Above, Hover, parts, press::key_button},
+    widgets::{Above, Hover, flight, parts, press::key_button},
 };
 
 /// The dark glass of a tile's chip and buttons over video (`#000000a6`).
@@ -368,7 +368,7 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
                     .align_y(Alignment::End),
             );
         }
-        let face = container(stack![tile.content, Above::new(over, 0.0)])
+        let face = container(stack![tile.content, Above::new(flight::extra(over), 0.0)])
             .id(iced::widget::Id::new(TILE))
             .width(width)
             .height(height)

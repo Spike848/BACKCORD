@@ -410,7 +410,7 @@ impl Application {
     }
 
     /// Whether a Discord voice channel is a stage.
-    fn is_stage(&self, room: &str) -> bool {
+    pub(in crate::application) fn is_stage(&self, room: &str) -> bool {
         #[cfg(feature = "discord")]
         if let Some((server, Some(id), _)) = self.discord_place(room) {
             return server

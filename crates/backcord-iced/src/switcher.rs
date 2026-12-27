@@ -245,7 +245,7 @@ impl Quick {
             }
             Event::Join(room) => {
                 cx.dispatch(Action::CloseSwitcher);
-                cx.dispatch(Action::RequestJoinVoice(room));
+                cx.dispatch(Action::JoinAndShow(room));
                 cx.request(Request::Focus(Focus::Default));
             }
             Event::Close => {

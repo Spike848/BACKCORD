@@ -1014,6 +1014,9 @@ pub enum Live {
         id: u64,
         methods: Vec<mfa::Method>,
     },
+    /// The request a prompt of [`Live::MfaRequired`] was for was given up:
+    /// nothing waits on it any more.
+    MfaGone(u64),
     /// A server's settings changed, as GUILD_UPDATE gives them, for its
     /// settings' pages while they're open.
     ServerSettings {

@@ -134,6 +134,7 @@ pub fn guard(state: &AppState, action: Action) -> [Option<Action>; 3] {
             | Action::React { .. }
             | Action::SuperReact { .. }
             | Action::RequestJoinVoice(_)
+            | Action::JoinAndShow(_)
             | Action::StartVideoCall(_)
     ) || ANSWERING.get()
     {
@@ -174,7 +175,9 @@ pub fn guard(state: &AppState, action: Action) -> [Option<Action>; 3] {
         }
         // The header's call buttons, which ask nothing of their own: only
         // a call that starts, ringing the others, not one joined.
-        Action::RequestJoinVoice(ref room) | Action::StartVideoCall(ref room)
+        Action::RequestJoinVoice(ref room)
+        | Action::JoinAndShow(ref room)
+        | Action::StartVideoCall(ref room)
             if config.confirm_calls
                 && state
                     .rooms

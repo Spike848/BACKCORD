@@ -11,6 +11,14 @@ pub struct Picked {
     pub user: String,
 }
 
+/// What moving several people to one voice channel does.
+pub struct GroupMove {
+    /// One for each who goes.
+    pub moves: Vec<Action>,
+    /// The names of those who may not go there.
+    pub refused: Vec<String>,
+}
+
 /// What a menu of several people offers, of what each one's own offers:
 /// what acts on each the same, and none of what's about one person (their
 /// profile, a message or a call, a note, a nickname, their roles, an ID).
@@ -148,11 +156,62 @@ impl Application {
     /// Moves everyone picked to the voice channel `to`, each as their own
     /// menu's Move to would.
     pub fn move_picked(&self, to: &str) -> Vec<Action> {
-        self.state
-            .picked
-            .iter()
-            .filter_map(|pick| self.move_to(&pick.place, &pick.user, to))
-            .collect()
+        self.move_group(&self.state.picked, to).moves
+    }
+
+    /// Someone picked where they are now: where they were picked, or the
+    /// voice channel of that server they went to since.
+    pub fn picked_now(&self, pick: &Picked) -> Picked {
+        if self.voice_person(&pick.place, &pick.user).is_some() {
+            return pick.clone();
+        }
+        let server = self.pick_server(&pick.place);
+        let went = self.state.rooms.iter().find(|room| {
+            room.voice
+                && room.people.iter().any(|person| person.id == pick.user)
+                && server.is_some()
+                && self.pick_server(&room.id) == server
+        });
+        Picked {
+            place: went.map_or_else(|| pick.place.clone(), |room| room.id.clone()),
+            user: pick.user.clone(),
+        }
+    }
+
+    /// The voice channels at least one of `group` may be moved to, by room
+    /// id and name: where they may be dropped, dragged together.
+    pub fn group_move_targets(&self, group: &[Picked]) -> Vec<(String, String)> {
+        let mut targets = Vec::new();
+        for pick in group {
+            let now = self.picked_now(pick);
+            for target in self.move_targets(&now.place, &now.user) {
+                if !targets.contains(&target) {
+                    targets.push(target);
+                }
+            }
+        }
+        targets
+    }
+
+    /// Moves `group` to the voice channel `to`, from wherever each is now:
+    /// those there already stay, those who left voice are passed over, and
+    /// those who may not go are named.
+    pub fn move_group(&self, group: &[Picked], to: &str) -> GroupMove {
+        let mut going = GroupMove {
+            moves: Vec::new(),
+            refused: Vec::new(),
+        };
+        for pick in group {
+            let now = self.picked_now(pick);
+            if now.place == to || self.voice_person(&now.place, &now.user).is_none() {
+                continue;
+            }
+            match self.move_to(&now.place, &now.user, to) {
+                Some(action) => going.moves.push(action),
+                None => going.refused.push(self.picked_name(&now)),
+            }
+        }
+        going
     }
 
     /// The name a dialog gives someone picked.
@@ -342,5 +401,71 @@ mod tests {
             app.move_picked("discord:10:14").is_empty(),
             "Vault is closed"
         );
+    }
+
+    /// Someone in the voice channel `room`, as Discord said since.
+    fn arrives(app: &mut Application, room: &str, user: &str, name: &str) {
+        for listed in &mut app.state.rooms {
+            let listed = std::sync::Arc::make_mut(listed);
+            listed.people.retain(|person| person.id != user);
+            if listed.id == room {
+                listed.people.push(crate::chat::VoicePerson {
+                    id: user.into(),
+                    name: name.into(),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    /// Who `moves` moves, and from where.
+    fn moved(moves: &[Action]) -> Vec<(&str, &str)> {
+        moves
+            .iter()
+            .filter_map(|action| match action {
+                Action::ChangeMember { place, user, .. } => Some((place.as_str(), user.as_str())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Picked in different channels, all go to one: who is there stays, who
+    /// may not go is named, and who went elsewhere since is found there.
+    #[test]
+    fn a_group_goes_from_wherever_each_is_and_names_who_may_not() {
+        const DEN: &str = "discord:10:13";
+        const VAULT: &str = "discord:10:14";
+        let mut app = server(&["30"]);
+        arrives(&mut app, LOUNGE, "3", "Cara");
+        arrives(&mut app, DEN, "7", "Hal");
+        for (place, user) in [(LOUNGE, "4"), (LOUNGE, "3"), (DEN, "7")] {
+            pick(&mut app, place, user);
+        }
+        let group = app.state.picked.clone();
+        let mut targets: Vec<String> = app
+            .group_move_targets(&group)
+            .into_iter()
+            .map(|(room, _)| room)
+            .collect();
+        targets.sort();
+        assert_eq!(targets, [LOUNGE, DEN, VAULT], "where any may go");
+        // Hal is in Den already.
+        let going = app.move_group(&group, DEN);
+        assert_eq!(moved(&going.moves), [(LOUNGE, "4"), (LOUNGE, "3")]);
+        assert!(going.refused.is_empty(), "{:?}", going.refused);
+        // Vault takes Cara alone.
+        let going = app.move_group(&group, VAULT);
+        assert_eq!(moved(&going.moves), [(LOUNGE, "3")]);
+        assert_eq!(going.refused, ["Dave", "Hal"]);
+        // Cara went to Den since she was picked.
+        arrives(&mut app, DEN, "3", "Cara");
+        let going = app.move_group(&group, LOUNGE);
+        assert_eq!(moved(&going.moves), [(DEN, "3"), (DEN, "7")]);
+        assert!(going.refused.is_empty(), "{:?}", going.refused);
+        // Hal left voice: no channel is closed to them, they're in none.
+        arrives(&mut app, "", "7", "Hal");
+        let going = app.move_group(&group, VAULT);
+        assert_eq!(moved(&going.moves), [(DEN, "3")]);
+        assert_eq!(going.refused, ["Dave"]);
     }
 }

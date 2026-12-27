@@ -42,6 +42,8 @@ mod activity_window;
 #[cfg(all(windows, feature = "desktop"))]
 mod captcha_window;
 #[cfg(all(windows, feature = "desktop"))]
+mod full_screen;
+#[cfg(all(windows, feature = "desktop"))]
 mod jump_list;
 #[cfg(all(windows, feature = "desktop"))]
 mod overlay_window;

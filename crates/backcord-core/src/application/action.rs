@@ -234,8 +234,12 @@ pub enum Action {
     /// Delete several messages picked together without asking first, as
     /// Shift does: those this account may delete, paced.
     DeleteManyNow(Vec<String>),
-    /// Stop the paced bulk actions going on and waiting.
-    StopPaced,
+    /// Stop the paced bulk actions going on and waiting: people's moves, or
+    /// with any other kind all the others.
+    StopPaced(crate::chat::PacedKind),
+    /// Several people are about to be moved together: the notice of the
+    /// moves before goes, and these names, of those who may not go, show.
+    GroupMove(Vec<String>),
     /// Vote for these answers of a Discord message's poll, by item, in
     /// place of this account's vote; none takes it back.
     Vote {
@@ -544,6 +548,9 @@ pub enum Action {
     LogoutKeeping,
     Preview,
     RequestJoinVoice(String),
+    /// Join voice pressed elsewhere than in the channel list: a stage shows
+    /// as it's joined, any other call leaves what's on screen.
+    JoinAndShow(String),
     /// Join a voice channel without the join sound this time: Join
     /// Without Entrance Sound.
     JoinVoiceQuietly(String),

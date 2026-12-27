@@ -414,6 +414,65 @@ impl backcord_iced::Desktop for Shell {
         cfg!(windows)
     }
 
+    #[cfg(windows)]
+    fn double_click_time(&self) -> std::time::Duration {
+        // SAFETY: only reads the mouse's setting.
+        let millis =
+            unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
+        std::time::Duration::from_millis(millis.into())
+    }
+
+    fn covers_screens(&self) -> bool {
+        cfg!(windows)
+    }
+
+    fn screen_place(
+        &self,
+        window: &dyn backcord_iced::Window,
+    ) -> Option<backcord_iced::ScreenPlace> {
+        #[cfg(windows)]
+        {
+            crate::full_screen::place(win32(window)?)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            None
+        }
+    }
+
+    fn cover_screen(&self, window: &dyn backcord_iced::Window, softly: bool) {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            crate::full_screen::cover(window, softly);
+        }
+        #[cfg(not(windows))]
+        let _ = (window, softly);
+    }
+
+    fn leave_screen(&self, window: &dyn backcord_iced::Window, softly: bool) {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            crate::full_screen::leave(window, softly);
+        }
+        #[cfg(not(windows))]
+        let _ = (window, softly);
+    }
+
+    fn uncover_screen(&self, window: &dyn backcord_iced::Window) {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            crate::full_screen::uncover(window);
+        }
+        #[cfg(not(windows))]
+        let _ = window;
+    }
+
+    fn lift_curtain(&self) {
+        #[cfg(windows)]
+        crate::full_screen::lift();
+    }
+
     fn fit_window(&self, window: &dyn backcord_iced::Window) {
         #[cfg(windows)]
         if let Some(window) = win32(window) {

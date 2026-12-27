@@ -450,6 +450,24 @@ pub struct Shared {
     unsaid: Mutex<Option<u64>>,
     /// Whether no window of BACKCORD's can be seen, so frames redraw none.
     unseen: AtomicBool,
+    /// How many hold the sources at the size they're made at, whatever
+    /// they're drawn at ([`Shared::hold`]).
+    held: AtomicUsize,
+}
+
+/// Holds the sources' sizes until it's dropped ([`Shared::hold`]).
+pub(crate) struct Held(Arc<Shared>);
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Held")
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.held.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// The videos a window drew last.
@@ -696,11 +714,28 @@ impl Shared {
             .map_or((1.0, (0.0, 0.0)), |newest| (newest.level, newest.pan))
     }
 
+    /// Sources stay made at the size they are, while a video goes over the
+    /// whole screen or back: they're asked for at another once it's there,
+    /// or gone with its window, as what's returned is dropped.
+    pub(crate) fn hold(self: &Arc<Self>) -> Held {
+        self.held.fetch_add(1, Ordering::Relaxed);
+        Held(self.clone())
+    }
+
+    /// Whether anything holds them.
+    #[cfg(test)]
+    pub(crate) fn holding(&self) -> bool {
+        self.held.load(Ordering::Relaxed) > 0
+    }
+
     /// The window shows the frames of the mapped source `key` at `size`
     /// (its tile, in the window's pixels), larger than they come too where
     /// `grow`, or as they come (None); its worker makes them so. Popped
     /// out too, they're made at the size [`Sources::sizes`] has.
     fn show_at(&self, key: &str, size: Option<(u32, u32)>, grow: bool) {
+        if self.held.load(Ordering::Relaxed) > 0 {
+            return;
+        }
         let sources = self.sources.lock().expect("video sources");
         if let Some((_, frames)) = sources.mapped.iter().find(|(id, _)| id == key) {
             let size = size.map(|own| {

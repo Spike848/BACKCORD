@@ -43,7 +43,8 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Me
         update_banner(ctx),
         view_as_banner(ctx),
         notice_banner(ctx),
-        paced_banner(ctx),
+        paced_banner(ctx, ctx.state.paced_moves.as_ref()),
+        paced_banner(ctx, ctx.state.paced.as_ref()),
         spot_banner(ctx),
         crate::sysplus_safe::banner(ctx),
     ]
@@ -559,10 +560,14 @@ pub fn required_action(app: &mut crate::app::App, required: Required) -> iced::T
     iced::Task::batch([opened, app.sync()])
 }
 
-/// While a bulk action on many picked goes, how far it is, with Stop.
-pub fn paced_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+/// While a bulk action on many picked goes, how far it is, with its own
+/// Stop: people's moves go beside the others.
+fn paced_banner<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    run: Option<&backcord_core::application::PacedRun>,
+) -> Option<Element<'a, Message>> {
     use backcord_core::chat::PacedKind;
-    let run = ctx.state.paced.as_ref()?;
+    let run = run?;
     let gone = run.done + run.failed;
     let counts = [gone.to_string(), run.total.to_string()];
     let words = backcord_iced_kit::i18n::tf(
@@ -578,7 +583,7 @@ pub fn paced_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>
         ctx.look.theme,
         backcord_iced_kit::i18n::tr("Stop"),
         Kind::Ghost,
-        Some(Message::StopPaced),
+        Some(Message::StopPaced(run.kind)),
     )
     .small();
     Some(line(ctx, Icon::Clock, words, [stop.into()]))

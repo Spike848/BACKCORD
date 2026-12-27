@@ -8,7 +8,7 @@ The call's views and what they do are in `call/`.
   be joined; with Call Timer on, how long its call has gone on too
   (`dock::call_clock`). A click on the channel in the sidebar joins it without
   showing it, as Discord's client does; a second click, or the dock's
-  channel line, shows the call.
+  channel line, shows the call. A stage's view opens at once.
 - The stage (`call/stage/`; `layout.rs` places the tiles with no window
   in it)
   lays the tiles out as Discord Phoenix's even grid: every tile, a
@@ -125,7 +125,10 @@ The call's views and what they do are in `call/`.
   watched or shared, or a tile is under the pointer. With no tile under it,
   the window is built again only when what the tiles draw of them changed
   (`call::details::seconds`).
-  A double click goes full screen too, the stage over the whole window and the window
+  A double click on any tile takes it full screen, large or in the grid: the
+  first press acts at once, and a second within the system's double-click
+  time, on the same tile or at the same spot, takes the first's tile full
+  screen (`stage::press_tile`), a third there doing nothing. That's the stage over the whole window and the window
   full screen on the desktop until Escape, the button, a double click, or
   the tile or the call going (`call::fit_screen`, after every update): the
   next tile made large isn't full screen, but for the stream Watch Stream
@@ -134,10 +137,21 @@ The call's views and what they do are in `call/`.
   window the desktop had full screen already stays so after. Closed to
   the tray meanwhile, the tile is back in the call and the next window
   opens as a window; brought forward while full screen, it stays so. With
-  Phoenix animations on it grows softly from 95% of the screen, fading in
-  over 420 ms, once the desktop has changed the window (`come::How::Grow`,
-  `call::over_screen`); it fades as it goes, and the conversation comes
-  back from 98% the same way. The call full screen, below, does the same. A
+  Phoenix animations on, and Reduce motion off, it goes there in one move
+  (`call/flight.rs`, kit `widgets/flight.rs`): the window is drawn once more
+  and that drawing kept; the window takes the screen, the drawing and the
+  tile staying where they were on it; once two frames came at that size the
+  tile grows from its place in 260 ms, eased out, its picture whole and never
+  stretched, its corners going square, the rest fading to black. Going back
+  it shrinks to its place over black, then the window goes back, then the
+  rest comes back in 140 ms. Turned midway, it goes back from where it is.
+  No video is asked for at another size until it's over
+  (`flight::holds`, `video::Shared::hold`), a part whose frame or window
+  doesn't come is over after 900 ms, and at rest nothing asks for a frame.
+  On Windows a maximized window takes its monitor in one jump, not restored
+  first, and a still picture of the monitor covers the few frames about each
+  jump (`src/full_screen.rs`), but where BACKCORD is left out of captures.
+  The call full screen, below, and a video popped out do the same. A
   right click opens the person's voice menu.
 - How the tiles move, as Discord's Phoenix client (kit
   `widgets/tile_motion.rs`): a camera whose first frame hasn't come is a
@@ -209,19 +223,27 @@ The call's views and what they do are in `call/`.
   its topic, or that nobody started it, and what this account may do there,
   its topic and End Stage's question in dialogs (`server_dialogs/stage.rs`);
   the tiles are its speakers, and a grid under them its audience, raised
-  hands first, with Invite to Speak for a moderator, who moves a speaker to
-  the audience from their menu. Over that grid its count, the requests to
-  speak waiting (a moderator's button that lists them,
+  hands first, in one page that scrolls (`stage_channel::page`): the tiles
+  take 45 to 60% of it (`tiles_tall`), nothing while nobody speaks. Each
+  listener is a 52 px avatar with its decoration, both playing, and their
+  name under it; a moderator's Invite to Speak is a round button on the
+  avatar's corner under the pointer or with the keys, and in their menu,
+  where a speaker is moved to the audience. Over the grid its count, the
+  requests to speak waiting (a moderator's button that lists them,
   `Call::stage_requests`), Search audience (`Call::audience_search`)
   and a moderator's Allow requests to speak from @everyone; the first time
-  in an audience, Welcome to Stages! in its place until Got it!
-  (`stage_welcomed` in `layout.json`). Only the faces near those in view
-  are built (`faces_near`) and have their pictures asked for
+  in an audience, Welcome to Stages! is a card over it until Got it!
+  (`stage_welcomed` in `layout.json`). What's over the grid goes on one to
+  three lines as its words measure, the search never under 120 px
+  (`stage_channel::head_lines`). The bar never cuts its words
+  (`stage_channel::form`): its buttons are words, then icons, then on a line
+  under them. Only the faces near those in view
+  are built (`Grid::near`) and have their pictures asked for
   (`audience_near`; the core asks by itself for a call's first 150 alone,
   `CALL_PICTURES`), as thousands may listen; the grid tells where it's
   scrolled only as it nears their end (`NearEnd`), and starts anew once it
-  was out of view. The stage's size
-  leaves them their room (`stage_channel::height`). See
+  was out of view; the tiles tell while they scroll away (`TilesSeen`), for
+  the cameras in sight. See
   [stages](../discord/voice.md#stages).
 - The controls under the stage, in this order: mute and
   deafen (each with its device menu), the camera (its menu, from this button
@@ -233,9 +255,12 @@ The call's views and what they do are in `call/`.
   frame whole, scaled down and back up, before its preview and the
   encoder, so viewers see it hidden while the stream goes on; amber with
   "Stream blurred" while on, off each time sharing starts), and leave.
-  A narrow stage takes them in (`call_controls`): the blur button its
-  glyph alone and the buttons closer, then the red ones round, then the
-  full-screen button at the right gone.
+  A narrow stage takes them in (`call/stage/buttons.rs`, `Fit`): the blur
+  button its glyph alone and the buttons closer, then Stop Watching round,
+  then all of them smaller (44 px), then the full-screen button at the right
+  and the less used ones behind More, a list over it (`Popup::More`), which
+  closes once they all fit or the call no longer shows (`popups::follow_more`). The
+  button that leaves keeps its 76 by 52 px at every width.
   Over the call full screen (the theatre and the large tile alike) the
   same blur button, leave and exit sit at the bottom right, and the
   Dynamic Island hides, so nothing covers the stream's top.
@@ -471,7 +496,11 @@ The call's views and what they do are in `call/`.
   in sight and shows it larger: one size for both. Under the
   pointer it shows the name, Stay on Top, which floats it above other apps'
   windows (`window::set_level`, AlwaysOnTop) and then reads Remove From
-  Top, and Return to BACKCORD. Its close button, Return, the stream ending
+  Top, Full screen, and Return to BACKCORD. Full screen, or a double click,
+  takes it over the whole screen as the large tile goes, until the button, a
+  double click or Escape (`Event::PopoutFull`); what's behind it is the
+  desktop, so black is there at once. There it's over other apps only while
+  it's in front, or with Stay on Top, and Escape is for the one in front. Its close button, Return, the stream ending
   or no longer watched, the camera going off or the call ending close it
   and the video is the call's tile alone again. As many can be out as there
   are videos, each in its own window; popping out one already out brings its
