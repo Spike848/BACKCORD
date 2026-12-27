@@ -253,3 +253,69 @@ fn local_roles_and_the_channel_preview_show_where_they_should() {
         "not the open channel"
     );
 }
+
+/// Undo Moderation Actions: once Discord took a role away, the bar says it
+/// with Undo for a while and the server's menu keeps it; undone, both go.
+#[test]
+fn the_bar_and_the_servers_menu_undo_what_was_done() {
+    use backcord_core::chat::{Command, DiscordCommand, MemberChange, PacedStep};
+    use channel_extras::Event as Extras;
+
+    let role = |add| MemberChange::Role {
+        role: "20".into(),
+        add,
+    };
+    let step = |add| PacedStep::Member {
+        server: "discord:10".into(),
+        user: "4".into(),
+        change: role(add),
+    };
+    let take = |app: &mut App| {
+        app.client.dispatch(Action::ChangeMember {
+            place: "discord:10".into(),
+            user: "4".into(),
+            change: role(false),
+        });
+        app.client.apply(CoreEvent::ChangesMade {
+            went: vec![step(false)],
+            failed: vec![],
+        });
+        let _ = app.sync();
+    };
+    let (mut app, _folder) = preview();
+    crate::tests::install_fonts();
+    app.client.app = backcord_core::application::member_server(&["30"]);
+    // The workspace shows, as while previewing, not the sign-in screen.
+    app.client.app.state.preview = true;
+    take(&mut app);
+    assert!(!shows(&app, "Dave: role Crew taken away"), "off");
+
+    set(&mut app, Setting::On(ChannelExtras::ModUndo, true));
+    take(&mut app);
+    assert!(shows(&app, "Dave: role Crew taken away"));
+    let rows = channel_extras::place_rows(&app, "discord:10", true);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].label, "Undo: Dave: role Crew taken away");
+    super::interact(&mut app, |ui| {
+        ui.click("Undo").expect("the bar's button");
+    });
+    let given = app.client.sent.iter().any(|command| {
+        matches!(command, Command::Discord(DiscordCommand::Paced { steps, .. })
+            if *steps == [step(true)])
+    });
+    assert!(given, "the role goes back");
+    assert!(!shows(&app, "Dave: role Crew taken away"));
+    assert!(channel_extras::place_rows(&app, "discord:10", true).is_empty());
+
+    // Its time over, or closed, the menu still has it.
+    take(&mut app);
+    let id = app.client.app.last_mod_done(None).expect("one more").id;
+    let gone = crate::mod_undo::Event::Gone(id);
+    let _ = app.update(Message::ChannelExtras(Extras::ModUndo(gone)));
+    assert!(!shows(&app, "Dave: role Crew taken away"));
+    let key = channel_extras::place_rows(&app, "discord:10", true)[0]
+        .key
+        .clone();
+    let _ = channel_extras::menu_act(&mut app, &key, Task::none());
+    assert!(app.client.app.last_mod_done(None).is_none());
+}

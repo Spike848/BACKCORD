@@ -548,6 +548,38 @@ fn a_reset_is_undone_from_advanced_but_not_under_the_lock() {
     assert_eq!(stored(&folder)["ui_rail_right"], serde_json::json!(true));
 }
 
+/// Check the copies says under each what it brings back, and restores none.
+#[test]
+fn the_copies_are_checked_from_advanced() {
+    use crate::settings::backup::{self, copies};
+    let (mut app, folder) = preview();
+    crate::layout::store(folder.path(), "zoom", 1.25);
+    copies::before_reset(folder.path());
+    copies::finish();
+    open(&mut app, Section::Advanced);
+    assert!(!shows(&app, "Check the copies"), "none listed yet");
+    let event = |event| Message::Settings(Event::Backup(event));
+    let kept = copies::list(folder.path());
+    let _ = app.update(event(backup::Event::Listed(kept)));
+    interact(&mut app, |ui| {
+        ui.click("Check the copies").expect("Check the copies");
+    });
+    assert!(shows(&app, "Checking the copies…"));
+    let mut checks = copies::check_all(folder.path());
+    assert_eq!(checks.len(), 1);
+    let Ok(checked) = &mut checks[0].1 else {
+        panic!("it opens: {checks:?}");
+    };
+    checked.settings = 214;
+    checked.missing = 2;
+    checked.unread = vec!["Compact".into()];
+    let _ = app.update(event(backup::Event::Checked(checks)));
+    let found =
+        "Opens: 214 settings · Not read any more: Compact · 2 pictures or sounds are missing";
+    assert!(shows(&app, found));
+    assert!(shows(&app, "Check the copies"));
+}
+
 /// Settings' sections fold: a page's under its heading, up to the next
 /// heading, and the column's groups under their names. What's folded is
 /// kept in layout.json, and a search shows every section open.
@@ -638,13 +670,21 @@ fn storage_counts_when_asked_and_asks_before_deleting() {
         )
     };
     assert!(shows(&app, "STORAGE"));
-    assert!(!shows(&app, "Log and crash reports"));
+    assert!(!shows(&app, "Log, crash and hang reports"));
     let task = app.update(said(Storage::Count));
     assert!(shows(&app, "Counting…"));
+    // The kinds of pictures come after the sizes; one read before the last
+    // says nothing.
+    let kinds = backcord_core::media_cache::Kinds::default();
+    let read = |app: &App| app.win.settings.get().expect("open").storage.kinds;
     super::bring(&mut app, task, counted);
-    assert!(shows(&app, "Log and crash reports"));
+    let _ = app.update(said(Storage::Kinds(0, kinds)));
+    assert_eq!(read(&app), None);
+    let _ = app.update(said(Storage::Kinds(1, kinds)));
+    assert_eq!(read(&app), Some(kinds));
+    assert!(shows(&app, "Log, crash and hang reports"));
     assert!(shows(&app, "Count again"));
-    let question = "Delete the crash reports? They don't come back, and they help find out why BACKCORD closed.";
+    let question = "Delete the crash and hang reports? They don't come back, and they help find out why BACKCORD closed or stopped answering.";
     assert!(!shows(&app, question));
     let _ = app.update(said(Storage::Ask(Part::Logs)));
     assert!(shows(&app, question));
@@ -653,6 +693,7 @@ fn storage_counts_when_asked_and_asks_before_deleting() {
     assert!(!shows(&app, question));
     let task = app.update(said(Storage::Clean(Part::Logs)));
     super::bring(&mut app, task, counted);
+    assert_eq!(read(&app), Some(kinds), "another part's Clean keeps them");
     assert!(!report.exists());
     assert!(folder.path().join("kept.json").exists());
 }

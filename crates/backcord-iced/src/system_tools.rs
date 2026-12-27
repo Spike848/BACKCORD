@@ -341,6 +341,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Tick => Task::none(),
         Event::TotpAdd => {
             let prefs = &mut app.layout.prefs;
+            let there = prefs.mq11_text.get_mut(plugins::TOTP_KEYS);
+            if !crate::layout::reads(app.client.root(), plugins::TOTP_KEYS, there) {
+                say(prefs, TOTP_SAID, tr(crate::layout::SEALED).to_owned());
+                return app.sync();
+            }
             let name = plugins::text_of(prefs, plugins::TOTP_NAME).to_owned();
             let secret = plugins::text_of(prefs, plugins::TOTP_SECRET).to_owned();
             match authenticator::Key::new(&name, &secret) {

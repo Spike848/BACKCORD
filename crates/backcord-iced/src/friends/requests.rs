@@ -302,7 +302,14 @@ pub(super) fn request_item<'a>(
     // Discord's round buttons: accept and ignore a request sent to this
     // account, cancel one it sent.
     let round = |icon, ink, label: &'static str, message: Message| {
-        let face = button(ctx.look.glyph(icon, 20, ink).boxed(36))
+        let glyph = ctx.look.glyph(icon, 20, ink);
+        // The request goes with its X.
+        let glyph = if icon == Icon::X {
+            glyph.exact()
+        } else {
+            glyph
+        };
+        let face = button(glyph.boxed(36))
             .padding(0)
             .width(36)
             .height(36)

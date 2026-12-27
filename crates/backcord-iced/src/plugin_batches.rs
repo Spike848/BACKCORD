@@ -39,6 +39,7 @@ macro_rules! plugin_batches {
                 InspectTools inspect_tools_page [inspect_tools] inspect_tools_extra mq5_on mq5_text,
                 CallExtras call_extras_page [call_extras] call_extras_extra mq6_on mq6_text,
                 SoundExtras sound_extras_page [sound_extras] sound_extras_extra mq7_on mq7_text,
+                AlertExtras alert_extras_page [alert_extras] alert_extras_extra ma1_on ma1_text,
                 ChannelExtras channel_extras_page [channel_extras] channel_extras_extra mq8b_on mq8b_text,
                 AutomationExtras automation_extras_page [automation_extras] automation_extras_extra mq9_on mq9_text,
                 LookExtras look_extras_page [look_extras] look_extras_extra mq10_on mq10_text,
@@ -48,6 +49,9 @@ macro_rules! plugin_batches {
                 FunExtras fun_extras_page [fun_extras] fun_extras_extra mr3_on mr3_text,
                 DeveloperTools developer_tools_page [developer_tools] developer_tools_extra mr5_on mr5_text,
                 OutsideWindow outside_window_page [outside_window] outside_window_extra mr4_on mr4_text,
+                InboxToDo inbox_to_do_page [inbox_to_do] inbox_to_do_extra mi1_on mi1_text,
+                PlaceTools place_tools_page [place_tools] place_tools_extra ms1_on ms1_text,
+                MuteTopics mute_topics_page [] mute_topics_extra mt1_on mt1_text,
             ]
             $($rest)*
         }
@@ -56,8 +60,8 @@ macro_rules! plugin_batches {
 
 /// The enum or struct written in it, with one more variant for each batch,
 /// which holds a change to its settings (`settings`), one of its plug-ins
-/// (`plugins`) or its module's event (`events`), or with each batch's two
-/// maps (`maps`).
+/// (`plugins`) or its module's event (`events`, which can be asked its
+/// variant's name too), or with each batch's two maps (`maps`).
 macro_rules! with_batches {
     ([$($batch:ident $page:ident [$($work:ident)?] $dialog:ident $on:ident $text:ident,)*]
      settings $($item:tt)*) => {
@@ -69,7 +73,7 @@ macro_rules! with_batches {
     };
     ([$($batch:ident $page:ident [$($work:ident)?] $dialog:ident $on:ident $text:ident,)*]
      events $($item:tt)*) => {
-        with_batches! { @add [$($($batch(crate::$work::Event),)?)*] $($item)* }
+        with_batches! { @named [$($($batch(crate::$work::Event),)?)*] $($item)* }
     };
     ([$($batch:ident $page:ident [$($work:ident)?] $dialog:ident $on:ident $text:ident,)*]
      maps $($item:tt)*) => {
@@ -78,11 +82,32 @@ macro_rules! with_batches {
             pub $text: std::collections::BTreeMap<String, String>,
         )*] $($item)* }
     };
+    (@named [$($more:tt)*] $(#[$meta:meta])* pub enum $name:ident { $($own:tt)* }) => {
+        with_batches! { @add [$($more)*] $(#[$meta])* pub enum $name { $($own)* } }
+        variant_names! { $name { $($own)* $($more)* } }
+    };
     (@add [$($more:tt)*] $(#[$meta:meta])* pub $kind:tt $name:ident { $($own:tt)* }) => {
         $(#[$meta])* pub $kind $name { $($own)* $($more)* }
     };
     (@kept [$($more:tt)*] $(#[$meta:meta])* pub struct $name:ident { $($own:tt)* }) => {
         kept_by_field! { $(#[$meta])* pub struct $name { $($own)* $($more)* } }
+    };
+}
+
+/// Has an enum say which of its variants a value is, and nothing of what the
+/// variant holds.
+macro_rules! variant_names {
+    ($name:ident { $(
+        $(#[$meta:meta])* $variant:ident $(($($held:tt)*))? $({$($field:tt)*})?
+    ),* $(,)? }) => {
+        impl $name {
+            /// Which variant it is, by its name in the code.
+            pub fn name(&self) -> &'static str {
+                match self {
+                    $(Self::$variant { .. } => stringify!($variant),)*
+                }
+            }
+        }
     };
 }
 

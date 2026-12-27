@@ -57,6 +57,8 @@ pub enum RoleInput {
     CloseAdding,
     /// View the server as a role holds it, from its menu.
     ViewAs(String),
+    /// Who loses what by this change, over the page, or close it.
+    Check(Option<crate::chat::RoleCheckAsk>),
 }
 
 impl Application {
@@ -92,6 +94,9 @@ impl Application {
     pub(crate) fn role_input(&mut self, input: RoleInput) -> Vec<Effect> {
         if let RoleInput::ViewAs(role) = input {
             return self.view_as_role(role);
+        }
+        if let RoleInput::Check(ask) = input {
+            return self.check_roles(ask);
         }
         let Some(settings) = self.state.server_settings.as_ref() else {
             return vec![];
@@ -328,7 +333,7 @@ impl Application {
                 }
             }
             // Done before the page is borrowed.
-            RoleInput::ViewAs(_) => {}
+            RoleInput::ViewAs(_) | RoleInput::Check(_) => {}
             RoleInput::Create => {
                 // An icon being read is a change to come.
                 if changed || saving || settings.reading.is_some() {

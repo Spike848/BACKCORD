@@ -1341,7 +1341,9 @@ impl<M> Widget<M, Theme, Renderer> for Video {
             && self.fade.is_some()
             && let Some(first) = self.shared.first(&self.key)
             && now.saturating_duration_since(first)
-                < backcord_iced_kit::widgets::tile_motion::VIDEO_FADE
+                < backcord_iced_kit::widgets::motion::lasts(
+                    backcord_iced_kit::widgets::tile_motion::VIDEO_FADE,
+                )
         {
             shell.request_redraw();
         }
@@ -1487,7 +1489,9 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                     if backcord_iced_kit::widgets::motion::reduce_motion() {
                         std::time::Duration::ZERO
                     } else {
-                        backcord_iced_kit::widgets::tile_motion::VIDEO_FADE
+                        backcord_iced_kit::widgets::motion::lasts(
+                            backcord_iced_kit::widgets::tile_motion::VIDEO_FADE,
+                        )
                     },
                 );
                 if opacity < 1.0 {

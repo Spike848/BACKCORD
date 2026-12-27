@@ -54,6 +54,7 @@ use crate::runtime::image;
 use crate::runtime::pictures;
 use crate::runtime::system;
 use crate::runtime::user_interface::{self, UserInterface};
+use crate::runtime::work;
 use crate::runtime::{Action, Task};
 
 use program::Program;
@@ -276,7 +277,11 @@ where
             self.sender.start_send(event).expect("Send event");
 
             loop {
-                let poll = self.instance.as_mut().poll(&mut self.context);
+                // BACKCORD: told as work, for a client that watches for a
+                // window that stops answering.
+                let poll = work::during(|| {
+                    self.instance.as_mut().poll(&mut self.context)
+                });
 
                 match poll {
                     task::Poll::Pending => match self.receiver.try_recv() {
@@ -566,6 +571,7 @@ async fn run_instance<P>(
                 make_visible,
                 on_open,
             } => {
+                work::step(work::Step::Window);
                 if compositor.is_none() {
                     let (compositor_sender, compositor_receiver) =
                         oneshot::channel();
@@ -703,6 +709,12 @@ async fn run_instance<P>(
                 is_window_opening = false;
             }
             Event::EventLoopAwakened(event) => {
+                // BACKCORD: no window has shown a frame yet, so nobody
+                // waits for an answer: all of it is still the opening.
+                if window_manager.is_opening() {
+                    work::step(work::Step::Window);
+                }
+
                 match event {
                     event::Event::NewEvents(event::StartCause::Init) => {
                         for (_id, window) in window_manager.iter_mut() {
@@ -776,6 +788,12 @@ async fn run_instance<P>(
                             continue;
                         };
 
+                        // BACKCORD: its first frame, with the renderer's
+                        // first use in it, is still its opening.
+                        if !window.presented {
+                            work::step(work::Step::Window);
+                        }
+
                         let physical_size = window.state.physical_size();
                         let mut logical_size = window.state.logical_size();
 
@@ -791,6 +809,7 @@ async fn run_instance<P>(
                             && window.surface_version
                                 == window.state.surface_version()
                         {
+                            work::step(work::Step::Draw);
                             let now = Instant::now();
 
                             if let pictures::Frame::Pictures { changed, next } =
@@ -814,6 +833,7 @@ async fn run_instance<P>(
                                     },
                                 );
 
+                                work::step(work::Step::Present);
                                 let presented = current_compositor.present(
                                     &mut window.renderer,
                                     &mut window.surface,
@@ -840,6 +860,7 @@ async fn run_instance<P>(
                                 .remove(&id)
                                 .expect("Remove user interface");
 
+                            work::step(work::Step::Layout);
                             let layout_span = debug::layout(id);
                             let _ = user_interfaces.insert(
                                 id,
@@ -871,6 +892,7 @@ async fn run_instance<P>(
                         let mut redraw_count = 0;
 
                         let state = loop {
+                            work::step(work::Step::Event);
                             let message_count = messages.len();
                             let (state, _) = pictures::during(
                                 id,
@@ -999,6 +1021,7 @@ async fn run_instance<P>(
                         interact_span.finish();
                         window.pictures_at = pictures::due();
 
+                        work::step(work::Step::Draw);
                         let draw_span = debug::draw(id);
                         pictures::during(id, pictures::Phase::Draw, || {
                             interface.draw(
@@ -1032,6 +1055,8 @@ async fn run_instance<P>(
 
                         window.draw_preedit();
 
+                        work::step(work::Step::Present);
+                        window.presented = true;
                         let present_span = debug::present(id);
                         match current_compositor.present(
                             &mut window.renderer,
@@ -1195,6 +1220,7 @@ async fn run_instance<P>(
                             continue;
                         }
 
+                        work::step(work::Step::Event);
                         let mut uis_stale = false;
 
                         for (id, window) in window_manager.iter_mut() {
@@ -1375,10 +1401,12 @@ fn build_user_interface<'a, P: Program>(
 where
     P::Theme: theme::Base,
 {
+    work::step(work::Step::View);
     let view_span = debug::view(id);
     let view = program.view(id);
     view_span.finish();
 
+    work::step(work::Step::Layout);
     let layout_span = debug::layout(id);
     let user_interface = UserInterface::build(view, size, cache, renderer);
     layout_span.finish();
@@ -1399,6 +1427,7 @@ where
     let mut actions = Vec::new();
 
     for message in messages.drain(..) {
+        work::step(work::Step::Message);
         let task = runtime.enter(|| program.update(message));
 
         if let Some(mut stream) = runtime::task::into_stream(task) {
@@ -1423,6 +1452,7 @@ where
         }
     }
 
+    work::step(work::Step::Subscriptions);
     let subscription = runtime.enter(|| program.subscription());
     let recipes = subscription::into_recipes(subscription.map(Action::Output));
 
@@ -1456,6 +1486,7 @@ fn run_action<'a, P, C>(
     use crate::runtime::clipboard;
     use crate::runtime::window;
 
+    work::step(work::Step::Action);
     match action {
         Action::Output(message) => {
             messages.push(message);

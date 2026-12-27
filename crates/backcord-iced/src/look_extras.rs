@@ -386,7 +386,7 @@ pub fn restyle(app: &mut App, theme: Theme) -> Theme {
             let (id, mut core) = match edited {
                 Some(edited) => (theme.id.as_str(), edited),
                 None => {
-                    backcord_core::theme::chosen(Some(app.themes.chosen_id()), &app.themes.custom)
+                    backcord_core::theme::chosen(Some(app.themes.shown_id()), &app.themes.custom)
                 }
             };
             backcord_core::theme::set_dark(&mut core, !preset.light);
@@ -1639,6 +1639,7 @@ mod tests {
         let mut themes = Themes {
             custom: Vec::new(),
             chosen: Some(GLASS_THEME.to_owned()),
+            here: None,
         };
         assert!(glass_theme(&themes, GLASS_THEME));
         assert!(!glass_theme(&themes, "frost-blue"));

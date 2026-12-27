@@ -224,7 +224,9 @@ impl<M: Clone> Hooks<M> for Pan<'_, M> {
 /// line of `edge` down its first, it takes the pointer `REACH` px either
 /// side, and fills both under the pointer (`lit`, or `held` while dragged), says how far the
 /// pointer has moved since the press with `dragged`, `released` as it's
-/// let go, and `reset` on a double click: the thread beside's.
+/// let go, and `reset` on a double click: the thread beside's. Between a panel
+/// and one under it ([`Splitter::across`]) it's the same lying down, and
+/// says how far down the pointer has moved.
 pub struct Splitter<'a, M> {
     edge: Color,
     lit: Color,
@@ -232,6 +234,7 @@ pub struct Splitter<'a, M> {
     dragged: Box<dyn Fn(f32) -> M + 'a>,
     released: M,
     reset: M,
+    across: bool,
 }
 
 /// How far either side of the edge it takes the pointer.
@@ -267,21 +270,45 @@ impl<'a, M: Clone> Splitter<'a, M> {
             dragged: Box::new(dragged),
             released,
             reset,
+            across: false,
         }
     }
 
-    fn reach(bounds: Rectangle) -> Rectangle {
-        Rectangle {
-            x: bounds.x - REACH,
-            width: bounds.width + 2.0 * REACH,
-            ..bounds
+    /// Lying between a panel and the one under it, if `across`.
+    pub fn across(mut self, across: bool) -> Self {
+        self.across = across;
+        self
+    }
+
+    fn reach(&self, bounds: Rectangle) -> Rectangle {
+        if self.across {
+            Rectangle {
+                y: bounds.y - REACH,
+                height: bounds.height + 2.0 * REACH,
+                ..bounds
+            }
+        } else {
+            Rectangle {
+                x: bounds.x - REACH,
+                width: bounds.width + 2.0 * REACH,
+                ..bounds
+            }
         }
+    }
+
+    /// Where `position` is along the way it moves.
+    fn along(&self, position: Point) -> f32 {
+        if self.across { position.y } else { position.x }
     }
 }
 
 impl<M: Clone> Widget<M, Theme, Renderer> for Splitter<'_, M> {
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fixed(EDGE), Length::Fill)
+        if self.across {
+            Size::new(Length::Fill, Length::Fixed(EDGE))
+        } else {
+            Size::new(Length::Fixed(EDGE), Length::Fill)
+        }
     }
 
     fn tag(&self) -> tree::Tag {
@@ -293,7 +320,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Splitter<'_, M> {
     }
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
-        layout::Node::new(limits.resolve(Length::Fixed(EDGE), Length::Fill, Size::ZERO))
+        let (width, height) = if self.across {
+            (Length::Fill, Length::Fixed(EDGE))
+        } else {
+            (Length::Fixed(EDGE), Length::Fill)
+        };
+        layout::Node::new(limits.resolve(width, height, Size::ZERO))
     }
 
     fn update(
@@ -308,7 +340,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Splitter<'_, M> {
         _viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_mut::<SplitterState>();
-        let reach = Self::reach(layout.bounds());
+        let reach = self.reach(layout.bounds());
         // A drag whose release never came (the window lost the focus, or
         // it was let go outside it): the focus going or the next press
         // ends it, so the pane stops following the pointer.
@@ -336,7 +368,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Splitter<'_, M> {
                     shell.request_redraw();
                 }
                 if let (Some(from), Some(position)) = (state.from, moved_to(event, cursor)) {
-                    state.owed = Some(position.x - from);
+                    state.owed = Some(self.along(position) - from);
                     shell.request_redraw();
                 }
             }
@@ -353,7 +385,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Splitter<'_, M> {
                     shell.publish(self.reset.clone());
                 } else {
                     state.last_click = Some(now);
-                    state.from = Some(at.x);
+                    state.from = Some(self.along(at));
                 }
                 shell.capture_event();
                 shell.request_redraw();
@@ -377,8 +409,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Splitter<'_, M> {
         _renderer: &Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<SplitterState>();
-        if state.from.is_some() || cursor.is_over(Self::reach(layout.bounds())) {
-            mouse::Interaction::ResizingHorizontally
+        if state.from.is_some() || cursor.is_over(self.reach(layout.bounds())) {
+            if self.across {
+                mouse::Interaction::ResizingVertically
+            } else {
+                mouse::Interaction::ResizingHorizontally
+            }
         } else {
             mouse::Interaction::None
         }
@@ -407,7 +443,14 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Splitter<'_, M> {
         };
         renderer.fill_quad(
             renderer::Quad {
-                bounds: Rectangle { width, ..bounds },
+                bounds: if self.across {
+                    Rectangle {
+                        height: width,
+                        ..bounds
+                    }
+                } else {
+                    Rectangle { width, ..bounds }
+                },
                 ..Default::default()
             },
             ink,
@@ -739,6 +782,19 @@ mod tests {
         // One started says so once, and leaves its end to its owner.
         let moved = Some(Point::new(50.0, 50.0));
         assert_eq!(left(row().into(), moved), [Said::At(10.0)]);
+    }
+
+    #[test]
+    fn an_edge_lying_down_is_dragged_up_and_down_alone() {
+        let clear = Color::TRANSPARENT;
+        let edge = || Splitter::new(clear, clear, clear, Said::At, Said::Done, Said::Done);
+        let whole = Rectangle::new(Point::new(0.0, 50.0), Size::new(100.0, EDGE));
+        let lying = edge().across(true);
+        assert_eq!(lying.along(Point::new(7.0, 9.0)), 9.0);
+        assert_eq!(edge().along(Point::new(7.0, 9.0)), 7.0);
+        let reach = lying.reach(whole);
+        assert_eq!((reach.y, reach.height), (50.0 - REACH, EDGE + 2.0 * REACH));
+        assert_eq!((reach.x, reach.width), (0.0, 100.0));
     }
 
     #[test]

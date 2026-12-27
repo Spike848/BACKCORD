@@ -26,10 +26,11 @@ mod dms;
 pub mod favorites;
 pub mod folders;
 mod lead;
+pub(crate) mod own_order;
 mod rows;
 #[cfg(test)]
 pub(crate) use rows::last_online_words;
-pub(crate) use rows::said;
+pub(crate) use rows::{category_name, said};
 mod top;
 mod unfold;
 pub(crate) mod voice;
@@ -61,6 +62,8 @@ pub struct Sidebar {
     pub moving_person: Option<crate::arrange::Moving>,
     /// DMs being dragged, onto a folder or another DM.
     pub dm_moving: Option<crate::arrange::DmMoving>,
+    /// The open server's channels being put in an order of one's own.
+    pub own: Option<crate::own_order::Mode>,
     /// The DMs picked with Ctrl, by room id, whose menu acts on them all.
     pub dm_picked: Vec<String>,
     /// While a selection box is dragged over the list: what was picked as
@@ -131,6 +134,7 @@ impl Sidebar {
             arranging: None,
             moving_person: None,
             dm_moving: None,
+            own: None,
             dm_picked: Vec::new(),
             boxing: None,
             renaming: None,
@@ -158,10 +162,24 @@ impl Sidebar {
                     SideRow::Room(room) if room.id == *onto => room.folder.clone(),
                     _ => None,
                 })
+                // One of the muted and quiet ones makes a folder with them.
+                .filter(|folder| folder != crate::quiet_chats::FOLDER)
                 .unwrap_or_else(|| onto.clone()),
             Some(DmTarget::Loose) | None => return,
         };
         self.dms.knock(into, moving.rooms.clone());
+    }
+
+    /// Starts putting a server's channels in order, or ends it: another list,
+    /// whose rows don't come from this one's.
+    pub(crate) fn start_own(&mut self, own: Option<crate::own_order::Mode>) {
+        self.own = own;
+        self.unfold.forget();
+    }
+
+    /// Whether a channel or category is held to put it in order.
+    pub(crate) fn own_held(&self) -> bool {
+        self.own.as_ref().is_some_and(|own| own.held.is_some())
     }
 
     /// Another place opened: its top plays anew.
@@ -451,6 +469,8 @@ pub enum Event {
     Shop,
     /// Open the App Directory.
     Apps,
+    /// Open every server's events.
+    AllEvents,
     Browse,
     /// The server's name: its menu, below it.
     Header,
@@ -549,6 +569,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             | Event::Requests
             | Event::Shop
             | Event::Apps
+            | Event::AllEvents
     ) {
         folders::keep_name(app);
     }
@@ -666,6 +687,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             .dispatch(Action::OpenDmScreen(DmScreen::Requests)),
         Event::Shop => app.client.dispatch(Action::OpenDmScreen(DmScreen::Shop)),
         Event::Apps => app.client.dispatch(Action::OpenDmScreen(DmScreen::Apps)),
+        Event::AllEvents => app.client.dispatch(Action::OpenDmScreen(DmScreen::Events)),
         Event::Browse => {
             // From Channels & Roles' dialog, which gives way to it.
             if app.client.state().membership.is_some() {
@@ -763,6 +785,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Menu(id, at) => {
             app.sidebar.voice_card_off = true;
+            if id == crate::quiet_chats::FOLDER {
+                return crate::place_tools::open(
+                    app,
+                    crate::settings::place_tools_page::PlaceTools::QuietChats,
+                );
+            }
             if let Some(task) = folders::open_if_picked(app, &id, at) {
                 return task;
             }
@@ -844,7 +872,7 @@ impl<'a> View<'a> {
         let mut rows = Rows::new(total);
         let mut top = 0.0;
         let moves = self.s.unfold.playing();
-        let drifts = dm_motion::drifts(&self.cx.state.navigation);
+        let drifts = dm_motion::drifts(&self.cx.state.navigation) || self.s.own.is_some();
         if drifts {
             rows = self.dm_rows(rows);
         }
@@ -911,9 +939,10 @@ impl<'a> View<'a> {
             },
             fading,
         );
-        // A DM carried to the list's ends scrolls it.
-        let list =
-            backcord_iced_kit::widgets::marquee::edge_scroll(list, self.s.dm_moving.is_some());
+        // A DM carried to the list's ends scrolls it, or a channel put in
+        // an order of one's own.
+        let carried = self.s.dm_moving.is_some() || self.s.own_held();
+        let list = backcord_iced_kit::widgets::marquee::edge_scroll(list, carried);
         // A box dragged with Ctrl held, from anywhere on the list, picks
         // the DMs and the people in voice it touches, as Ctrl and a click
         // does; without Ctrl a press drags people, DMs and channels.
@@ -941,6 +970,9 @@ impl<'a> View<'a> {
                 y.clamp(0.0, (viewport.height - room_tall()).max(0.0)),
             ));
         }
+        // Under the line of an order being made, always in the same place, so
+        // the list keeps where it's scrolled.
+        let list = column![self.own_line(), list];
         let ground = theme.sidebar;
         // The Terminal theme: the tree alone, in a box named for the app,
         // as endcord's.
@@ -990,7 +1022,8 @@ impl<'a> View<'a> {
         // The banner behind the header and the list's top, which scrolls
         // over it as it fades.
         let face = column![self.side_header_view(), list];
-        let face: Element<'a, Message> = match self.banner_back() {
+        let banner = self.banner_back().filter(|_| self.s.own.is_none());
+        let face: Element<'a, Message> = match banner {
             Some(banner) => stack![
                 column![banner, iced::widget::Space::new().height(Length::Fill)],
                 face

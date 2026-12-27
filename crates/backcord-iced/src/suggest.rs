@@ -568,7 +568,11 @@ pub fn choose_suggestion(app: &mut App, which: Writing) -> Task<Message> {
             let top = crate::commands::list_to_top(app);
             let field = app.composer.suggest.field;
             crate::commands::act(app, field, Action::PickCommand(lit));
-            return Task::batch([app.sync(), top]);
+            let goes = Task::batch([app.sync(), top]);
+            if list.rows[lit].saved {
+                crate::saved_replies::picked(app, field, &list.rows[lit].name);
+            }
+            return goes;
         }
         Some(Shown::Mentions(found)) => {
             let state = app.client.state();

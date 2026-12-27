@@ -54,6 +54,8 @@ pub enum Event {
     Previewed(String, Vec<(String, String, usize)>),
     /// Profile Music's song was read and decoded: from where, and what.
     SongLoaded(String, Result<Arc<[i16]>, String>),
+    /// Undo Moderation Actions' bar (`mod_undo.rs`).
+    ModUndo(crate::mod_undo::Event),
 }
 
 /// A row of the dialog: its words, a smaller line under them, and whether
@@ -115,6 +117,8 @@ pub struct State {
     song: Option<(String, Song)>,
     loading: bool,
     playing: Option<(backcord_core::profile_music::Player, String)>,
+    /// Undo Moderation Actions' bar.
+    pub undo: crate::mod_undo::State,
 }
 
 thread_local! {
@@ -133,6 +137,8 @@ impl State {
             song: _,
             loading: _,
             playing: _,
+            // Shows only what the account signed in did.
+            undo: _,
         } = self;
         *panel = None;
         PREVIEWS.with_borrow_mut(HashMap::clear);
@@ -169,6 +175,7 @@ pub fn place_rows(app: &App, id: &str, server: bool) -> Vec<MenuRow> {
                 .key(format!("hub:{id}")),
             );
         }
+        rows.extend(crate::mod_undo::row_of(app, id));
         return rows;
     }
     let state = app.client.state();
@@ -208,6 +215,9 @@ pub fn place_rows(app: &App, id: &str, server: bool) -> Vec<MenuRow> {
 
 /// A row of theirs was chosen, by its key; `focus` gives the keys back.
 pub fn menu_act(app: &mut App, key: &str, focus: Task<Message>) -> Task<Message> {
+    if let Some(undone) = crate::mod_undo::chosen(app, key) {
+        return Task::batch([focus, undone]);
+    }
     let name_of = |app: &App, id: &str| {
         let state = app.client.state();
         state
@@ -859,6 +869,7 @@ pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> 
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
+        Event::ModUndo(event) => crate::mod_undo::update(app, event),
         Event::Close => {
             app.channel_extras.panel = None;
             // Opened again it asks again: what it showed would only stay in
@@ -907,12 +918,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     }
 }
 
-/// After each change: Server Hub's next reads, and Profile Music.
+/// After each change: Server Hub's next reads, Undo Moderation Actions' bar,
+/// and Profile Music.
 pub fn sync(app: &mut App) -> Task<Message> {
     if let Some(Panel::Hub { guild, .. }) = app.channel_extras.panel.clone() {
         hub_follow_up(app, &guild);
     }
-    music_sync(app)
+    Task::batch([crate::mod_undo::sync(app), music_sync(app)])
 }
 
 // ---------------------------------------------------------------------------

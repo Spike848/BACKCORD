@@ -55,6 +55,8 @@ fn file(item: &str, name: &str, edit: fn(&mut Attachment)) -> WallItem {
         index: 0,
         thumb: None,
         view: None,
+        link: None,
+        above: None,
     }
 }
 

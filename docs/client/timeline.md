@@ -56,13 +56,27 @@ Media Wall, in Plugins (`media_wall.rs`, off at first), shows every picture,
 video and file of a conversation from its menu, by month: the core asks the
 same search for `has: file` (`has: image`, `has: video`) a page at a time as
 the wall nears its end (`application/media_wall.rs`), one page on its way at
-once. Only the rows near the view are built, and only their pictures, small
+once. A page that showed nothing new brings no other until the wall is
+scrolled or Load more pressed, and a search left behind by another tab,
+another person or the wall closing is stopped (`StopMediaWall`). Only the rows near the view are built, and only their pictures, small
 copies told apart by `WALL_PICTURE`, are downloaded and kept. A picture opens
 in the icons' viewer (`icon_viewer.rs`), whose arrows step through the wall;
 its Jump, a video or a file goes to the message. What Content Warning, Mass
 Mention Shield, Trigger Warning or a spoiler covers in the chat is covered
 here too, and not downloaded, until it's shown there; a click on it goes to
 its message.
+
+While it's on, a person's menu has Their files and links (`person_wall.rs`):
+the same wall with what they sent in one place, the search asked for
+`from:` their id in a DM or a whole server. More places to look in (the
+server, their DM, and the servers shared with them once their profile is
+open) are a submenu's rows, one looked in at a time. Links is a tab of its
+own there (`has: link`): each link of a message's text and cards once, as a
+row with its title or address, site, channel and day, which opens as from the
+chat (one shown by its title asks first where it goes), or goes to the message if it's covered or a known scam; the button
+beside it always does. What's in a channel that asks something first (an age,
+a password, its spoilers) is left out and counted, and the wall closes as the
+screen is shared.
 
 What did I miss, in Plugins (`missed.rs`, off at first), adds a button to the
 bar over unread messages when 20 or more are loaded, or more are unread than
@@ -452,6 +466,22 @@ picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note wh
 - A selection that runs over a message shown as a line in its place (a
   blocked person's, or one Stream Proof, Content Warning or Mass Mention
   Shield covers) copies nothing of it until it's shown.
+- What changed, word by word (`message_changes.rs`, the words by
+  `word_diff.rs`): Show Changes, in the menu of a message Message Logger kept
+  earlier versions of, lists its edits, the newest first, what went struck
+  through and what came underlined on the accent, with the text before each to
+  copy. Discord sends only the text as it is now, so an edit Message Logger
+  didn't see has no row. Changed Words, in Plugins (off at first), marks the
+  versions in the chat and the Message Log's Before and After the same way.
+  Two messages picked with Ctrl and a click have Compare in their menu;
+  Message Compare, in Plugins (off at first), adds Pick to Compare and then
+  Compare with Picked Message to every message's, for two of different
+  conversations. The older is first; the text only is compared, as it was when
+  picked, and the pick is kept in memory until BACKCORD closes, the account
+  changes or the plug-in is off. Of two sent in one second the lower id is the
+  older. An emoji is one word with all that makes it, and so is each Chinese or
+  Japanese character. Spoilers and messages the chat covers stay
+  covered.
 - Under the pointer a message shows its hover bar: the three reactions
   this device uses most (custom emoji this account can't react with here
   left out), Add reaction, Edit (one's own) or Reply, Forward,

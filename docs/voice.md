@@ -403,8 +403,26 @@ makes a new preset, named Preset 1 and so on, and New preset copies the one
 playing. A file chosen, MP3, Ogg or WAV up to 4 MB that BACKCORD can decode, is
 copied into `sounds/` as `chosen-<time>`, so moving the original changes
 nothing; a copy neither a preset nor Place Sounds (join sounds included) chooses any more, after a preset is deleted or a
-sound goes back to Discord's, is deleted. A chosen file that won't play falls
-back to Discord's. `layout.json` keeps the presets (`sound_presets`, each a
+sound goes back to Discord's, is deleted; one no change let go of, which an
+import or a save going on may just have written, only once it's ten minutes
+old. A chosen file that won't play falls
+back to Discord's. A sound can also be made there (`core/sound_maker.rs`,
+`settings/pages/sound_maker.rs`): on a grid of eight steps by eight notes,
+C5 to C6, with one of four timbres and 60 to 400 ms to a step, an empty step
+letting the note before it ring; or from the microphone, up to 5 seconds,
+its two ends cut to no less than 100 ms and faded. The microphone is open
+only from Record to Stop: it closes with the page, Settings and App Lock, as
+a call begins, and it can't be opened in one. What's recorded stays in memory
+until it's saved; silence isn't saved. A made sound is mono Ogg Opus, named as
+a chosen file, and its grid is kept with it (`made`) to open again. A preset
+is shared as one file, Place Sounds' JSON pack marked 2 in place of 1
+(`settings/pages/sound_pack.rs`): its name and for each sound its file in
+base64 and its grid; one read makes a new preset, with one file at most for
+each sound and without those too large or that don't play. A pack with more
+than 20 sounds (2000 for Place Sounds) is refused as it's read. A made sound
+goes in the preset that played as Save was clicked, or in a new one if that
+one is gone or was renamed meanwhile.
+`layout.json` keeps the presets (`sound_presets`, each a
 name and its files with the names they had) and the one playing
 (`sound_preset`, none for Discord's). The volume goes from 0% to 200%; a
 slider's percentage becomes a gain by its square, which spreads the quiet

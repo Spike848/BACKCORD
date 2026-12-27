@@ -52,7 +52,7 @@ fn a_clip_asked_for_as_the_stream_ends_is_saved() {
     controls
         .send(Control::Clip(folder.path().join("last.mp4")))
         .unwrap();
-    last_clips(&received, &clips);
+    last_clips(received.try_iter(), &clips);
     assert_eq!(clips.finish().len(), 1);
 }
 use super::*;
@@ -558,6 +558,7 @@ fn hiding_the_cursor_captures_what_is_shared_again() {
     let (controls, received) = channel::channel();
     let mut sink = Sink {
         veil: None,
+        showing: Showing::default(),
         clips: crate::clips::Recorder::new(0),
         writer: Writer::open(&frames.path().unwrap()).unwrap(),
         controls: received,
@@ -608,6 +609,7 @@ fn the_blank_stream_keeps_one_frame_a_second() {
     let (controls, received) = channel::channel();
     let mut sink = Sink {
         veil: None,
+        showing: Showing::default(),
         clips: crate::clips::Recorder::new(0),
         writer: Writer::open(&frames.path().unwrap()).unwrap(),
         controls: received,
@@ -653,6 +655,7 @@ fn offers_the_gpus_codecs_first() {
     let (_controls, received) = channel::channel();
     let mut sink = Sink {
         veil: None,
+        showing: Showing::default(),
         clips: crate::clips::Recorder::new(0),
         writer: Writer::open(&frames.path().unwrap()).unwrap(),
         controls: received,
@@ -700,6 +703,7 @@ fn previews_what_it_sends_at_a_smaller_size() {
     let (_controls, received) = channel::channel();
     let mut sink = Sink {
         veil: None,
+        showing: Showing::default(),
         clips: crate::clips::Recorder::new(0),
         writer: Writer::open(&frames.path().unwrap()).unwrap(),
         controls: received,
@@ -762,6 +766,7 @@ fn switches_to_the_last_source_asked_for() {
     let (controls, received) = channel::channel();
     let mut sink = Sink {
         veil: None,
+        showing: Showing::default(),
         clips: crate::clips::Recorder::new(0),
         writer: Writer::open(&frames.path().unwrap()).unwrap(),
         controls: received,
@@ -803,6 +808,7 @@ fn a_video_file_shares_only_backcords_media_until_a_screen_follows() {
     let (_controls, received) = channel::channel();
     let mut sink = Sink {
         veil: None,
+        showing: Showing::default(),
         clips: crate::clips::Recorder::new(0),
         writer: Writer::open(&frames.path().unwrap()).unwrap(),
         controls: received,
@@ -844,6 +850,7 @@ fn previews_a_stream_once_its_picture_shows() {
     let (_controls, received) = channel::channel();
     let mut sink = Sink {
         veil: None,
+        showing: Showing::default(),
         clips: crate::clips::Recorder::new(0),
         writer: Writer::open(&frames.path().unwrap()).unwrap(),
         controls: received,
@@ -904,6 +911,7 @@ fn a_shared_screens_view_rests_while_nobody_sees_it() {
     let (_controls, received) = channel::channel();
     let mut sink = Sink {
         veil: None,
+        showing: Showing::default(),
         clips: crate::clips::Recorder::new(0),
         writer: Writer::open(&frames.path().unwrap()).unwrap(),
         controls: received,
@@ -969,6 +977,7 @@ fn a_shared_screens_view_is_made_at_its_tiles_size() {
     let (_controls, received) = channel::channel();
     let mut sink = Sink {
         veil: None,
+        showing: Showing::default(),
         clips: crate::clips::Recorder::new(0),
         writer: Writer::open(&frames.path().unwrap()).unwrap(),
         controls: received,

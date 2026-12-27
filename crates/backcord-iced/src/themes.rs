@@ -24,6 +24,9 @@ const DEFAULT: &str = "backdoor";
 pub struct Themes {
     pub custom: Vec<Custom>,
     pub chosen: Option<String>,
+    /// The theme of the server open (`server_themes.rs`), over the one
+    /// chosen and never kept as it.
+    pub here: Option<String>,
 }
 
 impl Themes {
@@ -37,18 +40,46 @@ impl Themes {
                 .theme
                 .as_deref()
                 .map(|id| palette::current_id(id).to_owned()),
+            here: None,
         }
     }
 
     /// The theme to show.
     pub fn shown(&self) -> Theme {
-        let (id, found) = palette::chosen(self.chosen.as_deref().or(Some(DEFAULT)), &self.custom);
+        let shown = self.here().or(self.chosen.as_deref()).or(Some(DEFAULT));
+        let (id, found) = palette::chosen(shown, &self.custom);
         crate::access::theme(theme(id, &found))
     }
 
     /// The chosen theme's id, as Appearance marks it.
     pub fn chosen_id(&self) -> &str {
         palette::chosen(self.chosen.as_deref().or(Some(DEFAULT)), &self.custom).0
+    }
+
+    /// The theme of the server open, by id, if it's still one there is.
+    pub fn here(&self) -> Option<&str> {
+        self.here.as_deref().filter(|id| self.has(id))
+    }
+
+    /// The id of the theme shown: the server's own, else the one chosen.
+    pub fn shown_id(&self) -> &str {
+        self.here().unwrap_or_else(|| self.chosen_id())
+    }
+
+    /// The theme what isn't colours or icons follows (the wallpaper, the
+    /// face, the emoji, Terminal's layout) while `id` shows: the one
+    /// chosen under a server's own, else itself.
+    pub fn usual_of<'a>(&'a self, id: &'a str) -> &'a str {
+        if self.here() == Some(id) {
+            self.chosen_id()
+        } else {
+            id
+        }
+    }
+
+    /// Whether `id` is a theme BACKCORD has or the person made.
+    pub fn has(&self, id: &str) -> bool {
+        palette::lookup(id, &self.custom).is_some()
     }
 
     /// The built-in theme whose look beyond its colours (face, icons, emoji,

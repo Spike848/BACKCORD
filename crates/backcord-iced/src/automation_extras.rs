@@ -457,6 +457,8 @@ fn without_paths(value: &mut serde_json::Value) {
 /// lists of people. Each by its map in the settings (empty: none) and key.
 const PRIVATE: &[(&str, &str)] = &[
     ("", "notes_by_room"),
+    ("", "ms1_text"),
+    ("", "mt1_text"),
     ("tools_text", "calendar_events"),
     ("tools_text", "watch_people"),
     ("tools_text", "watch_servers"),

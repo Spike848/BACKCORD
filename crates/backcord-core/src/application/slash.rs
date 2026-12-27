@@ -110,11 +110,17 @@ impl Slash {
 /// The list's sections that aren't an app's, which is its id.
 pub const FREQUENT_SECTION: &str = "frequent";
 pub const BUILT_IN_SECTION: &str = "built-in";
+pub const SAVED_SECTION: &str = "saved";
+
+/// The most characters of a saved reply its row reads.
+const SAVED_SHOWN: usize = 120;
 
 /// A command the picker offers.
 enum Offered {
     App(SlashCommand),
     BuiltIn(BuiltIn),
+    /// A saved reply, by its name and its text (`crate::saved_replies`).
+    Saved(String, String),
 }
 
 /// The app commands this account used, as Discord's `FrecencyUserSettings`
@@ -419,8 +425,11 @@ pub struct CommandRow {
     pub description: String,
     /// One of Discord's built-in commands, listed after the apps'.
     pub built_in: bool,
+    /// One of the person's saved replies, listed last.
+    pub saved: bool,
     /// The section it's under, with nothing typed: [`FREQUENT_SECTION`], its app's
-    /// id, or [`BUILT_IN_SECTION`]; empty where the list has none.
+    /// id, [`BUILT_IN_SECTION`] or [`SAVED_SECTION`]; empty where the list
+    /// has none.
     pub section: String,
     /// Its required options' names, and how many more it takes.
     pub required: Vec<String>,
@@ -436,6 +445,7 @@ impl CommandRow {
             name,
             description,
             built_in: false,
+            saved: false,
             section: String::new(),
             required: Vec::new(),
             optional: 0,
@@ -961,6 +971,7 @@ impl Application {
                     name: command.name,
                     description: command.description,
                     built_in: false,
+                    saved: false,
                     section,
                     required: command.required,
                     optional: command.optional,
@@ -974,6 +985,11 @@ impl Application {
                         None,
                     )
                 },
+                Offered::Saved(name, text) => CommandRow {
+                    saved: true,
+                    section,
+                    ..CommandRow::value(name, text.chars().take(SAVED_SHOWN).collect(), None)
+                },
             })
             .collect()
     }
@@ -982,9 +998,11 @@ impl Application {
     /// nothing typed, those used most lately, then each app's and Discord's
     /// built-in ones, the used ones in their app's section too; otherwise
     /// all in one, the closest first, a built-in one after an app's as close.
+    /// Saved replies come last, with their blanks on.
     fn offered(&self, room: &str, query: &str) -> Vec<(String, Offered)> {
         let commands = self.slash_commands_in_order(room, query);
         let built_in = self.built_ins_fitting(room, query);
+        let saved = self.saved_fitting(room, query);
         if !query.trim().is_empty() {
             let mut found: Vec<(u8, Offered)> = commands
                 .into_iter()
@@ -993,6 +1011,11 @@ impl Application {
                     built_in
                         .into_iter()
                         .map(|one| (closeness(query, one.name()), Offered::BuiltIn(one))),
+                )
+                .chain(
+                    saved
+                        .into_iter()
+                        .map(|(name, text)| (closeness(query, &name), Offered::Saved(name, text))),
                 )
                 .collect();
             found.sort_by_key(|(fit, _)| *fit);
@@ -1029,7 +1052,33 @@ impl Application {
                 .into_iter()
                 .map(|command| (BUILT_IN_SECTION.into(), Offered::BuiltIn(command))),
         );
+        list.extend(
+            saved
+                .into_iter()
+                .map(|(name, text)| (SAVED_SECTION.into(), Offered::Saved(name, text))),
+        );
         list
+    }
+
+    /// The saved replies whose name fits `query`, in the person's order,
+    /// while their blanks are on; not one called as a built-in command
+    /// `room` offers, which goes first.
+    fn saved_fitting(&self, room: &str, query: &str) -> Vec<(String, String)> {
+        let mut saved = crate::compose_plus::with(|config| {
+            if config.blanks {
+                config.commands.clone()
+            } else {
+                Vec::new()
+            }
+        });
+        if !saved.is_empty() {
+            let built_in = self.built_ins_in(room);
+            saved.retain(|(name, _)| {
+                closeness(query, name) < u8::MAX
+                    && built_in.iter().all(|command| command.name() != name)
+            });
+        }
+        saved
     }
 
     /// The uses of commands made here, by command id and time, the oldest
@@ -1519,6 +1568,19 @@ impl Application {
                 self.state
                     .drafts
                     .insert(room.to_owned(), format!("/{} ", command.name()));
+                vec![]
+            }
+            // A saved reply: its text goes in the composer, or its name,
+            // for what goes in `{text}` to be written after it.
+            Some((_, Offered::Saved(name, text))) => {
+                let filled = self.saved_reply(room, &format!("/{name}"));
+                let written = match filled {
+                    Some(filled) => filled.text,
+                    None if text.contains("{text}") => format!("/{name} "),
+                    None => text,
+                };
+                self.state.slash.pickers.remove(room);
+                self.state.drafts.insert(room.to_owned(), written);
                 vec![]
             }
             None => vec![],

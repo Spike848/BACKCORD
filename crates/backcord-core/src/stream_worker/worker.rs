@@ -243,6 +243,26 @@ impl Worker {
         self.control(&Control::Blur(on))
     }
 
+    /// Pauses the stream on a still picture, or goes on.
+    pub fn hold(&mut self, still: Option<Still>) -> Result<()> {
+        self.control(&Control::Hold(still))
+    }
+
+    /// Changes the shared whiteboard.
+    pub fn board(&mut self, edit: crate::ink::Edit) -> Result<()> {
+        self.control(&Control::Board(edit))
+    }
+
+    /// Has viewers see a part of what's shared, or the whole.
+    pub fn view(&mut self, view: Option<View>) -> Result<()> {
+        self.control(&Control::View(view))
+    }
+
+    /// Tells a sharing worker what's drawn over what's shared.
+    pub fn ink(&mut self, ink: Ink) -> Result<()> {
+        self.control(&Control::Ink(ink))
+    }
+
     /// Tells a sharing worker the sound chosen now. One in this process
     /// reads the choice itself.
     pub fn sound(&mut self) -> Result<()> {

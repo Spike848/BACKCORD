@@ -103,6 +103,8 @@ impl App {
         }
         // Where the memory is, for the log while its debug lines are on.
         subscriptions.extend(crate::memory_table::subscription());
+        // And for Settings' Performance while it shows.
+        subscriptions.extend(crate::memory_table::page_subscription(self));
         // How the account was left muted and deafened in a chat window.
         subscriptions.extend(crate::chatwin::subscription());
         // App Lock in the main window, for an account's window.
@@ -384,6 +386,18 @@ impl App {
                     .map(|_| crate::settings::silence_beat()),
             );
         }
+        // Settings: a sound recorded for a preset, as its shape grows.
+        if self
+            .win
+            .settings
+            .get()
+            .is_some_and(crate::settings::sound_recording)
+        {
+            subscriptions.push(
+                iced::time::every(Duration::from_millis(100))
+                    .map(|_| crate::settings::sound_beat()),
+            );
+        }
         // Settings: the push-to-talk key while it's recorded.
         if !locked && self.recording_keybind() {
             subscriptions.push(crate::settings::keybinds::record_keys());
@@ -406,6 +420,7 @@ impl App {
             );
         }
         subscriptions.extend(crate::arrange::arrange_subscription(self));
+        subscriptions.extend(crate::own_order::subscription(self));
         subscriptions.extend(crate::uploads::follow_subscription(self));
         // A host's prompt for their event comes when its time is near.
         if shown
@@ -442,12 +457,17 @@ impl App {
         }
         subscriptions.extend(crate::voice_note::subscription(self));
         subscriptions.extend(crate::sendguard::subscription(self));
+        subscriptions.extend(crate::crowd::subscription(self));
         subscriptions.extend(crate::chat_extras::subscription(self));
         subscriptions.extend(crate::questify::subscription(self));
         subscriptions.push(crate::away::away_subscription(self));
         subscriptions.extend(crate::app_lock::subscription(self));
         subscriptions.extend(crate::status_cycler::subscription(self));
         subscriptions.extend(crate::risky_tick::subscription(self));
+        subscriptions.extend(crate::birthdays::subscription(self));
+        subscriptions.extend(crate::bookmark_shelf::subscription(self));
+        subscriptions.extend(crate::inbox_to_do::subscription(self));
+        subscriptions.extend(crate::place_tools::subscription(self));
         subscriptions.extend(crate::auto_purge::subscription(self));
         subscriptions.extend(crate::composing::subscriptions(self));
         subscriptions.push(crate::keybinds::window_talk_keys());

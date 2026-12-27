@@ -89,6 +89,26 @@ pub fn mark(path: &Path) {
 #[cfg(not(windows))]
 pub fn mark(_path: &Path) {}
 
+/// Whether the file at `path` has that mark, from BACKCORD or a browser.
+#[cfg(windows)]
+pub fn is_marked(path: &Path) -> bool {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    std::fs::read(stream).is_ok_and(|mark| {
+        // Zone 3 is the internet, 4 what Windows holds unsafe.
+        String::from_utf8_lossy(&mark)
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("ZoneId="))
+            .any(|zone| matches!(zone.trim(), "3" | "4"))
+    })
+}
+
+/// Whether the file at `path` has that mark: only Windows has one.
+#[cfg(not(windows))]
+pub fn is_marked(_path: &Path) -> bool {
+    false
+}
+
 /// Writes somebody else's file at `path`, marked as from the internet.
 pub fn write(path: &Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
     std::fs::write(path, data)?;
@@ -140,12 +160,17 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"hello");
         // The mark is no file of its own.
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+        let own = folder.path().join("own.txt");
+        std::fs::write(&own, b"made here").unwrap();
+        assert!(!is_marked(&own));
+        std::fs::remove_file(own).unwrap();
         #[cfg(windows)]
         {
-            let mut stream = path.into_os_string();
+            let mut stream = path.clone().into_os_string();
             stream.push(":Zone.Identifier");
             if let Ok(mark) = std::fs::read_to_string(stream) {
                 assert_eq!(mark, "[ZoneTransfer]\r\nZoneId=3\r\n");
+                assert!(is_marked(&path));
             }
         }
     }

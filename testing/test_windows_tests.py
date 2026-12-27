@@ -1,6 +1,7 @@
 """scripts/windows_tests.py finds the tests Windows alone builds, and no other."""
 import importlib.util
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -82,6 +83,29 @@ class WindowsTestsTest(unittest.TestCase):
             self.assertEqual((folder / "core-tests.exe").read_bytes(), b"tests")
             self.assertEqual((folder / "tests.tsv").read_text().splitlines()[2],
                              "core-tests.exe\ttests::on_the_card\tneeds a graphics card")
+
+    def test_says_how_a_copy_differs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            here, there = Path(temporary, "here"), Path(temporary, "there")
+            for root in (here, there):
+                (root / "src").mkdir(parents=True)
+                (root / "src/same.rs").write_text("same")
+            (here / "src/same.rs").touch()
+            (here / "src/longer.rs").write_text("longer now")
+            (there / "src/longer.rs").write_text("shorter")
+            (here / "src/other.rs").write_text("one")
+            (there / "src/other.rs").write_text("two")
+            os.utime(there / "src/other.rs", (1, 1))
+            (here / "src/new.rs").write_text("new")
+            for name in ("deleted.rs", "notes.txt"):
+                (there / "src" / name).write_text("still there")
+            names = [f"src/{name}.rs" for name in ("same", "longer", "other", "new", "deleted")]
+            self.assertEqual(windows_tests.compare(names, here, there), [
+                ("changed", "src/longer.rs"),
+                ("missing", "src/new.rs"),
+                ("changed", "src/other.rs"),
+                ("gone here", "src/deleted.rs"),
+            ])
 
     def test_reads_the_sources_here(self):
         names = [name for name, _ in windows_tests.tests()["backcord-core"]]

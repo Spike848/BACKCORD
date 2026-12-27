@@ -265,9 +265,13 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   in as it does for a channel kept in memory. Search on This PC looks through
   them, and Search Inside Files in the text files Message Logger saved
   ([search](people.md)).
-- `discord-bookmark-shelf.json` holds the folders of the inbox's Bookmarks and
-  Pin for Me's messages (`cache/shelf.rs`), encrypted; it goes with the last
-  of them. It, `discord-private-bookmarks.json` and the scheduled messages
+- `discord-to-do.json` holds the saved searches and the inbox's To do
+  (`cache/to_do.rs`), encrypted, and is written and read as the next one is;
+  its rooms are ids, whose names aren't kept.
+- `discord-bookmark-shelf.json` holds the folders of the inbox's Bookmarks
+  and Pin for Me's messages, and `discord-birthdays.json` Birthdays' days, with
+  whose reminders were shown last (`cache/shelf.rs`), encrypted; each goes with
+  the last in it. One that can't be read is tried again each minute. They, `discord-private-bookmarks.json` and the scheduled messages
   are written off the window's thread (`cache/soon.rs`), for the login and
   with the key of when they changed, tried again until they are, and as
   BACKCORD closes. The bookmarks' two are read off it too
@@ -276,6 +280,12 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   the account was signed out of first and the change is lost. While another
   BACKCORD changes the bookmarks' files, a change waits, but for the last
   write.
+- `discord-saved-places.json` holds the places saved with Move People
+  (`cache/seats.rs`): for each, its server's id, its name, when, and user and
+  channel ids, no one's name. It's encrypted, one login's alone, and written as
+  the bookmarks' files are; without a key nothing is saved, and the dialog
+  says so. It's read as Saved places first shows in the dialog, and Settings
+  Backup leaves it out.
 - `discord-media/` holds avatars, server icons, emoji, stickers and banners,
   and the media proxy's previews of attachments and links, up to 8 MiB
   each (`cache/media.rs`), laid out as Discord Phoenix lays out its media
@@ -548,7 +558,9 @@ BACKCORD is back, rather than showing an error.
   as no link in a message starts another program (`links::openable`).
 - Animated GIFs, APNGs and animated WebPs play, in messages, as stickers and in
   the image viewer. The media proxy keeps GIFs as GIFs; other pictures come as
-  WebP, a still PNG without loss (`quality=lossless`), and otherwise asked for
+  WebP, a still PNG without loss (`quality=lossless`; its preview in a
+  message compressed with Smaller pictures on disk on, off unless turned on,
+  while the viewer's stays without loss), and otherwise asked for
   with `animated=true` as Discord's client does, so an animated
   one, such as vxtwitter's AVIF GIFs, stays animated rather than turning into
   its first frame. An animation keeps its first frame in memory, and its file
@@ -993,6 +1005,23 @@ BACKCORD is back, rather than showing an error.
     author is let through; the server's channels count only the mentions
     let through (`Unreads::channel`), from the next change to them. DMs
     stay as they are.
+  - Mute Topics (`quiet_topics.rs`; the window's half is `mute_topics.rs`):
+    a conversation, which is a message and the replies under it, however
+    deep, and the thread it started, is quiet until its end; and so are a
+    chat's messages (its threads' too) that say one of the words muted there,
+    whole and in any case. A forum post's first message mutes itself and its
+    replies, not the post. A message that writes this account's mention, one
+    of its roles' or @everyone, where the server's settings don't suppress
+    them, still notifies unless chosen otherwise, but a reply's ping doesn't;
+    Message Notifier and Keyword Notify win over it. One Ping per DM tells of
+    the first message not muted, though those muted before it left the DM
+    unread (`all_quieted`). Nothing changes in what
+    shows or counts as unread. Discord marks no topic on a message, so one
+    sent without Reply and without the words notifies as ever. Replies are
+    followed as they come, 500 to a conversation, in memory alone, so after
+    a restart only those to its first message, and to replies seen since,
+    are known. No timer waits for an end: it's compared as messages come, and
+    one more than a day off (a clock put back) is over too.
 
   Blocked people, message requests and spam come first: nobody notifies
   through them. Nor does a message sent with `@silent` (flag `1 << 12`)
@@ -1646,8 +1675,9 @@ sending it (PASSIVE_UPDATE, a new READY). Sending there, MESSAGE_ACK and
 reading it clear the count, and so does a new READY with the channel read
 elsewhere; the server's marks carry it while the channel is unread.
 
-Message Peek (`peek::set_on`) keeps the latest message of every DM as a
-message request's is kept (`Tracker::preview`, cut to 120 characters,
+Message Peek (`peek::set_on`, on for Ghosted and Waiting for You too) keeps the latest message of every DM as a
+message request's is kept (`Tracker::preview`, its spoilers hidden and
+then cut to 120 characters,
 `Preview::own` for this account's): from MESSAGE_CREATE and
 MESSAGE_UPDATE, and for the 15 latest DMs whose message isn't known,
 `GET /channels/{id}/messages?limit=1` once each, one after another
@@ -1727,6 +1757,43 @@ window); Discord has neither and hears of neither:
   message changes; while the open chat has loaded that part of its history
   and the message isn't there, deleted or hidden, the pin doesn't show. Nor
   does any while Password Protect, an age gate or Stream Proof hides the chat.
+
+## To do
+
+A tab of the inbox that's there while one of four plug-ins is on
+(`settings/pages/inbox_to_do_page.rs`, each off until turned on, their switches
+in `mi1_on`), with a button for each list that's on. The core keeps them
+(`application/to_do.rs`), the window shows them (`inbox_to_do.rs`), and Discord
+hears of none of it. Stream Proof hides them with the messages, and Password
+Protect keeps its locked places, and their threads, out of every list. Only
+the rows near the view are built, and only their pictures loaded.
+
+What can't be read from disk isn't taken for nothing: the list says so, and
+it's read again every minute until it can be. A change with no login to keep
+it for isn't made, and a notice says so, as for the bookmarks' folders and Pin
+for Me.
+
+- **Read Later** adds Read later to a channel's, thread's, DM's or group's
+  menu, and Remove from Read later once it's there. While such a chat is open
+  the last message seen is noted, and kept five seconds later, as the chat is
+  left or as BACKCORD ends; it only moves forward. Continue opens the chat at that message, and
+  Done takes it off the list. At most 100 chats.
+- **Message Tasks** adds Make a task to a message's menu, and has a field for
+  tasks of one's own. A task made from a message keeps a copy of it, its
+  spoilers hidden in the words, and a click goes to it. Ticked, a line grows
+  over its words and it slides down under Done, which Clear done empties; the
+  pencil writes its words anew. At most 500, those done longest ago going first; one too many
+  stays in its field.
+- **Drafts Page** lists every half-written message, of the Discord drafts kept
+  on disk too. A click opens the chat; the bin deletes the draft, and Undo puts
+  it back. The drafts deleted wait until BACKCORD closes or the account is
+  left, the last first; one where something was written since waits until that's
+  gone. Neither shows this account typing.
+- **Waiting for You** lists the one-to-one DMs whose latest message is the
+  other person's, the longest wait first: not message requests, people blocked
+  or Discord's own. It has the latest messages Message Peek keeps, so a DM whose
+  latest isn't known isn't there. No reply needed takes one off until something
+  newer comes, and takes Ghosted's ghost off it as well.
 
 ## Reminders
 
@@ -2621,6 +2688,20 @@ clear, as one JSON array in Stalker's shape, the oldest first. Logging out
 of an account leaves its logs. The section's **Stalking log** reads the
 newest 2,000 entries back, newest first, searched by name, event, channel
 or server.
+
+### Alert History
+
+While Alert History is on (off by default), `backcord_core::alert_history`
+keeps the notifications raised, told or kept quiet by Focus Mode, a break and
+the like: who, where, the words, when. The inbox's History lists them, newest
+first, and a click opens the chat. What Do Not Disturb, a mute or a level
+stops on Discord's side raises none, so it isn't listed. They stay for 7, 30
+or 90 days (30 unless chosen; fewer lets go of the older at once, on disk
+too), in two files per login beside the cache, sealed as Send Trail's are (`cache/tool_logs.rs`); unlinking the account
+deletes them. A message deleted on Discord loses its text there too, unless
+Message Logger is on; one deleted while BACKCORD is closed, or while the
+plug-in is off, isn't known of and keeps it. Off, nothing is written and what
+was kept stays until Clear history. Under App Lock nothing of it shows.
 
 ### Backy Send Trail
 

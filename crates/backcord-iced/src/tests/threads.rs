@@ -13,7 +13,7 @@ use crate::thread::COMPOSER;
 
 /// The preview with a thread of its open channel, "Plans", beside it,
 /// holding one message.
-fn thread_beside() -> (crate::app::App, tempfile::TempDir) {
+pub(super) fn thread_beside() -> (crate::app::App, tempfile::TempDir) {
     let (mut app, folder) = preview();
     change(&mut app, |state| {
         let channel = state.selected.clone().expect("an open channel");

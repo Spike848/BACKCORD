@@ -8,7 +8,7 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use backcord_core::{
-    application::{Action, WallKind},
+    application::{Action, WallKind, WallPerson},
     chat::{WALL_TILE, WallItem},
     discord,
 };
@@ -51,6 +51,8 @@ const BEYOND: f32 = 0.6;
 pub enum Event {
     /// Opens it on a conversation, by its room id.
     Open(String),
+    /// Opens it on what one person sent in a DM or a server, by its id.
+    OpenPerson(String, WallPerson),
     Close,
     Kind(WallKind),
     Scrolled(Viewport),
@@ -75,14 +77,25 @@ pub struct Wall {
     /// says.
     scroll: f32,
     height: f32,
+    /// Where it was scrolled to, and how many items showed, as the last page
+    /// was asked for.
+    asked: (f32, usize),
     /// The pictures the core was last told are near.
     pub near: Vec<String>,
     laid: RefCell<Option<(Key, Rc<Laid>)>>,
 }
 
+impl Wall {
+    /// Scrolled to `scroll`, its list `height` tall.
+    pub fn look_at(&mut self, scroll: f32, height: f32) {
+        self.scroll = scroll;
+        self.height = height;
+    }
+}
+
 /// What its rows were laid out for: the conversation and kind, how many
-/// items there were, how many go across, and how many people are blocked
-/// or ignored.
+/// items there were, how many go across, how many people are blocked or
+/// ignored, and on a person's wall the rooms left out.
 #[derive(Clone, PartialEq)]
 struct Key {
     room: String,
@@ -90,6 +103,7 @@ struct Key {
     items: usize,
     across: usize,
     hidden: (usize, usize),
+    sealed: Vec<String>,
 }
 
 /// A month, as its year and number.
@@ -109,6 +123,8 @@ struct Laid {
     tops: Vec<f32>,
     /// How many items aren't shown, from someone blocked or ignored.
     hidden: usize,
+    /// How many aren't, from a room that asks something first.
+    sealed: usize,
 }
 
 impl Laid {
@@ -140,6 +156,7 @@ impl Laid {
             rows,
             tops,
             hidden: 0,
+            sealed: 0,
         }
     }
 
@@ -155,6 +172,11 @@ impl Laid {
             .saturating_sub(1)
             .min(last);
         first..last
+    }
+
+    /// How many items show.
+    fn shown(&self) -> usize {
+        self.items(0..self.rows.len()).count()
     }
 
     fn top(&self, row: usize) -> f32 {
@@ -206,7 +228,7 @@ fn sizes(window: Size, kind: WallKind) -> (f32, usize, Size, f32) {
     let width = most.min(window.width - 48.0).max(TILE + 2.0 * SIDE);
     let inside = width - 2.0 * SIDE;
     let height = (window.height - AROUND).clamp(120.0, 620.0);
-    if kind == WallKind::Files {
+    if matches!(kind, WallKind::Files | WallKind::Links) {
         let across = if inside >= 520.0 { 2 } else { 1 };
         let wide = (inside - GAP * (across - 1) as f32) / across as f32;
         return (width, across, Size::new(wide, CARD), height);
@@ -245,6 +267,7 @@ fn laid(app: &App) -> Rc<Laid> {
             ctx.state.discord_blocked.len(),
             ctx.state.discord_ignored.len(),
         ),
+        sealed: crate::person_wall::sealed(app, wall),
     };
     let mut kept = app.media_wall.laid.borrow_mut();
     if let Some((of, laid)) = kept.as_ref()
@@ -252,16 +275,19 @@ fn laid(app: &App) -> Rc<Laid> {
     {
         return laid.clone();
     }
+    let open = |item: &WallItem| !key.sealed.contains(&item.room);
+    let sealed = wall.items.iter().filter(|item| !open(item)).count();
     let shown: Vec<(usize, Month)> = wall
         .items
         .iter()
         .enumerate()
-        .filter(|(_, item)| !hidden(ctx, item))
+        .filter(|(_, item)| open(item) && !hidden(ctx, item))
         .map(|(index, item)| (index, month(item.message.timestamp)))
         .collect();
-    let left_out = wall.items.len() - shown.len();
+    let left_out = wall.items.len() - sealed - shown.len();
     let mut made = Laid::new(shown.into_iter(), across, tile.height);
     made.hidden = left_out;
+    made.sealed = sealed;
     let made = Rc::new(made);
     *kept = Some((key, made.clone()));
     made
@@ -357,10 +383,12 @@ pub fn wall_sync(app: &mut App) {
 /// show.
 fn viewed(app: &App, index: usize) -> Option<Shown> {
     let ctx = app.ctx();
-    let item = ctx.state.media_wall.as_ref()?.items.get(index)?;
+    let wall = ctx.state.media_wall.as_ref()?;
+    let item = wall.items.get(index)?;
     let file = item.attachment()?;
     let url = item.view.clone()?;
-    if covered(ctx, item).is_some() || hidden(ctx, item) {
+    let sealed = crate::person_wall::sealed(app, wall).contains(&item.room);
+    if sealed || covered(ctx, item).is_some() || hidden(ctx, item) {
         return None;
     }
     let sent = backcord_core::clock::sent(
@@ -400,7 +428,29 @@ fn jump(app: &mut App, index: usize) -> Task<Message> {
     app.sync()
 }
 
-fn close(app: &mut App) {
+/// Whether the next page is due with `left` still to scroll: as the end
+/// nears, once one that failed was tried again by hand. What's under the
+/// rows changes height as a page comes, which reads as a scroll: a page that
+/// showed nothing new brings no other until the list is scrolled, or Load
+/// more pressed.
+pub fn due(app: &App, left: f32) -> bool {
+    let wall = &app.media_wall;
+    let (scroll, shown) = wall.asked;
+    let more = |wall: &backcord_core::application::MediaWall| {
+        wall.more() && !wall.loading && wall.error.is_none()
+    };
+    left < wall.height
+        && app.client.state().media_wall.as_ref().is_some_and(more)
+        && ((wall.scroll - scroll).abs() >= 1.0 || laid(app).shown() != shown)
+}
+
+/// Asks for the next page, from where the list is now.
+pub fn ask_more(app: &mut App) {
+    app.media_wall.asked = (app.media_wall.scroll, laid(app).shown());
+    app.client.dispatch(Action::MoreMediaWall);
+}
+
+pub fn close(app: &mut App) {
     if app.icon.as_ref().is_some_and(|shown| shown.wall.is_some()) {
         app.icon = None;
     }
@@ -411,11 +461,17 @@ fn close(app: &mut App) {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         // Its question first, which only the open conversation asks.
-        Event::Open(room) if crate::split::asks_first(app, &room) => {
+        Event::Open(room) | Event::OpenPerson(room, _) if crate::split::asks_first(app, &room) => {
             app.client.dispatch(Action::Open(room));
             app.sync()
         }
-        Event::Open(_) if app.stream_hidden() => Task::none(),
+        Event::Open(_) | Event::OpenPerson(..) if app.stream_hidden() => Task::none(),
+        Event::OpenPerson(place, person) => {
+            app.media_wall = Wall::default();
+            app.client
+                .dispatch(Action::OpenPersonWall { place, person });
+            app.sync()
+        }
         Event::Open(room) => {
             app.media_wall = Wall::default();
             app.client.dispatch(Action::OpenMediaWall(room));
@@ -437,36 +493,32 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             ])
         }
         Event::Scrolled(viewport) => {
-            app.media_wall.scroll = viewport.absolute_offset().y;
-            app.media_wall.height = viewport.bounds().height;
+            let height = viewport.bounds().height;
+            app.media_wall.look_at(viewport.absolute_offset().y, height);
             let left =
                 viewport.content_bounds().height - app.media_wall.scroll - app.media_wall.height;
-            // The next page as the end nears; one that failed waits for
-            // Try again.
-            let due = left < app.media_wall.height
-                && app
-                    .client
-                    .state()
-                    .media_wall
-                    .as_ref()
-                    .is_some_and(|wall| wall.more() && !wall.loading && wall.error.is_none());
-            if due {
-                app.client.dispatch(Action::MoreMediaWall);
+            if due(app, left) {
+                ask_more(app);
             }
             wall_sync(app);
             Task::none()
         }
         Event::More => {
-            app.client.dispatch(Action::MoreMediaWall);
+            ask_more(app);
             app.sync()
         }
-        Event::Show(index) => match viewed(app, index) {
-            Some(shown) => {
-                app.icon = Some(shown);
-                app.sync()
+        Event::Show(index) => {
+            if let Some(opened) = crate::person_wall::open_link(app, index) {
+                return opened;
             }
-            None => jump(app, index),
-        },
+            match viewed(app, index) {
+                Some(shown) => {
+                    app.icon = Some(shown);
+                    app.sync()
+                }
+                None => jump(app, index),
+            }
+        }
         Event::Jump(index) => jump(app, index),
         Event::Step(by) => {
             let Some(at) = app
@@ -505,12 +557,12 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     let (width, _, tile, height) = sizes(app.window, wall.kind);
     let laid = laid(app);
     let mut kinds = row![].spacing(4).align_y(Alignment::Center);
-    for kind in WallKind::ALL {
+    for &kind in crate::person_wall::kinds(wall) {
         let lit = kind == wall.kind;
         kinds = kinds.push(
             controls::action(
                 theme,
-                tr(kind.name()),
+                crate::person_wall::kind_name(wall, kind),
                 if lit { Kind::Plain } else { Kind::Ghost },
                 Some(event(Event::Kind(kind))),
             )
@@ -518,15 +570,25 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
         );
     }
     let mut head = column![
-        ctx.look.dialog_head(tr("Media Wall"), event(Event::Close)),
+        ctx.look
+            .dialog_head(crate::person_wall::title(wall), event(Event::Close)),
         kinds
     ]
     .spacing(12);
-    let mut notes = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    notes.extend(crate::person_wall::place_name(ctx, wall));
     if wall.pages > 0 {
+        let looked = [wall.looked().to_string(), wall.total.to_string()];
+        notes.push(if wall.kind == WallKind::Links {
+            tf("{} of {} messages with links looked through", &looked)
+        } else {
+            tf("{} of {} messages with files looked through", &looked)
+        });
+    }
+    if laid.sealed > 0 {
         notes.push(tf(
-            "{} of {} messages with files looked through",
-            &[wall.looked().to_string(), wall.total.to_string()],
+            "{} in channels that ask something first left out",
+            &[laid.sealed.to_string()],
         ));
     }
     if laid.hidden > 0 {
@@ -634,6 +696,9 @@ fn tile_view<'a>(
     size: Size,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
+    if let Some(link) = &item.link {
+        return crate::person_wall::link_card(ctx, item, link, index, size);
+    }
     let Some(file) = item.attachment() else {
         return Space::new().width(size.width).into();
     };
@@ -757,7 +822,7 @@ mod tests {
     fn it_fits_the_window() {
         for width in [360.0, 700.0, 1920.0] {
             let window = Size::new(width, 500.0);
-            for kind in WallKind::ALL {
+            for kind in WallKind::PERSON {
                 let (dialog, across, tile, height) = sizes(window, kind);
                 assert!(dialog <= width, "{width}");
                 let row = tile.width * across as f32 + GAP * (across - 1) as f32;

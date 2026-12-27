@@ -152,11 +152,14 @@ impl Tracker {
         if older {
             return false;
         }
+        // A peek is cut: its spoilers are hidden while they're whole.
+        let hidden = (!request).then(|| crate::message::hide_spoilers(&message.content));
+        let content = hidden.as_deref().unwrap_or(&message.content);
         let text = self
             .names
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .render(None, &message.content);
+            .render(None, content);
         let preview = Preview {
             id: message.id.clone(),
             // A peek shows one line: the rest isn't kept.
@@ -165,7 +168,7 @@ impl Tracker {
             } else {
                 crate::peek::kept(text)
             },
-            emoji: crate::message::custom_emoji(&message.content)
+            emoji: crate::message::custom_emoji(content)
                 .into_iter()
                 .map(|emoji| (emoji.name, emoji.id, emoji.animated))
                 .collect(),
@@ -834,6 +837,10 @@ mod tests {
         let preview = peek(&mut tracker).unwrap();
         assert!(!preview.own);
         assert_eq!(preview.text.chars().count(), crate::peek::KEPT + 1);
+        // A spoiler that ends past the cut stays hidden.
+        let spoiler = format!("So: ||he did it {}|| wow", "long ".repeat(60));
+        assert!(tracker.preview(&message("509", &spoiler)));
+        assert_eq!(peek(&mut tracker).unwrap().text, "So: (spoiler) wow");
         crate::peek::set_on(false);
         assert_eq!(peek(&mut tracker), None);
 

@@ -1,6 +1,6 @@
 //! The report a person copies to say what went wrong: this BACKCORD, the
-//! system, the graphics card, the settings that matter and the log's last
-//! warnings and errors. It's made when asked, shown before it's copied, and
+//! system, the graphics card, the settings that matter, the times the window
+//! stopped answering (`hang_watch.rs`) and the log's last warnings and errors. It's made when asked, shown before it's copied, and
 //! sent nowhere.
 //!
 //! What the log says is cleaned by what may stay, not by what must go: a word
@@ -91,6 +91,14 @@ pub fn make(root: &Path, facts: &Facts) -> String {
     report.push_str("\nSettings\n");
     for (name, value) in &facts.settings {
         let _ = writeln!(report, "{name}: {value}");
+    }
+    report.push_str("\nTimes the window stopped answering\n");
+    let hangs = crate::hang_watch::kept(root);
+    if hangs.is_empty() {
+        report.push_str("none kept\n");
+    }
+    for hang in hangs {
+        let _ = writeln!(report, "{}", hang.line());
     }
     report.push_str("\nLast warnings and errors\n");
     let errors = last_errors(&log_tail(&root.join("backcord.log")), &names);

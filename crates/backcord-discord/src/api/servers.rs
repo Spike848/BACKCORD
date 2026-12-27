@@ -287,6 +287,13 @@ impl Api {
         self.json(self.request(Method::GET, &path)).await
     }
 
+    /// A user's ban, with its reason; Discord answers 404 for one who isn't
+    /// banned. It takes Ban Members.
+    pub async fn ban_of(&self, guild: &str, user: &str) -> Result<Value> {
+        let path = format!("/guilds/{guild}/bans/{user}");
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// Lifts a ban, as Bans' Revoke Ban does, without a reason; Discord
     /// sends GUILD_BAN_REMOVE.
     pub async fn unban(&self, guild: &str, user: &str) -> Result<()> {
@@ -864,13 +871,19 @@ const MAX_REASON: usize = 512;
 /// Gives a moderation request the reason the audit log shows, URL-encoded as
 /// Discord reads it; none when it's empty.
 fn audit_reason(request: RequestBuilder, reason: &str) -> RequestBuilder {
-    let reason = reason.trim();
+    let reason = sent_reason(reason);
     if reason.is_empty() {
         return request;
     }
+    request.header("X-Audit-Log-Reason", encode(reason))
+}
+
+/// As much of a reason as goes to Discord.
+pub(crate) fn sent_reason(reason: &str) -> &str {
+    let reason = reason.trim();
     let end = reason
         .char_indices()
         .nth(MAX_REASON)
         .map_or(reason.len(), |(end, _)| end);
-    request.header("X-Audit-Log-Reason", encode(&reason[..end]))
+    &reason[..end]
 }

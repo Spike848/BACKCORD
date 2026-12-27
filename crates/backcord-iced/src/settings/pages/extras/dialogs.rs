@@ -59,7 +59,10 @@ impl<'a> Page<'a> {
             }
             Extra::SendTimestamps => super::super::quick_tools::dialog(self.cx),
             Extra::ChatWin => super::super::chatwin_page::dialog(self.cx),
-            Extra::CustomCommands | Extra::Signature | Extra::WordGuard | Extra::MessageBurst => {
+            Extra::CustomCommands => {
+                super::super::saved_replies_page::dialog(self.cx, &self.s.saved_replies)
+            }
+            Extra::Signature | Extra::WordGuard | Extra::MessageBurst => {
                 super::super::compose_plus::dialog(self.cx, extra)
             }
             Extra::SecretGuard | Extra::UndoSend | Extra::ConfirmMentions => {
@@ -81,6 +84,7 @@ impl<'a> Page<'a> {
             Extra::RememberYou => {
                 super::super::people_plus::dialog(self.cx, self.s.remembered.as_deref())
             }
+            Extra::Birthdays => crate::birthdays::dialog(self.cx),
             Extra::StatusAlerts => super::super::localedit::status_dialog(self.cx),
             Extra::LocalEdits => super::super::localedit::edits_dialog(self.cx),
             Extra::ClientBlock => self.client_block_dialog(),

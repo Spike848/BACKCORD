@@ -163,6 +163,23 @@ pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task
             );
         }
     }
+    if !header
+        && core.state.may_jump_to_date(id)
+        && crate::settings::inbox_to_do_page::is_on(
+            &app.layout.prefs,
+            crate::settings::inbox_to_do_page::InboxToDo::ReadLater,
+        )
+    {
+        let at_end = before_copying(&choices);
+        choices.insert(
+            at_end,
+            if core.state.bookmarks.to_do.is_later(id) {
+                MenuChoice::NotReadLater
+            } else {
+                MenuChoice::ReadLater
+            },
+        );
+    }
     if !header && core.state.may_export_chat(id) {
         let at_end = before_copying(&choices);
         choices.insert(at_end, MenuChoice::ExportChat);
@@ -507,6 +524,7 @@ fn place_menu(
     // Voice Chat Utilities: everyone in a voice channel at once.
     if voice && !header {
         rows.extend(crate::picks::here_row(&app.client.app, id));
+        rows.extend(crate::picks::crowd_row(&app.client.app, id));
         rows.extend(crate::mod_tools::voice_rows(
             &app.layout.prefs,
             &app.client.app,
@@ -525,7 +543,16 @@ fn place_menu(
     if !header && (server || state.rooms.iter().any(|room| room.id == id)) {
         rows.extend(crate::colour_labels::rows(&app.layout.prefs, id));
         rows.extend(crate::sound_extras::sound_rows(&app.layout.prefs, id));
+        rows.extend(crate::alert_extras::server_rows(&app.layout.prefs, id));
+        rows.extend(crate::place_tools::rows(&app.layout.prefs, id, server));
+        if !server {
+            rows.extend(crate::mute_topics::place_row(&app.layout.prefs, id));
+        }
     }
+    if server && !header {
+        rows.push(crate::server_themes::row(app, id));
+    }
+    rows.extend(crate::own_order::menu_rows(app, id, server));
     // Channel Statistics, Conversation Summaries and Server Hub.
     if !header {
         rows.extend(crate::channel_extras::place_rows(app, id, server));
@@ -683,6 +710,10 @@ pub fn choose_place(app: &mut App, place: String, choice: MenuChoice) -> Task<Me
             return Task::batch([sync, app.gallery_event(crate::gallery::Event::Open)]);
         }
         // The conversation isn't opened, so it isn't read either.
+        MenuChoice::ReadLater | MenuChoice::NotReadLater => {
+            let later = choice == MenuChoice::ReadLater;
+            return crate::inbox_to_do::update(app, crate::inbox_to_do::Event::Later(place, later));
+        }
         MenuChoice::MediaWall => {
             return crate::media_wall::update(app, crate::media_wall::Event::Open(place));
         }
@@ -1284,6 +1315,8 @@ pub fn group_of(choice: MenuChoice) -> u8 {
         | MenuChoice::AutoTranslateOn
         | MenuChoice::Gallery
         | MenuChoice::MediaWall
+        | MenuChoice::ReadLater
+        | MenuChoice::NotReadLater
         | MenuChoice::CopyEmojiList
         | MenuChoice::AutoTranslateOff => 4,
         MenuChoice::Apps => 10,
@@ -1354,6 +1387,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::CopyServer => Icon::Copy,
         C::AutoTranslateOn | C::AutoTranslateOff => Icon::Globe,
         C::Gallery | C::MediaWall => Icon::Image,
+        C::ReadLater | C::NotReadLater => Icon::ClipboardList,
         C::CopyEmojiList => Icon::SmilePlus,
         C::JoinVoice | C::Call | C::JoinWhenFree | C::JoinWithSecondAccount => Icon::Phone,
         C::NotifyWhenFree => Icon::Bell,
@@ -1409,7 +1443,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::FollowVoice => Icon::Headphones,
         C::AlwaysNotify => Icon::Bell,
         C::SilencePings => Icon::BellOff,
-        C::BypassDnd => Icon::Bell,
+        C::BypassDnd | C::VoiceAlert => Icon::Bell,
         C::Mention => Icon::AtSign,
         C::ServerNickname | C::EditChannel | C::EditServerProfile => Icon::Pencil,
         C::Roles | C::ModView => Icon::Shield,
@@ -1526,6 +1560,7 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::AlwaysNotify => backcord_iced_kit::i18n::tr("Notify When They Write"),
         MenuChoice::SilencePings => backcord_iced_kit::i18n::tr("Silence Pings"),
         MenuChoice::BypassDnd => backcord_iced_kit::i18n::tr("Notify in Do Not Disturb"),
+        MenuChoice::VoiceAlert => backcord_iced_kit::i18n::tr("Notify When in Voice"),
         MenuChoice::ViewIcon => backcord_iced_kit::i18n::tr("View Icon"),
         MenuChoice::ViewBanner => backcord_iced_kit::i18n::tr("View Banner"),
         MenuChoice::Mention => backcord_iced_kit::i18n::tr("Mention"),
@@ -1562,6 +1597,8 @@ pub fn label(choice: MenuChoice) -> &'static str {
         MenuChoice::AutoTranslateOn => backcord_iced_kit::i18n::tr("Turn On Auto Translate"),
         MenuChoice::Gallery => backcord_iced_kit::i18n::tr("Gallery"),
         MenuChoice::MediaWall => backcord_iced_kit::i18n::tr("Media Wall"),
+        MenuChoice::ReadLater => backcord_iced_kit::i18n::tr("Read later"),
+        MenuChoice::NotReadLater => backcord_iced_kit::i18n::tr("Remove from Read later"),
         MenuChoice::CopyEmojiList => backcord_iced_kit::i18n::tr("Copy Emoji List"),
         MenuChoice::AutoTranslateOff => backcord_iced_kit::i18n::tr("Turn Off Auto Translate"),
         MenuChoice::UnmuteServer => backcord_iced_kit::i18n::tr("Unmute server"),

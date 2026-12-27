@@ -36,10 +36,13 @@ const SAMPLES: &[(&str, &str)] = &[
     ("microphone_order", r#"[{"id": "1", "name": "Mic"}]"#),
     ("speaker_order", r#"[{"id": "1", "name": "Speakers"}]"#),
     ("custom_input", r#"{"studio_voice": true}"#),
+    ("microphone_noise", r#"[{"id": "1", "name": "Mic"}]"#),
     ("noise_suppression", r#""off""#),
     ("noise_strength", r#""max""#),
     ("input_mode", r#""push_to_talk""#),
     ("sound_presets", r#"[{"name": "Mine"}]"#),
+    ("stream_shares", r#"{"2": [0.75, 0.25]}"#),
+    ("stream_ink_tool", r#""arrow""#),
     ("each_sound", r#"{"join": 50}"#),
     ("room_places", r#"{"1": [0.5, 0.5]}"#),
     ("modes", r#"[{"label": "Work"}]"#),
@@ -72,6 +75,7 @@ const SAMPLES: &[(&str, &str)] = &[
         r#"[{"room": "1", "mode": "media_only", "every_min": 5}]"#,
     ),
     ("data_month", r#"{"month": "2026-12", "bytes": 5}"#),
+    ("compared_programs", r#"[{"path": "x"}]"#),
 ];
 
 /// Values of the shapes most settings have.

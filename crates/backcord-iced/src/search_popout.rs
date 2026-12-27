@@ -1,13 +1,17 @@
 //! The popout under the header's search box, as Discord's opens while the
 //! box has the keys. With the box empty: its Filters (from, in for a
 //! server, has, mentions) and the place's History, kept for the next start
-//! with a button that clears it. With words typed: Search for them first,
+//! with a button that clears it; over it those saved with a star, kept on
+//! this computer until they're removed, each under the name given it. With
+//! words typed: Search for them first,
 //! then the people and channels the word under the caret may be, three of
 //! each; without any, the Filters. After a filter's key: that filter's
 //! answers, ten at most with the first lit, or for a date a calendar.
 //! In a conversation that has it, Jump to Date after the Filters, or the
 //! conversation's menu, shows a calendar whose day shows the conversation
-//! from that day's first message (`Action::JumpToDate`).
+//! from that day's first message (`Action::JumpToDate`). A day written in
+//! words ("last Friday", `typed_day.rs`) has a row that goes there: after
+//! Search for, or first and lit once the calendar was open.
 //!
 //! Up and Down light a row and wrap, Enter takes the lit row or searches,
 //! a click takes one. A filter, or a person or channel for the word, goes
@@ -16,7 +20,7 @@
 use std::ops::Range;
 
 use backcord_core::{
-    application::{Action, AppState},
+    application::{Action, AppState, SEARCH_NAME, SavedSearch, ToDoInput},
     backcord_discord::search::{self, Filter},
     discord, mention,
 };
@@ -47,6 +51,8 @@ const LIST: &str = "search-popout-rows";
 const SPACING: f32 = 2.0;
 const HEADING: f32 = 24.0;
 const BREAK: f32 = 6.0;
+/// The name's field of a search saved.
+const NAME_FIELD: &str = "saved-search-name";
 /// How many searches a place keeps, how many answers a filter offers, and
 /// how many people or channels the word under the caret may be, of each.
 pub const HISTORY: usize = 5;
@@ -70,6 +76,17 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
+/// The days of the week, by their keys in the translations.
+const WEEKDAYS: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+
 /// What the popout shows.
 pub enum Shown {
     Rows(Vec<Group>),
@@ -85,7 +102,7 @@ pub enum Shown {
 pub struct Group {
     heading: Option<&'static str>,
     clears: bool,
-    rows: Vec<Row>,
+    pub(crate) rows: Vec<Row>,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +128,8 @@ pub enum Row {
         value: String,
         face: Face,
     },
+    /// A search saved, by its name or as its words.
+    Saved(SavedSearch),
     History(String),
     /// The Filters dialog: More filters at the Filters' end, or Add search
     /// filters before the people and channels a word may be.
@@ -118,6 +137,8 @@ pub enum Row {
     AddFilters,
     /// Jump to Date, which shows its calendar.
     JumpToDate,
+    /// The day written in the box, which it goes to.
+    JumpTo(NaiveDate),
 }
 
 /// How a person's or channel's row looks.
@@ -200,6 +221,20 @@ pub fn shown(searching: &Searching, state: &AppState, history: &[String]) -> Opt
                     rows: vec![Row::JumpToDate],
                 });
             }
+            let saved: Vec<Row> = state
+                .bookmarks
+                .to_do
+                .searches_of(&place)
+                .cloned()
+                .map(Row::Saved)
+                .collect();
+            if !saved.is_empty() {
+                groups.push(Group {
+                    heading: Some(backcord_iced_kit::i18n::tr("Saved")),
+                    clears: false,
+                    rows: saved,
+                });
+            }
             if !history.is_empty() {
                 groups.push(Group {
                     heading: Some(backcord_iced_kit::i18n::tr("History")),
@@ -210,10 +245,15 @@ pub fn shown(searching: &Searching, state: &AppState, history: &[String]) -> Opt
             groups
         }
         Mode::Words(at) => {
+            let mut first = vec![Row::SearchFor(text.trim().to_owned())];
+            if let Some(day) = jumps.then(|| typed_day(text)).flatten() {
+                // After the calendar it's what was meant.
+                first.insert(usize::from(!searching.dating), Row::JumpTo(day));
+            }
             let mut groups = vec![Group {
                 heading: None,
                 clears: false,
-                rows: vec![Row::SearchFor(text.trim().to_owned())],
+                rows: first,
             }];
             let word = text[at.clone()].trim_start_matches(['@', '#']);
             let mut suggested = Vec::new();
@@ -484,14 +524,14 @@ fn rows(shown: &Shown) -> Vec<&Row> {
     }
 }
 
-/// The row lit as the popout changes: the first of a filter's answers,
-/// else none.
+/// The row lit as the popout changes: the first of a filter's answers, or
+/// the day written after Jump to Date, else none.
 pub fn first_lit(shown: Option<&Shown>) -> Option<usize> {
     match shown? {
         Shown::Rows(groups) => groups
             .first()
             .and_then(|group| group.rows.first())
-            .is_some_and(|row| matches!(row, Row::Answer { .. }))
+            .is_some_and(|row| matches!(row, Row::Answer { .. } | Row::JumpTo(_)))
             .then_some(0),
         Shown::Calendar { .. } | Shown::Jump => None,
     }
@@ -528,10 +568,12 @@ pub fn person_typed(searching: &Searching, state: &AppState) -> Option<String> {
     (!word.is_empty()).then(|| word.to_owned())
 }
 
-/// Whether the popout shows: while the box has the keys, until a search
-/// runs from it.
+/// Whether the popout shows: while the box has the keys, or a saved
+/// search's name, until a search runs from it.
 pub fn open(searching: &Searching) -> bool {
-    searching.focused && !searching.hidden && searching.filters.is_none()
+    (searching.focused || searching.naming.is_some())
+        && !searching.hidden
+        && searching.filters.is_none()
 }
 
 /// What the popout's events do.
@@ -543,8 +585,23 @@ pub enum PopoutEvent {
     Day(NaiveDate),
     /// The calendar a month on, or back.
     Month(i32),
-    /// History's trash: the place's searches go.
+    /// History's trash: the place's searches go, not those saved.
     ClearHistory,
+    /// A search's star: `text` is saved for `place`, or no longer.
+    Save {
+        place: String,
+        text: String,
+        saved: bool,
+    },
+    /// A saved search's pencil: its name's field opens with `name` in it.
+    Rename {
+        place: String,
+        text: String,
+        name: String,
+    },
+    Name(String),
+    /// The name written is taken: Enter, or a press outside the popout.
+    Named,
 }
 
 /// Up or Down: the next row lit, round to the first or last.
@@ -652,7 +709,9 @@ pub fn event(app: &mut App, event: PopoutEvent) -> Task<Message> {
                     let put = format!("{} {value} ", &text[..at.start]);
                     (Some((put, text[at.end..].trim_start().to_owned())), true)
                 }
-                Row::History(query) => (Some((query, String::new())), true),
+                Row::Saved(SavedSearch { text: query, .. }) | Row::History(query) => {
+                    (Some((query, String::new())), true)
+                }
                 Row::MoreFilters | Row::AddFilters => {
                     return crate::search_filters::update(
                         app,
@@ -663,6 +722,11 @@ pub fn event(app: &mut App, event: PopoutEvent) -> Task<Message> {
                     app.searching.jumping = true;
                     app.searching.month = None;
                     (None, false)
+                }
+                Row::JumpTo(day) => {
+                    app.searching.put(String::new(), 0);
+                    app.searching.lit = None;
+                    return jump_to(app, day);
                 }
             }
         }
@@ -691,6 +755,34 @@ pub fn event(app: &mut App, event: PopoutEvent) -> Task<Message> {
                 );
             }
             return Task::none();
+        }
+        PopoutEvent::Save { place, text, saved } => {
+            app.client.dispatch(Action::ToDo(if saved {
+                let name = String::new();
+                ToDoInput::SaveSearch { place, text, name }
+            } else {
+                ToDoInput::RemoveSearch { place, text }
+            }));
+            app.searching.lit = None;
+            return app.sync();
+        }
+        PopoutEvent::Rename { place, text, name } => {
+            app.searching.naming = Some(SavedSearch { place, text, name });
+            return operation::focus(NAME_FIELD);
+        }
+        PopoutEvent::Name(name) => {
+            if let Some(naming) = &mut app.searching.naming {
+                naming.name = name.chars().take(SEARCH_NAME).collect();
+            }
+            return Task::none();
+        }
+        PopoutEvent::Named => {
+            let Some(SavedSearch { place, text, name }) = app.searching.naming.take() else {
+                return Task::none();
+            };
+            app.client
+                .dispatch(Action::ToDo(ToDoInput::SaveSearch { place, text, name }));
+            return Task::batch([app.sync(), operation::focus(crate::search::FIELD)]);
         }
     };
     if let Some((before, after)) = replace {
@@ -769,6 +861,27 @@ fn open_chat(app: &mut App, room: &str) {
     }
 }
 
+/// The day written in the box, if it's one, read in the shown language's
+/// order.
+fn typed_day(text: &str) -> Option<NaiveDate> {
+    use backcord_iced_kit::i18n::{Language, language};
+    let today = chrono::Local::now().date_naive();
+    crate::typed_day::parse(text, today, language() != Language::English)
+}
+
+/// `day` in full, in the shown language: "Friday 25 December 2026".
+fn day_in_full(day: NaiveDate) -> String {
+    use backcord_iced_kit::i18n::{Language, language, tr};
+    let month = tr(MONTHS[day.month0() as usize]);
+    let month = if language() == Language::English {
+        month.to_owned()
+    } else {
+        month.to_lowercase()
+    };
+    let weekday = tr(WEEKDAYS[day.weekday().num_days_from_monday() as usize]);
+    format!("{weekday} {} {month} {}", day.day(), day.year())
+}
+
 fn this_month() -> (i32, u32) {
     let today = chrono::Local::now().date_naive();
     (today.year(), today.month())
@@ -816,7 +929,7 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
     let body = match shown(searching, ctx.state, history)? {
         Shown::Rows(groups) => {
             side = 0.0;
-            rows_view(ctx, &groups, searching.lit)
+            rows_view(ctx, &groups, searching)
         }
         Shown::Calendar { .. } => calendar(
             ctx,
@@ -834,6 +947,11 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
             .height(24)
             .align_y(Alignment::Center)
             .padding(Padding::ZERO.left(8)),
+            container(crate::form::note(
+                ctx.look.theme,
+                backcord_iced_kit::i18n::tr("Or type it: last Friday, 3 weeks ago, 5 March 2025"),
+            ))
+            .padding(Padding::ZERO.left(8).bottom(4)),
             calendar(
                 ctx,
                 searching.month.unwrap_or_else(this_month),
@@ -860,10 +978,21 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
     let panel = crate::widgets::motion::pop(panel, 0, Some(from));
     // A press on the panel keeps the keys in the box.
     let panel = mouse_area(panel).on_press(Message::Nothing);
-    Some(placed(panel, x, top))
+    let panel = placed(panel, x, top);
+    // A press elsewhere takes the name of a saved search as written. Under
+    // the panel either way, which stays the same one as naming begins.
+    let under = if searching.naming.is_some() {
+        let named = Message::Search(Event::Popout(PopoutEvent::Named));
+        crate::controls::outside(named, false)
+    } else {
+        Space::new().width(Length::Fill).height(Length::Fill).into()
+    };
+    Some(iced::widget::stack![under, panel].into())
 }
 
-fn rows_view<'a>(ctx: Ctx<'a>, groups: &[Group], lit: Option<usize>) -> Element<'a, Message> {
+fn rows_view<'a>(ctx: Ctx<'a>, groups: &[Group], searching: &'a Searching) -> Element<'a, Message> {
+    let lit = searching.lit;
+    let place = ctx.state.search_place().unwrap_or_default();
     let theme = ctx.look.theme;
     let mut list = column![].spacing(SPACING);
     let mut index = 0;
@@ -897,7 +1026,23 @@ fn rows_view<'a>(ctx: Ctx<'a>, groups: &[Group], lit: Option<usize>) -> Element<
             list = list.push(head);
         }
         for row in &group.rows {
-            list = list.push(row_view(ctx, row, index, lit == Some(index)));
+            let lit = lit == Some(index);
+            list = list.push(match row {
+                Row::Saved(search) => {
+                    saved_view(ctx, search, searching.naming.as_ref(), index, lit)
+                }
+                Row::History(query) => {
+                    let saved = ctx.state.bookmarks.to_do.saved(&place, query);
+                    row![
+                        row_view(ctx, row, index, lit),
+                        star(ctx, place.clone(), query.clone(), saved),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .into()
+                }
+                _ => row_view(ctx, row, index, lit),
+            });
             index += 1;
         }
     }
@@ -905,6 +1050,84 @@ fn rows_view<'a>(ctx: Ctx<'a>, groups: &[Group], lit: Option<usize>) -> Element<
     crate::widgets::scroll_view(list.padding(Padding::ZERO.right(8)))
         .id(iced::widget::Id::new(LIST))
         .into()
+}
+
+/// The star that saves a place's search, or takes it out of those saved.
+pub(crate) fn star<'a>(
+    ctx: Ctx<'a>,
+    place: String,
+    text: String,
+    saved: bool,
+) -> Element<'a, Message> {
+    let (icon, label) = if saved {
+        (
+            Icon::StarFilled,
+            backcord_iced_kit::i18n::tr("Remove from Saved"),
+        )
+    } else {
+        (Icon::Star, backcord_iced_kit::i18n::tr("Save search"))
+    };
+    let save = PopoutEvent::Save {
+        place,
+        text,
+        saved: !saved,
+    };
+    ctx.look
+        .icon_button(icon, label, Message::Search(Event::Popout(save)))
+        .size(24.0, 14)
+        .below()
+        .into()
+}
+
+/// A saved search's row with its pencil and its star; its name's field in
+/// its place while it's being named.
+fn saved_view<'a>(
+    ctx: Ctx<'a>,
+    search: &SavedSearch,
+    naming: Option<&'a SavedSearch>,
+    index: usize,
+    lit: bool,
+) -> Element<'a, Message> {
+    let popout = |event: PopoutEvent| Message::Search(Event::Popout(event));
+    if let Some(naming) =
+        naming.filter(|naming| naming.place == search.place && naming.text == search.text)
+    {
+        return container(
+            crate::form::field(
+                ctx.look.theme,
+                NAME_FIELD,
+                backcord_iced_kit::i18n::tr("Name"),
+                &naming.name,
+            )
+            .size(14)
+            .padding([6, 8])
+            .on_input(move |name| popout(PopoutEvent::Name(name)))
+            .on_submit(popout(PopoutEvent::Named)),
+        )
+        .height(ROW)
+        .align_y(Alignment::Center)
+        .into();
+    }
+    let rename = PopoutEvent::Rename {
+        place: search.place.clone(),
+        text: search.text.clone(),
+        name: search.name.clone(),
+    };
+    row![
+        row_view(ctx, &Row::Saved(search.clone()), index, lit),
+        ctx.look
+            .icon_button(
+                Icon::Pencil,
+                backcord_iced_kit::i18n::tr("Rename"),
+                popout(rename),
+            )
+            .size(24.0, 14)
+            .below(),
+        star(ctx, search.place.clone(), search.text.clone(), true),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 fn row_view<'a>(ctx: Ctx<'a>, row: &Row, index: usize, lit: bool) -> Element<'a, Message> {
@@ -988,6 +1211,33 @@ fn row_view<'a>(ctx: Ctx<'a>, row: &Row, index: usize, lit: bool) -> Element<'a,
         Row::JumpToDate => row![
             ctx.look.glyph(Icon::Calendar, 14, theme.secondary),
             label(backcord_iced_kit::i18n::tr("Jump to Date").to_owned()),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into(),
+        Row::JumpTo(day) => row![
+            ctx.look.glyph(Icon::Calendar, 14, theme.secondary),
+            label(backcord_iced_kit::i18n::tf(
+                "Jump to {}",
+                &[day_in_full(*day)]
+            )),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into(),
+        Row::Saved(search) if !search.name.is_empty() => row![
+            ctx.look.glyph(Icon::StarFilled, 14, theme.muted),
+            container(label(search.name.clone())).width(Length::Shrink),
+            crate::elide::elide(search.text.clone())
+                .size(14)
+                .color(theme.muted),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into(),
+        Row::Saved(SavedSearch { text: query, .. }) => row![
+            ctx.look.glyph(Icon::StarFilled, 14, theme.muted),
+            crate::search::query_view(ctx, query, 14.0),
         ]
         .spacing(8)
         .align_y(Alignment::Center)

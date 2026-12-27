@@ -1,9 +1,11 @@
-//! Six plug-ins other clients have, in Plugins: Channel Statistics,
-//! Channel Preview, Conversation Summaries, Server Hub, Local Roles and
-//! Profile Music (`channel_extras.rs` and `profile_music.rs` do their work). Each is
+//! Seven plug-ins in Plugins: Channel Statistics, Channel Preview,
+//! Conversation Summaries, Server Hub, Local Roles, Profile Music and Undo
+//! Moderation Actions (`channel_extras.rs`, `profile_music.rs` and
+//! `mod_undo.rs` do their work). Each is
 //! off unless turned on. Their switches and settings are kept in
 //! `layout.json` as `mq8b_on` and `mq8b_text`, by key.
 
+use backcord_core::application::{Action, ModUndoInput};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, widget::text};
 
@@ -30,16 +32,18 @@ pub enum ChannelExtras {
     ServerHub,
     LocalRoles,
     ProfileMusic,
+    ModUndo,
 }
 
 impl ChannelExtras {
-    pub const ALL: [ChannelExtras; 6] = [
+    pub const ALL: [ChannelExtras; 7] = [
         ChannelExtras::ChannelStats,
         ChannelExtras::ChannelPreview,
         ChannelExtras::Summaries,
         ChannelExtras::ServerHub,
         ChannelExtras::LocalRoles,
         ChannelExtras::ProfileMusic,
+        ChannelExtras::ModUndo,
     ];
 
     /// Its key in `mq8b_on`.
@@ -51,6 +55,7 @@ impl ChannelExtras {
             ChannelExtras::ServerHub => "server_hub",
             ChannelExtras::LocalRoles => "local_roles",
             ChannelExtras::ProfileMusic => "profile_music",
+            ChannelExtras::ModUndo => "mod_undo",
         }
     }
 
@@ -62,6 +67,7 @@ impl ChannelExtras {
             ChannelExtras::ServerHub => "Server Hub",
             ChannelExtras::LocalRoles => "Local Roles",
             ChannelExtras::ProfileMusic => "Profile Music",
+            ChannelExtras::ModUndo => "Undo Moderation Actions",
         }
     }
 
@@ -86,12 +92,17 @@ impl ChannelExtras {
             ChannelExtras::ProfileMusic => {
                 "A song of yours, a file or an address, plays while your own profile is open, with its volume, start, loop and fade."
             }
+            ChannelExtras::ModUndo => {
+                "After something you do to members or to channels' permissions in BACKCORD, a bar offers Undo for ten seconds, and the server's menu keeps it for the last one. Kicks, prunes and disconnects can't be undone."
+            }
         }
     }
 
     pub fn group(self) -> PluginGroup {
         match self {
-            ChannelExtras::ChannelStats | ChannelExtras::ServerHub => PluginGroup::Servers,
+            ChannelExtras::ChannelStats | ChannelExtras::ServerHub | ChannelExtras::ModUndo => {
+                PluginGroup::Servers
+            }
             ChannelExtras::ChannelPreview | ChannelExtras::Summaries => PluginGroup::Reading,
             ChannelExtras::LocalRoles | ChannelExtras::ProfileMusic => PluginGroup::Profile,
         }
@@ -105,6 +116,7 @@ impl BatchPlugin for ChannelExtras {
         ("summaries", Safe, &[]),
         ("server_hub", Safe, &[]),
         ("local_roles", Safe, &[("roles:*", Safe)]),
+        ("mod_undo", Safe, &[]),
         (
             "profile_music",
             Safe,
@@ -160,6 +172,9 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         Setting::On(plugin, on) => {
             prefs.mq8b_on.insert(plugin.key().to_owned(), on);
             cx.keep("mq8b_on", &cx.layout.prefs.mq8b_on);
+            if plugin == ChannelExtras::ModUndo {
+                cx.dispatch(Action::ModUndo(ModUndoInput::On(on)));
+            }
         }
         Setting::Text(key, written) => {
             if written.is_empty() {
@@ -306,7 +321,10 @@ impl<'a> Page<'a> {
                     tr("Volume from 0 to 100. It plays on this PC only, while your own profile shows, and stops with a fade as it closes. A song from an address is downloaded once each time BACKCORD starts, without your account, up to 20 MB; the first 10 minutes play."),
                 ));
             }
-            ChannelExtras::ChannelStats | ChannelExtras::Summaries | ChannelExtras::ServerHub => {}
+            ChannelExtras::ChannelStats
+            | ChannelExtras::Summaries
+            | ChannelExtras::ServerHub
+            | ChannelExtras::ModUndo => {}
         }
         (tr(plugin.name()), tr(plugin.about()), options)
     }

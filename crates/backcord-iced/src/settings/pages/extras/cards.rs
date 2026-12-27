@@ -952,7 +952,7 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("GIF Collections"),
-                tr("Sorts your favourite GIFs into collections: in the GIF picker's Favorites, + New makes one named as the search box reads, and the + on a GIF puts it in the collection last chosen; − takes it out."),
+                tr("Sorts your favourite GIFs into collections, which work as tags: a GIF can be in several. In the GIF picker's Favorites, + New makes one named as the search box reads, the + on a GIF puts it in the collection last chosen and − takes it out, a right click ticks any of them, Ctrl and a click on a second collection shows the GIFs in both, and the search finds collections by name. A GIF in a message has Tags in its menu."),
                 gif_collections_on,
                 Pref::GifCollections(!gif_collections_on),
                 None,
@@ -1057,7 +1057,7 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("Floating Notes"),
-                tr("Adds a pencil to the chat's header: it opens a notepad over the chat with your notes for that channel or DM, kept only on this PC."),
+                tr("Adds a pencil to the chat's header: it opens a notepad over the chat with your notes for that channel or DM. Notes in the menu of a server, a channel or a DM does the same for it, and a server's first line shows under its name on the server list. Kept only on this PC, sealed."),
                 floating_notes,
                 Pref::FloatingNotes(!floating_notes),
                 None,
@@ -1078,7 +1078,7 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("Media Wall"),
-                tr("Adds Media Wall to a channel's or DM's menu: its pictures, videos and files by month, found with Discord's search a page at a time as you scroll. A picture opens large, a video or a file jumps to its message."),
+                tr("Adds Media Wall to a channel's or DM's menu: its pictures, videos and files by month, found with Discord's search a page at a time as you scroll. A picture opens large, a video or a file jumps to its message. A person's menu gets Their files and links: what they sent in that server or DM."),
                 media_wall,
                 Pref::MediaWall(!media_wall),
                 None,

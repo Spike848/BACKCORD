@@ -95,6 +95,7 @@ mod tests {
         Themes {
             custom: Vec::new(),
             chosen: Some(chosen.to_owned()),
+            here: None,
         }
     }
 

@@ -356,7 +356,49 @@ Bitrate's cap go with its job (`Job::Share`'s `sound` and `bitrate`), and
 the first two again with `Control::Sound` when they change meanwhile, taken up
 with the next frame or check, as a minimized window gives no frame
 (`Sink::follow_sound`). Its blur, with no frame to blur, sends a black picture
-instead (`Sink::draw_veil`). When the system's sound can't be captured, as before Windows 10's
+instead (`Sink::draw_veil`). A pause (`Control::Hold`) and what viewers see
+(`Control::View`) are read before each frame (`Sink::heed`), the other controls
+left in order for `Sink::check`: once the pause is read no frame filmed goes
+to the stream, the preview Discord shows, the clips or this window, and a
+still picture goes every half second in its place (`Sink::draw_still`,
+`stream_worker/showing.rs`). A screen isn't captured meanwhile, and is
+captured anew as it goes on; through Wayland's portal, which would ask
+again, the last frame that came is sent. A pause and its end each have the
+preview made again, 20 seconds from the last at the soonest. The part
+viewers see is cut from the captured frame before it's scaled to the
+stream's size, which never changes, and moves there over 200 ms, from a copy
+of the last frame (`Kept`) while the screen is still; while they see the whole
+there's no copy, but through the portal. Share to a Browser forgets its last
+picture at a pause or a blur (`browser_share::forget`), and previews made
+before a pause aren't uploaded after it. A stream told to go on while a
+`Control::Switch` is under way keeps its still picture until what was asked
+for takes over or fails (`Sink::switched`). The whiteboard
+(`Source::Board`, `stream_worker/board.rs`) is drawn in the worker from the
+window's strokes (`Control::Board`) at 2560 by 1440, and gives a frame only
+as it changes, twice more after the last change, then none; the pause, the
+blur, the part viewers see and the clips take it as a screen, and its sound is
+a screen's. At rest it still gives one when the stream waits for it: its server
+is only known then, a viewer asks for a keyframe, Discord wants another codec,
+frames couldn't be encrypted yet, or the preview or a browser watching lacks
+the picture. Its memory goes as something else is shared. As another source
+takes over, the last preview, the browser's picture and the one kept to draw
+on are forgotten and the new source is captured once more (not through the
+portal), so nothing of the old one leaves after (`Sink::taken_over`); the
+worker says what's shared then, or that the switch failed
+(`Report::Shares`), and until it does no preview is uploaded. What's drawn over
+any other source (`Control::Ink`, `stream_worker/over.rs`) is laid on each
+picture after the cut to the part viewers see and before the preview and the
+encoder, only the pixels under the strokes, which are put back after: a pause
+sends none of it, a blur leaves it out. Strokes are places in the source, so
+they follow the part viewers see. While anything is drawn the last picture is
+kept too, and sent again as a stroke or its fade changes it, at the stream's
+rate at most. With nothing drawn pictures aren't copied, the pen out or not:
+if none comes in the 100 ms after a first stroke, the screen is captured anew
+(not through the portal: there it waits for something to move), and the copy
+stays for the next stroke until a newer picture or the pen is put away. Only
+the box a stroke touched is looked through again (`Paint::take_changed`).
+Something else shared starts with none of it (`Over::anew`,
+`StreamShowing::changes`). When the system's sound can't be captured, as before Windows 10's
 2004 update, the stream carries BACKCORD's media alone. The file goes when
 sharing stops. `its_sound_reaches_a_shared_screen` and
 `mixes_backcords_media_but_not_the_call` check it.

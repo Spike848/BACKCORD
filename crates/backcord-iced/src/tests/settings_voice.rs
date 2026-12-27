@@ -151,6 +151,38 @@ fn the_soundboard_volume_moves_with_its_drag() {
     assert!(!shows(&app, "37%"));
 }
 
+/// The soundboard plays where calls do until other speakers are chosen for
+/// it; ones that aren't connected show so, and stay chosen.
+#[test]
+fn the_soundboard_has_its_own_speakers() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| state.discord_linked = true);
+    open(&mut app, Section::Voice);
+    change(&mut app, |state| {
+        state.voice.speakers = [("headset", "Headset"), ("desk", "Desk Speakers")]
+            .map(|(id, name)| voice::Device {
+                id: id.into(),
+                name: name.into(),
+            })
+            .into();
+        state.voice.speaker = Some("headset".into());
+    });
+    assert!(shows(&app, "SOUNDBOARD PLAYS ON"));
+    assert!(shows(&app, "Same as calls"));
+    let choose = |row| Message::Settings(Event::Voice(VoiceEvent::SoundboardSpeaker(row)));
+    let chosen = |app: &App| app.client.state().voice.soundboard_speaker.clone();
+    let _ = app.update(choose(2));
+    assert_eq!(chosen(&app).as_deref(), Some("desk"));
+    assert!(shows(&app, "Desk Speakers"));
+    assert_eq!(app.client.state().voice.speaker.as_deref(), Some("headset"));
+    change(&mut app, |state| state.voice.speakers.truncate(1));
+    assert!(shows(&app, "Chosen device (not connected)"));
+    let _ = app.update(choose(2));
+    assert_eq!(chosen(&app).as_deref(), Some("desk"), "its own row");
+    let _ = app.update(choose(0));
+    assert_eq!(chosen(&app), None);
+}
+
 #[test]
 fn a_recorded_push_to_talk_key_is_named_and_kept() {
     use crate::settings::keybinds::recorded;

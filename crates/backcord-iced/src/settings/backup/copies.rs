@@ -4,8 +4,9 @@
 //!
 //! A copy is a file named after when and why it was made, with the settings
 //! of `layout.json`. It may be read by whoever reads the folder, so it holds no
-//! secret ([`super::secret`]), nothing sealed, no address with a login in it and
-//! nothing of App Lock; it says where one was ([`Contents::held`]), and there a
+//! secret ([`super::secret`]), nothing sealed but the person's own words
+//! (`kept_secrets::is_private`), no address with a login in it and nothing of
+//! App Lock; it says where one was ([`Contents::held`]), and there a
 //! restore leaves what is set now. The same is taken out of a copy as it's
 //! read, so one written by hand can't bring any. The pictures, icons and
 //! sounds the settings name are kept once beside the copies ([`FILES`]).
@@ -29,10 +30,14 @@ use backcord_core::{
     layout_file,
 };
 use backcord_iced_kit::i18n::tr;
+use serde::Deserialize as _;
 use serde_json::{Map, Value, json};
 
 use super::rules::{self, Rule};
-use crate::{backdrop, layout};
+use crate::{
+    backdrop,
+    layout::{self, Layout},
+};
 
 /// The copies' folder, in the data folder.
 pub const FOLDER: &str = "settings-copies";
@@ -42,6 +47,9 @@ const FORMAT: &str = "backcord-settings-copy";
 const VERSION: u64 = 1;
 /// How many are kept of the daily ones, and as many of the others.
 const KEPT: usize = 7;
+/// How many of those made before trying another BACKCORD, one each way, beside
+/// the first of them ([`Contents::trying`]).
+const KEPT_TRYING: usize = 2;
 /// How long after a start the day's is made, out of the start's way.
 const AFTER_START: Duration = Duration::from_secs(30);
 
@@ -52,10 +60,20 @@ pub enum Why {
     Restore,
     Reset,
     Undo,
+    /// Another BACKCORD, which reads them its own way, is about to run. Its
+    /// file is named as one before a restore, which older BACKCORDs know: with
+    /// a copy they don't, they'd clear the pictures only it names.
+    Trying,
 }
 
 impl Why {
-    const ALL: [Self; 4] = [Self::Daily, Self::Restore, Self::Reset, Self::Undo];
+    const ALL: [Self; 5] = [
+        Self::Daily,
+        Self::Restore,
+        Self::Reset,
+        Self::Undo,
+        Self::Trying,
+    ];
 
     /// As the file's name has it.
     fn key(self) -> &'static str {
@@ -64,6 +82,7 @@ impl Why {
             Self::Restore => "restore",
             Self::Reset => "reset",
             Self::Undo => "undo",
+            Self::Trying => "trying",
         }
     }
 
@@ -74,6 +93,7 @@ impl Why {
             Self::Restore => "Before a restore",
             Self::Reset => "Before a reset",
             Self::Undo => "Before an undo",
+            Self::Trying => "Before trying another BACKCORD",
         }
     }
 }
@@ -88,7 +108,22 @@ pub struct Kept {
 
 impl Kept {
     fn name(self) -> String {
-        format!("{}-{}.json", self.at, self.why.key())
+        let why = match self.why {
+            Why::Trying => Why::Restore,
+            why => why,
+        };
+        format!("{}-{}.json", self.at, why.key())
+    }
+
+    /// Its file, in the copies' `folder`. One made before trying another
+    /// BACKCORD had a name of its own at first.
+    fn file(self, folder: &Path) -> PathBuf {
+        let first = folder.join(format!("{}-{}.json", self.at, self.why.key()));
+        if self.why == Why::Trying && first.is_file() {
+            first
+        } else {
+            folder.join(self.name())
+        }
     }
 
     fn named(name: &str) -> Option<Self> {
@@ -118,10 +153,31 @@ pub fn list(root: &Path) -> Vec<Kept> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|entry| Kept::named(entry.file_name().to_str()?))
+        .filter_map(|entry| {
+            let mut kept = Kept::named(entry.file_name().to_str()?)?;
+            if kept.why == Why::Restore && tried(&entry.path()).is_some() {
+                kept.why = Why::Trying;
+            }
+            Some(kept)
+        })
         .collect();
     copies.sort_by_key(|kept| std::cmp::Reverse(kept.at));
     copies
+}
+
+/// What the copy `file` says of trying another BACKCORD; none if it was made for
+/// something else.
+fn tried(file: &Path) -> Option<Tried> {
+    #[derive(serde::Deserialize)]
+    struct Marked {
+        #[serde(default)]
+        trying: Option<Tried>,
+    }
+    if std::fs::metadata(file).ok()?.len() > super::MOST as u64 {
+        return None;
+    }
+    let bytes = std::fs::read(file).ok()?;
+    serde_json::from_slice::<Marked>(&bytes).ok()?.trying
 }
 
 /// The copy that undoes the last restore or reset; none once that was
@@ -130,12 +186,23 @@ pub fn undoes(copies: &[Kept]) -> Option<Kept> {
     copies
         .iter()
         .copied()
-        .find(|kept| kept.why != Why::Daily)
+        .find(|kept| !matches!(kept.why, Why::Daily | Why::Trying))
         .filter(|kept| kept.why != Why::Undo)
 }
 
 /// A key of `layout.json`, then those in it.
 type Place = Vec<String>;
+
+/// A copy made before trying another BACKCORD.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Tried {
+    /// From the one the person has, before any other ran: the settings as only
+    /// that one wrote them. It stays until the next such.
+    First,
+    /// Going from one to another since.
+    Again,
+}
 
 /// What a copy's file has.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -144,6 +211,9 @@ struct Contents {
     format: String,
     version: u64,
     app: String,
+    /// It's one before trying another BACKCORD, though its name says a restore.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trying: Option<Tried>,
     settings: Map<String, Value>,
     /// Where there was what a copy can't hold.
     held: Vec<Place>,
@@ -196,6 +266,15 @@ fn holds_secret(name: &str, value: &Value, writing: bool) -> bool {
 
 /// [`holds_secret`] of what's at `place`.
 fn secret_at(place: &[String], value: &Value) -> bool {
+    // The person's own words are sealed, and a copy stays on this computer,
+    // where they open.
+    if value.as_str().is_some_and(is_sealed)
+        && place
+            .first()
+            .is_some_and(|map| kept_secrets::is_private(map))
+    {
+        return false;
+    }
     let writing = place
         .iter()
         .any(|key| super::WRITING.contains(&key.as_str()));
@@ -471,6 +550,18 @@ fn keep(
     why: Why,
     spare: Option<Kept>,
 ) -> io::Result<Contents> {
+    let trying = (why == Why::Trying).then_some(Tried::Again);
+    keep_tried(root, layout, files, (why, trying), spare)
+}
+
+/// [`keep`], and which of those made before trying another BACKCORD it is.
+fn keep_tried(
+    root: &Path,
+    layout: Map<String, Value>,
+    files: Files,
+    (why, trying): (Why, Option<Tried>),
+    spare: Option<Kept>,
+) -> io::Result<Contents> {
     // A folder gone since isn't made again.
     if !root.is_dir() {
         return Err(io::ErrorKind::NotFound.into());
@@ -486,6 +577,7 @@ fn keep(
         format: FORMAT.to_owned(),
         version: VERSION,
         app: crate::build().version,
+        trying,
         settings,
         held,
         files: files
@@ -495,10 +587,13 @@ fn keep(
             .collect(),
     };
     let copies = list(root);
-    let last = copies
-        .first()
-        .filter(|last| why == Why::Daily || (why == Why::Reset && last.why == why));
+    let last = copies.first().filter(|last| match why {
+        Why::Daily | Why::Trying => true,
+        Why::Reset => last.why == why,
+        Why::Restore | Why::Undo => false,
+    });
     if let Some(last) = last.and_then(|last| read(root, *last).ok())
+        && (trying != Some(Tried::First) || last.trying == trying)
         && last.settings == contents.settings
         && last.held == contents.held
         && last.files == contents.files
@@ -527,12 +622,21 @@ fn clear_old(root: &Path, spare: Option<Kept>) {
     let (daily, others): (Vec<Kept>, Vec<Kept>) = list(root)
         .into_iter()
         .partition(|kept| kept.why == Why::Daily);
+    let (trying, others): (Vec<Kept>, Vec<Kept>) =
+        others.into_iter().partition(|kept| kept.why == Why::Trying);
+    let first = trying
+        .iter()
+        .position(|kept| tried(&kept.file(&folder)) == Some(Tried::First));
+    let trying = trying.iter().enumerate().skip(KEPT_TRYING);
+    let trying = trying.filter(|(at, _)| Some(*at) != first);
+    let old = daily.iter().skip(KEPT);
+    let old = old.chain(others.iter().skip(KEPT));
     let mut cleared = false;
-    for kept in daily.iter().skip(KEPT).chain(others.iter().skip(KEPT)) {
+    for kept in old.chain(trying.map(|(_, kept)| kept)) {
         if Some(*kept) == spare {
             continue;
         }
-        match std::fs::remove_file(folder.join(kept.name())) {
+        match std::fs::remove_file(kept.file(&folder)) {
             Ok(()) => cleared = true,
             Err(error) => tracing::warn!(%error, "could not remove an old copy of the settings"),
         }
@@ -563,11 +667,12 @@ fn clear_old(root: &Path, spare: Option<Kept>) {
     }
 }
 
-/// The copy `kept`, with nothing a copy mustn't hold; why not, said for the
+/// The copy `kept` as its file has it, but for the names an earlier BACKCORD
+/// kept its settings under, which are those of now; why not, said for the
 /// person.
-fn read(root: &Path, kept: Kept) -> Result<Contents, String> {
+fn opened(root: &Path, kept: Kept) -> Result<Contents, String> {
     let unread = || tr("This copy can't be read.").to_owned();
-    let path = root.join(FOLDER).join(kept.name());
+    let path = kept.file(&root.join(FOLDER));
     let large = std::fs::metadata(&path).map_err(|_| unread())?.len() > super::MOST as u64;
     if large {
         return Err(unread());
@@ -583,10 +688,154 @@ fn read(root: &Path, kept: Kept) -> Result<Contents, String> {
                 .to_owned(),
         );
     }
+    // Left under its old name, a setting would go back to its default.
+    let mut settings = Value::Object(std::mem::take(&mut contents.settings));
+    layout::take_old_names(&mut settings);
+    if let Value::Object(settings) = settings {
+        contents.settings = settings;
+    }
+    for place in &mut contents.held {
+        if let Some(key) = place.first_mut() {
+            named_now(key);
+        }
+    }
+    Ok(contents)
+}
+
+/// Puts `key` of `layout.json` under its name now.
+fn named_now(key: &mut String) {
+    let mut one = Value::Object(Map::from_iter([(key.clone(), Value::Null)]));
+    if layout::take_old_names(&mut one)
+        && let Some(now) = one.as_object().and_then(|keys| keys.keys().next())
+    {
+        key.clone_from(now);
+    }
+}
+
+/// The copy `kept`, with nothing a copy mustn't hold; why not, said for the
+/// person.
+fn read(root: &Path, kept: Kept) -> Result<Contents, String> {
+    opened(root, kept).map(cleaned)
+}
+
+/// `contents` with nothing a copy mustn't hold.
+fn cleaned(mut contents: Contents) -> Contents {
     let (settings, held) = settings_of(&contents.settings);
     contents.settings = settings;
     contents.held.extend(held);
-    Ok(contents)
+    contents
+}
+
+/// Opens the person's own words in `copy`, one of `root`'s; those sealed with
+/// another key, or with none there now, go among what a copy can't tell: put
+/// back, they'd be unreadable in the place of what's there. How many.
+fn hold_closed(root: &Path, copy: &mut Contents) -> usize {
+    let closed = layout::open_private(root, &mut copy.settings);
+    let locked = closed.len();
+    let places = closed.into_iter().map(|(map, key)| vec![map, key]);
+    copy.held.extend(places);
+    locked
+}
+
+/// What [`check`] found in a copy that opens.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checked {
+    /// How many settings came back.
+    pub settings: usize,
+    /// Those this version doesn't read, by name.
+    pub unread: Vec<String>,
+    /// How many of its pictures, icons and sounds aren't there whole.
+    pub missing: usize,
+    /// How many of the person's own words don't open here now
+    /// ([`hold_closed`]).
+    pub locked: usize,
+}
+
+/// The copies looked at, each with what was found or why it doesn't open.
+pub type Checks = Vec<(Kept, Result<Checked, String>)>;
+
+/// Opens every copy of `root` ([`check`]).
+pub fn check_all(root: &Path) -> Checks {
+    let _copying = copying();
+    list(root)
+        .into_iter()
+        .map(|kept| (kept, check(root, kept)))
+        .collect()
+}
+
+/// Opens the copy `kept` for real: restores its settings in an empty folder,
+/// gone at the end, as [`restore`] does here, and reads them from there. Its
+/// files, up to a background's size, are only looked for. Nothing of
+/// `root` changes. With [`copying`].
+fn check(root: &Path, kept: Kept) -> Result<Checked, String> {
+    // A chat window (Pop Out Chat) writes no settings, there neither.
+    if crate::chatwin::is_child() {
+        return Err(tr("Restore the settings from BACKCORD's main window.").to_owned());
+    }
+    let copy = opened(root, kept)?;
+    let mut unread = Vec::new();
+    for (key, value) in &copy.settings {
+        // What stays here was in no copy: that it does now is a setting gone.
+        if stays(key) || !super::reads(key, value) {
+            unread.push(super::setting_name(key));
+        } else if rules::family(key) {
+            let gone = value.as_object().into_iter().flat_map(Map::keys);
+            let gone = gone.filter(|inner| rules::rule(key, Some(inner)) == Rule::Here);
+            unread.extend(gone.map(|inner| super::inner_name(key, inner)));
+        }
+    }
+    let files = root.join(FOLDER).join(FILES);
+    let missing = copy.files.values();
+    let missing = missing.filter(|name| !is_whole(&files, name)).count();
+    let mut copy = cleaned(copy);
+    let locked = hold_closed(root, &mut copy);
+
+    let folder = Opening::new(root).map_err(|error| error.to_string())?;
+    put_settings(&folder.0, &copy, &Map::new())?;
+    let back = super::current(&folder.0).map_err(|error| error.to_string())?;
+    // Each reads; together too, as a start reads them.
+    if let Err(error) = Layout::deserialize(&Value::Object(back.clone())) {
+        tracing::warn!(%error, "a copy of the settings doesn't read as a whole");
+        return Err(tr("This copy can't be read.").to_owned());
+    }
+    Ok(Checked {
+        settings: back.len(),
+        unread,
+        missing,
+        locked,
+    })
+}
+
+/// The empty folder a copy is opened in, among the copies: gone once dropped.
+struct Opening(PathBuf);
+
+impl Opening {
+    fn new(root: &Path) -> io::Result<Self> {
+        let folder = root.join(FOLDER).join("check");
+        // One a crash left there.
+        std::fs::remove_dir_all(&folder).ok();
+        std::fs::create_dir_all(&folder)?;
+        Ok(Self(folder))
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.0) {
+            tracing::warn!(%error, "could not remove the folder a copy was tried in");
+        }
+    }
+}
+
+/// Whether the file `name` of a copy is in `files`, as long as its name says
+/// ([`kept_as`]).
+fn is_whole(files: &Path, name: &str) -> bool {
+    let long = name
+        .split_once('-')
+        .and_then(|(long, _)| long.parse::<u64>().ok());
+    super::plain_name(name)
+        && std::fs::metadata(files.join(name))
+            .is_ok_and(|about| about.is_file() && Some(about.len()) == long)
 }
 
 /// Why nothing is restored when what's set now can't be copied first.
@@ -610,6 +859,19 @@ pub(super) fn before_import(root: &Path) -> Result<(), String> {
         .map_err(|error| not_copied(&error))
 }
 
+/// Keeps a copy of `root`'s settings before another BACKCORD takes this one's
+/// place on them; unless it could, none should. The `first` is the one from
+/// before any other ran.
+pub(crate) fn before_trying(root: &Path, first: bool) -> Result<(), String> {
+    let _copying = copying();
+    let here = super::current(root).map_err(|error| error.to_string())?;
+    let files = files_of(root, &here);
+    let tried = if first { Tried::First } else { Tried::Again };
+    keep_tried(root, here, files, (Why::Trying, Some(tried)), None)
+        .map(drop)
+        .map_err(|error| not_copied(&error))
+}
+
 /// Puts back `root`'s settings as the copy `kept` has them, once those it has
 /// now are copied, as `why`. BACKCORD must start again after it.
 pub fn restore(root: &Path, kept: Kept, why: Why) -> Result<(), String> {
@@ -618,28 +880,13 @@ pub fn restore(root: &Path, kept: Kept, why: Why) -> Result<(), String> {
         return Err(tr("Restore the settings from BACKCORD's main window.").to_owned());
     }
     let _copying = copying();
-    let copy = read(root, kept)?;
+    let mut copy = read(root, kept)?;
+    if hold_closed(root, &mut copy) > 0 {
+        tracing::warn!("some of a copy's private texts don't open; those there now stay");
+    }
     let here = super::current(root).map_err(|error| error.to_string())?;
     let before = keep(root, here.clone(), files_of(root, &here), why, Some(kept))
         .map_err(|error| not_copied(&error))?;
-
-    let names: BTreeSet<&String> = copy
-        .settings
-        .keys()
-        .chain(here.keys())
-        .filter(|key| !stays(key))
-        .collect();
-    let mut wanted: Wanted = names
-        .into_iter()
-        .map(|key| {
-            let (then, now) = (copy.settings.get(key), here.get(key));
-            let value = merged(then, now, &mut vec![key.clone()], &copy.held);
-            (key.clone(), value)
-        })
-        // One this version doesn't read stays as it is.
-        .filter(|(key, value)| value.as_ref().is_none_or(|value| super::reads(key, value)))
-        .collect();
-    deletes_nothing_more(&mut wanted, &here);
 
     let files = root.join(FOLDER).join(FILES);
     for (place, kept) in &copy.files {
@@ -682,6 +929,28 @@ pub fn restore(root: &Path, kept: Kept, why: Why) -> Result<(), String> {
             Err(error) => tracing::warn!(%error, "a picture of a copy is gone; it stays as it is"),
         }
     }
+    put_settings(root, &copy, &here)
+}
+
+/// Puts `copy`'s settings in `root`, which has `here` now, and writes them.
+fn put_settings(root: &Path, copy: &Contents, here: &Map<String, Value>) -> Result<(), String> {
+    let names: BTreeSet<&String> = copy
+        .settings
+        .keys()
+        .chain(here.keys())
+        .filter(|key| !stays(key))
+        .collect();
+    let mut wanted: Wanted = names
+        .into_iter()
+        .map(|key| {
+            let (then, now) = (copy.settings.get(key), here.get(key));
+            let value = merged(then, now, &mut vec![key.clone()], &copy.held);
+            (key.clone(), value)
+        })
+        // One this version doesn't read stays as it is.
+        .filter(|(key, value)| value.as_ref().is_none_or(|value| super::reads(key, value)))
+        .collect();
+    deletes_nothing_more(&mut wanted, here);
     // In Safe Mode too: the switches it holds are restored as the others.
     layout::sysplus_unheld(|| {
         for (key, value) in &wanted {
@@ -893,6 +1162,67 @@ mod tests {
         assert!(text.contains("compact"));
     }
 
+    /// Left out as secrets are, muted words would come back as they are now.
+    /// The conversations muted for some hours do stay (`topic:*`).
+    #[test]
+    fn a_copy_holds_notes_and_sealed_words_and_a_restore_puts_them_back() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let key = [3; 32];
+        layout::store_says(root, Some(key));
+        let before = json!({
+            "notes_by_room": { "discord:1": "NOTE" },
+            "ms1_text": { "workspace_lit": "2" },
+            "mt1_text": { "words:discord:1:2": "WORDS", "topic:discord:1:2|3": "9|TOPIC" },
+        });
+        let mut sealed = before.clone();
+        kept_secrets::seal_all(&key, &mut sealed);
+        put(root, &sealed);
+        let kept = copy(root, Why::Daily);
+        let copied = text(root, kept);
+        assert!(copied.contains("bck-sealed-1:") && !copied.contains("WORDS"));
+        assert!(!copied.contains("TOPIC") && !copied.contains("topic:"));
+        let muted = json!({ "topic:discord:1:2|4": "9|NOW" });
+        put(
+            root,
+            &json!({ "notes_by_room": {}, "ms1_text": {}, "mt1_text": muted }),
+        );
+        restore(root, kept, Why::Restore).expect("restored");
+        let mut after = super::super::current(root).expect("the settings");
+        assert!(kept_secrets::is_sealed(
+            after["mt1_text"]["words:discord:1:2"]
+                .as_str()
+                .expect("the words")
+        ));
+        assert!(layout::open_private(root, &mut after).is_empty());
+        let mut expected = before;
+        expected["mt1_text"] =
+            json!({ "words:discord:1:2": "WORDS", "topic:discord:1:2|4": "9|NOW" });
+        assert_eq!(Value::Object(after), expected);
+    }
+
+    /// Sealed with another key, they'd take the place of what reads.
+    #[test]
+    fn what_a_copy_has_sealed_with_another_key_replaces_nothing() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let mut old = json!({
+            "zoom": 1.25,
+            "mt1_text": { "words:discord:1:2": "THEN", "words:discord:1:3": "THEN" },
+        });
+        kept_secrets::seal_all(&[9; 32], &mut old);
+        put(root, &old);
+        let kept = copy(root, Why::Daily);
+        let here = json!({ "zoom": 2.0, "mt1_text": { "words:discord:1:2": "NOW" } });
+        put(root, &here);
+        let checks = check_all(root);
+        assert_eq!(checks[0].1.as_ref().expect("it opens").locked, 2);
+        restore(root, kept, Why::Restore).expect("restored");
+        let after = now(root);
+        assert_eq!(after["zoom"], json!(1.25));
+        assert_eq!(after["mt1_text"], here["mt1_text"]);
+    }
+
     #[test]
     fn a_restore_puts_the_settings_back_and_keeps_secrets_and_the_lock() {
         let folder = tempfile::tempdir().expect("a folder");
@@ -1054,6 +1384,155 @@ mod tests {
         // Those before a restore are counted apart.
         copy(root, Why::Restore);
         assert_eq!(list(root).len(), KEPT + 1);
+    }
+
+    /// Going from one BACKCORD to another and back lets no other copy go, and
+    /// isn't taken for a restore to undo. The one from before the first stays.
+    #[test]
+    fn trying_another_backcord_keeps_two_copies_of_its_own_and_the_first() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        put(root, &json!({ "zoom": 0.5 }));
+        let restored = copy(root, Why::Restore);
+        let zooms = |root: &Path| -> Vec<Value> {
+            let trying = list(root)
+                .into_iter()
+                .filter(|kept| kept.why == Why::Trying);
+            trying
+                .map(|kept| read(root, kept).expect("a copy").settings["zoom"].clone())
+                .collect()
+        };
+        for zoom in 1..=5 {
+            put(root, &json!({ "zoom": zoom }));
+            before_trying(root, zoom == 1).expect("copied");
+            before_trying(root, zoom == 1).expect("as it was");
+        }
+        assert_eq!(zooms(root), [5, 4, 1]);
+        assert_eq!(undoes(&list(root)), Some(restored));
+        // The next first takes its place, though the settings are the same.
+        before_trying(root, true).expect("copied");
+        assert_eq!(zooms(root), [5, 5]);
+    }
+
+    /// An older BACKCORD takes one for a copy before a restore: it knows no
+    /// other name, and clears the pictures only a copy it can't name has.
+    #[test]
+    fn older_backcords_know_the_copies_made_before_trying_another() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        put(root, &json!({ "zoom": 1.0 }));
+        before_trying(root, true).expect("copied");
+        let made = list(root)[0];
+        assert_eq!(made.why, Why::Trying);
+        assert!(made.name().ends_with("-restore.json"));
+        assert!(root.join(FOLDER).join(made.name()).is_file());
+        // The name they had at first still opens.
+        let old = Kept {
+            at: 1,
+            why: Why::Trying,
+        };
+        write_copy(root, BY_HAND, VERSION, json!({ "zoom": 2.0 }), json!({}));
+        let copies = root.join(FOLDER);
+        std::fs::rename(copies.join(BY_HAND.name()), copies.join("1-trying.json")).expect("named");
+        assert_eq!(list(root), [made, old]);
+        assert_eq!(read(root, old).expect("opens").settings["zoom"], json!(2.0));
+    }
+
+    /// Writes the copy `kept` with `settings` and `files`, as another version
+    /// would have.
+    fn write_copy(root: &Path, kept: Kept, version: u64, settings: Value, files: Value) {
+        let contents = json!({
+            "format": FORMAT, "version": version, "app": "1.0.0",
+            "settings": settings, "files": files,
+        });
+        std::fs::create_dir_all(root.join(FOLDER).join(FILES)).expect("the folder");
+        std::fs::write(root.join(FOLDER).join(kept.name()), contents.to_string()).expect("a copy");
+    }
+
+    const BY_HAND: Kept = Kept {
+        at: 1,
+        why: Why::Daily,
+    };
+
+    /// Left under its old name, each went back to its default.
+    #[test]
+    fn a_setting_under_its_old_name_is_restored() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        put(
+            root,
+            &json!({ "taskbar_flashing": true, "picker_width": 300.0 }),
+        );
+        let old = json!({ "gif_picker_width": 500.0, "flash_taskbar": false });
+        write_copy(root, BY_HAND, VERSION, old, json!({}));
+        restore(root, BY_HAND, Why::Restore).expect("restored");
+        let expected = json!({ "taskbar_flashing": false, "picker_width": 500.0 });
+        assert_eq!(now(root), expected);
+        let mut key = "flash_taskbar".to_owned();
+        named_now(&mut key);
+        assert_eq!(key, "taskbar_flashing");
+        let mut key = "zoom".to_owned();
+        named_now(&mut key);
+        assert_eq!(key, "zoom");
+    }
+
+    #[test]
+    fn a_check_says_what_a_copy_brings_back_and_changes_nothing() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        put(root, &json!({ "zoom": 2.0 }));
+        let before = std::fs::read(root.join(layout::LAYOUT)).expect("the layout");
+        // A setting gone since, and two sounds, one of them cut short.
+        let settings = json!({ "compact": true, "zoom": 1.25, "adjust_each_sound": true });
+        let files = json!({ "sounds/a.mp3": "3-1-a.mp3", "sounds/b.mp3": "3-1-b.mp3" });
+        write_copy(root, BY_HAND, VERSION, settings, files);
+        let kept = root.join(FOLDER).join(FILES);
+        std::fs::write(kept.join("3-1-a.mp3"), b"abc").expect("a sound");
+        std::fs::write(kept.join("3-1-b.mp3"), b"ab").expect("a sound");
+        let newer = Kept { at: 2, ..BY_HAND };
+        write_copy(root, newer, VERSION + 1, json!({}), json!({}));
+        let broken = Kept { at: 3, ..BY_HAND };
+        std::fs::write(root.join(FOLDER).join(broken.name()), "{").expect("broken");
+
+        let checks = check_all(root);
+        assert_eq!(checks.len(), 3);
+        assert_eq!(checks[0], (broken, Err("This copy can't be read.".into())));
+        assert!(checks[1].1.is_err(), "made by a newer one");
+        let found = Checked {
+            settings: 2,
+            unread: vec!["Adjust each sound".into()],
+            missing: 1,
+            locked: 0,
+        };
+        assert_eq!(checks[2], (BY_HAND, Ok(found)));
+
+        assert_eq!(std::fs::read(root.join(layout::LAYOUT)).unwrap(), before);
+        assert!(!root.join(FOLDER).join("check").exists());
+        assert_eq!(list(root).len(), 3, "and no copy more");
+    }
+
+    /// The settings of an earlier release, every one it had, as its copy.
+    #[test]
+    fn a_copy_of_every_setting_opens() {
+        for (release, old) in [
+            ("1.8.8", include_str!("../../tests/old_layouts/1.8.8.json")),
+            ("1.9.8", include_str!("../../tests/old_layouts/1.9.8.json")),
+        ] {
+            let folder = tempfile::tempdir().expect("a folder");
+            let root = folder.path();
+            let mut old: Value = serde_json::from_str(old).expect("JSON");
+            layout::take_old_names(&mut old);
+            let (settings, _) = settings_of(old.as_object().expect("a layout"));
+            let given = settings.len();
+            write_copy(root, BY_HAND, VERSION, Value::Object(settings), json!({}));
+            let found = check(root, BY_HAND).expect("it opens");
+            assert_eq!(found.unread, Vec::<String>::new(), "{release}");
+            // All but what deletes messages by itself.
+            assert!(
+                found.settings + 8 >= given,
+                "{release}: {found:?} of {given}"
+            );
+        }
     }
 
     #[test]

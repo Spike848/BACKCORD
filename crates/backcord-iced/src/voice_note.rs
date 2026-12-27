@@ -643,7 +643,12 @@ pub fn bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 );
             }
             row![
-                small(Icon::X, tr("Cancel"), theme.secondary, Event::Cancel),
+                crate::widgets::near::exact(small(
+                    Icon::X,
+                    tr("Cancel"),
+                    theme.secondary,
+                    Event::Cancel
+                )),
                 dot,
                 text(crate::playback::voice_time(recording.elapsed_ms()))
                     .size(14)
@@ -664,7 +669,12 @@ pub fn bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             .into()
         }
         VoiceNote::Saving { .. } => row![
-            small(Icon::X, tr("Cancel"), theme.secondary, Event::Cancel),
+            crate::widgets::near::exact(small(
+                Icon::X,
+                tr("Cancel"),
+                theme.secondary,
+                Event::Cancel
+            )),
             text(tr("Saving…"))
                 .size(14)
                 .color(theme.muted)

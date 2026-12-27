@@ -60,7 +60,7 @@ pub const GLIDE: Duration = Duration::from_millis(160);
 /// How much is left at `now` of a way started at `since` that `lasts` so
 /// long: rows are there in [`GLIDE`], and a longer way is on a soft spring.
 pub fn way_left(since: Instant, now: Instant, lasts: Duration) -> f32 {
-    1.0 - if lasts > GLIDE {
+    1.0 - if lasts > super::motion::lasts(GLIDE) {
         super::come::spring(super::come::along(since, now, lasts))
     } else {
         super::motion::shown(since, now, lasts)
@@ -145,7 +145,7 @@ impl<'a, M> Rows<'a, M> {
             since: None,
             glides: Vec::new(),
             leaving: 0,
-            lasts: GLIDE,
+            lasts: super::motion::lasts(GLIDE),
             pops: false,
             clips: false,
         }

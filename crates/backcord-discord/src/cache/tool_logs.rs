@@ -179,6 +179,29 @@ pub fn send_trail_latest<T: DeserializeOwned>() -> Option<T> {
     )
 }
 
+pub(super) fn alert_history_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-alert-history.json"))
+}
+
+/// Alert History for this login: the notifications raised while it was on,
+/// as [`Halves::keep_whole`] kept them. It reads the disk.
+pub fn alert_history<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(&alert_history_file()?, "the alert history")
+}
+
+/// The entries added since [`alert_history_file`] was last written.
+pub(super) fn alert_history_latest_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-alert-history-latest.json"))
+}
+
+/// Alert History's newest entries, as [`Halves::keep_latest`] kept them.
+pub fn alert_history_latest<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(
+        &alert_history_latest_file()?,
+        "the alert history's newest entries",
+    )
+}
+
 pub(super) fn presence_lab_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-presence-lab.json"))
 }
@@ -745,6 +768,7 @@ impl FilesOf {
 pub enum Halves {
     MessageLog,
     SendTrail,
+    AlertHistory,
     PresenceLab,
     MutualScanner,
 }
@@ -755,6 +779,7 @@ impl Halves {
         let (whole, latest) = match self {
             Self::MessageLog => (message_log_file(), message_log_latest_file()),
             Self::SendTrail => (send_trail_file(), send_trail_latest_file()),
+            Self::AlertHistory => (alert_history_file(), alert_history_latest_file()),
             Self::PresenceLab => (presence_lab_file(), presence_lab_latest_file()),
             Self::MutualScanner => (mutual_scanner_file(), mutual_scanner_latest_file()),
         };
@@ -766,6 +791,7 @@ impl Halves {
         match self {
             Self::MessageLog => "the message log",
             Self::SendTrail => "the send trail",
+            Self::AlertHistory => "the alert history",
             Self::PresenceLab => "the presence lab",
             Self::MutualScanner => "the mutual scanner",
         }

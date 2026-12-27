@@ -1,10 +1,11 @@
-//! Where BACKCORD's memory is: the table under DevTools' Performance, and
-//! the log's `memory:` lines. Each holder says what it holds
+//! Where BACKCORD's memory is: the table under DevTools' Performance, what
+//! Settings' Performance adds up as bars (`settings/pages/usage.rs`), and the
+//! log's `memory:` lines. Each holder says what it holds
 //! ([`backcord_core::held`]), beside what the system says of the process, so
 //! what nothing names shows too.
 //!
-//! It's worked out only while the page shows, every [`EVERY`], as the page
-//! opens for the log, and with the log's debug lines on every [`LOG_EVERY`].
+//! It's worked out only while one of the pages shows, every [`EVERY`], as
+//! DevTools' opens for the log, and with the log's debug lines on every [`LOG_EVERY`].
 //! The window's thread only adds up what it holds itself; what goes through
 //! the messages, the servers or the address space runs beside it.
 
@@ -19,6 +20,7 @@ use iced::{Subscription, Task};
 use crate::{
     app::{App, Message},
     devtools::{self, Tab},
+    settings::Section,
 };
 
 /// How often the table is made again while it shows.
@@ -34,7 +36,7 @@ const WINDOW: &str = "Window";
 const PROCESS: &str = "Process";
 const GPU: &str = "Graphics card";
 /// The areas in the table's order.
-const AREAS: [&str; 9] = [
+pub const AREAS: [&str; 9] = [
     PROCESS,
     "Pictures",
     "Window's pictures",
@@ -57,6 +59,8 @@ pub struct Table {
 pub enum Event {
     /// The log's time for it came.
     Due,
+    /// Settings' Performance opened, or its clock ticked.
+    Look,
     /// It's made, and whether the log has it.
     Read(Arc<Vec<Row>>, bool),
 }
@@ -68,6 +72,48 @@ pub fn subscription() -> Option<Subscription<Message>> {
     })
 }
 
+/// Settings' Performance's clock: only while it shows.
+pub fn page_subscription(app: &App) -> Option<Subscription<Message>> {
+    page_shows(app).then(|| iced::time::every(EVERY).map(|_| look_now()))
+}
+
+/// Asks for the table for Settings' Performance, when it's due.
+pub fn look_now() -> Message {
+    Message::DevTools(devtools::Event::Memory(Event::Look))
+}
+
+/// Settings' Performance shows.
+fn page_shows(app: &App) -> bool {
+    let settings = app.win.settings.get();
+    app.window_shows() && settings.is_some_and(|page| page.section() == Section::Performance)
+}
+
+/// Asks for the table for Settings' Performance when it's due; what DevTools
+/// has already does.
+fn look(app: &mut App, now: Instant) -> Task<Message> {
+    if !page_shows(app) {
+        return Task::none();
+    }
+    let made = shows(app)
+        .then(|| app.devtools.memory.rows.clone())
+        .filter(|rows| !rows.is_empty());
+    let Some(settings) = app.win.settings.get_mut() else {
+        return Task::none();
+    };
+    if let Some(rows) = made {
+        settings.usage.rows = rows;
+        return Task::none();
+    }
+    // Its clock may tick a little early.
+    let asked = settings.usage.asked;
+    if asked.is_some_and(|asked| now.saturating_duration_since(asked) < EVERY - WAIT) {
+        return Task::none();
+    }
+    settings.usage.asked = Some(now);
+    collect(app, false)
+}
+
+/// DevTools' table shows.
 fn shows(app: &App) -> bool {
     app.devtools.open && app.devtools.tab == Tab::Stores && app.window_shows()
 }
@@ -75,11 +121,17 @@ fn shows(app: &App) -> bool {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Due => collect(app, true),
+        Event::Look => look(app, Instant::now()),
         Event::Read(rows, logged) => {
             if logged {
                 for line in lines(&rows) {
                     tracing::debug!("memory: {line}");
                 }
+            }
+            if page_shows(app)
+                && let Some(settings) = app.win.settings.get_mut()
+            {
+                settings.usage.rows = rows.clone();
             }
             if shows(app) {
                 app.devtools.memory.rows = rows;
@@ -246,6 +298,41 @@ mod tests {
         );
         let _ = update(&mut app, Event::Read(rows, false));
         assert!(app.devtools.memory.rows.is_empty(), "come too late");
+    }
+
+    #[test]
+    fn settings_performance_has_it_only_while_it_shows() {
+        use crate::settings::Event as Change;
+        let (mut app, _folder) = preview();
+        app.shell.window = Some(iced::window::Id::unique());
+        let asked = |app: &App| app.win.settings.get().and_then(|page| page.usage.asked);
+        let start = Instant::now();
+        let _ = look(&mut app, start);
+        let _ = app.update(Message::Settings(Change::Open(Section::Advanced)));
+        let _ = look(&mut app, start);
+        assert_eq!(asked(&app), None, "another page");
+        assert!(page_subscription(&app).is_none(), "no clock");
+
+        let _ = app.update(Message::Settings(Change::Open(Section::Performance)));
+        assert!(page_subscription(&app).is_some());
+        let _ = look(&mut app, start);
+        assert_eq!(asked(&app), Some(start));
+        let _ = look(&mut app, start + EVERY / 2);
+        assert_eq!(asked(&app), Some(start), "not due yet");
+        let _ = look(&mut app, start + EVERY);
+        assert_eq!(asked(&app), Some(start + EVERY));
+        let rows = Arc::new(vec![Row::new("Chat", "Messages as shown", 5, 1)]);
+        let _ = update(&mut app, Event::Read(rows.clone(), false));
+        let kept = |app: &App| app.win.settings.get().map(|page| page.usage.rows.clone());
+        assert_eq!(kept(&app), Some(rows.clone()));
+        assert!(app.devtools.memory.rows.is_empty(), "DevTools is closed");
+
+        app.shell.minimized = true;
+        assert!(page_subscription(&app).is_none(), "out of sight");
+        app.shell.minimized = false;
+        let _ = app.update(Message::Settings(Change::Open(Section::Advanced)));
+        let _ = update(&mut app, Event::Read(rows, false));
+        assert_eq!(kept(&app), Some(Arc::default()), "let go of as it closes");
     }
 
     #[test]

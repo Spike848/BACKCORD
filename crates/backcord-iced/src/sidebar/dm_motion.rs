@@ -7,7 +7,7 @@
 //! redraws alone.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -19,7 +19,11 @@ use super::{GAP, INSET, ROW_RADIUS, SideRow};
 use crate::{
     app::{Message, key},
     arrange::{self, DmTarget},
-    widgets::{Rows, motion::moment},
+    sync::Scroll,
+    widgets::{
+        Rows,
+        motion::{lasts, moment},
+    },
 };
 
 /// How long rows that went are still built, how long after one another a
@@ -29,6 +33,8 @@ const GHOSTS: Duration = Duration::from_millis(900);
 const STAGGER: Duration = Duration::from_millis(22);
 const STAGGERED: usize = 8;
 const CROWD: usize = 4;
+/// The most rows that went still built at once: a view's worth.
+const MOST_GHOSTS: usize = 20;
 /// How near a row's edges what's held goes in with no one yet.
 const EDGE: f32 = 6.0;
 
@@ -75,9 +81,15 @@ fn folder_of(row: &SideRow) -> Option<&str> {
 }
 
 impl DmMotion {
-    /// The rows went from `old` to `new`; none move with `glides` off, as
-    /// when another list opened.
-    pub(super) fn regroup(&mut self, old: Vec<SideRow>, new: &[SideRow], glides: bool) {
+    /// The rows went from `old`, seen through `view`, to `new`; none move
+    /// with `glides` off, as when another list opened.
+    pub(super) fn regroup(
+        &mut self,
+        old: Vec<SideRow>,
+        new: &[SideRow],
+        view: Scroll,
+        glides: bool,
+    ) {
         // The same rows, whatever they show: what's moving goes on.
         if old.len() == new.len() && old.iter().zip(new).all(|(old, new)| old.key() == new.key()) {
             return;
@@ -89,7 +101,7 @@ impl DmMotion {
         }
         let now = moment();
         let (was, is) = (tops(&old), tops(new));
-        let wait = |place: usize| STAGGER * place.min(STAGGERED) as u32;
+        let wait = |place: usize| lasts(STAGGER) * place.min(STAGGERED) as u32;
         let moves = |row: &SideRow| matches!(row, SideRow::Room(_) | SideRow::DmFolder { .. });
         let mut crowd = 0;
         let mut place = 0_usize;
@@ -115,20 +127,34 @@ impl DmMotion {
             .dropped
             .take()
             .filter(|(.., at)| now.saturating_duration_since(*at) < GHOSTS);
-        let closed = |folder: &str| {
-            new.iter().any(
-                |row| matches!(row, SideRow::DmFolder { id, collapsed: true, .. } if id == folder),
-            )
-        };
+        // A category's too, while channels are put in an order of one's own.
+        let closed: HashSet<String> = new
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row,
+                    SideRow::DmFolder {
+                        collapsed: true,
+                        ..
+                    } | SideRow::Heading {
+                        collapsed: true,
+                        ..
+                    }
+                )
+            })
+            .map(SideRow::key)
+            .collect();
         let mut went = 0;
         let mut place = 0_usize;
         for row in old.into_iter().rev().filter(moves) {
+            let id = row.key();
+            let top = was[&id];
+            let seen = top + row.height() > view.offset && top < view.offset + view.height;
             place = if folder_of(&row).is_some() {
-                place + 1
+                place + usize::from(seen)
             } else {
                 0
             };
-            let id = row.key();
             if is.contains_key(&id) {
                 continue;
             }
@@ -138,11 +164,16 @@ impl DmMotion {
                 .as_ref()
                 .filter(|(rooms, ..)| rooms.contains(&id))
                 .and_then(|(_, onto, _)| is.get(onto));
-            let folder = folder_of(&row).filter(|folder| closed(folder));
+            let folder = folder_of(&row).filter(|folder| closed.contains(*folder));
             let into = landed.or_else(|| is.get(folder?)).copied();
             went += usize::from(into.is_none());
+            // One nobody saw isn't built to shrink away: a folder may hold
+            // thousands. One let go was carried in view.
+            if !seen && landed.is_none() {
+                continue;
+            }
             self.ghosts.push(Ghost {
-                to: into.unwrap_or(was[&id]),
+                to: into.unwrap_or(top),
                 at: match (landed, into) {
                     (None, Some(_)) => now + wait(place.saturating_sub(1)),
                     _ => now,
@@ -155,6 +186,9 @@ impl DmMotion {
             self.arrivals.retain(|_, start| start.from.is_some());
             self.ghosts.clear();
         }
+        // The nearest the list's top stay, which came last.
+        let over = self.ghosts.len().saturating_sub(MOST_GHOSTS);
+        self.ghosts.drain(..over);
     }
 
     /// `rooms` were let go into the row with this key.
@@ -184,7 +218,9 @@ pub(crate) fn target_at(rows: &[SideRow], held: &[String], middle: f32) -> Optio
                 SideRow::Room(room) if !room.voice && !held.contains(&room.id) => {
                     Some(DmTarget::Room(room.id.clone()))
                 }
-                SideRow::DmFolder { id, .. } => Some(DmTarget::Folder(id.clone())),
+                SideRow::DmFolder { id, .. } if id != crate::quiet_chats::FOLDER => {
+                    Some(DmTarget::Folder(id.clone()))
+                }
                 SideRow::DmHeading => Some(DmTarget::Loose),
                 _ => None,
             };
@@ -226,28 +262,34 @@ impl<'a> super::View<'a> {
         for row in &self.s.rows {
             let (to, height) = (top, row.height());
             top += height;
-            let lifted = moving
-                .filter(|moving| matches!(row, SideRow::Room(room) if room.id == moving.held));
-            if lifted.is_none() && !near(to, height) {
+            let lifted = if self.s.own.as_ref().is_some_and(|own| own.holds(row)) {
+                self.own_lifted()
+            } else {
+                moving
+                    .filter(|moving| matches!(row, SideRow::Room(room) if room.id == moving.held))
+                    .map(|moving| self.dm_lifted(moving))
+            };
+            let held = lifted.is_some();
+            if !held && !near(to, height) {
                 continue;
             }
             let id = row.key();
             // The one carried is always in view, wherever its place is;
             // the others picked with it go into it until it's let go.
-            let at = if lifted.is_some() {
+            let at = if held {
                 view.offset + view.height / 2.0
             } else {
                 to
             };
             let along = moving.is_some_and(|moving| moving.rooms.contains(&id));
             let face = drift(at, to, middle(row))
-                .shown(lifted.is_some() || !along)
-                .quiet(moving.is_some())
+                .shown(held || !along)
+                .quiet(moving.is_some() || self.s.own_held())
                 .start(self.s.dms.arrivals.get(&key(&id)).copied())
-                .lifted(lifted.map(|moving| self.dm_lifted(moving)))
+                .lifted(lifted)
                 .card(self.dm_card(self.cx.look.theme.raised))
                 .wrap(self.dm_tile(row));
-            if lifted.is_some() {
+            if held {
                 carried = Some((list_key(&id), at, height, face));
             } else {
                 rows.push(list_key(&id), at, height, face);
@@ -275,11 +317,17 @@ impl<'a> super::View<'a> {
     /// A row, which swells and wobbles as something is held over it or let
     /// go into it.
     fn dm_tile(self, row: &'a SideRow) -> Element<'a, Message> {
+        if self.s.own.is_some() {
+            return self.own_row(row);
+        }
         let id = row.key();
         let theme = self.cx.look.theme;
         let target = match row {
             SideRow::Room(room) => Some(DmTarget::Room(room.id.clone())),
-            SideRow::DmFolder { id, .. } => Some(DmTarget::Folder(id.clone())),
+            // Nothing is let go into the muted and quiet ones.
+            SideRow::DmFolder { id, .. } if id != crate::quiet_chats::FOLDER => {
+                Some(DmTarget::Folder(id.clone()))
+            }
             SideRow::DmHeading => Some(DmTarget::Loose),
             _ => None,
         };

@@ -58,7 +58,7 @@ Then a thread looks for a graphics card, less and less often, for up to a
 minute (`iced_wgpu::wait_for_card`), as an updated driver is gone for some
 seconds, and the same windows open on it (`App::gpu_lost`): minimized or
 behind another app if it was, without counting as looked at, Settings still
-open, the videos popped out at their sizes, Picture in Picture and the
+open, the videos popped out at their sizes, each in its own place, Picture in Picture and the
 overlay too. A window asked for meanwhile, from the tray say, opens then.
 With no card after that minute, BACKCORD starts again on the CPU, as when
 the GPU can't start. A GPU with no memory left for a frame counts as lost
@@ -129,6 +129,31 @@ capitals, small letters and digits, and the word after `token`,
 commit's hash stays. The text a failed cut was made in, which Rust puts in
 its panic's words and which can be a message's, gives way to its size
 (`crash::without_sliced`); where it was cut stays.
+
+### Hangs
+
+A window that stops answering leaves no panic. The event loop tells
+`iced_runtime::work` (a patch in vendor/iced_runtime and vendor/iced_winit)
+as an event brings work, each step of it and its end; `hangs.rs` hands that to
+`backcord_core::hang_watch`, with the name of the `Message`'s variant as one is
+taken in. A thread of its own looks every two seconds while there's work and
+sleeps without a timer while there's none, so a window at rest wakes nothing.
+
+Work that takes two seconds or more goes to `hang-YYYYMMDD-HHMMSS.txt` in the
+data folder while it still goes on, written again as it lasts and once it's
+over, and to `backcord.log` as a warning. The newest five are kept. A file has
+the build, the system, when it began, how long it took, the step (building the
+view, laying out, drawing, showing a frame, a message) and the kind of message:
+never a text, a name or an id. Which function was stuck isn't in it. Settings'
+Performance lists them, the problem report has a line for each, and Storage's
+Clean deletes them with the crash reports.
+
+Not noted: the time the computer slept (`clock::awake`) or the process stood
+still (the watcher overslept by as much), work a debugger held, a frame that
+waited for the screen while no window shows, and a window that opens, with the
+graphics driver's start, its first view and its first frame in it; until a
+first window has shown a frame, nothing is. The system's own loops, as a
+window is moved or resized, aren't work either. The preview has no watcher.
 
 On Windows a start from Explorer that can't open the window says so in a
 message box (`main::tell_failed_start`), which offers to open the folder
@@ -259,6 +284,14 @@ doesn't change them) as either changes, and the next start opens with
 them (`App::keep_placement`, `App::place_as_kept`); with none kept it
 opens 1120 by 760. The test display's size (`BACKCORD_UI_TEST_SIZE`)
 stands over what was kept, and nothing is kept of it.
+Videos in windows of their own, popped out of a call or in Picture in
+Picture, keep theirs the same way, on Windows: a size and a place for each
+of the two kinds (`video_windows`, `video_windows.rs`), without whose video
+it was, and out of backups, as they're this PC's monitors'. The next one is
+made hidden, put there and shown. Move to other monitor in their buttons
+(`Desktop::to_other_monitor`) shows with more than one monitor, whose number
+is asked as the window is drawn, never on a timer. A monitor of another
+scale changes a window's size as it comes there, so it's fitted a second time.
 Where the window was is kept with them on Windows alone
 (`placement.position`, the frame's top left corner in the desktop's
 pixels): Wayland doesn't say where a window is, and on X11 a monitor gone
@@ -496,7 +529,9 @@ own, which a stream hands to the event loop as messages; nothing polls.
   Bookmark Folders is on (`bookmark_shelf.rs`), Reminders,
   Relationship
   Notifier's Friend Alerts, which Clear alerts empties, and while Keyword
-  Notify is on its Keywords, which Clear keywords empties) and Help (18 px
+  Notify is on its Keywords, which Clear keywords empties, and while Alert
+  History is on its History, which Clear history empties, and To do while
+  one of its four plug-ins is on (`inbox_to_do.rs`)) and Help (18 px
   glyphs in 32 px boxes), and minimize,
   maximize and close, drawn as 10 px strokes the way Discord's frame draws
   them; its ground moves the window after a 3 px drag, the pointer's
@@ -584,7 +619,10 @@ own, which a stream hands to the event loop as messages; nothing polls.
   for tells of a newer release once in a notification that opens About.
   Go back one version (`updates/go_back.rs`) finds the version before at a
   press, and asks, with what that one doesn't read, before it's downloaded
-  ([going back](../packaging.md#going-back-one-version)).
+  ([going back](../packaging.md#going-back-one-version)). Try another
+  BACKCORD (`updates/other.rs`) starts a program the person picks in this
+  one's place, and goes back with one press
+  ([trying another](../packaging.md#trying-another-backcord)).
 
 ## Theme
 

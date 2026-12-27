@@ -2,7 +2,8 @@
 //! token, webhooks' addresses, the Authenticator's keys, IRC Bridge's
 //! password), each encrypted where it stands with the key the cache's files
 //! are, which the OS credential store has: the file, a copy of it or a
-//! synced folder says none of them. The rest of the file stays readable.
+//! synced folder says none of them. So are the topics muted ([`PRIVATE`]).
+//! The rest of the file stays readable.
 //!
 //! One is replaced only once what it became opened again to the same words.
 //! Without the credential store they stay as they were; one that doesn't
@@ -49,6 +50,21 @@ const WORDS: &[&str] = &[
     "webhook_url",
     "vless_link",
 ];
+
+/// The maps of `layout.json` whose every text is the person's own, whatever
+/// its key: each is sealed under its key's name, as a secret is, so a
+/// BACKCORD from before opens them too.
+const PRIVATE: &[&str] = &["mt1_text"];
+
+/// Maps kept as they read. One of their texts found sealed is opened all the
+/// same.
+const READABLE: &[&str] = &["notes_by_room", "ms1_text"];
+
+/// Whether every text in the map `name` is sealed ([`PRIVATE`]). Unlike a
+/// secret, one is copied and backed up with the other settings.
+pub fn is_private(name: &str) -> bool {
+    PRIVATE.contains(&name)
+}
 
 /// Whether `text`, kept under `name`, is a secret to seal.
 fn seals(name: &str, text: &str) -> bool {
@@ -113,40 +129,52 @@ pub fn is_sealed(text: &str) -> bool {
     text.trim_start().starts_with(PREFIX)
 }
 
-/// Every text of `value` with its key's name, at any depth.
-fn each(value: &mut Value, act: &mut dyn FnMut(&str, &mut String)) {
+/// Every text of `value` with its key's name, at any depth, and whether
+/// it's in a private map, as those of `value` itself are when `private`.
+fn each(value: &mut Value, private: bool, act: &mut dyn FnMut(&str, bool, &mut String)) {
     match value {
         Value::Object(keys) => {
             for (name, inner) in keys {
                 match inner {
-                    Value::String(text) => act(name, text),
-                    inner => each(inner, act),
+                    Value::String(text) => act(name, private, text),
+                    inner => each(inner, private || is_private(name), act),
                 }
             }
         }
         Value::Array(items) => {
             for item in items {
-                each(item, act);
+                each(item, private, act);
             }
         }
         _ => {}
     }
 }
 
+/// Whether `text`, kept under `name` and in a private map or not, is to be
+/// sealed.
+fn to_seal(name: &str, private: bool, text: &str) -> bool {
+    seals(name, text) || (private && !text.is_empty() && !text.starts_with(PREFIX))
+}
+
 /// Whether `layout` has a secret in the clear.
 pub fn has_plain(layout: &Value) -> bool {
+    has_plain_in(layout, false)
+}
+
+fn has_plain_in(layout: &Value, private: bool) -> bool {
     match layout {
-        Value::Object(keys) => keys.iter().any(|(name, inner)| plain(name, inner)),
-        Value::Array(items) => items.iter().any(has_plain),
+        Value::Object(keys) => keys.iter().any(|(name, inner)| plain(name, private, inner)),
+        Value::Array(items) => items.iter().any(|item| has_plain_in(item, private)),
         _ => false,
     }
 }
 
-/// Whether `inner`, kept under `name`, is or has a secret in the clear.
-fn plain(name: &str, inner: &Value) -> bool {
+/// Whether `inner`, kept under `name` and in a private map or not, is or has
+/// a secret in the clear.
+fn plain(name: &str, private: bool, inner: &Value) -> bool {
     match inner {
-        Value::String(text) => seals(name, text),
-        inner => has_plain(inner),
+        Value::String(text) => to_seal(name, private, text),
+        inner => has_plain_in(inner, private || is_private(name)),
     }
 }
 
@@ -156,7 +184,7 @@ pub fn plain_keys(layout: &Value) -> BTreeSet<String> {
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(name, inner)| plain(name, inner))
+        .filter(|(name, inner)| plain(name, false, inner))
         .map(|(name, _)| name.clone())
         .collect()
 }
@@ -238,6 +266,43 @@ pub fn ask() {
     });
 }
 
+/// What's told that the key came after all, for what was read without it.
+type OnKey = Box<dyn Fn() + Send>;
+
+static ON_KEY: Mutex<Option<OnKey>> = Mutex::new(None);
+
+/// Has `tell` hear, from a thread that asks, that the credential store gave
+/// the key after failing to: what's still sealed may open now ([`reads`]).
+pub fn on_key(tell: impl Fn() + Send + 'static) {
+    *ON_KEY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Box::new(tell));
+}
+
+/// Asks for the key now and then, for an hour, while the credential store
+/// gives none: nothing else would, until a secret is written. For who has read
+/// something that didn't open.
+pub fn ask_until_given() {
+    const TIMES: usize = 12;
+    if asked().key.is_some() {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("backcord-secrets-wait".into())
+        .spawn(|| {
+            for _ in 0..TIMES {
+                std::thread::sleep(ASK_AGAIN + Duration::from_secs(1));
+                ask();
+                if asked().key.is_some() {
+                    return;
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "the key of Settings' secrets isn't asked for again");
+    }
+}
+
 fn ask_with(store: impl FnOnce() -> Option<Key>) {
     static ASKING: Mutex<()> = Mutex::new(());
     let _asking = ASKING
@@ -247,8 +312,17 @@ fn ask_with(store: impl FnOnce() -> Option<Key>) {
     if !waits() {
         return;
     }
+    let late = asked().failed.is_some();
     let key = store();
     asked().answered(Instant::now(), key);
+    if late
+        && key.is_some()
+        && let Some(tell) = &*ON_KEY
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    {
+        tell();
+    }
 }
 
 /// The key as last answered. When it's to be asked for, a thread of its own
@@ -284,8 +358,8 @@ pub fn seal(layout: &mut Value) {
 
 /// [`seal`] with `key`.
 pub fn seal_all(key: &Key, layout: &mut Value) {
-    each(layout, &mut |name, text| {
-        if seals(name, text)
+    each(layout, false, &mut |name, private, text| {
+        if to_seal(name, private, text)
             && let Some(sealed) = seal_with(key, name, text)
         {
             *text = sealed;
@@ -307,8 +381,73 @@ pub fn open(layout: &mut Value) {
     }
 }
 
+/// Opens what's sealed in the private maps of `layout` and the [`READABLE`]
+/// ones, for a file that isn't this computer's alone, as a backup is; what
+/// doesn't open is left out, and told: its map's name and its own.
+pub fn open_private(layout: &mut serde_json::Map<String, Value>) -> Vec<(String, String)> {
+    open_private_with(layout, open)
+}
+
+/// [`open_private`] with `key`, or none.
+pub fn open_private_by(
+    key: Option<&Key>,
+    layout: &mut serde_json::Map<String, Value>,
+) -> Vec<(String, String)> {
+    open_private_with(layout, |map| {
+        if let Some(key) = key {
+            open_all(key, map);
+        }
+    })
+}
+
+fn open_private_with(
+    layout: &mut serde_json::Map<String, Value>,
+    open: impl Fn(&mut Value),
+) -> Vec<(String, String)> {
+    let mut closed = Vec::new();
+    for name in PRIVATE.iter().chain(READABLE) {
+        let Some(map) = layout.get_mut(*name).filter(|map| has_sealed(map)) else {
+            continue;
+        };
+        open(map);
+        if let Some(keys) = map.as_object_mut() {
+            keys.retain(|key, inner| {
+                let opened = !has_sealed(inner);
+                if !opened {
+                    closed.push(((*name).to_owned(), key.clone()));
+                }
+                opened
+            });
+        }
+    }
+    closed
+}
+
+/// Whether what's kept under `name` reads, so that it may be written over: for
+/// whoever edits the person's words or a list of secrets. One still sealed is
+/// opened where it stands if the key is there by now, and else stays: written
+/// over, it'd be lost, though it may open later or on another computer.
+pub fn reads(name: &str, kept: Option<&mut String>) -> bool {
+    reads_by(key, name, kept)
+}
+
+/// [`reads`] with the key that `key` gives, asked only for a sealed one.
+pub fn reads_by(key: impl FnOnce() -> Option<Key>, name: &str, kept: Option<&mut String>) -> bool {
+    let Some(text) = kept else {
+        return true;
+    };
+    if !is_sealed(text) {
+        return true;
+    }
+    let Some(opened) = key().and_then(|key| open_with(&key, name, text)) else {
+        return false;
+    };
+    *text = opened;
+    true
+}
+
 fn open_all(key: &Key, layout: &mut Value) {
-    each(layout, &mut |name, text| {
+    each(layout, false, &mut |name, _, text| {
         if !text.starts_with(PREFIX) {
             return;
         }
@@ -381,6 +520,71 @@ mod tests {
         assert!(!has_plain(
             &json!({"mr1_text": {"relay_server": "relay.example:1080"}})
         ));
+    }
+
+    #[test]
+    fn muted_topics_are_sealed_whole_and_notes_and_hours_stay_readable() {
+        let plain = json!({
+            "notes_by_room": {"discord:1:2": "PLACEHOLDER", "discord:3": ""},
+            "ms1_text": {"hours:discord:1": "PLACEHOLDER", "workspace_lit": "2"},
+            "mt1_text": {"topic:discord:1:2|3": "9|PLACEHOLDER"},
+            "mq9_text": {"llm_url": "http://localhost"},
+        });
+        assert_eq!(
+            plain_keys(&plain).into_iter().collect::<Vec<_>>(),
+            ["mt1_text"]
+        );
+        let mut layout = plain.clone();
+        seal_all(&[3; 32], &mut layout);
+        assert!(!layout["mt1_text"].to_string().contains("PLACEHOLDER"));
+        assert!(!has_plain(&layout), "and once is enough");
+        for readable in ["notes_by_room", "ms1_text", "mq9_text"] {
+            assert_eq!(layout[readable], plain[readable]);
+        }
+        // Under its own name alone, as an earlier BACKCORD opens them.
+        let topic = "topic:discord:1:2|3";
+        let sealed = layout["mt1_text"][topic].as_str().expect("a topic");
+        assert_eq!(
+            open_with(&[3; 32], topic, sealed).as_deref(),
+            Some("9|PLACEHOLDER")
+        );
+        open_all(&[3; 32], &mut layout);
+        assert_eq!(layout, plain);
+    }
+
+    #[test]
+    fn a_backup_takes_private_words_open_or_not_at_all() {
+        let sealed = seal_with(&[9; 32], "discord:1", "PLACEHOLDER").expect("sealed");
+        let Value::Object(mut layout) = json!({
+            "notes_by_room": {
+                "discord:1": sealed,
+                "discord:2": seal_with(&[3; 32], "discord:2", "read"),
+            },
+            "deepl_key": sealed,
+        }) else {
+            unreachable!("an object");
+        };
+        let closed = open_private_by(Some(&[3; 32]), &mut layout);
+        assert_eq!(closed, [("notes_by_room".into(), "discord:1".into())]);
+        assert_eq!(layout["notes_by_room"], json!({"discord:2": "read"}));
+        assert!(
+            has_sealed(&layout["deepl_key"]),
+            "secrets stay as they were"
+        );
+    }
+
+    #[test]
+    fn what_is_sealed_reads_once_its_key_is_there() {
+        let sealed = seal_with(&[3; 32], "discord:1", "PLACEHOLDER").expect("sealed");
+        let mut kept = sealed.clone();
+        assert!(!reads_by(|| None, "discord:1", Some(&mut kept)));
+        assert!(!reads_by(|| Some([9; 32]), "discord:1", Some(&mut kept)));
+        assert_eq!(kept, sealed, "it stays");
+        assert!(reads_by(|| Some([3; 32]), "discord:1", Some(&mut kept)));
+        assert_eq!(kept, "PLACEHOLDER");
+        let unasked = || -> Option<Key> { unreachable!("no key is needed") };
+        assert!(reads_by(unasked, "discord:1", Some(&mut kept)));
+        assert!(reads_by(unasked, "discord:1", None));
     }
 
     #[test]

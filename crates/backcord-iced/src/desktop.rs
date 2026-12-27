@@ -184,6 +184,9 @@ pub enum Heard {
     GpuLost,
     /// The settings can't be saved, as on a full disk, or are again.
     SettingsUnsaved(bool),
+    /// The credential store gave the key it hadn't: what settings keep sealed
+    /// may open now.
+    KeyCame,
     /// A file of BACKCORD's found no room on the disk: said once in a run.
     DiskFull,
     /// Voice State Export's file couldn't be written, or is again.
@@ -394,6 +397,67 @@ pub trait Updates {
     fn leaving(&self) -> Option<Leaving>;
 }
 
+/// Another BACKCORD, picked to be tried in this one's place.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Program {
+    pub path: String,
+    /// Its version, as `--version` says it; none until it was run.
+    pub said: String,
+    /// Its file's SHA-256, by which it's known again.
+    pub sum: String,
+    /// Windows marks its file as from the internet.
+    pub downloaded: bool,
+    /// What it doesn't read, or do, of what this version does, in English.
+    pub unread: Vec<&'static str>,
+    /// It has Try another BACKCORD too, so it can come back by itself.
+    pub comes_back: bool,
+    /// Its file, as it was looked at.
+    pub hold: Hold,
+}
+
+/// A program's file held open, so what was looked at is what starts: on
+/// Windows nobody writes, renames or deletes it until this is dropped.
+#[derive(Clone, Default)]
+pub struct Hold(Option<Arc<std::fs::File>>);
+
+impl Hold {
+    pub fn new(file: std::fs::File) -> Self {
+        Self(Some(Arc::new(file)))
+    }
+}
+
+impl std::fmt::Debug for Hold {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Hold").field(&self.0.is_some()).finish()
+    }
+}
+
+/// Two are one program by what's in the file ([`Program::sum`]), however many
+/// hold it.
+impl PartialEq for Hold {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Hold {}
+
+/// What looks at another BACKCORD (`updates/other.rs`). All read or run a
+/// program and wait for it, so off the window's thread; why not is in English.
+#[derive(Clone, Copy)]
+pub struct Programs {
+    /// What the file is, without running it.
+    pub look: fn(&Path) -> Result<Program, String>,
+    /// Runs one looked at, once the person said yes: its version and what it
+    /// doesn't read, or why it doesn't start here.
+    pub tries: fn(&Program) -> Result<Program, String>,
+    /// The SHA-256 of a program's file; empty if it can't be read.
+    pub sum: fn(&Path) -> String,
+    /// This one stays, on this data folder: starting at sign-in and links name
+    /// it from now on.
+    pub stays: fn(&Path),
+}
+
 /// The desktop's parts, which the root crate fills in.
 pub trait Desktop: Send + Sync {
     /// The window's app ID on Linux, which names its desktop entry.
@@ -520,6 +584,13 @@ pub trait Desktop: Send + Sync {
     fn fits_windows(&self) -> bool {
         false
     }
+    /// How many monitors show the desktop, 1 where it doesn't say.
+    fn monitors(&self) -> usize {
+        1
+    }
+    /// Moves `window` to the monitor after the one it's on, to the same
+    /// part of it, shrunk where it's larger than its work area.
+    fn to_other_monitor(&self, _window: &dyn iced::window::Window) {}
     /// The longest between a double click's two presses.
     fn double_click_time(&self) -> std::time::Duration {
         std::time::Duration::from_millis(500)
@@ -583,6 +654,10 @@ pub trait Desktop: Send + Sync {
     /// Gives back memory freed with the window.
     fn release_memory(&self) {}
     fn updates(&self) -> Option<&dyn Updates> {
+        None
+    }
+    /// What looks at another BACKCORD to try, where this one can start it.
+    fn programs(&self) -> Option<Programs> {
         None
     }
     /// What reads the files a paste attaches: files copied in a file

@@ -264,6 +264,12 @@ struct Share {
     /// Discord couldn't be asked to start it, the gateway being away: it's
     /// asked once the gateway is back.
     interrupted: bool,
+    /// How many times its worker was asked to share something else, and how
+    /// many of them it's over with.
+    asked: u32,
+    done: u32,
+    /// The whiteboard was asked for last.
+    board: bool,
 }
 
 /// Whether a stream shares sound, and the choice of the application it's of,
@@ -334,6 +340,7 @@ impl Share {
         } else {
             stream_worker::Source::Screen
         };
+        let board = source == stream_worker::Source::Screen && stream_worker::picked_board();
         let (sound, eyes) = (sound_choice(), crate::hide_eyes::Eyes::now());
         let (worker, frames, reports) = Worker::share(source, quality)?;
         state.sharing = Some(Sharing {
@@ -341,6 +348,10 @@ impl Share {
             frames: Arc::new(frames),
             viewers: vec![],
             blurred: false,
+            showing: crate::voice::StreamShowing {
+                board,
+                ..Default::default()
+            },
         });
         Ok(Self {
             worker,
@@ -351,6 +362,9 @@ impl Share {
             sound,
             eyes,
             interrupted: false,
+            asked: 0,
+            done: 0,
+            board,
         })
     }
 
@@ -440,6 +454,21 @@ impl Share {
         }));
     }
 
+    /// Something else asked for hasn't taken over yet.
+    fn switching(&self) -> bool {
+        self.asked != self.done
+    }
+
+    /// The stream is paused, or shares something else: a preview still
+    /// uploading, or waiting to be tried again, was of what's hidden now. The person's own picture isn't.
+    fn drop_preview(&mut self) {
+        if crate::extras::custom_stream_preview().is_none()
+            && let Some(preview) = self.preview.take()
+        {
+            preview.abort();
+        }
+    }
+
     /// Ends the stream on Discord, and the worker with it.
     fn stop(self, discord: &Discord, state: &mut State) {
         if let Some(preview) = &self.preview {
@@ -459,6 +488,12 @@ impl Share {
         }
         state.sharing = None;
     }
+}
+
+/// Whether a preview the worker made goes to Discord, as the stream is
+/// `paused` or not now: only one of the `still` picture while it is.
+fn preview_goes(paused: bool, still: bool) -> bool {
+    still || !paused
 }
 
 /// The next report from the share's worker, or never without a share.
@@ -1171,6 +1206,7 @@ pub(crate) async fn call(
     backcord_discord::soundpad::stop();
     let (ended, mut endings) = mpsc::unbounded_channel();
     let hearing = Arc::new(Hearing::new(ended));
+    hearing.set_sound_speaker(state.soundboard_apart());
     // From before joining, so that a move while connecting is heard.
     let mut live = discord.live();
     let asked = std::time::Instant::now();
@@ -1223,6 +1259,7 @@ pub(crate) async fn call(
                 Some(command) => {
                     let speaker = matches!(command, Command::Speaker(_));
                     Chosen::choose(remembered, state, command);
+                    hearing.set_sound_speaker(state.soundboard_apart());
                     if speaker {
                         speakers_opening = open_discord_speakers(state, &played);
                     }
@@ -2057,8 +2094,13 @@ pub(crate) async fn call(
                             no_speakers_said = false;
                             speakers_opening = open_discord_speakers(state, &played);
                             Watch::speakers(&mut watches, state.speaker.as_deref());
+                            hearing.set_sound_speaker(state.soundboard_apart());
                             // Started again on the new ones, if it still rings.
                             ringback = None;
+                        }
+                        Some(command @ Command::SoundboardSpeaker(_)) => {
+                            Chosen::choose(remembered, state, command);
+                            hearing.set_sound_speaker(state.soundboard_apart());
                         }
                         Some(Command::Camera(id)) => {
                             if let Some(filming) = &mut filming {
@@ -2123,9 +2165,16 @@ pub(crate) async fn call(
                             let choosing = state.sharing.as_ref().is_none_or(|sharing| sharing.phase == SharePhase::Choosing);
                             if let Some(going) = share.as_mut()
                                 && !choosing
-                                && let Err(error) = going.worker.switch(stream_worker::Source::Screen)
                             {
-                                tracing::warn!(error = format!("{error:#}"), "could not switch what's shared");
+                                match going.worker.switch(stream_worker::Source::Screen) {
+                                    // Its worker says what took over, and when.
+                                    Ok(()) => {
+                                        going.asked = going.asked.saturating_add(1);
+                                        going.board = stream_worker::picked_board();
+                                        going.drop_preview();
+                                    }
+                                    Err(error) => tracing::warn!(error = format!("{error:#}"), "could not switch what's shared"),
+                                }
                             }
                         }
                         Some(Command::StreamQuality(quality)) => {
@@ -2152,6 +2201,52 @@ pub(crate) async fn call(
                                     Err(error) => tracing::warn!(error = format!("{error:#}"), "could not blur the stream"),
                                 }
                             }
+                        }
+                        Some(Command::PauseStream(still)) => {
+                            if let Some(going) = share.as_mut()
+                                && let Some(sharing) = state.sharing.as_mut()
+                            {
+                                let paused = still.is_some();
+                                match going.worker.hold(still) {
+                                    Ok(()) => {
+                                        sharing.showing.paused = paused;
+                                        if paused {
+                                            going.drop_preview();
+                                        }
+                                    }
+                                    Err(error) => tracing::warn!(error = format!("{error:#}"), "could not pause the stream"),
+                                }
+                            }
+                        }
+                        Some(Command::StreamView(view)) => {
+                            if let Some(going) = share.as_mut()
+                                && let Some(sharing) = state.sharing.as_mut()
+                            {
+                                match going.worker.view(view) {
+                                    Ok(()) => sharing.showing.view = view,
+                                    Err(error) => tracing::warn!(error = format!("{error:#}"), "could not move what viewers see"),
+                                }
+                            }
+                        }
+                        Some(Command::Board(edit)) => {
+                            let shared = state.sharing.as_ref().is_some_and(|sharing| sharing.showing.board);
+                            if let Some(going) = share.as_mut()
+                                && (shared || (going.switching() && going.board))
+                                && let Err(error) = going.worker.board(edit)
+                            {
+                                tracing::warn!(error = format!("{error:#}"), "could not draw on the whiteboard");
+                            }
+                            // As below.
+                            continue;
+                        }
+                        Some(Command::StreamInk(ink)) => {
+                            if let Some(going) = share.as_mut()
+                                && let Err(error) = going.worker.ink(ink)
+                            {
+                                tracing::warn!(error = format!("{error:#}"), "could not draw on the stream");
+                            }
+                            // Many a second, and nothing the call says changed.
+                            continue;
                         }
                         Some(Command::ReceiveLimit(limit)) => {
                             crate::voice::set_receive_limit(limit);
@@ -2404,6 +2499,18 @@ pub(crate) async fn call(
                                 starting = Some(Box::pin(async move { discord.go_live(&guild, &channel).await }));
                             }
                         }
+                        Some(Report::Shares { board, another, done }) => {
+                            if let Some(going) = share.as_mut() {
+                                going.done = done;
+                                if another {
+                                    going.drop_preview();
+                                }
+                            }
+                            if let Some(sharing) = state.sharing.as_mut() {
+                                sharing.showing.board = board;
+                                sharing.showing.changes += u32::from(another);
+                            }
+                        }
                         Some(Report::Streaming) => {
                             if let Some(sharing) = state.sharing.as_mut() {
                                 sharing.phase = SharePhase::Live;
@@ -2421,8 +2528,13 @@ pub(crate) async fn call(
                         // None while the account hides its stream previews,
                         // or the screen is black; Custom Stream Preview's
                         // picture goes in its place, and goes even then.
-                        Some(Report::Preview { thumbnail }) => {
-                            if let Some(going) = share.as_mut() {
+                        // Paused since, or as something else takes over, one of
+                        // what was filmed goes nowhere.
+                        Some(Report::Preview { thumbnail, still }) => {
+                            let paused = state.sharing.as_ref().is_some_and(|sharing| sharing.showing.paused);
+                            if let Some(going) = share.as_mut()
+                                && preview_goes(paused || going.switching(), still)
+                            {
                                 if let Some(custom) = crate::extras::custom_stream_preview() {
                                     going.show_preview(discord, custom);
                                     custom_shown = Some(std::time::Instant::now());
@@ -2631,6 +2743,7 @@ pub(crate) async fn call(
                         WatchEvent::Report(Some(Report::Clipped { path, error })) => clipped(state, path, error),
                         WatchEvent::Report(Some(
                             Report::Sharing { .. }
+                            | Report::Shares { .. }
                             | Report::Sending(_)
                             | Report::Receiving { .. }
                             | Report::Traffic { .. }

@@ -18,7 +18,7 @@ pub(super) const INSET: f32 = backcord_iced_kit::style::GLOW_REACH;
 pub(super) const ASPECT: f32 = 0.5625;
 
 /// The narrowest a tile of the grid gets before more people scroll.
-const NARROWEST: f32 = 160.0;
+pub(super) const NARROWEST: f32 = 160.0;
 
 /// The corner picture's size.
 pub const CORNER: Size = Size::new(320.0, 180.0);
@@ -258,6 +258,31 @@ impl<'a> Stage<'a> {
     }
 }
 
+/// The rows of `others` tiles under what's large, in `span`: a tile's
+/// width, how many go to a row, and how tall the rows are together.
+pub(super) fn strip(others: usize, span: f32, gap: f32) -> (f32, usize, f32) {
+    if others == 0 {
+        return (0.0, 1, 0.0);
+    }
+    let width = ((span - (others as f32 - 1.0) * gap) / others as f32).clamp(160.0, 256.0);
+    let columns = ((span + gap) / (width + gap))
+        .floor()
+        .min(others as f32)
+        .max(1.0) as usize;
+    let rows = others.div_ceil(columns) as f32;
+    (width, columns, rows * width * ASPECT + (rows - 1.0) * gap)
+}
+
+/// On whole pixels: a frame made at a tile's size is then copied in one to
+/// one, and the tile's round corners take the renderer's fast path.
+pub(super) fn whole(x: f32, y: f32, width: f32, height: f32) -> Rectangle {
+    let (left, top) = (x.round(), y.round());
+    Rectangle::new(
+        Point::new(left, top),
+        Size::new((x + width).round() - left, (y + height).round() - top),
+    )
+}
+
 /// Where each tile goes on a stage of `size`, by place, with `focused`
 /// large and the others in rows beneath it, and how tall the tiles are
 /// together. Full screen, the large one fills the stage alone.
@@ -298,26 +323,11 @@ pub fn tiles(
     });
     let many_fits = fitted(best_fit) >= NARROWEST;
     let others = count - 1;
-    let strip_width = if others == 0 {
+    let (strip_width, strip_columns, strip_height) = strip(others, span, gap);
+    let under_focus = if full || others == 0 {
         0.0
     } else {
-        ((span - (others as f32 - 1.0) * gap) / others as f32).clamp(160.0, 256.0)
-    };
-    let strip_columns = ((span + gap) / (strip_width + gap))
-        .floor()
-        .min(others as f32)
-        .max(1.0) as usize;
-    let strip_rows = if full || others == 0 {
-        0
-    } else {
-        others.div_ceil(strip_columns)
-    };
-    let strip_height =
-        strip_rows as f32 * strip_width * ASPECT + (strip_rows as f32 - 1.0).max(0.0) * gap;
-    let under_focus = if strip_rows > 0 {
         gap + strip_height
-    } else {
-        0.0
     };
     let focus_width = if full {
         width
@@ -359,15 +369,6 @@ pub fn tiles(
         height.max(focus_top + focus_height + under_focus + inset)
     } else {
         height.max(grid_height + 2.0 * inset)
-    };
-    // On whole pixels: a frame made at a tile's size is then copied in one
-    // to one, and the tile's round corners take the renderer's fast path.
-    let whole = |x: f32, y: f32, width: f32, height: f32| {
-        let (left, top) = (x.round(), y.round());
-        Rectangle::new(
-            Point::new(left, top),
-            Size::new((x + width).round() - left, (y + height).round() - top),
-        )
     };
     let rects = (0..count)
         .map(|slot| {

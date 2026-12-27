@@ -82,6 +82,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
         Event::Schedule(action) => {
+            let sets = matches!(action, ScheduleAction::Set);
+            if sets && crate::saved_replies::held_from_schedule(app) {
+                return app.sync();
+            }
             // Secret Guard looks in a message as it's scheduled.
             if matches!(action, ScheduleAction::Set)
                 && let Some(asks) = crate::sendguard::gate(
@@ -93,10 +97,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return asks;
             }
             let opens = matches!(action, ScheduleAction::Open | ScheduleAction::Edit(_));
-            let was_open = app.client.state().scheduled.dialog.is_some();
+            let dialog = app.client.state().scheduled.dialog.as_ref();
+            let room = dialog.map(|dialog| dialog.room.clone());
+            let was_open = room.is_some();
             app.client.dispatch(Action::Schedule(action));
             let synced = app.sync();
             let open = app.client.state().scheduled.dialog.is_some();
+            if sets
+                && !open
+                && let Some(room) = room
+            {
+                crate::saved_replies::scheduled(app, &room);
+            }
             if opens && open {
                 return Task::batch([synced, operation::focus(SCHEDULE_TEXT)]);
             }

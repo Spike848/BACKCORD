@@ -19,7 +19,7 @@ use super::{PERSON, Room, SideRow, Sidebar};
 use crate::{
     app::key,
     sync::{MARGIN, Scroll},
-    widgets::{GLIDE, Glide, Passing, rail_motion, way_left},
+    widgets::{GLIDE, Glide, Passing, motion::lasts, rail_motion, way_left},
 };
 
 /// Where the rows were made for, and their way to their places.
@@ -127,6 +127,11 @@ impl People {
 }
 
 impl Unfold {
+    /// The rows that come next are another list's: none moves there.
+    pub(super) fn forget(&mut self) {
+        self.place = None;
+    }
+
     /// The rows' way, until they're there.
     pub(super) fn playing(&self) -> Option<&Moves> {
         self.moves
@@ -241,7 +246,7 @@ impl Sidebar {
             self.dm_moving = None;
         }
         let listed = |rows: &[SideRow]| rows.iter().any(|row| matches!(row, SideRow::Room(_)));
-        let drifts = super::dm_motion::drifts(place);
+        let drifts = super::dm_motion::drifts(place) || self.own.is_some();
         let springs = drifts && glides && same;
         let glides = glides
             && same
@@ -249,7 +254,8 @@ impl Sidebar {
             && rail_motion::lively()
             && listed(&self.rows)
             && listed(&rows);
-        let scrolled = self.viewport().offset;
+        let seen = self.viewport();
+        let scrolled = seen.offset;
         let old = std::mem::replace(&mut self.rows, rows);
         if !glides {
             // The people in a favorite's voice still come and go.
@@ -263,7 +269,7 @@ impl Sidebar {
             if !people.is_empty() {
                 self.unfold.moves = Some(Moves {
                     start: now,
-                    lasts: PEOPLE,
+                    lasts: lasts(PEOPLE),
                     glides: HashMap::new(),
                     leaving: Vec::new(),
                     people,
@@ -272,7 +278,7 @@ impl Sidebar {
             } else if !springs || self.unfold.playing().is_none() {
                 self.unfold.moves = None;
             }
-            self.dms.regroup(old, &self.rows, springs);
+            self.dms.regroup(old, &self.rows, seen, springs);
         } else if !same_places(&old, &self.rows) {
             let view = self.viewport();
             let before = self.unfold.playing();
@@ -290,7 +296,7 @@ impl Sidebar {
             }
             let mut next = moves(old, &self.rows, before, view, by, now);
             if !people.is_empty() {
-                next.lasts = PEOPLE;
+                next.lasts = lasts(PEOPLE);
             }
             next.people = people;
             next.flights = flights;
@@ -526,7 +532,7 @@ fn moves(
     }
     Moves {
         start: now,
-        lasts: GLIDE,
+        lasts: lasts(GLIDE),
         glides,
         leaving,
         people: HashMap::new(),

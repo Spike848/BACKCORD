@@ -46,19 +46,27 @@ use crate::{
     voice::{Resolution, StreamQuality, StreamStats},
 };
 
+mod board;
 mod capture;
 mod glance;
 mod job;
+mod over;
 mod playout;
 mod rehearse;
+mod showing;
 mod sink;
 mod worker;
 
+pub use crate::on_air::{INK_LASTS, Ink, MOST_VIEW, Still, View};
+use board::Board;
+pub use board::{BOARD, PAPER};
 use capture::*;
 use glance::*;
 pub use job::*;
+use over::Over;
 use playout::*;
 use rehearse::rehearse;
+use showing::{Kept, Showing, cut};
 use sink::*;
 pub use worker::*;
 
@@ -259,6 +267,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             recorder = Some(clips.clone());
             let sink = Sink {
                 veil: None,
+                showing: Showing::default(),
                 writer: Writer::open(&frames)?,
                 controls: received,
                 server: None,
@@ -315,7 +324,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 hardware,
             };
             let watched = watch(server, writer, (width, height), &sound, &stop, report);
-            last_clips(&sound.controls, &sound.clips);
+            last_clips(sound.controls.try_iter(), &sound.clips);
             watched
         }
         Job::Play {
@@ -392,8 +401,8 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
 
 /// Saves the clips asked for just before a stream was told to stop, whose
 /// controls its loop didn't get to.
-fn last_clips(controls: &channel::Receiver<Control>, clips: &Arc<crate::clips::Recorder>) {
-    while let Ok(control) = controls.try_recv() {
+fn last_clips(controls: impl Iterator<Item = Control>, clips: &Arc<crate::clips::Recorder>) {
+    for control in controls {
         match control {
             Control::ClipLength(seconds) => clips.set_seconds(seconds),
             Control::ClipWith { quality, voice } => {

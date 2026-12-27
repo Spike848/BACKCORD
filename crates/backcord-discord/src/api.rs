@@ -37,6 +37,7 @@ pub use failures::{
 };
 pub use files::{FilePart, NewFile, Upload, upload_limit};
 pub use messages::{NewAnswer, NewPoll, Searched, Sending, Span, VoiceClip};
+pub(crate) use servers::sent_reason;
 pub use servers::{MAX_BAN_DELETE, MembersSearch};
 pub use sign_in::{
     AccountDisabled, Forgot, LoginVerification, NewAccount, PasswordLogin, Passwordless,

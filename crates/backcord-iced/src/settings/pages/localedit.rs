@@ -330,7 +330,7 @@ pub fn cards(prefs: &Prefs) -> Vec<(&'static str, &'static str, bool, Pref, Opti
 }
 
 /// The name BACKCORD has for the person with this user id.
-fn person_name(state: &AppState, user: &str) -> String {
+pub(super) fn person_name(state: &AppState, user: &str) -> String {
     state
         .friends
         .iter()

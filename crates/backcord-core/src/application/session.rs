@@ -117,11 +117,15 @@ impl Application {
                 }
                 return;
             }
-            Command::Discord(DiscordCommand::CancelPictures(_)) => {
+            Command::Discord(DiscordCommand::CancelPictures(_) | DiscordCommand::StopMediaWall) => {
                 return;
             }
             // Read once there is a backend.
-            Command::Discord(DiscordCommand::KeptBookmarks(_) | DiscordCommand::KeptShelf(_)) => {
+            Command::Discord(
+                DiscordCommand::KeptBookmarks(_)
+                | DiscordCommand::KeptShelf(_)
+                | DiscordCommand::KeptToDo(_),
+            ) => {
                 self.state.bookmarks.kept_stopped();
                 return;
             }
@@ -620,6 +624,7 @@ impl Application {
             crate::discord_text::stop_paced_now();
         }
         self.forget_paced();
+        self.mod_undo.unanswered();
         self.export_stopped();
         self.scheduled_unanswered();
         self.state.unsent = Arc::default();
@@ -739,6 +744,7 @@ impl Application {
         {
             crate::presence_lab::leave_account();
             crate::send_trail::leave_account();
+            crate::alert_history::leave_account();
             crate::mutual_scanner::leave_account();
             // An export's profile requests would go on with the login left.
             crate::member_profiles::stop();

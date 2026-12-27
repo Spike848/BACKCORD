@@ -35,6 +35,13 @@ use crate::{fonts::REGULAR, tile::Lamp, widgets::parts};
 
 type Renderer = iced::Renderer;
 
+/// `text`'s characters as they're seen, each with the marks and signs that
+/// make it: an emoji of several is one.
+pub fn clusters(text: &str) -> impl Iterator<Item = &str> {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    text.graphemes(true)
+}
+
 /// What ends a cut line.
 const ELLIPSIS: &str = "…";
 

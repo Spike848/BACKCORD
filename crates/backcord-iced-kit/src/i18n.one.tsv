@@ -10,10 +10,15 @@ Saved {} messages to {}	Saved {0} {0#message|messages} to {1}
 {} conversations picked	{0} {0#conversation|conversations} picked
 {} servers picked	{0} {0#server|servers} picked
 {} messages picked	{0} {0#message|messages} picked
+In {} minutes	In {0} {0#minute|minutes}
+That makes {} teams, and there are {} voice channels to move people to.	That makes {0} {0#team|teams}, and there {1#is|are} {1} voice {1#channel|channels} to move people to.
+Move {} people	Move {0} {0#person|people}
 {} people picked	{0} {0#person|people} picked
 {} messages logged	{0} {0#message|messages} logged
 Used {} times	Used {0} {0#time|times}
 {} settings will change:	{0} {0#setting|settings} will change:
+Opens: {} settings	Opens: {0} {0#setting|settings}
+{} pictures or sounds are missing	{0} {0#picture or sound is|pictures or sounds are} missing
 Saved {} friends to {}	Saved {0} {0#friend|friends} to {1}
 {} user ids found in the file.	{0} user {0#id|ids} found in the file.
 {} mentions	{0} {0#mention|mentions}
@@ -34,6 +39,7 @@ started again {} times	started again {0} {0#time|times}
 {} sessions	{0} {0#session|sessions}
 {} entries	{0} {0#entry|entries}
 {} people	{0} {0#person|people}
+{} people checked	{0} {0#person|people} checked
 {} people seen this week	{0} {0#person|people} seen this week
 {} matches	{0} {0#match|matches}
 {} matches in {}	{0} {0#match|matches} in {1}
@@ -55,6 +61,7 @@ Sent {} files	Sent {0} {0#file|files}
 {} files · {} characters a message on average	{0} {0#file|files} · {1} {1#character|characters} a message on average
 Busiest: {}:00 to {}:00, {} messages	Busiest: {0}:00 to {1}:00, {2} {2#message|messages}
 {} of {} messages with files looked through	{0} of {1} {1#message|messages} with files looked through
+{} of {} messages with links looked through	{0} of {1} {1#message|messages} with links looked through
 {} protected messages were left out.	{0} protected {0#message was|messages were} left out.
 {} messages Discord wouldn't delete	{0} {0#message|messages} Discord wouldn't delete
 {}: {} messages Discord wouldn't delete, in {}	{0}: {1} {1#message|messages} Discord wouldn't delete, in {2}
@@ -151,3 +158,9 @@ Stopped: {} of {} servers changed.	Stopped: {0} of {1} {1#server|servers} change
 Stopped: {} of {} members changed. Not done: {}	Stopped: {0} of {1} {1#member|members} changed. Not done: {2}
 Stopped: {} of {} servers changed. Not done: {}	Stopped: {0} of {1} {1#server|servers} changed. Not done: {2}
 {} of {} messages forwarded. {}	{0} of {1} {1#message|messages} forwarded. {2}
+Copy to {} channels	Copy to {0} {0#channel|channels}
+{} roles or members change	{0} {0#role or member changes|roles or members change}
+{} of {} channels changed.	{0} of {1} {1#channel|channels} changed.
+{} of {} channels changed. Not done: {}	{0} of {1} {1#channel|channels} changed. Not done: {2}
+Stopped: {} of {} channels changed.	Stopped: {0} of {1} {1#channel|channels} changed.
+Stopped: {} of {} channels changed. Not done: {}	Stopped: {0} of {1} {1#channel|channels} changed. Not done: {2}

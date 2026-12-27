@@ -15,8 +15,8 @@ use super::{
 };
 use crate::chat::{
     EventPreview, GiftPreview, InboxMessage, InvitePreview, JoinedServer, MemberChange, Muting,
-    NotificationChange, NotifyLevel, OAuthGuild, OAuthPreview, RelationshipChange, SearchSort,
-    Searched,
+    NotificationChange, NotifyLevel, OAuthGuild, OAuthPreview, PacedStep, RelationshipChange,
+    SearchSort, Searched,
 };
 
 /// How many pages of 50 pins a channel fills at most: it holds 250.
@@ -1437,7 +1437,12 @@ pub(super) fn command(
         offset,
     }) = command
     {
+        // With Discord it's looked for in `Chat`, which can stop it: this
+        // says why there's none.
         super::media_wall::look(discord, place, query, offset, events);
+        return None;
+    }
+    if let Command::Discord(DiscordCommand::StopMediaWall) = command {
         return None;
     }
     if let Command::Discord(DiscordCommand::AddToGroup { room, users, ring }) = command {
@@ -2852,7 +2857,16 @@ fn change_person(
             } => {
                 let guild = discord::parse_server(&server).unwrap_or_default();
                 let dialog = from_dialog(&change);
-                let (result, what) = member_change(&discord, guild, &user, change).await;
+                let (result, what) = member_change(&discord, guild, &user, change.clone()).await;
+                super::paced::tell_change(
+                    PacedStep::Member {
+                        server: server.clone(),
+                        user: user.clone(),
+                        change,
+                    },
+                    result.is_ok(),
+                    &events,
+                );
                 if !dialog {
                     (result, what)
                 } else {
@@ -3096,6 +3110,12 @@ pub(super) async fn member_change(
                 .stepping_up(|| discord.ban(guild, user, delete_seconds, &reason))
                 .await,
             "ban them",
+        ),
+        MemberChange::Unban { reason } => (
+            discord
+                .stepping_up(|| discord.lift_own_ban(guild, user, &reason))
+                .await,
+            "unban them",
         ),
         MemberChange::ServerMute(mute) => (
             discord

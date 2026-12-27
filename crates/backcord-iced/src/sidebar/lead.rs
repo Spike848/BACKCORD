@@ -175,7 +175,7 @@ pub fn boost_line<'a>(
 /// animations, or with Reduce motion.
 fn fill_time() -> Duration {
     if motion::phoenix() && !motion::reduce_motion() {
-        FILL
+        motion::lasts(FILL)
     } else {
         Duration::ZERO
     }

@@ -33,6 +33,13 @@
 //!   messages pinned with Pin for Me, which only this computer knows; see
 //!   [`BookmarkShelf`]. `discord-private-bookmarks.json` has Private
 //!   Bookmarks' messages. Beside each, `.lock` is held while it changes.
+//! - `discord-birthdays.json`: the birthdays this account wrote of people,
+//!   which only this computer knows; see [`KeptBirthdays`]. Beside it,
+//!   `.lock` too.
+//! - `discord-saved-places.json`: who sat in which voice channel, saved with
+//!   Move People, by ids alone; see [`SavedSeats`]. Beside it, `.lock` too.
+//! - `discord-to-do.json`: the saved searches and the inbox's To do, which
+//!   only this computer knows; see [`KeptToDo`]. Beside it, `.lock` too.
 //! - `discord-unfinished.json`: beside the drafts, the message each room's
 //!   composer replies to, the edit under way and the paths of the files
 //!   attached, never the files, kept by the BACKCORD that holds
@@ -57,6 +64,9 @@
 //! - `discord-send-trail.json`: Backy Scanner's Send Trail, the messages
 //!   this account sent while it recorded, the newest in
 //!   `discord-send-trail-latest.json`; see `backcord_core::send_trail`.
+//! - `discord-alert-history.json`: Alert History, the notifications raised
+//!   while it was on, the newest in `discord-alert-history-latest.json`;
+//!   see `backcord_core::alert_history`.
 //! - `discord-presence-lab.json` and `discord-mutual-scanner.json`: Backy
 //!   Scanner's Presence Lab (the people this account chose to follow, its
 //!   notes on them and the sessions logged from what the gateway already
@@ -132,9 +142,11 @@ mod pickers;
 mod pictures;
 mod sealed;
 mod sealed_files;
+mod seats;
 mod shelf;
 mod soon;
 mod texts;
+mod to_do;
 mod tool_logs;
 
 pub use account_state::finish_saving;
@@ -146,7 +158,8 @@ pub use kept_search::{
 pub use late_key::{key_comes, try_key, waits_for_key};
 pub use logins::{forget, let_go};
 pub use media::{
-    BUDGETS as MEDIA_BUDGETS, DEFAULT_BUDGET as DEFAULT_MEDIA_BUDGET, Usage as MediaUsage,
+    BUDGETS as MEDIA_BUDGETS, DEFAULT_BUDGET as DEFAULT_MEDIA_BUDGET, Kind as MediaKind,
+    Kinds as MediaKinds, Usage as MediaUsage,
 };
 pub use pickers::{
     GIF_HOME_FRESH, KeptFrames, KeptGif, KeptHome, KeptHomeGif, KeptShopCatalog, KeptStickerPacks,
@@ -159,10 +172,16 @@ pub use pickers::{
     sticker_packs, sticker_packs_are_fresh,
 };
 pub use pictures::{
-    KeptPicture, KeptReader, clear_media, kept_picture, media_budget, media_usage, picture_is_kept,
-    set_media_budget,
+    KeptPicture, KeptReader, clear_media, kept_picture, media_budget, media_kinds, media_usage,
+    picture_is_kept, set_media_budget,
 };
-pub use shelf::{BookmarkShelf, change_bookmark_shelf_soon, read_bookmark_shelf};
+pub use seats::{
+    SEATS_KEPT, SEATS_NAME, SavedSeats, SeatsChange, change_saved_seats_soon, read_saved_seats,
+};
+pub use shelf::{
+    BookmarkShelf, KeptBirthdays, change_birthdays_soon, change_bookmark_shelf_soon,
+    read_birthdays, read_bookmark_shelf,
+};
 pub use soon::{NotKept, on_not_kept};
 pub use texts::{
     PrivateBookmark, WaitingHold, change_drafts, change_private_bookmarks_soon, drafts,
@@ -170,13 +189,15 @@ pub use texts::{
     login_known, private_bookmarks, read_drafts, read_private_bookmarks, read_unfinished,
     secret_chats, secret_chats_in, secret_chats_locked, waiting,
 };
+pub use to_do::{KeptLater, KeptSearch, KeptTask, KeptToDo, change_to_do_soon, read_to_do};
 pub use tool_logs::{
-    FilesOf, Halves, MessageLogBusy, ScheduledHold, Written, change_scheduled_soon,
-    clear_message_log, hold_message_log, hold_scheduled, keep_badge_farm, keep_logged_file,
-    keep_message_log, keep_message_log_latest, keep_scheduled_soon, keeps_files, logged_file,
-    message_log, message_log_latest, message_log_written, mutual_scanner, mutual_scanner_latest,
-    new_logged_files, presence_lab, presence_lab_latest, read_badge_farm, read_scheduled_messages,
-    retain_logged_files, scheduled_messages, send_trail, send_trail_latest, stalking_folder,
+    FilesOf, Halves, MessageLogBusy, ScheduledHold, Written, alert_history, alert_history_latest,
+    change_scheduled_soon, clear_message_log, hold_message_log, hold_scheduled, keep_badge_farm,
+    keep_logged_file, keep_message_log, keep_message_log_latest, keep_scheduled_soon, keeps_files,
+    logged_file, message_log, message_log_latest, message_log_written, mutual_scanner,
+    mutual_scanner_latest, new_logged_files, presence_lab, presence_lab_latest, read_badge_farm,
+    read_scheduled_messages, retain_logged_files, scheduled_messages, send_trail,
+    send_trail_latest, stalking_folder,
 };
 
 use std::{
@@ -238,9 +259,10 @@ use sealed_files::{
 #[cfg(test)]
 pub(crate) use sealed_files::{open_owned, seal_owned};
 pub(crate) use sealed_files::{read_owned, write_owned};
+use seats::{SEATS, saved_seats_file};
 #[cfg(test)]
 use shelf::change_bookmark_shelf;
-use shelf::{SHELF, bookmark_shelf_file};
+use shelf::{BIRTHDAYS, SHELF, birthdays_file, bookmark_shelf_file};
 use soon::{
     Soon, forget_kept_soon, kept_soon_waits, lost, tell_not_kept, wake_for_lost, write_kept_soon,
 };
@@ -251,14 +273,16 @@ use texts::{
 pub(crate) use texts::{auto_deletes, hold_file, keep_auto_deletes};
 #[cfg(test)]
 use texts::{change_private_bookmarks, hold_drafts, keep_private_bookmarks};
+use to_do::{TO_DO, to_do_file};
 pub(crate) use tool_logs::hold_now;
 #[cfg(test)]
 use tool_logs::{WRITING_SCHEDULED, keep_scheduled_messages};
 use tool_logs::{
-    account_latest_file, badge_farm_file, forget_scheduled, keep_unkept_scheduled,
-    message_log_file, message_log_folder, message_log_latest_file, mutual_scanner_file,
-    mutual_scanner_latest_file, presence_lab_file, presence_lab_latest_file,
-    scheduled_messages_file, scheduled_unkept, send_trail_file, send_trail_latest_file,
+    account_latest_file, alert_history_file, alert_history_latest_file, badge_farm_file,
+    forget_scheduled, keep_unkept_scheduled, message_log_file, message_log_folder,
+    message_log_latest_file, mutual_scanner_file, mutual_scanner_latest_file, presence_lab_file,
+    presence_lab_latest_file, scheduled_messages_file, scheduled_unkept, send_trail_file,
+    send_trail_latest_file,
 };
 
 /// The most channels whose messages are kept; the least lately used go.
@@ -1010,9 +1034,68 @@ mod tests {
         assert!(!kept_soon_waits());
         assert_eq!(folders(), ["Trips", "Work", "Later"]);
         change_bookmark_shelf(|shelf| *shelf = BookmarkShelf::default());
+        the_to_do_stays_its_logins();
+        the_saved_places_stay_their_logins();
         keep_private_bookmarks(&[]);
         keep_scheduled_messages(None::<&Vec<String>>);
         on_not_kept(|_| {});
+    }
+
+    /// The places saved with Move People. Part of the test below.
+    fn the_saved_places_stay_their_logins() {
+        let names = || -> Vec<String> {
+            let kept = read_saved_seats().expect("read").into_iter();
+            kept.map(|seats| seats.name).collect()
+        };
+        let file = saved_seats_file().unwrap();
+        let raid = SavedSeats {
+            server: "10".into(),
+            name: "Raid night".into(),
+            at: 1,
+            seats: vec![("4".into(), "12".into())],
+        };
+        assert!(change_saved_seats_soon(SeatsChange::Save(raid.clone())));
+        assert_eq!(names(), ["Raid night"], "read before it's written");
+        write_kept_soon(false);
+        assert_eq!(read_saved_seats(), Some(vec![raid]));
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(!bytes.windows(4).any(|part| part == b"Raid"), "encrypted");
+        load("soon other", Some(KEY));
+        assert!(names().is_empty(), "another account sees none");
+        load("soon", Some(KEY));
+        assert_eq!(names(), ["Raid night"]);
+        assert!(change_saved_seats_soon(SeatsChange::Delete {
+            server: "10".into(),
+            name: "Raid night".into(),
+        }));
+        write_kept_soon(false);
+        assert!(!file.exists(), "gone with the last");
+    }
+
+    /// The saved searches and the inbox's To do. Part of the test below.
+    fn the_to_do_stays_its_logins() {
+        let searches = || read_to_do().unwrap().searches;
+        let file = to_do_file().unwrap();
+        assert!(change_to_do_soon(|kept| {
+            kept.searches = vec![KeptSearch {
+                text: "holiday plans".into(),
+                ..KeptSearch::default()
+            }];
+        }));
+        assert_eq!(searches().len(), 1, "read before it's written");
+        write_kept_soon(false);
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(
+            !bytes.windows(7).any(|part| part == b"holiday"),
+            "encrypted"
+        );
+        load("soon other", Some(KEY));
+        assert!(searches().is_empty(), "another account sees none");
+        load("soon", Some(KEY));
+        assert_eq!(searches()[0].text, "holiday plans");
+        assert!(change_to_do_soon(|kept| *kept = KeptToDo::default()));
+        write_kept_soon(false);
+        assert!(!file.exists(), "gone once it's empty");
     }
 
     /// What a login's logs had still to write as it was left lands in its own

@@ -216,6 +216,8 @@ Escape closes it.
   and Delete channel or category in red, which Delete Channel in the
   channel's settings opens too; Enter does what the button does, and the
   core says while it saves and why it couldn't.
+- Move People (`crowd.rs`), from a voice channel's menu: see
+  [the channel list](navigation.md).
 - Leave a server or group, in red: a group's offers to leave without
   notifying its other members, and says how many of them this account
   blocked; Enter leaves.

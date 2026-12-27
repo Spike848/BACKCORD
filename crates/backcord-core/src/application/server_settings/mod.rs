@@ -33,6 +33,7 @@ mod ownership;
 mod people_input;
 mod permissions;
 mod profile;
+mod role_check;
 mod role_input;
 mod roles;
 mod safety;
@@ -79,6 +80,7 @@ pub use official::{OFFICIAL_DEFAULT_COLOR, OfficialPage};
 pub use ownership::{DeleteAsk, Ownership, OwnershipInput, TransferAsk};
 pub use permissions::{PermissionGroup, PermissionInfo, ROLE_PERMISSIONS, elevated_permissions};
 pub use profile::{BANNERS, DESCRIPTION_LIMIT, ProfilePage, SettingsText};
+pub use role_check::RoleCheckPanel;
 pub use role_input::RoleInput;
 pub use roles::{
     ADD_MEMBERS_LIMIT, AddMembers, DEFAULT_ROLE_COLOR, HOLOGRAPHIC, PermissionLock, ROLE_COLORS,
@@ -115,6 +117,8 @@ pub struct ServerSettings {
     pub refused: u8,
     /// Delete Server's or Transfer Ownership's dialog, while open.
     pub ownership: Option<Ownership>,
+    /// Who loses what, over the page, while open.
+    pub role_check: Option<RoleCheckPanel>,
     /// What the page lists changed elsewhere and is being fetched anew;
     /// true once it changed again since it was asked for.
     following: Option<bool>,
@@ -665,6 +669,7 @@ impl Application {
             nudge: 0,
             refused: 0,
             ownership: None,
+            role_check: None,
             following: None,
         });
         effects.extend(load(server, section));
@@ -702,6 +707,7 @@ impl Application {
             nudge: 0,
             refused: 0,
             ownership: None,
+            role_check: None,
             following: None,
         });
         effects.extend(query.map(|query| {
@@ -749,6 +755,7 @@ impl Application {
         settings.refused = 0;
         settings.section = section;
         settings.ownership = None;
+        settings.role_check = None;
         settings.page = None;
         settings.following = None;
         settings.reading = None;

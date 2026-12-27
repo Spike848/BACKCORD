@@ -14,7 +14,7 @@ use iced::{
 
 use super::{
     Renderer,
-    motion::{moment, next_frame, redraw},
+    motion::{lasts, moment, next_frame, redraw},
     rail_motion::lively,
 };
 
@@ -87,7 +87,7 @@ impl State {
         if self.open.replace(open).is_some_and(|before| before != open) && lively() {
             self.way = Some((self.height, now));
         }
-        self.go(full, now, UNROLL)
+        self.go(full, now, lasts(UNROLL))
     }
 
     /// The same for one that goes to each new height ([`eases`]).
@@ -96,7 +96,7 @@ impl State {
         if new.is_some_and(|before| (before - full).abs() > 0.5) && lively() && super::come::on() {
             self.way = Some((self.height, now));
         }
-        self.go(full, now, EASE)
+        self.go(full, now, lasts(EASE))
     }
 
     /// The height at `now`, on its way to `full` over `length` or there.

@@ -1200,6 +1200,27 @@ impl<'a> View<'a> {
         )]
         .spacing(form::GAP)
         .height(Length::Fill);
+        if let Some(ask) = page.permissions_ask() {
+            parts = parts.push(
+                row![
+                    text(tr(
+                        "Before you save, see who loses or gains these permissions."
+                    ))
+                    .size(14)
+                    .color(theme.secondary)
+                    .width(Length::Fill),
+                    controls::action(
+                        theme,
+                        tr("Who loses what"),
+                        controls::Kind::Plain,
+                        Some(super::check::open(ask))
+                    )
+                    .small(),
+                ]
+                .spacing(form::TIGHT)
+                .align_y(Alignment::Center),
+            );
+        }
         if let Some(warning) = dangerous_warning(draft.permissions) {
             parts = parts.push(banner(
                 look,

@@ -40,7 +40,7 @@ use iced::{
 use super::{App, Message};
 
 /// The container that holds a screen with fields and no dimmed layer.
-pub const START: &str = "focus-start";
+pub const START: &str = backcord_iced_kit::widgets::near::SCREEN;
 /// The container after the window's content.
 pub const END: &str = "focus-end";
 /// The container round each message of the open conversation, and round the

@@ -15,6 +15,7 @@ use backcord_core::application::{
     Action, DEFAULT_ROLE_COLOR, RoleConfirm, RoleInput, RoleLock, RoleTab, RolesPage,
     ServerSettings, SettingsPage,
 };
+use backcord_core::chat::RoleCheckAsk;
 use backcord_iced_kit::i18n::tr;
 
 use super::{Event as SettingsEvent, Screen, message};
@@ -31,6 +32,7 @@ use crate::{
     widgets::{Hsv, hsv_rgb},
 };
 
+pub(super) mod check;
 mod editor;
 mod list;
 mod members;
@@ -601,6 +603,14 @@ impl<'a> View<'a> {
                 )
             }
         };
+        let ask = match confirm {
+            RoleConfirm::Delete(id) => RoleCheckAsk::Delete(id.clone()),
+            RoleConfirm::RemoveMember(member) => RoleCheckAsk::Members {
+                members: vec![member.id.clone()],
+                add: vec![],
+                remove: page.open.iter().map(|draft| draft.id.clone()).collect(),
+            },
+        };
         let hint = matches!(confirm, RoleConfirm::RemoveMember(_)).then(|| {
             form::note(
                 theme,
@@ -617,6 +627,12 @@ impl<'a> View<'a> {
         .push(hint)
         .push(
             row![
+                action(
+                    theme,
+                    tr("Who loses what"),
+                    Kind::Plain,
+                    Some(check::open(ask))
+                ),
                 Space::new().width(Length::Fill),
                 action(
                     theme,

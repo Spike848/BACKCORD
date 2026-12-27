@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use backcord_core::{
-    application::{Action, MenuChoice, PersonAsk, Picked},
+    application::{Action, GroupMove, MenuChoice, PersonAsk, Picked},
     chat::VoicePerson,
 };
 use iced::{Point, Task, widget::operation};
@@ -134,6 +134,19 @@ pub fn here_row(core: &backcord_core::application::Application, room: &str) -> O
     })
 }
 
+/// Move People, in the menu of the voice channel `room` and in that of
+/// several picked, for who may move members there (`crowd.rs`).
+pub fn crowd_row(core: &backcord_core::application::Application, room: &str) -> Option<MenuRow> {
+    core.moves_people(room).then(|| {
+        MenuRow::new(
+            MenuAct::MoveCrowd,
+            backcord_iced_kit::i18n::tr("Move people…"),
+            Icon::Users,
+        )
+        .key(room)
+    })
+}
+
 /// Everyone else in the voice channel `room` picked, along with those
 /// picked already. This account isn't: a menu of several offers only what
 /// suits them all, and it can't be muted or moved as they are.
@@ -220,6 +233,10 @@ fn open_menu(app: &mut App, at: Point) -> Task<Message> {
                 .collect();
         }
         rows.push(row);
+    }
+    // Those in voice each to a channel of their own.
+    if there.len() > 1 {
+        rows.extend(crowd_row(core, &there[0].0.place));
     }
     app.win.menu = Some(Menu {
         location: crate::person_menu::CONTEXT_MENU,
@@ -330,6 +347,20 @@ pub fn move_people(app: &mut App, people: &[Picked], to: &str) -> Task<Message> 
 /// Has `people` moved to the voice channel `to`, whoever is picked.
 pub fn send(app: &mut App, people: &[Picked], to: &str) {
     let going = app.client.app.move_group(people, to);
+    let all = Action::MovePeople {
+        people: people.to_vec(),
+        to: to.to_owned(),
+    };
+    go_together(app, going, all);
+}
+
+/// Has each of `people` moved to the voice channel beside them.
+pub fn send_each(app: &mut App, people: &[(Picked, String)]) {
+    let going = app.client.app.move_each(people);
+    go_together(app, going, Action::MoveEach(people.to_vec()));
+}
+
+fn go_together(app: &mut App, going: GroupMove, all: Action) {
     app.client.dispatch(Action::GroupMove(going.refused));
     // As one job, so Discord moves every one, asked for at once however
     // many they are; this account joins by itself, and henchmen too.
@@ -339,9 +370,6 @@ pub fn send(app: &mut App, people: &[Picked], to: &str) {
             app.client.dispatch(action);
         }
     }
-    app.client.dispatch(Action::MovePeople {
-        people: people.to_vec(),
-        to: to.to_owned(),
-    });
+    app.client.dispatch(all);
     app.client.end_paced();
 }

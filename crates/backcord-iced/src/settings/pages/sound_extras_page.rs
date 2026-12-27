@@ -73,7 +73,7 @@ impl SoundExtras {
                 "Sliders for your camera's exposure and saturation, as you see it and as it's sent in calls."
             }
             SoundExtras::PlaceSounds => {
-                "A notification sound of its own for a person, a server or a channel, and a join sound for a person, chosen in its menu; the files chosen can be shared as a pack, in one file."
+                "A notification sound of its own for a person, a server or a channel, and a join sound for a person, chosen in its menu, or for a word a message says; the files chosen in menus can be shared as a pack, in one file."
             }
             SoundExtras::Trophies => {
                 "Trophies from Bronze to Platinum for what you do in BACKCORD: messages, time in calls, days in a row. Kept on this PC; a code compares yours with a friend's."
@@ -106,7 +106,11 @@ impl BatchPlugin for SoundExtras {
             Safe,
             &[("exposure", Safe), ("saturation", Safe)],
         ),
-        ("place_sounds", Safe, &[("sound:*", Safe)]),
+        (
+            "place_sounds",
+            Safe,
+            &[("sound:*", Safe), ("word_sounds_secret", Here)],
+        ),
         (
             "trophies",
             Safe,
@@ -339,6 +343,54 @@ impl<'a> Page<'a> {
                         ]),
                     ));
                 }
+                options.push(form::heading(theme, tr("SOUNDS BY WORD")));
+                let typed = text_of(prefs, sound_extras::WORD);
+                let locked = sound_extras::words_locked(prefs);
+                options.push(form::beside(
+                    form::field(
+                        theme,
+                        sound_extras::WORD,
+                        tr("A word, such as dinner"),
+                        typed,
+                    )
+                    .on_input(|typed| write(sound_extras::WORD, typed)),
+                    action(
+                        theme,
+                        tr("Choose a File…"),
+                        Kind::Plain,
+                        (!typed.trim().is_empty() && !locked)
+                            .then_some(Message::SoundExtras(Event::WordPick)),
+                    ),
+                ));
+                for (word, _, name) in sound_extras::word_sounds(prefs) {
+                    options.push(form::beside(
+                        small(format!("{word} · {name}")),
+                        form::buttons([
+                            action(
+                                theme,
+                                tr("Play"),
+                                Kind::Plain,
+                                Some(Message::SoundExtras(Event::WordPlay(word.to_owned()))),
+                            )
+                            .into(),
+                            action(
+                                theme,
+                                tr("Remove"),
+                                Kind::Plain,
+                                Some(Message::SoundExtras(Event::WordClear(word.to_owned()))),
+                            )
+                            .into(),
+                        ]),
+                    ));
+                }
+                options.push(form::note(
+                    theme,
+                    if locked {
+                        tr("The words kept can't be opened on this PC now, so they can't change either.")
+                    } else {
+                        tr("It plays when a message that notifies you says the word, whole and in any case, before the sounds of people and places. The words are kept encrypted on this PC and never go in a pack.")
+                    },
+                ));
                 options.push(form::heading(theme, tr("PACK")));
                 options.push(form::buttons([
                     action(

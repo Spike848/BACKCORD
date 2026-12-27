@@ -210,6 +210,38 @@ pub fn plain<'a>(body: &'a str, mentions: &[Mentioned]) -> std::borrow::Cow<'a, 
     out.into()
 }
 
+/// `mentions`, a message's, at their places in `text`, another version of it,
+/// which nobody noted. A time reads as other words may: it's taken where
+/// `text` has it as many times as the message.
+pub fn found_in(text: &str, mentions: &[Mentioned]) -> Vec<Mentioned> {
+    let mut found = mentions.to_vec();
+    // The longest first: a channel's name can start another's.
+    found.sort_by_key(|mention| std::cmp::Reverse(mention.text.len()));
+    let mut taken: Vec<Range<usize>> = Vec::new();
+    for mention in &mut found {
+        let noted = std::mem::take(&mut mention.at).len();
+        if mention.text.is_empty() {
+            continue;
+        }
+        let places: Vec<Range<usize>> = text
+            .match_indices(mention.text.as_str())
+            .map(|(at, name)| at..at + name.len())
+            .filter(|place| ends_name(&text[place.end..]))
+            .filter(|place| {
+                taken
+                    .iter()
+                    .all(|other| place.end <= other.start || other.end <= place.start)
+            })
+            .collect();
+        if matches!(mention.target, Target::Time { .. }) && places.len() != noted {
+            continue;
+        }
+        mention.at = places.iter().map(|place| place.start).collect();
+        taken.extend(places);
+    }
+    found
+}
+
 /// `text` without the backslashes that escape its Markdown's punctuation.
 pub fn without_escapes(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
@@ -436,6 +468,35 @@ mod tests {
             channel: true,
             ..person(name, mention)
         }
+    }
+
+    #[test]
+    fn mentions_are_found_again_in_another_version() {
+        let mention = |text: &str, target: Target, at: Vec<usize>| Mentioned {
+            text: text.into(),
+            target,
+            color: None,
+            at,
+        };
+        let channel = |id: &str| Target::Channel(id.into());
+        let time = Target::Time {
+            seconds: 0,
+            style: 'R',
+        };
+        let mentions = [
+            mention("#dev", channel("d:1"), vec![0]),
+            mention("#dev-chat", channel("d:2"), vec![9]),
+            mention("a day ago", time, vec![20]),
+        ];
+        let text = "#dev-chat, #dev #devs a day ago, a day ago";
+        let at = |name: &str| {
+            let found = found_in(text, &mentions);
+            let found = found.into_iter().find(|found| found.text == name);
+            found.expect("kept").at
+        };
+        assert_eq!(at("#dev-chat"), [0]);
+        assert_eq!(at("#dev"), [11]);
+        assert!(at("a day ago").is_empty(), "which of them is one?");
     }
 
     #[test]

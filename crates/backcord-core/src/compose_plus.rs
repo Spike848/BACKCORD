@@ -10,6 +10,9 @@
 pub struct Config {
     /// Custom Commands: `/name` and the text it becomes; none is off.
     pub commands: Vec<(String, String)>,
+    /// Blanks in Saved Replies: their `{named}` blanks are to fill
+    /// (`saved_replies.rs`).
+    pub blanks: bool,
     /// More Commands: `/google`, `/spaceout`, `/starify` and the rest.
     pub more_commands: bool,
     /// Auto Vaporwave: every message in full-width letters.
@@ -85,17 +88,47 @@ pub fn with<R>(read: impl FnOnce(&Config) -> R) -> R {
 /// `;` or on a line of its own
 /// (or `name: text`), the name without its `/`; `{text}` in the text
 /// takes what follows the command. Lines without a name are left out.
+/// Settings' list marks what stands for itself with [`LITERAL`].
 pub fn parse_commands(written: &str) -> Vec<(String, String)> {
-    written
-        .split(['\n', ';'])
+    pieces(written)
+        .into_iter()
         .filter_map(|line| {
             let at = line.find(['=', ':'])?;
             let name = line[..at].trim().trim_start_matches('/').to_lowercase();
             let text = line[at + 1..].trim();
             (!name.is_empty() && !name.contains(char::is_whitespace) && !text.is_empty())
-                .then(|| (name, text.replace("\\n", "\n")))
+                .then(|| (name, unmarked(text)))
         })
         .collect()
+}
+
+/// Before a letter of a saved text that stands for itself: a semicolon that
+/// parts nothing, the `n` of a `\n` that isn't a new line. No key types
+/// it, so what was written by hand before Settings had a list, a backslash
+/// before a `;` too, reads as it always did.
+pub(crate) const LITERAL: char = '\u{1b}';
+
+/// A saved text as it's meant: `\n` a new line, and no [`LITERAL`].
+pub(crate) fn unmarked(text: &str) -> String {
+    text.replace("\\n", "\n").replace(LITERAL, "")
+}
+
+/// What `;` and line ends part, but those after a [`LITERAL`], which stays
+/// for [`unmarked`].
+pub(crate) fn pieces(written: &str) -> Vec<String> {
+    let mut pieces = vec![String::new()];
+    let mut letters = written.chars();
+    while let Some(letter) = letters.next() {
+        if matches!(letter, '\n' | ';') {
+            pieces.push(String::new());
+        } else if let Some(piece) = pieces.last_mut() {
+            piece.push(letter);
+            if letter == LITERAL {
+                piece.extend(letters.next());
+            }
+        }
+    }
+    pieces
 }
 
 /// Word Guard's words as written: separated by commas or lines.
@@ -108,7 +141,7 @@ pub fn parse_words(written: &str) -> Vec<String> {
 }
 
 /// The command `text` starts with: its name, lower case, and what follows.
-fn split_command(text: &str) -> Option<(String, &str)> {
+pub(crate) fn split_command(text: &str) -> Option<(String, &str)> {
     let rest = text.trim_start().strip_prefix('/')?;
     let (name, after) = match rest.find(char::is_whitespace) {
         Some(at) => (&rest[..at], rest[at..].trim()),

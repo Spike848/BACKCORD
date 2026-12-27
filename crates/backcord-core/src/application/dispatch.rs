@@ -382,6 +382,16 @@ impl Application {
                 }
                 vec![]
             }
+            Action::PlaceStaged { aside, from, to } => {
+                let room = self.state.composer_room(aside);
+                if let Some(staged) = room.and_then(|room| self.state.staged.get_mut(&room))
+                    && from < staged.len()
+                {
+                    let file = staged.remove(from);
+                    staged.insert(to.min(staged.len()), file);
+                }
+                vec![]
+            }
             Action::ToggleSpoiler(index) => self.toggle_spoiler(index),
             Action::ModifyStaged {
                 aside,
@@ -594,6 +604,11 @@ impl Application {
                 if let Some(why) = self.state.send_refusal(&room) {
                     return self.reply_not_sent(room, &text, why);
                 }
+                // Nor does a saved reply with blanks left to fill.
+                let saved = self.saved_reply(&room, &text);
+                if let Some(why) = saved.and_then(|filled| filled.refusal()) {
+                    return self.reply_not_sent(room, &text, &why);
+                }
                 self.send_reply_in(room, text)
             }
             Action::ReplyNotSent { room, text, why } => self.reply_not_sent(room, &text, &why),
@@ -631,6 +646,7 @@ impl Application {
             Action::GifsShown { shown, near_end } => self.gifs_shown(shown, near_end),
             Action::PickGif { url, insert } => self.pick_gif(url, insert),
             Action::FavoriteGif(url) => self.favorite_gif(url),
+            Action::KeepFavoriteGif(gif) => self.keep_favorite_gif(gif),
             Action::FavoriteMessageGif { item, index } => self.favorite_message_gif(item, index),
             Action::LoadFavoriteGifs => self.load_favorite_gifs(),
             Action::ImportFavoriteGifs(gifs) => self.import_favorite_gifs(gifs),
@@ -709,6 +725,7 @@ impl Application {
                 vec![]
             }
             Action::OpenMediaWall(room) => self.open_media_wall(room),
+            Action::OpenPersonWall { place, person } => self.open_person_wall(place, person),
             Action::CloseMediaWall => self.close_media_wall(),
             Action::MediaWallKind(kind) => self.media_wall_kind(kind),
             Action::MoreMediaWall => self.more_media_wall(),
@@ -883,6 +900,7 @@ impl Application {
             Action::LoadBookmarks => self.load_bookmarks(),
             Action::Bookmark { item, saved } => self.bookmark(item, saved),
             Action::Shelf(input) => self.shelf(input),
+            Action::ToDo(input) => self.run_to_do(input),
             Action::Reminder(action) => self.reminder_action(action),
             Action::CloseChannelDialog => {
                 // Saving, it waits for Discord's answer, which names no
@@ -1083,6 +1101,7 @@ impl Application {
             }
             Action::PickThese(picks) => self.pick_these(picks),
             Action::MovePeople { people, to } => self.move_people(&people, &to),
+            Action::MoveEach(people) => self.move_people_each(&people),
             Action::AskPicked(ask) => self.ask_picked(ask),
             Action::PersonLength(length) => {
                 if let Some(dialog) = &mut self.state.person_dialog {
@@ -1717,6 +1736,7 @@ impl Application {
                 }
                 vec![]
             }
+            Action::ModUndo(input) => self.mod_undo_input(input),
             Action::AutoUnmute(on) => {
                 self.state.auto_unmute = on;
                 self.unmuted_at = 0;

@@ -230,6 +230,23 @@ Choose what to share	Scegli cosa condividere
 Clear Search History	Cancella cronologia ricerche
 Clear alerts	Cancella avvisi
 Clear permissions	Cancella permessi
+Who loses what	Chi perde cosa
+Before you save, see who loses or gains these permissions.	Prima di salvare, guarda chi perde o ottiene questi permessi.
+Changed since: check again	È cambiato: ricontrolla
+Lose it: {}	Lo perdono: {}
+Gain it: {}	Lo ottengono: {}
+Keep it through another role: {}	Lo mantengono grazie a un altro ruolo: {}
+The role gives it now.	Ora il ruolo lo dà.
+The role no longer gives it.	Il ruolo non lo dà più.
+Everyone has this role: what other roles give isn't counted.	Tutti hanno questo ruolo: quello che danno gli altri ruoli non è contato.
+Discord didn't say who has this role: {}	Discord non ha detto chi ha questo ruolo: {}
+{} people have this role. Discord lists only some of them: checked {}.	{} persone hanno questo ruolo. Discord ne elenca solo una parte: controllate {}.
+{} people checked	{0} {0#persona controllata|persone controllate}
+Channels that disappear for those with only this role	Canali che spariscono per chi ha solo questo ruolo
+Channels that appear for those with only this role	Canali che compaiono per chi ha solo questo ruolo
+Channels some of them no longer see	Canali che qualcuno di loro non vede più
+Channels some of them start to see	Canali che qualcuno di loro inizia a vedere
+Nothing changes for anyone.	Non cambia niente per nessuno.
 Clear search	Cancella ricerca
 Clear status	Cancella stato
 Click to add a note	Clicca per aggiungere una nota
@@ -650,6 +667,7 @@ Set Custom Reminder	Imposta promemoria personalizzato
 Create Reminder	Crea promemoria
 Enter a date as YYYY-MM-DD and a time as HH:MM.	Inserisci una data come AAAA-MM-GG e un'ora come HH:MM.
 Pick a time in the future.	Scegli un momento nel futuro.
+Fill in the blanks in braces first, or delete them.	Prima riempi gli spazi tra parentesi graffe, o cancellali.
 Reminders	Promemoria
 Reminder Due	Promemoria scaduto
 Due in {}	Scade tra {}
@@ -1078,6 +1096,9 @@ SERVER BANNER BACKGROUND	SFONDO DEL BANNER DEL SERVER
 SERVER INVITE BACKGROUND	SFONDO DELL'INVITO AL SERVER
 SLOWMODE	MODALITÀ LENTA
 SOUNDBOARD VOLUME	VOLUME DELLA SOUNDBOARD
+SOUNDBOARD PLAYS ON	LA SOUNDBOARD SUONA SU
+Same as calls	Come le chiamate
+Other speakers for soundboard sounds alone, such as your desk's while the call is in your headphones. If your microphone is near them, the others may hear the sounds again: echo reduction follows only the call's speakers. Speakers that aren't connected leave the sounds to the call's.	Altri altoparlanti solo per i suoni della soundboard, per esempio quelli della scrivania mentre la chiamata è in cuffia. Se il microfono è vicino, gli altri possono risentire i suoni: la riduzione dell'eco segue solo gli altoparlanti della chiamata. Se non sono collegati, i suoni vanno su quelli della chiamata.
 SPEAKERS	ALTOPARLANTI
 SPOILER	SPOILER
 START FROM	INIZIA DA
@@ -1810,6 +1831,27 @@ Original message was deleted	Il messaggio originale è stato eliminato
 Password	Password
 Permissions	Permessi
 Permissions synced with category: 	Permessi sincronizzati con la categoria: 
+Copy to Other Channels…	Copia in altri canali…
+Copy permissions of {}	Copia i permessi di {}
+Add to Theirs	Aggiungi ai loro
+The picked channels keep their permissions, but for the roles and members ticked here.	I canali scelti tengono i loro permessi, tranne per i ruoli e i membri spuntati qui.
+Exactly the Same	Esattamente gli stessi
+The picked channels lose their own permissions and get these.	I canali scelti perdono i loro permessi e prendono questi.
+Find a channel or category	Trova un canale o una categoria
+ROLES AND MEMBERS TO ADD	RUOLI E MEMBRI DA AGGIUNGERE
+No category	Nessuna categoria
+No channel found	Nessun canale trovato
+Already the same	Già uguale
+{} roles or members change	{0#Cambia|Cambiano} {0} {0#ruolo o membro|ruoli o membri}
+becomes private	diventa privato
+no longer private: everyone will see it	non è più privato: lo vedranno tutti
+no longer follows its category	non segue più la sua categoria
+You can't change its permissions	Non puoi cambiarne i permessi
+Would change a permission you don't have	Cambierebbe un permesso che non hai
+Would shut you out	Ti chiuderebbe fuori
+It would shut you out of that channel.	Ti chiuderebbe fuori da quel canale.
+That channel is gone.	Quel canale non esiste più.
+Copy to {} channels	Copia in {} {0#canale|canali}
 Picked in the system's dialog	Scelto nella finestra di sistema
 Pin	Fissa in alto
 Pinned messages	Messaggi fissati
@@ -2083,6 +2125,31 @@ Watch Stream	Guarda la diretta
 Import	Importa
 Export	Esporta
 Import theme	Importa un tema
+From a picture	Da un'immagine
+Theme from a picture	Tema da un'immagine
+Share theme	Condividi tema
+Paste a theme	Incolla un tema
+Paste a picture	Incolla un'immagine
+Use the background	Usa lo sfondo
+Makes a whole theme in the picture's colours, which you see at once and can change before you save it. The picture stays on this PC.	Crea un tema intero con i colori dell'immagine: lo vedi subito e puoi cambiarlo prima di salvarlo. L'immagine resta su questo PC.
+THE PICTURE'S COLOURS	I COLORI DELL'IMMAGINE
+This picture is grey, so the theme keeps the main colour you had. Change it below.	Questa immagine è grigia, quindi il tema tiene il colore principale che avevi. Puoi cambiarlo qui sotto.
+The theme is made in the one you choose. Colours you changed by hand stay.	Il tema è fatto con quello che scegli. I colori che hai cambiato a mano restano.
+Use it as the background too	Usala anche come sfondo
+Saving the theme puts the picture behind the window.	Salvando il tema, l'immagine va dietro la finestra.
+Copy code	Copia codice
+Copy picture	Copia immagine
+Theme code copied: paste it in any chat.	Codice del tema copiato: incollalo in una chat.
+Theme picture copied: paste it in any chat.	Immagine del tema copiata: incollala in una chat.
+The theme's picture couldn't be made.	Non è stato possibile creare l'immagine del tema.
+There's no shared theme there: copy its code or its picture first.	Lì non c'è un tema condiviso: prima copia il suo codice o la sua immagine.
+That theme comes from a newer BACKCORD: update this one to use it.	Quel tema viene da un BACKCORD più nuovo: aggiorna questo per usarlo.
+That theme's code is cut short or was changed.	Il codice di quel tema è incompleto o è stato modificato.
+A BACKCORD theme. To use it, copy this picture and press Paste a theme in Themes.	Un tema di BACKCORD. Per usarlo, copia questa immagine e premi Incolla un tema in Temi.
+Save the theme's picture	Salva l'immagine del tema
+Theme's picture saved to	Immagine del tema salvata in
+The theme you chose, as a code or a picture that anyone with BACKCORD can paste. Your background and icon pictures aren't in it: Export's file has them.	Il tema che hai scelto, come codice o immagine che chiunque abbia BACKCORD può incollare. Lo sfondo e le icone con le tue immagini non ci sono: li ha il file di Esporta.
+Someone shared this theme. Save keeps it and sets its neon, roundness and transparency; Cancel leaves everything as it was.	Qualcuno ha condiviso questo tema. Salva lo tiene e imposta neon, arrotondamento e trasparenza; Annulla lascia tutto com'era.
 Export theme	Esporta il tema
 Theme imported:	Tema importato:
 Theme exported to	Tema esportato in
@@ -5695,6 +5762,41 @@ Received quality limit	Limite qualità ricevuta
 RECEIVED QUALITY	QUALITÀ RICEVUTA
 RECEIVED FRAME RATE	FRAME RATE RICEVUTO
 Stream blurred	Diretta sfocata
+Pause stream	Metti in pausa la diretta
+Stream paused	Diretta in pausa
+Viewers see a still picture, nothing of what you share	Chi guarda vede un'immagine ferma, niente di ciò che condividi
+Pause its sound too	Metti in pausa anche il suo audio
+The stream's sound alone: your microphone stays as it is	Solo l'audio della diretta: il microfono resta com'è
+Picture while paused	Immagine durante la pausa
+A plain card with a pause sign	Uno sfondo semplice con il segno di pausa
+Use the plain card	Usa lo sfondo semplice
+Zoom for viewers	Ingrandisci per chi guarda
+Whiteboard	Lavagna
+Pen	Penna
+Line	Linea
+Rectangle	Rettangolo
+Ellipse	Ellisse
+Eraser	Gomma
+Redo	Ripeti
+Thin	Sottile
+Thick	Spesso
+Save as picture	Salva come immagine
+Whiteboard saved to {}	Lavagna salvata in {}
+New page	Nuova pagina
+Next page	Pagina dopo
+Previous page	Pagina prima
+Show tools	Mostra gli strumenti
+Hide tools	Nascondi gli strumenti
+Turn the wheel over your stream and drag it: they see that part	Gira la rotella sulla tua diretta e trascinala: chi guarda vede quella parte
+Viewers see it {}× larger	Chi guarda la vede {}× più grande
+Viewers see all of it	Chi guarda la vede tutta
+Draw on the stream	Disegna sulla diretta
+Stop drawing	Smetti di disegnare
+What you draw fades after 5 seconds	Quello che disegni svanisce dopo 5 secondi
+Toggle Drawing on the Stream	Attiva/disattiva disegno sulla diretta
+Start or stop drawing over your stream, for all who watch.	Inizia o smetti di disegnare sulla tua diretta, per tutti quelli che guardano.
+Toggle Stream Pause	Attiva/disattiva pausa della diretta
+Toggle your stream between what you share and a still picture.	Alterna la tua diretta tra ciò che condividi e un'immagine ferma.
 Blur stream	Sfoca diretta
 Blur the whole stream for those watching, without stopping it	Sfoca l'intera diretta per chi guarda, senza interromperla
 Delete my messages ({})	Elimina i miei messaggi ({})
@@ -6286,6 +6388,12 @@ Notify my friends in the server	Avvisa i miei amici nel server
 PICTURE CACHE	CACHE DELLE IMMAGINI
 Avatars, emoji, stickers and previews are kept on disk, so they show at once. A quarter of the space is the thumbnails' alone, so large previews never push them out; past it, the least lately shown go.	Avatar, emoji, sticker e anteprime restano sul disco, così si vedono subito. Un quarto dello spazio è solo delle miniature, così le anteprime grandi non le scacciano mai; oltre il limite se ne vanno quelle mostrate meno di recente.
 {} in {} files	{} in {} file
+Smaller pictures on disk	Immagini più piccole sul disco
+Previews of PNG pictures in chats come compressed like the others, so they take less space and download sooner; the text in a screenshot gets a little softer. Opened, a picture is as sharp as before. It counts for messages loaded from now on.	Le anteprime delle immagini PNG nelle chat arrivano compresse come le altre, così occupano meno spazio e si scaricano prima; il testo di uno screenshot diventa un po' meno nitido. Aperta, un'immagine è nitida come prima. Vale per i messaggi caricati da ora in poi.
+WebP without loss	WebP senza perdita
+Moving WebP	WebP animati
+Moving PNG	PNG animati
+Other pictures	Altre immagini
 Clear cache	Svuota cache
 FOLDERS	CARTELLE
 Open data folder	Apri la cartella dei dati
@@ -6296,6 +6404,9 @@ Save BACKCORD's settings, themes, keybinds and sounds to one file, or restore th
 Export settings	Esporta le impostazioni
 Import settings	Importa le impostazioni
 Settings exported to	Impostazioni esportate in
+Not in it, as this PC can't open them now	Mancano, perché ora questo PC non può aprirli
+What's kept there can't be opened on this PC now, so it isn't written over.	Quel che c'è lì non si può aprire ora su questo PC, quindi non viene sovrascritto.
+{} private texts don't open on this PC now: a restore leaves yours	{0} {0#testo privato non si apre|testi privati non si aprono} ora su questo PC: il ripristino lascia i tuoi
 Could not export the settings	Impossibile esportare le impostazioni
 Could not restore the settings	Impossibile ripristinare le impostazioni
 Copy the settings every day	Copia le impostazioni ogni giorno
@@ -6310,6 +6421,13 @@ Undo the last restore	Annulla l'ultimo ripristino
 Undo the last reset	Annulla l'ultima reimpostazione
 Put back the settings of {}?	Ripristinare le impostazioni del {}?
 Restore and restart	Ripristina e riavvia
+Before trying another BACKCORD	Prima di provare un altro BACKCORD
+Check the copies	Controlla le copie
+Checking the copies…	Controllo delle copie…
+Opens: {} settings	Si apre: {0} {0#impostazione|impostazioni}
+Not read any more	Non più lette
+{} pictures or sounds are missing	{0#Manca|Mancano} {0} {0#immagine o suono|immagini o suoni}
+Left out, as this version doesn't read them	Lasciate fuori, perché questa versione non le legge
 The settings you have now are copied first, so you can undo this. Passwords, keys, App Lock and the programs BACKCORD starts stay as they are, and nothing that deletes messages by itself is turned on. BACKCORD restarts, leaving any call.	Prima vengono copiate le impostazioni che hai ora, così puoi annullare. Password, chiavi, Blocco app e i programmi avviati da BACKCORD restano come sono, e non viene attivato nulla che cancelli messaggi da solo. BACKCORD si riavvia, uscendo da qualsiasi chiamata.
 This copy can't be read.	Questa copia non si può leggere.
 The settings you have now couldn't be copied, so nothing was changed.	Non è stato possibile copiare le impostazioni che hai ora, quindi non è cambiato nulla.
@@ -6346,6 +6464,7 @@ AI Smoothness Camera	Fluidità IA videocamera
 AI Smoothness Stream	Fluidità IA diretta
 Requires the graphics card	Richiede la scheda video
 Pop Out Stream	Apri la diretta in una finestra
+Streams Side by Side	Dirette affiancate
 Pop Out User	Apri l'utente in una finestra
 Stay on Top	Resta in primo piano
 Remove From Top	Togli dal primo piano
@@ -7798,9 +7917,15 @@ Save Current as Mode	Salva come modalità
 Favorite Media	Media preferiti
 Puts the favourites star on every picture and video in chat, not only GIFs: they join your favourite GIFs, in the GIF picker's Favorites. Discord's links to attachments can stop working after a while.	Mette la stella dei preferiti su ogni immagine e video in chat, non solo sulle GIF: finiscono tra le GIF preferite, nei Preferiti del selettore GIF. I link di Discord agli allegati possono smettere di funzionare dopo un po'.
 GIF Collections	Raccolte di GIF
-Sorts your favourite GIFs into collections: in the GIF picker's Favorites, + New makes one named as the search box reads, and the + on a GIF puts it in the collection last chosen; − takes it out.	Divide le tue GIF preferite in raccolte: nei Preferiti del selettore GIF, + Nuova ne crea una col nome scritto nella ricerca, e il + su una GIF la mette nell'ultima raccolta scelta; il − la toglie.
+Sorts your favourite GIFs into collections, which work as tags: a GIF can be in several. In the GIF picker's Favorites, + New makes one named as the search box reads, the + on a GIF puts it in the collection last chosen and − takes it out, a right click ticks any of them, Ctrl and a click on a second collection shows the GIFs in both, and the search finds collections by name. A GIF in a message has Tags in its menu.	Divide le tue GIF preferite in raccolte, che funzionano come tag: una GIF può stare in più di una. Nei Preferiti del selettore GIF, + Nuova ne crea una col nome scritto nella ricerca, il + su una GIF la mette nell'ultima raccolta scelta e il − la toglie, il clic destro spunta quelle che vuoi, Ctrl e un clic su una seconda raccolta mostra le GIF che stanno in entrambe, e la ricerca trova anche i nomi delle raccolte. Una GIF in un messaggio ha Tag nel suo menu.
 Collection	Raccolta
 + New	+ Nuova
+Untagged	Senza tag
+New Tag	Nuovo tag
+Another collection has this name.	Un'altra raccolta ha questo nome.
+There are 100 collections already.	Ci sono già 100 raccolte.
+Write a name for the collection.	Scrivi un nome per la raccolta.
+A GIF with a tag is a favorite too	Una GIF con un tag è anche preferita
 Delete	Elimina
 All	Tutti
 Open in App	Apri nell'app
@@ -7815,7 +7940,7 @@ Client Side Block	Blocco locale
 Hides the people you choose here only, without blocking them on Discord: their messages leave every chat and they leave the member list. They aren't told.	Nasconde le persone che scegli solo qui, senza bloccarle su Discord: i loro messaggi spariscono da ogni chat e loro dalla lista membri. Non vengono avvisate.
 User IDs separated by commas. Copy ID is in a person's menu with Developer Mode on.	ID utente separati da virgole. Copia ID è nel menu di una persona con la Modalità sviluppatore attiva.
 Floating Notes	Note flottanti
-Adds a pencil to the chat's header: it opens a notepad over the chat with your notes for that channel or DM, kept only on this PC.	Aggiunge una matita all'intestazione della chat: apre un blocco note sopra la chat con le tue note per quel canale o DM, salvate solo su questo PC.
+Adds a pencil to the chat's header: it opens a notepad over the chat with your notes for that channel or DM. Notes in the menu of a server, a channel or a DM does the same for it, and a server's first line shows under its name on the server list. Kept only on this PC, sealed.	Aggiunge una matita all'intestazione della chat: apre un blocco note sopra la chat con le tue note per quel canale o DM. Note nel menu di un server, un canale o un DM fa lo stesso per quello, e la prima riga di un server compare sotto il suo nome nella lista dei server. Salvate solo su questo PC, cifrate.
 Notes	Note
 Write anything: only you see it, here.	Scrivi quello che vuoi: lo vedi solo tu, qui.
 Auto Translate	Traduzione automatica
@@ -7827,7 +7952,16 @@ Adds Gallery to a channel's or DM's menu: its pictures and videos in a grid, the
 Gallery	Galleria
 No pictures or videos in the messages loaded. Scroll the chat up to load older ones.	Nessuna immagine o video nei messaggi caricati. Scorri la chat verso l'alto per caricare quelli più vecchi.
 Media Wall	Muro dei media
-Adds Media Wall to a channel's or DM's menu: its pictures, videos and files by month, found with Discord's search a page at a time as you scroll. A picture opens large, a video or a file jumps to its message.	Aggiunge Muro dei media al menu di un canale o di un DM: le sue immagini, i video e i file mese per mese, trovati con la ricerca di Discord una pagina alla volta mentre scorri. Un'immagine si apre in grande, un video o un file porta al suo messaggio.
+Adds Media Wall to a channel's or DM's menu: its pictures, videos and files by month, found with Discord's search a page at a time as you scroll. A picture opens large, a video or a file jumps to its message. A person's menu gets Their files and links: what they sent in that server or DM.	Aggiunge Muro dei media al menu di un canale o di un DM: le sue immagini, i video e i file mese per mese, trovati con la ricerca di Discord una pagina alla volta mentre scorri. Un'immagine si apre in grande, un video o un file porta al suo messaggio. Il menu di una persona ha I suoi file e link: quello che ha mandato in quel server o DM.
+Their files and links	I suoi file e link
+Your files and links	I tuoi file e link
+Your direct messages	I vostri messaggi diretti
+Files and links from {}	File e link di {}
+All files	Tutti i file
+{} of {} messages with links looked through	{0} {0#messaggio con link guardato|messaggi con link guardati} su {1}
+{} in channels that ask something first left out	{0} in canali che prima chiedono qualcosa {0#lasciato|lasciati} fuori
+Hidden: a spoiler.	Nascosto: uno spoiler.
+Hidden by Trigger Warning.	Nascosto da Avviso contenuti.
 {} of {} messages with files looked through	{0} {0#messaggio con file guardato|messaggi con file guardati} su {1}
 {} from people you blocked or ignored left out	{0} di persone che hai bloccato o ignorato {0#lasciato|lasciati} fuori
 Discord is still indexing older messages	Discord sta ancora indicizzando i messaggi più vecchi
@@ -7995,7 +8129,18 @@ Favorite Emoji First	Emoji preferite per prime
 Your favourite emoji come first among the emoji suggested as you write :name.	Le tue emoji preferite vengono per prime tra quelle suggerite mentre scrivi :nome.
 No Server Emojis	Niente emoji dei server
 The emoji suggested as you write :name are Unicode's only, without the servers' custom emoji.	Le emoji suggerite mentre scrivi :nome sono solo quelle Unicode, senza le emoji personalizzate dei server.
-Each command is a name, = and its text, separated by semicolons. \n in a text starts a new line. Chat Buttons shows them as buttons too.	Ogni comando è un nome, = e il suo testo, separati da punto e virgola. \n in un testo va a capo. Pulsanti chat li mostra anche come pulsanti.
+Blanks in Saved Replies	Spazi da riempire nelle risposte salvate
+A word in braces, as {order}, is a blank: the text waits in the composer until it's filled, and Tab goes to the next one. {date}, {time}, {server}, {channel}, {me} and {name} fill themselves. In one line: /name first | second.	Una parola tra graffe, come {ordine}, è uno spazio da riempire: il testo aspetta nella barra finché non lo riempi, e Tab passa al successivo. {date}, {time}, {server}, {channel}, {me} e {name} si riempiono da soli. In una riga: /nome primo | secondo.
+SAVED REPLIES	RISPOSTE SALVATE
+Saved Replies	Risposte salvate
+No saved replies yet.	Ancora nessuna risposta salvata.
+Add a reply	Aggiungi una risposta
+New reply	Nuova risposta
+Chat Buttons shows them as buttons too. Keep no passwords here: these texts are saved as they are, and go in a settings backup.	Pulsanti chat le mostra anche come pulsanti. Non metterci password: questi testi sono salvati così come sono, e finiscono nei backup delle impostazioni.
+It's used once it has a name and a text.	Si usa quando ha un nome e un testo.
+Discord has a /{} of its own, which goes first there: choose another name.	Discord ha già un suo /{}, che lì viene prima: scegli un altro nome.
+Another one has this name, and goes first.	Un'altra ha già questo nome, e viene prima.
+Fill in {} first, or delete it.	Prima riempi {}, oppure cancellalo.
 SIGNATURE	FIRMA
 Markdown works: -# makes it small. \n starts a new line.	Il Markdown funziona: -# la rimpicciolisce. \n va a capo.
 Words, separated by commas	Parole, separate da virgole
@@ -8163,6 +8308,14 @@ No Pending Count	Niente contatore richieste
 No DM While Streaming	Niente DM mentre trasmetti
 XSOverlay	XSOverlay
 Voice Alerts	Avvisi vocali
+Everyone you chose is now in voice: {}	Tutti quelli che hai scelto sono ora in vocale: {}
+Everyone you chose is in {}: {}	Tutti quelli che hai scelto sono in {}: {}
+Anywhere in voice	In qualsiasi canale vocale
+In the same channel	Nello stesso canale
+One notification as the last of the people above comes, and again only after one of them left. Your other friends notify as above.	Una notifica quando arriva l'ultima delle persone qui sopra, e di nuovo solo dopo che una di loro è uscita. Gli altri amici avvisano come sopra.
+Only when they're all in voice	Solo quando sono tutti in vocale
+Or tick Notify When in Voice in someone's menu, while this is on.	Oppure spunta Avvisa quando è in vocale nel menu di una persona, mentre questo è attivo.
+Notify When in Voice	Avvisa quando è in vocale
 Anti Mod	Anti Mod
 Typing Alerts	Avvisi di scrittura
 Marks each channel in the channel list with a small badge of its kind: NEWS, FORUM, MEDIA, VOICE, STAGE, RULES, THREAD, and NSFW or PRIVATE where it is.	Segna ogni canale nella lista con un piccolo badge del suo tipo: NOTIZIE, FORUM, MEDIA, VOCALE, STAGE, REGOLE, THREAD, e NSFW o PRIVATO dove lo è.
@@ -8333,6 +8486,55 @@ Server Mute All	Silenzia tutti nel server
 Server Unmute All	Riattiva tutti nel server
 Move All to My Channel	Sposta tutti nel mio canale
 Pick everyone here	Seleziona tutti qui
+Move people	Sposta persone
+Move people…	Sposta persone…
+By role	Per ruolo
+Teams	Squadre
+Saved places	Posti salvati
+All voice channels	Tutti i canali vocali
+Choose one or more roles	Scegli uno o più ruoli
+Number of teams	Numero di squadre
+People per team	Persone per squadra
+Shuffle again	Rimescola
+That makes {} teams, and there are {} voice channels to move people to.	Così le squadre sono {}, e i canali vocali in cui spostare qualcuno sono {}.
+The saved places can't be read on this computer now.	I posti salvati ora non si possono leggere su questo computer.
+Delete?	Eliminare?
+New name	Nuovo nome
+Save who sits where now	Salva chi è dove adesso
+Kept encrypted on this computer alone: who and which channel, without names.	Restano cifrati solo su questo computer: chi e in quale canale, senza nomi.
+Who goes where	Chi va dove
+Nobody yet.	Ancora nessuno.
+Stays	Resta
+Already there	È già lì
+{} is closed to them	Non può entrare in {}
+And {} more.	E altri {}.
+Closed to them: {}. They stay where they are.	Non possono entrare: {}. Restano dove sono.
+Roles not known: {}. They stay where they are.	Ruoli non noti: {}. Restano dove sono.
+Not in voice now: {}.	Ora non in vocale: {}.
+Voice channels that are gone: {}.	Canali vocali che non ci sono più: {}.
+Joined since: {}. Shuffle again to count them in.	Arrivati dopo: {}. Rimescola per contarli.
+{} would have more people than its limit of {}.	{} avrebbe più persone del suo limite di {}.
+Move me too	Sposta anche me
+Bring them back later	Riportali indietro dopo
+Only while BACKCORD is open.	Solo mentre BACKCORD è aperto.
+In {} minutes	Tra {0} {0#minuto|minuti}
+Everyone in those channels by then	Tutti quelli che allora saranno in quei canali
+Off, only the people moved now, wherever they are.	Se spento, solo le persone spostate ora, ovunque siano.
+Move {} people	Sposta {0} {0#persona|persone}
+They weren't saved: BACKCORD can't encrypt them on this computer now.	Non sono stati salvati: ora BACKCORD non può cifrarli su questo computer.
+You can save at most 20 places for a server. Delete one first.	Puoi salvare al massimo 20 posti per server. Prima eliminane uno.
+There are places saved with that name already.	Ci sono già dei posti salvati con quel nome.
+Nobody will be brought back once BACKCORD closes. Close it again to quit.	Se BACKCORD si chiude nessuno verrà riportato indietro. Chiudi di nuovo per uscire.
+Back to {} in {} min	Ritorno in {} tra {} min
+The time to bring people back to {} has passed.	È passata l'ora di riportare le persone in {}.
+Bring back now	Riporta ora
++5 min	+5 min
+Nobody was brought back: that voice channel is gone.	Nessuno è stato riportato indietro: quel canale vocale non c'è più.
+Nobody was brought back: you can't move members there any more.	Nessuno è stato riportato indietro: non puoi più spostare membri lì.
+Nobody is left to bring back.	Non è rimasto nessuno da riportare indietro.
+Nobody was brought back yet: that server's voice channels aren't here now.	Non è ancora stato riportato indietro nessuno: ora i canali vocali di quel server non ci sono.
+People are still being moved. Try again in a moment.	Le persone si stanno ancora spostando. Riprova tra un momento.
+The places you saved in voice couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.	I posti che hai salvato in vocale non si sono ancora potuti salvare su questo computer. BACKCORD continua a provare: controlla che sul disco ci sia spazio.
 Bot Commands	Comandi bot
 Warn	Avverti
 What your moderation bot's commands start with.	Con cosa iniziano i comandi del tuo bot di moderazione.
@@ -9632,6 +9834,22 @@ Compare with Picked Picture	Confronta con l'immagine scelta
 Pick to Compare	Scegli per il confronto
 {} picked: choose Compare with Picked Picture on another.	{} scelta: usa Confronta con l'immagine scelta su un'altra.
 Swap	Scambia
+Message Compare	Confronto messaggi
+Changed Words	Parole modificate
+Compares two messages word by word, from any two conversations: Pick to Compare in the first one's menu, then Compare with Picked Message in the second's. Two messages picked with Ctrl and a click have Compare in their menu even with this off.	Confronta due messaggi parola per parola, da due conversazioni qualsiasi: Scegli per il confronto nel menu del primo, poi Confronta con il messaggio scelto in quello del secondo. Due messaggi selezionati con Ctrl e un clic hanno Confronta nel loro menu anche con questo spento.
+With Message Logger, marks the words an edit changed, in the chat and in the Message Log: those taken out struck through, those put in underlined. Show Changes, in an edited message's menu, shows them even with this off.	Con Registro messaggi, segna le parole cambiate da una modifica, nella chat e nel registro: quelle tolte barrate, quelle aggiunte sottolineate. Mostra modifiche, nel menu di un messaggio modificato, le mostra anche con questo spento.
+Show Changes	Mostra modifiche
+Changes	Modifiche
+Compare	Confronta
+Compare with Picked Message	Confronta con il messaggio scelto
+{}'s message picked: choose Compare with Picked Message on another.	Messaggio di {} scelto: scegli Confronta con il messaggio scelto su un altro.
+Edit {0} of {1}	Modifica {0} di {1}
+Copy the Text Before	Copia il testo di prima
+The words shown are the same.	Le parole mostrate sono le stesse.
+Struck through: taken out. Underlined: put in. Only the edits Message Logger saw show here.	Barrato: tolto. Sottolineato: aggiunto. Qui compaiono solo le modifiche viste da Registro messaggi.
+Only the text is compared, not files, embeds and polls.	Si confronta solo il testo, non file, anteprime e sondaggi.
+Jump to {}	Vai a {}
+Or type it: last Friday, 3 weeks ago, 5 March 2025	Oppure scrivila: venerdì scorso, 3 settimane fa, 5 marzo 2025
 The picture couldn't be read.	Impossibile leggere l'immagine.
 Spotify Lyrics Status	Stato con testi dei brani Spotify
 While the Spotify linked to your Discord account plays a song, your custom status is the line being sung, changing with the song. The lyrics come from lrclib.net, asked by title and artist only; when the music stops your status goes back to what it was.	Mentre lo Spotify collegato al tuo account Discord riproduce un brano, il tuo stato personalizzato è il verso cantato in quel momento e cambia con la canzone. I testi arrivano da lrclib.net, chiesti solo con titolo e artista; quando la musica si ferma lo stato torna com'era.
@@ -9701,7 +9919,7 @@ Trophies	Trofei
 Taskbar Call Buttons	Pulsanti chiamata nella taskbar
 Cuts a stream you watch to another shape, such as 4:3 or 21:9, or to fill its tile, in place of the bars beside it. The wheel still zooms it and a drag moves it.	Ritaglia una diretta che guardi su un'altra forma, come 4:3 o 21:9, o fino a riempire il riquadro, al posto delle bande ai lati. La rotella continua a ingrandirla e il trascinamento a spostarla.
 Sliders for your camera's exposure and saturation, as you see it and as it's sent in calls.	Cursori per esposizione e saturazione della tua videocamera, come la vedi e come viene inviata in chiamata.
-A notification sound of its own for a person, a server or a channel, and a join sound for a person, chosen in its menu; the files chosen can be shared as a pack, in one file.	Un suono di notifica proprio per una persona, un server o un canale, e un suono d'ingresso per una persona, scelto dal suo menu; i file scelti si condividono come pacchetto, in un solo file.
+A notification sound of its own for a person, a server or a channel, and a join sound for a person, chosen in its menu, or for a word a message says; the files chosen in menus can be shared as a pack, in one file.	Un suono di notifica proprio per una persona, un server o un canale, e un suono d'ingresso per una persona, scelto dal suo menu, oppure per una parola detta in un messaggio; i file scelti dai menu si condividono come pacchetto, in un solo file.
 Trophies from Bronze to Platinum for what you do in BACKCORD: messages, time in calls, days in a row. Kept on this PC; a code compares yours with a friend's.	Trofei da Bronzo a Platino per quello che fai in BACKCORD: messaggi, tempo in chiamata, giorni di fila. Restano su questo PC; un codice confronta i tuoi con quelli di un amico.
 On Windows, buttons for Mute, Deafen, Camera and Disconnect under the window's preview in the taskbar, while you're in a call.	Su Windows, pulsanti Silenzia, Disattiva audio, Videocamera e Disconnetti sotto l'anteprima della finestra nella taskbar, mentre sei in chiamata.
 SHAPE	FORMA
@@ -9721,6 +9939,25 @@ There's no sound to export yet.	Non c'è ancora nessun suono da esportare.
 {} sounds exported.	{0} {0#suono esportato|suoni esportati}.
 {} sounds imported.	{0} {0#suono importato|suoni importati}.
 That file isn't a sound pack.	Quel file non è un pacchetto di suoni.
+That pack has too many sounds.	Quel pacchetto ha troppi suoni.
+Make a sound	Crea un suono
+Step {}: {}	Passo {0}: {1}
+no note	nessuna nota
+Click a square to put a note there, from left to right. An empty step lets the note before it ring.	Fai clic su un quadrato per metterci una nota, da sinistra a destra. Un passo vuoto lascia risuonare la nota precedente.
+Length of a step	Durata di un passo
+Soft	Morbido
+Bell	Campana
+Pluck	Pizzicato
+Records up to 5 seconds of your microphone, from Record to Stop. It stays in memory alone until you save it.	Registra fino a 5 secondi del tuo microfono, da Registra a Ferma. Resta solo in memoria finché non lo salvi.
+Begins at	Inizia a
+Ends at	Finisce a
+Fade in and out	Dissolvenza all'inizio e alla fine
+My notes	Le mie note
+My recording	La mia registrazione
+There's nothing to hear in this recording: record it again.	In questa registrazione non si sente niente: registrala di nuovo.
+That pack is Place Sounds': import it in that plug-in's settings.	Quel pacchetto è di Suoni per persona e luogo: importalo nelle impostazioni di quel plug-in.
+That pack is a sound preset: import it in Settings › Notifications.	Quel pacchetto è un preset di suoni: importalo in Impostazioni › Notifiche.
+That pack has no sound BACKCORD can play.	Quel pacchetto non ha suoni che BACKCORD possa riprodurre.
 Notification Sound	Suono di notifica
 Choose a File…	Scegli un file…
 Usual Sound	Suono solito
@@ -9758,6 +9995,31 @@ Conversation Summaries in a channel's menu: the summaries Discord made of the ch
 Server Hub in a server's menu: its description, members online, and its hub's leaderboard and popular games, where it has one.	Hub del server nel menu di un server: la sua descrizione, i membri online, e la classifica e i giochi popolari del suo hub, se ne ha uno.
 Roles only you see, by server, with a name, a colour, a second colour for a gradient and an icon: on your profile and on your name in that server.	Ruoli che vedi solo tu, per server, con un nome, un colore, un secondo colore per la sfumatura e un'icona: sul tuo profilo e sul tuo nome in quel server.
 A song of yours, a file or an address, plays while your own profile is open, with its volume, start, loop and fade.	Una tua canzone, un file o un indirizzo, suona mentre il tuo profilo è aperto, con volume, inizio, ripetizione e dissolvenza.
+Undo Moderation Actions	Annulla azioni di moderazione
+After something you do to members or to channels' permissions in BACKCORD, a bar offers Undo for ten seconds, and the server's menu keeps it for the last one. Kicks, prunes and disconnects can't be undone.	Dopo qualcosa che fai ai membri o ai permessi dei canali in BACKCORD, una barra offre Annulla per dieci secondi, e il menu del server lo tiene per l'ultima. Le espulsioni, anche dei membri inattivi, e le disconnessioni non si possono annullare.
+Undo: {}	Annulla: {}
+role {} given	ruolo {} dato
+role {} taken away	ruolo {} tolto
+moved to {}	spostamento in {}
+nickname changed	nickname cambiato
+timed out	timeout dato
+timeout ended	timeout tolto
+server muted	silenziato nel server
+server unmuted	non più silenziato nel server
+server deafened	audio disattivato nel server
+server undeafened	audio riattivato nel server
+banned from the server	ban dal server
+permissions changed	permessi cambiati
+several changes	più modifiche
+Undo lets them join again; roles and deleted messages don't come back.	Se annulli potrà rientrare, ma ruoli e messaggi eliminati non tornano.
+Not undone: it was changed again since.	Non annullato: nel frattempo è cambiato ancora.
+Not undone: you may not change that any more.	Non annullato: non hai più il permesso di cambiarlo.
+That channel's permissions were changed again since.	I permessi di quel canale nel frattempo sono cambiati ancora.
+This ban isn't the one you gave.	Questo ban non è quello dato da te.
+unban them	togliere il ban all'utente
+Not undone: they left voice.	Non annullato: non è più in un canale vocale.
+Not undone: that timeout would be over by now.	Non annullato: quel timeout sarebbe già finito.
+Not undone: Discord isn't connected.	Non annullato: Discord non è connesso.
 MESSAGES SHOWN	MESSAGGI MOSTRATI
 From 1 to 15. The messages are those BACKCORD keeps of channels opened before: a channel never opened shows nothing.	Da 1 a 15. I messaggi sono quelli che BACKCORD conserva dei canali aperti prima: un canale mai aperto non mostra nulla.
 ROLES IN THIS SERVER	RUOLI IN QUESTO SERVER
@@ -11059,6 +11321,24 @@ No new icon chosen	Nessuna nuova icona scelta
 Change Icon	Cambia icona
 Update nightlies	Aggiorna alle nightly
 Go back one version	Torna alla versione precedente
+Try another BACKCORD	Prova un altro BACKCORD
+Starts another BACKCORD program you have in place of this one, with your account and your settings, to compare the two. From there you come back with one click.	Avvia al posto di questo un altro programma BACKCORD che hai, con il tuo account e le tue impostazioni, per confrontare i due. Da lì torni qui con un clic.
+Choose a program…	Scegli un programma…
+Looking at it…	Controllo del programma…
+Checking that it starts…	Controllo che si avvii…
+Switch to it	Passa a questo
+Keep the one open now	Tieni quello aperto ora
+Try {}?	Provare {}?
+Your settings are copied first, among the copies in Settings Backup. Everything else BACKCORD keeps is shared as it is: another build may write it in its own way.	Prima vengono copiate le tue impostazioni, tra le copie nel Backup delle impostazioni. Tutto il resto che BACKCORD conserva è condiviso così com'è: un'altra build può scriverlo a modo suo.
+That one has no button to come back: to return, quit it and open {}.	Quello non ha il pulsante per tornare: per tornare qui chiudilo e apri {}.
+Try it and restart	Prova e riavvia
+That file isn't there any more.	Quel file non c'è più.
+That's the BACKCORD open now.	Quello è il BACKCORD aperto ora.
+That file isn't a BACKCORD.	Quel file non è un BACKCORD.
+BACKCORD can't tell who made this file. Go on only if you trust where it comes from: it runs with your account and your settings.	BACKCORD non può sapere chi ha creato questo file. Continua solo se ti fidi di dove viene: gira con il tuo account e le tue impostazioni.
+Windows says it was downloaded from the internet.	Windows dice che è stato scaricato da internet.
+That file changed since BACKCORD looked at it, so it wasn't started.	Quel file è cambiato da quando BACKCORD l'ha controllato, quindi non è stato avviato.
+That BACKCORD doesn't start on this computer, so nothing was changed.	Quel BACKCORD non si avvia su questo computer, quindi non è cambiato nulla.
 If this version gives you trouble, BACKCORD can return to the one before. It asks you first.	Se questa versione ti dà problemi, BACKCORD può tornare a quella di prima. Prima te lo chiede.
 Looking for the version before…	Ricerca della versione precedente…
 Go back…	Torna indietro…
@@ -11159,24 +11439,29 @@ About {} s left	Ancora circa {} s
 About {} min left	Ancora circa {} min
 Changing members: {} of {}…	Modifica membri: {} di {}…
 Changing servers: {} of {}…	Modifica server: {} di {}…
+Changing channels: {} of {}…	Modifica canali: {} di {}…
 {} of {} messages deleted.	{0} di {1} {1#messaggio eliminato|messaggi eliminati}.
 {} of {} members moved.	{0} di {1} {1#membro spostato|membri spostati}.
 {} of {} members changed.	{0} di {1} {1#membro modificato|membri modificati}.
 {} of {} servers changed.	{0} di {1} server {1#modificato|modificati}.
+{} of {} channels changed.	{0} di {1} {1#canale modificato|canali modificati}.
 {} of {} messages deleted. Not done: {}	{0} di {1} {1#messaggio eliminato|messaggi eliminati}. Non riusciti: {2}
 {} of {} members moved. Not done: {}	{0} di {1} {1#membro spostato|membri spostati}. Non riusciti: {2}
 {} of {} members changed. Not done: {}	{0} di {1} {1#membro modificato|membri modificati}. Non riusciti: {2}
 {} of {} servers changed. Not done: {}	{0} di {1} server {1#modificato|modificati}. Non riusciti: {2}
+{} of {} channels changed. Not done: {}	{0} di {1} {1#canale modificato|canali modificati}. Non riusciti: {2}
 Stopped: {} of {} messages deleted.	Fermato: {0} di {1} {1#messaggio eliminato|messaggi eliminati}.
 Stopped: {} of {} members moved.	Fermato: {0} di {1} {1#membro spostato|membri spostati}.
 Stopped: {} of {} members changed.	Fermato: {0} di {1} {1#membro modificato|membri modificati}.
 Stopped: {} of {} servers changed.	Fermato: {0} di {1} server {1#modificato|modificati}.
+Stopped: {} of {} channels changed.	Fermato: {0} di {1} {1#canale modificato|canali modificati}.
 Stopped: {} of {} messages deleted. Not done: {}	Fermato: {0} di {1} {1#messaggio eliminato|messaggi eliminati}. Non riusciti: {2}
 Stopped: {} of {} members moved. Not done: {}	Fermato: {0} di {1} {1#membro spostato|membri spostati}. Non riusciti: {2}
 Not moved: {}. That channel is closed to them.	Non spostati: {}. Quel canale è chiuso per loro.
 Not moved: {}. That channel is closed to them. {}	Non spostati: {}. Quel canale è chiuso per loro. {}
 Stopped: {} of {} members changed. Not done: {}	Fermato: {0} di {1} {1#membro modificato|membri modificati}. Non riusciti: {2}
 Stopped: {} of {} servers changed. Not done: {}	Fermato: {0} di {1} server {1#modificato|modificati}. Non riusciti: {2}
+Stopped: {} of {} channels changed. Not done: {}	Fermato: {0} di {1} {1#canale modificato|canali modificati}. Non riusciti: {2}
 {} of {} messages forwarded. {}	{0} di {1} {1#messaggio inoltrato|messaggi inoltrati}. {2}
 Discord kept asking to slow down.	Discord ha continuato a chiedere di rallentare.
 Studio mode bit rate	Bitrate della modalità studio
@@ -12252,6 +12537,10 @@ Discord is having problems right now. Try again in a few minutes.	Discord ha dei
 Something went wrong with the QR code. Try again to get a new one.	Qualcosa è andato storto con il codice QR. Riprova per averne uno nuovo.
 Your system's password store didn't answer, so BACKCORD can't use this login. Unlock it, then try again.	L'archivio password del sistema non ha risposto, quindi BACKCORD non può usare questo accesso. Sbloccalo, poi riprova.
 Animate menus and pages	Anima menu e pagine
+Animation speed	Velocità delle animazioni
+Calm	Calma
+Quick	Rapida
+How long popups, menus, lists and pages take to move. Scrolling keeps its own speed, and Reduce motion goes before it.	Quanto durano i movimenti di popup, menu, elenchi e pagine. Lo scorrimento tiene la sua velocità, e Riduci animazioni ha la precedenza.
 Right-click menus, dropdown lists and Settings' pages come in with a move of about a tenth of a second. They can be read and clicked from the first frame.	I menu del tasto destro, gli elenchi a discesa e le pagine delle Impostazioni entrano con un movimento di circa un decimo di secondo. Si possono leggere e cliccare dal primo fotogramma.
 Mute or unmute	Silenzia o riattiva il microfono
 Recent	Recenti
@@ -12260,6 +12549,12 @@ Text field	Campo di testo
 {}, text field	{}, campo di testo
 LIST DENSITY	DENSITÀ DEGLI ELENCHI
 The rows of channels, direct messages and members.	Le righe di canali, messaggi diretti e membri.
+Touch	Tocco
+BIGGER CLICK AREAS	AREE DI CLIC PIÙ GRANDI
+For touch	Per il tocco
+Touch and mouse	Tocco e mouse
+A press just beside a small button presses it, never one that deletes or leaves. On a touch screen a tap also works wherever the mouse does, holding a finger opens the menu and moving it scrolls. Nothing looks different. It works in BACKCORD's main window; the windows a video goes in alone stay as they are.	Un clic appena accanto a un pulsante piccolo lo preme, mai uno che elimina o esce. Su uno schermo touch un tocco funziona anche dovunque funzioni il mouse, tenere il dito apre il menu e muoverlo scorre. L'aspetto non cambia. Vale nella finestra principale di BACKCORD; le finestre dei soli video restano come sono.
+Move to other monitor	Sposta sull'altro schermo
 Popups, panels and scrolling show at once, with no animation. Automatic follows Windows' Animation effects; On also stops moving pictures.	Popup, pannelli e scorrimento compaiono subito, senza animazione. Automatica segue gli Effetti di animazione di Windows; Attivo ferma anche le immagini animate.
 HOW LONG NOTIFICATIONS SHOW	DURATA DELLE NOTIFICHE
 4 seconds	4 secondi
@@ -12553,6 +12848,13 @@ A message with a harmful link was blocked	Un messaggio con un link dannoso è st
 Default Discord themes	Temi predefiniti di Discord
 The looks Discord itself comes with.	Gli aspetti che Discord ha di suo.
 Color themes	Temi colore
+Server themes	Temi dei server
+Theme here	Tema qui
+Same as everywhere	Come ovunque
+A server not in this account	Un server che non è in questo account
+Right-click a server and choose Theme here: its colors and icons show while you're in that server, over the theme you chose. The background and the shapes stay.	Fai clic destro su un server e scegli Tema qui: i suoi colori e le sue icone si vedono mentre sei in quel server, sopra il tema che hai scelto. Lo sfondo e le forme restano.
+This server has its own theme. The one you choose here shows everywhere else.	Questo server ha un tema suo. Quello che scegli qui si vede ovunque tranne che in questo server.
+This server has its own theme: the one you chose shows everywhere else.	Questo server ha un tema suo: quello che hai scelto si vede ovunque tranne che qui.
 A blend of colors under the whole window, over the theme you chose. Only here: Discord isn't told.	Una sfumatura sotto tutta la finestra, sopra il tema scelto. Solo qui: Discord non lo sa.
 Customize your theme	Personalizza il tuo tema
 The window shows it as you make it. It stays on this computer: Discord isn't told.	La finestra lo mostra mentre lo crei. Resta su questo computer: Discord non lo sa.
@@ -12981,6 +13283,9 @@ Saturation and brightness	Saturazione e luminosità
 Hue	Tonalità
 Like	Mi piace
 Player	Lettore
+Each microphone keeps its own noise settings	Ogni microfono tiene le sue impostazioni del rumore
+Input profile, noise suppression, echo reduction and sensitivity come back as you last left them for the microphone in use, chosen by you or taken as it's plugged in.	Profilo d'ingresso, soppressione del rumore, riduzione dell'eco e sensibilità tornano come li avevi lasciati per il microfono in uso, scelto da te o preso quando lo colleghi.
+The noise settings here are those of {}.	Le impostazioni del rumore qui sono quelle di {}.
 DEVICE ORDER	ORDINE DEI DISPOSITIVI
 As a device is plugged in or out, and as BACKCORD starts, the first one of the list that's connected is taken, without asking. One you choose by hand stays until then. With an empty list, BACKCORD asks as usual.	Quando colleghi o scolleghi un dispositivo, e all'avvio di BACKCORD, viene usato il primo dell'elenco che è collegato, senza chiedere. Quello che scegli a mano resta fino ad allora. Con l'elenco vuoto, BACKCORD chiede come al solito.
 Microphones	Microfoni
@@ -13192,7 +13497,7 @@ Videos and sounds played	Video e suoni riprodotti
 Recent chats and profiles	Chat e profili recenti
 GIF previews	Anteprime delle GIF
 Web pages and Activities	Pagine web e Attività
-Log and crash reports	Registro e segnalazioni di arresto
+Log, crash and hang reports	Registro, segnalazioni di arresto e di blocco
 Fonts and emoji packs	Caratteri e pacchetti di emoji
 Windows of other accounts	Finestre di altri account
 Everything else	Tutto il resto
@@ -13201,14 +13506,14 @@ Kept until BACKCORD closes, so playing them again is instant.	Tenuti finché BAC
 The messages and profiles shown lately, so they open at once.	I messaggi e i profili visti di recente, così si aprono subito.
 The GIF picker's thumbnails. They download again as they show.	Le miniature del selettore GIF. Si riscaricano quando servono.
 What the built-in browser keeps for videos, Activities and checks.	Quello che il browser integrato tiene per video, Attività e verifiche.
-The log keeps to its own size and stays; Clean deletes the crash reports.	Il registro limita da solo la sua dimensione e resta; Pulisci elimina le segnalazioni di arresto.
+The log keeps to its own size and stays; Clean deletes the crash and hang reports.	Il registro limita da solo la sua dimensione e resta; Pulisci elimina le segnalazioni di arresto e di blocco.
 Your clips and screenshots. Delete them one by one in Clips.	Le tue clip e i tuoi screenshot. Eliminali uno per uno in Clip.
 Those you downloaded. Their plug-ins remove them.	Quelli che hai scaricato. Li tolgono i loro plug-in.
 Each account opened in its own window keeps its own data.	Ogni account aperto in una finestra sua tiene i suoi dati.
 Your settings, logins, drafts, plug-ins and what they save.	Le tue impostazioni, gli accessi, le bozze, i plug-in e quello che salvano.
 Delete the recent chats kept on this PC? Discord still has them, but searching on this PC finds nothing until you open them again, and messages deleted since are gone.	Eliminare le chat recenti tenute su questo PC? Discord le ha ancora, ma la ricerca su questo PC non trova niente finché non le riapri, e i messaggi eliminati nel frattempo spariscono.
 Delete what web pages and Activities keep on this PC? You may have to sign in to them again, and an Activity can forget what it saved here.	Eliminare quello che pagine web e Attività tengono su questo PC? Potresti dover rifare l'accesso, e un'Attività può dimenticare quello che ha salvato qui.
-Delete the crash reports? They don't come back, and they help find out why BACKCORD closed.	Eliminare le segnalazioni di arresto? Non si recuperano, e aiutano a capire perché BACKCORD si è chiuso.
+Delete the crash and hang reports? They don't come back, and they help find out why BACKCORD closed or stopped answering.	Eliminare le segnalazioni di arresto e di blocco? Non si recuperano, e aiutano a capire perché BACKCORD si è chiuso o non rispondeva.
 What BACKCORD takes on this disk, part by part. Clean deletes what comes back by itself, and asks first where not all of it does.	Quanto occupa BACKCORD su questo disco, parte per parte. Pulisci elimina quello che torna da solo, e prima chiede dove non tutto torna.
 Some of it is in use and stays. Stop what's playing or close its window, then clean it again.	Una parte è in uso e resta. Ferma quello che è in riproduzione o chiudi la sua finestra, poi pulisci di nuovo.
 Counting…	Conteggio…
@@ -13244,7 +13549,11 @@ Put in a folder	Metti in una cartella
 No bookmarks in this folder yet. Put one here with the folder button on its card.	Ancora nessun segnalibro in questa cartella. Mettine uno con il pulsante cartella sulla sua scheda.
 You can pin at most 50 messages for yourself in a chat.	Puoi fissare per te al massimo 50 messaggi in una chat.
 Your private bookmarks, folders or pins couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.	Non è ancora stato possibile salvare i tuoi segnalibri privati, le cartelle o i messaggi fissati su questo computer. BACKCORD continua a provare: controlla che ci sia spazio sul disco.
-Signed out before your last changes to scheduled messages, private bookmarks, folders or pins were saved on this computer: they're lost.	Disconnesso prima che le ultime modifiche a messaggi programmati, segnalibri privati, cartelle o messaggi fissati fossero salvate su questo computer: sono andate perse.
+Signed out before your last changes to scheduled messages, private bookmarks, folders, pins, saved searches or To do were saved on this computer: they're lost.	Disconnesso prima che le ultime modifiche a messaggi programmati, segnalibri privati, cartelle, messaggi fissati, ricerche salvate o cose da fare fossero salvate su questo computer: sono andate perse.
+Your saved searches or your To do couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.	Non è ancora stato possibile salvare le ricerche salvate o le cose da fare su questo computer. BACKCORD continua a provare: controlla che ci sia spazio sul disco.
+You can save at most 50 searches.	Puoi salvare al massimo 50 ricerche.
+You can keep at most 100 chats to read later.	Puoi tenere al massimo 100 chat da leggere dopo.
+You can have at most 500 tasks.	Puoi avere al massimo 500 attività.
 A custom plug-in changed to ask for more isn't held back until you say yes.	Un plugin personale modificato per chiedere di più non resta fermo in attesa del tuo sì.
 Messages that didn't go out are sent by themselves as it starts, if they're less than an hour old.	I messaggi non partiti vengono inviati da soli all'avvio, se hanno meno di un'ora.
 Messages pinned for you and bookmark folders don't show, but stay saved.	I messaggi fissati per te e le cartelle dei segnalibri non si vedono, ma restano salvati.
@@ -13323,3 +13632,158 @@ You join its audience, muted.	Entri nel suo pubblico, con il microfono disattiva
 Event: {}	Evento: {}
 Start the event "{}"	Avvia l'evento "{}"
 Its event "{}" ends too.	Finisce anche il suo evento "{}".
+All Events	Tutti gli eventi
+Adds All Events to the top of the direct messages: the scheduled events of all your servers in one list by day, with a search and a calendar file of those shown. The command palette (Ctrl+Shift+K) opens it too, even with this off.	Aggiunge Tutti gli eventi in cima ai messaggi diretti: gli eventi programmati di tutti i tuoi server in un solo elenco per giorno, con una ricerca e un file di calendario di quelli mostrati. Lo apre anche la tavolozza dei comandi (Ctrl+Shift+K), anche con questo spento.
+Tomorrow	Domani
+Search events	Cerca eventi
+No events coming up	Nessun evento in arrivo
+The scheduled events of all your servers show here.	Qui compaiono gli eventi programmati di tutti i tuoi server.
+No event matches that.	Nessun evento corrisponde.
+Save as calendar file	Salva come file di calendario
+The file has the events shown here. Later changes on Discord don't reach it.	Il file contiene gli eventi mostrati qui. Le modifiche fatte dopo su Discord non lo raggiungono.
+MEMORY	MEMORIA
+What BACKCORD's memory is taken by, worked out again every 10 seconds while this page shows. Sizes are near ones. A stream you watch or share runs in a process of its own, which isn't counted here.	Che cosa occupa la memoria di BACKCORD, ricalcolato ogni 10 secondi mentre vedi questa pagina. Le dimensioni sono approssimate. Uno stream che guardi o condividi gira in un processo a parte, che qui non è contato.
+Adding it up…	Calcolo in corso…
+Memory taken: {}	Memoria occupata: {}
+Servers, people and channels	Server, persone e canali
+The window: icons, fonts, text	La finestra: icone, caratteri, testo
+Voice and streams	Voce e dirette
+Graphics driver and libraries	Driver grafico e librerie
+Free, kept to be used again	Libera, tenuta per riusarla
+Not named	Non identificata
+On the graphics card: {}	Sulla scheda video: {}
+WHEN IT STOPPED ANSWERING	QUANDO HA SMESSO DI RISPONDERE
+When the window doesn't answer for two seconds, BACKCORD writes down when, for how long and what it was doing: no messages, names or ids. The last five times stay on this computer and are sent nowhere.	Quando la finestra non risponde per due secondi, BACKCORD annota quando, per quanto e che cosa stava facendo: niente messaggi, nomi o ID. Le ultime cinque volte restano su questo computer e non vengono inviate da nessuna parte.
+It hasn't happened.	Non è mai successo.
+{0} seconds: {1}	{0} secondi: {1}
+BACKCORD was closed before it answered again.	BACKCORD è stato chiuso prima che rispondesse di nuovo.
+Other work	Altro lavoro
+Building the view	Preparava la vista
+Laying out	Disponeva la pagina
+Drawing	Disegnava
+Showing a frame	Mostrava un fotogramma
+Asking the system	Chiedeva qualcosa al sistema
+Opening a window	Apriva una finestra
+Clicks and keys	Clic e tasti
+Timers and listeners	Timer e ascolti
+Birthdays	Compleanni
+Adds Birthday to people's menus: write the day and it shows on their profile, and BACKCORD reminds you when it comes. Its settings list the next ones. Kept only on this PC.	Aggiunge Compleanno ai menu delle persone: scrivi il giorno e compare sul loro profilo, e BACKCORD te lo ricorda quando arriva. Le sue impostazioni elencano i prossimi. Resta solo su questo PC.
+Birthday	Compleanno
+Birthday of {}	Compleanno di {}
+The day, then the month, and the year if you know it: 04/05 or 04/05/1998. Kept only on this PC: Discord isn't told. Leave it empty to remove it.	Il giorno, poi il mese, e l'anno se lo sai: 04/05 o 04/05/1998. Resta solo su questo PC: Discord non ne sa niente. Lascialo vuoto per rimuoverlo.
+DD/MM/YYYY	GG/MM/AAAA
+Write the day as DD/MM or DD/MM/YYYY.	Scrivi il giorno come GG/MM o GG/MM/AAAA.
+{}'s birthday is today.	Oggi è il compleanno di {}.
+{}'s birthday is tomorrow.	Domani è il compleanno di {}.
+{}'s birthday is in a week.	Tra una settimana è il compleanno di {}.
+{} turns {} today.	{0} compie {1} {1#anno|anni} oggi.
+{} turns {} tomorrow.	{0} compie {1} {1#anno|anni} domani.
+{} turns {} in a week.	{0} compie {1} {1#anno|anni} tra una settimana.
+turns {}	compie {0} {0#anno|anni}
+WHEN TO REMIND ME	QUANDO RICORDARMELO
+From 9:00 on the day, once. Do Not Disturb and Focus Mode put it off.	Dalle 9:00 del giorno, una volta. Non disturbare e Modalità Concentrazione lo rimandano.
+Also the day before	Anche il giorno prima
+Also a week before	Anche una settimana prima
+BIRTHDAYS	COMPLEANNI
+BACKCORD hasn't read the birthdays you wrote yet. Try again in a moment.	BACKCORD non ha ancora letto i compleanni che hai scritto. Riprova tra poco.
+The birthdays you wrote couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.	I compleanni che hai scritto non sono ancora stati salvati su questo computer. BACKCORD continua a provare: controlla che ci sia spazio sul disco.
+None yet. Choose Birthday in a person's menu to write theirs.	Ancora nessuno. Scegli Compleanno nel menu di una persona per scrivere il suo.
+Mute Topics	Silenzia argomenti
+Adds Mute This Conversation to a message's menu: it and the replies under it stay quiet for 1, 8 or 24 hours. Mute Words Here, in a channel's or DM's menu, does it for the messages there with the words you write. They still show and stay unread.	Aggiunge Silenzia questa conversazione al menu di un messaggio: quel messaggio e le risposte sotto non ti avvisano per 1, 8 o 24 ore. Silenzia parole qui, nel menu di un canale o di un DM, lo fa per i messaggi di quella chat con le parole che scrivi. Si vedono comunque e restano da leggere.
+Mute This Conversation	Silenzia questa conversazione
+Unmute This Conversation	Riattiva questa conversazione
+Mute Words Here	Silenzia parole qui
+None now. Right-click a message, then Mute This Conversation.	Nessuna adesso. Clic destro su un messaggio, poi Silenzia questa conversazione.
+None yet. Right-click a channel or a DM, then Mute Words Here.	Ancora nessuna. Clic destro su un canale o un DM, poi Silenzia parole qui.
+Words, apart by commas	Parole, separate da virgole
+Also when they mention me	Anche quando mi menzionano
+Discord doesn't say what a message is about: one sent without Reply and without the words still notifies. Message Notifier's people and Keyword Notify's words notify all the same.	Discord non dice di cosa parla un messaggio: uno inviato senza Rispondi e senza le parole ti avvisa ancora. Le persone di Avviso messaggi e le parole di Notifica parole chiave ti avvisano comunque.
+LOCKED	BLOCCATE
+These can't be opened on this PC now, so they mute nothing. Remove them to write them again.	Queste ora non si possono aprire su questo PC, quindi non silenziano nulla. Rimuovile per scriverle di nuovo.
+Workspaces	Aree di lavoro
+Server Hours	Orari dei server
+My Channel Order	Il mio ordine dei canali
+Drag a server's channels, voice channels and categories into an order of your own, from the server's menu. Only you see it: nothing changes on Discord, and one click brings the server's order back.	Trascina canali, canali vocali e categorie di un server in un ordine tuo, dal menu del server. Lo vedi solo tu: su Discord non cambia niente, e un clic riporta l'ordine del server.
+Quiet Chats Folder	Cartella delle chat silenziose
+Puts the direct messages that are muted, or had no message for a while, in a folder at the end of the list. A new message brings a quiet one back by itself. Nothing is closed or left.	Mette i messaggi diretti silenziati, o senza messaggi da un po', in una cartella in fondo alla lista. Un nuovo messaggio riporta fuori da solo quelli fermi. Niente viene chiuso o abbandonato.
+QUIET AFTER	FERMA DOPO
+Pinned conversations, those in a folder of yours and those in a call stay where they are. Mentions in it show on its name.	Le conversazioni fissate, quelle in una tua cartella e quelle in chiamata restano dove sono. Le menzioni al suo interno si vedono sul suo nome.
+Choose My Channel Order in a server's menu, then drag. A channel can go under another category too: only here, and its permissions stay the server's.	Scegli Il mio ordine dei canali nel menu di un server, poi trascina. Un canale può andare anche sotto un'altra categoria: solo qui, e i suoi permessi restano quelli del server.
+Back to the Server's Order	Torna all'ordine del server
+Put Back in Its Category	Rimetti nella sua categoria
+Muted and quiet	Silenziate e ferme
+Only you see this order. Drag what you want to move.	Questo ordine lo vedi solo tu. Trascina quello che vuoi spostare.
+Only here: on the server it's in {0}.	Solo qui: nel server è in {0}.
+Only here: on the server it's outside any category.	Solo qui: nel server è fuori da ogni categoria.
+You see this server in an order of your own, so its channels can't be moved on Discord from here. Choose Back to the Server's Order in the server's menu first.	Vedi questo server in un ordine tuo, quindi da qui i suoi canali non si possono spostare su Discord. Prima scegli Torna all'ordine del server nel menu del server.
+Three small buttons on top of the server list, Games, Work and Friends, or the names you give them: a click shows only that group's servers, another click shows them all. Only here: nothing changes on Discord.	Tre piccoli pulsanti in cima alla lista dei server, Giochi, Lavoro e Amici, o i nomi che dai tu: un clic mostra solo i server di quel gruppo, un altro clic li mostra tutti. Solo qui: su Discord non cambia niente.
+Hides a server from the server list at the hours and on the days you choose, from its menu: work out of sight in the evening, say. It comes back by itself.	Nasconde un server dalla lista dei server nelle ore e nei giorni che scegli, dal suo menu: il lavoro fuori dalla vista la sera, per esempio. Torna da solo.
+Work	Lavoro
+No servers yet.	Ancora nessun server.
+A server can be in more than one, or in none. The open server and the one you're in a call in always show, and one you join goes into the workspace shown.	Un server può stare in più di una, o in nessuna. Il server aperto e quello in cui sei in chiamata si vedono sempre, e uno in cui entri va nell'area mostrata.
+Hidden from	Nascosto dalle
+until	alle
+ADD A SERVER	AGGIUNGI UN SERVER
+Hours past midnight belong to the day they start on; a time that isn't one hides nothing. Hiding doesn't mute: its notifications still come. The open server and the one you're in a call in always show.	Le ore dopo mezzanotte sono del giorno in cui iniziano; un orario non valido non nasconde niente. Nascondere non silenzia: le notifiche arrivano lo stesso. Il server aperto e quello in cui sei in chiamata si vedono sempre.
+Hide at Certain Hours	Nascondi in certe ore
+Break Timer	Timer pausa
+Bundle Alerts	Avvisi raggruppati
+Alert History	Cronologia avvisi
+Silences notifications for 15, 25 or 50 minutes, from your account's menu or from here, then tells you once what you missed. Calls and your reminders still come through.	Silenzia le notifiche per 15, 25 o 50 minuti, dal menu del tuo account o da qui, poi ti dice una volta sola che cosa ti sei perso. Le chiamate e i tuoi promemoria arrivano lo stesso.
+The servers you choose tell you once every 15 minutes at most, in one notification that counts their messages, instead of once per message.	I server che scegli ti avvisano al massimo una volta ogni 15 minuti, con una sola notifica che conta i loro messaggi, invece che a ogni messaggio.
+A History tab in the inbox with the notifications you got, those kept quiet too, and a click that opens each one's chat. Kept on this PC, encrypted.	Una scheda Cronologia nella posta in arrivo con le notifiche ricevute, anche quelle tenute in silenzio, e un clic che apre la chat di ognuna. Resta su questo PC, cifrata.
+25 minutes	25 minuti
+50 minutes	50 minuti
+90 days	90 giorni
+TAKE A BREAK	FAI UNA PAUSA
+End the Break	Termina la pausa
+It's also in the menu your name opens at the bottom left, under Focus Mode. It only silences BACKCORD on this PC: your Discord status stays as it is.	È anche nel menu che si apre dal tuo nome in basso a sinistra, sotto Modalità Concentrazione. Silenzia solo BACKCORD su questo PC: il tuo stato di Discord resta com'è.
+Or right-click a server and tick Bundle Alerts. What you read meanwhile isn't counted; direct messages and calls always come at once.	Oppure fai clic destro su un server e spunta Avvisi raggruppati. Quello che leggi nel frattempo non viene contato; i messaggi diretti e le chiamate arrivano sempre subito.
+Mentions come at once	Le menzioni arrivano subito
+KEEP FOR	CONSERVA PER
+A message deleted on Discord loses its text here too, unless Message Logger is on. Signing the account out deletes its history. Turned off, it records nothing more, and what it has stays until you clear it.	Un messaggio eliminato su Discord perde il suo testo anche qui, a meno che Registro messaggi sia attivo. Uscire dall'account ne elimina la cronologia. Da spenta non registra più nulla, e quello che ha resta finché non la svuoti.
+Your break is over	La pausa è finita
+Nothing came meanwhile.	Nel frattempo non è arrivato nulla.
+Messages: {}, chats: {}, mentions: {}	Messaggi: {}, chat: {}, menzioni: {}
+Messages: {}, channels: {}	Messaggi: {}, canali: {}
+Other notifications: {}	Altre notifiche: {}
+No notifications for a while	Niente notifiche per un po'
+The notifications you get from now on are listed here.	Le notifiche che ricevi da adesso in poi sono elencate qui.
+Mentions you	Ti menziona
+Kept quiet	Tenuta in silenzio
+SOUNDS BY WORD	SUONI PER PAROLA
+A word, such as dinner	Una parola, per esempio cena
+The words kept can't be opened on this PC now, so they can't change either.	Le parole salvate ora non si possono aprire su questo PC, quindi non si possono nemmeno cambiare.
+It plays when a message that notifies you says the word, whole and in any case, before the sounds of people and places. The words are kept encrypted on this PC and never go in a pack.	Suona quando un messaggio che ti notifica dice la parola, intera e senza badare alle maiuscole, prima dei suoni di persone e luoghi. Le parole restano cifrate su questo PC e non vanno mai in un pacchetto.
+No more words can have a sound: take one away first.	Nessun'altra parola può avere un suono: prima togline una.
+To do	Da fare
+Read later	Leggi dopo
+Remove from Read later	Togli da Leggi dopo
+Drafts	Bozze
+Waiting for you	Aspettano te
+Unknown chat	Chat sconosciuta
+Write a task	Scrivi un'attività
+Make a task	Crea attività
+Remove the task	Rimuovi l'attività
+Clear done	Rimuovi completate
+New messages	Nuovi messaggi
+Draft deleted.	Bozza eliminata.
+Delete draft	Elimina bozza
+No reply needed	Non serve rispondere
+Saved	Salvate
+Save search	Salva la ricerca
+Remove from Saved	Togli dalle salvate
+Right-click a chat and pick Read later. It waits here until you're done with it.	Fai clic destro su una chat e scegli Leggi dopo. Aspetta qui finché non hai finito.
+Right-click a message and pick Make a task, or write one above.	Fai clic destro su un messaggio e scegli Crea attività, o scrivine una qui sopra.
+Messages you began and didn't send show up here.	I messaggi iniziati e non inviati compaiono qui.
+Nobody is waiting for your answer.	Nessuno aspetta una tua risposta.
+Read Later	Leggi dopo
+Message Tasks	Attività dai messaggi
+Drafts Page	Pagina delle bozze
+Waiting for You	Aspettano te
+Read later, in a chat's menu, puts the chat in the Inbox's To do. Continue there opens it at the message you had reached. Kept on this PC, encrypted.	Leggi dopo, nel menu di una chat, mette la chat in Da fare, nella posta in arrivo. Lì Continua la apre al messaggio a cui eri arrivato. Tutto resta su questo PC, cifrato.
+Make a task, in a message's menu, puts the message in the Inbox's To do with a box to tick, and you can write tasks of your own there. Kept on this PC, encrypted.	Crea attività, nel menu di un messaggio, mette il messaggio in Da fare, nella posta in arrivo, con una casella da spuntare, e lì puoi scrivere anche attività tue. Restano su questo PC, cifrate.
+Every message you began and didn't send, from all your chats, in the Inbox's To do: open its chat, or delete it.	Tutti i messaggi iniziati e non inviati, di tutte le tue chat, in Da fare, nella posta in arrivo: apri la chat o eliminali.
+The direct messages where the last word is the other person's, the longest wait first, in the Inbox's To do. No reply needed takes one off until they write again.	I messaggi diretti in cui l'ultima parola è dell'altra persona, chi aspetta da più tempo per primo, in Da fare, nella posta in arrivo. Non serve rispondere ne toglie uno finché non ti riscrive.
+That wasn't saved: BACKCORD has no linked account on this computer to save it for.	Non è stato salvato: su questo computer BACKCORD non ha un account collegato per cui salvarlo.
+What's kept here couldn't be read, so some may be missing. BACKCORD tries again every minute.	Impossibile leggere ciò che è salvato qui: potrebbe mancare qualcosa. BACKCORD riprova ogni minuto.

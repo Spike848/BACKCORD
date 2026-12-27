@@ -253,6 +253,8 @@ impl App {
         let mut tasks = Vec::new();
         // Remember Reading Position: the place read, and the way back to it.
         crate::compose_extras::place_sync(self);
+        // Read Later: how far its chat on screen was read.
+        crate::inbox_to_do::place_sync(self);
         // Someone's volume moved as their menu went is kept.
         crate::call::popups::person::keep_left_volume(self);
         crate::call::popups::follow_more(self);

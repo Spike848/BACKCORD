@@ -19,6 +19,11 @@ moving picture had asked for.
 - `src/lib.rs` `Control::ChangeFlow`: the loop sleeps until the earliest time
   any window asked for. Stock kept an earlier one that nothing waited for any
   more, and woke for it.
+- `src/lib.rs`: each event's work, and its steps, are told to
+  `iced_runtime::work`, for a client that watches for a window that stops
+  answering. The system's own loops, as a window is moved or resized, aren't
+  work. A window's first frame, and all there is to do until any window has
+  shown one (`presented` in `src/window.rs`), is told as a window opening.
 - `src/lib.rs`: `try_next` is `try_recv`, its new name in `futures`, twice; it
   does the same.
 

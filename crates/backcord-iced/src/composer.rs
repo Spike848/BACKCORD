@@ -91,6 +91,9 @@ pub struct Composer {
     pub predict: crate::predict::Predict,
     /// The App Launcher, while it's open (`app_launcher.rs`).
     pub launcher: Option<crate::app_launcher::Launcher>,
+    /// The blanks left to fill of the saved replies put in the composers
+    /// (`saved_replies.rs`).
+    pub blanks: crate::saved_replies::Blanks,
 }
 
 /// Message Preview: lays out the draft again when it changed, and lets go
@@ -224,6 +227,7 @@ impl Composer {
             translation,
             preview,
             launcher,
+            blanks,
             // Follow the room and the core's draft, at the next sync.
             draft: _,
             draft_known: _,
@@ -247,6 +251,7 @@ impl Composer {
         *translation = None;
         *preview = None;
         *launcher = None;
+        blanks.clear();
     }
 
     /// How long until this account may send in `room` again, while its
@@ -630,6 +635,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Predict(word) => crate::predict::choose(app, &word),
         Event::ChatButton(name) => {
+            if let Some(put) = crate::saved_replies::button(app, &name) {
+                return put;
+            }
             if let Some(room) = app.client.state().selected.clone() {
                 app.client.dispatch(Action::ReplyFromNotification {
                     room,
@@ -1071,7 +1079,10 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
             }
             Task::none()
         }
-        field::Event::Tab(back) => crate::commands::command_tab(app, which, back),
+        field::Event::Tab(back) => match crate::saved_replies::tab(app, which, back) {
+            Some(goes) => goes,
+            None => crate::commands::command_tab(app, which, back),
+        },
         field::Event::Past(back) => crate::commands::command_past(app, which, back),
         field::Event::BackFromEmpty => {
             if crate::commands::close_command(app, which, true) {
@@ -1308,6 +1319,9 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
         return app.sync();
     }
     if let Some(task) = crate::commands::command_enter(app, Writing::Draft) {
+        return task;
+    }
+    if let Some(task) = crate::saved_replies::enter(app, Writing::Draft) {
         return task;
     }
     let commanding = app.client.state().command_draft().is_some();
@@ -1551,6 +1565,7 @@ pub fn edited(app: &mut App, which: Writing, text: String, caret: usize) {
 
 /// The core's draft or edit takes a field's text.
 pub(crate) fn keep_text(app: &mut App, which: Writing, text: String) {
+    crate::saved_replies::follow(app, which, &text);
     match which {
         Writing::Edit => app.client.dispatch(Action::SetEditText(text)),
         Writing::Draft if app.client.state().selected.is_some() => {

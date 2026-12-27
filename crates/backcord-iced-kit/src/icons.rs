@@ -408,6 +408,11 @@ pub enum Icon {
     Slash,
     Send,
     Eyedropper,
+    /// Drawing's: a shape, taking ink away, a step back and on.
+    Circle,
+    Eraser,
+    Undo,
+    Redo,
     /// Emoji Studio's tools, a file to choose, and a sticker's empty slot.
     Flip,
     Rotate,
@@ -735,6 +740,10 @@ impl Icon {
             Icon::Gavel => icon!("gavel.svg"),
             Icon::StickyNote => icon!("sticky-note.svg"),
             Icon::Slash => icon!("slash.svg"),
+            Icon::Circle => icon!("circle.svg"),
+            Icon::Eraser => icon!("eraser.svg"),
+            Icon::Undo => icon!("undo-2.svg"),
+            Icon::Redo => icon!("redo-2.svg"),
             Icon::Send => icon!("send-horizontal.svg"),
             Icon::Eyedropper => icon!("eyedropper.svg"),
             Icon::Flip => icon!("flip.svg"),
@@ -1027,7 +1036,7 @@ fn blur(values: &mut [f32], side: usize, radius: usize) {
 impl Icon {
     /// Every icon but the linked services' logos, as Themes' Icons lists
     /// them to put a picture of one's own in place of.
-    pub const ALL: [Self; 221] = [
+    pub const ALL: [Self; 225] = [
         Self::Heart,
         Self::HeartFilled,
         Self::SkipBack,
@@ -1215,6 +1224,10 @@ impl Icon {
         Self::Slash,
         Self::Send,
         Self::Eyedropper,
+        Self::Circle,
+        Self::Eraser,
+        Self::Undo,
+        Self::Redo,
         Self::Flip,
         Self::Rotate,
         Self::ImagePlus,

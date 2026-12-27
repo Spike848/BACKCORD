@@ -1208,6 +1208,13 @@ impl Names {
         }
     }
 
+    /// A member's nickname as Discord has it, whatever this computer shows
+    /// in its place.
+    pub fn discord_nickname(&self, guild: &str, user: &str) -> Option<&str> {
+        let key = member_key(guild, user)?;
+        self.nicknames.get(&key).map(String::as_str)
+    }
+
     fn nickname_of(&self, guild: &str, user: &str) -> Option<&str> {
         let key = member_key(guild, user)?;
         crate::larp::name(key.1)

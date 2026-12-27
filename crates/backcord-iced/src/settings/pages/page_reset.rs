@@ -70,6 +70,7 @@ pub(in crate::settings) fn put_back(section: Section, cx: &mut Cx<'_>) {
                 text_size = "text_size",
                 group_space = "group_space",
                 list_space = "list_space",
+                touch_areas = "touch_areas",
             );
             &[Shown::Theme, Shown::Rows, Shown::Roster, Shown::Lists]
         }

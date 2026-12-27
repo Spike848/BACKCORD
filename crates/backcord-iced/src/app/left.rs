@@ -21,6 +21,7 @@ impl App {
             settings.signing_out = false;
         }
         self.win.menu = None;
+        self.client.app.forget_bring_backs();
         let Self {
             // The account's: what's open, typed, picked or on its way.
             inbox,
@@ -45,6 +46,7 @@ impl App {
             reply_extras,
             inspect_tools,
             channel_extras,
+            alert_extras,
             server_dialogs,
             link_dialogs,
             sendguard,
@@ -61,6 +63,7 @@ impl App {
             anonli_uploading,
             file_host_uploading,
             link_check,
+            crowd,
             look,
             text_tool,
             text_extras,
@@ -70,6 +73,8 @@ impl App {
             seen_aside,
             searching,
             forum_post,
+            reading_later,
+            deleted_drafts,
 
             // Follow the core's state, which has none of the account any
             // more, at the next sync.
@@ -151,6 +156,7 @@ impl App {
             lock: _,
             app_directory_at: _,
             view_extras: _,
+            place_tools: _,
             icons_ahead: _,
             stream_proof: _,
             game_rules: _,
@@ -182,6 +188,7 @@ impl App {
         sidebar.filter.clear();
         sidebar.renaming = None;
         sidebar.dm_picked.clear();
+        sidebar.start_own(None);
         sidebar.kept_offsets.clear();
         composer.account_left();
         *forward = Default::default();
@@ -202,11 +209,14 @@ impl App {
         reply_extras.account_left();
         let crate::inspect_tools::State {
             compare,
+            words,
             api_busy: _,
             lyrics: _,
         } = inspect_tools;
         *compare = Default::default();
+        *words = Default::default();
         channel_extras.account_left();
+        alert_extras.account_left();
         *server_dialogs = Default::default();
         *link_dialogs = Default::default();
         sendguard.account_left();
@@ -229,6 +239,9 @@ impl App {
             room.clear();
         }
         *link_check = None;
+        reading_later.account_left();
+        deleted_drafts.clear();
+        *crowd = Default::default();
         look.account_left();
         *text_tool = None;
         text_extras.account_left();

@@ -867,6 +867,9 @@ fn send_aside(app: &mut App) -> Task<Message> {
     if let Some(task) = crate::commands::command_enter(app, Writing::Aside) {
         return task;
     }
+    if let Some(task) = crate::saved_replies::enter(app, Writing::Aside) {
+        return task;
+    }
     send_aside_gated(app, crate::sendguard::Passed::default())
 }
 

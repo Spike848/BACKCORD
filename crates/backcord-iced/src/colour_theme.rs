@@ -85,7 +85,9 @@ pub fn restyle(app: &mut App, theme: Theme) -> Theme {
         .settings
         .get()
         .is_some_and(|settings| settings.preview().is_some());
-    let Some(blend) = app.layout.prefs.colour_theme.as_ref().filter(|_| !editing) else {
+    // A server's own theme shows as it is too.
+    let bare = editing || app.themes.here().is_some();
+    let Some(blend) = app.layout.prefs.colour_theme.as_ref().filter(|_| !bare) else {
         app.backdrop.blend = None;
         return theme;
     };

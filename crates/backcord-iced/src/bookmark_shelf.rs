@@ -63,6 +63,8 @@ pub enum Event {
     Go(String),
     Unpin(String),
     Pins,
+    /// Read them from disk again, as they couldn't be.
+    ReadAgain,
 }
 
 /// What the inbox's Bookmarks shows of them.
@@ -83,22 +85,45 @@ fn dispatch(app: &mut App, input: ShelfInput) {
     app.client.dispatch(Action::Shelf(input));
 }
 
-/// Has the core read them once either is on, when it hasn't for this account.
+/// How long after a read that couldn't they're read again.
+const AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether something that shows them is on: either, or Birthdays, whose
+/// days are read with them.
+fn wanted() -> bool {
+    extras::bookmark_folders()
+        || extras::pin_for_me()
+        || backcord_core::backcord_discord::people_plus::birthdays_on()
+}
+
+/// Has the core read them again a while after it couldn't, until it can;
+/// no timer otherwise.
+pub fn subscription(app: &App) -> Option<iced::Subscription<Message>> {
+    (wanted() && app.client.state().bookmarks.shelf.failed())
+        .then(|| iced::time::every(AGAIN).map(|_| message(Event::ReadAgain)))
+}
+
+/// Has the core read them once something shows them, when it hasn't for this
+/// account.
 pub fn sync(app: &mut App) {
-    if (extras::bookmark_folders() || extras::pin_for_me()) && app.client.state().shelf_unread() {
+    if wanted() && app.client.state().shelf_unread() {
         dispatch(app, ShelfInput::Read { again: false });
     }
 }
 
 /// Has the core read them again as the inbox's Bookmarks opens.
 pub fn load(app: &mut App) {
-    if extras::bookmark_folders() {
+    if wanted() {
         dispatch(app, ShelfInput::Read { again: true });
     }
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
+        Event::ReadAgain => {
+            dispatch(app, ShelfInput::Read { again: true });
+            app.sync()
+        }
         Event::Folder(folder) => {
             if let Some(inbox) = &mut app.inbox {
                 inbox.shelf.folder = folder;
@@ -370,7 +395,7 @@ fn author(pin: &Bookmark) -> &str {
 
 /// What a pin says on one line, its spoilers hidden; what it is, when it
 /// has no words.
-fn line(pin: &Bookmark) -> String {
+pub(crate) fn line(pin: &Bookmark) -> String {
     let Some(message) = &pin.message else {
         return String::new();
     };

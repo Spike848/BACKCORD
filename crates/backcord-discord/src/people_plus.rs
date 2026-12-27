@@ -152,6 +152,7 @@ static DISGUISE_ON: AtomicBool = AtomicBool::new(false);
 static TAGS_ON: AtomicBool = AtomicBool::new(false);
 static STREAKS_ON: AtomicBool = AtomicBool::new(false);
 static REMEMBER_ON: AtomicBool = AtomicBool::new(false);
+static BIRTHDAYS_ON: AtomicBool = AtomicBool::new(false);
 /// Counts the changes to what names and avatars show, which
 /// [`crate::message::Names::version`] adds in.
 #[cfg(not(test))]
@@ -203,6 +204,15 @@ pub fn set_on(avatars: bool, banners: bool, disguise: bool, tags: bool, streaks:
 
 pub fn set_remember(on: bool) {
     REMEMBER_ON.store(on, Ordering::Relaxed);
+}
+
+/// Birthdays, whose days the core keeps with the bookmarks' shelf.
+pub fn set_birthdays(on: bool) {
+    BIRTHDAYS_ON.store(on, Ordering::Relaxed);
+}
+
+pub fn birthdays_on() -> bool {
+    BIRTHDAYS_ON.load(Ordering::Relaxed)
 }
 
 pub fn avatars_on() -> bool {

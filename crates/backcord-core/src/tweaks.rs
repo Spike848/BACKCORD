@@ -31,10 +31,11 @@ pub enum Tweak {
     NoRpc,
     IconExport,
     BotAccounts,
+    AllEvents,
 }
 
 impl Tweak {
-    pub const ALL: [Tweak; 20] = [
+    pub const ALL: [Tweak; 21] = [
         Tweak::CustomTimestamps,
         Tweak::HideChatButtons,
         Tweak::IrcColors,
@@ -55,6 +56,7 @@ impl Tweak {
         Tweak::NoRpc,
         Tweak::IconExport,
         Tweak::BotAccounts,
+        Tweak::AllEvents,
     ];
 
     /// Its key in `layout.json`.
@@ -80,6 +82,7 @@ impl Tweak {
             Tweak::NoRpc => "no_rpc",
             Tweak::IconExport => "icon_export",
             Tweak::BotAccounts => "bot_accounts",
+            Tweak::AllEvents => "all_events",
         }
     }
 
@@ -106,6 +109,7 @@ impl Tweak {
             Tweak::NoRpc => "No RPC",
             Tweak::IconExport => "Icon Export",
             Tweak::BotAccounts => "Bot Accounts",
+            Tweak::AllEvents => "All Events",
         }
     }
 
@@ -171,6 +175,9 @@ impl Tweak {
             }
             Tweak::BotAccounts => {
                 "Adds Add a Bot Account to Switch Accounts: a bot's token becomes an account beside yours, marked BOT, to read and write as the bot."
+            }
+            Tweak::AllEvents => {
+                "Adds All Events to the top of the direct messages: the scheduled events of all your servers in one list by day, with a search and a calendar file of those shown. The command palette (Ctrl+Shift+K) opens it too, even with this off."
             }
         }
     }
@@ -239,7 +246,7 @@ impl Tweak {
     }
 }
 
-static FLAGS: [AtomicBool; 20] = [const { AtomicBool::new(false) }; 20];
+static FLAGS: [AtomicBool; 21] = [const { AtomicBool::new(false) }; 21];
 static TEXTS: RwLock<Vec<(Tweak, String)>> = RwLock::new(Vec::new());
 
 /// Whether `format` is a strftime format chrono can write. It is written

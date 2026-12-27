@@ -25,7 +25,7 @@ use iced::{
 
 use super::{
     At, Hooks, Inner, Renderer, Wrap, draw_picture, ghost, gradient_quad,
-    motion::{draw_time, moment, next_frame, phoenix, redraw, reduce_motion},
+    motion::{draw_time, lasts, moment, next_frame, phoenix, redraw, reduce_motion},
 };
 use crate::renderer::{self as window_renderer, Recording, faded};
 
@@ -261,7 +261,7 @@ impl Arrivals {
         };
         let since = *of.get().get_or_insert(now);
         of.set(Some(since));
-        since + STAGGER * order
+        since + lasts(STAGGER) * order
     }
 
     /// `child`, the card's part `id` (under 32, its own whatever else the
@@ -357,7 +357,8 @@ struct Part<'a> {
 impl Part<'_> {
     fn along(&self, now: Instant) -> f32 {
         if arrivals() {
-            along(self.arrivals.start(self.id, self.order, now), now, PART)
+            let start = self.arrivals.start(self.id, self.order, now);
+            along(start, now, lasts(PART))
         } else {
             1.0
         }
@@ -424,7 +425,7 @@ impl Enter<'_> {
             How::Grow(_) => GROW,
             _ => ENTER,
         };
-        along(since, now, length).max(0.01)
+        along(since, now, lasts(length)).max(0.01)
     }
 }
 
@@ -477,7 +478,7 @@ struct AppearState(Option<Instant>);
 impl AppearState {
     fn along(&self, now: Instant) -> f32 {
         if arrivals() {
-            self.0.map_or(0.0, |since| along(since, now, ENTER))
+            self.0.map_or(0.0, |since| along(since, now, lasts(ENTER)))
         } else {
             1.0
         }
@@ -552,7 +553,7 @@ impl TintState {
     /// How much of the ground before still shows at `now`.
     fn left(&self, now: Instant) -> f32 {
         self.from.map_or(0.0, |(_, since)| {
-            let t = along(since, now, TINT);
+            let t = along(since, now, lasts(TINT));
             1.0 - t * t * (3.0 - 2.0 * t)
         })
     }
@@ -658,7 +659,7 @@ pub fn seen(key: u64) -> bool {
         || SEEN.with_borrow(|seen| {
             seen.since
                 .get(&key)
-                .is_some_and(|since| along(*since, draw_time(), REVEAL) >= 1.0)
+                .is_some_and(|since| along(*since, draw_time(), lasts(REVEAL)) >= 1.0)
         })
 }
 
@@ -719,7 +720,7 @@ impl Reveal {
             .filter(|(key, _)| *key == self.key)
             .map(|(_, since)| since)
             .or_else(|| SEEN.with_borrow(|seen| seen.since.get(&self.key).copied()));
-        since.map_or(0.0, |since| along(since, now, REVEAL))
+        since.map_or(0.0, |since| along(since, now, lasts(REVEAL)))
     }
 }
 
@@ -740,7 +741,7 @@ impl<M> Hooks<M> for Reveal {
         {
             if state.0.is_none_or(|(key, _)| key != self.key) {
                 let start = if rushing(now) {
-                    now.checked_sub(REVEAL).unwrap_or(now)
+                    now.checked_sub(lasts(REVEAL)).unwrap_or(now)
                 } else {
                     now + self.delay
                 };
@@ -817,7 +818,7 @@ impl SwellState {
     fn grown(&self, now: Instant) -> f32 {
         let to = if self.over { 1.0 } else { 0.0 };
         match self.from {
-            Some((from, since)) => from + (to - from) * spring(along(since, now, SWELL)),
+            Some((from, since)) => from + (to - from) * spring(along(since, now, lasts(SWELL))),
             None => to,
         }
     }
@@ -841,7 +842,7 @@ impl<M> Hooks<M> for Swell {
             state.over = over;
             next_frame(shell, event);
         } else if let (Some(now), Some((_, since))) = (redraw(event), state.from) {
-            if along(since, now, SWELL) < 1.0 {
+            if along(since, now, lasts(SWELL)) < 1.0 {
                 next_frame(shell, event);
             } else {
                 state.from = None;

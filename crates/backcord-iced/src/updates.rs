@@ -4,7 +4,8 @@
 //! shows what it found, and tells of a newer release once in a
 //! notification that opens About. Nothing installs unless Update and
 //! restart is pressed, or an earlier release is gone back to
-//! (`updates/go_back.rs`); once the update is ready, the window ends so `main`
+//! (`updates/go_back.rs`), or another program is tried in this one's place
+//! (`updates/other.rs`); once the update is ready, the window ends so `main`
 //! can finish it, after the call if there's one. It runs with Settings closed; About only shows it
 //! (`settings/updates.rs`).
 
@@ -20,7 +21,9 @@ use crate::{
 };
 
 mod go_back;
+mod other;
 pub use go_back::{GoingBack, part as go_back_part, ran_before};
+pub use other::{Compared, Trying, program_moved, shown as other_part};
 
 /// How long between looks while BACKCORD runs. GitHub allows an address 60
 /// requests an hour without an account.
@@ -44,6 +47,8 @@ pub enum Event {
     AskGoBack,
     GoBack,
     Stay,
+    /// Try another BACKCORD, a program the person picks.
+    Other(other::Event),
 }
 
 /// What the person chose of updates: nightlies or not, and the release
@@ -185,6 +190,9 @@ fn announce_update(app: &mut App, offered: Option<desktop::Offered>) {
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    if let Event::Other(event) = event {
+        return other::update(app, event);
+    }
     let Some(updates) = desktop::desktop().updates() else {
         return Task::none();
     };
@@ -221,6 +229,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::AskGoBack => go_back::ask(app),
         Event::GoBack => go_back::go(app),
         Event::Stay => go_back::stay(app),
+        // Taken above.
+        Event::Other(_) => {}
         Event::View => {
             if let Some(offered) = updates.offered(&choices) {
                 crate::browser::open(&offered.page);

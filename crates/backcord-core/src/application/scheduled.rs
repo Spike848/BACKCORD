@@ -154,12 +154,21 @@ const UNDELETED: &str = "The last scheduled message left the list, but its copy 
 /// The same of Private Bookmarks, the bookmarks' folders and Pin for Me.
 #[cfg(feature = "discord")]
 const BOOKMARKS_UNKEPT: &str = "Your private bookmarks, folders or pins couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.";
+/// The same of the birthdays written.
+#[cfg(feature = "discord")]
+const BIRTHDAYS_UNKEPT: &str = "The birthdays you wrote couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.";
+/// The same of the saved searches and the inbox's To do.
+#[cfg(feature = "discord")]
+const TO_DO_UNKEPT: &str = "Your saved searches or your To do couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.";
+/// The same of the places saved with Move People.
+#[cfg(feature = "discord")]
+const SEATS_UNKEPT: &str = "The places you saved in voice couldn't be saved on this computer yet. BACKCORD keeps trying: check that the disk has room.";
 /// Said once when the credential store gives no key to encrypt them with.
 #[cfg(feature = "discord")]
 const NO_KEY: &str = "BACKCORD can't save your drafts, scheduled messages and bookmarks: this computer's password store isn't answering. They stay here while BACKCORD is open and are saved as soon as it answers.";
 /// Said when the account was signed out of first: none is tried again.
 #[cfg(feature = "discord")]
-const LOST: &str = "Signed out before your last changes to scheduled messages, private bookmarks, folders or pins were saved on this computer: they're lost.";
+const LOST: &str = "Signed out before your last changes to scheduled messages, private bookmarks, folders, pins, saved searches or To do were saved on this computer: they're lost.";
 
 /// Has `tell` hear, from the thread that writes them, what to say when the
 /// scheduled messages or the bookmarks kept on this computer couldn't be
@@ -172,6 +181,9 @@ pub fn on_not_kept(tell: impl Fn(&'static str) + Send + 'static) {
             NotKept::Scheduled => UNKEPT,
             NotKept::Unscheduled => UNDELETED,
             NotKept::Bookmarks => BOOKMARKS_UNKEPT,
+            NotKept::Birthdays => BIRTHDAYS_UNKEPT,
+            NotKept::ToDo => TO_DO_UNKEPT,
+            NotKept::Seats => SEATS_UNKEPT,
             NotKept::NoKey => NO_KEY,
             NotKept::Lost => LOST,
         });
@@ -617,6 +629,18 @@ impl Application {
         let text = dialog.text.trim();
         if text.is_empty() {
             dialog.error = Some("Write a message to schedule.");
+            return vec![];
+        }
+        // A saved reply with blanks still to fill, as from the composer.
+        let (room, text) = (dialog.room.clone(), text.to_owned());
+        let unfilled = self
+            .saved_reply(&room, &text)
+            .is_some_and(|filled| filled.refusal().is_some());
+        let Some(dialog) = &mut self.state.scheduled.dialog else {
+            return vec![];
+        };
+        if unfilled {
+            dialog.error = Some(crate::saved_replies::UNFILLED);
             return vec![];
         }
         let due = dialog

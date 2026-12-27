@@ -149,9 +149,11 @@ impl Settings {
         // account, its devices and its standing are read afresh.
         if before != Some(section) {
             self.signing_out = false;
+            self.sound_maker = None;
             self.page_reset = None;
             self.backup.asked = None;
             self.storage.asking = None;
+            self.usage = pages::usage::State::default();
             self.plugin_leaving = None;
             self.close_extra(cx);
             if section == Section::DiscordChanges {
@@ -223,6 +225,11 @@ impl Settings {
         } else {
             Task::none()
         };
+        let usage = if section == Section::Performance && before != Some(section) {
+            pages::usage::open(cx.client.root().to_owned())
+        } else {
+            Task::none()
+        };
         if crate::backy::is_page(section) {
             self.backy.read(section);
         }
@@ -244,6 +251,7 @@ impl Settings {
             looked,
             clips,
             copies,
+            usage,
             iced::widget::operation::snap_to(
                 iced::widget::Id::new(PAGE),
                 iced::widget::scrollable::RelativeOffset::START,
@@ -444,6 +452,11 @@ impl Settings {
                     self.show_activity(cx);
                 }
                 cx.touch();
+                if extra == Some(pages::Extra::Birthdays) {
+                    // Another window may have changed them.
+                    let read = backcord_core::application::ShelfInput::Read { again: true };
+                    cx.dispatch(Action::Shelf(read));
+                }
                 if extra == Some(pages::Extra::RememberYou) {
                     // Off the window's thread: its file may be held by
                     // another program for a moment, and is waited for.
@@ -551,6 +564,7 @@ impl Settings {
             Event::PluginSearch(query) => self.plugin_search = query,
             Event::ShortcutSearch(query) => self.shortcut_search = query,
             Event::Storage(event) => return self.storage_event(event, cx),
+            Event::Usage(event) => return self.usage_event(event, cx),
             Event::PluginFilter(filter) => self.plugin_filter = filter,
             Event::PluginLeaving(id) => self.plugin_leaving = id,
             Event::PickPlugin => {
@@ -848,9 +862,10 @@ impl Settings {
                     .and_then(|sounds| sounds.get(index))
                     .filter(|_| prefs.soundpad.unwrap_or(false))
                 {
+                    let speaker = cx.state().voice.soundboard_plays_on();
+                    let why = backcord_core::sounds::soundpad(path.into(), 1.0, 0.5, speaker);
                     // Muted, it says why nothing played.
-                    if let Some(why) = backcord_core::sounds::soundpad(path.into(), 1.0, 0.5, None)
-                    {
+                    if let Some(why) = why {
                         cx.dispatch(backcord_core::application::Action::Notice(why.to_owned()));
                     }
                 }
@@ -1077,6 +1092,9 @@ impl Settings {
             Event::SoundPadStop => backcord_core::backcord_discord::soundpad::stop(),
             Event::SoundPicked(_, None) => {}
             Event::SoundPicked(index, Some(picked)) => self.sound_picked(index, picked, cx),
+            Event::SoundMade(index, into, made) => self.sound_made(index, into, made, cx),
+            Event::SoundMaker(event) => return self.maker_event(event, cx),
+            Event::SoundPack(event) => return self.sound_pack_event(event, cx),
             Event::Account(event) => self.account_event(event, cx),
             Event::Security(event) => return self.security_event(event, cx),
             Event::Game(event) => self.game_event(event, cx),
@@ -1230,6 +1248,7 @@ impl Closes for Settings {
         // The mic test's call hears again, muted as it was.
         self.end_mic_test(cx);
         self.voice.trial = None;
+        self.sound_maker = None;
         if let Some(section) = self.section {
             leave_new(cx, section);
         }

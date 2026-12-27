@@ -1915,6 +1915,32 @@ fn a_group_invite_link_is_made_once_and_lasts_a_day() {
 
 #[test]
 #[cfg(feature = "discord")]
+fn a_dm_is_quiet_from_its_last_message_or_from_when_it_was_made() {
+    use backcord_discord::service::Conversation;
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let now = crate::clock::now_ms();
+    let snowflake = |days: u64| (now - days * DAY - 1_420_070_400_000) << 22;
+    let dm = |id: u64, last_message: u64| Conversation {
+        id: id.to_string(),
+        last_message,
+        ..Default::default()
+    };
+    let (old, new) = (snowflake(400), snowflake(5));
+    let app = discord_dms(vec![
+        dm(old, snowflake(100)),
+        dm(old + 1, snowflake(10)),
+        dm(old + 2, 0),
+        dm(new, 0),
+    ]);
+    let quiet = app.dms_quiet_since(now - 90 * DAY);
+    // 30 and 31, `discord_dms`' own, have no message either, and ids of
+    // Discord's first day.
+    let expected = [30, 31, old, old + 2].map(|id| format!("discord:@me:{id}"));
+    assert_eq!(quiet, expected.into());
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn inactive_groups_are_left_silently_in_one_go() {
     use crate::application::CleanUpInput;
     use backcord_discord::service::Conversation;

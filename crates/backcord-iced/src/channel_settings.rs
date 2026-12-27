@@ -15,13 +15,15 @@
 //! ([`Screen`]: the bar's shake, whether Add's search had the keys) and
 //! lets go of it when the settings close.
 
+mod copy_rights;
+
 use crate::widgets::scroll_view;
 use backcord_core::{
     application::{
         ARCHIVE_AFTER, Action, BITRATE_FLOOR, ChannelInput, ChannelSection, ChannelSettingsScreen,
-        DEFAULT_ARCHIVE_AFTER, ForumSort, ForumTagsInput, LEAVE_TRIES, OverwriteConfirm,
-        OverwriteState, Overwrites, REQUIRE_TAG, SLOWMODES, SPOILER_CHANNEL, USER_LIMIT_MOST,
-        WebhookInput, WebhooksPage, channel_groups, channel_permission,
+        CopyRightsInput, DEFAULT_ARCHIVE_AFTER, ForumSort, ForumTagsInput, LEAVE_TRIES,
+        OverwriteConfirm, OverwriteState, Overwrites, REQUIRE_TAG, SLOWMODES, SPOILER_CHANNEL,
+        USER_LIMIT_MOST, WebhookInput, WebhooksPage, channel_groups, channel_permission,
     },
     chat::{ChannelKind, ChannelOverwrite, ChannelSettings, ForumDefaults, RoleMember, ServerRole},
 };
@@ -292,6 +294,8 @@ impl Screen {
         let deleting = core.webhooks.as_ref().is_some_and(|page| page.deleting);
         let close = if deleting {
             ChannelInput::Webhook(WebhookInput::Cancel)
+        } else if core.permissions.copying.is_some() {
+            ChannelInput::Copy(CopyRightsInput::Close)
         } else if core.permissions.adding.is_some() {
             ChannelInput::Adding(false)
         } else if core.permissions.confirm.is_some() {
@@ -512,6 +516,9 @@ impl<'a> View<'a> {
         }
         if core.permissions.adding.is_some() {
             layers = layers.push(self.add_overwrite(core));
+        }
+        if let Some(copying) = &core.permissions.copying {
+            layers = layers.push(self.copy_rights(core, copying, self.channel_label(core)));
         }
         layers.into()
     }
@@ -1184,6 +1191,7 @@ impl<'a> View<'a> {
                     .width(Length::Fill)
                     .style(move |_| rounded(raised, 8)),
             )
+            .push(self.copy_line(ready && !core.changed()))
             .push(form::heading(
                 theme,
                 backcord_iced_kit::i18n::tr("ADVANCED PERMISSIONS"),

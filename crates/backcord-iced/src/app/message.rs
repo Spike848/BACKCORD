@@ -292,6 +292,8 @@ pub enum Message {
     FileHost(crate::file_hosts::Event),
     /// Link Check's dialog (`link_check.rs`).
     LinkCheck(crate::link_check::Event),
+    /// Move People, and the time to bring them back (`crowd.rs`).
+    Crowd(crate::crowd::Event),
     /// The look plug-ins (`look_plugins.rs`).
     Look(crate::look_plugins::Event),
     /// View Raw's, Decode Base64's and Unit Converter's dialog

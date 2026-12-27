@@ -251,6 +251,19 @@ fn toggled(app: &mut App, action: Action) -> Task<Message> {
             crate::call::update(app, crate::call::Event::Leave)
         }
         Action::ToggleGoLive if in_call(app) => toggle_go_live(app),
+        // With no stream of this account's, nothing.
+        Action::ToggleStreamPause => {
+            let sharing = app.client.state().voice.sharing.as_ref();
+            let paused = sharing.is_some_and(|sharing| sharing.showing.paused);
+            let event = crate::call::on_air::Event::Pause(!paused);
+            crate::call::on_air::update(app, event)
+        }
+        // Nor with one that can't be drawn on now.
+        Action::ToggleStreamDraw => {
+            use crate::call::stage::draw;
+            let event = draw::Event::Open(!draw::at_hand(app));
+            draw::update(app, event)
+        }
         Action::ToggleVoiceChannelChat if in_call(app) => toggle_voice_chat(app),
         Action::NavigateToCall if in_call(app) => {
             let front = to_front(app);

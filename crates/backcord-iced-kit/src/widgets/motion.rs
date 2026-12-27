@@ -327,6 +327,68 @@ thread_local! {
     static MENUS: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Glow and motion's Animation speed: how long what moves takes beside
+/// what [`Kind::timing`] and each wrapper say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Speed {
+    Calm,
+    /// As they say.
+    #[default]
+    Normal,
+    Quick,
+}
+
+impl Speed {
+    /// In the order Settings offers them, which is how it's kept.
+    pub const ALL: [Self; 3] = [Self::Calm, Self::Normal, Self::Quick];
+
+    /// The one kept as `place`; Normal for none, or one unknown.
+    pub fn at(place: Option<u8>) -> Self {
+        place
+            .and_then(|place| Self::ALL.get(usize::from(place)))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// How many times as long everything takes.
+    fn times(self) -> f32 {
+        match self {
+            Self::Calm => 1.5,
+            Self::Normal => 1.0,
+            Self::Quick => 0.65,
+        }
+    }
+}
+
+thread_local! {
+    /// Glow and motion's Animation speed.
+    static SPEED: Cell<Speed> = const { Cell::new(Speed::Normal) };
+}
+
+/// Takes the Animation speed.
+pub fn set_speed(speed: Speed) {
+    SPEED.set(speed);
+}
+
+pub fn speed() -> Speed {
+    SPEED.get()
+}
+
+/// How long something that moves for `length` does at the speed chosen:
+/// `length` itself at Normal, to the nanosecond. For what goes from one
+/// place to another; what repeats, waits or follows the hand keeps its own.
+pub fn lasts(length: Duration) -> Duration {
+    match speed() {
+        Speed::Normal => length,
+        speed => length.mul_f32(speed.times()),
+    }
+}
+
+/// How many times as long a spring takes at the speed chosen.
+pub(super) fn times() -> f32 {
+    speed().times()
+}
+
 /// Animate menus and pages turned on or off.
 pub fn set_menus(on: bool) {
     MENUS.set(on);
@@ -359,8 +421,24 @@ impl Kind {
     }
 
     /// How it moves now: BACKCORD's own, or Phoenix's with its animations
-    /// on ([`phoenix`]).
+    /// on ([`phoenix`]), at the speed chosen ([`lasts`]). The wheel keeps
+    /// its own: it follows the hand.
     pub fn timing(self) -> Timing {
+        let own = self.own_timing();
+        if self == Kind::Wheel {
+            return own;
+        }
+        Timing {
+            open: lasts(own.open),
+            close: lasts(own.close),
+            from: own.from,
+            dim_open: lasts(own.dim_open),
+            dim_close: lasts(own.dim_close),
+        }
+    }
+
+    /// [`Kind::timing`] at the Normal speed.
+    fn own_timing(self) -> Timing {
         let ms = Duration::from_millis;
         let even = |open, close, from| Timing {
             open,
@@ -2160,6 +2238,59 @@ impl<M> Hooks<M> for Play {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Normal is what each says, exactly; Calm and Quick take longer and
+    /// shorter, and what's at once stays so. The wheel follows the hand.
+    #[test]
+    fn the_speed_chosen_stretches_every_move_but_the_wheels() {
+        let kinds = [
+            Kind::Popup,
+            Kind::Profile,
+            Kind::Screen,
+            Kind::Panel,
+            Kind::Step,
+            Kind::Switch,
+            Kind::Hover,
+            Kind::Menu,
+            Kind::Page,
+        ];
+        let ms = Duration::from_millis;
+        for phoenix in [false, true] {
+            set_phoenix(phoenix);
+            set_speed(Speed::Normal);
+            for kind in kinds {
+                assert_eq!(kind.timing(), kind.own_timing(), "{kind:?}");
+            }
+            for (speed, times) in [(Speed::Calm, 1.5), (Speed::Quick, 0.65)] {
+                set_speed(speed);
+                for kind in kinds {
+                    let (shown, own) = (kind.timing(), kind.own_timing());
+                    assert_eq!(shown.open, own.open.mul_f32(times), "{kind:?}");
+                    assert_eq!(shown.close, own.close.mul_f32(times), "{kind:?}");
+                    assert_eq!(shown.open.is_zero(), own.open.is_zero());
+                    assert!((shown.from - own.from).abs() < f32::EPSILON);
+                }
+                assert_eq!(Kind::Wheel.timing(), Kind::Wheel.own_timing());
+            }
+        }
+        set_reduce_motion(true);
+        assert_eq!(Kind::Popup.timing().open, Duration::ZERO, "goes before it");
+        set_reduce_motion(false);
+        set_speed(Speed::Normal);
+        assert_eq!(lasts(ms(123)), ms(123));
+        set_phoenix(false);
+        let kept = [None, Some(0), Some(1), Some(2), Some(9)].map(Speed::at);
+        assert_eq!(
+            kept,
+            [
+                Speed::Normal,
+                Speed::Calm,
+                Speed::Normal,
+                Speed::Quick,
+                Speed::Normal
+            ]
+        );
+    }
 
     /// Frames `gaps` µs apart, each asked for by something moving: how far
     /// the time drawn at goes on for each.

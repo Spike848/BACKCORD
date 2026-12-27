@@ -389,6 +389,13 @@ pub enum Event {
         number: u64,
         kept: Option<crate::application::Shelf>,
     },
+    /// [`DiscordCommand::KeptToDo`]'s searches and lists; none when they
+    /// can't be read now.
+    #[cfg(feature = "discord")]
+    KeptToDo {
+        number: u64,
+        kept: Option<crate::application::ToDo>,
+    },
     /// Whether [`DiscordCommand::Bookmark`] bookmarked `item` (or took its
     /// bookmark away, as `saved` says), or why not.
     Bookmarked {
@@ -948,6 +955,12 @@ pub enum Event {
         added: bool,
         why: String,
     },
+    /// What [`RoleAction::Check`] found, or why it didn't.
+    RoleChecked {
+        server: String,
+        ask: super::RoleCheckAsk,
+        result: Result<Box<super::RoleCheck>, String>,
+    },
     /// A role's Linked Roles requirements, in their groups (a member meets
     /// any one group in full), or why not.
     RoleLinks {
@@ -1073,6 +1086,14 @@ pub enum Event {
         failures: Vec<String>,
         stopped: bool,
         jobs: usize,
+    },
+    /// Discord answered changes to members or to channels' permissions: those
+    /// it took and those it refused, which Undo Moderation Actions waits for.
+    /// A paced job's come together just before [`Event::PacedDone`]. Bulk
+    /// actions and Channel Permissions have events of their own.
+    ChangesMade {
+        went: Vec<super::PacedStep>,
+        failed: Vec<super::PacedStep>,
     },
     /// How Export Chat goes in a room: how many messages came so far, and
     /// once it ended, how.

@@ -27,7 +27,7 @@ use iced::{
 
 use super::{
     At, Hooks, Inner, Renderer, Stateless, Wrap,
-    motion::{draw_time, next_frame, redraw, shown},
+    motion::{draw_time, lasts, next_frame, redraw, shown},
 };
 use crate::renderer::{self as window_renderer, Recording, faded};
 
@@ -295,7 +295,8 @@ impl Flight {
             return self.from;
         };
         let goal = self.goal();
-        let done = shown(since, now, LENGTH.mul_f32((goal - self.from).abs()));
+        let length = lasts(LENGTH).mul_f32((goal - self.from).abs());
+        let done = shown(since, now, length);
         if done >= 1.0 {
             goal
         } else {
@@ -318,7 +319,7 @@ impl Flight {
         1.0 - self
             .since
             .get()
-            .map_or(0.0, |since| shown(since, now, LIFT))
+            .map_or(0.0, |since| shown(since, now, lasts(LIFT)))
     }
 
     /// Whether the frame at `now` is another one after enough at the size

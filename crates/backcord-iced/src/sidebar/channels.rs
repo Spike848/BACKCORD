@@ -41,6 +41,7 @@ impl<'a> super::View<'a> {
                 requests,
                 shop,
                 apps,
+                events,
                 badge,
             } => column![
                 // The people seen in the servers, found by some of a name.
@@ -102,6 +103,20 @@ impl<'a> super::View<'a> {
                     true
                 ),
             ]
+            // All Events, while it's on.
+            .push(events.map(|open| {
+                self.link_row(
+                    (
+                        "screen:events",
+                        Icon::CalendarFilled,
+                        backcord_iced_kit::i18n::tr("All Events"),
+                    ),
+                    open,
+                    "",
+                    Message::Side(Event::AllEvents),
+                    true,
+                )
+            }))
             .spacing(GAP)
             .padding(Padding {
                 top: 9.0,

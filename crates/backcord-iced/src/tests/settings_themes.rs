@@ -876,7 +876,17 @@ fn themes_sections_fold_and_reset_on_their_own() {
     assert!(menu().is_zero(), "menus open at once");
     assert_eq!(stored(&folder)["menu_motion"], false);
     let _ = app.update(pref(Pref::PhoenixAnimations(false)));
+    let popup = || Kind::Popup.timing().open;
+    let own = popup();
+    let _ = app.update(pref(Pref::MotionSpeed(0)));
+    assert!(popup() > own, "Calm takes longer");
+    let _ = app.update(pref(Pref::MotionSpeed(2)));
+    assert!(popup() < own, "Quick takes less");
+    assert_eq!(stored(&folder)["motion_speed"], 2);
     let _ = app.update(appearance_event(ThemeEvent::Reset(Part::Glow)));
+    assert_eq!(app.layout.prefs.motion_speed, None);
+    let speed = backcord_iced_kit::widgets::motion::speed();
+    assert_eq!(speed, backcord_iced_kit::widgets::motion::Speed::Normal);
     assert!(!menu().is_zero() && app.layout.prefs.menu_motion.is_none());
     assert_eq!(app.layout.prefs.neon_glow, None);
     assert_eq!(app.layout.prefs.phoenix_animations, None);

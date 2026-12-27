@@ -84,6 +84,8 @@ pub struct Bookmarks {
     private_changed: bool,
     /// Bookmark Folders' and Pin for Me's, kept on this computer only.
     pub shelf: Shelf,
+    /// The saved searches and the inbox's To do, kept here only too.
+    pub to_do: ToDo,
 }
 
 impl Bookmarks {
@@ -102,6 +104,7 @@ impl Bookmarks {
             self.private_read = false;
         }
         self.shelf.stopped();
+        self.to_do.stopped();
     }
 
     /// Takes in the Private Bookmarks on disk now, which another window may
@@ -395,6 +398,9 @@ impl Application {
         }
         if !self.state.shelf_unread() {
             effects.extend(self.read_shelf(true));
+        }
+        if !self.state.to_do_unread() {
+            effects.extend(self.read_to_do(true));
         }
         effects
     }

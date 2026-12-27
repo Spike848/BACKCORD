@@ -3,6 +3,20 @@
 
 use super::*;
 
+/// [`Voice::stream_shares`], its counts read from the text a JSON key is:
+/// serde hands the keys of a flattened struct ([`Layout`]'s) on as text alone,
+/// which doesn't read as a number, so the setting was lost at each start.
+fn shares_by_count<'de, D: serde::Deserializer<'de>>(
+    reader: D,
+) -> Result<std::collections::BTreeMap<usize, Vec<f32>>, D::Error> {
+    let kept: std::collections::BTreeMap<String, Vec<f32>> =
+        serde::Deserialize::deserialize(reader)?;
+    let counted = kept.into_iter();
+    Ok(counted
+        .filter_map(|(count, shares)| Some((count.parse().ok()?, shares)))
+        .collect())
+}
+
 /// Voice's settings in `layout.json`, which the core is told of as the
 /// window opens ([`Voice::apply`]), and Settings' Voice & video changes.
 #[derive(Default, serde::Deserialize)]
@@ -34,6 +48,18 @@ pub struct Voice {
     pub microphone_bits: Option<u8>,
     /// Streams go out without the computer's sound; with it unless set.
     pub stream_without_sound: bool,
+    /// The picture this account's stream shows while it's paused, by its
+    /// path; a plain card with a pause sign unless set.
+    pub stream_pause_picture: Option<String>,
+    /// Pausing the stream leaves its sound going; it stops too unless set.
+    pub stream_pause_heard: bool,
+    /// What this account last drew over its stream with, but the eraser: the
+    /// tool, its colour (0xRRGGBB) and its width, in thousandths of the
+    /// picture's height. What's drawn fades by itself unless it `stays`.
+    pub stream_ink_tool: Option<backcord_core::ink::Tool>,
+    pub stream_ink_colour: Option<u32>,
+    pub stream_ink_width: Option<u16>,
+    pub stream_ink_stays: bool,
     /// This account's live screen says what limits its quality; it doesn't
     /// unless set.
     pub stream_limit_line: bool,
@@ -56,6 +82,10 @@ pub struct Voice {
     /// profile's; and Custom's settings while another profile is on.
     pub input_custom: bool,
     pub custom_input: Option<InputSettings>,
+    /// Each microphone keeps its own noise settings, and those of the ones
+    /// used, the one in use first (`microphone_noise`); off unless set.
+    pub noise_per_microphone: bool,
+    pub microphone_noise: Vec<super::microphone_noise::MicrophoneNoise>,
     /// Attenuation: how far other applications, and the streams watched,
     /// go down while people in a call talk, in percent; and whether this
     /// account's talking (off unless set) and the others' (on) do it.
@@ -148,6 +178,10 @@ pub struct Voice {
     /// button: lines and frames a second, 0 (the default) for none.
     pub receive_height: u32,
     pub receive_fps: u32,
+    /// Streams watched side by side: each one's share of the room, by how
+    /// many there are; equal unless dragged.
+    #[serde(deserialize_with = "shares_by_count")]
+    pub stream_shares: std::collections::BTreeMap<usize, Vec<f32>>,
     /// Upscale's Sharpness, in percent of RCAS's most;
     /// `upscale::DEFAULT_SHARPNESS` unless set.
     pub upscale_sharpness: Option<u8>,
@@ -193,6 +227,9 @@ pub struct SoundPreset {
 pub struct ChosenSound {
     pub file: String,
     pub name: String,
+    /// The grid of notes it was made on in Settings, to change it there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub made: Option<backcord_core::sound_maker::Notes>,
 }
 
 /// How calls decide when to send the microphone, as Discord's Input Mode.
@@ -277,6 +314,8 @@ impl Voice {
         automatic_sensitivity,
         input_custom,
         custom_input,
+        noise_per_microphone,
+        microphone_noise,
         attenuation,
         stream_attenuation,
         attenuate_speaking,
@@ -357,25 +396,33 @@ impl Voice {
         );
     }
 
-    /// Tells the core how calls send and play.
-    pub fn apply(&self) {
-        use backcord_core::{noise, push_to_talk, volume};
+    /// Tells the core how calls process the microphone: its noise, its echo
+    /// and its gate.
+    pub fn apply_input(&self) {
+        use backcord_core::noise;
         noise::set(self.noise_suppression);
         noise::set_strength(self.noise_strength);
         noise::set_echo(self.echo_reduction.unwrap_or(2));
         backcord_core::studio::set(self.studio_voice);
-        backcord_core::studio::set_bitrate(
-            self.studio_bitrate
-                .unwrap_or(backcord_core::studio::DEFAULT_KBPS),
-        );
-        // Windows' and the driver's own microphone effects always run.
-        backcord_core::set_windows_effects(true);
         let sensitivity = self
             .input_sensitivity
             .unwrap_or(noise::DEFAULT_SENSITIVITY as i32)
             .clamp(-80, 0);
         noise::set_sensitivity(sensitivity as f32);
         noise::set_automatic_sensitivity(self.finds_sensitivity());
+        self.tell_wide();
+    }
+
+    /// Tells the core how calls send and play.
+    pub fn apply(&self) {
+        use backcord_core::{push_to_talk, volume};
+        self.apply_input();
+        backcord_core::studio::set_bitrate(
+            self.studio_bitrate
+                .unwrap_or(backcord_core::studio::DEFAULT_KBPS),
+        );
+        // Windows' and the driver's own microphone effects always run.
+        backcord_core::set_windows_effects(true);
         self.attenuate();
         push_to_talk::set_on(self.input_mode == InputMode::PushToTalk);
         push_to_talk::set_release_delay(

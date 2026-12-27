@@ -48,6 +48,8 @@ enum Rank {
     Full,
     Effects,
     Sounds,
+    Draw,
+    Pause,
     Blur,
     Share,
     Camera,
@@ -329,8 +331,34 @@ fn round_controls(app: &App) -> Vec<Control> {
             Event::Full(true),
         ));
     }
-    // Blurring the stream, beside leaving, while sharing.
+    // Drawing on the stream, pausing it and blurring it, beside leaving,
+    // while sharing; the whiteboard has a pen of its own.
     if let Some(sharing) = sharing {
+        if !sharing.showing.board {
+            let drawing = super::draw::at_hand(app);
+            let label = if drawing {
+                tr("Stop drawing")
+            } else {
+                tr("Draw on the stream")
+            };
+            let press = Event::Draw(super::draw::Event::Open(!drawing));
+            controls.push(
+                Control::new(Rank::Draw, Icon::Pencil, label, press)
+                    .lit(drawing.then_some(accent))
+                    .when(super::draw::offered(app)),
+            );
+        }
+        let paused = sharing.showing.paused;
+        let label = if paused {
+            tr("Stream paused")
+        } else {
+            tr("Pause stream")
+        };
+        let pause = Event::OnAir(crate::call::on_air::Event::Pause(!paused));
+        controls.push(
+            Control::new(Rank::Pause, Icon::Pause, label, pause)
+                .lit(paused.then_some(super::BLURRED)),
+        );
         let (icon, label) = if sharing.blurred {
             (Icon::EyeOff, tr("Stream blurred"))
         } else {
@@ -606,6 +634,7 @@ pub(super) fn controls_bar(app: &App, side: Option<Control>) -> Element<'_, Mess
         (!leaving).then_some(Message::Call(Event::Leave)),
         leave,
     );
+    let leave = crate::widgets::near::exact(leave);
     let leave = iced::widget::tooltip(
         leave,
         controls::tip(theme, leaves),

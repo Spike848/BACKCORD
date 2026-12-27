@@ -156,7 +156,7 @@ pub fn neon(colour: u32) -> u32 {
 }
 
 /// 0xRRGGBB as HSL: hue in degrees, saturation and lightness from 0 to 1.
-fn hsl(colour: u32) -> (f64, f64, f64) {
+pub(crate) fn hsl(colour: u32) -> (f64, f64, f64) {
     let [r, g, b] = [16, 8, 0].map(|at| f64::from((colour >> at) & 0xff) / 255.0);
     let (high, low) = (r.max(g).max(b), r.min(g).min(b));
     let lightness = (high + low) / 2.0;
@@ -176,7 +176,7 @@ fn hsl(colour: u32) -> (f64, f64, f64) {
 }
 
 /// HSL back to 0xRRGGBB.
-fn rgb(hue: f64, saturation: f64, lightness: f64) -> u32 {
+pub(crate) fn rgb(hue: f64, saturation: f64, lightness: f64) -> u32 {
     let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
     let side = chroma * (1.0 - ((hue / 60.0).rem_euclid(2.0) - 1.0).abs());
     let base = lightness - chroma / 2.0;

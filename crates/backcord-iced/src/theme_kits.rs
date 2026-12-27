@@ -73,8 +73,9 @@ impl Kit {
 
 /// The kit of the theme `id`, a copy's and the one the theme editor shows
 /// included.
+/// A server's own theme brings no wallpaper: the chosen one's stays.
 fn kit_of(app: &App, id: &str) -> Option<Kit> {
-    Kit::of(look_of(app, id))
+    Kit::of(look_of(app, app.themes.usual_of(id)))
 }
 
 /// The theme whose look beyond its colours (icons, emoji, face) `id` has:

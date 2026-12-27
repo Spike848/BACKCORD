@@ -29,6 +29,8 @@ pub enum Event {
     CompareSplit(u32),
     CompareSwap,
     CompareClose,
+    /// Show Changes' and Message Compare's dialog (`message_changes.rs`).
+    Words(crate::message_changes::Event),
     /// Spotify Lyrics Status: its clock, and a song's words (by the
     /// song's key).
     /// System Media Controls: its dialog's clock, and a button of it.
@@ -48,6 +50,8 @@ pub struct State {
     pub api_busy: bool,
     /// Image Compare's pictures and dialog.
     pub compare: crate::image_compare::Compare,
+    /// Message Compare's message picked, and its dialog and Show Changes'.
+    pub words: crate::message_changes::State,
     /// Spotify Lyrics Status: the song followed and its words.
     pub lyrics: crate::lyrics_status::Lyrics,
 }
@@ -110,6 +114,7 @@ pub fn sync(app: &mut App) {
     {
         app.inspect_tools.compare = crate::image_compare::Compare::default();
     }
+    crate::message_changes::sync(app);
     backcord_core::mpris::set_on(media(&app.layout.prefs));
 }
 
@@ -154,6 +159,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::image_compare::close(app);
             Task::none()
         }
+        Event::Words(event) => crate::message_changes::update(app, event),
         Event::MediaTick => Task::none(),
         Event::Media(control) => {
             if media(&app.layout.prefs) {

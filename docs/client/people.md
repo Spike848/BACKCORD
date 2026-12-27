@@ -46,7 +46,8 @@ member list, the DMs, and the lists still to come build on it.
   Pings and Notify in Do Not Disturb, each while its notification plug-in
   is on, boxes ticked while it lists them (see [settings](settings.md)),
   and Copy ID, each row with its icon (`place_menus::icon`, one for a
-  choice in every menu that offers it). Roles, Invite to server, Mute and Apps open submenus built
+  choice in every menu that offers it). With Media Wall on it has Their files
+  and links too ([timeline](timeline.md)). Roles, Invite to server, Mute and Apps open submenus built
   as the menu opens: the server's roles this account may give or take
   (ticked where held, each tick sent at once with the menu kept open), the
   servers to invite them to, how long to mute their DM, and the open
@@ -153,7 +154,14 @@ member list, the DMs, and the lists still to come build on it.
   to another person; Escape puts back what was kept; until Discord told the
   note there is (`ProfileView::note_load`) the field takes no text and says it's
   loading, or that it didn't come, when a click asks again, so none is written
-  over unseen; what scrolls ends 12 px
+  over unseen; with Birthdays on (`people_plus`' `birthdays`, off by
+  default) the birthday this account wrote of them shows by the local note,
+  which their menu's Birthday writes and the plug-in's settings list
+  (`birthdays.rs`; kept in `discord-birthdays.json`, read with the bookmarks' shelf, and not
+  written before it was); its reminder is a timer to
+  the next one's nine o'clock, shown once a day (`Shelf::birthdays_due`), and
+  App Lock, Do Not Disturb, Focus Mode, Stream Proof, Quiet Hours and a shared
+  screen put it off; what scrolls ends 12 px
   over the card's edge, as on the floating card, so nothing runs into its
   round corners), and its tabs on the
   right: Board, Activity (with recent activity), Wishlist (`profile/wishlist.rs`:

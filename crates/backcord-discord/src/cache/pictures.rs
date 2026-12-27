@@ -51,6 +51,12 @@ pub fn media_usage() -> MediaUsage {
     media().map(|media| media.usage()).unwrap_or_default()
 }
 
+/// What kinds of pictures are kept, reading each one's start: slow, so never
+/// on the window's thread.
+pub fn media_kinds() -> MediaKinds {
+    media().map(|media| media.kinds()).unwrap_or_default()
+}
+
 /// The bytes the kept pictures and previews may take together.
 pub fn media_budget() -> u64 {
     media().map_or(DEFAULT_MEDIA_BUDGET, |media| media.budget())

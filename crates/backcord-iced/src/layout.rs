@@ -31,13 +31,22 @@ pub(crate) use backcord_core::layout_file::bytes_on_disk;
 use backcord_core::layout_file::{LAST, NOTED};
 
 mod disk;
+mod microphone_noise;
 mod voice;
 
+#[cfg(test)]
+pub(crate) use disk::store_says;
 pub use disk::{
     Recovered, finish_last, finish_notes, flush, flush_all, forget, keep_lock, on_unsaved, store,
     store_in, store_now, sysplus_hold, sysplus_unheld, take_recovered,
 };
-pub(crate) use disk::{carry_held, held_back, seal_kept, snapshot, take_old_names};
+pub(crate) use disk::{
+    SEALED, any_sealed, carry_held, held_back, open_private, reads, reopen, seal_kept, snapshot,
+    take_old_names,
+};
+#[cfg(test)]
+pub(crate) use microphone_noise::follow as follow_microphone_noise;
+pub(crate) use microphone_noise::microphone_noise_sync;
 pub use voice::{ChosenSound, InputMode, InputProfile, RankedDevice, SoundPreset, Voice};
 
 /// A voice channel to join again, and whose.
@@ -142,6 +151,9 @@ pub struct Layout {
     pub first_guide: Option<String>,
     pub theme: Option<String>,
     pub custom_themes: Vec<Custom>,
+    /// The theme each server has of its own (`server_themes.rs`), by server
+    /// id, the theme's id.
+    pub server_themes: BTreeMap<String, String>,
     /// The rail's open folders, by folder id.
     pub open_folders: BTreeSet<String>,
     /// Each server's collapsed categories, by server id: a Discord category
@@ -238,6 +250,9 @@ pub struct Layout {
     /// The window's size, its place and whether it was maximized, for the
     /// next start.
     pub placement: Option<Placement>,
+    /// Where the videos popped out and Picture in Picture were left, on
+    /// Windows; see [`crate::video_windows`].
+    pub video_windows: Option<crate::video_windows::Places>,
     /// Each server's channel last open, by server id, which a click on the
     /// server opens again.
     pub channels: HashMap<String, String>,
@@ -542,6 +557,9 @@ pub struct Prefs {
     /// pages come with a short move (`motion::set_menus`), and tooltips
     /// with Phoenix animations; on unless set.
     pub menu_motion: Option<bool>,
+    /// Themes' "Animation speed", by its place in `motion::Speed::ALL`;
+    /// Normal unless set.
+    pub motion_speed: Option<u8>,
     /// Themes' "Match Windows' light or dark" (`system_theme.rs`): whether
     /// it's on, whether Windows was dark as last seen, and the light and
     /// the dark theme last left for the other, by id.
@@ -571,6 +589,9 @@ pub struct Prefs {
     /// opened last in the taskbar's menu (`jump_list.rs`), there unless
     /// turned off.
     pub list_space: Option<u8>,
+    /// Accessibility's Bigger click areas (`widgets::near`): 0 off, 1 for
+    /// fingers, 2 for the mouse too; off unless chosen.
+    pub touch_areas: Option<u8>,
     pub notice_time: Option<u8>,
     pub speak_notifications: bool,
     /// Accessibility's Read new messages to a screen reader
@@ -579,6 +600,9 @@ pub struct Prefs {
     pub taskbar_places: Option<bool>,
     /// Detailed Logs: BACKCORD's own debug lines in its log.
     pub detailed_logs: Option<bool>,
+    /// Smaller pictures on disk: PNG previews in chats come compressed; off
+    /// unless turned on.
+    pub smaller_previews: Option<bool>,
     /// Themes' Flaming buttons: the call dock's and the account's buttons
     /// in pixel-art fire (`widgets::flames`); off unless set.
     pub flaming_buttons: Option<bool>,
@@ -1186,6 +1210,9 @@ pub struct Prefs {
     /// switch, and the settings of those with some.
     pub custom_commands_on: Option<bool>,
     pub custom_commands: Option<String>,
+    /// Blanks in Saved Replies: Custom Commands' `{named}` blanks are filled
+    /// before they go.
+    pub reply_blanks: Option<bool>,
     pub more_commands: Option<bool>,
     pub auto_vaporwave: Option<bool>,
     pub signature_on: Option<bool>,
@@ -1252,6 +1279,10 @@ pub struct Prefs {
     pub voice_alerts: Option<bool>,
     pub voice_alerts_friends: Option<bool>,
     pub voice_alert_people: Option<String>,
+    /// Voice Alerts tells of its people only as they're all in voice: in
+    /// one channel, or anywhere.
+    pub voice_alerts_together: Option<bool>,
+    pub voice_alerts_anywhere: Option<bool>,
     pub anti_mod: Option<bool>,
     pub typing_alerts: Option<bool>,
     pub typing_alert_names: Option<String>,
@@ -1559,6 +1590,9 @@ pub struct Prefs {
     /// The version that installed a newer one here, by its tag, for Go back
     /// one version (`updates/go_back.rs`).
     pub ran_before: Option<String>,
+    /// The programs Try another BACKCORD ran, the one the person had first
+    /// (`updates/other.rs`).
+    pub compared_programs: Vec<crate::updates::Compared>,
     /// The message and server plug-ins (`settings/pages/server_plugins.rs`).
     pub auto_jump_to_message: Option<bool>,
     pub dead_members: Option<bool>,
@@ -1768,6 +1802,12 @@ impl Layout {
             Action::HideNameplates(!self.prefs.nameplates.unwrap_or(true)),
             Action::AntiDisconnect(self.prefs.anti_disconnect.unwrap_or(false)),
             Action::AutoUnmute(self.prefs.auto_unmute.unwrap_or(false)),
+            Action::ModUndo(backcord_core::application::ModUndoInput::On(
+                crate::settings::channel_extras_page::is_on(
+                    &self.prefs,
+                    crate::settings::channel_extras_page::ChannelExtras::ModUndo,
+                ),
+            )),
             Action::AutoVoiceStatus(crate::settings::auto_voice_status(&self.prefs)),
             Action::AntiGroupCall(self.prefs.anti_group_call.unwrap_or(false)),
             Action::HideMessageLinks(!self.prefs.message_link_previews.unwrap_or(true)),

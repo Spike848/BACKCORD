@@ -30,7 +30,7 @@ pub use names::{Names, SavedNames, Tag, is_official, known_bot};
 pub use notices::{NAMED, Named, Notice, PollClosed, PollWinner, Reader, votes_text};
 pub use pictures::{
     Attachment, PREVIEW_HEIGHT, PREVIEW_WIDTH, Sensitive, Shown, VIEW_HEIGHT, VIEW_WIDTH,
-    picture_scale, set_picture_scale, set_unlock_embeds,
+    picture_scale, set_picture_scale, set_smaller_previews, set_unlock_embeds,
 };
 pub use text::{
     CustomEmoji, LanguageWords, Mention, MentionTarget, TimestampFormat, colors, custom_emoji,
@@ -45,6 +45,7 @@ pub(crate) use pictures::{
     IS_SPOILER, alt_text, animated, fitted, placeholder, plays_as_video, scaled_url, shown_url,
     unlock_embeds, unlocked_media, viewed_url,
 };
+pub(crate) use text::hide_spoilers;
 use text::{
     NAME_MARKS, Part, emoji_tag, escape_markdown, escape_marks, in_language, keep_image_links,
     push_text, read_tags, timestamp_tag,

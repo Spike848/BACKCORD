@@ -602,6 +602,85 @@ fn seal(root: &Path, layout: &mut serde_json::Value) {
     }
 }
 
+/// Opens the person's own words in `layout`, of `root`, and leaves out and
+/// tells those that don't open ([`kept_secrets::open_private`]).
+#[cfg(not(test))]
+pub(crate) fn open_private(
+    _root: &Path,
+    layout: &mut serde_json::Map<String, serde_json::Value>,
+) -> Vec<(String, String)> {
+    kept_secrets::open_private(layout)
+}
+
+#[cfg(test)]
+pub(crate) fn open_private(
+    root: &Path,
+    layout: &mut serde_json::Map<String, serde_json::Value>,
+) -> Vec<(String, String)> {
+    kept_secrets::open_private_by(store_said(root).flatten().as_ref(), layout)
+}
+
+/// What's said when something isn't written over as it doesn't read
+/// ([`reads`]).
+pub(crate) const SEALED: &str =
+    "What's kept there can't be opened on this PC now, so it isn't written over.";
+
+/// Whether what `root`'s settings keep under `name` reads, so that it may be
+/// written over, opened where it stands if it can be by now
+/// ([`kept_secrets::reads`]): asked before any of the person's words, or a list
+/// of secrets, is changed.
+#[cfg(not(test))]
+pub(crate) fn reads(_root: &Path, name: &str, kept: Option<&mut String>) -> bool {
+    kept_secrets::reads(name, kept)
+}
+
+#[cfg(test)]
+pub(crate) fn reads(root: &Path, name: &str, kept: Option<&mut String>) -> bool {
+    kept_secrets::reads_by(|| store_said(root).flatten(), name, kept)
+}
+
+/// Every map of `prefs` that whoever edits asks [`reads`] of.
+fn each_sealed(prefs: &mut Prefs, mut act: impl FnMut(&str, &mut String)) {
+    let notes = prefs.notes_by_room.iter_mut();
+    let maps = [
+        &mut prefs.mt1_text,
+        &mut prefs.ms1_text,
+        &mut prefs.mq7_text,
+        &mut prefs.mq11_text,
+        &mut prefs.mr5_text,
+    ];
+    for (name, text) in notes.chain(maps.into_iter().flatten()) {
+        if kept_secrets::is_sealed(text) {
+            act(name, text);
+        }
+    }
+}
+
+/// Whether any of them is still sealed, as it is when the key wasn't there as
+/// BACKCORD started.
+pub(crate) fn any_sealed(prefs: &mut Prefs) -> bool {
+    let mut any = false;
+    each_sealed(prefs, |_, _| any = true);
+    any
+}
+
+/// Opens those of them that open now, once the key came; the file has them
+/// sealed, as it should.
+pub(crate) fn reopen(root: &Path, prefs: &mut Prefs) {
+    each_sealed(prefs, |name, text| {
+        reads(root, name, Some(text));
+    });
+}
+
+/// What the credential store of `root` says from now on, for a test.
+#[cfg(test)]
+pub(crate) fn store_says(root: &Path, key: Option<[u8; 32]>) {
+    STORES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(root.to_owned(), key);
+}
+
 /// `bytes`, `root`'s layout to be written, with its keys `held` as the file
 /// has them now, or left out: whole, as a list's secrets have no name to be
 /// told apart by. None while the file can't be read.

@@ -22,11 +22,13 @@ pub(crate) mod appearance;
 pub mod backup;
 pub mod colour_themes;
 mod events;
+pub(crate) mod from_picture;
 pub mod keybinds;
 mod pages;
 mod search;
 #[cfg(test)]
 pub use search::{index, laid_out, met};
+pub(crate) mod share_theme;
 mod theme_parts;
 mod theme_preview;
 mod theme_reads;
@@ -92,6 +94,8 @@ pub use pages::timed_messages;
 pub use pages::tool_plugins::{self, Job as ToolJob, run_job as run_tool_job};
 #[cfg(test)]
 pub use pages::trust;
+#[cfg(test)]
+pub use pages::usage;
 pub(crate) use pages::{People, listed_person, mark_person, notify_menus, notify_rules, quiet_now};
 pub(crate) use pages::{Tweak, auto_theme, auto_theme_due, clean_name, within_minutes};
 pub use pages::{
@@ -103,6 +107,8 @@ pub use pages::{
 };
 pub use pages::{apply_server_plugins, server_plugins};
 pub use pages::{ignored_activities, music_presence};
+#[cfg(test)]
+pub use pages::{sound_maker, sound_pack};
 macro_rules! batch_pages {
     ([$($batch:ident $page:ident [$($work:ident)?] $dialog:ident $on:ident $text:ident,)*]) => {
         // Each batch of plug-ins' page (`plugin_batches.rs`).
@@ -173,6 +179,19 @@ pub fn mic_testing(settings: &Settings) -> bool {
                 .is_some_and(backcord_core::noise_trial::Trial::busy))
 }
 
+/// Whether a sound is being recorded for a preset.
+pub fn sound_recording(settings: &Settings) -> bool {
+    settings
+        .sound_maker
+        .as_ref()
+        .is_some_and(pages::sound_maker::Maker::recording)
+}
+
+/// A beat while one is, for its shape and its end.
+pub fn sound_beat() -> Message {
+    pages::sound_maker::beat()
+}
+
 /// Whether the camera Voice & video tries is still opening.
 pub fn camera_opening(settings: &Settings) -> bool {
     settings
@@ -183,7 +202,6 @@ pub fn camera_opening(settings: &Settings) -> bool {
 }
 
 /// What a theme editor's change sends.
-#[cfg(test)]
 pub fn appearance_event(event: ThemeEvent) -> Message {
     Message::Settings(Event::Theme(event))
 }
@@ -653,6 +671,8 @@ const GROUPS: [(&str, &[Section]); 6] = [
 pub enum Drop {
     Microphone,
     Speaker,
+    /// The soundboard's own speakers.
+    SoundboardSpeaker,
     Camera,
     Entrance,
     Start,
@@ -702,6 +722,8 @@ pub struct Settings {
     pub copied: bool,
     /// Updates' Go back one version: its question while it's asked.
     pub going_back: crate::updates::GoingBack,
+    /// Its Try another BACKCORD: the program picked, and how it went.
+    pub trying: crate::updates::Trying,
     /// Appearance's theme editor while it's open, and the theme as edited,
     /// which the window shows meanwhile.
     pub editor: Option<Editor>,
@@ -712,6 +734,11 @@ pub struct Settings {
     pub neon_hex: Option<(bool, String)>,
     /// How the last theme import or export went, under the themes.
     pub theme_note: Option<String>,
+    /// From a picture's or Share's ways open under Themes' buttons.
+    pub theme_ways: Option<appearance::Ways>,
+    /// The last ask for a theme from a file or the clipboard, by its number
+    /// (`Settings::new_ask`): what another brings comes too late.
+    pub theme_ask: u64,
     /// Advanced's Settings Backup: how the last export or import went, and
     /// a backup read, waiting for Apply.
     pub backup: backup::State,
@@ -749,10 +776,14 @@ pub struct Settings {
     pub page_reset: Option<Section>,
     /// Advanced's Storage: what was counted, and what's asked about.
     pub storage: pages::storage::State,
+    /// Performance's Memory and the times the window stopped answering.
+    pub usage: pages::usage::State,
     /// What Keybinds' list of keyboard shortcuts is searched for.
     pub shortcut_search: String,
     /// Why the last file chosen for a sound wasn't taken.
     pub sound_note: Option<String>,
+    /// The sound being made for one of BACKCORD's, under its row.
+    pub sound_maker: Option<pages::sound_maker::Maker>,
     /// The keybind being recorded, and the keys pressed so far.
     pub record: Option<keybinds::Recording>,
     /// How many people blocked the Discord page lists, and its search.
@@ -768,6 +799,8 @@ pub struct Settings {
     pub status_draft: String,
     /// Text Replace's fields for a new rule and its test.
     pub composing: pages::ComposingDrafts,
+    /// Custom Commands' list: the saved reply open to be written.
+    saved_replies: pages::SavedReplies,
     /// Extra Features: the feature whose settings' dialog is open.
     extra: Option<pages::Extra>,
     /// What I Remember You kept, while its dialog is open; none while it's
@@ -1058,6 +1091,17 @@ pub enum Event {
     FriendsPicked(Option<Vec<String>>),
     SoundPadStop,
     SoundPicked(usize, Option<Result<crate::layout::ChosenSound, String>>),
+    /// One the sound maker saved, for the sound at a place, in the preset
+    /// (its place and name) that played at the click.
+    SoundMade(
+        usize,
+        Option<(usize, String)>,
+        Result<crate::layout::ChosenSound, String>,
+    ),
+    /// A sound made on the grid or from the microphone.
+    SoundMaker(pages::sound_maker::Event),
+    /// A sound preset as one file, to share.
+    SoundPack(pages::sound_pack::Event),
     /// My Account's and the Discord page's buttons.
     Account(pages::AccountEvent),
     /// My Account's security, Devices, and their dialogs.
@@ -1082,6 +1126,8 @@ pub enum Event {
     ResetPage(Section),
     /// Something done in Advanced's Storage.
     Storage(pages::storage::Event),
+    /// Something done in Performance's Memory, or its hangs read.
+    Usage(pages::usage::Event),
     /// Keybinds' search of the keyboard shortcuts, as typed.
     ShortcutSearch(String),
     /// Advanced's Restart BACKCORD, after the GPU setting changed.
@@ -1249,10 +1295,12 @@ impl Event {
     /// though Settings closed meanwhile, or were never open.
     pub fn outlives(&self) -> bool {
         match self {
-            Self::VideoDownloaded(_) | Self::FriendsWritten(_) => true,
+            Self::VideoDownloaded(_) | Self::FriendsWritten(_) | Self::SoundMade(..) => true,
             Self::GifsExported(done) => done.is_some(),
             Self::GifsImported(done) => done.is_some(),
             Self::SoundPicked(_, picked) => picked.is_some(),
+            Self::SoundPack(pages::sound_pack::Event::Exported(done)) => done.is_some(),
+            Self::SoundPack(pages::sound_pack::Event::Imported(read)) => read.is_some(),
             Self::AppIconPicked(picked) => picked.is_some(),
             Self::StreamPreviewPicked(path)
             | Self::VirtualCameraPicked(path)

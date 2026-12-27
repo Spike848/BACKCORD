@@ -21,6 +21,8 @@ pub enum MessagePick {
     /// Those of them that can be forwarded, together, in order.
     Forward,
     CopyText,
+    /// What differs between two of them (`message_changes.rs`).
+    Compare,
     CopyLinks,
     /// This account's own of them, of those it may delete.
     DeleteOwn,
@@ -211,6 +213,13 @@ fn open_menu(
             )
         });
     }
+    if crate::message_changes::comparable(app, messages) {
+        rows.push(MenuRow::new(
+            act(MessagePick::Compare),
+            backcord_iced_kit::i18n::tr("Compare"),
+            Icon::TextSelect,
+        ));
+    }
     if messages
         .iter()
         .any(|message| app.client.state().message_link(&message.item).is_some())
@@ -280,6 +289,10 @@ pub fn choose(app: &mut App, pick: MessagePick) -> Task<Message> {
                 .collect::<Vec<_>>()
                 .join("\n");
             Task::batch([iced::clipboard::write(text), focus])
+        }
+        MessagePick::Compare => {
+            crate::message_changes::compare(app, &messages);
+            focus
         }
         MessagePick::CopyLinks => {
             let state = app.client.state();

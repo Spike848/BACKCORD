@@ -36,7 +36,7 @@ pub(super) fn captured_again(
     let camera = matches!(current, Source::Camera(_));
     resized
         || (paced && camera)
-        || (cursor && !portal && !camera && !matches!(current, Source::File(_)))
+        || (cursor && !portal && !camera && !matches!(current, Source::File(_) | Source::Board))
 }
 
 /// Whether a shared file's picture due `at` goes out at `fps` a second at
@@ -90,9 +90,16 @@ pub(super) fn test_pattern(
             width as i32,
             height as i32,
         );
-        sink.frame(&mut picture, Instant::now())?;
+        sink.whole_frame(&mut picture, Instant::now())?;
         // Colour bars are all it shares.
-        let _switch = sink.check(report)?;
+        if sink.check(report)?.is_some() {
+            sink.switched();
+            report(Report::Shares {
+                board: false,
+                another: false,
+                done: sink.done(),
+            });
+        }
         frame += 1;
     }
     Ok(())
@@ -163,6 +170,12 @@ struct Captured {
     /// When a camera last gave a picture, or has to by; none for the rest,
     /// which give none while nothing moves.
     pictured: Option<Instant>,
+    /// The last frame of a screen or window, while viewers may see a part
+    /// of it ([`Control::View`]).
+    kept: Option<Kept>,
+    /// The last frame while the stream is paused and this is about to take
+    /// another's place, where it can't be asked for one ([`portal_picks`]).
+    waited: Option<I420Buffer>,
 }
 
 /// How long a camera shared may give no picture, once it filmed.
@@ -180,6 +193,40 @@ impl Captured {
                 .get_or_insert_with(|| "Your camera stopped giving pictures.".into());
         }
     }
+
+    /// Sends the last frame kept again as viewers are moved to another part
+    /// of it: a screen where nothing moves gives no other.
+    fn turn(&mut self, sink: &Mutex<Sink>) {
+        let Some(mut kept) = self.kept.take() else {
+            return;
+        };
+        let mut sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        sink.heed();
+        let now = Instant::now();
+        if let Some(view) = sink.showing.turned(now) {
+            let mut picture = kept.picture(view);
+            match sink.frame(&mut picture, now) {
+                Ok(()) => self.size = Some((picture.width(), picture.height())),
+                Err(error) => self.failed = Some(format!("{error:#}")),
+            }
+            self.hidden = sink.keeps(&picture).then_some(picture);
+        }
+        // Let go of once they're back to the whole.
+        self.kept = sink.showing.viewing(now).then_some(kept);
+    }
+}
+
+/// What was asked for in place of `current` couldn't be shared: it goes on.
+fn stays(sink: &Mutex<Sink>, current: &Source, report: &mut dyn FnMut(Report)) {
+    let mut sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // A board begun for it goes.
+    sink.showing.shares(current);
+    sink.switched();
+    report(Report::Shares {
+        board: *current == Source::Board,
+        another: false,
+        done: sink.done(),
+    });
 }
 
 pub(super) fn capture_screen(
@@ -205,7 +252,17 @@ pub(super) fn capture_screen(
     let mut reported = None;
     while next_frame(started, frame, fps, stop) {
         run_glib();
-        capture.capture_frame();
+        // Paused, a screen isn't even captured once its size is known; what
+        // the portal gives is kept instead, as it can't be asked for anew.
+        let known = capture.seen().size.is_some();
+        let paused = sink
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .showing
+            .paused();
+        if !paused || !known || portal_picks() {
+            capture.capture_frame();
+        }
         if let Some((next, _)) = &mut switching {
             next.capture_frame();
         }
@@ -218,6 +275,7 @@ pub(super) fn capture_screen(
         }
         let mut seen = capture.seen();
         seen.look();
+        seen.turn(&sink);
         if seen.hidden.is_some() {
             // In this order, as the capturer takes them.
             sink.lock()
@@ -249,15 +307,29 @@ pub(super) fn capture_screen(
                 tracing::info!(failure, "sharing the same screen or window");
                 drop(seen);
                 switching = None;
+                stays(&sink, &current, report);
             } else if seen.size.is_some() {
                 drop(seen);
                 let (next, source) = switching.take().expect("switching");
                 capture = next;
+                let another = source != current;
+                let waited = capture.seen().waited.take();
                 // Discord shows what's shared now, and hears its sound.
                 let mut sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 sink.sound_of(&source);
                 current = source;
-                if sink.streaming {
+                if another {
+                    // Paused, what goes out first is of what's shared now.
+                    sink.showing.held = waited;
+                    sink.taken_over();
+                }
+                sink.switched();
+                report(Report::Shares {
+                    board: current == Source::Board,
+                    another,
+                    done: sink.done(),
+                });
+                if another && sink.streaming {
                     sink.preview_due = Some(Instant::now());
                 }
             }
@@ -312,10 +384,13 @@ pub(super) fn capture_screen(
                 Err(error) if matches!(current, Source::Camera(_)) && capture._camera.is_none() => {
                     return Err(error);
                 }
-                Err(error) => tracing::warn!(
-                    error = format!("{error:#}"),
-                    "sharing the same screen or window"
-                ),
+                Err(error) => {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "sharing the same screen or window"
+                    );
+                    stays(&sink, &current, report);
+                }
             }
         }
     }
@@ -351,6 +426,9 @@ impl crate::video::Source for OnDisk {
     }
 }
 
+/// Where the whiteboard's frames go, and the size they fit in.
+type BoardPlace = (Arc<Mutex<Sink>>, (u32, u32));
+
 /// A capturer sending a screen's, window's or camera's frames to the sink.
 struct Capture {
     /// A screen's or window's, which gives a frame when asked.
@@ -359,6 +437,8 @@ struct Capture {
     _camera: Option<crate::camera::Camera>,
     /// A video file's, which plays on its own thread.
     _file: Option<FilePlayer>,
+    /// The whiteboard's place, and the size its frames fit in.
+    board: Option<BoardPlace>,
     captured: Arc<Mutex<Captured>>,
 }
 
@@ -394,6 +474,9 @@ impl Capture {
             .cursor;
         if let Source::Camera(id) = &source {
             return Self::camera(id, sink, max_width, max_height);
+        }
+        if source == Source::Board {
+            return Ok(Self::board(sink, (max_width, max_height)));
         }
         if let Source::File(path) = &source {
             return Self::file(path, sink, max_width, max_height, from);
@@ -439,12 +522,40 @@ impl Capture {
                 Ok(frame) if frame.width() < 2 || frame.height() < 2 => {}
                 Ok(frame) => {
                     let captured = Instant::now();
+                    let view = {
+                        let mut sink = into.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        sink.heed();
+                        sink.showing.take_view(captured)
+                    };
+                    // At the whole nothing is copied, but where no other
+                    // frame can be asked for.
+                    let near = view.is_some_and(|view| view != View::WHOLE);
+                    if !near && !portal {
+                        seen.kept = None;
+                    } else if view.is_some() {
+                        let size = (frame.width() as u32, frame.height() as u32);
+                        let most = (max_width, max_height);
+                        seen.kept.get_or_insert_default().take(
+                            frame.data(),
+                            frame.stride(),
+                            size,
+                            most,
+                        );
+                    }
                     let mut picture = backcord_discord::timing::time("convert", || {
-                        picture_sent(&frame, max_width, max_height, &mut scratch)
+                        let part = view.filter(|view| *view != View::WHOLE);
+                        match (part, seen.kept.as_mut()) {
+                            (Some(view), Some(kept)) => kept.picture(view),
+                            _ => picture_sent(&frame, max_width, max_height, &mut scratch),
+                        }
                     });
                     let (taken, kept) = {
                         let mut sink = into.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         let taken = sink.frame(&mut picture, captured);
+                        if portal && sink.showing.waits() {
+                            let (width, height) = (picture.width(), picture.height());
+                            seen.waited = Some(picture.scale(width as i32, height as i32));
+                        }
                         (taken, sink.keeps(&picture))
                     };
                     match taken {
@@ -465,6 +576,7 @@ impl Capture {
             capturer: Some(capturer),
             _camera: None,
             _file: None,
+            board: None,
             captured,
         })
     }
@@ -508,14 +620,14 @@ impl Capture {
                 let taken = if fitted == size {
                     into.lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .frame(picture, captured)
+                        .whole_frame(picture, captured)
                 } else {
                     let mut scaled = backcord_discord::timing::time("convert", || {
                         picture.scale(fitted.0 as i32, fitted.1 as i32)
                     });
                     into.lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .frame(&mut scaled, captured)
+                        .whole_frame(&mut scaled, captured)
                 };
                 let mut seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 match taken {
@@ -531,6 +643,7 @@ impl Capture {
             capturer: None,
             _camera: Some(camera),
             _file: None,
+            board: None,
             captured,
         })
     }
@@ -670,7 +783,7 @@ impl Capture {
                                 let taken = into
                                     .lock()
                                     .unwrap_or_else(|poisoned| poisoned.into_inner())
-                                    .frame(&mut picture, Instant::now());
+                                    .whole_frame(&mut picture, Instant::now());
                                 let mut seen =
                                     seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                                 match taken {
@@ -754,15 +867,45 @@ impl Capture {
                 stop,
                 thread: Some(thread),
             }),
+            board: None,
             captured,
         })
     }
 
-    /// Asks a screen's or window's capturer for a frame; a camera sends its
-    /// own.
+    /// The whiteboard, its frames fitting `most`.
+    fn board(sink: &Arc<Mutex<Sink>>, most: (u32, u32)) -> Self {
+        sink.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .showing
+            .start_board();
+        Self {
+            capturer: None,
+            _camera: None,
+            _file: None,
+            board: Some((sink.clone(), most)),
+            captured: Arc::default(),
+        }
+    }
+
+    /// Asks a screen's or window's capturer for a frame, or the whiteboard
+    /// for one if it changed; a camera sends its own.
     fn capture_frame(&mut self) {
         if let Some(capturer) = &mut self.capturer {
             capturer.capture_frame();
+        }
+        let Some((sink, most)) = &self.board else {
+            return;
+        };
+        // In this order, as the capturer takes them.
+        let mut seen = self.seen();
+        let mut sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match sink.board_frame(*most, seen.size.is_none()) {
+            Some(Ok(picture)) => {
+                seen.size = Some((picture.width(), picture.height()));
+                seen.hidden = sink.keeps(&picture).then_some(picture);
+            }
+            Some(Err(error)) => seen.failed = Some(format!("{error:#}")),
+            None => {}
         }
     }
 
@@ -801,7 +944,7 @@ fn copy_planes(frame: &crate::picture::I420<'_>, picture: &mut I420Buffer) {
 /// Puts `rgba`, a picture of `picture`'s size, into it in the colours of a
 /// stream of its height. `rgba` is spent: BT.709's has its red and blue
 /// swapped on the way.
-fn rgba_sent(rgba: &mut [u8], picture: &mut I420Buffer) {
+pub(super) fn rgba_sent(rgba: &mut [u8], picture: &mut I420Buffer) {
     let (width, height) = (picture.width(), picture.height());
     let strides = picture.strides();
     let (y, u, v) = picture.data_mut();

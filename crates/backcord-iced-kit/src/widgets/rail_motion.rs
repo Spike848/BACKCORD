@@ -101,7 +101,7 @@ impl Pace {
             *spring = Spring::at(to);
             return false;
         }
-        let (rate, damping) = (self.rate, self.damping);
+        let (rate, damping) = (self.rate / super::motion::times(), self.damping);
         let away = spring.value - to;
         let fades = (-damping * rate * since).exp();
         if damping >= 1.0 {

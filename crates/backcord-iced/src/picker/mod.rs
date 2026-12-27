@@ -13,6 +13,7 @@
 //! sight alone, as it's told them.
 
 mod emoji;
+pub mod gif_tags;
 mod gifs;
 pub mod kit;
 mod stickers;
@@ -129,6 +130,13 @@ pub enum Event {
     NewCollection,
     DeleteCollection(usize),
     Collect(usize),
+    /// The favourites in no collection; a collection's name put in the
+    /// search field to change it, and kept or left as it was; and the list
+    /// of collections, ticked, for the tile's GIF.
+    Untagged,
+    RenameCollection(usize),
+    NameCollection(bool),
+    Tags(usize),
 }
 
 /// The expression picker's own width, and its height, as Discord's; its
@@ -406,6 +414,8 @@ impl Picker {
                 }
                 Task::none()
             }
+            // The field is writing a collection's name.
+            Event::Step(_) if self.renames_tag() => Task::none(),
             // From one of its controls any arrow goes to the first tile in
             // view while none is chosen.
             Event::Step(_) if by_key && self.keyed.is_none() => self.step(kit::Way::Down, cx),
@@ -493,58 +503,14 @@ impl Picker {
                 cx.touch();
                 Task::none()
             }
-            Event::Collection(at) => {
-                if let Some(tab) = &mut self.gifs {
-                    tab.collection = at;
-                    if at.is_some() {
-                        tab.last_collection = at;
-                    }
-                }
-                self.built = 0;
-                cx.touch();
-                self.scroll_grid(0.0)
-            }
-            Event::NewCollection => {
-                let named = self.field.text().trim().to_owned();
-                let collections = &mut cx.layout.prefs.gif_collections;
-                let name = if named.is_empty() {
-                    format!(
-                        "{} {}",
-                        backcord_iced_kit::i18n::tr("Collection"),
-                        collections.len() + 1
-                    )
-                } else {
-                    named
-                };
-                if collections.len() < 30 && !collections.iter().any(|(kept, _)| *kept == name) {
-                    collections.push((name, Vec::new()));
-                    let at = collections.len() - 1;
-                    let kept = collections.clone();
-                    cx.keep("gif_collections", kept);
-                    if let Some(tab) = &mut self.gifs {
-                        tab.collection = Some(at);
-                        tab.last_collection = Some(at);
-                    }
-                }
-                self.built = 0;
-                cx.touch();
-                self.scroll_grid(0.0)
-            }
-            Event::DeleteCollection(at) => {
-                let collections = &mut cx.layout.prefs.gif_collections;
-                if at < collections.len() {
-                    collections.remove(at);
-                }
-                let kept = collections.clone();
-                cx.keep("gif_collections", kept);
-                if let Some(tab) = &mut self.gifs {
-                    tab.collection = None;
-                    tab.last_collection = None;
-                }
-                self.built = 0;
-                cx.touch();
-                self.scroll_grid(0.0)
-            }
+            Event::Collection(at) => self.tag_choose(at, cx),
+            Event::Untagged => self.tag_none(cx),
+            Event::NewCollection => self.tag_new(cx),
+            Event::RenameCollection(at) => self.tag_rename(at, cx),
+            Event::NameCollection(save) => self.tag_named(save, cx),
+            Event::DeleteCollection(at) => self.tag_delete(at, cx),
+            // The root's, whose menu the list of tags is.
+            Event::Tags(_) => Task::none(),
             Event::Collect(index) => {
                 self.gif_collect(index, cx);
                 self.built = 0;
@@ -938,7 +904,10 @@ pub fn picker_event(app: &mut App, event: Event) -> Task<Message> {
     // Enter picks the tile the arrows chose, as a click on it would.
     let event = match event {
         Event::Field(field::Event::Send) => {
-            match app.win.picker.get().and_then(|picker| picker.keyed) {
+            // While a collection is renamed, Enter keeps its name.
+            let picker = app.win.picker.get();
+            let picker = picker.filter(|picker| !picker.renames_tag());
+            match picker.and_then(|picker| picker.keyed) {
                 Some(index) => Event::Pick(index),
                 None => event,
             }
@@ -950,6 +919,9 @@ pub fn picker_event(app: &mut App, event: Event) -> Task<Message> {
         && let Some(staged) = crate::chat_extras::stage_sticker(app, index)
     {
         return staged;
+    }
+    if let Event::Tags(index) = event {
+        return gif_tags::open_menu(app, index);
     }
     let room = picker_room(app);
     let mut cx = cx!(app);

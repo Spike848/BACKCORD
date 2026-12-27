@@ -8,7 +8,7 @@ use std::f32::consts::TAU;
 pub const RATE: u32 = 48_000;
 
 /// Interleaved stereo from mono samples, -1 to 1.
-fn stereo(mono: &[f32]) -> Vec<i16> {
+pub(crate) fn stereo(mono: &[f32]) -> Vec<i16> {
     mono.iter()
         .flat_map(|sample| {
             let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;

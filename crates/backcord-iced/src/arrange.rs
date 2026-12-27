@@ -319,6 +319,11 @@ fn start_arranging(app: &mut App, place: usize, grab: f32) -> Task<Message> {
         }
         return Task::none();
     }
+    // Where it would land is worked out from the list, which must be the
+    // server's.
+    if crate::own_order::refuses_move(app) {
+        return app.sync();
+    }
     let Some(row) = app
         .sidebar
         .places

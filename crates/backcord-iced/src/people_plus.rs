@@ -26,6 +26,7 @@ pub fn menu_label(look: LocalLook) -> &'static str {
         LocalLook::Banner => "Local banner",
         LocalLook::Disguise => "Disguise",
         LocalLook::Tags => "Friend tags",
+        LocalLook::Birthday => "Birthday",
     })
 }
 
@@ -60,6 +61,13 @@ pub fn prompt(look: LocalLook, name: &str) -> (String, String, &'static str, &'s
                 "Your own tags, separated by commas, such as school, gaming. In the quick switcher, & and a tag finds everyone with it. Leave it empty to remove them.",
             ),
             tr("Tags"),
+        ),
+        LocalLook::Birthday => (
+            t(format!("Birthday of {name}")),
+            tr(
+                "The day, then the month, and the year if you know it: 04/05 or 04/05/1998. Kept only on this PC: Discord isn't told. Leave it empty to remove it.",
+            ),
+            tr("DD/MM/YYYY"),
         ),
     };
     (title, text.to_owned(), field, tr("Save"), false)
@@ -273,6 +281,7 @@ mod tests {
             LocalLook::Banner,
             LocalLook::Disguise,
             LocalLook::Tags,
+            LocalLook::Birthday,
         ];
         let mut labels: Vec<_> = looks.map(menu_label).to_vec();
         labels.sort_unstable();

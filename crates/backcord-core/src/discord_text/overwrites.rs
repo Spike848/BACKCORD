@@ -67,6 +67,18 @@ pub(super) fn command(
     None
 }
 
+/// Overwrites as the Discord service takes them.
+pub(super) fn overwrites(list: &[ChannelOverwrite]) -> Vec<Overwrite> {
+    list.iter()
+        .map(|overwrite| Overwrite {
+            id: overwrite.id.clone(),
+            member: overwrite.member,
+            allow: overwrite.allow,
+            deny: overwrite.deny,
+        })
+        .collect()
+}
+
 /// Has Discord make a change to a channel's overwrites, as Discord's client
 /// sends it.
 async fn change_overwrites(
@@ -74,16 +86,6 @@ async fn change_overwrites(
     channel: &str,
     change: OverwriteChange,
 ) -> anyhow::Result<()> {
-    let overwrites = |list: &[ChannelOverwrite]| -> Vec<Overwrite> {
-        list.iter()
-            .map(|overwrite| Overwrite {
-                id: overwrite.id.clone(),
-                member: overwrite.member,
-                allow: overwrite.allow,
-                deny: overwrite.deny,
-            })
-            .collect()
-    };
     match change {
         OverwriteChange::Put(list) => {
             let list = overwrites(&list);

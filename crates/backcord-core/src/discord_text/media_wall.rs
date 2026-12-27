@@ -1,19 +1,46 @@
 //! The media wall's pages: Discord's search for a conversation's files,
 //! with the addresses of the small copies its tiles show. None is
-//! downloaded here: the window asks for those near its view.
+//! downloaded here: the window asks for those near its view. A person's
+//! links come from `wall_links.rs`.
 
 use super::{commands::NOT_DISCORD, render::hits_in, *};
 use crate::chat::{VIEW_PICTURE, WALL_TILE, WallFound, WallItem, wall_thumb};
 
+/// The wall's search on its way, if any: another takes its place, and it
+/// stops with the wall or the account.
+#[derive(Default)]
+pub(super) struct Looking(Option<JoinHandle<()>>);
+
+impl Looking {
+    /// Follows `task` instead of the one before, which stops.
+    pub(super) fn follow(&mut self, task: Option<JoinHandle<()>>) {
+        self.stop();
+        self.0 = task;
+    }
+
+    pub(super) fn stop(&mut self) {
+        if let Some(task) = self.0.take() {
+            task.abort();
+        }
+    }
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 /// Looks for the files `query` finds in `place`, a DM or a server, from the
-/// `offset`th message; [`Event::MediaWall`] says what came.
+/// `offset`th message; [`Event::MediaWall`] says what came. Returns the task
+/// that looks, if there's Discord to ask.
 pub(super) fn look(
     discord: Result<&Discord, &str>,
     place: String,
     query: String,
     offset: u32,
     events: &UnboundedSender<Event>,
-) {
+) -> Option<JoinHandle<()>> {
     let scope = discord::parse_room(&place)
         .map(|(guild, channel)| (guild.to_owned(), Some(channel.to_owned())))
         .or_else(|| discord::parse_server(&place).map(|guild| (guild.to_owned(), None)));
@@ -30,11 +57,11 @@ pub(super) fn look(
         (Ok(discord), Some(scope)) => (discord.clone(), scope),
         (discord, _) => {
             let _ = events.send(found(Err(discord.err().unwrap_or(NOT_DISCORD).into())));
-            return;
+            return None;
         }
     };
     let events = events.clone();
-    tokio::spawn(async move {
+    Some(tokio::spawn(async move {
         let indexing = || {
             let _ = events.send(found(Ok(WallFound::Indexing { again: true })));
         };
@@ -50,6 +77,7 @@ pub(super) fn look(
             .await;
         let result = match searched {
             Ok(backcord_discord::service::Searched::Found(page)) => {
+                let links = super::wall_links::asked(&query);
                 let me = discord.snapshots().borrow().user_id.clone();
                 let hits = hits_in(&discord, &guild, &page.messages, &page.threads);
                 let items = page
@@ -58,7 +86,11 @@ pub(super) fn look(
                     .zip(hits)
                     .flat_map(|(message, hit)| {
                         let own = me.as_deref() == Some(message.author_id.as_str());
-                        items_of(message, hit, own)
+                        if links {
+                            super::wall_links::links_of(message, hit, own)
+                        } else {
+                            items_of(message, hit, own)
+                        }
                     })
                     .collect();
                 Ok(WallFound::Page {
@@ -79,7 +111,7 @@ pub(super) fn look(
             }
         };
         let _ = events.send(found(result));
-    });
+    }))
 }
 
 /// The files of a message found, `hit` being how it shows: only what the
@@ -111,8 +143,9 @@ fn items_of(message: &Message, hit: SearchHit, own: bool) -> Vec<WallItem> {
     let SearchHit {
         room,
         message: shown,
-        ..
+        thread,
     } = hit;
+    let above = thread.and_then(|(_, channel)| channel);
     let kept = Arc::new(ChatMessage {
         id: shown.id,
         item: shown.item,
@@ -136,6 +169,8 @@ fn items_of(message: &Message, hit: SearchHit, own: bool) -> Vec<WallItem> {
             index,
             thumb,
             view,
+            link: None,
+            above: above.clone(),
         })
         .collect()
 }
@@ -143,6 +178,34 @@ fn items_of(message: &Message, hit: SearchHit, own: bool) -> Vec<WallItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A search left behind asks Discord no more, however long it waits.
+    #[tokio::test]
+    async fn a_new_search_or_closing_the_wall_stops_the_one_before() {
+        use tokio::sync::oneshot::{channel, error::TryRecvError};
+        // Each holds its sender for as long as it goes on.
+        let search = || {
+            let (alive, gone) = channel::<()>();
+            let task = tokio::spawn(async move {
+                let _alive = alive;
+                std::future::pending::<()>().await;
+            });
+            (Some(task), gone)
+        };
+        let mut looking = Looking::default();
+        let (task, first) = search();
+        looking.follow(task);
+        let (task, mut second) = search();
+        looking.follow(task);
+        assert!(first.await.is_err(), "replaced");
+        assert_eq!(second.try_recv(), Err(TryRecvError::Empty), "goes on");
+        looking.stop();
+        assert!(second.await.is_err(), "the wall closed");
+        let (task, third) = search();
+        looking.follow(task);
+        drop(looking);
+        assert!(third.await.is_err(), "the account left");
+    }
 
     #[test]
     fn a_messages_files_become_tiles_without_the_rest_of_it() {

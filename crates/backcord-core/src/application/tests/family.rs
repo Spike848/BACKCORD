@@ -154,6 +154,7 @@ fn a_shared_screen_never_has_the_code() {
             frames,
             viewers: vec![],
             blurred: false,
+            showing: Default::default(),
         }),
         ..Default::default()
     }));

@@ -549,6 +549,8 @@ async fn connected(
                             Err(_) => state.error = Some("Could not switch speakers. Refresh devices and choose another.".into()),
                         }
                     }
+                    // For Discord's soundboard, in the next call there.
+                    Some(command @ Command::SoundboardSpeaker(_)) => Chosen::choose(remembered, state, command),
                     Some(Command::Camera(id)) => {
                         if state.camera_phase != CameraPhase::Off && let Some(filming) = &mut filming {
                             opening = Some(Box::pin(filming.open(Some(&id), state.camera_quality)));
@@ -592,7 +594,7 @@ async fn connected(
                         state.quality = quality;
                         Chosen::change(remembered, |kept| kept.quality = quality);
                     }
-                    Some(Command::StopLive | Command::BlurStream(_) | Command::ReceiveLimit(_) | Command::SwitchLive | Command::Watch(_) | Command::StopWatching(_) | Command::Soundboard(_) | Command::PreviewSound(_) | Command::FavoriteSound(..) | Command::React(_) | Command::LeaveStale | Command::Announce | Command::Clip(_) | Command::ClipLength(_)) => {}
+                    Some(Command::StopLive | Command::BlurStream(_) | Command::PauseStream(_) | Command::StreamView(_) | Command::Board(_) | Command::StreamInk(_) | Command::ReceiveLimit(_) | Command::SwitchLive | Command::Watch(_) | Command::StopWatching(_) | Command::Soundboard(_) | Command::PreviewSound(_) | Command::FavoriteSound(..) | Command::React(_) | Command::LeaveStale | Command::Announce | Command::Clip(_) | Command::ClipLength(_)) => {}
                 },
                 result = camera::opened(&mut opening) => {
                     opening = None;

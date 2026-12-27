@@ -213,7 +213,9 @@ fn the_report_holds_what_it_should_and_no_more() {
     }
     // No log is no error.
     let none = tempfile::tempdir().unwrap();
-    assert!(make(none.path(), &facts).contains("none in the log"));
+    let quiet = make(none.path(), &facts);
+    assert!(quiet.contains("none in the log"));
+    assert!(quiet.contains("Times the window stopped answering\nnone kept"));
 }
 
 /// The list holds words alone, once each: no name, number or address slips

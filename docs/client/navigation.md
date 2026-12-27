@@ -106,6 +106,60 @@ folders (a folder left with none of its servers goes). What these place
 (`Local::placed`) neither drags nor takes a drop, so Discord's order
 never moves for them.
 
+Two more leave servers out of the rail for a while (`place_tools.rs`,
+`pages/place_tools_page.rs`, kept by key in `ms1_on` and `ms1_text`, both
+off unless turned on). Workspaces (`workspaces`) puts three small buttons
+under the DM home, Games, Work and Friends until renamed: a click shows only
+that one's servers, a click on the one shown shows them all, a right click
+opens its dialog, which names them and fills them; a server's menu does too
+(Workspaces). One with none of this account's servers opens the dialog
+instead. A button whose servers have mentions out of sight is in the accent,
+their count in its tip; the one shown counts those in no workspace. A server
+joined while one shows goes into it. Server Hours (`server_hours`) hides a
+server from a time until another on the days ticked, from its menu (Hide at
+Certain Hours); hours past midnight are the day's they start on. One timer
+sleeps until the next change, an hour at most, and looks again as the
+computer wakes (`place_tools::subscription`), none without hours. Neither leaves out the open server or the one with this account's
+call, nor mutes anything; Quick Switcher finds them all, and Ctrl+Alt+Up and
+Down pass over them. Only the rows change (`Out::leaves`): the core keeps
+Discord's whole order and a drop names the server it goes before, so a drag
+moves none of those left out.
+
+Two more order the list beside the rail, kept in the same maps and off
+unless turned on. My Channel Order (`channel_order`, `own_order.rs`) gives a
+server's channels and categories an order of one's own, never sent to
+Discord. Its row in the server's menu starts arranging (`own_order::Mode`):
+the list shows the categories and channels alone, without people, threads,
+pins or banner, under a line that says only you see it, with Done and Back to
+the Server's Order, which Undo takes back. Any row drags, on the springs of
+the DMs (`sidebar/own_order.rs`, `dm_motion.rs`): the others make room as it
+goes, into the gap whose middle is nearest (`own_order::aim`), a category's
+channels go into its heading while it's held, and Escape, or out of the list,
+puts it back. Voice and text channels mix, and a channel may go under another
+category: the line then says where it is on the server, its row there and its
+menu (Put Back in Its Category) too. Its permissions, muting and real category
+stay the server's: only the list is told otherwise (`Placed`), and Alt+Up and
+Down follow the list. Nobody can be dragged into voice while arranging, and
+no real move starts then. With an order kept, a drag that would move a channel
+on Discord is refused with the reason, as where it lands is worked out from
+the list. What's kept, under `order:` and the server's id, is ids alone: the
+categories once one was moved, the channels of the categories touched, and
+those put elsewhere. All else follows the server: a new channel goes after the
+one before it there, one deleted is dropped, and one put in a category since
+deleted goes back to its own. An order that lists what the server's does is
+forgotten, so real moves work again.
+
+Quiet Chats Folder (`quiet_chats`, `quiet_chats.rs`) ends the DMs with a
+folder, Muted and quiet, folded until clicked, of those that are muted or had
+no message for 30, 90 (at first) or 180 days; one nobody wrote in counts from
+when it was made (`Application::dms_quiet_since`). Pinned DMs, those in a
+folder and those with a call stay out, and the open one shows even while it's
+folded. It's worked out as the list is made, and again on another day, with no
+timer: nothing is written in the DM folders, closed or left. Its heading
+counts them and their mentions, takes no drop, and a right click on it opens
+its settings. A DM dragged out of it goes into a folder or the pins as any
+other.
+
 The sidebar's right edge and the member list's left are each a kit
 `Splitter` laid over the panel's edge (`app/view.rs`, `members.rs`): a drag
 sets `sidebar_width` or `members_width` in the layout, within the panel's
@@ -125,7 +179,13 @@ and empties as the rail goes elsewhere),
 Friends, Requests and the Shop (rows 38 px tall, in the navigation greys;
 the Shop's screen, `shop.rs`, has the Orbs, a search, Discord's filters and
 order, and the products by category as cards previewed on the account's
-own avatar or name, priced or Owned: [the Shop](../discord/shop.md)), "Direct
+own avatar or name, priced or Owned: [the Shop](../discord/shop.md)), with
+All Events on (`tweaks`' `all_events`, off by default) that page's row
+(`all_events.rs`: every server's scheduled events, those under way first,
+then by day; a search, All, Interested and Happening now; only the rows in
+view are drawn, and opening it asks nothing of Discord; a click opens the
+event's server's Events dialog; Save as calendar file writes those shown as
+one ICS file; the command palette opens it with the row off too), "Direct
 Messages" and each DM with its person's
 presence, the voice channel they're in (a click goes to it, in its
 server) and what they're up to; a Discord DM's row, under the pointer or
@@ -274,6 +334,33 @@ account to those picked. Nothing limits how many: whether someone is picked,
 and where a crowd may go, take one pass over them (`Picks` and `Ways` in the
 core's `picks.rs`), and only the rows in view, and the one dragged, are
 built.
+Move People (`crowd.rs`, over the core's `application/crowd.rs`), in a voice
+channel's menu and that of several in voice, for who may move members there,
+moves each to a channel of their own. It's about that channel, every voice
+channel of the server or those picked, and has three tabs. By role takes those who
+hold any of the roles ticked, @everyone's being everyone; whose roles
+BACKCORD hasn't learned are counted and stay, and Discord isn't asked. Teams
+deals everyone by chance, one each in turn, so sizes differ by one at most,
+in as many teams, or teams as large, as chosen, each to one of the channels
+there are; Shuffle again deals anew. Saved places keeps who sits where under a
+name, up to 20 for a server, and puts them back; a rename and a second click
+on Delete change them. Under each tab is who would go where, each row a click to
+leave them or not (the first 100 named, the rest counted), who the channel is
+closed to, who isn't in voice, which channels are gone and which would pass
+their limit. This account goes only with Move me too, and nobody goes before
+Move, which sends them all as one job, as a drag does (`Action::MoveEach`).
+Bring them back later, off until ticked, sets a time to bring those moved, or
+everyone in the channels used by then, to one channel. A banner counts the
+minutes, with Bring back now, +5 min and Cancel. It's one sleep until the
+time, with a wake a minute before it, and one a minute only while the window
+shows (`crowd::subscription`). Only those Discord moved come back, once the
+job has ended: not whom it refused or Stop left where they were, nor a
+channel's everyone where nobody went. When it comes, the permission and the
+channel are looked at again, and a notice says why nobody goes; then, over a
+minute late, or when the computer slept as it came, or offline, the banner
+stays and asks instead, unless the channel is gone. It's kept in memory alone: signing out,
+another account or BACKCORD's end ends it, and a window that closes to no tray
+says so at the first press of its close button.
 Nothing floats over the list for channels with something new out of view:
 Alt+Shift+Up and Down open the next unread one, with Ctrl the next mention.
 The list stays where it's scrolled as any drag starts and ends: what's

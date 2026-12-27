@@ -83,6 +83,7 @@ where
                 pictures_at: None,
                 whole: true,
                 pictures: false,
+                presented: false,
                 preedit: None,
                 ime_state: None,
             },
@@ -95,6 +96,12 @@ where
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// BACKCORD: whether there are windows and none has shown a frame yet.
+    pub fn is_opening(&self) -> bool {
+        !self.is_empty()
+            && self.entries.values().all(|window| !window.presented)
     }
 
     pub fn is_idle(&self) -> bool {
@@ -183,6 +190,8 @@ where
     whole: bool,
     /// BACKCORD: its pictures asked for its next redraw.
     pictures: bool,
+    /// BACKCORD: a frame of it was handed to the screen, or tried to be.
+    pub presented: bool,
     preedit: Option<Preedit<P::Renderer>>,
     ime_state: Option<(Rectangle, input_method::Purpose)>,
 }

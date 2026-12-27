@@ -1163,6 +1163,23 @@ Someone's menu in a voice channel has Mute Soundboard beside Mute (see
 play from then on stay silent here. Discord's client keeps it locally, and
 so does BACKCORD, in its layout.
 
+### The soundboard's own speakers
+
+Under the volume, Soundboard plays on (Same as calls unless chosen) sends the
+soundboard's sounds, and only those, to other speakers than the call's: what
+others and this account play, previews, and SoundPad's and Soundboard
+Everywhere's sounds as heard here. It's kept in `devices.json` as
+`soundboard_speaker`. The call then mixes the sounds in a frame of their own
+(`discord_audio/sound_output.rs`) for a second output, opened as a sound plays
+and closed 2 s after the last; meanwhile the sound waits, and the volumes, the
+stop buttons, deafening and Force Mono work as in the call's mix. Room mode's
+reverb isn't on them. Speakers that aren't connected, that go away mid-sound or
+that don't open within 2 s leave the sounds to the call's; the next sound tries
+again ones that weren't there or went, while ones only slow play the sounds from
+when they've opened, and stay open. One output opens at a time: others chosen
+meanwhile wait for it. The echo canceller is fed the call's speakers alone, so a
+microphone near the others can pick the sounds up, which the note says.
+
 ### Soundboard volume and entrance sounds
 
 Settings, Voice & Video, has Discord's soundboard volume, a slider from 0%
@@ -1428,6 +1445,24 @@ To hear the processing, run a recording through it: raw mono 16-bit 48 kHz in
 `BACKCORD_NOISE_LIMIT` limits it in dB. `BACKCORD_AUDIO_FAR`, in the same
 format and as long, is what the speakers played, for echo cancellation;
 `BACKCORD_AUDIO_ECHOED` then gets the microphone with only echo cancelled.
+
+### Each microphone's own noise settings
+
+Each microphone keeps its own noise settings, a switch of Voice & Video's
+Advanced mode that's off unless turned on, keeps the input profile, the
+noise suppression and its strength, echo reduction, studio mode and the
+gate's sensitivity apart for each microphone used
+(`layout/microphone_noise.rs`). As another microphone comes into use, chosen
+by hand or taken as it's plugged in, those in force are put by for the one
+left and those it last had come back, in the call going on too; one never used
+before starts with those in force. The settings in force stay under their usual
+keys; `microphone_noise` lists the others', 16 at most, the one in use first. A
+microphone is known by its id, or by its name once the system gives it another,
+unless settings are kept under that id already: two of one name are two. A chat
+window that holds the call takes the settings too, and leaves writing them to
+the main window; the system's default counts as one of its own. Volume, pitch, width and panning
+stay the same for all. Turned off, the settings in force stay for every
+microphone; Reset Voice Settings empties the list.
 
 ## Anti-Disconnect and Follow
 

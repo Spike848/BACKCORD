@@ -27,6 +27,8 @@
 pub(crate) mod copies;
 #[cfg(test)]
 mod every_setting;
+#[cfg(test)]
+mod old_backups;
 pub(super) mod rules;
 
 use std::{
@@ -69,6 +71,7 @@ pub const LEFT_OUT: &[&str] = &[
     // The conversation Side by Side keeps beside the open one.
     "split_chat_room",
     "placement",
+    "video_windows",
     "channels",
     "reactions",
     "sticker_uses",
@@ -80,12 +83,15 @@ pub const LEFT_OUT: &[&str] = &[
     // This computer's microphones and speakers, by their ids.
     "microphone_order",
     "speaker_order",
+    "microphone_noise",
     "stage_welcomed",
     "skipped_update",
     "dismissed_update",
     "announced_update",
     // The version this computer ran before.
     "ran_before",
+    // Programs on this computer, which a file must not choose.
+    "compared_programs",
     // When Auto Delete was last turned on or off here.
     "auto_delete_since",
     "auto_bump_last",
@@ -382,6 +388,35 @@ fn current(root: &Path) -> std::io::Result<Map<String, Value>> {
     })
 }
 
+/// A settings file's keys, and those left out of it as they don't open here,
+/// each by its map's key and its own.
+type OpenLayout = (Map<String, Value>, Vec<(String, String)>);
+
+/// [`current`] with the words sealed only for being the person's own as they
+/// read, for a file that may open on another computer; and those that don't
+/// open now, left out of it, each by its map's key and its own.
+fn current_open(root: &Path) -> std::io::Result<OpenLayout> {
+    let mut layout = current(root)?;
+    let closed = layout::open_private(root, &mut layout);
+    Ok((layout, closed))
+}
+
+/// What `closed` leaves out of a backup, by the names of what keeps it.
+fn missing_from(closed: &[(String, String)]) -> Vec<String> {
+    let names: BTreeSet<String> = closed
+        .iter()
+        // What a backup never has isn't missing from one.
+        .filter(|(key, inner)| {
+            setting(key) && !(rules::family(key) && rules::rule(key, Some(inner)) == Rule::Here)
+        })
+        .map(|(key, inner)| match rules::plugin_name(key, inner) {
+            Some(plugin) => tr(plugin).to_owned(),
+            None => setting_name(key),
+        })
+        .collect();
+    names.into_iter().collect()
+}
+
 /// The settings a backup of `layout` holds.
 fn settings_of(layout: Map<String, Value>) -> Map<String, Value> {
     layout
@@ -430,7 +465,13 @@ fn sound_files(settings: &Map<String, Value>) -> Vec<String> {
 
 /// The backup of the data folder `root`'s settings, as the file has it.
 pub fn export(root: &Path) -> std::io::Result<Value> {
-    let layout = current(root)?;
+    export_telling(root).map(|(backup, _)| backup)
+}
+
+/// [`export`], and what it's without, as it can't be opened now
+/// ([`missing_from`]).
+fn export_telling(root: &Path) -> std::io::Result<(Value, Vec<String>)> {
+    let (layout, closed) = current_open(root)?;
     let mut pictures = Map::new();
     for (key, _) in PICTURES {
         let picture = copies::picture(root, &layout, key).and_then(|path| {
@@ -455,35 +496,41 @@ pub fn export(root: &Path) -> std::io::Result<Value> {
             Some((file, Value::String(backdrop::base64(&bytes))))
         })
         .collect();
-    Ok(json!({
+    let backup = json!({
         "format": FORMAT,
         "version": VERSION,
         "app": crate::build().version,
         "settings": settings,
         "pictures": pictures,
         "sounds": sounds,
-    }))
+    });
+    Ok((backup, missing_from(&closed)))
 }
 
 /// Writes the backup of `root`'s settings to `path`: whole beside it, then
-/// in its place, so a full disk doesn't take the backup that was there.
-pub fn export_to(root: &Path, path: &Path) -> std::io::Result<()> {
+/// in its place, so a full disk doesn't take the backup that was there. Tells
+/// what it's without ([`missing_from`]).
+pub fn export_to(root: &Path, path: &Path) -> std::io::Result<Vec<String>> {
     let mut beside = path.as_os_str().to_owned();
     beside.push(".tmp");
     let beside = std::path::PathBuf::from(beside);
-    let written = write_backup(root, &beside).and_then(|()| std::fs::rename(&beside, path));
+    let written = write_backup(root, &beside).and_then(|missing| {
+        std::fs::rename(&beside, path)?;
+        Ok(missing)
+    });
     if written.is_err() {
         std::fs::remove_file(&beside).ok();
     }
     written
 }
 
-fn write_backup(root: &Path, path: &Path) -> std::io::Result<()> {
-    let backup = export(root)?;
+fn write_backup(root: &Path, path: &Path) -> std::io::Result<Vec<String>> {
+    let (backup, missing) = export_telling(root)?;
     let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
     serde_json::to_writer_pretty(&mut file, &backup).map_err(std::io::Error::other)?;
     // Dropped instead, a full disk's error on its last part would be lost.
-    std::io::Write::flush(&mut file)
+    std::io::Write::flush(&mut file)?;
+    Ok(missing)
 }
 
 /// A setting a restore changes: its name, as it is and as it would be.
@@ -536,6 +583,8 @@ pub struct Restore {
     pub changes: Vec<Change>,
     /// What changes only if chosen, by name.
     pub asked: Vec<Asked>,
+    /// The file's settings this version doesn't know or can't read, by name.
+    pub unread: Vec<String>,
 }
 
 /// The values of the map of plugins `key` in `layout` that `rule` holds
@@ -652,11 +701,15 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
     let Some(given) = file.get("settings").and_then(Value::as_object) else {
         return Err(not_one());
     };
-    let here = current(root).map_err(|error| error.to_string())?;
+    let (here, _) = current_open(root).map_err(|error| error.to_string())?;
     let mut settings = Map::new();
     let mut asked = BTreeMap::new();
+    let mut unread = Vec::new();
     for (key, value) in given {
         if !setting(key) {
+            if !LEFT_OUT.contains(&key.as_str()) && !secret(key) && !known(key) {
+                unread.push(setting_name(key));
+            }
             continue;
         }
         if rules::family(key) {
@@ -665,6 +718,7 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
             for (inner, value) in given.iter().filter_map(Value::as_object).flatten() {
                 let one = Map::from_iter([(inner.clone(), value.clone())]);
                 if !reads(key, &Value::Object(one)) {
+                    unread.push(inner_name(key, inner));
                     continue;
                 }
                 if rules::rule(key, Some(inner)) == Rule::Ask {
@@ -685,6 +739,7 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
             continue;
         }
         if !reads(key, value) {
+            unread.push(setting_name(key));
             continue;
         }
         let Some(mut value) = cleaned(key, value.clone()) else {
@@ -818,6 +873,7 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
         sounds,
         changes,
         asked: asked.into_values().collect(),
+        unread,
     })
 }
 
@@ -832,10 +888,13 @@ fn picture(item: &Value) -> Option<Picture> {
 
 /// Restores `restore` in the data folder `root`, with those of its
 /// [`Restore::asked`] whose places are `chosen`: the files first, then
-/// `layout.json`, written at once, keeping the secrets it has now.
+/// `layout.json`, written at once, keeping the secrets it has now, and the
+/// person's own words that don't open now where the file has none: neither
+/// this nor the list of changes could tell them.
 pub fn apply(root: &Path, restore: &Restore, chosen: &BTreeSet<usize>) -> Result<(), String> {
     // Before anything is written: unread, nothing changes.
     let here = current(root).map_err(|error| error.to_string())?;
+    let closed = layout::open_private(root, &mut here.clone());
     if !restore.sounds.is_empty() {
         let folder = root.join(backcord_core::sounds::FOLDER);
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
@@ -899,6 +958,13 @@ pub fn apply(root: &Path, restore: &Restore, chosen: &BTreeSet<usize>) -> Result
                 _ => layout::forget(root, key),
             }
         }
+        let after = layout::snapshot(root).unwrap_or_default();
+        for (key, inner) in &closed {
+            let sealed = here.get(key).and_then(|map| map.get(inner));
+            if let Some(sealed) = sealed.filter(|_| after[key.as_str()].get(inner).is_none()) {
+                layout::store_in(root, key, inner, sealed);
+            }
+        }
     });
     // Said now: the restart that follows would only show the old settings.
     if !layout::flush(root) {
@@ -919,6 +985,20 @@ fn setting_name(key: &str) -> String {
         .next()
         .map(|first| first.to_uppercase().chain(letters).collect())
         .unwrap_or_default()
+}
+
+/// The names of settings on one line, the first few of many. A file someone
+/// else made may have any.
+fn names_of(settings: &[String]) -> String {
+    const MOST: usize = 10;
+    let first = settings.iter().take(MOST);
+    let mut names: Vec<String> = first
+        .map(|name| shown(Some(&Value::String(name.clone()))))
+        .collect();
+    if settings.len() > MOST {
+        names.push("…".to_owned());
+    }
+    names.join(", ")
 }
 
 /// A setting's value as the list of changes shows it, cut short.
@@ -983,6 +1063,10 @@ pub struct State {
     pub asked: Option<(copies::Kept, copies::Why)>,
     /// One is being put back.
     pub restoring: bool,
+    /// They're being opened to see that they can be.
+    pub checking: bool,
+    /// What was found in each, once they were.
+    pub checks: copies::Checks,
 }
 
 /// What's done in Settings Backup.
@@ -1000,6 +1084,9 @@ pub enum Event {
     Cancel,
     /// The copies kept here, listed.
     Listed(Vec<copies::Kept>),
+    /// Each copy opened to see that it can be, then what was found.
+    Check,
+    Checked(copies::Checks),
     /// A copy to put back, asked first (none: not after all).
     Ask(Option<(copies::Kept, copies::Why)>),
     /// The copy asked about put back, then how that went.
@@ -1060,6 +1147,16 @@ impl super::Settings {
             }
             Event::Cancel => self.backup.restore = None,
             Event::Listed(copies) => self.backup.copies = copies,
+            Event::Check => {
+                if !std::mem::replace(&mut self.backup.checking, true) {
+                    self.backup.checks.clear();
+                    return check_task(root);
+                }
+            }
+            Event::Checked(checks) => {
+                self.backup.checking = false;
+                self.backup.checks = checks;
+            }
             Event::Ask(asked) => {
                 self.backup.note = None;
                 self.backup.asked = asked.filter(|_| !self.backup.restoring);
@@ -1094,6 +1191,44 @@ pub(super) fn list_task(root: std::path::PathBuf) -> iced::Task<crate::app::Mess
     )
 }
 
+/// Opens the copies kept in `root`, off the window's thread.
+fn check_task(root: std::path::PathBuf) -> iced::Task<crate::app::Message> {
+    iced::Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || copies::check_all(&root))
+                .await
+                .unwrap_or_default()
+        },
+        |checks| message(Event::Checked(checks)),
+    )
+}
+
+/// What was found in a copy, on a line under it.
+fn found(checked: &Result<copies::Checked, String>) -> String {
+    let checked = match checked {
+        Ok(checked) => checked,
+        Err(why) => return why.clone(),
+    };
+    let mut said = vec![t(format!("Opens: {} settings", checked.settings))];
+    if !checked.unread.is_empty() {
+        let names = names_of(&checked.unread);
+        said.push(format!("{}: {names}", tr("Not read any more")));
+    }
+    if checked.missing > 0 {
+        said.push(t(format!(
+            "{} pictures or sounds are missing",
+            checked.missing
+        )));
+    }
+    if checked.locked > 0 {
+        said.push(t(format!(
+            "{} private texts don't open on this PC now: a restore leaves yours",
+            checked.locked
+        )));
+    }
+    said.join(" · ")
+}
+
 /// Puts a copy back, off the window's thread.
 fn restore_task(
     root: std::path::PathBuf,
@@ -1108,6 +1243,18 @@ fn restore_task(
         },
         |done| message(Event::Restored(done)),
     )
+}
+
+/// What's said of a backup written to `path`, without `missing`.
+fn exported(path: &Path, missing: &[String]) -> String {
+    let mut said = format!("{} {}", tr("Settings exported to"), path.display());
+    if !missing.is_empty() {
+        said.push_str(". ");
+        said.push_str(tr("Not in it, as this PC can't open them now"));
+        said.push_str(": ");
+        said.push_str(&names_of(missing));
+    }
+    said
 }
 
 /// Asks where to save the backup, and writes it there.
@@ -1128,7 +1275,7 @@ fn export_task(root: std::path::PathBuf) -> iced::Task<crate::app::Message> {
             .await
             .unwrap_or_else(|error| Err(error.to_string()));
             Some(match written {
-                Ok(()) => format!("{} {}", tr("Settings exported to"), path.display()),
+                Ok(missing) => exported(&path, &missing),
                 Err(error) => format!("{}: {error}", tr("Could not export the settings")),
             })
         },
@@ -1200,6 +1347,17 @@ fn copies_view<'a>(
             .small()
             .into()]));
     }
+    if !state.copies.is_empty() {
+        let label = if state.checking {
+            tr("Checking the copies…")
+        } else {
+            tr("Check the copies")
+        };
+        let checks = press(Event::Check).filter(|_| !state.checking);
+        parts.push(form::buttons([action(theme, label, Kind::Plain, checks)
+            .small()
+            .into()]));
+    }
     // Before the list, so it's seen whichever copy was picked.
     if let Some((kept, _)) = state.asked {
         parts.push(
@@ -1231,10 +1389,17 @@ fn copies_view<'a>(
     }
     for kept in &state.copies {
         let asks = press(Event::Ask(Some((*kept, copies::Why::Restore))));
-        parts.push(form::beside(
+        let mut said = iced::widget::column![
             text(format!("{} · {}", kept.when(), tr(kept.why.words())))
                 .size(14)
-                .color(theme.text),
+                .color(theme.text)
+        ]
+        .spacing(2);
+        if let Some((_, checked)) = state.checks.iter().find(|(of, _)| of == kept) {
+            said = said.push(text(found(checked)).size(14).color(theme.muted));
+        }
+        parts.push(form::beside(
+            said,
             action(theme, tr("Restore"), Kind::Plain, asks).small(),
         ));
     }
@@ -1293,6 +1458,11 @@ pub fn view<'a>(
         )
         .small()
         .into();
+        if !restore.unread.is_empty() {
+            let names = names_of(&restore.unread);
+            let words = tr("Left out, as this version doesn't read them");
+            parts.push(form::note(theme, format!("{words}: {names}")));
+        }
         if restore.changes.is_empty() && restore.asked.is_empty() {
             parts.push(form::note(
                 theme,
@@ -1861,6 +2031,53 @@ mod tests {
         assert_eq!(kept["mq11_text"]["totp_keys"], "MINE-3");
         assert_eq!(kept["proxy"], "socks5://me:MINE-4@proxy.example:1080");
         assert_eq!(kept["clips"]["folder"], "/to/clips");
+    }
+
+    /// While the credential store fails, what's sealed doesn't open: the backup
+    /// is without it and says so, and importing it takes none of it away.
+    #[test]
+    fn what_doesnt_open_is_missed_by_name_and_stays_in_an_import() {
+        use backcord_core::backcord_discord::kept_secrets::seal_all;
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let mut here = json!({
+            "zoom": 1.25,
+            "mt1_text": { "words:discord:1:2": "football", "topic:discord:1:2|3": "9|Ann: hi" },
+        });
+        seal_all(&[3; 32], &mut here);
+        here["notes_by_room"] = json!({ "discord:1": here["mt1_text"]["words:discord:1:2"] });
+        layout_in(root, &here);
+        let to = folder.path().join("backup.json");
+        let missing = export_to(root, &to).expect("exported");
+        assert_eq!(
+            missing,
+            [tr("Mute Topics").to_owned(), "Notes by room".into()]
+        );
+        let said = exported(&to, &missing);
+        assert!(said.contains("Not in it") && said.ends_with("Mute Topics, Notes by room"));
+        assert!(!exported(&to, &[]).contains("Not in it"));
+
+        let backup = std::fs::read(&to).expect("the backup");
+        assert!(!String::from_utf8_lossy(&backup).contains("bck-sealed"));
+        let restore = read(root, &backup).expect("read");
+        apply(root, &restore, &BTreeSet::new()).expect("applied");
+        let now = current(root).expect("the settings");
+        assert_eq!(now["mt1_text"], here["mt1_text"]);
+        assert_eq!(now["notes_by_room"], here["notes_by_room"]);
+        // The file's own is taken: it can be read.
+        let mut file: Value = serde_json::from_slice(&backup).expect("JSON");
+        file["settings"]["mt1_text"] = json!({ "words:discord:1:2": "tennis" });
+        let restore = read(root, file.to_string().as_bytes()).expect("read");
+        apply(root, &restore, &BTreeSet::new()).expect("applied");
+        let now = current(root).expect("the settings");
+        assert_eq!(now["mt1_text"]["words:discord:1:2"], "tennis");
+
+        // With the key, nothing is missing.
+        layout::store_says(root, Some([3; 32]));
+        layout_in(root, &json!({ "mt1_text": here["mt1_text"] }));
+        assert!(export_to(root, &to).expect("exported").is_empty());
+        let backup = std::fs::read_to_string(&to).expect("the backup");
+        assert!(backup.contains("football") && !backup.contains("Ann: hi"));
     }
 
     /// Settings that couldn't be read, as while an antivirus holds the file,

@@ -53,7 +53,7 @@ const REACH: f32 = 7.0;
 /// Phoenix's 60 ms, else none, as with Reduce Motion.
 pub fn placeholder_fade() -> Duration {
     if super::motion::phoenix() && !super::motion::reduce_motion() {
-        Duration::from_millis(60)
+        super::motion::lasts(Duration::from_millis(60))
     } else {
         Duration::ZERO
     }
@@ -63,7 +63,7 @@ pub fn placeholder_fade() -> Duration {
 /// none, as with Reduce Motion.
 pub fn glide_time() -> Duration {
     if super::motion::phoenix() && !super::motion::reduce_motion() {
-        Duration::from_millis(200)
+        super::motion::lasts(Duration::from_millis(200))
     } else {
         Duration::ZERO
     }

@@ -18,6 +18,13 @@ fn a_failed_join_shows_the_step_that_failed() {
     );
 }
 
+#[test]
+fn a_paused_stream_has_only_its_still_pictures_preview_uploaded() {
+    assert!(preview_goes(false, false) && preview_goes(false, true));
+    assert!(preview_goes(true, true));
+    assert!(!preview_goes(true, false), "made before the pause");
+}
+
 /// A device let go of while it opens closes once it has, rather than going
 /// on with nobody to stop it; one waited for comes, or says why not.
 #[tokio::test]

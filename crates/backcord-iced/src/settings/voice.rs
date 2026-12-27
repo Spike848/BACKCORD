@@ -369,6 +369,8 @@ pub enum Event {
     FindSensitivity(bool),
     /// The input profile, one of [`InputProfile::ALL`].
     Profile(usize),
+    /// Each microphone keeps its own noise settings.
+    NoisePerMicrophone(bool),
     /// Attenuation's sliders, in percent, and whether they're let go of:
     /// other applications, and the streams watched.
     Attenuation(u32, bool),
@@ -409,6 +411,8 @@ pub enum Event {
     VoiceExpander(u32, bool),
     TalkDelay(u32, bool),
     SoundboardVolume(u32, bool),
+    /// The soundboard's speakers, by their row: the first is the call's.
+    SoundboardSpeaker(usize),
     EntranceServer(usize),
     EntranceScrolled(f32),
     Entrance(Option<String>),
@@ -496,6 +500,7 @@ impl Settings {
     /// deafening the test asked for comes back from the backend later.
     pub fn voice_sync(&mut self, cx: &mut Cx<'_>) {
         self.trial_sync(cx);
+        self.maker_sync(cx);
         // Hardening may stop allowing the microphone while it's open: allowed
         // for a while, or in a call that ended.
         if backcord_core::hardening::mic_refusal(cx.state().voice.active()).is_some() {
@@ -524,6 +529,7 @@ impl Settings {
         self.end_mic_test(cx);
         self.voice.gate = None;
         self.voice.trial = None;
+        self.maker_rest();
         if self.voice.camera.take().is_some() {
             self.voice.tries = self.voice.tries.wrapping_add(1);
         }
@@ -861,6 +867,15 @@ impl Settings {
                 crate::layout::store(&root, "custom_input", voice.custom_input);
                 cx.request(Request::Changed(Shown::Noise));
             }
+            Event::NoisePerMicrophone(on) => {
+                voice.noise_per_microphone = on;
+                crate::layout::store(&root, "noise_per_microphone", on);
+                // Off, what was kept of the others waits for the next time.
+                if on {
+                    voice.own_noise(&cx.client.app.state.voice);
+                    crate::layout::store(&root, "microphone_noise", &voice.microphone_noise);
+                }
+            }
             Event::Attenuation(value, done) => {
                 let percent = value.min(100) as u8;
                 voice.attenuation = (percent > 0).then_some(percent);
@@ -957,6 +972,21 @@ impl Settings {
                 // the slider's curve.
                 let value = self.voice.soundboard.take().unwrap_or(value).min(100);
                 cx.dispatch(Action::SoundboardVolume(value as f32));
+            }
+            Event::SoundboardSpeaker(index) => {
+                self.open = None;
+                let state = &mut cx.client.app.state.voice;
+                // The first row is the call's speakers.
+                let chosen = match index.checked_sub(1) {
+                    None => None,
+                    Some(at) => match state.speakers.get(at) {
+                        Some(device) => Some(device.id.clone()),
+                        // The one chosen that isn't connected stays.
+                        None => return,
+                    },
+                };
+                state.soundboard_speaker.clone_from(&chosen);
+                cx.dispatch(Action::Voice(Command::SoundboardSpeaker(chosen)));
             }
             Event::EntranceServer(index) => {
                 self.voice.entrance_server = index;
@@ -1745,6 +1775,10 @@ impl<'a> Page<'a> {
                 .round()
                 .clamp(0.0, 100.0) as u32
         });
+        let own = state.voice.soundboard_speaker.as_deref();
+        let (mut rows, at) = device_rows(&state.voice.speakers, own);
+        rows.insert(0, backcord_iced_kit::i18n::tr("Same as calls").to_owned());
+        let chosen = Some(own.and(at).map_or(0, |at| at + 1));
         form::group([
             form::heading(theme, backcord_iced_kit::i18n::tr("SOUNDBOARD VOLUME")),
             slider(
@@ -1761,6 +1795,21 @@ impl<'a> Page<'a> {
                 theme,
                 backcord_iced_kit::i18n::tr(
                     "How loud soundboard sounds play in Discord calls, yours and everyone else's. Discord keeps it for all your devices.",
+                ),
+            ),
+            form::heading(theme, backcord_iced_kit::i18n::tr("SOUNDBOARD PLAYS ON")),
+            form::dropdown(
+                rows,
+                chosen,
+                settings.open == Some(Drop::SoundboardSpeaker),
+                Message::Settings(SettingsEvent::Drop(Drop::SoundboardSpeaker)),
+                |index| voice_message(Event::SoundboardSpeaker(index)),
+            )
+            .view(self.cx.look),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "Other speakers for soundboard sounds alone, such as your desk's while the call is in your headphones. If your microphone is near them, the others may hear the sounds again: echo reduction follows only the call's speakers. Speakers that aren't connected leave the sounds to the call's.",
                 ),
             ),
         ])
@@ -1807,6 +1856,27 @@ impl<'a> Page<'a> {
                 },
             ),
         ])];
+        let apart = voice.noise_per_microphone;
+        if advanced {
+            parts.push(
+                switch(
+                    backcord_iced_kit::i18n::tr("Each microphone keeps its own noise settings"),
+                    apart,
+                    Some(voice_message(Event::NoisePerMicrophone(!apart))),
+                )
+                .description(backcord_iced_kit::i18n::tr("Input profile, noise suppression, echo reduction and sensitivity come back as you last left them for the microphone in use, chosen by you or taken as it's plugged in."))
+                .view(self.cx.look),
+            );
+        }
+        let microphone = microphone_name(&self.cx.state.voice);
+        if apart && !microphone.is_empty() {
+            parts.push(form::note(
+                theme,
+                backcord_iced_kit::i18n::t(format!(
+                    "The noise settings here are those of {microphone}."
+                )),
+            ));
+        }
         if advanced {
             parts.push(
             switch(

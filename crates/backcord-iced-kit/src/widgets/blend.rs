@@ -20,7 +20,7 @@ use super::{
     Renderer,
     come::arrivals,
     draw_picture,
-    motion::{draw_time, next_frame, redraw, shown},
+    motion::{draw_time, lasts, next_frame, redraw, shown},
 };
 
 /// How long one takes to become the next.
@@ -88,7 +88,7 @@ impl State {
         });
         if self
             .since
-            .is_some_and(|since| shown(since, now, BLEND) >= 1.0)
+            .is_some_and(|since| shown(since, now, lasts(BLEND)) >= 1.0)
         {
             self.since = None;
             self.before = None;
@@ -102,7 +102,7 @@ impl State {
             .as_ref()
             .filter(|last| (last.who, last.which) == (blend.who, blend.which))
             .and(self.since)
-            .map_or(1.0, |since| shown(since, now, BLEND))
+            .map_or(1.0, |since| shown(since, now, lasts(BLEND)))
     }
 }
 

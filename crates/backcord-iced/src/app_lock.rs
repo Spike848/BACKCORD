@@ -240,6 +240,7 @@ pub fn refuses(message: &Message) -> bool {
                     | Event::TurnOff
             )
         }
+        Message::AlertExtras(event) => crate::alert_extras::asked(event),
         Message::Search(crate::search::Event::Focus { .. })
         | Message::Settings(
             crate::settings::Event::Reopen

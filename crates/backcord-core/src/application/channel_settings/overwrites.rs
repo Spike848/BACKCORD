@@ -79,6 +79,8 @@ pub struct Overwrites {
     asked: Vec<String>,
     pub adding: Option<AddOverwrite>,
     pub confirm: Option<OverwriteConfirm>,
+    /// Copy to Other Channels, while it's open.
+    pub copying: Option<super::CopyRights>,
     /// The change Discord is taking.
     pub pending: Option<OverwriteChange>,
 }
@@ -95,6 +97,7 @@ impl Overwrites {
             asked: vec![],
             adding: None,
             confirm: None,
+            copying: None,
             pending: None,
         }
     }

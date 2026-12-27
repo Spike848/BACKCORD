@@ -19,6 +19,7 @@ pub mod task;
 pub mod user_interface;
 pub mod widget;
 pub mod window;
+pub mod work;
 
 pub use iced_core as core;
 pub use iced_futures as futures;

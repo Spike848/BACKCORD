@@ -711,7 +711,9 @@ this Event and Cancel all Events in this Series.
   Discord's VCALENDAR (`application/event_calendar.rs`). The details are
   what it says and its link; the place is its location, or "Discord:
   {server} server, {channel}"; an event without an end is given an hour.
-  These are local only.
+  In the ICS file a series' skipped dates are `EXDATE`s and its moved ones
+  entries of their own with a `RECURRENCE-ID`. The All Events page writes
+  several events in one file (`events_ics`). These are local only.
 - Invite, for those who may invite to its channel (else the server's, as
   the server's menu picks), opens the invite dialog as "Invite friends to
   event" with "Or, send an event invite link to a friend": its link and

@@ -31,9 +31,10 @@ const fn rgb(red: u8, green: u8, blue: u8) -> Color {
     Color::from_rgb8(red, green, blue)
 }
 
-/// Whether `theme` draws this layout.
+/// Whether `theme`, the window's, draws this layout: under a server's own
+/// theme the chosen one says ([`keep`]).
 pub fn on(theme: &Theme) -> bool {
-    theme.id == ID
+    KEPT.with(Cell::get).unwrap_or(theme.id == ID)
 }
 
 // Whether the theme shown draws this layout, for what's measured without
@@ -41,6 +42,13 @@ pub fn on(theme: &Theme) -> bool {
 // thread's: each window (and test) keeps its own.
 thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static KEPT: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Holds the layout as the theme chosen has it while a server's own theme
+/// shows (`App::take_look`); none lets the theme shown say.
+pub fn keep(layout: Option<bool>) {
+    KEPT.with(|kept| kept.set(layout));
 }
 
 pub fn active() -> bool {

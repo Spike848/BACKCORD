@@ -5,7 +5,8 @@ use super::*;
 
 impl Drop for Sink {
     fn drop(&mut self) {
-        last_clips(&self.controls, &self.clips);
+        let left = self.showing.waiting.drain(..);
+        last_clips(left.chain(self.controls.try_iter()), &self.clips);
     }
 }
 
@@ -53,6 +54,9 @@ pub(super) struct Sink {
     pub(super) blur: bool,
     /// When the blur was asked for, until a frame goes out so.
     pub(super) veil: Option<Instant>,
+    /// What goes out in place of what's filmed: a still picture while the
+    /// stream is paused, or a part of it, larger.
+    pub(super) showing: Showing,
     /// The pointer drawn into the frames captured.
     pub(super) cursor: bool,
     /// [`Sink::cursor`] changed: what's shared is captured again.
@@ -87,8 +91,8 @@ const VEIL_AFTER: Duration = Duration::from_millis(300);
 const SOUND_RETRY: Duration = Duration::from_secs(10);
 
 pub(super) struct Video {
-    sender: StreamSender,
-    encoder: Encoder,
+    pub(super) sender: StreamSender,
+    pub(super) encoder: Encoder,
     /// Other applications' sound, while sharing a screen.
     _sound: Option<stream_audio::Capture>,
     /// The choice of application it hears (`volume::stream_app_turn`).
@@ -195,6 +199,11 @@ impl Sink {
         let Some(picture) = hidden.as_mut() else {
             return;
         };
+        // Paused, what's filmed isn't shown here either.
+        if self.showing.paused() {
+            *hidden = None;
+            return;
+        }
         if self.writer.unseen() {
             return;
         }
@@ -206,7 +215,10 @@ impl Sink {
             if self.blur {
                 self.draw_preview(&mut blurred(picture));
             } else {
+                let view = self.showing.part_drawn();
+                self.showing.over.lay(picture, view, Instant::now());
                 self.draw_preview(picture);
+                self.showing.over.lift(picture);
             }
         }
         if !self.keeps(picture) {
@@ -217,11 +229,12 @@ impl Sink {
     /// Starts or stops the stream's sound as asked. Looked at with each frame
     /// and each check: a minimized window gives no frame, and its sound went
     /// on to who watched after it was turned off.
-    fn follow_sound(&mut self) {
+    pub(super) fn follow_sound(&mut self) {
         // The sound shared or not, as asked while the stream goes on. One
         // that couldn't start is tried again a while later, not every frame.
         let restart = self.video.as_mut().and_then(|video| {
-            let wanted = self.sound && crate::volume::share_stream_sound();
+            let wanted =
+                self.sound && !self.showing.silent() && crate::volume::share_stream_sound();
             let due = video.sound_retry.is_none_or(|at| Instant::now() >= at);
             // Another application chosen: heard anew.
             let turn = crate::volume::stream_app_turn();
@@ -258,17 +271,18 @@ impl Sink {
         y.fill(16);
         u.fill(128);
         v.fill(128);
-        self.frame(&mut black, Instant::now())
+        self.put(&mut black, Instant::now())
     }
 
-    /// Takes a frame at the size it's sent: the preview shows it, scaled
-    /// down to fit, and Discord gets it once the stream has a server.
-    pub(super) fn frame(&mut self, picture: &mut I420Buffer, captured: Instant) -> Result<()> {
+    /// Sends a picture at its size: the preview shows it, scaled down to
+    /// fit, and Discord gets it once the stream has a server.
+    pub(super) fn put(&mut self, picture: &mut I420Buffer, captured: Instant) -> Result<()> {
         self.veil = None;
         // Blurred before the preview and the encoder alike, so what's
-        // hidden never leaves, and the preview shows it hidden.
+        // hidden never leaves, and the preview shows it hidden. A paused
+        // stream's still picture hides nothing.
         let mut hidden;
-        let picture = if self.blur {
+        let picture = if self.blur && !self.showing.paused() {
             hidden = blurred(picture);
             &mut hidden
         } else {
@@ -303,13 +317,16 @@ impl Sink {
                 _ => &mut *picture,
             };
             let colours = Colours::of_stream(height);
-            if thumbnail_due && !is_black(shown) {
+            // The person's own picture goes even black: it takes the place
+            // of what was filmed.
+            if thumbnail_due && (self.showing.paused() || !is_black(shown)) {
                 match thumbnail(shown, colours) {
                     Ok(thumbnail) => self.thumbnail = Some(thumbnail),
                     Err(error) => {
                         tracing::warn!(error = format!("{error:#}"), "could not make a preview");
                     }
                 }
+                self.showing.pictured = Some(Instant::now());
                 self.preview_due = Some(Instant::now() + THUMBNAIL_EVERY);
             }
         }
@@ -484,6 +501,7 @@ impl Sink {
     /// alone, a video file's BACKCORD's own media alone, a screen's every
     /// application's, heard again when that changes.
     pub(super) fn sound_of(&mut self, source: &Source) {
+        self.showing.shares(source);
         let window = match source {
             Source::Window(id) => Some(*id),
             _ => None,
@@ -532,7 +550,14 @@ impl Sink {
     pub(super) fn check_blank(&mut self, report: &mut dyn FnMut(Report)) -> Result<()> {
         let (fps, effort) = (self.fps, self.effort);
         // Nothing else to share: a switch asked for is let go.
-        let _switch = self.check(report)?;
+        if self.check(report)?.is_some() {
+            self.switched();
+            report(Report::Shares {
+                board: false,
+                another: false,
+                done: self.done(),
+            });
+        }
         self.fps = fps;
         self.effort = effort;
         self.requested = None;
@@ -544,7 +569,8 @@ impl Sink {
     /// its connection ended. Gives the source a [`Control::Switch`] asked for.
     pub(super) fn check(&mut self, report: &mut dyn FnMut(Report)) -> Result<Option<Source>> {
         let mut switch = None;
-        while let Ok(control) = self.controls.try_recv() {
+        self.heed();
+        while let Some(control) = self.showing.waiting.pop_front() {
             match control {
                 Control::Send(server) => self.server = Some(server),
                 Control::Switch(source) => switch = Some(source),
@@ -563,10 +589,6 @@ impl Sink {
                     self.recapture |= cursor != self.cursor;
                     self.cursor = cursor;
                 }
-                Control::Blur(on) => {
-                    self.veil = (on && !self.blur).then(Instant::now);
-                    self.blur = on;
-                }
                 // Taken up below.
                 Control::Sound(sound) => sound.apply(),
                 Control::ClipLength(seconds) => self.clips.set_seconds(seconds),
@@ -580,6 +602,8 @@ impl Sink {
         }
         self.follow_sound();
         self.draw_veil()?;
+        self.draw_still()?;
+        self.draw_ink()?;
         for outcome in self.clips.results() {
             report(Report::clipped(outcome));
         }
@@ -608,7 +632,8 @@ impl Sink {
             _ => self.lost = None,
         }
         if let Some(thumbnail) = self.thumbnail.take() {
-            report(Report::Preview { thumbnail });
+            let still = self.showing.paused();
+            report(Report::Preview { thumbnail, still });
         }
         if let Some(video) = self.video.as_mut()
             && self.streaming

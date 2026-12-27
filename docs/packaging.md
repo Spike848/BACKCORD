@@ -338,6 +338,50 @@ among them: they go into the whole ones as BACKCORD closes, which it does to
 go back. A release that changes what a file holds, so that the version before
 can't read it, adds its line to `CHANGES` and here.
 
+### Trying another BACKCORD
+
+About's Try another BACKCORD, shown in a build made by hand too, starts
+another program the person picks in this one's place, to compare the two
+(`crates/backcord-iced/src/updates/other.rs`, `src/other_program.rs`). One at a
+time: a data folder has one BACKCORD.
+
+- **Which one**: the file must carry words every BACKCORD since 1.8.8 has, or
+  it isn't asked about at all. Any file can carry them, and no release says its
+  programs' sums where BACKCORD can read them, so the question, with the whole
+  path, says that nobody knows who made it, and whether Windows marks it as
+  downloaded from the internet. Nothing of it runs before the yes; then
+  `--version` names it and its `--smoke-test` must pass. What an older version
+  doesn't read (`CHANGES`) is known only then, and asked about once more.
+- **The same file**: its SHA-256 is taken as it's looked at, and compared
+  before it's run and right before `main` starts it; on Windows the file is
+  held open meanwhile, so nobody writes, renames or deletes it. Elsewhere it
+  could still change in the instant between the last comparison and the start.
+- **Going**: the settings are copied (Settings Backup's "Before trying
+  another BACKCORD"; the last two stay, and the one from before the first
+  try until the next first one), the window closes, and `main` starts
+  the other with the same arguments and `--data-dir` with this folder, as it
+  would open the portable one beside itself (`Exit::Other`). One
+  that can't be started leaves this one, which starts again. In a call the
+  button says that it leaves it. While an update downloads it waits.
+- **Coming back**: `compared_programs` in `layout.json` (never in a backup or
+  a copy) keeps the programs' paths, versions and SHA-256, the one the
+  person had first. Switch to it goes to the last other one with no question,
+  once its `--smoke-test` passed; if its file changed since, as an update's
+  does, it's looked at and asked about as a new one. An update that renames
+  a program renames it there too. A
+  build from before this has no such button, and the question says to open
+  this program by hand.
+- **Meanwhile** starting at sign-in and links go on naming the program the
+  person had (`other_program::on_trial`), also when the one tried is updated.
+  Keep the one open now forgets the others, and both name it at once. A build from before this
+  points them at itself, and the first one puts them back as it starts.
+
+Only the settings are copied: messages, drafts and the rest are shared, and
+two builds with one version number may write them differently.
+
+It isn't offered in the preview, a chat's or another account's window, nor
+in an AppImage.
+
 ### New tags
 
 A setting added by an update shows a NEW tag until the person has been on its

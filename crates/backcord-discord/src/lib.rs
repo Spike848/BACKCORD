@@ -113,10 +113,12 @@ pub mod profile;
 pub mod profile_effect;
 pub mod purge_kind;
 pub mod qos;
+pub mod quiet_topics;
 pub mod ready;
 pub mod recovery;
 pub mod remote_auth;
 pub mod reporting;
+pub mod role_check;
 #[cfg(any(target_os = "linux", windows))]
 mod rpc;
 pub mod rpc_access;

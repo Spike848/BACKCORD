@@ -6,6 +6,35 @@ use super::*;
 /// The most files one message carries, as Discord allows.
 pub const MAX_FILES: usize = 10;
 
+/// Which of the files ever staged one is, wherever it goes among them: the
+/// same file staged twice has two. It says nothing of the file, so two
+/// staged alike are equal all the same.
+#[derive(Clone, Copy, Debug)]
+pub struct StagedNumber(u64);
+
+impl StagedNumber {
+    fn next() -> Self {
+        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self(LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl PartialEq for StagedNumber {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for StagedNumber {}
+
+impl std::hash::Hash for StagedNumber {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
 /// A file waiting in the composer to go with the next message.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Staged {
@@ -22,6 +51,7 @@ pub struct Staged {
     /// Encrypted Archives' ZIP of it being made, by its number: until then
     /// it's the file in the clear, and doesn't go.
     pub packing: Option<u64>,
+    pub number: StagedNumber,
 }
 
 impl Staged {
@@ -63,6 +93,7 @@ impl Staged {
             spoiler: false,
             description: String::new(),
             packing: None,
+            number: StagedNumber::next(),
         })
     }
 }

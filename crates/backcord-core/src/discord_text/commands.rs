@@ -1129,6 +1129,7 @@ pub fn live(
     if let Ok(event) = &event {
         super::logger::observe(event, discord, channels, events);
         super::send_trail::observe(event, discord);
+        crate::alert_history::observe(event, discord);
         super::kept_search::observe(event, discord, channels);
     }
     if let Ok(Live::ActivityFeedStale { refresh_after_ms }) = &event {

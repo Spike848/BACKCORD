@@ -28,6 +28,22 @@ pub(super) fn in_call() -> (App, tempfile::TempDir, String) {
     (app, folder, room)
 }
 
+/// [`in_call`] out of the preview, signed in: what the call is told goes to
+/// the backend, which the preview has none of.
+pub(super) fn in_real_call() -> (App, tempfile::TempDir) {
+    let (mut app, folder, _) = in_call();
+    leave_preview(&mut app);
+    (app, folder)
+}
+
+/// Out of the preview, signed in, its rooms and its call kept.
+pub(super) fn leave_preview(app: &mut App) {
+    change(app, |state| {
+        state.preview = false;
+        state.account = Some("1".into());
+    });
+}
+
 /// Navigate to Current Call shows the call from another channel, as the
 /// window's Ctrl+Shift+Alt+V does; out of a call it does nothing.
 #[test]

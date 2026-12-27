@@ -350,6 +350,13 @@ pub enum Action {
         index: usize,
         later: bool,
     },
+    /// The file at `from` of the next message (`aside`: the thread
+    /// beside's) goes to `to`, counted once it's taken out: dragged there.
+    PlaceStaged {
+        aside: bool,
+        from: usize,
+        to: usize,
+    },
     /// Mark the file at this index of the next message as a spoiler, or not.
     ToggleSpoiler(usize),
     /// Animated Messages, in Plugins: a message of this account's says
@@ -662,6 +669,9 @@ pub enum Action {
     },
     /// Add a GIF to the favourites, by its page, or take it out.
     FavoriteGif(String),
+    /// Add this GIF to the favourites, unless it's one: a GIF with a tag is
+    /// one too, whatever the picker or the chat shows by now.
+    KeepFavoriteGif(chat::Gif),
     /// The same for a message's GIF, by item and attachment.
     FavoriteMessageGif {
         item: String,
@@ -775,6 +785,12 @@ pub enum Action {
     /// Open the media wall of a Discord conversation, by its room id, or
     /// close it.
     OpenMediaWall(String),
+    /// Open it on what one person sent in a DM, a server or a channel's
+    /// server, by its id.
+    OpenPersonWall {
+        place: String,
+        person: WallPerson,
+    },
     CloseMediaWall,
     /// Show one kind of file alone on it.
     MediaWallKind(WallKind),
@@ -1039,6 +1055,8 @@ pub enum Action {
     },
     /// The bookmarks' folders and Pin for Me, kept on this computer.
     Shelf(ShelfInput),
+    /// The saved searches and the inbox's To do, kept on this computer.
+    ToDo(ToDoInput),
     /// Ask before leaving a Discord server, by its server id, or a group
     /// DM, by its room id; tick or untick leaving the group without telling
     /// its other members; leave the one asked about; or stay.
@@ -1286,6 +1304,8 @@ pub enum Action {
         people: Vec<Picked>,
         to: String,
     },
+    /// The same, each to the voice channel beside them (`crowd.rs`).
+    MoveEach(Vec<(Picked, String)>),
     /// Open the dialog of a timeout, a kick, a ban, an unfriending or a
     /// block for everyone picked whom this account may.
     AskPicked(PersonAsk),
@@ -1541,6 +1561,9 @@ pub enum Action {
     /// Auto Unmute: a server mute or deafen of this account, in a Discord
     /// voice channel where it may mute or deafen members, is undone at once.
     AutoUnmute(bool),
+    /// Undo Moderation Actions, turned on or off, or one of them undone
+    /// (`mod_undo.rs`).
+    ModUndo(ModUndoInput),
     /// Auto Voice Status: the status of the Discord voice channel this
     /// account is in, where it may set it, is set to this one whenever it's
     /// found empty or changed; none turns it off.

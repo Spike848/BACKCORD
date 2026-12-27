@@ -1,0 +1,106 @@
+//! BACKCORD: what the thread that runs the windows is at.
+//!
+//! A client that wants to know when a window stops answering says so here
+//! ([`install`]): it's told as the event loop has work for that thread, each
+//! step of it, and when it's done. Without one this costs a look at a cell.
+//!
+//! All of it is the thread's own that runs the windows.
+use std::cell::Cell;
+
+/// A step of the work an event of the system's brings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The widgets hear of events.
+    Event,
+    /// The program takes in a message.
+    Message,
+    /// The program says what it listens to.
+    Subscriptions,
+    /// The program builds its view.
+    View,
+    /// The view is laid out.
+    Layout,
+    /// The widgets are drawn.
+    Draw,
+    /// The renderer presents a window.
+    Present,
+    /// Something the program asked of the runtime.
+    Action,
+    /// A window opens, with the renderer's start when it's the first, or
+    /// draws its first frame. The rest of that event's work is the opening's
+    /// too, whatever steps are said after it.
+    Window,
+}
+
+/// The client's part.
+#[derive(Debug, Clone, Copy)]
+pub struct Watch {
+    /// The thread has work.
+    pub begins: fn(),
+    /// It's at this step of it from now on.
+    pub step: fn(Step),
+    /// It waits for the system again.
+    pub ends: fn(),
+}
+
+thread_local! {
+    static WATCH: Cell<Option<Watch>> = const { Cell::new(None) };
+}
+
+/// Has `watch` told of this thread's work.
+pub fn install(watch: Watch) {
+    WATCH.set(Some(watch));
+}
+
+/// Runs `f`, the work of one event.
+pub fn during<T>(f: impl FnOnce() -> T) -> T {
+    let Some(watch) = WATCH.get() else {
+        return f();
+    };
+
+    (watch.begins)();
+    let result = f();
+    (watch.ends)();
+    result
+}
+
+/// The work is at `step` from now on.
+pub fn step(step: Step) {
+    if let Some(watch) = WATCH.get() {
+        (watch.step)(step);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::cell::RefCell;
+
+    thread_local! {
+        static TOLD: RefCell<Vec<Option<Step>>> =
+            const { RefCell::new(Vec::new()) };
+    }
+
+    #[test]
+    fn a_watch_hears_of_the_work_and_its_steps() {
+        let work = || {
+            during(|| {
+                step(Step::View);
+                step(Step::Draw);
+                5
+            })
+        };
+        assert_eq!(work(), 5, "without one");
+        install(Watch {
+            begins: || TOLD.with_borrow_mut(|told| told.push(None)),
+            step: |step| TOLD.with_borrow_mut(|told| told.push(Some(step))),
+            ends: || TOLD.with_borrow_mut(|told| told.push(None)),
+        });
+        assert_eq!(work(), 5);
+        assert_eq!(
+            TOLD.take(),
+            [None, Some(Step::View), Some(Step::Draw), None]
+        );
+    }
+}

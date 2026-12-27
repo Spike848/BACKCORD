@@ -78,6 +78,31 @@ as ever, and the veil lifts (240 ms). It turns at once with Reduce motion on,
 while the window can't be seen and while App Lock is shut; a theme chosen by
 hand shows at once, and one chosen under the veil stays.
 
+### A server's own theme
+
+**Theme here** in a server's menu (`crates/backcord-iced/src/server_themes.rs`)
+gives it any of the themes, or **Same as everywhere**. Entering the server the
+window turns to it under the same veil, after the channel shows; leaving it,
+in the DMs and in the Favorites the usual one is back. Servers gone through
+while the veil is down change nothing: its end looks where one is. Left before
+it's down, it lifts from there (`App::lift_needless_veil`). None has
+one until it's given. They're kept in `layout.json` as `server_themes`, the
+server's id and the theme's, and go into Settings Backup.
+
+It never writes over the theme chosen (`Themes::here` beside
+`Themes::chosen`): a theme chosen in the meantime, by hand, by the hour or
+with Windows, is the usual one, and shows once the server is left; Themes and
+a notice say so. Only the colours and the icons are the server's
+(`Themes::usual_of`): the background, an era theme's wallpaper, the glow, the
+shapes, the face, the emoji and Terminal's layout stay the chosen theme's. A
+color theme is hidden meanwhile, and Black Glass's see-through grounds are
+solid under another theme. Living Accent, Wallpaper Colours and Nitro Client
+Themes tint it as they do any theme.
+
+Themes lists the servers under **Server themes**, each with Remove, and its
+Reset takes them all off; deleting a theme takes it from the servers that had
+it. Safe Mode shows none.
+
 All but Discord Light are dark, in this order on Themes, BACKDOOR first, each card with its
 name and a line about it (`BuiltIn::description`, translated). The card
 has room for four lines of it at its narrowest, enough for every
@@ -237,7 +262,8 @@ value, a colour's code), which is how its sliders are set without a pointer.
 The sections:
 
 - **Theme**: the theme cards (BACKDOOR, the other built-in ones and the
-  person's own), Import, Export and New theme, and the theme editor.
+  person's own), Import, Export, New theme, From a picture, Share theme
+  and Paste a theme, and the theme editor.
 - **Default Discord themes**: the cards of Discord Phoenix, Light, Ash and
   Onyx (`theme::DISCORDS`).
 - **Color themes**: the blends under the whole window, over the theme
@@ -293,12 +319,12 @@ The sections:
   theme's back.
 - **Glow and motion**: **Phoenix animations** (described below; the preview
   can't show timings, so its line says what it does), **Animate menus and
-  pages** (below it) and the neon rings'
+  pages** (below it), **Animation speed** (below that) and the neon rings'
   intensity, which the preview's speaking ring and tile glow with, then
   **Speaking lights in profile colours** (described below), then **Flaming
   buttons**, **Neon icons and text** and **Avatar neon** (described
   below). Reset puts the theme's own neon back, Phoenix animations on,
-  Animate menus and pages on, Speaking lights in profile colours off, Flaming buttons off, Neon icons
+  Animate menus and pages on, Animation speed Normal, Speaking lights in profile colours off, Flaming buttons off, Neon icons
   and text as the theme has it (on in BACKDOOR, else off, in their own
   colours), and Avatar neon off, from the
   avatar, at its default, and both neon colours back to the accent.
@@ -413,6 +439,16 @@ over the same time, with Phoenix animations on; and raises another
 page of Settings, a server's or a channel's, 10 px into its place over
 130 ms, fading in with Phoenix animations on (`motion::pop`, `motion::enter`). They take
 clicks from their first frame, where they will be. Reduce motion goes before it.
+
+**Animation speed** (Calm, Normal or Quick; Normal unless chosen, kept by
+its place as `motion_speed` in `layout.json`) makes every move that goes from
+one place to another half as long again, or 0.65 of its time:
+popups, menus, pages, folds, rows and tiles on their way, what fades in and
+goes, the rail's springs and a theme's veil. Normal is the times said
+here, exactly. They go through `motion::lasts`, which `Kind::timing` uses
+too; an animation added takes its time through it as well. The wheel and
+scrolling, a double click, waits, GIFs, videos and what repeats (neon, the
+flames, a spinner) keep their own. Reduce motion goes before it.
 
 ### Speaking lights in profile colours
 
@@ -712,9 +748,60 @@ ground over 130 ms and back over 100 ms (`Kind::Hover`), where they light at
 once without Phoenix animations. Phoenix's activities shapes and its
 soundboard rays move each part on its own; BACKCORD moves the whole icon.
 
+## From a picture
+
+**From a picture** opens its ways in under the buttons: a file, a picture
+copied, or the background (when it's a picture of the person's own). The
+picture is read off the window's thread, no larger than a background may be
+and within `decode_limits::own`, looked at 128 px across
+(`theme::from_picture`), and never leaves the PC. Its opaque pixels are told
+apart in 24 hues, each pixel counting by how vivid it is; up to five hues
+that make at least 4% of it are its colours, the most of it first. The theme
+is Discord's dark or light one, as the theme shown is, with every ground as
+light as it was and tinted in that hue, the accent and links in it, the
+words on the accent black or white, and every text moved till it reads
+(`theme_reads::make_readable`). A grey picture has no hue: the grounds stay
+grey and the accent is the one of the theme shown, and the editor says so.
+
+It opens in the theme editor, so the window shows it at once: the picture's
+colours in START FROM's place, another making the theme again, as Dark does;
+colours changed by hand stay, the other texts moved to read with them. **Use it as the background too** (off) puts
+the picture behind the window as the theme is saved. Save keeps an ordinary
+custom theme; Cancel puts the theme from before back. A picture that comes
+after another ask, or after the editor opened or closed, is let go of.
+
+## Share a theme
+
+**Share theme** gives the chosen theme as something to paste in a chat
+(`settings/share_theme.rs`):
+
+- **Copy code**: `BACKCORD-THEME:1:` and the theme (its name, the built-in
+  one it began as, the colours that differ from it, and Export's sliders:
+  neon, roundness, transparency and blur) as JSON, packed
+  with zlib and written in base64's address letters. It fits one Discord
+  message.
+- **Copy picture** and **Save picture**: a PNG with its name, twelve of its
+  colours and the code as a QR code, which reads at half its size too.
+
+The background, the icon pictures and the color theme aren't in it; Export's
+file has them.
+**Paste a theme** takes the code from the text copied, whatever is round it,
+or from the picture or file copied; Import takes the picture's file too. The
+theme opens in the editor, seen at once: Save keeps it and sets its sliders,
+Cancel leaves everything as it was. A code comes from anyone
+(`theme::share`): it's read up to 16 KiB and unpacked up to 64 KiB, one cut
+or changed is refused, one of a newer version or on a theme not known here
+says to update, its name loses its control and hidden characters and what's past
+64 letters, and no picture or path in it is ever taken. Its picture is decoded
+within `decode_limits::sent`. A theme whose text can't be made out (under 3:1)
+where the editor is has those grounds made opaque and its texts moved
+(`theme_reads::make_usable`), so Cancel is always seen; others open as they
+were made.
+
 ## Export and import
 
-Export writes the chosen theme as `layout.json` keeps a custom theme, plus
+Import takes a shared theme's picture as well (see
+[Share a theme](#share-a-theme)). Export writes the chosen theme as `layout.json` keeps a custom theme, plus
 an `appearance` object with the rest of the look: `neon_glow`, `corners`,
 `round`, the background's `backdrop_blur`, `backdrop_opacity`, `backdrop_x`
 and `backdrop_y`, `menu_opacity`, `menu_blur`, the color theme as

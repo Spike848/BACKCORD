@@ -172,7 +172,7 @@ fn recent_avatars<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Elem
                     core.deleting_avatar
                         .is_none()
                         .then(|| message(Event::ForgetAvatar(avatar.id.clone()))),
-                    button(ctx.look.glyph(Icon::X, 12, theme.text).boxed(20))
+                    button(ctx.look.glyph(Icon::X, 12, theme.text).exact().boxed(20))
                         .padding(0)
                         .width(20)
                         .height(20)

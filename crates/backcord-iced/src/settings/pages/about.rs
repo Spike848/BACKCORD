@@ -73,6 +73,9 @@ impl<'a> Page<'a> {
             card,
         ];
         parts.extend(self.updates_card());
+        let other =
+            crate::updates::other_part(theme, self.cx.layout, &settings.trying, self.cx.state);
+        parts.extend(other.map(|other| form::card(theme, other)));
         if backcord_core::narrator::roberto_installed() {
             parts.push(form::title(theme, backcord_iced_kit::i18n::tr("Credits")));
             parts.push(form::card(

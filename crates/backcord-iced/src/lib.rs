@@ -36,6 +36,8 @@ mod account;
 mod active_now;
 mod activities;
 mod age_gate;
+mod alert_extras;
+mod all_events;
 mod animated;
 mod app;
 mod arrange;
@@ -43,6 +45,7 @@ mod avatar_neon;
 mod away;
 mod backy;
 mod banners;
+mod birthdays;
 mod bookmark_shelf;
 mod boosts_page;
 mod bot_select;
@@ -83,6 +86,7 @@ mod code_paste;
 mod compose_extras;
 mod controller;
 mod conversation;
+mod crowd;
 mod ctx;
 mod data_use;
 mod desktop;
@@ -114,6 +118,7 @@ mod regex_tester;
 mod reply_extras;
 mod retro_discord;
 mod saved_groups;
+mod saved_replies;
 mod server_archive;
 mod shader_background;
 mod slot;
@@ -167,8 +172,10 @@ mod link_check;
 mod look_more;
 mod look_plugins;
 mod mention_shield;
+mod message_changes;
 mod message_log;
 mod message_tools;
+mod mod_undo;
 mod mod_view;
 mod modify_attachment;
 mod moving;
@@ -184,6 +191,7 @@ mod when_animated;
 use backcord_iced_kit::frames;
 mod friends;
 mod graphics;
+mod hangs;
 mod header;
 mod highlight;
 use backcord_iced_kit::icons;
@@ -194,6 +202,7 @@ mod henchman_profile;
 mod identity;
 mod image_viewer;
 mod inbox_for_you;
+mod inbox_to_do;
 mod info_cards;
 mod island;
 mod jump_list;
@@ -226,6 +235,7 @@ mod mod_tools;
 mod name_tags;
 mod notices;
 mod overlay;
+mod own_order;
 mod paint;
 mod palette;
 mod people;
@@ -233,16 +243,20 @@ mod people_plus;
 mod perf;
 mod permissions;
 mod person_menu;
+mod person_wall;
 mod picker;
 mod picks;
 mod pictures;
 mod user_colors;
 use backcord_iced_kit::piece;
+mod mute_topics;
 mod place_menus;
+mod place_tools;
 mod playback;
 mod polls;
 mod quest_bar;
 mod questify;
+mod quiet_chats;
 use backcord_iced_kit::popover;
 use backcord_iced_kit::renderer;
 mod header_popovers;
@@ -258,6 +272,7 @@ mod search_popout;
 mod server_dialogs;
 mod server_plugins;
 mod server_settings;
+mod server_themes;
 mod settings;
 use backcord_iced_kit::sheet;
 mod app_directory;
@@ -291,6 +306,7 @@ mod smooth;
 mod split;
 mod stream_proof;
 mod timeline;
+mod typed_day;
 mod typing;
 mod unsent;
 mod updates;
@@ -298,11 +314,13 @@ mod uploads;
 mod upscale;
 mod vc_tools;
 mod video;
+mod video_windows;
 mod voice_note;
 mod web_video;
 use backcord_iced_kit::viewer;
 use backcord_iced_kit::widgets;
 mod window_bar;
+mod word_diff;
 mod xs_overlay;
 
 #[cfg(test)]
@@ -329,10 +347,10 @@ pub use browser::open as open_in_browser;
 pub use chatwin::ROOM as CHAT_WINDOW;
 pub use custom_icon::{Icon as CustomIcon, custom_icon};
 pub use desktop::{
-    ActivityPage, ActivityReply, Desktop, Drag, Earlier, Heard, INVITED, JUMP_LINK, JumpList,
-    JumpRow, Leaving, Notifier, Offered, PasteReader, PointerAt, ScreenPlace, Tell, Thumbar,
-    ThumbarButton, Toggled, Tray, TrayChoice, TrayShown, TrayStatus, UpdateChoices, UpdateStatus,
-    Updates, UpdatesShown, WebPage, WebPlace, jump_choice,
+    ActivityPage, ActivityReply, Desktop, Drag, Earlier, Heard, Hold, INVITED, JUMP_LINK, JumpList,
+    JumpRow, Leaving, Notifier, Offered, PasteReader, PointerAt, Program, Programs, ScreenPlace,
+    Tell, Thumbar, ThumbarButton, Toggled, Tray, TrayChoice, TrayShown, TrayStatus, UpdateChoices,
+    UpdateStatus, Updates, UpdatesShown, WebPage, WebPlace, jump_choice,
 };
 pub use iced::window::Window;
 /// Whether what the windows draw with on the GPU is lost
@@ -345,7 +363,7 @@ pub use pictures::straight_pixels;
 pub use rail::LOGO;
 pub use settings::Build;
 /// Notes which version an update took the place of.
-pub use updates::ran_before;
+pub use updates::{program_moved, ran_before};
 
 /// How the window starts.
 pub struct Options {
@@ -382,6 +400,9 @@ pub enum Exit {
     /// Settings' Restart BACKCORD, for the GPU setting: `main` starts
     /// BACKCORD again, which follows the setting.
     Restart,
+    /// Another BACKCORD takes this one's place: `main` starts it, if its file
+    /// is still what was looked at (`updates/other.rs`).
+    Other(Program),
     /// The GPU failed to start, or was lost again and again, for this
     /// reason: `main` starts BACKCORD again on the CPU, which tells of it.
     UseSoftware(String),
@@ -472,6 +493,9 @@ pub fn run(
     video::install();
     swaps::install();
     frames::install();
+    if !options.preview {
+        hangs::install(&root);
+    }
     EXECUTOR
         .set(runtime.block_on(async { tokio::runtime::Handle::current() }))
         .ok();
@@ -583,6 +607,7 @@ pub fn run(
 /// any thread, Windows signing out or shutting down (`src/session_end.rs`),
 /// which ends the process without closing its window.
 pub fn save_last() {
+    inbox_to_do::keep_reached();
     status_plugins::keep_last();
     data_use::keep();
     layout::flush_all();
@@ -601,6 +626,7 @@ pub fn save_last() {
     backcord_core::discord_text::flush_waiting();
     backcord_core::message_log::flush();
     backcord_core::send_trail::flush();
+    backcord_core::alert_history::flush();
     backcord_core::mutual_scanner::flush();
     backcord_core::account_counts::flush();
     small_tools::voice_ended();

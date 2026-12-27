@@ -172,6 +172,9 @@ pub enum Source {
     /// A video file, played over and over at its own pace, with its sound
     /// alone as the stream's.
     File(PathBuf),
+    /// A whiteboard only this account draws on ([`Control::Board`]), with
+    /// the sound a screen would have.
+    Board,
 }
 
 /// Whether the system's dialog, the screen sharing portal, picks the screen or
@@ -317,6 +320,11 @@ pub fn picked_camera() -> bool {
     matches!(picked(Source::Screen), Source::Camera(_))
 }
 
+/// Whether what [`Source::Screen`] shares now is the whiteboard.
+pub fn picked_board() -> bool {
+    picked(Source::Screen) == Source::Board
+}
+
 /// What BACKCORD tells a running job.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -343,6 +351,15 @@ pub enum Control {
     },
     /// Send the shared frames blurred whole, or sharp again.
     Blur(bool),
+    /// Pause the stream on a still picture, no frame of what's shared
+    /// leaving from then on, or go on.
+    Hold(Option<Still>),
+    /// Viewers see this part of what's shared, larger, or the whole.
+    View(Option<View>),
+    /// The shared whiteboard changes so.
+    Board(crate::ink::Edit),
+    /// What this account draws over what's shared.
+    Ink(Ink),
     /// Share this sound with the stream from now on.
     Sound(SharedSound),
     /// Hide My Eyes turned on or off, or its picture changed: heard as it's
@@ -427,6 +444,17 @@ pub enum Report {
     Ready,
     /// Frames are flowing, at this size after scaling.
     Sharing { width: u32, height: u32 },
+    /// Sharing: what's shared once something else was asked for in its
+    /// place, or it was captured again.
+    Shares {
+        /// It's the whiteboard.
+        board: bool,
+        /// It isn't what was shared before; the same where the other
+        /// couldn't be.
+        another: bool,
+        /// How many [`Control::Switch`]es so far are over with.
+        done: u32,
+    },
     /// Sharing: the video reaches the stream server. Watching: the first
     /// picture is on screen.
     Streaming,
@@ -451,7 +479,12 @@ pub enum Report {
     /// Sharing: a preview of the stream for Discord to show, a JPEG as a
     /// data URI. The first comes once a picture isn't black, then one every
     /// 5 minutes, as Discord's client sends them.
-    Preview { thumbnail: String },
+    Preview {
+        thumbnail: String,
+        /// Made of a paused stream's still picture.
+        #[serde(default)]
+        still: bool,
+    },
     /// The video file opened: how long it plays, when it says, its
     /// pictures' size, and whether its sound plays.
     Opened {

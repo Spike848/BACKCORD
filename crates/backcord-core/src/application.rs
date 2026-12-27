@@ -19,6 +19,7 @@ use crate::{
 
 mod account_places;
 mod activity_panel;
+mod all_events;
 mod announcements;
 mod arrange;
 mod aside;
@@ -26,6 +27,7 @@ mod auto_purge;
 mod backy;
 mod badge_directory;
 mod billing;
+mod birthdays;
 mod bookmark_shelf;
 mod bookmarks;
 mod boosts;
@@ -39,6 +41,7 @@ mod clean_up;
 mod commands;
 mod compose;
 mod cosmetics;
+mod crowd;
 mod data_privacy;
 mod delete_all;
 mod discord_account;
@@ -73,17 +76,20 @@ mod membership;
 mod message_asks;
 mod messages;
 mod mfa;
+mod mod_undo;
 mod mod_view;
 mod new_post;
 mod notification_settings;
 mod oauth;
 mod paced;
 mod permissions_viewer;
+mod person_wall;
 mod picks;
 mod place_search;
 mod questify;
 mod questify_auto;
 mod quests;
+mod quiet_dms;
 mod scheduled;
 mod sendguard_hold;
 #[cfg(feature = "discord")]
@@ -98,7 +104,10 @@ pub mod steal;
 mod view_as;
 mod voice_automations;
 mod voice_watch;
-pub use picks::{Picked, Picks};
+pub use crowd::{
+    BringBack, CrowdRoom, Fate, LATER_MINUTES, Seat, Seating, Teams, bring_back_wait, shuffle,
+};
+pub use picks::{GroupMove, Picked, Picks};
 pub use reaction_faces::{FACE_PEOPLE, ReactionFaces};
 pub use server::ServerInfo;
 pub use server_lists::Boosters;
@@ -118,6 +127,7 @@ mod recovery;
 mod relationships;
 mod reporting;
 mod rooms;
+mod saved_reply;
 mod scheduled_event;
 mod security;
 mod server;
@@ -130,10 +140,12 @@ mod staff;
 mod stage;
 mod stickers;
 mod threads;
+mod to_do;
 mod unfinished;
 mod wipe_dms;
 mod wipe_servers;
 
+pub use all_events::{EventsShown, ListedEvent, all_events};
 pub use announcements::{FollowAction, FollowDialog, FollowTarget, PublishAction, PublishDialog};
 pub use app_directory::{AppDirectory, DirectoryInput};
 pub use app_purchase::{AppPurchase, AppPurchaseInput};
@@ -142,6 +154,7 @@ pub use auto_purge::AutoPurgeInput;
 pub use badge_directory::{BadgeDirectory, BadgesOpen};
 pub use badge_farm::{BadgeFarmState, FarmInput};
 pub use billing::{Billing, BillingInput, BillingNotice, BillingQuestion, OrderDialog, OrderStage};
+pub use birthdays::{AHEAD as BIRTHDAY_AHEAD, Birthday, DueBirthday, noon as noon_of_day};
 pub use bookmark_shelf::{FOLDER_NAME, Shelf, ShelfInput};
 pub use bookmarks::{Bookmarks, CustomReminder, ReminderAction, ReminderChoice, reminder_near};
 pub use boosts::BoostsPage;
@@ -150,9 +163,10 @@ pub use bulk::{ClosedHit, MassActions, MassInput, MassKind, MassStep, user_ids_i
 pub use call_sound::{CallSound, CallSoundInput};
 pub use calls::{FULL_VOICE_NOTICE, SpotWait};
 pub use channel_settings::{
-    BITRATE_FLOOR, ChannelInput, ChannelSection, ChannelSettingsScreen, OverwriteConfirm,
-    OverwriteRules, OverwriteState, Overwrites, REQUIRE_TAG, SPOILER_CHANNEL, USER_LIMIT_MOST,
-    channel_groups, channel_permission,
+    BITRATE_FLOOR, ChannelInput, ChannelSection, ChannelSettingsScreen, CopyBlock, CopyGroup,
+    CopyRights, CopyRightsInput, CopyTarget, OverwriteConfirm, OverwriteRules, OverwriteState,
+    Overwrites, REQUIRE_TAG, SPOILER_CHANNEL, USER_LIMIT_MOST, channel_groups, channel_permission,
+    copied_rights, same_rights,
 };
 pub use chat_export::{EXPORT_COUNT, ExportDialog, ExportSpan, Exporting};
 pub use clean_up::{CLEAN_UP_MOST, CleanUp, CleanUpInput, INACTIVE_MS, InactiveGroup};
@@ -164,7 +178,7 @@ pub use data_privacy::{
 pub use delete_all::{DeleteAllDialog, DeletingAll, SentPurge};
 pub use dm_folders::{DmFolder, DmFolderChange};
 pub use event_calendar::{
-    CalendarSite, EventCalendar, Occurrence, calendar_link, event_ics, occurrences,
+    CalendarSite, EventCalendar, Occurrence, calendar_link, event_ics, events_ics, occurrences,
 };
 pub use explore::{Explore, ExploreJoin, ExploreSort};
 pub use family::{Family, FamilyInput};
@@ -175,7 +189,8 @@ pub use forum::{
     ForumTagsEditor, ForumTagsInput, ForumView, ForumViewChange, ShownForum,
 };
 pub use gifs::{
-    AskedPicture, GifPicker, GifPicture, GifView, favorite_gifs_file, read_favorite_gifs_file,
+    AskedPicture, GifPicker, GifPicture, GifView, favorite_gifs_file, gif_key,
+    read_favorite_gifs_file,
 };
 pub use gift::GiftDialog;
 pub use gone::deleted_since;
@@ -195,6 +210,7 @@ pub use members::{member_server, with_clubs};
 pub use membership::{GuideDialog, MembershipDialog, MembershipStep};
 pub use message_asks::{ActivityConsent, Asked, FilePreview, MessageAsk, file_preview_key};
 pub use mfa::MfaPrompt;
+pub use mod_undo::{ModDone, ModUndoInput, ModWhat};
 pub use mod_view::{Fetched, ModPermissions, ModView};
 pub use new_post::{NewPost, POST_TAGS, POST_TITLE_LIMIT};
 pub use new_server::{
@@ -207,6 +223,7 @@ pub use paced::{PacedRun, all_went, paced_step};
 pub use permissions_viewer::{
     PermissionRow, PermissionSource, PermissionsGroup, PermissionsOf, PermissionsView,
 };
+pub use person_wall::WallPerson;
 pub use place_search::{Place, SWITCHER_LINK, SWITCHER_PERSON, SwitcherLink, SwitcherSection};
 pub use places::{
     ARCHIVE_AFTER, AccessInput, CHANNEL_TOPIC_LIMIT, ChannelAccess, ChannelAsk, ChannelDialog,
@@ -250,6 +267,7 @@ pub use server_events::{
     EVENT_STEPS, EVENT_UPCOMING, EVENT_VOICE, EndEventAsk, EventField, EventForm, EventSent,
     EventsAction, EventsDialog, EventsPage, RsvpAsk, SERIES_SHOWN, local_date_time,
 };
+pub use server_settings::RoleCheckPanel;
 pub use server_settings::{
     ADD_MEMBERS_LIMIT, AFK_TIMEOUTS, AUDIT_ACTIONS, AUDIT_PAGE, AUTOMOD_PRESETS, AUTOMOD_TIMEOUTS,
     AddMembers, ApplicationInput, ApplicationsPage, AuditInput, AuditKind, AuditLine, AuditLogPage,
@@ -286,7 +304,9 @@ pub use shop::{
     BILLING_PAGE, Checkout, CheckoutStage, Shop, ShopFilter, ShopInput, ShopPay, ShopSection,
     ShopSort,
 };
-pub use slash::{BUILT_IN_SECTION, CommandDraft, CommandRow, FREQUENT_SECTION, OptionDraft};
+pub use slash::{
+    BUILT_IN_SECTION, CommandDraft, CommandRow, FREQUENT_SECTION, OptionDraft, SAVED_SECTION,
+};
 pub use staff::{AuthorFacts, Staff};
 pub use stage::{
     CallStage, LiveStage, NamedEvent, STAGE_TOPIC_LIMIT, StageInput, StagePerson, StageRole,
@@ -298,6 +318,11 @@ pub use threads::{
     NewThread, THREAD_NAME_LIMIT, ThreadFrom, ThreadList, ThreadSearch, ThreadSections,
     default_thread_name,
 };
+#[cfg(all(feature = "discord", any(test, feature = "test-fixtures")))]
+pub use to_do::refuse_changes;
+pub use to_do::{
+    Later, SEARCH_NAME, SavedSearch, TASK_TEXT, ToDo, ToDoInput, ToDoTask, keep_reached,
+};
 pub use view_as::ViewAs;
 pub use voice_watch::{VoiceChange, VoiceLogEntry};
 pub use wipe_dms::{WIPE_ELSEWHERE, WipeDms, WipeInput, WipeQueue, WipeReport, WipeTarget};
@@ -306,7 +331,7 @@ pub use wipe_servers::{
     ServerReport, ServerWipeInput, ServersRun, ServersWipe,
 };
 #[cfg(feature = "discord")]
-pub(crate) use {bookmark_shelf::kept_shelf, bookmarks::kept_privately};
+pub(crate) use {bookmark_shelf::kept_shelf, bookmarks::kept_privately, to_do::kept_to_do};
 
 mod action;
 mod alerts;
@@ -761,6 +786,9 @@ pub struct AppState {
     /// The full voice channel waited on for a spot; see
     /// [`Action::WaitForSpot`].
     pub spot_wait: Option<SpotWait>,
+    /// The times set to bring people back to a voice channel
+    /// (`crowd.rs`), one for each server; kept nowhere else.
+    bring_back: Vec<BringBack>,
     /// The full voice channel a join was last refused for, while its
     /// notice shows: the notice offers to wait for a spot in it.
     pub full_voice: Option<String>,
@@ -1313,6 +1341,8 @@ pub struct Application {
     burst_from: Option<(String, std::time::Instant)>,
     /// Undo Send: the messages it holds.
     sendguard: sendguard_hold::Sendguard,
+    /// Undo Moderation Actions: what can be undone.
+    mod_undo: mod_undo::ModUndo,
     /// What the composers hold beside their drafts, as it's kept on disk.
     unfinished: unfinished::Kept,
     /// Scheduled Messages: what keeps the account's queue this window's.
@@ -1652,7 +1682,11 @@ impl Application {
             action,
             Action::SetDraft(_) | Action::SetEditText(_) | Action::MentionQuery(_)
         );
+        let undoable = self.mod_undo_before(&action);
         let mut effects = self.dispatch_action(action);
+        if let Some(before) = undoable {
+            self.mod_undo_note(&before, &effects);
+        }
         effects.extend(self.settle_split());
         effects.extend(self.send_pending_message());
         effects.extend(self.show_panel_profile());

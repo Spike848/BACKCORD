@@ -111,7 +111,7 @@ pub fn copied_selection(app: &crate::app::App) -> Option<String> {
 /// blocked person's, or one Stream Proof, Content Warning or Mass Mention
 /// Shield covers, not shown yet. A selection that runs over one copies
 /// nothing of it.
-fn unseen(app: &crate::app::App, message: &ChatMessage) -> bool {
+pub(crate) fn unseen(app: &crate::app::App, message: &ChatMessage) -> bool {
     use crate::message::{blocked_key, cover_key};
     let shown = |key: String| app.timeline.revealed.contains(&key);
     let item = &message.item;

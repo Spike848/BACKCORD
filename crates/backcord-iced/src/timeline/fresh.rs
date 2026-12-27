@@ -8,7 +8,10 @@ use std::{cell::Cell, sync::Arc, time::Instant};
 
 use backcord_core::chat::ChatMessage;
 
-use crate::{app::Messages, widgets::come::ENTER};
+use crate::{
+    app::Messages,
+    widgets::{come::ENTER, motion::lasts},
+};
 
 /// When something was first drawn, empty until then.
 pub type Start = Cell<Option<Instant>>;
@@ -41,7 +44,9 @@ pub struct Fresh {
 
 /// Whether what started then is still coming in.
 fn coming(start: &Start) -> bool {
-    start.get().is_none_or(|since| since.elapsed() < ENTER)
+    start
+        .get()
+        .is_none_or(|since| since.elapsed() < lasts(ENTER))
 }
 
 impl Fresh {

@@ -360,8 +360,9 @@ pub fn message_content<'a>(
         None
     };
     // Message Logger's versions before each edit, oldest first.
-    for before in &message.history {
-        content = content.push(said_before(ctx, message, before));
+    for (at, before) in message.history.iter().enumerate() {
+        let after = message.history.get(at + 1).unwrap_or(&message.body);
+        content = content.push(said_before(ctx, message, before, after));
     }
     let ink = if message.deleted {
         theme.danger_text
@@ -1246,13 +1247,15 @@ fn replying_to(reply: &chat::Reply) -> String {
     )
 }
 
-/// What a message said before an edit, for Message Logger. Its spoilers
+/// What a message said before an edit, for Message Logger, and with Changed
+/// Words, in Plugins, what the edit made of it, `after`. Its spoilers
 /// stay covered, as the message's own do, until a click shows those of all
 /// its versions.
 fn said_before<'a>(
     ctx: crate::ctx::Ctx<'a>,
     message: &'a ChatMessage,
     before: &'a str,
+    after: &str,
 ) -> Element<'a, Message> {
     let key = cover_key(&message.item, "history");
     let shown =
@@ -1263,6 +1266,20 @@ fn said_before<'a>(
         std::borrow::Cow::Owned(backcord_core::spoiler::hide(before))
     };
     let covers = *words != *before;
+    if !covers && crate::message_changes::marks(&ctx.layout.prefs) {
+        let hand = crate::message_changes::Hand {
+            size: 14.0,
+            font: Some(ITALIC),
+            ink: ctx.look.theme.muted,
+        };
+        // A spoiler the edit put in stays covered too.
+        let after = if shown {
+            std::borrow::Cow::Borrowed(after)
+        } else {
+            std::borrow::Cow::Owned(backcord_core::spoiler::hide(after))
+        };
+        return crate::message_changes::version(ctx.look.theme, before, &after, hand);
+    }
     let line = text(words)
         .size(14)
         .font(ITALIC)

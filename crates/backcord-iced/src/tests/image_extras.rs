@@ -363,6 +363,60 @@ fn the_lens_and_the_gif_provider_read_their_settings() {
     );
 }
 
+/// A waiting file dragged along the tray goes in that place, and a press
+/// that doesn't move it still reaches its tile's buttons.
+#[test]
+fn a_waiting_file_dragged_goes_where_it_is_let_go() {
+    use iced::{Point, mouse};
+    crate::tests::install_fonts();
+    let (mut app, folder) = in_general(Vec::new());
+    let files = ["one.txt", "two.txt", "three.txt"].map(|name| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, name).expect("a file");
+        path
+    });
+    // The first twice: each has its own tile.
+    let staged = vec![
+        files[0].clone(),
+        files[1].clone(),
+        files[2].clone(),
+        files[0].clone(),
+    ];
+    app.client.dispatch(Action::Stage(staged));
+    let _ = app.sync();
+    let names = |app: &App| -> Vec<String> {
+        let staged = app.client.state().staged();
+        staged.iter().map(|file| file.name.clone()).collect()
+    };
+    let drag = |app: &mut App, name: &str, onto: &str| {
+        super::interact(app, |ui| {
+            let mut middle = |name: &str| {
+                let seen = ui.find(name).expect("its tile").visible_bounds();
+                let seen = seen.expect("in view");
+                Point::new(seen.center_x(), seen.center_y())
+            };
+            let (from, to) = (middle(name), middle(onto));
+            ui.point_at(from);
+            ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+                mouse::Button::Left,
+            ))]);
+            ui.point_at(to);
+            ui.simulate([
+                iced::Event::Mouse(mouse::Event::CursorMoved { position: to }),
+                iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+            ]);
+        });
+    };
+    assert_eq!(names(&app), ["one.txt", "two.txt", "three.txt", "one.txt"]);
+    drag(&mut app, "two.txt", "three.txt");
+    assert_eq!(names(&app), ["one.txt", "three.txt", "two.txt", "one.txt"]);
+    drag(&mut app, "two.txt", "three.txt");
+    assert_eq!(names(&app), ["one.txt", "two.txt", "three.txt", "one.txt"]);
+    // Let go where it was, nothing changes.
+    drag(&mut app, "two.txt", "two.txt");
+    assert_eq!(names(&app), ["one.txt", "two.txt", "three.txt", "one.txt"]);
+}
+
 /// Image Markup opens from Modify Attachment, keeps the marks dragged,
 /// and its saved picture takes the original's place among the files.
 #[test]

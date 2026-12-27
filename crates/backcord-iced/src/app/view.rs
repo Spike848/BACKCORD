@@ -45,16 +45,20 @@ fn settles_in(left: Duration) -> Task<Message> {
 /// A theme turning by itself, under a veil ([`App::turn_theme_softly`]).
 pub struct ThemeVeil {
     veil: veil::Veil,
-    /// The theme chosen as it began, and the one to show, by id.
+    /// The theme chosen as it began, and the one to choose, by id; none
+    /// when only the server's own changes (`server_themes.rs`).
     from: String,
-    next: String,
+    next: Option<String>,
+    /// It lifts before it was down: the step asked for as it fell is still
+    /// to come, and isn't its end.
+    early: bool,
 }
 
 /// The veil's next step once it's still, with a few frames to spare.
 fn veil_in(moves: Duration) -> Task<Message> {
     const SPARE: Duration = Duration::from_millis(60);
     crate::after(
-        moves + SPARE,
+        crate::widgets::motion::lasts(moves) + SPARE,
         Message::Shell(crate::shell::Event::ThemeVeil),
     )
 }
@@ -579,6 +583,9 @@ impl App {
         if let Some(dialog) = crate::link_check::view(self.link_check.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::LinkCheck), dialog));
         }
+        if let Some(dialog) = crate::crowd::view(self.crowd.shown.as_ref(), self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::Crowd), dialog));
+        }
         if let Some(dialog) = crate::look_plugins::view(self.look.scan.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::MetadataScan), dialog));
         }
@@ -599,6 +606,9 @@ impl App {
         }
         if let Some(dialog) = crate::image_compare::view(&self.inspect_tools.compare, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::ImageCompare), dialog));
+        }
+        if let Some(dialog) = crate::message_changes::view(&self.inspect_tools.words, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::MessageWords), dialog));
         }
         if let Some(dialog) = crate::larpcord::view(&self.larpcord, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::LarpCord), dialog));
@@ -663,6 +673,10 @@ impl App {
         if let Some(drop) = crate::uploads::drop_view(self.ctx()) {
             layers = layers.push(crate::web_video::cover(drop));
         }
+        // Undo Moderation Actions' bar.
+        if let Some(bar) = crate::mod_undo::view(self) {
+            layers = layers.push(bar);
+        }
         // A call ringing, over the screens that cover the window too.
         if let Some(incoming) = crate::call::dm::incoming_view(self) {
             layers = layers.push(shuts(incoming, "incoming", 0, Kind::Menu));
@@ -684,6 +698,8 @@ impl App {
             &self.pressed,
         )
         .telling(self.keyed.is_some().then_some(Message::Nothing));
+        // Fingers, and presses just beside a control.
+        let content = crate::widgets::near::Near::new(content);
         // A middle click scrolls the list under it towards the pointer.
         let theme = &self.theme;
         let arrow = |icon| {
@@ -844,12 +860,14 @@ impl App {
         }
         crate::colour_theme::clear(&mut self.layout.prefs, self.client.root());
         let turned = self.turn_theme(id);
+        crate::server_themes::say_usual(self);
         // Chosen by hand, it shows over one being edited too.
-        let editing = self
-            .win
-            .settings
-            .get()
-            .is_some_and(|settings| settings.preview().is_some());
+        let editing = self.themes.here().is_none()
+            && self
+                .win
+                .settings
+                .get()
+                .is_some_and(|settings| settings.preview().is_some());
         if turned && editing {
             let theme = crate::look_plugins::themed(self);
             self.show_theme(theme);
@@ -868,6 +886,9 @@ impl App {
         self.themes.choose(self.client.root(), &theme.id);
         let theme = crate::look_plugins::to_show(self);
         self.show_theme(theme);
+        // Under a server's own theme its colours stay, and the face and the
+        // layout are still the chosen one's.
+        self.take_look();
         // The Terminal theme's tree is another list: made again now.
         self.make_lists();
         true
@@ -878,6 +899,11 @@ impl App {
     /// drawn again once, while the veil covers it. At once where nothing
     /// moves or nobody sees it.
     pub fn turn_theme_softly(&mut self, id: &str) -> Task<Message> {
+        // Under a server's own theme there's nothing to see.
+        if self.themes.here().is_some() {
+            self.turn_theme(id);
+            return Task::none();
+        }
         let covered = self.shell.unseen || self.lock.locked;
         if covered || !veil::moves() {
             self.theme_veil = None;
@@ -890,7 +916,7 @@ impl App {
         match &mut self.theme_veil {
             // Another hour's or Windows' again, under the same veil.
             Some(turn) if !turn.veil.lifting() => {
-                turn.next = theme.id;
+                turn.next = Some(theme.id);
                 Task::none()
             }
             Some(_) => {
@@ -901,11 +927,77 @@ impl App {
                 self.theme_veil = Some(ThemeVeil {
                     veil: veil::Veil::falls(crate::access::theme_ground(&theme)),
                     from: self.themes.chosen_id().to_owned(),
-                    next: theme.id,
+                    next: Some(theme.id),
+                    early: false,
                 });
                 veil_in(veil::FALLS)
             }
         }
+    }
+
+    /// Shows `id`, the theme of the server just entered, or with none the
+    /// one chosen, under the same veil: the channel shows first, and the
+    /// window is drawn again once it's covered. Servers gone through
+    /// meanwhile change nothing: the veil's end looks where one is.
+    pub fn turn_here(&mut self, id: Option<String>) -> Task<Message> {
+        let next = id.as_deref().unwrap_or(self.themes.chosen_id()).to_owned();
+        let unseen = self.shell.unseen || self.lock.locked;
+        // The theme editor shows the one it edits all the same.
+        let editing = self
+            .win
+            .settings
+            .get()
+            .is_some_and(|settings| settings.preview().is_some());
+        if unseen || editing || !veil::moves() || next == self.themes.shown_id() {
+            self.show_here(id);
+            return self.lift_needless_veil();
+        }
+        let Some(theme) = self.themes.find(&next) else {
+            return Task::none();
+        };
+        let ground = crate::access::theme_ground(&theme);
+        if let Some(turn) = &mut self.theme_veil {
+            // On its way down for another server: in this one's colour.
+            if turn.next.is_none() && !turn.veil.lifting() {
+                turn.veil = turn.veil.colored(ground);
+            }
+            return Task::none();
+        }
+        self.theme_veil = Some(ThemeVeil {
+            veil: veil::Veil::falls(ground),
+            from: self.themes.chosen_id().to_owned(),
+            next: None,
+            early: false,
+        });
+        veil_in(veil::FALLS)
+    }
+
+    /// Lifts at once a veil coming down for a server left meanwhile, as
+    /// what shows is already right; one for the hour's or Windows' theme
+    /// goes on.
+    pub fn lift_needless_veil(&mut self) -> Task<Message> {
+        let Some(turn) = &mut self.theme_veil else {
+            return Task::none();
+        };
+        if turn.next.is_some() || turn.veil.lifting() {
+            return Task::none();
+        }
+        let (back, left) = turn.veil.turned_back();
+        turn.veil = back;
+        turn.early = true;
+        veil_in(left)
+    }
+
+    /// `id` in the window at once, over the theme chosen, or none.
+    fn show_here(&mut self, id: Option<String>) {
+        self.themes.here = id;
+        let theme = crate::look_plugins::to_show(self);
+        // Its icons, also where its colours are those already shown.
+        if !self.show_changed(theme) {
+            self.take_look();
+            self.make_lists();
+        }
+        self.dirty = true;
     }
 
     /// The veil is down: the theme turns behind it and it lifts; or it's
@@ -914,12 +1006,29 @@ impl App {
         let Some(turn) = self.theme_veil.take() else {
             return Task::none();
         };
-        if turn.veil.lifting() {
+        if turn.early {
+            self.theme_veil = Some(ThemeVeil {
+                early: false,
+                ..turn
+            });
             return Task::none();
         }
+        if turn.veil.lifting() {
+            // Another server entered as it lifted has its turn now.
+            return crate::server_themes::follow(self);
+        }
+        let here = crate::server_themes::wanted(self);
+        let moved = self.themes.here != here;
         // Another theme chosen by hand meanwhile stays.
-        if self.themes.chosen_id() == turn.from {
-            self.turn_theme(&turn.next);
+        let next = turn
+            .next
+            .as_deref()
+            .filter(|_| self.themes.chosen_id() == turn.from);
+        if let Some(next) = next {
+            self.themes.here = here;
+            self.turn_theme(next);
+        } else if moved {
+            self.show_here(here);
         }
         self.theme_veil = Some(ThemeVeil {
             veil: turn.veil.lifts(),
@@ -932,15 +1041,21 @@ impl App {
     /// or BACKCORD's, or Accessibility's easy-reading one. Every theme draws
     /// the same icons.
     pub fn take_look(&self) {
+        // A server's own theme brings its colours and icons alone: the
+        // layout and the face stay the chosen one's.
+        let usual = self.themes.usual_of(&self.theme.id);
+        let own = self.themes.here() == Some(self.theme.id.as_str());
+        crate::terminal::keep(own.then(|| usual == crate::terminal::ID));
         crate::terminal::set_active(crate::terminal::on(&self.theme));
         // A copy of a built-in theme keeps its icons and face.
         let look = crate::theme_kits::look_of(self, &self.theme.id);
         crate::theme_kits::set_icon_pack(crate::theme_kits::icon_pack(look));
         crate::icon_skins::apply_pack(&self.layout.prefs);
+        let look = crate::theme_kits::look_of(self, usual);
         // Retro Discord's face, while its theme is shown (`retro_discord.rs`).
         choose_face(
             crate::access::face(&self.layout.prefs, look)
-                .or_else(|| crate::retro_discord::face(&self.layout.prefs, &self.theme.id))
+                .or_else(|| crate::retro_discord::face(&self.layout.prefs, usual))
                 .unwrap_or_else(|| fonts::UiFace::of_theme(look)),
         );
     }
@@ -948,12 +1063,19 @@ impl App {
     /// Shows the window in `theme` without keeping it, as the theme
     /// editor shows what's edited.
     pub fn show_theme(&mut self, theme: Theme) {
+        self.show_changed(theme);
+    }
+
+    /// [`Self::show_theme`]; whether anything was drawn again for it.
+    fn show_changed(&mut self, theme: Theme) -> bool {
         let old = self.wear(theme);
         crate::theme_kits::follow(self);
         // What a drag put off is done with it, from the theme before that.
-        if let Some(old) = self.theme_moved.take().map(|moved| moved.from).or(old) {
-            self.draw_again(&old);
+        let old = self.theme_moved.take().map(|moved| moved.from).or(old);
+        if let Some(old) = &old {
+            self.draw_again(old);
         }
+        old.is_some()
     }
 
     /// As [`Self::show_theme`] while a slider or a pad is dragged: every

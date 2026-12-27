@@ -289,6 +289,33 @@ fn record(microphone: Option<&str>, keep: Keep, shared: &Shared) -> Result<()> {
     Ok(())
 }
 
+/// Sound made here, mono at 48 kHz from -1 to 1, as an Ogg Opus file: a
+/// whole number of 20 ms frames, the last filled out with silence.
+pub fn from_samples(mono: &[f32]) -> Result<Recorded> {
+    let mut encoder = backcord_discord::opus::Encoder::new(
+        1,
+        backcord_discord::opus::Application::Audio,
+        BITRATE,
+    )?;
+    let mut take = Take::new(Keep::VoiceMessage);
+    let mut packet = vec![0u8; 4000];
+    let mut frame = [0f32; FRAME];
+    for samples in mono.chunks(FRAME) {
+        frame.fill(0.0);
+        frame[..samples.len()].copy_from_slice(samples);
+        let length = encoder.encode_float(&frame, &mut packet)?;
+        take.ogg.push(&packet[..length]);
+        take.levels.push(
+            frame
+                .iter()
+                .fold(0f32, |most, sample| most.max(sample.abs()))
+                .min(1.0),
+        );
+        take.frames += 1;
+    }
+    take.finish()
+}
+
 /// A sound file of any format BACKCORD plays made a voice message, as a
 /// recording is: mono at 48 kHz in Ogg Opus, with its waveform. Longer than
 /// [`MAX_MS`], it's refused. It's read as it's decoded, never whole.

@@ -482,6 +482,18 @@ impl backcord_iced::Desktop for Shell {
         let _ = window;
     }
 
+    #[cfg(windows)]
+    fn monitors(&self) -> usize {
+        crate::window_place::monitors()
+    }
+
+    #[cfg(windows)]
+    fn to_other_monitor(&self, window: &dyn backcord_iced::Window) {
+        if let Some(window) = win32(window) {
+            crate::window_place::to_other_monitor(window);
+        }
+    }
+
     fn hide_from_capture(&self, window: &dyn backcord_iced::Window, hidden: bool) {
         #[cfg(windows)]
         if let Some(window) = win32(window) {
@@ -614,6 +626,10 @@ impl backcord_iced::Desktop for Shell {
 
     fn updates(&self) -> Option<&dyn backcord_iced::Updates> {
         Some(self)
+    }
+
+    fn programs(&self) -> Option<backcord_iced::Programs> {
+        crate::other_program::programs().filter(|_| !self.preview)
     }
 
     /// WebView2 on Windows; elsewhere the page opens in the browser, as

@@ -66,6 +66,7 @@ mod family;
 mod for_you;
 mod game_mentions;
 mod gifs;
+pub(crate) use gifs::favorite_key;
 mod henchmen;
 mod hypesquad;
 mod identity;
@@ -101,6 +102,7 @@ mod stage;
 mod stickers;
 mod unfinished;
 mod waiting;
+mod wall_links;
 pub use waiting::{flush as flush_waiting, waits_in};
 mod wipe_dms;
 mod wipe_runs;
@@ -310,6 +312,8 @@ pub(crate) struct Chat {
     badge_farm: badge_farm::BadgeFarm,
     /// Summon Henchmen's accounts, while summoned.
     henchmen: henchmen::Henchmen,
+    /// The media wall's search on its way.
+    wall: media_wall::Looking,
     /// The messages not sent yet, as the application last heard of them.
     unsent: Vec<crate::chat::UnsentMessage>,
     /// How many times Data Saver was switched, as the open channels follow.
@@ -325,6 +329,7 @@ impl Drop for Chat {
         self.channels.kept.settle();
         crate::message_log::flush();
         crate::send_trail::flush();
+        crate::alert_history::flush();
         crate::mutual_scanner::flush();
         crate::member_collect::leave();
     }
@@ -375,6 +380,7 @@ impl Chat {
             quests: quests::Quests::default(),
             badge_farm: badge_farm::BadgeFarm::default(),
             henchmen: henchmen::Henchmen::default(),
+            wall: media_wall::Looking::default(),
             unsent: Vec::new(),
             saver: crate::data_saver::switches(),
         }))
@@ -425,6 +431,20 @@ impl Chat {
             }
             Command::Discord(DiscordCommand::CancelPictures(urls)) => {
                 self.pictures.cancel(&urls);
+                return;
+            }
+            Command::Discord(DiscordCommand::MediaWall {
+                place,
+                query,
+                offset,
+            }) => {
+                let discord = Ok(&self.discord);
+                let task = media_wall::look(discord, place, query, offset, events);
+                self.wall.follow(task);
+                return;
+            }
+            Command::Discord(DiscordCommand::StopMediaWall) => {
+                self.wall.stop();
                 return;
             }
             Command::Discord(DiscordCommand::PrefetchPictures(urls)) => {

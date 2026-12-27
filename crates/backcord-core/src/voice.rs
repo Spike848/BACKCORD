@@ -104,6 +104,24 @@ pub struct Sharing {
     /// Sent blurred whole, to hide what's on it without stopping the
     /// stream: [`Command::BlurStream`].
     pub blurred: bool,
+    /// What goes out in place of the whole of it.
+    pub showing: StreamShowing,
+}
+
+/// What this account's stream shows in place of the whole of what's shared;
+/// as it starts, neither.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StreamShowing {
+    /// Paused on a still picture: [`Command::PauseStream`].
+    pub paused: bool,
+    /// The part viewers see, while it's chosen by hand:
+    /// [`Command::StreamView`].
+    pub view: Option<crate::on_air::View>,
+    /// It's the whiteboard, to draw on: [`Command::Board`].
+    pub board: bool,
+    /// How many times something else took the place of what was shared:
+    /// what's drawn over one isn't for the next.
+    pub changes: u32,
 }
 
 /// Watching someone's stream in the call.
@@ -660,6 +678,8 @@ pub struct State {
     pub cameras: Vec<Device>,
     pub microphone: Option<String>,
     pub speaker: Option<String>,
+    /// The speakers the soundboard's sounds play on; none for the call's.
+    pub soundboard_speaker: Option<String>,
     /// The chosen camera's id; none for the first one.
     pub camera: Option<String>,
     pub error: Option<String>,
@@ -922,6 +942,28 @@ impl SoundChoice {
     }
 }
 
+impl State {
+    /// The soundboard's speakers, when they aren't the call's own.
+    pub fn soundboard_apart(&self) -> Option<&str> {
+        self.soundboard_speaker
+            .as_deref()
+            .filter(|id| self.speaker.as_deref() != Some(*id))
+    }
+
+    /// The speakers for a sound of the soundboard's played outside the
+    /// call's mix: its own while they're connected, else the call's.
+    pub fn soundboard_plays_on(&self) -> Option<&str> {
+        self.soundboard_speaker
+            .as_deref()
+            .filter(|id| {
+                self.speakers.is_empty()
+                    || id.starts_with(NAMED)
+                    || self.speakers.iter().any(|device| device.id == *id)
+            })
+            .or(self.speaker.as_deref())
+    }
+}
+
 impl Default for State {
     fn default() -> Self {
         Self {
@@ -937,6 +979,7 @@ impl Default for State {
             cameras: vec![],
             microphone: None,
             speaker: None,
+            soundboard_speaker: None,
             camera: None,
             error: None,
             warning: None,
@@ -1025,6 +1068,9 @@ pub enum Command {
     Devices,
     Microphone(String),
     Speaker(String),
+    /// Play the soundboard's sounds on the speakers with this id from now
+    /// on, or on the call's for none.
+    SoundboardSpeaker(Option<String>),
     /// Film with the camera with this id from now on.
     Camera(String),
     /// Turn this account's camera on or off in the call.
@@ -1051,6 +1097,17 @@ pub enum Command {
     /// Send this account's stream blurred whole, or sharp again, the
     /// stream going on; off each time it starts.
     BlurStream(bool),
+    /// Pause this account's stream on a still picture, no frame of what's
+    /// shared leaving meanwhile, or go on; never paused as it starts.
+    PauseStream(Option<crate::on_air::Still>),
+    /// Have who watches see this part of what's shared, or the whole; the
+    /// whole each time the stream starts.
+    StreamView(Option<crate::on_air::View>),
+    /// Change the whiteboard this account shares; nothing while it shares
+    /// something else.
+    Board(crate::ink::Edit),
+    /// Tell this account's stream what's drawn over what's shared.
+    StreamInk(crate::on_air::Ink),
     /// Receive the cameras and streams within this limit from now on
     /// ([`set_receive_limit`]).
     ReceiveLimit(ReceiveLimit),
@@ -1166,6 +1223,7 @@ impl Controller {
             let chosen = Chosen::read(path);
             initial.microphone = chosen.microphone;
             initial.speaker = chosen.speaker;
+            initial.soundboard_speaker = chosen.soundboard_speaker;
             initial.camera = chosen.camera;
             initial.quality = chosen.quality;
             initial.camera_quality = chosen.camera_quality;
@@ -1303,6 +1361,10 @@ async fn worker(
                 state.speaker = Some(id.clone());
                 Chosen::change(remembered.as_deref(), |kept| kept.speaker = Some(id));
             }
+            Command::SoundboardSpeaker(id) => {
+                state.soundboard_speaker.clone_from(&id);
+                Chosen::change(remembered.as_deref(), |kept| kept.soundboard_speaker = id);
+            }
             Command::Camera(id) => {
                 state.camera = Some(id.clone());
                 Chosen::change(remembered.as_deref(), |kept| kept.camera = Some(id));
@@ -1389,6 +1451,8 @@ pub(crate) struct Chosen {
     pub(crate) microphone: Option<String>,
     pub(crate) speaker: Option<String>,
     #[serde(default)]
+    pub(crate) soundboard_speaker: Option<String>,
+    #[serde(default)]
     pub(crate) camera: Option<String>,
     #[serde(default)]
     pub(crate) quality: StreamQuality,
@@ -1441,6 +1505,7 @@ impl Chosen {
         {
             state.microphone = kept.microphone;
             state.speaker = kept.speaker;
+            state.soundboard_speaker = kept.soundboard_speaker;
             state.camera = kept.camera;
             state.quality = kept.quality;
             state.camera_quality = kept.camera_quality;
@@ -1460,6 +1525,10 @@ impl Chosen {
             Command::Speaker(id) => {
                 state.speaker = Some(id.clone());
                 Self::change(path, |kept| kept.speaker = Some(id));
+            }
+            Command::SoundboardSpeaker(id) => {
+                state.soundboard_speaker.clone_from(&id);
+                Self::change(path, |kept| kept.soundboard_speaker = id);
             }
             Command::Camera(id) => {
                 state.camera = Some(id.clone());
@@ -1812,6 +1881,41 @@ mod tests {
         Chosen::refresh(Some(&path), &mut state);
         assert_eq!(state.microphone.as_deref(), Some("new"), "the next call's");
         assert_eq!(state.speaker.as_deref(), Some("headset"));
+    }
+
+    /// The soundboard's speakers are kept beside the call's; a file from
+    /// before they could be chosen has none, and they play with the call.
+    #[test]
+    fn the_soundboards_speakers_are_kept_and_stand_aside_only_if_others() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(DEVICES);
+        std::fs::write(&path, br#"{"microphone": null, "speaker": "headset"}"#).unwrap();
+        let mut state = State::default();
+        Chosen::refresh(Some(&path), &mut state);
+        assert_eq!(state.soundboard_apart(), None);
+        assert_eq!(state.soundboard_plays_on(), Some("headset"));
+
+        let choose = |state: &mut State, id: Option<&str>| {
+            let command = Command::SoundboardSpeaker(id.map(str::to_owned));
+            Chosen::choose(Some(&path), state, command);
+        };
+        choose(&mut state, Some("desk"));
+        let mut again = State::default();
+        Chosen::refresh(Some(&path), &mut again);
+        assert_eq!(again.soundboard_apart(), Some("desk"));
+        assert_eq!(again.soundboard_plays_on(), Some("desk"));
+        // Not connected, a sound played outside the call's mix goes where
+        // the call does.
+        again.speakers = vec![Device {
+            id: "headset".into(),
+            name: "Headset".into(),
+        }];
+        assert_eq!(again.soundboard_plays_on(), Some("headset"));
+
+        choose(&mut state, Some("headset"));
+        assert_eq!(state.soundboard_apart(), None, "the call's own");
+        choose(&mut state, None);
+        assert!(Chosen::read(&path).soundboard_speaker.is_none());
     }
 
     /// A chat window that opened before the microphone was changed called

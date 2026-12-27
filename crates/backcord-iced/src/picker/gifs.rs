@@ -15,7 +15,7 @@ use iced::{
 };
 
 use super::{
-    Event, Picker, View,
+    Event, Picker, View, gif_tags,
     kit::{self, Grid, Masonry},
 };
 use crate::{
@@ -88,6 +88,13 @@ pub struct Gifs {
     /// tile's button puts GIFs in.
     pub collection: Option<usize>,
     pub last_collection: Option<usize>,
+    /// The others chosen with it, whose GIFs have them all; or the GIFs in
+    /// no collection shown; and the one whose name the field is changing.
+    pub also: Vec<usize>,
+    pub untagged: bool,
+    pub renaming: Option<usize>,
+    /// Why the name just written wasn't taken, said under the chips.
+    pub refused: Option<&'static str>,
 }
 
 impl Gifs {
@@ -167,10 +174,11 @@ impl Picker {
         collections.hash(&mut hasher);
         self.gifs
             .as_ref()
-            .map(|tab| tab.collection)
+            .map(|tab| (tab.collection, &tab.also, tab.untagged))
             .hash(&mut hasher);
         let signature = hasher.finish();
-        let collection = self.gifs.as_ref().and_then(|tab| tab.collection);
+        let chosen = self.gifs.as_ref().map(Gifs::chosen).unwrap_or_default();
+        let untagged = self.gifs.as_ref().is_some_and(|tab| tab.untagged);
         let picker = &mut *self;
         let width = picker.grid_width();
         let Some(tab) = &mut picker.gifs else {
@@ -260,11 +268,9 @@ impl Picker {
             GifView::Favorites => match &state.favorite_gifs {
                 None => placeholders(PLACEHOLDERS / 2, &mut tile),
                 Some(all) => {
-                    let mut shown = state.shown_favorite_gifs();
-                    // GIF Collections: only the collection chosen.
-                    if let Some((_, urls)) = collection.and_then(|at| collections.get(at)) {
-                        shown.retain(|favorite| urls.contains(&favorite.url));
-                    }
+                    // GIF Collections: only the collections chosen.
+                    let mut shown = state.tagged_favorite_gifs(collections);
+                    gif_tags::keep(&mut shown, collections, &chosen, untagged);
                     if all.is_empty() {
                         note = backcord_iced_kit::i18n::tr(
                             "Click the star in the corner of a GIF to favorite it. \
@@ -358,6 +364,13 @@ impl Picker {
 
     /// Typing searches after a pause; in Favorites it filters at once.
     pub(super) fn gifs_typed(&mut self, text: String, cx: &mut Cx<'_>) -> Task<Message> {
+        if let Some(tab) = &mut self.gifs {
+            tab.refused = None;
+        }
+        // A collection's new name searches for nothing.
+        if self.renames_tag() {
+            return Task::none();
+        }
         if cx.state().gifs.view == GifView::Favorites {
             cx.dispatch(Action::SearchGifs(text));
             return self.scroll_grid(0.0);
@@ -375,6 +388,9 @@ impl Picker {
     }
 
     pub(super) fn gifs_search_now(&mut self, cx: &mut Cx<'_>) -> Task<Message> {
+        if self.renames_tag() {
+            return self.tag_named(true, cx);
+        }
         let picker = &mut *self;
         picker.typed += 1;
         let text = picker.field.text();
@@ -391,6 +407,10 @@ impl Picker {
     pub(super) fn gifs_back(&mut self, cx: &mut Cx<'_>) -> Task<Message> {
         {
             let picker = &mut *self;
+            if let Some(tab) = &mut picker.gifs {
+                tab.renaming = None;
+                tab.refused = None;
+            }
             picker.field.reset("");
             picker.typed += 1;
         }
@@ -399,12 +419,23 @@ impl Picker {
     }
 
     pub(super) fn gifs_escape(&mut self, cx: &mut Cx<'_>) -> Task<Message> {
+        if self.renames_tag() {
+            return self.tag_named(false, cx);
+        }
         if cx.state().gifs.view == GifView::Home {
             self.ask_close(cx)
         } else {
             // Back, which may have the keys, goes: its search has them.
             cx.request(Request::Focus(Focus::Id(super::kit::FIELD)));
             self.gifs_back(cx)
+        }
+    }
+
+    /// The address of the GIF at `index`.
+    pub(crate) fn gif_url(&self, index: usize) -> Option<&str> {
+        match self.gif_item(index)? {
+            Item::Gif { url, .. } => Some(url),
+            _ => None,
         }
     }
 
@@ -455,22 +486,12 @@ impl Picker {
         let Some(at) = tab.collection.or(tab.last_collection) else {
             return;
         };
-        let url = url.clone();
-        let collections = &mut cx.layout.prefs.gif_collections;
-        let Some((_, urls)) = collections.get_mut(at) else {
+        let Some((_, urls)) = cx.layout.prefs.gif_collections.get(at) else {
             return;
         };
-        if let Some(found) = urls.iter().position(|kept| *kept == url) {
-            urls.remove(found);
-        } else {
-            urls.push(url.clone());
-            // A GIF in a collection is a favourite too.
-            if !cx.state().is_favorite_gif(&url) {
-                cx.dispatch(Action::FavoriteGif(url));
-            }
-        }
-        let kept = cx.layout.prefs.gif_collections.clone();
-        cx.keep("gif_collections", kept);
+        let inside = gif_tags::holds(urls, url);
+        let gif = gif_tags::whole(cx.state(), url);
+        gif_tags::tag(gif, at, !inside, cx);
     }
 
     pub(super) fn gif_star(&self, index: usize, cx: &mut Cx<'_>) {
@@ -548,57 +569,12 @@ impl<'a> View<'a> {
             );
         }
         let header = container(header).padding(Padding::ZERO.left(16).right(16).bottom(12));
-        // GIF Collections: All, each collection, and New, over Favorites.
+        // GIF Collections' chips, over Favorites (`gif_tags.rs`).
         let collections_on = self.cx.layout.prefs.gif_collections_on.unwrap_or(false);
         let header: Element<'a, Message> = if collections_on && view == GifView::Favorites {
-            let chosen = tab.collection;
-            let chip = |label: String, on: bool, press: Message| {
-                let (rest, lit) = if on {
-                    (theme.accent, theme.accent)
-                } else {
-                    (theme.sunken, theme.hover)
-                };
-                let ink = if on { theme.accent_ink() } else { theme.text };
-                let words = label.clone();
-                let chip = button(
-                    container(text(label).size(13).font(MEDIUM).color(ink))
-                        .height(Length::Fill)
-                        .align_y(Alignment::Center),
-                )
-                .padding([0, 10])
-                .height(26)
-                .on_press(press.clone())
-                .style(crate::controls::lit_style(Some(rest), lit, 4.0));
-                key_button(words, theme.text, 4.0, Some(press), chip)
-            };
-            let mut chips = row![chip(
-                backcord_iced_kit::i18n::tr("All").to_owned(),
-                chosen.is_none(),
-                Message::Picker(Event::Collection(None)),
-            )]
-            .spacing(6);
-            for (at, (name, urls)) in self.cx.layout.prefs.gif_collections.iter().enumerate() {
-                chips = chips.push(chip(
-                    format!("{name} ({})", urls.len()),
-                    chosen == Some(at),
-                    Message::Picker(Event::Collection(Some(at))),
-                ));
-            }
-            chips = chips.push(chip(
-                backcord_iced_kit::i18n::tr("+ New").to_owned(),
-                false,
-                Message::Picker(Event::NewCollection),
-            ));
-            if let Some(at) = chosen {
-                chips = chips.push(chip(
-                    backcord_iced_kit::i18n::tr("Delete").to_owned(),
-                    false,
-                    Message::Picker(Event::DeleteCollection(at)),
-                ));
-            }
             column![
                 header,
-                container(chips.wrap()).padding(Padding::ZERO.left(16).right(16).bottom(10))
+                container(self.tag_chips(tab)).padding(Padding::ZERO.bottom(10))
             ]
             .into()
         } else {
@@ -759,7 +735,7 @@ impl<'a> View<'a> {
             && let Some(at) = gifs.collection.or(gifs.last_collection)
             && let Some((name, urls)) = self.cx.layout.prefs.gif_collections.get(at)
         {
-            let inside = urls.contains(url);
+            let inside = gif_tags::holds(urls, url);
             let tip = if inside {
                 backcord_iced_kit::i18n::t(format!("Remove from {name}"))
             } else {
@@ -797,10 +773,48 @@ impl<'a> View<'a> {
                 4.0,
             ));
         }
-        mouse_area(layers)
-            .on_enter(Message::Picker(Event::Hover(index)))
-            .on_exit(Message::Picker(Event::Left(index)))
-            .into()
+        let area = |layers: iced::widget::Stack<'a, Message>| {
+            mouse_area(layers)
+                .on_enter(Message::Picker(Event::Hover(index)))
+                .on_exit(Message::Picker(Event::Left(index)))
+        };
+        // GIF Collections: every collection with a tick, from a right click
+        // or from its button.
+        let tagged = matches!(item, Item::Gif { .. })
+            && self.cx.layout.prefs.gif_collections_on.unwrap_or(false);
+        if !tagged {
+            return area(layers).into();
+        }
+        let tags = Message::Picker(Event::Tags(index));
+        if hovered {
+            let words = backcord_iced_kit::i18n::tr("Tags");
+            let mark = button(
+                container(self.cx.look.glyph(Icon::Tag, 16, Color::WHITE)).center(Length::Fill),
+            )
+            .padding(0)
+            .width(28)
+            .height(28)
+            .on_press(tags.clone())
+            .style(crate::controls::lit_style(
+                Some(Color::from_rgba8(0, 0, 0, 0.6)),
+                theme.accent,
+                5.0,
+            ));
+            let pressed = keyed.then(|| tags.clone());
+            let mark = key_button(words, theme.text, 5.0, pressed, mark);
+            layers = layers.push(kit::pinned(
+                tooltip(
+                    mark,
+                    crate::controls::tip(theme, words),
+                    tooltip::Position::Top,
+                )
+                .gap(6),
+                Alignment::Start,
+                Alignment::End,
+                4.0,
+            ));
+        }
+        area(layers).on_right_press(tags).into()
     }
 
     /// Terms to try instead, under a search that found few.

@@ -86,6 +86,8 @@ pub struct Friends {
     link_note: Option<Result<String, String>>,
     /// The Discord account they're of.
     link_user: Option<String>,
+    /// What the All Events page shows (`all_events.rs`).
+    pub events: crate::all_events::State,
 }
 
 impl Friends {
@@ -119,6 +121,10 @@ impl Friends {
 
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// Something done on the All Events page.
+    AllEvents(crate::all_events::Event),
+    /// Something done with the birthdays kept here, or one's reminder due.
+    Birthday(crate::birthdays::Event),
     All(bool),
     Filter(String),
     Scrolled(iced::widget::scrollable::Viewport),
@@ -191,6 +197,8 @@ fn show_friends(app: &mut App) {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
+        Event::AllEvents(event) => return crate::all_events::update(app, event),
+        Event::Birthday(event) => return crate::birthdays::update(app, event),
         Event::All(all) => {
             show_friends(app);
             // A tab shows its list in place of the Add Friend page.
@@ -622,6 +630,7 @@ pub fn friends_pictures(app: &App) -> Vec<String> {
         }
         Some(DmScreen::Shop) => urls.extend(crate::shop::pictures(app.ctx())),
         Some(DmScreen::Apps) => urls.extend(crate::app_directory::pictures(app.ctx())),
+        Some(DmScreen::Events) => urls.extend(crate::all_events::pictures(app.ctx())),
         None => {}
     }
     urls
@@ -664,6 +673,10 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
         DmScreen::Requests => (Icon::Inbox, backcord_iced_kit::i18n::tr("Requests")),
         DmScreen::Shop => (Icon::Shop, backcord_iced_kit::i18n::tr("Shop")),
         DmScreen::Apps => (Icon::Explore, backcord_iced_kit::i18n::tr("App Directory")),
+        DmScreen::Events => (
+            Icon::CalendarFilled,
+            backcord_iced_kit::i18n::tr("All Events"),
+        ),
     };
     let tabs = matches!(screen, DmScreen::Friends | DmScreen::Requests);
     let room = ctx.look.window.width - crate::conversation::navigation(ctx.layout);

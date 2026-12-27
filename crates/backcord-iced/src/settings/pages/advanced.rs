@@ -136,6 +136,12 @@ impl<'a> Page<'a> {
             ),
             form::buttons(sizes),
             form::beside(text(taken).size(14).color(theme.text), clear),
+            self.flip(
+                backcord_iced_kit::i18n::tr("Smaller pictures on disk"),
+                backcord_iced_kit::i18n::tr("Previews of PNG pictures in chats come compressed like the others, so they take less space and download sooner; the text in a screenshot gets a little softer. Opened, a picture is as sharp as before. It counts for messages loaded from now on."),
+                self.cx.layout.prefs.smaller_previews.unwrap_or(false),
+                Pref::SmallerPreviews,
+            ),
         ])
     }
 

@@ -254,6 +254,10 @@ impl<'a> View<'a> {
                 .center_x(WIDTH),
             );
         }
+        // Workspaces: which group of servers shows.
+        if let Some(spaces) = crate::place_tools::buttons(self.cx, &self.s.spaces, WIDTH) {
+            items = items.push(spaces);
+        }
         let items = items.push(line).push(list);
         container(items.padding(Padding {
             // The focus ring's round Direct Messages.
@@ -652,11 +656,13 @@ impl<'a> View<'a> {
         } else {
             Cow::Borrowed(item.name.as_str())
         };
-        // Who is in which voice channel, made only under the pointer.
+        // Who is in which voice channel, made only under the pointer, and
+        // the first line of its note.
+        let note = crate::floating_notes::first_line(&self.cx.layout.prefs, &item.id);
         let tip = if pointed && !item.busy.0.is_empty() {
-            self.voice_card(name, &item.busy.0)
+            self.voice_card(name, &item.busy.0, note)
         } else {
-            self.name_tip(name)
+            self.name_tip(name, note)
         };
         // Colour Labels: the dot of the colour chosen for it.
         let face = crate::colour_labels::dotted(
@@ -841,7 +847,7 @@ impl<'a> View<'a> {
     /// A name's tooltip: wrapped within [`CARD_WIDTH`] + 40 px, and cut
     /// off with an ellipsis past a hundred and twenty characters, as
     /// Discord's, so a folder of many servers doesn't run across the window.
-    fn name_tip(self, name: Cow<'a, str>) -> Element<'a, Message> {
+    fn name_tip(self, name: Cow<'a, str>, note: Option<String>) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let mut name = name.into_owned();
         if name.chars().count() > 120 {
@@ -853,7 +859,11 @@ impl<'a> View<'a> {
                 .to_owned()
                 + "…";
         }
-        container(text(name).size(14).font(BOLD).color(theme.text))
+        let mut tip = column![text(name).size(14).font(BOLD).color(theme.text)].spacing(2);
+        if let Some(note) = note {
+            tip = tip.push(text(note).size(13).color(theme.secondary));
+        }
+        container(tip)
             .padding([7, 10])
             .max_width(CARD_WIDTH + 40.0)
             .style(controls::tip_style(theme))
@@ -864,12 +874,20 @@ impl<'a> View<'a> {
     /// Discord's: its name, then everyone in voice in one row after a
     /// speaker, and those sharing a screen in one after a screen, the first
     /// [`CARD_FACES`] faces each and how many more.
-    fn voice_card(self, name: Cow<'a, str>, busy: &'a [Arc<ChatRoom>]) -> Element<'a, Message> {
+    fn voice_card(
+        self,
+        name: Cow<'a, str>,
+        busy: &'a [Arc<ChatRoom>],
+        note: Option<String>,
+    ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let hidden = hidden_people(self.cx.state);
         let mut card = column![text(name).size(14).font(BOLD).color(theme.text)]
             .spacing(8)
             .width(CARD_WIDTH);
+        if let Some(note) = note {
+            card = card.push(text(note).size(13).color(theme.secondary));
+        }
         let people: Vec<&'a VoicePerson> = card_people(busy, &hidden).collect();
         let sharing: Vec<&'a VoicePerson> = people
             .iter()

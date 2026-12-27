@@ -34,6 +34,9 @@ pub struct Popout {
     pub on_top: bool,
     /// Its size in the app's units, as last told.
     pub size: Size,
+    /// Where its window is, as last told, on a desktop that says
+    /// (`video_windows`).
+    pub at: Option<[i32; 2]>,
     /// Its display's scale factor, once told: it may be on another display
     /// than BACKCORD's window.
     pub scale: Option<f32>,
@@ -75,11 +78,28 @@ impl Popout {
 /// Pops `key`'s video out into its own window; one already out comes to the
 /// front.
 pub fn pop_out(app: &mut App, key: String) -> Task<Message> {
-    pop_out_at(app, key, FIRST)
+    let (size, at) = kept(app).map_or((FIRST, None), |(size, at)| (size, Some(at)));
+    pop_out_at(app, key, size, at)
 }
 
-/// [`pop_out`], its window of `size`: the one it had, made again.
-pub(crate) fn pop_out_at(app: &mut App, key: String, size: Size) -> Task<Message> {
+/// Where the last one was left, for the first of those out: another beside
+/// it goes where the desktop puts a new window, rather than right over it.
+fn kept(app: &App) -> Option<(Size, [i32; 2])> {
+    let places = app
+        .layout
+        .video_windows
+        .filter(|_| app.call.popouts.is_empty())?;
+    crate::video_windows::opens(app, places.popout, LEAST)
+}
+
+/// [`pop_out`], its window of `size` and `at` a place, if it has one: the
+/// one it had, made again.
+pub(crate) fn pop_out_at(
+    app: &mut App,
+    key: String,
+    size: Size,
+    at: Option<[i32; 2]>,
+) -> Task<Message> {
     // Minimized, a window has no size.
     let size = if size.width < 1.0 || size.height < 1.0 {
         FIRST
@@ -95,11 +115,10 @@ pub(crate) fn pop_out_at(app: &mut App, key: String, size: Size) -> Task<Message
     let mut settings = app.window_settings();
     settings.size = size;
     settings.min_size = Some(LEAST);
-    settings.visible = true;
+    // One with a place shows once it's there.
+    settings.visible = at.is_none();
     settings.decorations = true;
-    // Another beside it goes where the desktop puts a new window, rather
-    // than right over it.
-    settings.position = if app.call.popouts.is_empty() {
+    settings.position = if at.is_none() && app.call.popouts.is_empty() {
         window::Position::Centered
     } else {
         window::Position::Default
@@ -111,6 +130,7 @@ pub(crate) fn pop_out_at(app: &mut App, key: String, size: Size) -> Task<Message
         key,
         on_top: false,
         size,
+        at,
         scale: None,
         full: false,
         over: false,
@@ -121,7 +141,12 @@ pub(crate) fn pop_out_at(app: &mut App, key: String, size: Size) -> Task<Message
         focused: false,
     });
     crate::call::stage::place_videos(app);
-    app.hide_opened(opened).chain(App::read_scale(id))
+    let opened = app.hide_opened(opened);
+    let opened = match at {
+        Some(at) => opened.chain(crate::video_windows::put(id, at)),
+        None => opened,
+    };
+    opened.chain(App::read_scale(id))
 }
 
 /// The popped out window `id` closes and its video is back in the call
@@ -275,8 +300,8 @@ pub fn title(app: &App, id: window::Id) -> String {
 }
 
 /// The popped out window `id`: its video fitted in black, and under the pointer
-/// its name over a shade, Stay on Top (or Remove From Top), Full screen and
-/// Return to BACKCORD. A double click takes it over the whole screen, or
+/// its name over a shade, Stay on Top (or Remove From Top), Move to other
+/// monitor with two of them, Full screen and Return to BACKCORD. A double click takes it over the whole screen, or
 /// back.
 pub fn popout_view(app: &App, id: window::Id) -> Element<'_, Message> {
     let Some(popout) = found(app, id) else {
@@ -329,6 +354,12 @@ pub fn popout_view(app: &App, id: window::Id) -> Element<'_, Message> {
         (Icon::Maximize, backcord_iced_kit::i18n::tr("Full screen"))
     };
     let fill = Message::Call(Event::PopoutFull(id, !popout.full));
+    let other = crate::video_windows::to_other(id)
+        .filter(|_| !popout.full)
+        .map(|other| {
+            let label = backcord_iced_kit::i18n::tr("Move to other monitor");
+            tile::glass_button(app.look(), Icon::Monitor, label, other)
+        });
     let bar = container(
         row![
             container(
@@ -345,6 +376,7 @@ pub fn popout_view(app: &App, id: window::Id) -> Element<'_, Message> {
                 top_label,
                 Message::Call(Event::PopoutOnTop(id, top)),
             ),
+            other,
             tile::glass_button(app.look(), full_icon, full_label, fill.clone()),
             tile::glass_button(
                 app.look(),

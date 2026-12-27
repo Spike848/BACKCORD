@@ -293,12 +293,17 @@ pub struct Searching {
     /// conversation's menu, until a day is picked, the box is typed in or
     /// lets go of the keys, or Escape.
     pub(crate) jumping: bool,
+    /// What's typed was begun with that calendar open: a day written in
+    /// words is Enter's, before a search for it.
+    pub(crate) dating: bool,
     /// Where the box was last drawn, which the popout opens under.
     pub(crate) spot: std::cell::Cell<iced::Rectangle>,
     /// The search last kept in the history, and the name the member
     /// search was last asked for.
     recorded: Option<(String, String, SearchSort, u32)>,
     asked: Option<String>,
+    /// A saved search being named in the popout, and the name so far.
+    pub(crate) naming: Option<backcord_core::application::SavedSearch>,
     /// The Filters dialog, while it's open.
     pub(crate) filters: Option<crate::search_filters::Filters>,
     results: Vec<Result>,
@@ -396,7 +401,13 @@ impl Searching {
             Event::Field(field::Event::Send) => return self.update(Event::Search, cx),
             Event::Field(field::Event::Focus(focused)) => {
                 self.focused = focused;
+                if focused {
+                    // Those saved, as another window may have changed them.
+                    let read = backcord_core::application::ToDoInput::Read { again: true };
+                    cx.dispatch(Action::ToDo(read));
+                }
                 self.jumping &= focused;
+                self.dating &= focused;
                 self.hidden = false;
                 self.refresh_lit(cx);
             }
@@ -405,6 +416,7 @@ impl Searching {
             Event::Text(text) => {
                 let cleared = text.is_empty() && !self.text.is_empty();
                 self.text = text;
+                self.dating = (self.jumping || self.dating) && !self.text.is_empty();
                 self.jumping = false;
                 self.hidden = false;
                 self.refresh_lit(cx);
@@ -480,6 +492,7 @@ impl Searching {
                     return operation::focus(crate::app::NOBODY);
                 }
                 self.text.clear();
+                self.dating = false;
                 self.hidden = false;
                 self.refresh_lit(cx);
                 cx.dispatch(Action::Search(String::new()));
@@ -495,6 +508,7 @@ impl Searching {
         self.draft.replace(&text, caret);
         self.caret = caret;
         self.text = text;
+        self.dating = false;
         self.hidden = false;
     }
 
@@ -1201,6 +1215,11 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
         container(
             row![
                 container(title).width(Length::Fill),
+                (!search.query.trim().is_empty()).then(|| {
+                    let saved = state.bookmarks.to_do.saved(&search.place, &search.query);
+                    let (place, query) = (search.place.clone(), search.query.trim().to_owned());
+                    crate::search_popout::star(cx, place, query, saved)
+                }),
                 filters,
                 sort,
                 cx.look

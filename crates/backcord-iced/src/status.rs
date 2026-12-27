@@ -23,6 +23,7 @@ use crate::{
     form,
     people::StatusInk,
     pictures::{Icon, Mark},
+    settings::alert_extras_page::{self, AlertExtras},
     style::{corners, hex, rounded},
     theme::rgb,
     widgets::{
@@ -111,6 +112,8 @@ pub enum Event {
     /// The question turning Focus Mode on in Do Not Disturb asks: Okay
     /// switches to Online too, No thanks stays.
     FocusOnline(bool),
+    /// Break Timer's row: its breaks show or go.
+    Breaks,
     // The dialog.
     Text(String),
     /// The emoji's button, where it was pressed.
@@ -181,6 +184,8 @@ pub struct AccountPopover {
     accounts: bool,
     /// Turning Focus Mode on in Do Not Disturb asks about going Online.
     focus_asks: bool,
+    /// Break Timer's breaks show.
+    breaks: bool,
     /// Bot Accounts: the token being written, while its field shows; kept
     /// only here.
     bot: Option<String>,
@@ -361,6 +366,12 @@ impl Status {
                 if online {
                     cx.dispatch(Action::SetStatus("online".into()));
                 }
+            }
+            Event::Breaks => {
+                if let Some(popover) = &mut self.popover {
+                    popover.breaks = !popover.breaks;
+                }
+                return Task::none();
             }
             Event::Text(text) => {
                 if let Some(draft) = &mut self.draft {
@@ -609,6 +620,9 @@ impl<'a> View<'a> {
             first = first.push(options);
         }
         first = first.push(self.focus_row(popover.focus_asks));
+        if alert_extras_page::is_on(&self.cx.layout.prefs, AlertExtras::BreakTimer) {
+            first = first.push(self.break_row(popover.breaks));
+        }
         // Modes: each kept mode, set with a click, and Save Current as Mode.
         if self.cx.layout.prefs.modes_on.unwrap_or(false) {
             let theme = self.cx.look.theme;
@@ -638,7 +652,7 @@ impl<'a> View<'a> {
                         theme.text,
                         4.0,
                         Some(message(Event::ForgetMode(at))),
-                        button(self.cx.look.glyph(Icon::X, 14, theme.muted))
+                        button(self.cx.look.glyph(Icon::X, 14, theme.muted).exact())
                             .padding(4)
                             .style(controls::lit_style(None, theme.active, 4.0))
                             .on_press(message(Event::ForgetMode(at))),
@@ -1002,6 +1016,74 @@ impl<'a> View<'a> {
         column![row, question].spacing(4).into()
     }
 
+    /// Break Timer, which shows the breaks to take; while one goes, when it
+    /// ends, and End the Break.
+    fn break_row(self, expanded: bool) -> Element<'a, Message> {
+        use crate::alert_extras;
+        let theme = self.cx.look.theme;
+        let prefs = &self.cx.layout.prefs;
+        let label = backcord_iced_kit::i18n::tr("Break Timer");
+        let ends = alert_extras::break_ends(prefs);
+        let going = ends.is_some();
+        let row = self.cx.look.menu_item_sized(
+            Item {
+                picture: None,
+                label: label.into(),
+                icon: Some(Icon::Clock),
+                danger: false,
+                slot: false,
+                disabled: false,
+                subtitle: Some(ends.map_or_else(
+                    || backcord_iced_kit::i18n::tr("No notifications for a while").into(),
+                    Into::into,
+                )),
+                check: Check::None,
+            },
+            Light::Pointer,
+            message(Event::Breaks),
+            ROW + 12.0,
+        );
+        let mut rows = column![key_button(
+            label,
+            theme.text,
+            4.0,
+            Some(message(Event::Breaks)),
+            row,
+        )]
+        .spacing(2);
+        if !expanded {
+            return rows.into();
+        }
+        let option = |label: &'static str, event: alert_extras::Event| {
+            let pressed = Message::AlertExtras(event);
+            let row = button(text(label).size(14).color(theme.secondary))
+                .padding(Padding {
+                    top: 6.0,
+                    right: 8.0,
+                    bottom: 6.0,
+                    left: 34.0,
+                })
+                .width(Length::Fill)
+                .on_press(pressed.clone())
+                .style(controls::lit_style(None, theme.active, 4.0));
+            key_button(label, theme.text, 4.0, Some(pressed), row)
+        };
+        if going {
+            rows = rows.push(option(
+                backcord_iced_kit::i18n::tr("End the Break"),
+                alert_extras::Event::EndBreak,
+            ));
+        } else {
+            for (minutes, label) in alert_extras_page::BREAKS {
+                rows = rows.push(option(
+                    backcord_iced_kit::i18n::tr(label),
+                    alert_extras::Event::Break(minutes),
+                ));
+            }
+        }
+        rows.into()
+    }
+
     /// Switch Accounts, which shows the accounts kept and Add an Account.
     fn accounts_row(self, expanded: bool) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
@@ -1083,7 +1165,7 @@ impl<'a> View<'a> {
                 theme.text,
                 4.0,
                 Some(forget.clone()),
-                button(self.cx.look.glyph(Icon::X, 14, theme.muted))
+                button(self.cx.look.glyph(Icon::X, 14, theme.muted).exact())
                     .padding(4)
                     .on_press(forget)
                     .style(controls::lit_style(None, theme.active, 4.0)),
@@ -1455,7 +1537,7 @@ impl<'a> View<'a> {
                         theme.text,
                         4.0,
                         Some(message(Event::ForgetPreset(at))),
-                        button(self.cx.look.glyph(Icon::X, 14, theme.muted))
+                        button(self.cx.look.glyph(Icon::X, 14, theme.muted).exact())
                             .padding(6)
                             .style(controls::lit_style(None, theme.active, 4.0))
                             .on_press(message(Event::ForgetPreset(at))),

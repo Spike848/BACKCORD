@@ -151,7 +151,14 @@ impl Application {
                 note(user, was, VoiceChange::Left);
             }
         }
-        let effects = self.voice_alerts(&entries, alerts.as_ref(), anti_mod);
+        let mut effects = self.voice_alerts(&entries, alerts.as_ref(), anti_mod);
+        if let Some((room, words)) = alerts
+            .as_ref()
+            .and_then(|alerts| gathering(alerts, &before, &now, place))
+            && !self.state.do_not_disturb()
+        {
+            effects.push(watched("Voice Alerts".to_owned(), words, &room, false));
+        }
         if logs {
             for entry in entries {
                 self.state.voice_log.push_front(entry);
@@ -179,21 +186,6 @@ impl Application {
             .active()
             .then_some(self.state.voice.room.as_deref())
             .flatten();
-        let notice = |title: String, body: String, room: &str, mention: bool| {
-            Effect::Notify(chat::Alert {
-                room: room.to_owned(),
-                title,
-                body,
-                picture: None,
-                call: false,
-                mention,
-                relationship: false,
-                friend: None,
-                event: false,
-                notice: Some(chat::OwnNotice::Watched),
-                english_body: true,
-            })
-        };
         let mut effects = Vec::new();
         for entry in entries {
             let relation = self.state.relation(&entry.user);
@@ -208,7 +200,7 @@ impl Application {
                 && alerts
                     .is_some_and(|alerts| alerts.wants(&entry.user, relation == Relation::Friend))
             {
-                effects.push(notice(
+                effects.push(watched(
                     "Voice Alerts".to_owned(),
                     entry.words(),
                     &entry.room,
@@ -221,7 +213,7 @@ impl Application {
                 && here == Some(entry.room.as_str())
                 && self.staff(&entry.room, &entry.user).is_some()
             {
-                effects.push(notice(
+                effects.push(watched(
                     "Anti Mod".to_owned(),
                     format!(
                         "{} joined {} and can moderate it.",
@@ -234,6 +226,66 @@ impl Application {
         }
         effects
     }
+}
+
+/// A notification of what was seen in voice; a click opens `room`.
+#[cfg(feature = "discord")]
+fn watched(title: String, body: String, room: &str, mention: bool) -> Effect {
+    Effect::Notify(chat::Alert {
+        room: room.to_owned(),
+        title,
+        body,
+        picture: None,
+        call: false,
+        mention,
+        relationship: false,
+        friend: None,
+        event: false,
+        notice: Some(chat::OwnNotice::Watched),
+        english_body: true,
+    })
+}
+
+/// The room to open and what to say as the people Voice Alerts lists are
+/// all together now and weren't before; `place` gives a channel's room and
+/// names. The room is where the last of them came.
+#[cfg(feature = "discord")]
+fn gathering(
+    alerts: &crate::watch_alerts::VoiceAlerts,
+    before: &HashMap<String, Seen>,
+    now: &HashMap<String, Seen>,
+    place: impl Fn(&str) -> (String, String, String),
+) -> Option<(String, String)> {
+    let together = |people: &HashMap<String, Seen>| {
+        alerts.gathered(|id| people.get(id).map(|seen| seen.channel.as_str()))
+    };
+    if !together(now) || together(before) {
+        return None;
+    }
+    let came = alerts.people.iter().find_map(|id| {
+        let seen = now.get(id)?;
+        let stayed = before
+            .get(id)
+            .is_some_and(|was| was.channel == seen.channel);
+        (!stayed).then_some(seen)
+    })?;
+    let (room, name, _) = place(&came.channel);
+    let names: Vec<&str> = alerts
+        .people
+        .iter()
+        .filter_map(|id| now.get(id))
+        .map(|seen| seen.name.as_str())
+        .collect();
+    let names = names.join(", ");
+    let words = match alerts.together? {
+        crate::watch_alerts::Together::SameChannel => {
+            format!("Everyone you chose is in {name}: {names}")
+        }
+        crate::watch_alerts::Together::Anywhere => {
+            format!("Everyone you chose is now in voice: {names}")
+        }
+    };
+    Some((room, words))
 }
 
 impl VoiceLogEntry {
@@ -290,6 +342,54 @@ mod tests {
             voice_unknown,
             ..Default::default()
         })));
+    }
+
+    /// Three people listed tell once, as the last of them comes, and again
+    /// only after one of them left.
+    #[test]
+    fn people_listed_tell_once_as_they_are_all_there() {
+        use crate::watch_alerts::{Together, VoiceAlerts};
+        let seen = |places: &[(&str, &str)]| -> HashMap<String, Seen> {
+            places
+                .iter()
+                .map(|(user, channel)| {
+                    let seen = Seen {
+                        channel: (*channel).to_owned(),
+                        name: user.to_uppercase(),
+                        muted: false,
+                        deafened: false,
+                        streaming: false,
+                        video: false,
+                    };
+                    ((*user).to_owned(), seen)
+                })
+                .collect()
+        };
+        let place = |id: &str| (format!("room:{id}"), format!("#{id}"), String::new());
+        let mut alerts = VoiceAlerts {
+            friends: false,
+            people: vec!["a".into(), "b".into(), "c".into()],
+            together: Some(Together::SameChannel),
+        };
+        let two = seen(&[("a", "1"), ("b", "1")]);
+        let apart = seen(&[("a", "1"), ("b", "1"), ("c", "2")]);
+        let all = seen(&[("a", "1"), ("b", "1"), ("c", "1"), ("d", "2")]);
+        assert_eq!(gathering(&alerts, &two, &apart, place), None);
+        assert_eq!(
+            gathering(&alerts, &apart, &all, place),
+            Some((
+                "room:1".to_owned(),
+                "Everyone you chose is in #1: A, B, C".to_owned()
+            ))
+        );
+        assert_eq!(gathering(&alerts, &all, &all, place), None, "told already");
+        alerts.together = Some(Together::Anywhere);
+        let told = gathering(&alerts, &two, &apart, place).expect("all in voice");
+        assert_eq!(told.0, "room:2", "where the last came");
+        assert_eq!(told.1, "Everyone you chose is now in voice: A, B, C");
+        assert_eq!(gathering(&alerts, &apart, &all, place), None);
+        alerts.together = None;
+        assert_eq!(gathering(&alerts, &two, &all, place), None);
     }
 
     /// Starting, and each new session, logged everyone in voice as joining,

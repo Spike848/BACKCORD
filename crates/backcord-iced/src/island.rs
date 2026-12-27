@@ -486,13 +486,13 @@ fn controls<'a>(ctx: crate::ctx::Ctx<'a>, look: Look) -> Option<Element<'a, Mess
                 (deafen, look.glow),
                 call(crate::call::Event::Deafen),
             ),
-            round(
+            crate::widgets::near::exact(round(
                 ctx.look.glyph(Icon::PhoneOff, 18, Color::WHITE),
                 32.0,
                 Some(theme.danger),
                 (tr("Disconnect"), look.glow),
                 call(crate::call::Event::Leave),
-            ),
+            )),
         ]
         .spacing(8)
         .align_y(Alignment::Center)

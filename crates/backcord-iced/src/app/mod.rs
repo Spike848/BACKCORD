@@ -205,6 +205,11 @@ pub struct App {
     pub small_tools: crate::small_tools::State,
     /// What the image_extras plug-ins keep while BACKCORD runs (`image_extras.rs`).
     pub image_extras: crate::image_extras::State,
+    /// Read Later's chat on screen, and how far it was read (`inbox_to_do.rs`).
+    pub reading_later: crate::inbox_to_do::Reading,
+    /// The drafts deleted in the inbox's To do since BACKCORD started, each
+    /// with its room, until Undo puts them back.
+    pub deleted_drafts: Vec<(String, String)>,
     /// What the plug-ins of `compose_extras.rs` keep while BACKCORD runs.
     pub compose_extras: crate::compose_extras::State,
     /// What the plug-ins of `reply_extras.rs` keep while BACKCORD runs.
@@ -218,6 +223,9 @@ pub struct App {
     pub call_extras: crate::call_extras::State,
     /// What the plug-ins of `sound_extras.rs` keep while BACKCORD runs.
     pub sound_extras: crate::sound_extras::State,
+    /// What Break Timer and Bundle Alerts hold, and the inbox's History
+    /// (`alert_extras.rs`).
+    pub alert_extras: crate::alert_extras::State,
     /// What the "channel_extras" plug-ins keep while BACKCORD runs (`channel_extras.rs`).
     pub channel_extras: crate::channel_extras::State,
     /// What the look and access plug-ins keep while BACKCORD runs (`look_extras.rs`).
@@ -299,10 +307,14 @@ pub struct App {
     pub app_directory_at: f32,
     /// Link Check's dialog, while it's open.
     pub link_check: Option<crate::link_check::Shown>,
+    /// Move People's dialog, while it's open (`crowd.rs`).
+    pub crowd: crate::crowd::State,
     /// The look plug-ins' state (`look_plugins.rs`).
     pub look: crate::look_plugins::State,
     /// The state of the plug-ins of `view_extras.rs`.
     pub view_extras: crate::view_extras::State,
+    /// Workspaces' and Server Hours' own.
+    pub place_tools: crate::place_tools::State,
     /// View Raw's, Decode Base64's or Unit Converter's dialog, while open.
     pub text_tool: Option<crate::text_tools::Shown>,
     /// The "text_extras" plug-ins' dialog, while open (`writing_extras.rs`).
@@ -441,6 +453,12 @@ impl App {
             layout.prefs.phoenix_animations.unwrap_or(true),
         );
         backcord_iced_kit::widgets::motion::set_menus(layout.prefs.menu_motion.unwrap_or(true));
+        backcord_iced_kit::widgets::motion::set_speed(
+            backcord_iced_kit::widgets::motion::Speed::at(layout.prefs.motion_speed),
+        );
+        backcord_core::backcord_discord::message::set_smaller_previews(
+            layout.prefs.smaller_previews.unwrap_or(false),
+        );
         if layout.prefs.detailed_logs == Some(true) {
             backcord_core::logging::set_detailed(true);
         }
@@ -474,6 +492,7 @@ impl App {
         crate::settings::apply_server_plugins(&layout.prefs);
         crate::settings::call_rules_page::apply(&layout.prefs);
         crate::settings::sound_extras_page::apply(&layout.prefs);
+        crate::settings::alert_extras_page::apply(&layout.prefs);
         crate::settings::web_extras_page::apply(&mut layout.prefs);
         backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
         backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));
@@ -548,6 +567,7 @@ impl App {
             ));
         }
         crate::settings::notify_rules(&layout.prefs);
+        crate::mute_topics::apply(&layout.prefs);
         crate::settings::fake_nitro(&layout.prefs);
         backcord_core::extras::set_keep_nickname(layout.prefs.keep_nickname.unwrap_or(false));
         backcord_core::extras::set_new_server_settings(layout.prefs.new_servers);
@@ -669,12 +689,15 @@ impl App {
             text_extras: Default::default(),
             small_tools: Default::default(),
             image_extras: Default::default(),
+            reading_later: Default::default(),
+            deleted_drafts: Vec::new(),
             compose_extras: Default::default(),
             reply_extras: Default::default(),
             outside_services: Default::default(),
             inspect_tools: Default::default(),
             call_extras: Default::default(),
             sound_extras: Default::default(),
+            alert_extras: Default::default(),
             channel_extras: Default::default(),
             look_extras: Default::default(),
             system_tools: Default::default(),
@@ -713,8 +736,10 @@ impl App {
             file_host_uploading: None,
             app_directory_at: 0.0,
             link_check: None,
+            crowd: Default::default(),
             look: Default::default(),
             view_extras: Default::default(),
+            place_tools: Default::default(),
             text_tool: None,
             stream_proof: Default::default(),
             game_rules: Default::default(),
@@ -801,8 +826,10 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let (name, start) = (crate::perf::name(&message), std::time::Instant::now());
+        crate::hangs::takes(&message);
         let task = self.take_message(message);
         crate::call::stage::follow_chat(self);
+        crate::hangs::follow(self);
         crate::perf::handled(name, start.elapsed());
         task
     }
@@ -1162,6 +1189,7 @@ impl App {
             Message::AnonLi(event) => crate::anonli::update(self, event),
             Message::FileHost(event) => crate::file_hosts::update(self, event),
             Message::LinkCheck(event) => crate::link_check::update(self, event),
+            Message::Crowd(event) => crate::crowd::update(self, event),
             Message::Look(event) => crate::look_plugins::update(self, event),
             Message::TextTool(event) => crate::text_tools::update(self, event),
             Message::StatusCycler(event) => crate::status_cycler::update(self, event),

@@ -170,6 +170,7 @@ fn what_a_page_hasnt_now_isnt_found() {
     let without = labels(&app, Platform::default());
     for label in [
         "Go back one version",
+        "Try another BACKCORD",
         "Check for updates",
         "Start when you sign in",
         "Translate before sending",

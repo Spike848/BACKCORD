@@ -510,7 +510,10 @@ pub fn qr_link(picture: &image::GrayImage) -> Result<String, String> {
 }
 
 /// The first of the QR codes in `picture` that carries what's `wanted`.
-fn qr_content(picture: &image::GrayImage, wanted: impl Fn(&str) -> bool) -> Option<String> {
+pub(crate) fn qr_content(
+    picture: &image::GrayImage,
+    wanted: impl Fn(&str) -> bool,
+) -> Option<String> {
     let mut prepared = rqrr::PreparedImage::prepare(picture.clone());
     prepared
         .detect_grids()
@@ -540,6 +543,11 @@ pub fn locks_room(app: &App, room: &backcord_core::chat::ChatRoom) -> bool {
         return false;
     }
     locks(&places, &room.id, room.person.as_deref())
+}
+
+/// The locked room opened with the password, while it's open.
+pub fn unlocked(app: &App) -> Option<&str> {
+    app.look.more.unlocked.as_deref()
 }
 
 /// Whether `places` (IDs) take in the room `room` (its server, its

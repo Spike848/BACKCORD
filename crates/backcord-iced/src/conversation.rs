@@ -89,6 +89,9 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
             backcord_core::application::DmScreen::Apps => {
                 return crate::app_directory::screen(app.ctx());
             }
+            backcord_core::application::DmScreen::Events => {
+                return crate::all_events::screen(app.ctx());
+            }
         };
         return column![
             crate::friends::friends_header(app.ctx(), screen),

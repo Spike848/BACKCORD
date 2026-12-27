@@ -445,6 +445,40 @@ impl Discord {
         self.api.unban(guild, user).await
     }
 
+    /// Lifts the ban this account gave with `reason`: Discord is asked for
+    /// the ban first, and one with another reason, or by another moderator,
+    /// stays. Who gave it is in the audit log, which takes View Audit Log:
+    /// without it only the reason tells.
+    pub async fn lift_own_ban(&self, guild: &str, user: &str, reason: &str) -> Result<()> {
+        let (me, sees_log) = {
+            let snapshot = self.snapshots.borrow();
+            let me = snapshot.user_id.clone().unwrap_or_default();
+            let server = snapshot.servers.iter().find(|server| server.id == guild);
+            let sees = server.is_some_and(|server| {
+                server.really_overwritten(&[], &me, &server.marks.roles)
+                    & ready::permission::VIEW_AUDIT_LOG
+                    != 0
+            });
+            (me, sees)
+        };
+        let ban = self.api.ban_of(guild, user).await?;
+        let log = if sees_log {
+            let given = Some(server_settings::BAN_GIVEN);
+            Some(
+                self.api
+                    .audit_log(guild, None, None, given, Some(user))
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let reason = crate::api::sent_reason(reason);
+        if !server_settings::ban_is_own(&ban, log.as_ref(), &me, reason) {
+            anyhow::bail!("This ban isn't the one you gave.");
+        }
+        self.api.unban(guild, user).await
+    }
+
     /// A server's AutoMod rules, as Discord sends them.
     pub async fn automod_rules(&self, guild: &str) -> Result<Value> {
         self.api.automod_rules(guild).await
@@ -549,6 +583,63 @@ impl Discord {
         self.ask_members(guild, ids.iter().map(String::as_str))
             .await;
         Ok(ids)
+    }
+
+    /// What `ask` would do, before it's made: Discord is asked who holds the
+    /// role, up to 100, and for the roles of those not known yet. `bits` are
+    /// the permissions looked at, by number.
+    pub async fn check_roles(
+        &self,
+        guild: &str,
+        ask: &crate::role_check::RoleCheckAsk,
+        bits: &[u32],
+    ) -> Result<crate::role_check::RoleCheck> {
+        use crate::role_check::{Holder, RoleCheck, RoleCheckAsk, check};
+        let mut failed = None;
+        let ids = match (ask, ask.role()) {
+            (RoleCheckAsk::Members { members, .. }, _) => {
+                self.ask_members(guild, members.iter().map(String::as_str))
+                    .await;
+                members.clone()
+            }
+            // Everyone holds @everyone, whom Discord doesn't list.
+            (_, Some(role)) if role != guild => match self.role_members(guild, role).await {
+                Ok(ids) => ids,
+                Err(error) => {
+                    failed = Some(error.to_string());
+                    Vec::new()
+                }
+            },
+            _ => Vec::new(),
+        };
+        let server = self
+            .snapshots
+            .borrow()
+            .servers
+            .iter()
+            .find(|server| server.id == guild)
+            .map(|server| server.server.clone())
+            .context("That server isn't here any more")?;
+        let mut holders: Vec<Holder> = {
+            let names = self.read_names();
+            ids.into_iter()
+                .filter_map(|id| {
+                    let before = names.shared_roles(guild, &id)?.to_vec();
+                    let name = names.name(guild, &id).unwrap_or(&id).to_owned();
+                    Some(Holder {
+                        after: ask.after(&before),
+                        before,
+                        name,
+                        id,
+                    })
+                })
+                .collect()
+        };
+        holders.sort_by_key(|holder| holder.name.to_lowercase());
+        Ok(RoleCheck {
+            failed,
+            ..check(&server, ask, &holders, bits)
+        })
     }
 
     /// A role's Linked Roles requirements, in their groups.

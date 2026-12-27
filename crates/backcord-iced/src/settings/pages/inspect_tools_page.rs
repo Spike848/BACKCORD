@@ -30,17 +30,21 @@ pub enum InspectTools {
     ApiExplorer,
     BotStats,
     ImageCompare,
+    MessageCompare,
+    ChangedWords,
     LyricStatus,
     MediaControls,
     Archive,
 }
 
 impl InspectTools {
-    pub const ALL: [InspectTools; 7] = [
+    pub const ALL: [InspectTools; 9] = [
         InspectTools::RegexTester,
         InspectTools::ApiExplorer,
         InspectTools::BotStats,
         InspectTools::ImageCompare,
+        InspectTools::MessageCompare,
+        InspectTools::ChangedWords,
         InspectTools::LyricStatus,
         InspectTools::MediaControls,
         InspectTools::Archive,
@@ -53,6 +57,8 @@ impl InspectTools {
             InspectTools::ApiExplorer => "api_explorer",
             InspectTools::BotStats => "bot_stats",
             InspectTools::ImageCompare => "image_compare",
+            InspectTools::MessageCompare => "message_compare",
+            InspectTools::ChangedWords => "changed_words",
             InspectTools::LyricStatus => "lyric_status",
             InspectTools::MediaControls => "media_controls",
             InspectTools::Archive => "archive",
@@ -65,6 +71,8 @@ impl InspectTools {
             InspectTools::ApiExplorer => "Bot API Explorer",
             InspectTools::BotStats => "Bot Stats",
             InspectTools::ImageCompare => "Image Compare",
+            InspectTools::MessageCompare => "Message Compare",
+            InspectTools::ChangedWords => "Changed Words",
             InspectTools::LyricStatus => "Spotify Lyrics Status",
             InspectTools::MediaControls => "System Media Controls",
             InspectTools::Archive => "Server Archive",
@@ -86,6 +94,12 @@ impl InspectTools {
             InspectTools::ImageCompare => {
                 "Compares two pictures of the chat, one over the other with a slider between them: Pick to Compare in the first one's menu, then Compare with Picked Picture in the second's."
             }
+            InspectTools::MessageCompare => {
+                "Compares two messages word by word, from any two conversations: Pick to Compare in the first one's menu, then Compare with Picked Message in the second's. Two messages picked with Ctrl and a click have Compare in their menu even with this off."
+            }
+            InspectTools::ChangedWords => {
+                "With Message Logger, marks the words an edit changed, in the chat and in the Message Log: those taken out struck through, those put in underlined. Show Changes, in an edited message's menu, shows them even with this off."
+            }
             InspectTools::LyricStatus => {
                 "While the Spotify linked to your Discord account plays a song, your custom status is the line being sung, changing with the song. The lyrics come from lrclib.net, asked by title and artist only; when the music stops your status goes back to what it was."
             }
@@ -103,6 +117,8 @@ impl InspectTools {
             InspectTools::RegexTester
             | InspectTools::ApiExplorer
             | InspectTools::BotStats
+            | InspectTools::MessageCompare
+            | InspectTools::ChangedWords
             | InspectTools::Archive => PluginGroup::Tools,
             InspectTools::ImageCompare => PluginGroup::Media,
             InspectTools::LyricStatus | InspectTools::MediaControls => PluginGroup::Activity,
@@ -120,6 +136,8 @@ impl BatchPlugin for InspectTools {
         ),
         ("bot_stats", Safe, &[]),
         ("image_compare", Safe, &[]),
+        ("message_compare", Safe, &[]),
+        ("changed_words", Safe, &[]),
         (
             "lyric_status",
             Ask,
@@ -130,7 +148,13 @@ impl BatchPlugin for InspectTools {
     ];
 
     fn has_settings(self) -> bool {
-        !matches!(self, InspectTools::RegexTester | InspectTools::ImageCompare)
+        !matches!(
+            self,
+            InspectTools::RegexTester
+                | InspectTools::ImageCompare
+                | InspectTools::MessageCompare
+                | InspectTools::ChangedWords
+        )
     }
 
     fn home(self) -> Option<Section> {
@@ -138,6 +162,8 @@ impl BatchPlugin for InspectTools {
             InspectTools::RegexTester
             | InspectTools::ApiExplorer
             | InspectTools::BotStats
+            | InspectTools::MessageCompare
+            | InspectTools::ChangedWords
             | InspectTools::Archive => Some(Section::Tools),
             InspectTools::ImageCompare
             | InspectTools::LyricStatus
@@ -256,7 +282,10 @@ impl<'a> Page<'a> {
                 .into()
         };
         match plugin {
-            InspectTools::RegexTester | InspectTools::ImageCompare => {}
+            InspectTools::RegexTester
+            | InspectTools::ImageCompare
+            | InspectTools::MessageCompare
+            | InspectTools::ChangedWords => {}
             InspectTools::ApiExplorer => {
                 options.push(form::heading(theme, tr("BOT TOKEN")));
                 options.push(

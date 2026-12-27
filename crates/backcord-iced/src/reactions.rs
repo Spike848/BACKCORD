@@ -238,7 +238,8 @@ impl<'a> View<'a> {
                 .height(ROW)
                 .align_y(Alignment::Center);
             if removable && pointed {
-                let remove = button(self.cx.look.glyph(Icon::X, 16, theme.secondary).boxed(28))
+                let glyph = self.cx.look.glyph(Icon::X, 16, theme.secondary).exact();
+                let remove = button(glyph.boxed(28))
                     .padding(0)
                     .on_press(Message::Reactions(Event::Remove(person.id.clone())))
                     .style(lit_style(None, theme.hover, 6.0))

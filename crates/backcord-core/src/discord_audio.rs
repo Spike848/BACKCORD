@@ -25,6 +25,8 @@ use crate::{
     noise::{Denoiser, PAIR, Sent},
 };
 
+mod sound_output;
+
 /// Whether Discord voice has audio on this platform yet.
 pub const AVAILABLE: bool = crate::audio_io::AVAILABLE;
 
@@ -42,6 +44,8 @@ pub struct Hearing {
     /// Who played a soundboard sound, until it ends: they show speaking.
     sounding: Mutex<HashMap<u64, Instant>>,
     sounds: Mutex<Vec<Playing>>,
+    /// Their own speakers, when chosen; locked after `sounds`.
+    apart: Mutex<sound_output::Apart>,
     /// Each voice's compressor and limiter, while on.
     effects: Mutex<VoiceEffects>,
     /// Each voice's pitch shifter, while their pitch is changed.
@@ -87,6 +91,7 @@ impl Hearing {
             heard: Mutex::default(),
             sounding: Mutex::default(),
             sounds: Mutex::default(),
+            apart: Mutex::default(),
             effects: Mutex::default(),
             pitched: Mutex::default(),
             room: Mutex::default(),
@@ -105,18 +110,72 @@ impl Hearing {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = output;
     }
 
+    /// Plays the soundboard's sounds on `speaker` from now on, or with the
+    /// call for none.
+    pub fn set_sound_speaker(&self, speaker: Option<&str>) {
+        self.apart
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .choose(speaker);
+    }
+
+    /// Plays the next 20 ms of `sounds` on their own speakers, if some are
+    /// chosen, or has them wait while those open. Whether it did: otherwise
+    /// they're for the call's mix.
+    fn play_apart(&self, sounds: &mut Vec<Playing>) -> bool {
+        let mut apart = self
+            .apart
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match apart.turn(!sounds.is_empty()) {
+            sound_output::Turn::WithCall => false,
+            sound_output::Turn::Wait => {
+                for sound in sounds.iter_mut() {
+                    sound.waited += 1;
+                }
+                let late = sounds.iter().any(|sound| sound.waited > SOUND_WAITS);
+                if late {
+                    apart.give_up();
+                }
+                !late
+            }
+            sound_output::Turn::Here => {
+                let mut frame = spare_frame();
+                mix(
+                    &[],
+                    |_| Ramp::steady(0.0),
+                    None,
+                    sounds,
+                    crate::volume::speakers(),
+                    &mut apart.peaks,
+                    &mut frame,
+                );
+                if crate::volume::force_mono() {
+                    crate::volume::fold_mono(&mut frame);
+                }
+                apart.send(frame);
+                true
+            }
+        }
+    }
+
     /// A 20 ms frame that nobody hears, deafened or with no speakers open:
     /// what each voice's effects hold goes once it's gone unheard for long,
     /// as for those who stopped speaking. A sound no speakers open for in
     /// time goes too: they would all play at once when some do.
     fn unheard(&self) {
-        self.sounds
+        let mut sounds = self
+            .sounds
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain_mut(|sound| {
-                sound.waited += 1;
-                sound.waited <= SOUND_WAITS
-            });
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sounds.retain_mut(|sound| {
+            sound.waited += 1;
+            sound.waited <= SOUND_WAITS
+        });
+        if sounds.is_empty() {
+            self.play_apart(&mut sounds);
+        }
+        drop(sounds);
         self.effects
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -373,11 +432,13 @@ impl Listener for Hearing {
         if !chosen.any() {
             effects.clear();
         }
+        let mut none = Vec::new();
+        let apart = self.play_apart(&mut sounds);
         mix(
             voices,
             |user| gains.ramp(user),
             chosen.any().then_some((chosen, &mut *effects)),
-            &mut sounds,
+            if apart { &mut none } else { &mut sounds },
             crate::volume::speakers(),
             &mut self
                 .peaks

@@ -602,9 +602,14 @@ impl Unreads {
         me: &str,
         roles: Option<&Vec<String>>,
     ) -> bool {
+        let mut mentions = message["mentions"].as_array().into_iter().flatten();
+        mentions.any(|user| user["id"] == me) || self.calls_on(guild, message, roles)
+    }
+
+    /// Whether a guild message pings this account through one of its `roles`
+    /// or @everyone, respecting its settings.
+    pub fn calls_on(&self, guild: &str, message: &Value, roles: Option<&Vec<String>>) -> bool {
         let settings = self.settings.get(guild);
-        let mentions = message["mentions"].as_array().into_iter().flatten();
-        let user = mentions.clone().any(|user| user["id"] == me);
         let everyone = message["mention_everyone"].as_bool().unwrap_or(false)
             && !settings.is_some_and(|settings| settings.suppress_everyone);
         let role = !settings.is_some_and(|settings| settings.suppress_roles)
@@ -614,7 +619,7 @@ impl Unreads {
                 .flatten()
                 .filter_map(Value::as_str)
                 .any(|role| roles.is_some_and(|roles| roles.iter().any(|mine| mine == role)));
-        user || everyone || role
+        everyone || role
     }
 
     /// Whether a channel has unread messages, and how many mention this account.

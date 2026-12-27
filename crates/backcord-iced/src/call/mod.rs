@@ -29,6 +29,7 @@
 pub mod activities;
 pub mod awake;
 pub mod backy;
+pub mod board;
 pub mod camera_preview;
 pub mod corner;
 pub mod details;
@@ -38,6 +39,7 @@ pub(crate) mod flight;
 pub mod lights;
 pub mod microphone_notice;
 pub mod new_device;
+pub mod on_air;
 pub mod popout;
 pub(crate) mod popups;
 pub mod stage;
@@ -115,6 +117,9 @@ pub(crate) fn voice_marks(
 pub struct Glides {
     pub keys: Vec<String>,
     pub focused: Option<usize>,
+    /// The streams side by side, by their places, and how many times their
+    /// shares changed by themselves.
+    pub side: Option<(u32, Vec<usize>)>,
     pub full: bool,
     pub at: std::collections::HashMap<String, (iced::Rectangle, Way, std::time::Instant)>,
     /// When those who came while it showed did, by the same.
@@ -126,6 +131,10 @@ pub struct Glides {
 #[derive(Default)]
 pub struct Call {
     pub focus: Option<Focus>,
+    /// The whiteboard to share, its pages kept while BACKCORD runs.
+    pub board: board::Board,
+    /// What's drawn over anything else it shares.
+    pub drawing: stage::draw::Drawing,
     /// The applications listed to share a screen's sound from, while the
     /// list is open in the live menu.
     pub stream_apps: Option<Vec<String>>,
@@ -156,6 +165,8 @@ pub struct Call {
     pub unwatched_before: Option<(String, u64)>,
     /// When each stream's preview was last asked for, by its streamer.
     pub previews_asked: std::collections::HashMap<String, std::time::Instant>,
+    /// The streams watched side by side.
+    pub side: stage::side::Side,
     /// The large tile over the whole window.
     pub full: bool,
     /// The voice channel's call over the whole screen: only its tiles,
@@ -443,6 +454,12 @@ pub enum Event {
     CameraQuality(backcord_core::voice::CameraQuality),
     /// This account's stream sent blurred whole, or sharp again.
     BlurStream(bool),
+    /// This account's stream paused, or a part of it shown larger.
+    OnAir(on_air::Event),
+    /// Something done on the whiteboard this account shares.
+    Board(board::Event),
+    /// Something drawn over this account's stream, or its pen.
+    Draw(stage::draw::Event),
     /// On room mode's square.
     Room(popups::room::RoomEvent),
     /// The limit on the cameras and streams received, from its menu.
@@ -556,6 +573,8 @@ pub enum Event {
     /// and the streamer's id, or a participant's id), as Pop Out Stream and
     /// Pop Out User; back in the call; floating above other apps or not.
     PopOut(String),
+    /// A bar between two streams side by side.
+    Side(stage::side::Drag),
     PopIn(iced::window::Id),
     PopoutOnTop(iced::window::Id, bool),
     /// A popped out window over its whole screen, or back.
@@ -785,6 +804,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::CameraQuality(quality) => Action::Voice(Command::CameraQuality(quality)),
         Event::BlurStream(on) => Action::Voice(Command::BlurStream(on)),
+        Event::OnAir(event) => return on_air::update(app, event),
+        Event::Board(event) => return board::update(app, event),
+        Event::Draw(event) => return stage::draw::update(app, event),
         Event::ReceiveLimit(limit) => {
             app.layout.voice.receive_height = limit.height;
             app.layout.voice.receive_fps = limit.fps;
@@ -1264,6 +1286,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return open_stream_menu(app, user);
         }
         Event::PopOut(key) => return popout::pop_out(app, key),
+        Event::Side(drag) => {
+            stage::side::drag(app, drag);
+            return Task::none();
+        }
         Event::PopIn(id) => {
             // Return to BACKCORD: its window comes back too.
             let back = app.open_window();
@@ -1329,11 +1355,13 @@ pub fn call_sync(app: &mut App) {
     }
     crate::chatwin::take_hushed(app);
     mute_after_sleep(app);
+    crate::layout::microphone_noise_sync(app);
     activity_sounds(app);
     talk_sounds(app);
     ask_previews(app);
     // Upscale, AI Upscale and AI Smoothness end with their video's viewing.
     viewing::follow(app);
+    stage::draw::follow(app);
     // As Voice's test: joined, or undeafened by hand, the mic test ends
     // rather than play the microphone into a call that hears.
     if app.call.mic_test.is_some() {
@@ -1369,6 +1397,7 @@ pub fn call_sync(app: &mut App) {
             app.call.full &= app.call.watch_large.is_some();
         }
         app.call.watched = watching;
+        app.call.side.release();
     }
     // Refused before the window ever saw it watched, what Watch Stream asked
     // for is forgotten, and with it the full screen kept for it.
@@ -1449,6 +1478,7 @@ pub fn call_sync(app: &mut App) {
     if !voice.active() {
         app.call.full = false;
         app.call.theatre = false;
+        app.call.side.over();
         // A stream asked for that never came isn't the next call's.
         app.call.watch_large = None;
         camera_preview::close(app);
@@ -1461,6 +1491,7 @@ pub fn call_sync(app: &mut App) {
     } else if voice.sharing.is_none() && app.call.popup == Some(Popup::Live) {
         crate::call::popups::close_popup(app);
     }
+    board::follow(app);
     crate::call::stage::keep_focus(app);
     crate::call::dock::time_call(app);
     microphone_notice::follow(app);
@@ -1978,7 +2009,7 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
     let [upscale, ai_upscale] =
         crate::call::popups::person::upscale_rows(app, &video, (tr("Upscale"), tr("AI Upscale")));
     let smooth = crate::call::popups::person::smooth_row(app, &video, tr("AI Smoothness"));
-    let rows = vec![
+    let mut rows = vec![
         MenuRow {
             key: user,
             danger: true,
@@ -2002,6 +2033,13 @@ fn open_stream_menu(app: &mut App, user: String) -> Task<Message> {
             ..MenuRow::plain(MenuAct::PopOut, tr("Pop Out Stream"))
         },
     ];
+    // Over the whole window a stream shows alone.
+    if stage::side::offered(app) && !stage::full_shown(app) {
+        rows.push(MenuRow {
+            check: Check::Box(stage::side::shown(app)),
+            ..MenuRow::plain(MenuAct::SideBySide, tr("Streams Side by Side"))
+        });
+    }
     app.win.menu = Some(Menu {
         volumes: Some(Volumes {
             person: key,

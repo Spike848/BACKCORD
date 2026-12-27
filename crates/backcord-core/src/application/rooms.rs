@@ -127,6 +127,9 @@ pub enum MenuChoice {
     /// Media Wall: every picture, video and file of the conversation, by
     /// month.
     MediaWall,
+    /// Read Later: the conversation put in the inbox's To do, or taken out.
+    ReadLater,
+    NotReadLater,
     /// Icon Export: a server's custom emoji copied as a Markdown list.
     CopyEmojiList,
     AutoTranslateOff,
@@ -183,6 +186,9 @@ pub enum MenuChoice {
     AlwaysNotify,
     SilencePings,
     BypassDnd,
+    /// Voice Alerts' box: they're among its people. The window adds it to a
+    /// Discord user's menu while Voice Alerts is on.
+    VoiceAlert,
     ViewIcon,
     /// A server's banner, large.
     ViewBanner,

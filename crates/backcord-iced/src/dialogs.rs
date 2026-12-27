@@ -623,7 +623,12 @@ pub fn emoji_slot<'a>(
     }
     let (faint, danger, raised) = (theme.faint, theme.danger, theme.raised);
     let remove = iced::widget::button(
-        container(ctx.look.glyph(crate::pictures::Icon::X, 10, theme.text)).center(14),
+        container(
+            ctx.look
+                .glyph(crate::pictures::Icon::X, 10, theme.text)
+                .exact(),
+        )
+        .center(14),
     )
     .padding(0)
     .width(18)

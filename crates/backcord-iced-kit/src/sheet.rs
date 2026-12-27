@@ -386,7 +386,12 @@ pub fn nav_row<'a, M: Clone + 'a>(
     .height(height)
     .on_press(message)
     .style(nav_style(theme, selected, danger, selected));
-    keys.wrap(face)
+    let row = keys.wrap(face);
+    if danger {
+        crate::widgets::near::exact(row)
+    } else {
+        row
+    }
 }
 
 /// The keys on a row of the pages' column: Tab comes to the chosen one, the

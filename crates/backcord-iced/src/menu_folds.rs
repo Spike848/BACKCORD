@@ -143,6 +143,7 @@ fn choice_fold(choice: MenuChoice, kind: &str) -> Fold {
         | C::AlwaysNotify
         | C::SilencePings
         | C::BypassDnd
+        | C::VoiceAlert
         | C::ReportUser => Fold::Social,
         // Someone's voice menu in a call is about their voice.
         C::LocalMute
@@ -188,9 +189,12 @@ fn choice_fold(choice: MenuChoice, kind: &str) -> Fold {
 pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
     match row.act {
         MenuAct::Place(choice) | MenuAct::Person(choice) => choice_fold(choice, kind),
-        MenuAct::Notify(_) | MenuAct::MuteDm(_) | MenuAct::ShowAll | MenuAct::ServerPrivacy(_) => {
-            Fold::Notifications
-        }
+        MenuAct::Notify(_)
+        | MenuAct::MuteDm(_)
+        | MenuAct::ShowAll
+        | MenuAct::ServerPrivacy(_)
+        | MenuAct::BundleAlerts
+        | MenuAct::MuteTopics => Fold::Notifications,
         MenuAct::Role => Fold::Manage,
         MenuAct::InviteTo | MenuAct::AddTo => Fold::Social,
         MenuAct::App => Fold::Apps,
@@ -206,6 +210,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::Forward
         | MenuAct::ForwardSelection
         | MenuAct::ServerArchive
+        | MenuAct::MessageWords(_)
         | MenuAct::CopySelection
         | MenuAct::SearchWeb(_)
         | MenuAct::CopyWords
@@ -221,6 +226,7 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::UsedCommand
         | MenuAct::UseCommand
         | MenuAct::MuteStream
+        | MenuAct::SideBySide
         | MenuAct::Upscale
         | MenuAct::AiUpscale
         | MenuAct::Smooth
@@ -248,11 +254,13 @@ pub fn fold_of(row: &MenuRow, kind: &str) -> Fold {
         | MenuAct::OutsideServicesReadText
         | MenuAct::ImageComparePick
         | MenuAct::ImageCompareWith
+        | MenuAct::GifTag
         | MenuAct::SaveAllAttachments
         | MenuAct::QuoteImage
         | MenuAct::TextExtras
         | MenuAct::ComposeExtras
         | MenuAct::TextTool(_)
+        | MenuAct::PersonWall
         | MenuAct::CheckLinks => Fold::Media,
         MenuAct::CopyTextLink | MenuAct::OpenTextLink | MenuAct::DownloadVideo => Fold::Link,
         MenuAct::CopyLink | MenuAct::CopyId => Fold::Copy,

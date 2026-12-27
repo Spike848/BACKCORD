@@ -303,6 +303,39 @@ fn the_shortcuts_and_storage_fit_the_smallest_window_in_italian() {
     fits_in_italian(&mut app, "Storage", Some("Recent chats and profiles"));
 }
 
+/// Performance's Memory with its Details open, and a time the window stopped
+/// answering, never seen to end.
+#[test]
+fn memory_and_hangs_fit_the_smallest_window_in_italian() {
+    use crate::settings::usage::Event as Usage;
+    use backcord_core::{
+        hang_watch::{Hang, Step},
+        held::Row,
+    };
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Settings(Event::Open(Section::Performance)));
+    let hang = Hang {
+        path: "hang-20260101-101112.txt".into(),
+        began: 1_767_262_272,
+        ms: 12_345,
+        over: false,
+        step: Step::Message,
+        kind: "Timeline".into(),
+    };
+    for event in [Usage::Hangs(vec![hang]), Usage::Details] {
+        let _ = app.update(Message::Settings(Event::Usage(event)));
+    }
+    let settings = app.win.settings.get_mut().expect("open");
+    settings.usage.rows = std::sync::Arc::new(vec![
+        Row::sum("Process", "Private memory", 400_000_000),
+        Row::new("Pictures", "Decoded pictures", 90_000_000, 1_200),
+        Row::new("Discord", "Servers", 12_000_000, 100),
+        Row::sum("Graphics card", "Held by the renderer", 80_000_000),
+    ]);
+    fits_in_italian(&mut app, "Memory", Some("MEMORY"));
+    fits_in_italian(&mut app, "Hangs", Some("WHEN IT STOPPED ANSWERING"));
+}
+
 /// Bulk Actions' deletions: the word to type is over its button, which
 /// left it no room beside it, and a paused run's two answers.
 #[test]
@@ -478,6 +511,15 @@ fn a_channels_permissions_fit_the_smallest_window_in_italian() {
         ui.click("Permissions").expect("Permissions");
     });
     fits_in_italian(&mut app, "Permissions", Some("Channel Permissions"));
+}
+
+#[test]
+fn copying_a_channels_rights_fits_the_smallest_window_in_italian() {
+    let (mut app, _folder) = super::copy_rights::permissions();
+    interact(&mut app, |ui| {
+        ui.click("Copy to Other Channels…").expect("its button");
+    });
+    fits_in_italian(&mut app, "Copy to Other Channels", Some("Add to Theirs"));
 }
 
 #[test]

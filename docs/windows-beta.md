@@ -452,6 +452,43 @@ write the registry, which also refuse to run outside Wine, and those that type
 or click. Of ignored tests the script runs only those that say they need a
 graphics card or a Windows with a language to read.
 
+### Each night
+
+`scripts/night-tests.ps1` runs the same tests unattended and says what changed
+since the last run. By hand:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\night-tests.ps1 -Build '~/src/backcord' -Idle 0
+```
+
+It looks once, before anything, and doesn't run when another night's run is on,
+the PC is on its battery, someone used the mouse or keyboard in the last 20
+minutes (`-Idle`, 0 doesn't ask), a disk it needs has less than 30 GB free
+(`-Room`), or cargo already builds in WSL. It can't tell whether BACKCORD is in a
+call. The build has three hours (`-BuildHours`) and gives way to other programs.
+While it runs, the PC doesn't go to sleep by itself.
+
+`target\night\latest.txt` is the last report: passed, failed or not run, and
+why; which tests fail now and didn't, still fail or work again; the commit here
+and which files the checkout in WSL has otherwise. That checkout is tested as it
+is: nothing is copied there. Each run keeps its report and what the build and
+the tests said in a folder of its own beside it; the last 30 stay (`-Keep`).
+Nothing is sent anywhere. It exits with 0 when all passed, 1 when a test failed,
+2 when it can't tell, as after a failed build, and 3 when it didn't run for one
+of the reasons above. `-SelfTest` tries its rules on made-up results.
+
+The script makes no scheduled task. To have one, make it in Windows' Task
+Scheduler: a daily trigger, and as the action the program `powershell.exe` with
+these arguments, the path being the checkout's:
+
+```text
+-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\path\to\backcord\scripts\night-tests.ps1" -Build ~/src/backcord
+```
+
+Leave it on "Run only when user is logged on": WSL, the graphics card and the
+time since the last key are that user's. A sleeping PC starts it only with "Wake
+the computer to run this task".
+
 ## Run the app under Wine
 
 `scripts/ui-session` runs a Windows build through `--bin`, a script that

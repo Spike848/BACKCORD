@@ -32,7 +32,7 @@ use iced::{
 use super::{
     At, Hooks, Inner, Renderer, Stateless, Wrap,
     come::{self, about, along, arrivals},
-    motion::{Kind, draw_time, next_frame, pivot, redraw},
+    motion::{Kind, draw_time, lasts, next_frame, pivot, redraw},
 };
 use crate::renderer::{self, Recording, faded};
 
@@ -81,9 +81,9 @@ impl Leave {
         match self {
             Leave::Shut(kind) => kind.timing().close,
             _ if !arrivals() => Duration::ZERO,
-            Leave::Fade | Leave::Sink(_) => FADE,
-            Leave::Slide(_) => SIDE,
-            Leave::Into(_) => BACK,
+            Leave::Fade | Leave::Sink(_) => lasts(FADE),
+            Leave::Slide(_) => lasts(SIDE),
+            Leave::Into(_) => lasts(BACK),
         }
     }
 
@@ -118,7 +118,7 @@ impl Turn {
     /// doesn't take. Anything still moving comes before that and puts it
     /// off, so it's one frame as all of it rests.
     fn frame(&mut self, now: Instant) -> Option<Instant> {
-        self.due |= now < self.began + FRESH || now >= self.taken + APART;
+        self.due |= now < self.began + lasts(FRESH) || now >= self.taken + APART;
         if self.due {
             self.taken = now;
             return None;
@@ -448,6 +448,8 @@ pub(crate) struct Popout {
     /// It's in the window [`host_over`] is round; in another it goes at
     /// once.
     hosted: Cell<bool>,
+    /// The finger that went down on what's open, or outside it.
+    pub(crate) finger: Cell<super::near::Finger>,
 }
 
 impl Default for Popout {
@@ -457,6 +459,7 @@ impl Default for Popout {
         Self {
             which,
             hosted: Cell::new(false),
+            finger: Cell::default(),
         }
     }
 }
@@ -780,7 +783,7 @@ impl SwapState {
         if self
             .before
             .as_ref()
-            .is_some_and(|(_, since)| along(*since, now, SWAP) >= 1.0)
+            .is_some_and(|(_, since)| along(*since, now, lasts(SWAP)) >= 1.0)
         {
             self.before = None;
         }
@@ -849,7 +852,7 @@ impl<M> Hooks<M> for Swap {
 /// How much of what goes under the next since `since` still shows at
 /// `now`.
 pub(super) fn left(since: Instant, now: Instant) -> f32 {
-    let t = along(since, now, SWAP);
+    let t = along(since, now, lasts(SWAP));
     (1.0 - t) * (1.0 - t)
 }
 

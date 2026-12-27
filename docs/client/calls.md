@@ -20,7 +20,17 @@ The call's views and what they do are in `call/`.
   click beside it the grid again. Watch Stream shows its stream large
   once it's watched (`Call::watch_large`); one watched with the eye stays
   in its tile until it's clicked. The tiles scroll when they'd be under 160 px wide, in as
-  many columns as fit. An avatar's tile shows it in its middle, 44% of the
+  many columns as fit. With two streams or more watched, Streams Side by Side
+  in a stream's menu (`stage/side.rs`) has them fill the stage in a row, or a
+  column where it's narrower than tall, with everyone else in rows beneath.
+  Each is at least 160 px wide, and a row 160 px tall however many are
+  beneath: then it all scrolls. A bar between two moves the room from one to
+  the other: the tiles follow it at once, their videos keeping the size they
+  were made at until it's let go; a double click makes them equal, and they
+  glide there, as when one comes or goes, which also ends a drag going on. The shares are kept by how many
+  streams there are (`stream_shares`); the choice lasts the call. A tile made
+  large, or back from full screen, is large as in the grid until a click
+  beside it. An avatar's tile shows it in its middle, 44% of the
   tile's height (at most 160 px; `stage::layout::face`), a moving one playing,
   wearing their decoration (`Participant::decoration`, the one set for the
   call's server first), 1.2 times as large and playing for as long as the
@@ -260,7 +270,42 @@ The call's views and what they do are in `call/`.
   while sharing "Blur stream" (`Command::BlurStream`: the worker blurs each
   frame whole, scaled down and back up, before its preview and the
   encoder, so viewers see it hidden while the stream goes on; amber with
-  "Stream blurred" while on, off each time sharing starts), and leave.
+  "Stream blurred" while on, off each time sharing starts) with "Pause
+  stream" before it, and leave.
+  Pausing (`call/on_air.rs`, `Command::PauseStream`) sends a still picture in
+  place of what's shared: the one chosen in the stream's menu
+  (`stream_pause_picture`), or a plain card with a pause sign. The stream's
+  sound pauses too unless "Pause its sound too" is off
+  (`stream_pause_heard`); the microphone stays as it is. The button is amber
+  and the tile says "Stream paused" meanwhile. A camera shared keeps filming,
+  its pictures dropped, and a video file plays on unseen. "Zoom for viewers"
+  in the same menu has the wheel and a drag over this account's own tile
+  (`call/stage/aim.rs`) choose the part of it viewers see, up to 4 times
+  larger, in place of this window's own zoom, which is the wheel's while it's
+  off; the tile says how much larger. Both are off each time a stream starts.
+  "Draw on the stream", before "Pause stream" (`call/stage/draw.rs`,
+  `Command::StreamInk`; the keybind Toggle Drawing on the Stream), makes this
+  account's tile large and has a drag over it draw: everyone who watches sees
+  it, on any client, as it's in the picture. Its tools are the whiteboard's
+  (`board::tools`, `stage/pad.rs`), with a clock, lit while what's drawn fades
+  5 seconds after the last stroke, and an X that puts the pen away and takes
+  all of it off. The tool but the eraser, the colour, the width and the fade
+  are kept (`stream_ink_tool`, `stream_ink_colour`, `stream_ink_width`,
+  `stream_ink_stays`); no stroke is, though a clip has those it shows. Another
+  tile made large, or none, puts the pen away and takes all of it off too, and
+  something else shared starts with nothing on it, the pen still out. While
+  the stream is paused or blurred nothing can be drawn and none of it shows;
+  a stream that starts has none.
+  Going on while another window or screen is still taking over waits for it:
+  what was shared before doesn't show again.
+  "Whiteboard" in the share menu's Devices (`call/board.rs`) shares a page
+  this account draws on, for everyone in the call to watch in any client.
+  Its tile starts large, with the tools over it: pen, line, arrow, rectangle,
+  ellipse, eraser, seven colours, three widths, undo, redo, clear, pages and
+  "Save as picture", a PNG of the page; one button folds them away. The
+  hand is `call/stage/pad.rs`, the strokes `backcord_core`'s `ink.rs`. The
+  pages stay in memory until BACKCORD closes, and are written nowhere else.
+  The worker's side is in [Go Live](../discord/go-live.md).
   A narrow stage takes them in (`call/stage/buttons.rs`, `Fit`): the blur
   button its glyph alone and the buttons closer, then Stop Watching round,
   then all of them smaller (44 px), then the full-screen button at the right
@@ -505,7 +550,11 @@ The call's views and what they do are in `call/`.
   Top, Full screen, and Return to BACKCORD. Full screen, or a double click,
   takes it over the whole screen as the large tile goes, until the button, a
   double click or Escape (`Event::PopoutFull`); what's behind it is the
-  desktop, so black is there at once. There it's over other apps only while
+  desktop, so black is there at once. On Windows the first one out opens
+  where the last was left, at its size and on its monitor
+  (`video_windows.rs`; [the window](window.md)), and with two monitors Move
+  to other monitor takes it to the next, to the same part of it. Over the
+  whole screen it's over other apps only while
   it's in front, or with Stay on Top, and Escape is for the one in front. Its close button, Return, the stream ending
   or no longer watched, the camera going off or the call ending close it
   and the video is the call's tile alone again. As many can be out as there
@@ -1027,8 +1076,13 @@ where logind doesn't answer.
   told by `sound_extras::thumbar` through `Desktop::thumbar`); a click comes back
   as `Heard::Thumbar`.
 - Place Sounds and Trophies are in `sound_extras.rs` too: a notification plays the
-  sound kept for its author (`backcord_core::last_notified`), else its
-  channel's, else its server's; trophies count in `mq7_text`. A person's Join
+  sound of the first word its message says that has one, whole and in any
+  case (`sound_extras::play_word`), else the one kept for its author
+  (`backcord_core::last_notified`), else its channel's, else its server's;
+  trophies count in `mq7_text`. The words are written in Place Sounds'
+  dialog, 100 at most, and kept in `word_sounds_secret`, which its name has
+  sealed: they stay out of packs and backups, and under App Lock, which hides
+  what messages say, the usual sound plays. A person's Join
   Sound is kept there too, as `sound:join:<user>`: a file, or one of
   BACKCORD's sounds (`=mention`). `sound_extras::joined` follows who's in the
   call while someone has one, and it plays in place of the usual join sound,

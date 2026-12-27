@@ -125,6 +125,37 @@ fn code_length(text: &str) -> usize {
     end
 }
 
+/// `content` with each spoiler replaced as the core's `spoiler::hide` does,
+/// which this crate can't use: before a text is cut, as one whose closing
+/// `||` was cut off would show. One in code, or after a backslash, is text.
+pub(crate) fn hide_spoilers(content: &str) -> String {
+    let mut shown = String::with_capacity(content.len());
+    // Where the text not taken yet starts.
+    let mut from = 0;
+    let mut at = 0;
+    while let Some(found) = content[at..].find(['|', '`', '\\']) {
+        at += found;
+        let rest = &content[at..];
+        match rest.as_bytes()[0] {
+            b'\\' => at += 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
+            b'`' => at += code_length(rest),
+            _ if rest.starts_with("||") => {
+                let first = rest[2..].chars().next().map_or(0, char::len_utf8);
+                let Some(length) = rest[2 + first..].find("||") else {
+                    break;
+                };
+                shown.push_str(&content[from..at]);
+                shown.push_str("(spoiler)");
+                at += 2 + first + length + 2;
+                from = at;
+            }
+            _ => at += 1,
+        }
+    }
+    shown.push_str(&content[from..]);
+    shown
+}
+
 /// Whether two emoji in the API's form are one: a custom one, `name:id`, by
 /// its id, whatever its name is now.
 pub fn same_emoji(one: &str, other: &str) -> bool {
@@ -593,6 +624,20 @@ mod tests {
             snowflake_ms(&snowflake_at(1_791_295_500_000).to_string()),
             1_791_295_500_000
         );
+    }
+
+    #[test]
+    fn spoilers_are_hidden_as_the_core_does() {
+        for (content, shown) in [
+            ("So: ||é it was|| wow ||x||", "So: (spoiler) wow (spoiler)"),
+            ("`||a||` ||b||", "`||a||` (spoiler)"),
+            (r"\||not|| one", r"\||not|| one"),
+            ("a || b", "a || b"),
+            ("a |||| b", "a |||| b"),
+            ("|||é||", "(spoiler)"),
+        ] {
+            assert_eq!(hide_spoilers(content), shown, "{content}");
+        }
     }
 
     #[test]

@@ -612,6 +612,7 @@ fn switching_with_only_the_systems_dialog_opens_it_with_no_menu() {
             frames: std::sync::Arc::new(backcord_core::frames::Frames::create(16, 16).unwrap()),
             viewers: vec![],
             blurred: false,
+            showing: Default::default(),
         });
     });
     let _ = crate::call::update(&mut app, Event::Open(Popup::Share));
@@ -971,6 +972,7 @@ fn the_docks_share_button_stops_a_stream_at_a_press() {
             frames: std::sync::Arc::new(backcord_core::frames::Frames::create(16, 16).unwrap()),
             viewers: vec![],
             blurred: false,
+            showing: Default::default(),
         });
     });
     let frame = app.shell.frame;

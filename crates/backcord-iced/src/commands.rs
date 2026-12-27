@@ -17,7 +17,7 @@
 //! shows over the one typed in last ([`crate::suggest::Suggest`]).
 
 use backcord_core::application::{
-    Action, AppState, BUILT_IN_SECTION, CommandDraft, CommandRow, FREQUENT_SECTION,
+    Action, AppState, BUILT_IN_SECTION, CommandDraft, CommandRow, FREQUENT_SECTION, SAVED_SECTION,
 };
 use std::{cell::Cell, collections::BTreeMap, ops::Range, rc::Rc, time::Instant};
 
@@ -491,11 +491,13 @@ fn rail<'a>(ctx: crate::ctx::Ctx<'a>, shown: &CommandList, current: usize) -> El
     .into()
 }
 
-/// A section's name: "Frequently Used", its app's, or "Built-In".
+/// A section's name: "Frequently Used", its app's, "Built-In" or "Saved
+/// Replies".
 fn section_name(row: &CommandRow) -> String {
     match row.section.as_str() {
         FREQUENT_SECTION => backcord_iced_kit::i18n::tr("Frequently Used").to_owned(),
         BUILT_IN_SECTION => backcord_iced_kit::i18n::tr("Built-In").to_owned(),
+        SAVED_SECTION => backcord_iced_kit::i18n::tr("Saved Replies").to_owned(),
         _ => row.app.clone(),
     }
 }
@@ -506,6 +508,7 @@ fn section_face<'a>(ctx: crate::ctx::Ctx<'a>, row: &CommandRow, size: u16) -> El
     let icon = match row.section.as_str() {
         FREQUENT_SECTION => Icon::Clock,
         BUILT_IN_SECTION => Icon::Slash,
+        SAVED_SECTION => Icon::Bookmark,
         _ => {
             let side = f32::from(size);
             return ctx.avatar(row.icon.as_deref(), &row.app, side, side / 2.0, 1.0);
@@ -774,10 +777,15 @@ fn command_row<'a>(
         .spacing(10)
         .align_y(Alignment::Center)
         .height(Length::Fill);
-    if commands && choice.built_in {
+    if commands && (choice.built_in || choice.saved) {
         let ground = theme.wash(REST);
+        let icon = if choice.saved {
+            Icon::Bookmark
+        } else {
+            Icon::Slash
+        };
         face = face.push(
-            container(ctx.look.glyph(Icon::Slash, 14, theme.muted))
+            container(ctx.look.glyph(icon, 14, theme.muted))
                 .center(24)
                 .style(move |_| rounded(ground, 12)),
         );
@@ -823,9 +831,11 @@ fn command_row<'a>(
         words = words.push(crate::elide::elide(description).size(12).color(theme.muted));
     }
     face = face.push(container(words).width(Length::Fill).clip(true));
-    // Where it comes from: its app, or Discord's "Built-In".
+    // Where it comes from: its app, Discord's "Built-In", or the person's.
     let source = if choice.built_in {
         backcord_iced_kit::i18n::tr("Built-In").to_owned()
+    } else if choice.saved {
+        backcord_iced_kit::i18n::tr("Saved Replies").to_owned()
     } else {
         choice.app.clone()
     };
@@ -1073,7 +1083,7 @@ pub fn command_line<'a>(ctx: crate::ctx::Ctx<'a>, which: Writing) -> Option<Line
         });
         // A file chosen by mistake goes with its X.
         let takes_off = option.file.as_ref().map(|_| {
-            button(ctx.look.glyph(Icon::X, 12, theme.muted))
+            button(ctx.look.glyph(Icon::X, 12, theme.muted).exact())
                 .padding(2)
                 .on_press(Message::Write(Event::CommandFileChosen(
                     command.id(),
@@ -1154,7 +1164,9 @@ pub fn with_field<'a>(
     command: Option<Line<'a>>,
     (tall, pad): (f32, Padding),
 ) -> Inline<'a, Message> {
-    let field = field.tabs(command.is_some()).enter_sends(waits(ctx, which));
+    let field = field
+        .tabs(command.is_some() || crate::saved_replies::filling(ctx, which))
+        .enter_sends(waits(ctx, which) || crate::saved_replies::sends(ctx, which));
     match command {
         Some(line) => {
             // As tall as a pill, a line of 24 px in it.
@@ -1269,6 +1281,7 @@ mod tests {
             name: "command".to_owned(),
             description: String::new(),
             built_in: false,
+            saved: false,
             section: section.to_owned(),
             required: Vec::new(),
             optional: 0,

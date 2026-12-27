@@ -6,7 +6,7 @@ use backcord_core::compose_plus::{self, Config};
 use backcord_iced_kit::i18n::tr;
 use iced::Element;
 
-use super::{Pref, pref};
+use super::{Pref, pref, saved_replies_page};
 use crate::{
     app::Message,
     controls::choices,
@@ -42,7 +42,10 @@ pub enum Switch {
 #[derive(Clone, Debug)]
 pub enum Setting {
     Flip(Switch, bool),
-    Commands(String),
+    /// Custom Commands' list, and Blanks in Saved Replies
+    /// (`saved_replies_page.rs`).
+    Reply(saved_replies_page::Edit),
+    Blanks(bool),
     Signature(String),
     GuardWords(String),
     GuardBlocks(bool),
@@ -127,7 +130,7 @@ impl Switch {
     }
 
     /// Its card: name, what it does, and the settings its gear opens.
-    fn card(self) -> (&'static str, &'static str, Option<Extra>) {
+    pub(super) fn card(self) -> (&'static str, &'static str, Option<Extra>) {
         match self {
             Switch::CustomCommands => (
                 "Custom Commands",
@@ -227,6 +230,7 @@ pub fn apply(prefs: &Prefs) {
         } else {
             Vec::new()
         },
+        blanks: prefs.reply_blanks.unwrap_or(false),
         more_commands: on(Switch::MoreCommands),
         vaporwave: on(Switch::AutoVaporwave),
         signature: if on(Switch::Signature) {
@@ -251,8 +255,9 @@ pub fn apply(prefs: &Prefs) {
     });
 }
 
-/// Makes a change, keeps it, and hands the core what it changed.
-pub fn change(setting: Setting, cx: &mut Cx<'_>) {
+/// Makes a change, keeps it, and hands the core what it changed; `replies`
+/// is Custom Commands' list as it's open.
+pub fn change(replies: &mut saved_replies_page::Editor, setting: Setting, cx: &mut Cx<'_>) {
     let prefs = &mut cx.layout.prefs;
     match setting {
         Setting::Flip(switch, on) => {
@@ -260,7 +265,15 @@ pub fn change(setting: Setting, cx: &mut Cx<'_>) {
             *slot = Some(on);
             cx.keep(key, on);
         }
-        Setting::Commands(written) => {
+        Setting::Blanks(on) => {
+            prefs.reply_blanks = Some(on);
+            cx.keep("reply_blanks", on);
+        }
+        Setting::Reply(edit) => {
+            let kept = prefs.custom_commands.as_deref().unwrap_or_default();
+            let Some(written) = replies.change(edit, kept) else {
+                return;
+            };
             prefs.custom_commands = Some(written.clone());
             cx.keep("custom_commands", written);
         }
@@ -314,27 +327,6 @@ pub fn dialog<'a>(ctx: Ctx<'a>, extra: Extra) -> (&'a str, &'a str, Vec<Element<
     let look = ctx.look;
     let prefs = &ctx.layout.prefs;
     match extra {
-        Extra::CustomCommands => (
-            tr("Custom Commands"),
-            tr(Switch::CustomCommands.card().1),
-            vec![
-                form::heading(theme, tr("COMMANDS")),
-                form::field(
-                    theme,
-                    "custom-commands",
-                    "hi = Hello everyone!; brb = Be right back, {text}",
-                    prefs.custom_commands.as_deref().unwrap_or_default(),
-                )
-                .on_input(|typed| set(Setting::Commands(typed)))
-                .into(),
-                form::note(
-                    theme,
-                    tr(
-                        "Each command is a name, = and its text, separated by semicolons. \\n in a text starts a new line. Chat Buttons shows them as buttons too.",
-                    ),
-                ),
-            ],
-        ),
         Extra::Signature => (
             tr("Signature"),
             tr(Switch::Signature.card().1),

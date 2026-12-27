@@ -50,6 +50,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Me
     ]
     .into_iter()
     .flatten()
+    .chain(bring_back_banners(ctx))
 }
 
 /// The room the call's stage leaves the preview's note, a line of 14 px
@@ -589,6 +590,7 @@ fn paced_banner<'a>(
             PacedKind::Move => "Moving members: {} of {}…",
             PacedKind::Members => "Changing members: {} of {}…",
             PacedKind::Servers => "Changing servers: {} of {}…",
+            PacedKind::Channels => "Changing channels: {} of {}…",
         },
         &counts,
     );
@@ -630,6 +632,39 @@ pub fn spot_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>>
     )
     .small();
     Some(line(ctx, Icon::Clock, words, [stop.into()]))
+}
+
+/// For each server whose people are to be brought back to a voice channel,
+/// in how many minutes, or that the time passed without it (`crowd.rs`).
+fn bring_back_banners<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Message>> {
+    use crate::crowd::Event;
+    use backcord_iced_kit::i18n::{tf, tr};
+    let now = backcord_core::clock::now_ms();
+    ctx.state.bring_backs().map(move |back| {
+        let words = if back.late {
+            tf(
+                "The time to bring people back to {} has passed.",
+                std::slice::from_ref(&back.name),
+            )
+        } else {
+            tf(
+                "Back to {} in {} min",
+                &[back.name.clone(), back.minutes(now).to_string()],
+            )
+        };
+        let button = |label: &'static str, kind, event| -> Element<'a, Message> {
+            action(ctx.look.theme, tr(label), kind, Some(Message::Crowd(event)))
+                .small()
+                .into()
+        };
+        let to = || back.to.clone();
+        let buttons = [
+            button("Bring back now", Kind::Primary, Event::BackNow(to())),
+            button("+5 min", Kind::Plain, Event::BackLater(to())),
+            button("Cancel", Kind::Ghost, Event::BackCancel(to())),
+        ];
+        line(ctx, Icon::Clock, words, buttons)
+    })
 }
 
 /// A line with its icon, its words and its buttons.

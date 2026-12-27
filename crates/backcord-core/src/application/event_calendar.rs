@@ -4,7 +4,7 @@
 //! Yahoo links and its ICS file, in the shapes Discord's client makes them.
 
 use super::*;
-use crate::chat::{EventRepeat, ServerEvent, occurrence_id};
+use crate::chat::{EventException, EventRepeat, ServerEvent, occurrence_id};
 
 /// One occurrence of a recurring event.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +113,8 @@ pub struct EventCalendar {
     pub repeat: EventRepeat,
     /// As the event's own `repeat_shift`.
     pub repeat_shift: i8,
+    /// The dates of a series changed or skipped.
+    pub exceptions: Vec<EventException>,
 }
 
 impl Application {
@@ -147,6 +149,7 @@ impl Application {
             end: event.end.unwrap_or(event.start + 3600),
             repeat: event.repeat,
             repeat_shift: event.repeat_shift,
+            exceptions: event.exceptions.clone(),
         })
     }
 }
@@ -178,28 +181,89 @@ pub fn calendar_link(site: CalendarSite, event: &EventCalendar) -> String {
 }
 
 /// The event as an ICS file, as Discord's "Download ICS file" writes it;
-/// `now` stamps it.
+/// `now` stamps it. A series' skipped dates are left out of it, and its
+/// moved ones are where they moved to.
 pub fn event_ics(event: &EventCalendar, now: i64) -> String {
+    events_ics(std::slice::from_ref(event), now)
+}
+
+/// [`event_ics`] for several events, all in one file.
+pub fn events_ics(events: &[EventCalendar], now: i64) -> String {
     let mut lines = vec![
         "BEGIN:VCALENDAR".to_owned(),
         "VERSION:2.0".into(),
         "PRODID:-//discord.com//Discord//EN".into(),
-        "BEGIN:VEVENT".into(),
-        format!("UID:{}@discord.com", event.id),
-        format!("DTSTAMP:{}", utc(now)),
-        format!("DTSTART:{}", utc(event.start)),
-        format!("DTEND:{}", utc(event.end)),
-        format!("SUMMARY:{}", ics_text(&event.title)),
-        format!("DESCRIPTION:{}", ics_text(&event.details)),
-        format!("LOCATION:{}", ics_text(&event.location)),
     ];
-    if let Some(rule) = rrule(event) {
-        lines.push(format!("RRULE:{rule}"));
+    for event in events {
+        let rule = rrule(event);
+        // Only a series has dates to change.
+        let exceptions = match rule {
+            Some(_) => event.exceptions.as_slice(),
+            None => &[],
+        };
+        // The series starts at its next date: an earlier one isn't in it.
+        let exceptions: Vec<(i64, &EventException)> = exceptions
+            .iter()
+            .filter_map(|known| Some((original_start(&known.id)?, known)))
+            .filter(|(original, _)| *original >= event.start)
+            .collect();
+        let mut own: Vec<String> = rule
+            .map(|rule| format!("RRULE:{rule}"))
+            .into_iter()
+            .collect();
+        own.extend(
+            exceptions
+                .iter()
+                .filter(|(_, known)| known.canceled)
+                .map(|(original, _)| format!("EXDATE:{}", utc(*original))),
+        );
+        push_ics(&mut lines, event, (event.start, event.end), own, now);
+        for (original, known) in exceptions.into_iter().filter(|(_, known)| !known.canceled) {
+            if known.start.is_none() && known.end.is_none() {
+                continue;
+            }
+            let start = known.start.unwrap_or(original);
+            let end = known.end.unwrap_or(start + (event.end - event.start));
+            let own = vec![format!("RECURRENCE-ID:{}", utc(original))];
+            push_ics(&mut lines, event, (start, end), own, now);
+        }
     }
-    lines.extend(["END:VEVENT".into(), "END:VCALENDAR".into()]);
+    lines.push("END:VCALENDAR".into());
     let mut file = lines.join("\r\n");
     file.push_str("\r\n");
     file
+}
+
+/// One entry of an ICS file: the event from `start` to `end`, with the
+/// lines of its `own` after what it says.
+fn push_ics(
+    lines: &mut Vec<String>,
+    event: &EventCalendar,
+    (start, end): (i64, i64),
+    own: Vec<String>,
+    now: i64,
+) {
+    lines.extend([
+        "BEGIN:VEVENT".into(),
+        format!("UID:{}@discord.com", event.id),
+        format!("DTSTAMP:{}", utc(now)),
+        format!("DTSTART:{}", utc(start)),
+        format!("DTEND:{}", utc(end)),
+        format!("SUMMARY:{}", ics_text(&event.title)),
+        format!("DESCRIPTION:{}", ics_text(&event.details)),
+        format!("LOCATION:{}", ics_text(&event.location)),
+    ]);
+    lines.extend(own);
+    lines.push("END:VEVENT".into());
+}
+
+/// The start a series gives the occurrence `id`, in Unix seconds: what
+/// [`occurrence_id`] made it from.
+fn original_start(id: &str) -> Option<i64> {
+    /// Discord's epoch, the first second of 2015, in Unix seconds.
+    const DISCORD_EPOCH: i64 = 1_420_070_400;
+    let seconds = i64::try_from((id.parse::<u64>().ok()? >> 22) / 1000).ok()?;
+    Some(DISCORD_EPOCH + seconds)
 }
 
 /// How the event repeats, as a calendar's RRULE.
@@ -234,9 +298,10 @@ fn utc(seconds: i64) -> String {
 }
 
 /// Text in an ICS line, its backslashes, semicolons, commas and new lines
-/// escaped.
+/// escaped. A carriage return would end the line.
 fn ics_text(text: &str) -> String {
-    text.replace('\\', "\\\\")
+    text.replace('\r', "")
+        .replace('\\', "\\\\")
         .replace(';', "\\;")
         .replace(',', "\\,")
         .replace('\n', "\\n")
@@ -259,7 +324,6 @@ fn encode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::EventException;
 
     #[test]
     fn a_series_lists_its_occurrences_with_their_exceptions() {
@@ -326,6 +390,7 @@ mod tests {
             end: 1_893_495_600,
             repeat: EventRepeat::EveryOtherWeek,
             repeat_shift: 0,
+            exceptions: vec![],
         };
         let google = calendar_link(CalendarSite::Google, &event);
         assert!(google.starts_with("https://calendar.google.com/calendar/render?action=TEMPLATE&text=Quiz%20night&dates=20300101T100000Z/20300101T110000Z"), "{google}");
@@ -359,5 +424,68 @@ mod tests {
             weekdays(EventRepeat::Weekends, -1).as_deref(),
             Some("FREQ=DAILY;BYDAY=FR,SA")
         );
+    }
+
+    /// A series' file kept every date at its usual time: a skipped one is
+    /// out of it, a moved one is where it moved, and several events go in
+    /// one file.
+    #[test]
+    fn a_calendar_file_takes_several_events_and_a_series_changed_dates() {
+        let start = 1_893_492_000;
+        let week = 7 * 86_400;
+        let changed = |weeks: i64| EventException {
+            id: occurrence_id(start + weeks * week),
+            ..EventException::default()
+        };
+        let series = EventCalendar {
+            id: "9".into(),
+            title: "Quiz".into(),
+            start,
+            end: start + 3600,
+            repeat: EventRepeat::Weekly,
+            exceptions: vec![
+                EventException {
+                    canceled: true,
+                    ..changed(1)
+                },
+                EventException {
+                    start: Some(start + 2 * week + 7200),
+                    ..changed(2)
+                },
+                // Neither skipped nor moved: as the series has it.
+                changed(3),
+                // Before the date the series starts at now.
+                EventException {
+                    canceled: true,
+                    ..changed(-1)
+                },
+                EventException {
+                    start: Some(start - 2 * week + 7200),
+                    ..changed(-2)
+                },
+            ],
+            ..EventCalendar::default()
+        };
+        let once = EventCalendar {
+            id: "10".into(),
+            title: "Picnic".into(),
+            repeat: EventRepeat::Never,
+            ..series.clone()
+        };
+        let file = events_ics(&[series, once.clone()], start);
+        assert_eq!(file.matches("BEGIN:VCALENDAR").count(), 1);
+        assert_eq!(file.matches("BEGIN:VEVENT").count(), 3, "{file}");
+        assert_eq!(file.matches("END:VEVENT").count(), 3);
+        assert_eq!(file.matches("UID:9@discord.com").count(), 2);
+        assert!(file.contains("BYDAY=TU\r\nEXDATE:20300108T100000Z\r\nEND:VEVENT"));
+        assert!(file.contains("\r\nDTSTART:20300115T120000Z\r\nDTEND:20300115T130000Z\r\n"));
+        assert!(file.contains("\r\nRECURRENCE-ID:20300115T100000Z\r\nEND:VEVENT"));
+        assert!(file.ends_with("END:VEVENT\r\nEND:VCALENDAR\r\n"));
+        // One that doesn't repeat has no dates to change.
+        let alone = event_ics(&once, start);
+        assert!(!alone.contains("EXDATE") && !alone.contains("RECURRENCE-ID"));
+        assert_eq!(original_start(&occurrence_id(start)), Some(start));
+        assert_eq!(original_start("no number"), None);
+        assert_eq!(ics_text("one\r\ntwo\rthree"), "one\\ntwothree");
     }
 }

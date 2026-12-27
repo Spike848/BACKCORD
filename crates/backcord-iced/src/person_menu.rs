@@ -135,6 +135,9 @@ pub fn open_person_menu(
             .into_iter()
             .filter_map(|(on, choice)| on.then_some(choice)),
         );
+        if crate::settings::Tweak::VoiceAlerts.on(&app.layout.prefs) {
+            choices.push(MenuChoice::VoiceAlert);
+        }
     }
     choices.sort_by_key(|choice| discord_rank(*choice));
     // As it is: a name like a word of the table's mustn't turn Italian.
@@ -154,6 +157,7 @@ pub fn open_person_menu(
         listed(crate::settings::People::Silenced),
         listed(crate::settings::People::BypassUsers),
     );
+    let voice_alert = listed(crate::settings::People::Voice);
     let video_off = crate::call::popups::person::video_hidden(app, user);
     let mut group = None;
     let rows: Vec<MenuRow> = choices
@@ -180,6 +184,7 @@ pub fn open_person_menu(
                 MenuChoice::AlwaysNotify => Some(notified),
                 MenuChoice::SilencePings => Some(silenced),
                 MenuChoice::BypassDnd => Some(bypassed),
+                MenuChoice::VoiceAlert => Some(voice_alert),
                 MenuChoice::MarkUser => {
                     Some(backcord_core::backcord_discord::local_names::marked(user))
                 }
@@ -218,6 +223,8 @@ pub fn open_person_menu(
     ));
     // Save User GIFs and Reaction Tracker.
     rows.extend(crate::server_plugins::person_rows(app, user));
+    // Media Wall: their files and links.
+    rows.extend(crate::person_wall::person_rows(app, user));
     // Place Sounds: their own notification sound.
     rows.extend(crate::sound_extras::sound_rows(&app.layout.prefs, user));
     // And what plays as they join this account's call.
@@ -431,11 +438,15 @@ pub fn choose_person(
             Some(Action::FollowVoice(follow.then(|| user.clone())))
         }
         MenuChoice::Call => Some(ask(PersonAsk::Call)),
-        MenuChoice::AlwaysNotify | MenuChoice::SilencePings | MenuChoice::BypassDnd => {
+        MenuChoice::AlwaysNotify
+        | MenuChoice::SilencePings
+        | MenuChoice::BypassDnd
+        | MenuChoice::VoiceAlert => {
             use crate::settings::{People, listed_person, mark_person};
             let people = match choice {
                 MenuChoice::AlwaysNotify => People::Notify,
                 MenuChoice::SilencePings => People::Silenced,
+                MenuChoice::VoiceAlert => People::Voice,
                 _ => People::BypassUsers,
             };
             let on = ticked.unwrap_or(!listed_person(&app.layout.prefs, people, &user));
@@ -1295,7 +1306,10 @@ pub(crate) fn discord_rank(choice: MenuChoice) -> u8 {
         | MenuChoice::CancelFriendRequest
         | MenuChoice::Unfriend => 12,
         MenuChoice::Ignore | MenuChoice::Unignore => 13,
-        MenuChoice::AlwaysNotify | MenuChoice::SilencePings | MenuChoice::BypassDnd => 14,
+        MenuChoice::AlwaysNotify
+        | MenuChoice::SilencePings
+        | MenuChoice::BypassDnd
+        | MenuChoice::VoiceAlert => 14,
         MenuChoice::Block | MenuChoice::Unblock => 14,
         MenuChoice::ReportUser => 15,
         MenuChoice::ServerNickname => 20,

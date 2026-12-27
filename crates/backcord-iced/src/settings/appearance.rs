@@ -4,7 +4,10 @@
 //! among the person's own themes, Cancel puts the theme from before back),
 //! and the profile switches. See docs/themes.md.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use backcord_core::{
     application::Action,
@@ -71,10 +74,28 @@ pub struct Editor {
     /// pad stands.
     pub picking: Option<usize>,
     pub hsv: Hsv,
+    /// Where a new theme came from, if not from one of those there are.
+    pub origin: Option<Origin>,
+}
+
+/// Where the editor's new theme came from.
+#[derive(Clone, Debug)]
+pub enum Origin {
+    /// From a picture (`from_picture.rs`).
+    Picture(super::from_picture::Made),
+    /// Someone shared it (`share_theme.rs`): the look that Save sets.
+    Shared(serde_json::Value),
+}
+
+/// The buttons over the themes that open more under them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ways {
+    Picture,
+    Share,
 }
 
 impl Editor {
-    fn new(
+    pub(super) fn new(
         editing: Option<String>,
         base: &'static str,
         theme: palette::Theme,
@@ -90,13 +111,14 @@ impl Editor {
             confirming: false,
             picking: None,
             hsv: [0.0; 3],
+            origin: None,
         };
         editor.fill();
         editor
     }
 
     /// Every field's text from the theme's colours.
-    fn fill(&mut self) {
+    pub(super) fn fill(&mut self) {
         self.fields = palette::Theme::NAMES
             .iter()
             .enumerate()
@@ -160,6 +182,10 @@ pub enum Event {
     Read(Option<Arc<ThemeFile>>),
     Export,
     Exported(Option<String>),
+    /// From a picture's or Share's ways opened under the buttons, or closed.
+    Ways(Ways),
+    Picture(super::from_picture::Event),
+    Share(super::share_theme::Event),
     /// Themes' colours: a swatch clicked (none closes its palette), the
     /// pad moved, the code typed.
     QuickPick(Option<usize>),
@@ -169,6 +195,8 @@ pub enum Event {
     MatchSystem(bool),
     /// Color themes: a tile, or Customize your theme's.
     Blend(super::colour_themes::Event),
+    /// A server's own theme removed, by the server's id, or all of them.
+    ServerTheme(Option<String>),
     /// A section's More options opened or closed, by its bit.
     More(u8),
     /// A section's Reset: its settings as they first were.
@@ -293,7 +321,15 @@ fn theme_message(event: Event) -> Message {
 impl Settings {
     pub(super) fn theme_event(&mut self, event: Event, cx: &mut Cx<'_>) -> iced::Task<Message> {
         match event {
-            Event::Import => return import_theme(),
+            Event::Import => {
+                let ask = self.new_ask();
+                return import_theme(ask);
+            }
+            Event::Ways(ways) => {
+                self.theme_ways = (self.theme_ways != Some(ways)).then_some(ways);
+            }
+            Event::Picture(event) => return self.picture_event(event, cx),
+            Event::Share(event) => return self.share_event(event, cx),
             Event::Export => return export_theme(cx),
             Event::Imported(text) => {
                 let file = text.map(|(name, text)| ThemeFile::read(&name, &text));
@@ -303,6 +339,9 @@ impl Settings {
                 return self.imported_theme(file.map(Arc::unwrap_or_clone), cx);
             }
             Event::Blend(event) => self.blend_event(event, cx),
+            Event::ServerTheme(server) => {
+                crate::server_themes::remove(cx, server.as_deref());
+            }
             // A built-in theme looks as it was made: the rest of Themes
             // goes back to how it first was, or to the theme's own look.
             Event::Choose(id) if palette::find(&id).is_some() => {
@@ -327,7 +366,21 @@ impl Settings {
                 let had = cx.layout.prefs.defaults;
                 let pictured = crate::backdrop::built_in(&cx.layout.prefs);
                 let own = cx.themes.custom.len();
+                let origin = match (&event, &self.editor) {
+                    (Event::Save, Some(editor)) => editor.origin.clone(),
+                    _ => None,
+                };
                 self.theme_change(event, cx);
+                if cx.themes.custom.len() > own {
+                    match origin {
+                        // It brings a look of its own.
+                        Some(Origin::Shared(look)) => return take_look(look, cx),
+                        Some(Origin::Picture(made)) if made.background().is_some() => {
+                            return under(&made, had, cx);
+                        }
+                        _ => {}
+                    }
+                }
                 // A theme of the person's own made and chosen just now
                 // looks as the one it was made in, which is let go of.
                 if cx.themes.custom.len() > own && cx.layout.prefs.defaults != had {
@@ -420,43 +473,19 @@ impl Settings {
             backcord_iced_kit::i18n::tr("Theme imported:"),
             names.join(", ")
         ));
-        let Some(look) = look else {
-            return iced::Task::none();
-        };
-        let number = |key: &str| look.get(key).and_then(serde_json::Value::as_u64);
-        let prefs = &mut cx.layout.prefs;
-        if let Some(value) = number("neon_glow") {
-            let percent = value.min(100) as u8;
-            prefs.neon_glow = Some(percent);
-            backcord_iced_kit::style::set_glow(percent);
-            cx.keep("neon_glow", percent);
+        match look {
+            Some(look) => take_look(look, cx),
+            None => iced::Task::none(),
         }
-        let prefs = &mut cx.layout.prefs;
-        if let Some(on) = look.get("neon_icons").and_then(serde_json::Value::as_bool) {
-            prefs.neon_icons = Some(on);
-            cx.keep("neon_icons", on);
-        }
-        let prefs = &mut cx.layout.prefs;
-        if let Some(value) = number("neon_icons_glow") {
-            let percent = value.min(100) as u8;
-            prefs.neon_icons_glow = Some(percent);
-            cx.keep("neon_icons_glow", percent);
-        }
-        let prefs = &mut cx.layout.prefs;
-        if let Some(value) = number("corners") {
-            let percent = value.min(200) as u8;
-            prefs.corners = Some(percent);
-            crate::set_corners(u32::from(percent));
-            cx.keep("corners", percent);
-        }
-        let prefs = &mut cx.layout.prefs;
-        if let Some(value) = number("round") {
-            let percent = value.min(100) as u8;
-            prefs.round = Some(percent);
-            crate::set_rounds(u32::from(percent));
-            cx.keep("round", percent);
-        }
-        crate::backdrop::look_import(cx.themes.chosen_id(), look)
+    }
+
+    /// The number of a new ask for a theme from a file or the clipboard:
+    /// what an ask before it brings is let go of.
+    pub(super) fn new_ask(&mut self) -> u64 {
+        /// Never the same twice, though Settings closed meanwhile.
+        static ASKS: AtomicU64 = AtomicU64::new(0);
+        self.theme_ask = ASKS.fetch_add(1, Ordering::Relaxed) + 1;
+        self.theme_ask
     }
 
     fn theme_change(&mut self, event: Event, cx: &mut Cx<'_>) {
@@ -466,7 +495,11 @@ impl Settings {
             | Event::Read(_)
             | Event::Export
             | Event::Exported(_)
-            | Event::Blend(_) => {}
+            | Event::Ways(_)
+            | Event::Picture(_)
+            | Event::Share(_)
+            | Event::Blend(_)
+            | Event::ServerTheme(_) => {}
             Event::Linger => {
                 if self
                     .glimpse
@@ -625,7 +658,9 @@ impl Settings {
                 }
             }
             Event::Dark(dark) => {
-                if let Some(editor) = self.editor.as_mut() {
+                if let Some(editor) = self.editor.as_mut()
+                    && !super::from_picture::remake(editor, None, dark)
+                {
                     // The colours that follow it, as they were, follow it.
                     palette::set_dark(&mut editor.theme, dark);
                     editor.fill();
@@ -673,14 +708,19 @@ impl Settings {
                 prefs.neon_glow = look.neon_glow;
                 prefs.phoenix_animations = None;
                 prefs.menu_motion = None;
+                prefs.motion_speed = None;
                 prefs.avatar_glow = None;
                 self.neon_hex = None;
                 backcord_iced_kit::style::set_glow(prefs.ring_glow());
                 backcord_iced_kit::widgets::motion::set_phoenix(true);
                 backcord_iced_kit::widgets::motion::set_menus(true);
+                backcord_iced_kit::widgets::motion::set_speed(
+                    backcord_iced_kit::widgets::motion::Speed::Normal,
+                );
                 cx.keep("neon_glow", look.neon_glow);
                 cx.keep("phoenix_animations", serde_json::Value::Null);
                 cx.keep("menu_motion", serde_json::Value::Null);
+                cx.keep("motion_speed", serde_json::Value::Null);
                 cx.keep("avatar_glow", serde_json::Value::Null);
                 reset_lights(cx);
             }
@@ -712,13 +752,15 @@ impl Settings {
         self.open_editor(editor, cx);
     }
 
-    fn open_editor(&mut self, editor: Editor, cx: &mut Cx<'_>) {
+    pub(super) fn open_editor(&mut self, editor: Editor, cx: &mut Cx<'_>) {
+        self.new_ask();
+        self.theme_ways = None;
         self.editor = Some(editor);
         self.show_edited(cx);
     }
 
     /// The window in the theme as edited, without keeping it.
-    fn show_edited(&mut self, cx: &mut Cx<'_>) {
+    pub(super) fn show_edited(&mut self, cx: &mut Cx<'_>) {
         self.show_edited_as(cx, Shown::Theme);
     }
 
@@ -735,6 +777,7 @@ impl Settings {
     /// Closes the editor: the window shows the theme chosen again.
     fn close_editor(&mut self, cx: &mut Cx<'_>) -> Option<Editor> {
         let editor = self.editor.take()?;
+        self.new_ask();
         if self.preview.take().is_some() {
             cx.request(Request::Changed(Shown::Theme));
         }
@@ -781,6 +824,8 @@ impl Settings {
 
     /// Closes the editor and shows the theme from before it opened.
     pub(super) fn cancel_theme(&mut self, cx: &mut Cx<'_>) {
+        // One still being read would open the editor on another page.
+        self.new_ask();
         self.close_editor(cx);
     }
 
@@ -799,6 +844,7 @@ impl Settings {
         if let Some(id) = editor.editing {
             cx.themes.custom.retain(|custom| custom.id != id);
             cx.keep("custom_themes", &cx.themes.custom);
+            crate::server_themes::forget(cx, &id);
         }
         let (id, _) = palette::chosen(cx.themes.chosen.as_deref(), &cx.themes.custom);
         let id = id.to_owned();
@@ -826,13 +872,79 @@ impl ThemeFile {
     }
 }
 
-/// Asks for a theme file to import; what it holds follows.
-fn import_theme() -> iced::Task<Message> {
+/// Sets the look that came with a theme just added and chosen, Export's
+/// `appearance`: what it doesn't say stays.
+fn take_look(look: serde_json::Value, cx: &mut Cx<'_>) -> iced::Task<Message> {
+    let number = |key: &str| look.get(key).and_then(serde_json::Value::as_u64);
+    let prefs = &mut cx.layout.prefs;
+    if let Some(value) = number("neon_glow") {
+        let percent = value.min(100) as u8;
+        prefs.neon_glow = Some(percent);
+        backcord_iced_kit::style::set_glow(percent);
+        cx.keep("neon_glow", percent);
+    }
+    let prefs = &mut cx.layout.prefs;
+    if let Some(on) = look.get("neon_icons").and_then(serde_json::Value::as_bool) {
+        prefs.neon_icons = Some(on);
+        cx.keep("neon_icons", on);
+    }
+    let prefs = &mut cx.layout.prefs;
+    if let Some(value) = number("neon_icons_glow") {
+        let percent = value.min(100) as u8;
+        prefs.neon_icons_glow = Some(percent);
+        cx.keep("neon_icons_glow", percent);
+    }
+    let prefs = &mut cx.layout.prefs;
+    if let Some(value) = number("corners") {
+        let percent = value.min(200) as u8;
+        prefs.corners = Some(percent);
+        crate::set_corners(u32::from(percent));
+        cx.keep("corners", percent);
+    }
+    let prefs = &mut cx.layout.prefs;
+    if let Some(value) = number("round") {
+        let percent = value.min(100) as u8;
+        prefs.round = Some(percent);
+        crate::set_rounds(u32::from(percent));
+        cx.keep("round", percent);
+    }
+    crate::backdrop::look_import(cx.themes.chosen_id(), look)
+}
+
+/// The theme made from a picture was saved: the picture goes behind the
+/// window, in place of the background of the theme left, `had`'s, whose
+/// other lights stay.
+fn under(
+    made: &super::from_picture::Made,
+    had: palette::Defaults,
+    cx: &mut Cx<'_>,
+) -> iced::Task<Message> {
+    if cx.layout.prefs.defaults != had {
+        // It brings no message without a background to keep.
+        drop(keep_look(cx, had, false));
+    }
+    let Some(file) = made.background() else {
+        return iced::Task::none();
+    };
+    crate::backdrop::put_under(cx.client.root(), cx.themes.chosen_id(), file.to_owned())
+}
+
+/// What the import dialog's file held.
+enum Brought {
+    File(Arc<ThemeFile>),
+    /// A picture: the theme shared in it, if any.
+    Shared(super::share_theme::Event),
+}
+
+/// Asks for a theme file to import, or a shared theme's picture; what it
+/// holds follows, the picture's as what `ask` brought.
+fn import_theme(ask: u64) -> iced::Task<Message> {
+    use super::share_theme;
     iced::Task::perform(
-        async {
+        async move {
             let file = crate::file_dialog::new()
                 .set_title(backcord_iced_kit::i18n::tr("Import theme"))
-                .add_filter("BACKCORD", &["json"])
+                .add_filter("BACKCORD", &["json", "png", "jpg", "jpeg", "webp"])
                 .pick_file()
                 .await?;
             // A theme is a few kilobytes: a bigger file isn't one.
@@ -840,27 +952,34 @@ fn import_theme() -> iced::Task<Message> {
             const MOST: u64 = 160 << 20;
             let (name, path) = (file.file_name(), file.path().to_owned());
             tokio::task::spawn_blocking(move || {
+                if crate::backdrop::picture_extension(&path).is_ok() {
+                    let read = share_theme::in_file(&path);
+                    return Brought::Shared(share_theme::Event::Brought(ask, read));
+                }
                 let size = std::fs::metadata(&path).map_or(0, |file| file.len());
                 let bytes = if size > MOST {
                     Vec::new()
                 } else {
                     std::fs::read(&path).unwrap_or_default()
                 };
-                Arc::new(ThemeFile::read(&name, &String::from_utf8_lossy(&bytes)))
+                let file = ThemeFile::read(&name, &String::from_utf8_lossy(&bytes));
+                Brought::File(Arc::new(file))
             })
             .await
             .ok()
         },
-        |file| theme_message(Event::Read(file)),
+        |brought| match brought {
+            Some(Brought::Shared(event)) => share_theme::message(event),
+            Some(Brought::File(file)) => theme_message(Event::Read(Some(file))),
+            None => theme_message(Event::Read(None)),
+        },
     )
 }
 
-/// Saves the chosen theme, built-in or the person's own, where they say:
-/// its name, the theme it began as and every colour, as `layout.json`
-/// keeps a custom theme.
-fn export_theme(cx: &Cx<'_>) -> iced::Task<Message> {
+/// The chosen theme, built-in or the person's own, as one of their own.
+pub(super) fn chosen_custom(cx: &Cx<'_>) -> Custom {
     let (id, theme) = palette::chosen(cx.themes.chosen.as_deref(), &cx.themes.custom);
-    let custom = match cx.themes.custom.iter().find(|custom| custom.id == id) {
+    match cx.themes.custom.iter().find(|custom| custom.id == id) {
         Some(custom) => custom.clone(),
         None => {
             let built_in = palette::find(id);
@@ -873,7 +992,32 @@ fn export_theme(cx: &Cx<'_>) -> iced::Task<Message> {
                 theme,
             }
         }
-    };
+    }
+}
+
+/// A theme's name as a file's, without its extension.
+pub(super) fn file_stem(name: &str) -> String {
+    let stem: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    match stem.trim() {
+        "" => "tema".to_owned(),
+        stem => stem.to_owned(),
+    }
+}
+
+/// Saves the chosen theme, built-in or the person's own, where they say:
+/// its name, the theme it began as and every colour, as `layout.json`
+/// keeps a custom theme.
+fn export_theme(cx: &Cx<'_>) -> iced::Task<Message> {
+    let custom = chosen_custom(cx);
     // The theme's colours, and the rest of how the window looks with it:
     // roundness, neon, menus, the background and DM icon pictures.
     let Ok(mut value) = serde_json::to_value(&custom) else {
@@ -886,21 +1030,7 @@ fn export_theme(cx: &Cx<'_>) -> iced::Task<Message> {
         );
     }
     let pictures = crate::backdrop::LookPictures::of(&cx.layout.prefs);
-    let stem: String = custom
-        .name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let stem = match stem.trim() {
-        "" => "tema".to_owned(),
-        stem => stem.to_owned(),
-    };
+    let stem = file_stem(&custom.name);
     iced::Task::perform(
         async move {
             let file = crate::file_dialog::new()
@@ -1169,10 +1299,57 @@ impl<'a> Page<'a> {
                 )
                 .small()
                 .icon(self.cx.look.icon(Icon::Plus, 16, ink)),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("From a picture"),
+                    Kind::Plain,
+                    Some(theme_message(Event::Ways(Ways::Picture)))
+                )
+                .small()
+                .icon(self.cx.look.icon(Icon::Image, 16, ink)),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Share theme"),
+                    Kind::Plain,
+                    Some(theme_message(Event::Ways(Ways::Share)))
+                )
+                .small()
+                .icon(self.cx.look.icon(Icon::Link, 16, ink)),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Paste a theme"),
+                    Kind::Plain,
+                    Some(super::share_theme::message(
+                        super::share_theme::Event::Paste
+                    ))
+                )
+                .small()
+                .icon(self.cx.look.icon(Icon::Paste, 16, ink)),
             ]
             .spacing(8);
+            // What From a picture and Share open unrolls under them.
+            let ways = |ways: Ways, name: &str, shown: Element<'a, Message>| {
+                crate::widgets::unroll::fold(
+                    container(shown).padding(iced::Padding::ZERO.top(12)),
+                    settings.theme_ways == Some(ways),
+                    crate::app::key(name),
+                )
+            };
+            let mut theme_buttons = column![theme_buttons.wrap()];
+            // Closed, they aren't on the page: the search has nothing there.
+            if !form::is_listing() {
+                theme_buttons = theme_buttons
+                    .push(ways(
+                        Ways::Picture,
+                        "theme-from-picture",
+                        self.picture_ways(),
+                    ))
+                    .push(ways(Ways::Share, "theme-share", self.share_ways()));
+            }
             let tr = backcord_iced_kit::i18n::tr;
-            let mut chooser = vec![theme_buttons.wrap().into(), tiles];
+            let mut chooser: Vec<Element<'a, Message>> = vec![theme_buttons.into()];
+            chooser.extend(crate::server_themes::note(self.cx));
+            chooser.push(tiles);
             if crate::system_theme::offered() {
                 let on = prefs.theme_system == Some(true);
                 chooser.push(
@@ -1235,6 +1412,16 @@ impl<'a> Page<'a> {
                         crate::colour_theme::on(prefs),
                     )),
                     vec![self.blend_tiles()],
+                    None,
+                ),
+                self.section(
+                    tr("Server themes"),
+                    tr("Right-click a server and choose Theme here: its colors and icons show while you're in that server, over the theme you chose. The background and the shapes stay."),
+                    Some((
+                        theme_message(Event::ServerTheme(None)),
+                        !self.cx.layout.server_themes.is_empty(),
+                    )),
+                    crate::server_themes::list(self.cx),
                     None,
                 ),
                 self.quick_colours(),
@@ -1370,6 +1557,10 @@ impl<'a> Page<'a> {
             ]
             .spacing(12)
             .into());
+        parts.push(form::rule(theme));
+        parts.push(self.memory_usage());
+        parts.push(form::rule(theme));
+        parts.push(self.hangs());
         form::page(parts)
     }
 
@@ -1521,8 +1712,8 @@ impl<'a> Page<'a> {
         .into()
     }
 
-    /// Glow and motion: Phoenix animations, Animate menus and pages, the
-    /// neon rings' intensity,
+    /// Glow and motion: Phoenix animations, Animate menus and pages,
+    /// Animation speed, the neon rings' intensity,
     /// Speaking lights in profile colours and Flaming buttons.
     fn glow_section(self) -> Element<'a, Message> {
         let prefs = &self.cx.layout.prefs;
@@ -1533,6 +1724,7 @@ impl<'a> Page<'a> {
         let changed = prefs.neon_glow != look.neon_glow
             || prefs.phoenix_animations.is_some()
             || prefs.menu_motion.is_some()
+            || prefs.motion_speed.is_some()
             || prefs.avatar_glow.is_some()
             || prefs.flaming_buttons.is_some()
             || prefs.neon_icons.is_some()
@@ -1552,6 +1744,7 @@ impl<'a> Page<'a> {
             vec![
                 self.phoenix_switch(),
                 self.menu_motion_switch(),
+                self.motion_speed_choice(),
                 self.glimpsed(Glimpse::Neon, self.neon_glow_slider()),
                 self.avatar_glow_switch(),
                 self.flaming_switch(),
@@ -1959,7 +2152,12 @@ impl<'a> Page<'a> {
             )
             .into()]));
         }
-        if editor.editing.is_none() {
+        if let Some(origin) = &editor.origin {
+            parts.push(match origin {
+                Origin::Picture(made) => self.picture_made(made),
+                Origin::Shared(_) => self.shared_note(),
+            });
+        } else if editor.editing.is_none() {
             let names: Vec<String> = palette::starts(&self.cx.themes.custom)
                 .map(|start| start.name.to_owned())
                 .collect();
@@ -2543,6 +2741,39 @@ impl<'a> Page<'a> {
         )
         .description(backcord_iced_kit::i18n::tr("Right-click menus, dropdown lists, tooltips and Settings' pages come in with a move of about a tenth of a second. They can be clicked from the first frame."))
         .view(self.cx.look)
+    }
+
+    /// Glow and motion's "Animation speed": Calm, Normal or Quick.
+    fn motion_speed_choice(self) -> Element<'a, Message> {
+        use backcord_iced_kit::{i18n::tr, widgets::motion::Speed};
+        let theme = self.cx.look.theme;
+        let speed = Speed::at(self.cx.layout.prefs.motion_speed);
+        let place = Speed::ALL.iter().position(|each| *each == speed);
+        // With Reduce motion nothing moves, at any speed.
+        let still = self.cx.layout.prefs.reduce_motion == Some(true);
+        let names = [tr("Calm"), tr("Normal"), tr("Quick")];
+        let place = place.unwrap_or(1);
+        let choices = if still {
+            crate::controls::choices_off(theme, &names, place)
+        } else {
+            crate::controls::choices(theme, &names, place, |place| {
+                Message::Settings(SettingsEvent::Pref(super::pages::Pref::MotionSpeed(
+                    place as u8,
+                )))
+            })
+        };
+        form::note_name(tr("Animation speed"));
+        column![
+            text(tr("Animation speed"))
+                .size(16)
+                .color(if still { theme.muted } else { theme.text }),
+            choices,
+            text(tr("How long popups, menus, lists and pages take to move. Scrolling keeps its own speed, and Reduce motion goes before it."))
+                .size(13)
+                .color(theme.muted),
+        ]
+        .spacing(8)
+        .into()
     }
 
     /// Glow and motion's "Reduce motion": every animation shows at once.

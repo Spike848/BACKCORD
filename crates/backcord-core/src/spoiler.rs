@@ -4,6 +4,8 @@
 
 use std::ops::Range;
 
+use crate::mention::Mentioned;
+
 const LINK: &str = "backcord:spoiler/";
 
 /// What a quote or notification shows for a spoiler.
@@ -32,6 +34,30 @@ pub fn hide(markdown: &str) -> String {
     }
     out.push_str(&markdown[last..]);
     out
+}
+
+/// [`hide`], with `mentions`, whose places are `markdown`'s, at their places
+/// in what it makes. Those in a spoiler are hidden with it.
+pub fn hide_with(markdown: &str, mentions: &[Mentioned]) -> (String, Vec<Mentioned>) {
+    let spans = spans(markdown);
+    let moved = |at: usize| {
+        let mut to = at;
+        for span in spans.iter().take_while(|span| span.start <= at) {
+            if at < span.end {
+                return None;
+            }
+            to = to + HIDDEN.len() - span.len();
+        }
+        Some(to)
+    };
+    let mentions = mentions
+        .iter()
+        .map(|mention| Mentioned {
+            at: mention.at.iter().filter_map(|&at| moved(at)).collect(),
+            ..mention.clone()
+        })
+        .collect();
+    (hide(markdown), mentions)
 }
 
 /// The byte ranges of the spoilers, each with its `||` pair, as Discord's
@@ -71,6 +97,21 @@ mod tests {
         assert_eq!(target(&link("d:5", 1)), Some(("d:5", 1)));
         assert_eq!(target("backcord:user/2"), None);
         assert_eq!(hide("Spoiler: ||it was him||!"), "Spoiler: (spoiler)!");
+    }
+
+    #[test]
+    fn mentions_keep_their_places_past_a_hidden_spoiler() {
+        let text = "||a #x and more|| b #x ||c|| #x";
+        let mention = Mentioned {
+            text: "#x".into(),
+            target: crate::mention::Target::Channel("discord:1:2".into()),
+            color: None,
+            at: text.match_indices("#x").map(|(at, _)| at).collect(),
+        };
+        let (hidden, mentions) = hide_with(text, &[mention]);
+        assert_eq!(hidden, "(spoiler) b #x (spoiler) #x");
+        let places: Vec<usize> = hidden.match_indices("#x").map(|(at, _)| at).collect();
+        assert_eq!(mentions[0].at, places);
     }
 
     #[test]

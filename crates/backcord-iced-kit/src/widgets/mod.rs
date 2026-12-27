@@ -134,6 +134,7 @@ pub(crate) mod level;
 mod live;
 pub mod marquee;
 pub mod motion;
+pub mod near;
 mod picture;
 mod pointer;
 pub mod press;
@@ -330,6 +331,17 @@ impl<M> Inner<'_, '_, M> {
             shell,
             &self.viewport,
         );
+    }
+
+    /// The pointer's look over the child, were it at `cursor`.
+    pub fn interaction(&self, cursor: mouse::Cursor) -> mouse::Interaction {
+        self.child.as_widget().mouse_interaction(
+            self.tree,
+            self.layout,
+            cursor,
+            &self.viewport,
+            self.renderer,
+        )
     }
 
     /// Runs `operation` over the child.

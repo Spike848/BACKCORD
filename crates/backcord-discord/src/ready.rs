@@ -1546,7 +1546,11 @@ impl Server {
 
     /// What `user`'s roles give them, before a timeout takes it away.
     fn role_permissions(&self, user: &str, roles: &[String]) -> u64 {
-        if self.owner_id.as_deref() == Some(user) || god_mode_for(user) {
+        self.permissions_of(user, roles, god_mode_for(user))
+    }
+
+    fn permissions_of(&self, user: &str, roles: &[String], god: bool) -> u64 {
+        if self.owner_id.as_deref() == Some(user) || god {
             return permission::ALL;
         }
         let mut base = self.roles.get(&self.id).copied().unwrap_or_default();
@@ -1618,7 +1622,32 @@ impl Server {
     /// overwrites applied: @everyone's, the roles', then the member's.
     /// Channel Permissions asks it of a draft's overwrites too.
     pub fn overwritten(&self, overwrites: &[Overwrite], user: &str, roles: &[String]) -> u64 {
-        let mut permissions = self.role_permissions(user, roles);
+        self.with_overwrites(self.role_permissions(user, roles), overwrites, user, roles)
+    }
+
+    /// [`Self::overwritten`] as Discord sees it, whatever Better God Mode
+    /// shows here: for what must not shut this account out for real.
+    pub fn really_overwritten(
+        &self,
+        overwrites: &[Overwrite],
+        user: &str,
+        roles: &[String],
+    ) -> u64 {
+        self.with_overwrites(
+            self.permissions_of(user, roles, false),
+            overwrites,
+            user,
+            roles,
+        )
+    }
+
+    fn with_overwrites(
+        &self,
+        mut permissions: u64,
+        overwrites: &[Overwrite],
+        user: &str,
+        roles: &[String],
+    ) -> u64 {
         if permissions == permission::ALL {
             return permissions;
         }
@@ -3290,6 +3319,25 @@ mod tests {
             Access::Join,
             "administrators too"
         );
+    }
+
+    #[test]
+    fn better_god_mode_doesnt_reach_what_discord_sees() {
+        let server = Server {
+            id: "10".into(),
+            roles: HashMap::from([("10".into(), VIEW_CHANNEL)]).into(),
+            ..Default::default()
+        };
+        assert_eq!(server.permissions_of("1", &[], true), permission::ALL);
+        assert_eq!(server.permissions_of("1", &[], false), VIEW_CHANNEL);
+        let shut = [Overwrite {
+            id: "10".into(),
+            member: false,
+            allow: 0,
+            deny: VIEW_CHANNEL,
+        }];
+        assert_eq!(server.really_overwritten(&[], "1", &[]), VIEW_CHANNEL);
+        assert_eq!(server.really_overwritten(&shut, "1", &[]), 0);
     }
 
     #[test]

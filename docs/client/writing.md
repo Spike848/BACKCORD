@@ -126,7 +126,11 @@ carries. They wait over the text as
 tiles: a picture's preview (made off the window's thread, two at a time, at 240 px and
 let go with its file; one over 64 MB isn't read) or a file's icon, either under the SPOILER cover
 once marked, the name and size, the pencil, the spoiler button where the
-room has spoilers, and the X. The pencil opens Modify Attachment
+room has spoilers, and the X. They go in the order they show: one tile
+dragged takes its place among the others, which slide aside as it passes
+(`widgets::sorted`, `Action::PlaceStaged`), its description and spoiler with it;
+held near an end of the tray, the tray scrolls that way, and Escape puts it
+back. The tiles' arrows move them one place. The pencil opens Modify Attachment
 (`modify_attachment.rs`) over the window: Filename, a picture's
 Description (Alt Text) and Mark as spoiler, then Cancel and Save, which
 hands them to the core (`Action::ModifyStagedIn`); Escape or a click outside
@@ -228,6 +232,27 @@ until turned off and the rest off until turned on (`settings/pages/composing.rs`
   compiled once as they change). Its dialog lists, edits and removes them,
   up to 100, adds one (a pattern that doesn't compile says why), and
   tries them all on a text written there as it's typed.
+- Blanks in Saved Replies: a switch in Custom Commands' gear
+  (`settings/pages/saved_replies_page.rs`), which lists the saved texts, each
+  opening to its name and its text over several lines. On, a word in braces
+  in one, `Hi {who}, your order {number} is on its way`, is a blank to fill
+  (`backcord_core::saved_replies`). Enter on `/name`, its Chat Button
+  or its row under Saved Replies, last in the `/` list, puts the text in the
+  composer with the first blank selected (`saved_replies.rs`): typing takes
+  its place, Tab and Shift+Tab go round those left, and Enter with one left
+  selects it and sends nothing. What follows the command fills them in order,
+  `/ship Ann | 42`, which is how a notification's reply does it; one missing
+  is said there. `{date}` and `{time}` (Discord's timestamps there),
+  `{server}`, `{channel}`, `{me}` and `{name}` (whoever is replied to, or a
+  DM's other person) fill themselves, and are blanks where nothing is known.
+  Code has none, and braces a person writes themselves are text. A text with
+  no blank goes at once from Enter or its button, and picked in the list
+  waits for Enter; one with `{text}` alone takes what follows the command, as
+  ever. A draft half filled still has its blanks after a restart, known by the
+  saved text's words in it, and Schedule Message holds one back as Enter does.
+  In `custom_commands` the list puts U+001B before a semicolon of the text
+  and the `n` of a `\n` that isn't a new line, so what was written by hand
+  before it reads as it did. The texts are kept as they are written, not encrypted, and go in a settings backup.
 - Scheduled Messages: a calendar beside the composer in a Discord channel
   opens Schedule Message with the draft (which it then clears): the text,
   a delay (5 or 30 minutes, 1 or 3 hours, a day) or a day and a time,
@@ -396,7 +421,19 @@ quarter second after typing pauses, suggested terms under a search that
 found few, the GIFs in a masonry of columns about 200 px wide; a click
 sends one, Shift and a click puts it in the composer, its star ("Add to
 Favorites", "Remove from Favorites") keeps it, Back goes home,
-Escape goes home and then closes, and Ctrl+G closes: the one-line search
+Escape goes home and then closes, and Ctrl+G closes. With GIF Collections
+on (`picker/gif_tags.rs`; `gif_collections` in `layout.json`, each a name
+and its GIFs' addresses, compared without an attachment's signature, up to
+100), chips over Favorites show one collection, or with Ctrl or Shift the
+GIFs in several at once, or those in none (Untagged), and make, rename (the
+search field takes the name: Enter keeps it, Escape leaves it) and delete
+one; two rows of chips show and more scroll. The search finds a
+collection's name too. A right click on a GIF, or its tag button, lists the
+collections with a tick each, and New Tag; a message's GIF has the same
+list, Tags, in its menu. A GIF put in one is starred, which the list
+says; a name taken, empty or past the limit is refused with a line under the
+chips; one no longer starred
+keeps its collections and doesn't show. The one-line search
 passes Ctrl+G on, and the window's keys hand it to `picker::gifs_key`
 first. In Trending the search stays under the title, out of sight, so
 typing still searches, and a search, which changes the header, asks for

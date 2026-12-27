@@ -48,6 +48,8 @@ pub enum People {
     /// Anti Ping's servers and people let through.
     PingServers,
     PingUsers,
+    /// Voice Alerts' people (`tweaks.rs`).
+    Voice,
 }
 
 impl People {
@@ -63,6 +65,7 @@ impl People {
             Self::KeywordServers => (&mut prefs.keyword_excluded, "keyword_excluded"),
             Self::PingServers => (&mut prefs.anti_ping_servers, "anti_ping_servers"),
             Self::PingUsers => (&mut prefs.anti_ping_users, "anti_ping_users"),
+            Self::Voice => (&mut prefs.voice_alert_people, "voice_alert_people"),
         }
     }
 
@@ -77,10 +80,11 @@ impl People {
             Self::KeywordServers => &prefs.keyword_excluded,
             Self::PingServers => &prefs.anti_ping_servers,
             Self::PingUsers => &prefs.anti_ping_users,
+            Self::Voice => &prefs.voice_alert_people,
         }
     }
 
-    fn ids(self, prefs: &Prefs) -> Vec<String> {
+    pub(super) fn ids(self, prefs: &Prefs) -> Vec<String> {
         ids(self.text(prefs).as_deref().unwrap_or_default())
     }
 }
@@ -183,6 +187,7 @@ pub fn notify_rules(prefs: &Prefs) {
 /// Changes a plug-in's setting, keeps it in `layout.json` and hands the
 /// rules to Discord's side.
 pub fn set(setting: Setting, cx: &mut Cx<'_>) {
+    let voice = matches!(setting, Setting::List(People::Voice, _));
     let prefs = &mut cx.layout.prefs;
     let (key, value): (&str, serde_json::Value) = match setting {
         Setting::OnePing(on) => {
@@ -260,6 +265,9 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         }
     };
     cx.keep(key, value);
+    if voice {
+        super::tweaks::apply(&cx.layout.prefs);
+    }
     notify_rules(&cx.layout.prefs);
 }
 

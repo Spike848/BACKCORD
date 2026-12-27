@@ -17,7 +17,7 @@ use iced::{
     },
 };
 
-use crate::widgets::{ghost, motion};
+use crate::widgets::{ghost, motion, near};
 
 type Renderer = iced::Renderer;
 
@@ -131,7 +131,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Popover<'_, M> {
     fn diff(&self, tree: &mut Tree) {
         match &self.popup {
             Some(popup) => tree.diff_children(&[&self.base, popup]),
-            None => tree.diff_children(std::slice::from_ref(&self.base)),
+            None => {
+                // Closed under a finger, it never hears that one lift.
+                let popout = tree.state.downcast_ref::<ghost::Popout>();
+                popout.finger.set(near::Finger::default());
+                tree.diff_children(std::slice::from_ref(&self.base));
+            }
         }
     }
 
@@ -271,6 +276,30 @@ impl<'a, M: Clone + 'a> From<Popover<'a, M>> for Element<'a, M> {
     }
 }
 
+/// The open popup as a finger's presses go on to it.
+struct Under<'o, 'a, 'b, M> {
+    open: &'o mut Open<'a, 'b, M>,
+    layout: Layout<'o>,
+    renderer: &'o Renderer,
+    clipboard: &'o mut dyn Clipboard,
+}
+
+impl<M: Clone> near::Under<M> for Under<'_, '_, '_, M> {
+    fn send(&mut self, event: &iced::Event, cursor: mouse::Cursor, shell: &mut Shell<'_, M>) {
+        let (layout, renderer) = (self.layout, self.renderer);
+        self.open
+            .hears(event, layout, cursor, renderer, self.clipboard, shell);
+    }
+
+    fn operate(&mut self, operation: &mut dyn Operation) {
+        overlay::Overlay::operate(self.open, self.layout, self.renderer, operation);
+    }
+
+    fn interaction(&self, cursor: mouse::Cursor) -> mouse::Interaction {
+        overlay::Overlay::mouse_interaction(self.open, self.layout, cursor, self.renderer)
+    }
+}
+
 /// The open popup, in the overlay layer.
 struct Open<'a, 'b, M> {
     popup: &'b mut Element<'a, M>,
@@ -285,6 +314,42 @@ struct Open<'a, 'b, M> {
     right: bool,
     outside: Option<M>,
     passive: bool,
+}
+
+impl<M: Clone> Open<'_, '_, M> {
+    /// An event, but a finger's while fingers do what the mouse does.
+    fn hears(
+        &mut self,
+        event: &iced::Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+    ) {
+        self.popout.hear(event, shell);
+        let bounds = layout.bounds();
+        if let iced::Event::Mouse(mouse::Event::ButtonPressed(_)) = event
+            && let Some(outside) = &self.outside
+            && !cursor.is_over(bounds)
+            && !cursor.is_over(self.base)
+        {
+            // The press closes the popup and goes no further: a dialog
+            // under the list stays, a switch under it doesn't flip.
+            shell.publish(outside.clone());
+            shell.capture_event();
+            return;
+        }
+        self.popup.as_widget_mut().update(
+            self.tree, event, layout, cursor, renderer, clipboard, shell, &bounds,
+        );
+        // The popup takes presses on it from what's under it.
+        if let iced::Event::Mouse(mouse::Event::ButtonPressed(_)) = event
+            && cursor.is_over(bounds)
+        {
+            shell.capture_event();
+        }
+    }
 }
 
 impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Open<'_, '_, M> {
@@ -363,28 +428,33 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Open<'_, '_, M> {
         if self.passive {
             return;
         }
-        self.popout.hear(event, shell);
+        let popout = self.popout;
+        let mut finger = popout.finger.get();
         let bounds = layout.bounds();
-        if let iced::Event::Mouse(mouse::Event::ButtonPressed(_)) = event
-            && let Some(outside) = &self.outside
-            && !cursor.is_over(bounds)
-            && !cursor.is_over(self.base)
-        {
-            // The press closes the popup and goes no further: a dialog
-            // under the list stays, a switch under it doesn't flip.
-            shell.publish(outside.clone());
-            shell.capture_event();
+        let comes = matches!(
+            event,
+            iced::Event::Touch(iced::touch::Event::FingerPressed { .. })
+        );
+        // One that goes down on it, or outside where that closes it.
+        let mine = cursor.is_over(bounds) || (self.outside.is_some() && !cursor.is_over(self.base));
+        if finger.is_down() || (comes && mine) {
+            let mut under = Under {
+                open: self,
+                layout,
+                renderer,
+                clipboard,
+            };
+            let took = finger.hear(event, cursor, shell, &mut under, Some(bounds));
+            popout.finger.set(finger);
+            if took {
+                return;
+            }
+        }
+        // Another finger is what's under it's.
+        if near::fingers() && matches!(event, iced::Event::Touch(_)) {
             return;
         }
-        self.popup.as_widget_mut().update(
-            self.tree, event, layout, cursor, renderer, clipboard, shell, &bounds,
-        );
-        // The popup takes presses on it from what's under it.
-        if let iced::Event::Mouse(mouse::Event::ButtonPressed(_)) = event
-            && cursor.is_over(bounds)
-        {
-            shell.capture_event();
-        }
+        self.hears(event, layout, cursor, renderer, clipboard, shell);
     }
 
     fn mouse_interaction(

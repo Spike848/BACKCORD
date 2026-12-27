@@ -14,3 +14,8 @@ in `src/user_interface.rs`.
 a window that's otherwise as it was, and redraws one window rather than all;
 `vendor/iced_winit` runs it, and BACKCORD's side is
 `crates/backcord-iced/src/swaps.rs`.
+
+`src/work.rs` (new): tells a client when the event loop has work for the
+windows' thread, each step of it and when it's done; `vendor/iced_winit` calls
+it, and BACKCORD's side, which notes when a window stops answering, is
+`crates/backcord-iced/src/hangs.rs`.

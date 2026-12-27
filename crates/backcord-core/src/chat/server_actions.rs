@@ -230,6 +230,9 @@ pub enum RoleAction {
         role: String,
         member: String,
     },
+    /// What a change to roles would do to those who hold them, before it's
+    /// made; [`Event::RoleChecked`] follows.
+    Check(super::RoleCheckAsk),
     /// A role's Linked Roles requirements, for its Links tab;
     /// [`Event::RoleLinks`] follows.
     Links(String),
@@ -308,6 +311,12 @@ pub enum MemberChange {
         delete_seconds: u32,
         reason: String,
     },
+    /// Lift the ban this account gave with `reason`, as Undo Moderation
+    /// Actions does; one given otherwise since stays. They come back only if
+    /// they join again.
+    Unban {
+        reason: String,
+    },
     /// Mute or deafen them in the server's voice channels, or undo it.
     ServerMute(bool),
     ServerDeafen(bool),
@@ -329,6 +338,8 @@ pub enum PacedKind {
     Members,
     /// Mutes servers for this account, or unmutes them.
     Servers,
+    /// Gives channels another's permissions.
+    Channels,
 }
 
 /// One step of a paced bulk action.
@@ -351,6 +362,16 @@ pub enum PacedStep {
     Notify {
         server: String,
         change: NotificationChange,
+    },
+    /// Give a Discord channel, by its room id, these overwrites: those alone
+    /// with `replace`, else its own but for the roles and members they're
+    /// for. With `expects`, as an undo has it, only while the channel's are
+    /// still those, or `rights` already.
+    Overwrites {
+        room: String,
+        rights: Vec<super::ChannelOverwrite>,
+        replace: bool,
+        expects: Option<Vec<super::ChannelOverwrite>>,
     },
 }
 

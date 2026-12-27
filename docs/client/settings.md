@@ -43,8 +43,24 @@ of Voice Relay's server) are
 written sealed where they stand, as `bck-sealed-1:` and base64, with
 XChaCha20-Poly1305 under the key in the OS credential store that the cache
 uses, and the key's name as associated data
-(`backcord-discord/src/kept_secrets.rs`). One is replaced only once it opened
-again; those an earlier version left in the clear are sealed at the next
+(`backcord-discord/src/kept_secrets.rs`). So is every text of Mute Topics'
+map (`mt1_text`), whatever its key. Unlike secrets, a backup
+holds them, open (`open_private`), and the daily copies hold them as sealed;
+but the conversations muted for some hours (`topic:`) are in neither, and a
+restore leaves those of now.
+Floating Notes' texts (`notes_by_room`, by the server's, channel's or DM's
+id) and Workspaces', Server Hours', My Channel Order's and Quiet Chats Folder's
+(`ms1_text`) stay as written.
+What doesn't open now, as while the credential store fails, is left out of an
+export, which names it, and stays where it is in an import that has nothing for
+it. A copy's that doesn't open stays out of a restore, which leaves what's set
+now, and Check the copies counts it. Whoever changes any of these, the
+Authenticator's keys, Bot Manager's bots or the words with a sound asks
+`layout::reads` first: still sealed, it's opened if the key is there by now, or
+else nothing is written over it and a notice says so. With some sealed as
+BACKCORD starts and no key, the key is asked for every five minutes for an hour,
+and what opens then opens in memory too (`Heard::KeyCame`).
+One is replaced only once it opened again; those an earlier version left in the clear are sealed at the next
 start, in Startup Integrity Check's copy too, which is made on a thread of its
 own after the file is sealed. Without a credential store they
 stay as written, and it's asked for the key again five minutes after it gave
@@ -153,7 +169,8 @@ out of its history (`copy_secret`).
   easy-reading font (below), new messages read to a screen reader
   (`read_new_messages`, off; see [the timeline](timeline.md)), the space between message groups
   (`group_space`), the density of the lists of channels, DMs and members
-  (`list_space`: 4 px a row less or more), and, also elsewhere, the text's size, the zoom and which
+  (`list_space`: 4 px a row less or more, and Touch's 12 more), bigger
+  click areas (`touch_areas`, below), and, also elsewhere, the text's size, the zoom and which
   pictures move.
 - Color-blind mode (`colour_blind`, off): online and what's well, idle, do
   not disturb, code added and removed, and what's too loud take Okabe and
@@ -162,6 +179,24 @@ out of its history (`copy_secret`).
   shapes always; where a status is a plain dot (the Terminal theme's lines,
   Messenger Skin's buddy list) it takes a shape too (`access::presence_mark`).
   Off, every colour and dot is as it was.
+- Bigger click areas (`touch_areas`: 0 off, 1 For touch, 2 Touch and mouse;
+  off): what it does is the kit's `widgets/near.rs`, round the window's
+  content and in each open popup. A press on nothing goes to the nearest
+  control within 12 px, up to an area of 44 px each way: the controls are
+  those Tab goes among, looked for as the press misses. A press on anything
+  stays its own, a link and what deletes, leaves or closes a call
+  (`near::exact`; any control with a trash can, a red X, or an X that isn't
+  said to close, by itself) take only presses on them. A miss nearest to one
+  of those presses nothing, not its neighbour. None crosses the edge of an
+  open menu or dialog, so a press outside still closes it. With either
+  choice a finger does what the mouse does: a tap is a click, held half a
+  second a right click (but on what follows fingers, which it takes: a
+  slider isn't reset), moved it scrolls as a touchpad, or drags what
+  follows fingers (`near::follows`: sliders, a picture cropped or zoomed,
+  the call's corner). Rows, tiles and tabs aren't dragged by a finger, which
+  scrolls. Nothing runs while no finger is down. Off, fingers are iced's
+  alone, as before: plain buttons and scrolling. The window's own title bar
+  and the videos' own windows are as they were.
 - Easy-reading font (`easy_font`, off): the window's text in Open Sans, which
   BACKCORD has for Frutiger Aero (OFL), so nothing is downloaded. The Terminal
   theme keeps its monospace face, and Font Loader's font goes over it.
@@ -262,8 +297,10 @@ out of its history (`copy_secret`).
   mode too; under the mic test either the gate's sensitivity
   over the microphone's level as the gate hears it (read as it's drawn,
   with every frame of the screen, only while it shows) or push to talk's keybind and release delay;
-  the input profile over them (Voice Isolation, Studio, Custom); in Advanced
-  mode (`voice/comforts.rs`) the
+  the input profile over them (Voice Isolation, Studio, Custom), and in
+  Advanced mode Each microphone keeps its own noise settings, off unless
+  turned on (see [Discord voice](../discord/voice.md#each-microphones-own-noise-settings));
+  there too (`voice/comforts.rs`) the
   [order of devices](../voice.md#devices-plugged-in) to take as they come and
   go, and by the mic test Hear the difference and Tell me when my voice
   distorts (see [Voice](../voice.md#microphone-test)); in Discord
@@ -271,7 +308,9 @@ out of its history (`copy_secret`).
   Voice Settings, which asks, then puts the page back as it started, but for
   devices, keybinds and people's volumes;
   then in Discord calls the soundboard's volume (Discord
-  keeps it; the slider follows a drag and what it's left at is sent); after the
+  keeps it; the slider follows a drag and what it's left at is sent) and the
+  speakers it plays on, the call's unless others are chosen (see [Discord
+  voice](../discord/voice.md#the-soundboards-own-speakers)); after the
   camera, joining unmuted, the entrance sound for every server or one (Choose, with
   Nitro, opens the sounds Discord has as the call's soundboard does,
   `soundboard::sound_board`, a click choosing one) and, on Windows,
@@ -397,8 +436,10 @@ out of its history (`copy_secret`).
   deafen, streams, messages and mentions, the settings' own Play, and a
   call's ring and ringback, leaving each sound's settings as they were; the
   volume, the preset playing, which plays a sound when chosen, New preset,
-  and for a preset its name and Delete preset; each sound's own volume with
-  its play button, a button choosing a file for it, one going back to
+  Import Pack, and for a preset its name, Export Pack and Delete preset; each sound's own volume with
+  its play button, a button choosing a file for it, one that makes a sound
+  under it (Notes, a small grid, or Record, a few seconds of the microphone;
+  see [the sounds](../voice.md)), one going back to
   Discord's, and the file it plays) and Advanced.
   Advanced holds Enable Game Mode (see [the window](window.md)), Start when you sign in,
   Close to tray, Allow multiple windows, Allow discord.com to open links in
@@ -431,13 +472,19 @@ out of its history (`copy_secret`).
   sizes it may take, 256 MB to 4 GB, the chosen one lit, which the cache
   keeps beside its files rather than in `layout.json`, as it reads it before
   the window's settings; and Clear cache (see
-  [messages](../discord/messages.md)). Then Storage (`pages/storage.rs`):
+  [messages](../discord/messages.md)). Under it, Smaller pictures on disk
+  (`smaller_previews`, off) asks for PNG previews in messages loaded from
+  then on without `quality=lossless`; the viewer's stay without loss. Then
+  Storage (`pages/storage.rs`):
   Show what takes space counts the data folder and the clips' folder, on a
   thread of its own and only when pressed, and lists pictures, videos and
   sounds played, recent chats and profiles, GIF previews, web pages and
-  Activities, the log and crash reports, clips, fonts and emoji packs, other
-  accounts' windows and everything else. Clean is on the parts that come back
-  by themselves; recent chats, web pages and crash reports ask first, as not
+  Activities, the log, crash and hang reports, clips, fonts and emoji packs, other
+  accounts' windows and everything else. Under pictures it says what each kind takes
+  (WebP, without loss, moving, GIF, moving PNG, others), read from each kept
+  file's first bytes (`cache/media/kinds.rs`) after the sizes show, and read
+  again only by a count or once the pictures were cleaned. Clean is on the parts that come back
+  by themselves; recent chats, web pages and the reports ask first, as not
   all of them does. A folder is moved aside whole (`.wiped-` and a number)
   and then deleted: one with a file in use stays, and the page says so. Clips
   only open their page, and settings, logins, fonts and other accounts are
@@ -478,13 +525,23 @@ out of its history (`copy_secret`).
   (`settings_copies`, on; `settings/backup/copies.rs`): half a minute after
   the first start of a day, or as a setting is first written on one, a
   thread copies the settings into the data folder's `settings-copies`,
-  unless they're as the last copy has them. The last 7 stay, and as many of
+  unless they're as the last copy has them. Those made before trying another
+  BACKCORD ([packaging](../packaging.md#trying-another-backcord)) are named as
+  ones before a restore, which older versions know, and marked inside
+  (`trying`). The last 7 stay, and as many of
   those made before a restore, an import, an undo or a Reset (Voice, Themes'
   sections, the DM icon, the icons, Free Layout, the camera's image,
   LarpCord, Security's lists, the clips' folder, "Reset this page"), which
   are made with the switch off too. The pictures, icons and sounds the
   settings name are kept once each in its `files`. The page lists the copies by date,
-  each with Restore, and Undo the last restore or reset; both ask, copy what
+  each with Restore, and Undo the last restore or reset. Check the copies
+  opens each for real, off the window's thread: its settings are restored
+  in an empty folder beside the copies, read back and the folder deleted,
+  and the line under it says how many settings came back, the names of
+  those this version doesn't read any more, and how many of its pictures
+  and sounds aren't there whole (looked for, not copied); nothing set now
+  changes. An import names what it leaves out the same way. What a copy has under an earlier
+  name comes under the name of now. Restore and Undo both ask, copy what
   is set now, put the copy back off the window's thread and restart. A copy
   leaves out what a backup does, App Lock and the settings that stay on this
   computer (`HERE`), and says where a secret or an address with a login was:
@@ -510,7 +567,10 @@ out of its history (`copy_secret`).
   the theme, Glass opacity and Glass blur follow the themes (see
   [Black Glass](../themes.md#black-glass)). New theme opens the editor on a copy of
   the theme shown (Start from takes another, and its name unless it was
-  renamed); each custom theme's pencil edits it. The editor groups the colours by the
+  renamed); From a picture opens it on a theme made in a picture's colours,
+  and Paste a theme on one shared as a code or a picture, which Share theme
+  makes (see [From a picture](../themes.md#from-a-picture) and
+  [Share a theme](../themes.md#share-a-theme)); each custom theme's pencil edits it. The editor groups the colours by the
   part of the window they paint, each with a label and a line saying where
   it shows (`theme_parts.rs`). A colour's field shows its
   change at once, or says "Not a colour"; Save keeps the theme among the
@@ -543,6 +603,15 @@ out of its history (`copy_secret`).
     each 50 MB and as BACKCORD ends (`data_use.rs`).
   - Battery mode (`battery_mode`, on Windows): see
     [the window](window.md).
+
+  Last on the page (`pages/usage.rs`): Memory, all that's taken and a bar for
+  each part, the largest first and what nothing names last; the bars add up
+  the areas of DevTools' memory table ([where the memory
+  is](../measurements/README.md)), whose rows Details shows, and glide to
+  their new sizes. It's worked out as the page opens and every 10 seconds
+  while it shows, by the table's own collector, and let go of with the page.
+  Then the times the window stopped answering ([hangs](window.md#hangs)),
+  read once as the page opens, with Open folder and Copy report.
 - Blocked accounts (`Section::Discord` in the code): linking, as the
   sign-in screen's panel, while none is linked; then Unlink in a build
   with Matrix, blocked people's messages hidden, and those blocked, with
@@ -593,7 +662,7 @@ out of its history (`copy_secret`).
   participants join the game without asking.
 - Clips (`pages/clips.rs`) and Game Overlay (`pages/overlay.rs`), both off
   unless turned on; see [Calls](calls.md#clips).
-- Updates (Aggiornamento in Italian; the About page in the code): the build with Copy version, the update switches, Go back one version, the releases
+- Updates (Aggiornamento in Italian; the About page in the code): the build with Copy version, the update switches, Go back one version, Try another BACKCORD ([packaging](../packaging.md#trying-another-backcord)), the releases
   (Updates in [the window](window.md#the-window-and-the-desktop)), and
   the links.
 - Services & Privacy (`pages/trust.rs`): every service outside this computer
@@ -607,8 +676,8 @@ out of its history (`copy_secret`).
   table of the custom plug-ins and what each may use (internet, files,
   programs, Discord), from their `plugin.toml`; and the problem report
   (`backcord_core::problem_report`): the version, Windows and its build, the
-  graphics cards, a few settings and the last 20 different warnings and errors
-  of `backcord.log`. It's made when asked, shown, and copied only then;
+  graphics cards, a few settings, the times the window stopped answering and
+  the last 20 different warnings and errors of `backcord.log`. It's made when asked, shown, and copied only then;
   nothing is sent. Its cleaning keeps what's known to be harmless rather than
   taking out what looks private: only words in `problem_report/words.txt` and
   short numbers on their own stay, and names BACKCORD knows go even when
@@ -1143,6 +1212,9 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   `text_replace_rules`) and Scheduled Messages (`scheduled_messages`),
   the first two on by default and the rest off (`pages/composing.rs`): see
   [writing](writing.md#plugins-for-writing).
+- Blanks in Saved Replies (`reply_blanks`, off by default), in Custom
+  Commands' gear over the list of its texts (`custom_commands`;
+  `pages/saved_replies_page.rs`): see [writing](writing.md#plugins-for-writing).
 - Quick Delete (`quick_delete`), Send Timestamps (`send_timestamps`, with
   `timestamp_keys` for its Alt+T) and Game Activity Toggle
   (`game_activity_toggle`), all off by default (`pages/quick_tools.rs`,
@@ -1310,11 +1382,46 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   Notifier (`message_notifier`, the ids in `notify_people`) and Silence
   Users (`silence_users`, the ids in `silenced_people`), whose people
   someone's menu adds and takes off with Notify When They Write and
-  Silence Pings, each taking them off the other; and Anti Ping
+  Silence Pings, each taking them off the other; Voice Alerts
+  (`voice_alerts`, its friends and its people in `voice_alert_people`,
+  whom Notify When in Voice in someone's menu adds while it's on), which
+  with Only when they're all in voice (`voice_alerts_together`) tells of
+  those people once, as the last of them comes to the channel the others
+  are in, or to any with Anywhere in voice (`voice_alerts_anywhere`), and
+  again only after one of them left (`watch_alerts::VoiceAlerts::gathered`); and Anti Ping
   (`anti_ping`, with the servers and people that still ping in
   `anti_ping_servers` and `anti_ping_users`). Notifications' Volume and
   each sound's own (A message, A mention) set the notification sounds'
   loudness, apart from calls'.
+- Read Later, Message Tasks, Drafts Page and Waiting for You
+  (`pages/inbox_to_do_page.rs`, each off by default; `mi1_on`) give the inbox
+  its To do, a list each; see [messages](../discord/messages.md#to-do).
+- Mute Topics (`pages/mute_topics_page.rs`, off by default; `mt1_on`, and
+  `mt1_text`, sealed, with `topic:{room}|{message}` for a conversation, its
+  end and how it began, `words:{room}` for a chat's words and
+  `mute_mentions`): Mute This Conversation in a message's menu, for 1, 8 or
+  24 hours, or Unmute This Conversation, and Mute Words Here in a channel's or
+  DM's menu, which opens the dialog with that chat's field. The dialog lists
+  both, each with its button to undo it, and under LOCKED those that don't
+  open on this PC, with Remove; see [messages](../discord/messages.md).
+- Break Timer, Bundle Alerts and Alert History (`pages/alert_extras_page.rs`
+  and `alert_extras.rs`, kept by key in `ma1_on` and `ma1_text`, each off by
+  default and the main window's only). `shell_sync` gives them each
+  notification before it's told (`alert_extras::passes`). A break of 15, 25
+  or 50 minutes, taken in the account's menu or the dialog, holds back all
+  but calls and reminders, and at its end one notification counts the
+  messages still unread, the chats and the mentions; a click opens that chat,
+  or the inbox when there are more. It silences this PC only: Discord isn't
+  told and the status stays; closing BACKCORD ends it, with nothing told
+  after. Bundle Alerts holds the messages of the servers chosen in its dialog
+  or in their menus for 15 minutes from the first, then tells of them once
+  per server, mentions coming at once unless turned off, and Message
+  Notifier's people always; one that's over in a break goes into the break's
+  count. What comes through Do Not Disturb (Bypass) is never held. A sum-up
+  due while Do Not Disturb, Focus Mode, Stream Proof, Quiet Hours or a game's
+  rule holds notifications back waits, and is told at the first change after
+  that ends. Each has one timer while it waits and none at rest. Alert History is in
+  [messages](../discord/messages.md#alert-history).
 - Fake Nitro (`fake_nitro`, off by default, and `fake_nitro_size`,
   `fake_nitro_masked` and `fake_nitro_received` for its dialog): its
   emoji size (32 to 160 px, 48 by default), Use masked links and Show

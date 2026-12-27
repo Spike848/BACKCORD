@@ -244,6 +244,11 @@ pub enum MenuAct {
     /// Pin for Me's row, its list of pins and a bookmark's folders, by the
     /// row's `key` (`bookmark_shelf.rs`).
     BookmarkShelf,
+    /// Someone's files and links on the media wall, by the row's `key`
+    /// (`person_wall::choose`).
+    PersonWall,
+    /// Message Tasks' row, by its `key` (`inbox_to_do.rs`).
+    ToDo,
     CopyLink,
     CopyId,
     Delete,
@@ -293,6 +298,9 @@ pub enum MenuAct {
     /// Pick everyone here: those in the voice channel in the row's `key`
     /// (`picks.rs`).
     PickHere,
+    /// Move People, about the voice channel in the row's `key`
+    /// (`crowd.rs`).
+    MoveCrowd,
     /// Punishment Commands: the command in the row's `key`, written in the
     /// composer.
     BotCommand,
@@ -347,6 +355,11 @@ pub enum MenuAct {
     /// Image Compare: this picture is the first, or is compared with it.
     ImageComparePick,
     ImageCompareWith,
+    /// GIF Collections: a GIF's collection, ticked, or a new one for it, by
+    /// the row's `key` (`picker/gif_tags.rs`).
+    GifTag,
+    /// Show Changes, or a message picked to compare or compared.
+    MessageWords(crate::message_changes::Act),
     /// Save All Attachments: every file of the message, in a folder.
     SaveAllAttachments,
     /// Quote as Image: a picture of the message, staged to send.
@@ -398,6 +411,8 @@ pub enum MenuAct {
     /// streamer), and mute its sound (the key is whose volume it is).
     StopWatchingStream,
     MuteStream,
+    /// The streams watched side by side, ticked or not.
+    SideBySide,
     /// View Icons' picture: saved where the system's dialog says.
     SaveIcon,
     /// A section's header (`menu_folds.rs`): its rows unfold under it, or
@@ -427,8 +442,20 @@ pub enum MenuAct {
     /// Place Sounds' row and what it offers, by the row's `key`
     /// (`sound_extras::menu_act`).
     SoundExtrasSound,
+    /// Bundle Alerts' box in a server's menu, by the server's id
+    /// (`alert_extras::menu_act`).
+    BundleAlerts,
     /// A row of the "channel_extras" plug-ins', by its `key` (`channel_extras::menu_act`).
     ChannelExtras,
+    /// Notes', Workspaces' and Server Hours' rows, by the row's `key`
+    /// (`place_tools::menu_act`).
+    PlaceTools,
+    /// Mute Topics' rows in a message's and a chat's menu, by the row's
+    /// `key` (`mute_topics::menu_act`).
+    MuteTopics,
+    /// A theme of a server's "Theme here", by the row's `key`
+    /// (`server_themes::menu_act`).
+    ServerTheme,
     /// Solo media's and Solo testo's rows, by their `key`
     /// (`auto_purge::menu_act`).
     AutoPurge,
@@ -629,8 +656,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Act(act, item, at) => self::act(app, act, item, at, None),
         Event::Close => {
+            let back = crate::picker::gif_tags::keys_back(app);
             app.win.menu = None;
-            crate::composer::refocus(app)
+            back.unwrap_or_else(|| crate::composer::refocus(app))
         }
         Event::React(item, key) => {
             app.win.menu = None;
@@ -719,6 +747,7 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
                 Icon::Copy,
             ));
         }
+        rows.extend(crate::message_changes::message_rows(app, &message));
         rows.push(MenuRow {
             danger: true,
             ..MenuRow::new(
@@ -969,6 +998,15 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             state.bookmarks.shelf.pinned(&message.item),
         ));
     }
+    if crate::settings::inbox_to_do_page::is_on(
+        &app.layout.prefs,
+        crate::settings::inbox_to_do_page::InboxToDo::Tasks,
+    ) && state.bookmarks_message(&message.item)
+    {
+        rows.push(crate::inbox_to_do::message_row(
+            state.bookmarks.to_do.has_task(&message.item),
+        ));
+    }
     let link = state.message_link(&message.item);
     if link.is_some() {
         rows.push(row(
@@ -1133,8 +1171,10 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             Icon::EyeOff,
         ));
     }
+    rows.extend(crate::message_changes::message_rows(app, &message));
     rows.extend(crate::writing_extras::message_rows(app, &message));
     rows.extend(crate::reply_extras::message_rows(app, &message));
+    rows.extend(crate::mute_topics::message_rows(app, &message));
     rows.extend(crate::automation_extras::message_rows(app, &message));
     rows.extend(hench_rows(app, &message));
     // Context Larp: its joke actions on the author.
@@ -1548,6 +1588,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
                 crate::image_viewer::media_act(app, row.act, item, index),
             ])
         }
+        MenuAct::GifTag => crate::picker::gif_tags::menu_act(app, &menu, row, ticked, focus),
         MenuAct::CopyTextLink => Task::batch([
             focus,
             crate::links::use_link(app, &row.key, backcord_core::chat::LinkUse::Copy),
@@ -1557,6 +1598,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             Task::batch([focus, crate::mod_tools::voice_all(app, which, &row.key)])
         }
         MenuAct::PickHere => Task::batch([focus, crate::picks::pick_here(app, &row.key)]),
+        MenuAct::MoveCrowd => crate::crowd::open(app, &row.key),
         MenuAct::BotCommand => crate::mod_tools::write_command(app, &row.key),
         MenuAct::ServerPlugin => crate::server_plugins::menu_act(app, &row.key, menu.at, focus),
         MenuAct::TextExtras => {
@@ -1576,7 +1618,14 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             focus
         }
         MenuAct::SoundExtrasSound => crate::sound_extras::menu_act(app, &row.key, focus),
+        MenuAct::BundleAlerts => {
+            crate::alert_extras::menu_act(app, &row.key);
+            focus
+        }
         MenuAct::ChannelExtras => crate::channel_extras::menu_act(app, &row.key, focus),
+        MenuAct::PlaceTools => crate::place_tools::menu_act(app, &row.key, focus),
+        MenuAct::MuteTopics => crate::mute_topics::menu_act(app, &row.key, focus),
+        MenuAct::ServerTheme => crate::server_themes::menu_act(app, &row.key, focus),
         MenuAct::AutoPurge => crate::auto_purge::menu_act(app, &row.key, focus),
         MenuAct::HenchReact | MenuAct::HenchUnreact => {
             let Some(item) = menu.item.clone() else {
@@ -1609,9 +1658,14 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             let item = menu.item.clone().unwrap_or_default();
             Task::batch([focus, crate::reminders::choose(app, item, &row.key)])
         }
+        MenuAct::PersonWall => Task::batch([focus, crate::person_wall::choose(app, &row.key)]),
         MenuAct::BookmarkShelf => {
             let item = menu.item.clone().unwrap_or_default();
             Task::batch([focus, crate::bookmark_shelf::choose(app, item, &row.key)])
+        }
+        MenuAct::ToDo => {
+            let item = menu.item.clone().unwrap_or_default();
+            Task::batch([focus, crate::inbox_to_do::choose(app, item, &row.key)])
         }
         MenuAct::RemoveReactions => {
             let item = menu.item.clone().unwrap_or_default();
@@ -1661,6 +1715,11 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             focus
         }
         MenuAct::PopOut => Task::batch([focus, crate::call::popout::pop_out(app, row.key.clone())]),
+        MenuAct::SideBySide => {
+            let on = ticked.unwrap_or(!crate::call::stage::side::shown(app));
+            crate::call::stage::side::turn(app, on);
+            focus
+        }
         MenuAct::VerifyEncryption => {
             app.call.details.tab = crate::call::LinkTab::Privacy;
             let opened =
@@ -1859,6 +1918,9 @@ pub fn act(
                 crate::browser::open(&backcord_core::tweaks::search_page(place, &words));
             }
             focus
+        }
+        MenuAct::MessageWords(act) => {
+            Task::batch([focus, crate::message_changes::act(app, act, &item)])
         }
         MenuAct::TextTool(tool) => Task::batch([
             focus,
@@ -2106,6 +2168,7 @@ pub fn act(
         | MenuAct::Quest
         | MenuAct::StopWatchingStream
         | MenuAct::MuteStream
+        | MenuAct::SideBySide
         | MenuAct::Upscale
         | MenuAct::AiUpscale
         | MenuAct::Smooth
@@ -2140,12 +2203,14 @@ pub fn act(
         | MenuAct::OutsideServicesReadText
         | MenuAct::ImageComparePick
         | MenuAct::ImageCompareWith
+        | MenuAct::GifTag
         | MenuAct::CopyTextLink
         | MenuAct::OpenTextLink
         | MenuAct::DownloadVideo
         | MenuAct::CopyWords
         | MenuAct::VoiceAll(_)
         | MenuAct::PickHere
+        | MenuAct::MoveCrowd
         | MenuAct::BotCommand
         | MenuAct::ServerPlugin
         | MenuAct::TextExtras
@@ -2154,7 +2219,11 @@ pub fn act(
         | MenuAct::AutomationExtras
         | MenuAct::ViewExtrasLabel
         | MenuAct::SoundExtrasSound
+        | MenuAct::BundleAlerts
         | MenuAct::ChannelExtras
+        | MenuAct::PlaceTools
+        | MenuAct::MuteTopics
+        | MenuAct::ServerTheme
         | MenuAct::AutoPurge
         | MenuAct::HenchReact
         | MenuAct::HenchUnreact
@@ -2165,6 +2234,8 @@ pub fn act(
         | MenuAct::RemoveReactions
         | MenuAct::Remind
         | MenuAct::BookmarkShelf
+        | MenuAct::PersonWall
+        | MenuAct::ToDo
         // A section's header, which `choose` unfolds.
         | MenuAct::Fold
         | MenuAct::TogglePinTab

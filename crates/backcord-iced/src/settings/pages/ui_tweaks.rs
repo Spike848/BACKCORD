@@ -51,7 +51,7 @@ pub fn group(tweak: Tweak) -> PluginGroup {
         | Tweak::UnitConverter
         | Tweak::SearchSelection => PluginGroup::Reading,
         Tweak::HomeTyping | Tweak::OnlineCount => PluginGroup::People,
-        Tweak::PlainFolderIcon | Tweak::IconExport => PluginGroup::Servers,
+        Tweak::PlainFolderIcon | Tweak::IconExport | Tweak::AllEvents => PluginGroup::Servers,
         Tweak::CustomIdle => PluginGroup::Activity,
         Tweak::NoNitroUpsell => PluginGroup::Profile,
         Tweak::LoadingQuotes

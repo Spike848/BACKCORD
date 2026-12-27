@@ -844,6 +844,27 @@ impl<'a> View<'a> {
         if let Some(error) = &bulk.error {
             body = body.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
         }
+        // What taking and giving these roles does to those selected.
+        if matches!(bulk.kind, BulkKind::Roles) && !nothing {
+            let ask = backcord_core::chat::RoleCheckAsk::Members {
+                members: page
+                    .selected
+                    .iter()
+                    .map(|member| member.person.id.clone())
+                    .collect(),
+                add: bulk.add.clone(),
+                remove: bulk.remove.clone(),
+            };
+            body = body.push(
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Who loses what"),
+                    Kind::Plain,
+                    ready.then(|| super::roles::check::open(ask)),
+                )
+                .small(),
+            );
+        }
         body = body.push(dialog::buttons([
             action(
                 theme,

@@ -712,6 +712,18 @@ impl Application {
                 let kept = String::new();
                 Some(kept)
             }
+            PersonAsk::LocalLook(crate::people_plus::LocalLook::Birthday) => {
+                if !self.state.bookmarks.shelf.came() {
+                    let again = self.state.bookmarks.shelf.failed();
+                    let read: Vec<Effect> = self.read_shelf(again).into_iter().collect();
+                    if !self.state.bookmarks.shelf.came() {
+                        self.state.notice = Some(super::birthdays::NOT_READ.into());
+                        return read;
+                    }
+                }
+                let known = self.state.bookmarks.shelf.birthday(&user);
+                Some(known.map(Birthday::written).unwrap_or_default())
+            }
             PersonAsk::LocalLook(look) => Some(crate::people_plus::kept(look, &user)),
             PersonAsk::Call | PersonAsk::Unfriend | PersonAsk::Block => Some(String::new()),
             PersonAsk::ServerNickname | PersonAsk::Timeout | PersonAsk::Kick | PersonAsk::Ban => {
@@ -782,6 +794,16 @@ impl Application {
                 self.state.person_dialog = None;
                 self.state.people_changed();
                 return vec![];
+            }
+            PersonAsk::LocalLook(crate::people_plus::LocalLook::Birthday) => {
+                let day = Birthday::parse(&text);
+                if day.is_none() && !text.is_empty() {
+                    dialog.error = Some(super::birthdays::NO_DATE.to_owned());
+                    return vec![];
+                }
+                self.state.person_dialog = None;
+                self.state.people_changed();
+                return self.shelf(ShelfInput::Birthday { user, day });
             }
             PersonAsk::LocalLook(look) => {
                 crate::people_plus::keep(look, &user, &text);
@@ -1510,6 +1532,7 @@ impl Application {
     fn forget_discord_work(&mut self) {
         let other = |room: &str| Network::of(room) != Network::Discord;
         self.sendguard_forget_discord();
+        self.forget_bring_backs();
         self.scheduled_hold = Default::default();
         self.forget_unfinished();
         let state = &mut self.state;

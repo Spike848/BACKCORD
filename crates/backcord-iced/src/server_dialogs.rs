@@ -2576,13 +2576,17 @@ fn save_ics(cx: &Cx<'_>, event: &str) -> Task<Message> {
             }
         })
         .collect();
+    let name = backcord_core::saved_files::safe_name(&format!("{name}.ics"), "event.ics");
+    save_calendar(tr("Download ICS file"), name, file)
+}
+
+/// Asks where to save an ICS file, as `name` in the system's dialog titled
+/// `title`, and writes it there.
+pub(crate) fn save_calendar(title: &'static str, name: String, file: String) -> Task<Message> {
     let save = async move {
         let picked = crate::file_dialog::new()
-            .set_title(tr("Download ICS file"))
-            .set_file_name(backcord_core::saved_files::safe_name(
-                &format!("{name}.ics"),
-                "event.ics",
-            ))
+            .set_title(title)
+            .set_file_name(name)
             .add_filter("ICS", &["ics"])
             .save_file()
             .await?;

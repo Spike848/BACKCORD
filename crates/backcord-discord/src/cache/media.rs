@@ -46,6 +46,10 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
+mod kinds;
+
+pub use kinds::{Kind, Kinds};
+
 /// Files this long or shorter are the small tier's.
 pub const SMALL_FILE: u64 = 64 * 1024;
 const MIB: u64 = 1024 * 1024;

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="3740" viewBox="0 0 1200 3740">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="3942" viewBox="0 0 1200 3942">
 <defs>
   <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
     <stop offset="0" stop-color="#8f0710"/>
@@ -32,7 +32,7 @@
     <circle cx="4" cy="8" r="1" fill="#ff6a24" opacity=".14"/>
     <circle cx="27" cy="29" r=".8" fill="#ffb34a" opacity=".12"/>
   </pattern>
-  <clipPath id="clip"><rect x="10" y="10" width="1180" height="3720" rx="20"/></clipPath>
+  <clipPath id="clip"><rect x="10" y="10" width="1180" height="3922" rx="20"/></clipPath>
   <style>text{font-family:"Segoe UI","Helvetica Neue",Arial,sans-serif}.h{font-size:30px;font-weight:800;fill:#fff;letter-spacing:1px}.c{font-size:18px;font-weight:700;fill:#ffe3c8}.th{font-size:14px;font-weight:700;fill:#ff9a6a;letter-spacing:2px}.n{font-size:19px;font-weight:700;fill:#ff5a3c}.d{font-size:17px;fill:#ece4e1}</style>
 </defs>
 
@@ -40,168 +40,174 @@
 <g opacity=".65" filter="url(#glow)">
   <path d="M0 180 C35 130 12 95 58 45 C54 115 102 117 87 180 C127 130 116 84 158 20 C157 100 195 118 177 180Z" fill="url(#flame)"/>
   <path d="M1040 180 C1082 120 1050 86 1104 22 C1097 108 1150 119 1133 180 C1170 130 1168 82 1200 48 L1200 200Z" fill="url(#flame)"/>
-  <path d="M0 3740 C35 3675 15 3635 65 3590 C57 3665 105 3677 88 3740Z" fill="url(#flame)"/>
-  <path d="M1110 3740 C1148 3670 1120 3635 1175 3583 C1166 3665 1200 3679 1200 3740Z" fill="url(#flame)"/>
+  <path d="M0 3942 C35 3877 15 3837 65 3792 C57 3867 105 3879 88 3942Z" fill="url(#flame)"/>
+  <path d="M1110 3942 C1148 3872 1120 3837 1175 3785 C1166 3867 1200 3881 1200 3942Z" fill="url(#flame)"/>
 </g>
 </g>
 
 <g clip-path="url(#clip)">
-  <rect x="10" y="10" width="1180" height="3720" rx="20" fill="#0b090a"/>
+  <rect x="10" y="10" width="1180" height="3922" rx="20" fill="#0b090a"/>
   <rect x="10" y="10" width="1180" height="76" fill="url(#header)"/>
-  <rect x="10" y="10" width="1180" height="3720" fill="url(#grain)" opacity=".7"/>
+  <rect x="10" y="10" width="1180" height="3922" fill="url(#grain)" opacity=".7"/>
   <path d="M34 28 H1165" stroke="#ffb15c" stroke-opacity=".28" stroke-width="1"/>
   <path d="M34 68 H1165" stroke="#ffb15c" stroke-opacity=".25" stroke-width="1"/>
-  <text x="40" y="59" class="h" filter="url(#soft)">SCRITTURA E INVIO</text><text x="1160" y="57" class="c" text-anchor="end">44 funzioni</text>
+  <text x="40" y="59" class="h" filter="url(#soft)">SCRITTURA E INVIO</text><text x="1160" y="57" class="c" text-anchor="end">46 funzioni</text>
   <rect x="12" y="86" width="1176" height="46" fill="#19090b"/>
   <text x="52" y="115" class="th">FUNZIONE</text><text x="362" y="115" class="th">COSA FA</text>
   <rect x="12" y="132" width="1176" height="78" fill="#100d0e"/>
   <text x="52" y="165" class="n">Comandi personalizzati</text><text x="362" y="165" class="d">Comandi tuoi: /nome seguito da Invio manda il testo che hai salvato; {text} nel testo</text><text x="362" y="188" class="d">viene sostituito da ciò che scrivi dopo il comando.</text>
   <rect x="12" y="210" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="243" class="n">Pulsanti chat</text><text x="362" y="243" class="d">I tuoi Comandi personalizzati come pulsanti sopra la barra: un clic invia il testo del</text><text x="362" y="266" class="d">comando.</text>
+  <text x="52" y="243" class="n">Trascina gli allegati</text><text x="362" y="243" class="d">Trascina i file in attesa sopra la casella di scrittura per scegliere in che ordine</text><text x="362" y="266" class="d">partono; gli altri si spostano per fare posto.</text>
   <rect x="12" y="288" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="332" class="n">Firma</text><text x="362" y="332" class="d">Aggiunge una riga a tua scelta sotto ogni messaggio che invii.</text>
-  <rect x="12" y="366" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="399" class="n">Word Guard</text><text x="362" y="399" class="d">Controlla ciò che invii cercando le parole che scegli: le copre con asterischi, oppure</text><text x="362" y="422" class="d">non invia proprio il messaggio, così una parola di cui ti pentiresti non parte mai.</text>
-  <rect x="12" y="444" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="477" class="n">Plus Reacts</text><text x="362" y="477" class="d">Scrivi +:emoji: (o + e un'emoji) e premi Invio per reagire all'ultimo messaggio invece</text><text x="362" y="500" class="d">di inviare; ogni + in più reagisce a un messaggio più su.</text>
-  <rect x="12" y="522" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="555" class="n">Sed Edit</text><text x="362" y="555" class="d">Scrivi s/vecchio/nuovo/ e premi Invio per modificare il tuo ultimo messaggio: vecchio</text><text x="362" y="578" class="d">è un'espressione regolare, g in fondo cambia ogni corrispondenza e i ignora maiuscole</text><text x="362" y="601" class="d">e minuscole.</text>
-  <rect x="12" y="623" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="656" class="n">Message Burst</text><text x="362" y="656" class="d">Un messaggio inviato poco dopo il tuo ultimo, finché è ancora il più recente, viene</text><text x="362" y="679" class="d">aggiunto sotto di esso modificandolo, invece di partire da solo.</text>
-  <rect x="12" y="701" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="734" class="n">Ripeti messaggio</text><text x="362" y="734" class="d">Aggiunge Ripeti messaggio e Ripeti come risposta al menu di un messaggio: il suo testo</text><text x="362" y="757" class="d">viene inviato di nuovo nella stessa chat.</text>
-  <rect x="12" y="779" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="823" class="n">Modalità scrittura</text><text x="362" y="823" class="d">Invio va a capo nella barra e Ctrl+Invio invia, per scrivere messaggi lunghi.</text>
-  <rect x="12" y="857" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="890" class="n">GIF Paste</text><text x="362" y="890" class="d">Una GIF scelta va nella barra come link, da inviare col tuo testo, invece di partire</text><text x="362" y="913" class="d">subito; Maiusc e clic la invia.</text>
-  <rect x="12" y="935" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="968" class="n">Pulsante caricamento</text><text x="52" y="991" class="n">migliore</text><text x="362" y="968" class="d">Un clic sul + della barra apre subito la scelta dei file; il suo menu si apre col</text><text x="362" y="991" class="d">tasto destro.</text>
-  <rect x="12" y="1013" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1046" class="n">Selettore sempre aperto</text><text x="362" y="1046" class="d">Il selettore emoji resta aperto dopo una reazione, per aggiungerne altre; Esc o un</text><text x="362" y="1069" class="d">clic fuori lo chiude.</text>
-  <rect x="12" y="1091" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1124" class="n">Emoji preferite per</text><text x="52" y="1147" class="n">prime</text><text x="362" y="1124" class="d">Le tue emoji preferite vengono per prime tra quelle suggerite mentre scrivi :nome.</text>
-  <rect x="12" y="1169" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1202" class="n">Niente emoji dei server</text><text x="362" y="1202" class="d">Le emoji suggerite mentre scrivi :nome sono solo quelle Unicode, senza le emoji</text><text x="362" y="1225" class="d">personalizzate dei server.</text>
-  <rect x="12" y="1247" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1280" class="n">Risposta rapida</text><text x="362" y="1280" class="d">Ctrl+Su e Ctrl+Giù scelgono il messaggio a cui rispondere, dal più recente in su,</text><text x="362" y="1303" class="d">evidenziato mentre lo scegli; Esc annulla.</text>
-  <rect x="12" y="1325" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1358" class="n">Azioni al clic sui</text><text x="52" y="1381" class="n">messaggi</text><text x="362" y="1358" class="d">Fai doppio clic su un messaggio per rispondere, o per modificarlo se è tuo. Tieni</text><text x="362" y="1381" class="d">premuto Backspace o Canc e fai clic su un tuo messaggio per eliminarlo senza conferma.</text>
-  <rect x="12" y="1403" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1436" class="n">Controllo menzioni nelle</text><text x="52" y="1459" class="n">risposte</text><text x="362" y="1436" class="d">Sceglie se le tue risposte menzionano la persona a cui rispondi: come al solito,</text><text x="362" y="1459" class="d">sempre o mai, con persone da menzionare sempre o mai in ogni caso.</text>
-  <rect x="12" y="1481" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1514" class="n">Interruttore messaggi</text><text x="52" y="1537" class="n">silenziosi</text><text x="362" y="1514" class="d">Una campanella accanto al compositore: barrata, ciò che invii non notifica nessuno,</text><text x="362" y="1537" class="d">come fa @silent.</text>
-  <rect x="12" y="1559" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1592" class="n">Sostituzione testo</text><text x="362" y="1592" class="d">Regole che cambiano ciò che scrivi prima che venga inviato o salvato: un testo, o</text><text x="362" y="1615" class="d">un'espressione regolare, e cosa metterci al suo posto.</text>
-  <rect x="12" y="1637" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1670" class="n">Messaggi programmati</text><text x="362" y="1670" class="d">Un calendario accanto al compositore programma ciò che hai scritto per inviarlo</text><text x="362" y="1693" class="d">all'ora che scegli.</text>
-  <rect x="12" y="1715" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="1748" class="n">Eliminazione rapida</text><text x="362" y="1748" class="d">Ctrl+Maiusc+Canc elimina subito il tuo messaggio più recente nel canale aperto, senza</text><text x="362" y="1771" class="d">chiedere.</text>
-  <rect x="12" y="1793" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="1826" class="n">Invia orari</text><text x="362" y="1826" class="d">Un pulsante accanto al compositore inserisce un orario per la data e l'ora che scegli,</text><text x="362" y="1849" class="d">che ognuno vede nel proprio fuso orario, nel formato che preferisci.</text>
-  <rect x="12" y="1871" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="1904" class="n">Link incorporabili</text><text x="362" y="1904" class="d">I link che mandi a post di X, Twitter, Bluesky e Reddit partono come link fixupx,</text><text x="362" y="1927" class="d">fxtwitter, fxbsky e rxddit, che mostrano il post con immagini e video incorporati in</text><text x="362" y="1950" class="d">Discord.</text>
-  <rect x="12" y="1972" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2005" class="n">Menzione rapida</text><text x="362" y="2005" class="d">Aggiunge alla barra di un messaggio un pulsante che menziona l'autore nel campo di</text><text x="362" y="2028" class="d">scrittura.</text>
-  <rect x="12" y="2050" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2083" class="n">Compositore compatto</text><text x="362" y="2083" class="d">Il compositore mostra solo il + e il campo finché non ci clicchi o inizi a scrivere;</text><text x="362" y="2106" class="d">poi tornano i suoi pulsanti.</text>
-  <rect x="12" y="2128" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2161" class="n">Blocco di codice</text><text x="52" y="2184" class="n">automatico</text><text x="362" y="2161" class="d">Il codice di più righe incollato nel campo del messaggio viene avvolto in un blocco di</text><text x="362" y="2184" class="d">codice con il linguaggio in cui sembra scritto, così è colorato.</text>
-  <rect x="12" y="2206" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2239" class="n">Spoiler automatico sugli</text><text x="52" y="2262" class="n">upload</text><text x="362" y="2239" class="d">Segna da solo come spoiler le immagini, i video o tutti i file che alleghi: ovunque,</text><text x="362" y="2262" class="d">nei server o nei canali con limite d'età.</text>
-  <rect x="12" y="2284" width="1176" height="101" fill="#171112"/>
-  <text x="52" y="2317" class="n">Testo colorato</text><text x="362" y="2317" class="d">/color red il tuo testo invia il messaggio colorato, in un blocco di codice ansi di</text><text x="362" y="2340" class="d">Discord: gray, red, green, yellow, blue, pink, cyan o white, con bold o underline</text><text x="362" y="2363" class="d">prima del colore se vuoi.</text>
-  <rect x="12" y="2385" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2418" class="n">Conferma menzioni di</text><text x="52" y="2441" class="n">massa</text><text x="362" y="2418" class="d">Chiede conferma prima di inviare un messaggio che menziona @everyone o @here, dicendo</text><text x="362" y="2441" class="d">quante persone avviserebbe quando si sa.</text>
-  <rect x="12" y="2463" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2496" class="n">Menu personalizzato</text><text x="362" y="2496" class="d">Voci tue nel menu di un messaggio: ognuna invia, scrive, copia o apre un testo a tua</text><text x="362" y="2519" class="d">scelta, con dentro il testo, l'autore e il link del messaggio.</text>
-  <rect x="12" y="2541" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2574" class="n">Citazione personalizzata</text><text x="362" y="2574" class="d">Aggiunge Cita al menu di un messaggio: il messaggio finisce nella casella di scrittura</text><text x="362" y="2597" class="d">nel formato che scegli.</text>
-  <rect x="12" y="2619" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2663" class="n">Controllo doppio invio</text><text x="362" y="2663" class="d">Chiede prima di inviare lo stesso messaggio due volte di fila nella stessa chat.</text>
-  <rect x="12" y="2697" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="2730" class="n">Editor esterno</text><text x="362" y="2730" class="d">Aggiunge Scrivi nell'editor esterno al menu + della casella di scrittura: la bozza si</text><text x="362" y="2753" class="d">apre nell'editor di testo che scegli e torna indietro quando lo chiudi.</text>
-  <rect x="12" y="2775" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2808" class="n">Comandi immagine</text><text x="362" y="2808" class="d">/img nel campo di scrittura: una GIF di reazione (/img hug), un meme da un modello o</text><text x="362" y="2831" class="d">da un'immagine a cui rispondi, o una sovrapposizione su un avatar.</text>
-  <rect x="12" y="2853" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="2886" class="n">Ritaglia e annota</text><text x="362" y="2886" class="d">Un'immagine in attesa di invio ha Ritaglia e disegna in Modifica allegato, la matita</text><text x="362" y="2909" class="d">sul suo riquadro: ritagliala, copri delle parti con un mosaico e disegna riquadri e</text><text x="362" y="2932" class="d">frecce prima di inviarla.</text>
-  <rect x="12" y="2954" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="2987" class="n">Rispondi citando</text><text x="362" y="2987" class="d">Seleziona parte di un messaggio, poi Rispondi citando nel suo menu: la risposta inizia</text><text x="362" y="3010" class="d">con solo quel pezzo, citato.</text>
-  <rect x="12" y="3032" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="3065" class="n">Ammorbidisci messaggi</text><text x="362" y="3065" class="d">Riscrive i tuoi vecchi messaggi in un canale, o uno solo, con le regole di</text><text x="362" y="3088" class="d">Sostituzione testo e, se ne imposti uno, un modello linguistico, poi li modifica.</text>
-  <rect x="12" y="3110" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="3143" class="n">Anteprima sticker</text><text x="362" y="3143" class="d">Lo sticker scelto aspetta sopra la casella di scrittura invece di partire subito:</text><text x="362" y="3166" class="d">Invio o Invia lo manda, la X lo toglie.</text>
-  <rect x="12" y="3188" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="3232" class="n">Testo in voce come file</text><text x="362" y="3232" class="d">wav, che aspetta nel campo di scrittura di essere inviato.</text>
-  <rect x="12" y="3266" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="3299" class="n">Annulla invio</text><text x="362" y="3299" class="d">Trattiene ogni messaggio che invii per qualche secondo, con Annulla sopra la casella</text><text x="362" y="3322" class="d">di scrittura per riprenderlo, con la sua risposta e i suoi file, prima che parta.</text>
-  <rect x="12" y="3344" width="1176" height="101" fill="#100d0e"/>
-  <text x="52" y="3377" class="n">Dettagli degli invii</text><text x="362" y="3377" class="d">Mentre i file di un messaggio vengono inviati, la riga sotto dice anche la velocità e</text><text x="362" y="3400" class="d">il tempo residuo, e il titolo della finestra mostra la percentuale inviata, che si</text><text x="362" y="3423" class="d">vede anche nella barra delle applicazioni.</text>
-  <rect x="12" y="3445" width="1176" height="78" fill="#171112"/>
-  <text x="52" y="3478" class="n">Embed da account utente</text><text x="362" y="3478" class="d">/embed titolo | descrizione | colore | link invia un link nascosto che Discord mostra</text><text x="362" y="3501" class="d">come embed, creato da un generatore web, da un account utente.</text>
-  <rect x="12" y="3523" width="1176" height="78" fill="#100d0e"/>
-  <text x="52" y="3556" class="n">Controllo canale</text><text x="52" y="3579" class="n">sbagliato</text><text x="362" y="3556" class="d">Chiede prima di inviare un messaggio subito dopo aver cambiato chat, dicendo dove</text><text x="362" y="3579" class="d">andrebbe.</text>
-  <rect x="12" y="3601" width="1176" height="127" fill="#171112"/>
-  <text x="52" y="3634" class="n">Suggerimenti di parole</text><text x="362" y="3634" class="d">Come la tastiera del telefono: tre parole sopra la casella del messaggio completano</text><text x="362" y="3657" class="d">quella che stai scrivendo o propongono la successiva, con un clic. Parte da frasi</text><text x="362" y="3680" class="d">comuni in italiano e inglese e impara dai tuoi messaggi, solo su questo PC. Spento di</text><text x="362" y="3703" class="d">default.</text>
-  <path d="M340 86 V3730" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
+  <text x="52" y="321" class="n">Pulsanti chat</text><text x="362" y="321" class="d">I tuoi Comandi personalizzati come pulsanti sopra la barra: un clic invia il testo del</text><text x="362" y="344" class="d">comando.</text>
+  <rect x="12" y="366" width="1176" height="124" fill="#171112"/>
+  <text x="52" y="399" class="n">Spazi da riempire nelle</text><text x="52" y="422" class="n">risposte salvate</text><text x="362" y="399" class="d">Nell'ingranaggio di Comandi personalizzati: una parola tra graffe, come {ordine}, è</text><text x="362" y="422" class="d">uno spazio da riempire. Il testo aspetta nella barra finché non lo riempi, Tab passa</text><text x="362" y="445" class="d">al successivo, e {date}, {time}, {server}, {channel}, {me} e {name} si riempiono da</text><text x="362" y="468" class="d">soli.</text>
+  <rect x="12" y="490" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="534" class="n">Firma</text><text x="362" y="534" class="d">Aggiunge una riga a tua scelta sotto ogni messaggio che invii.</text>
+  <rect x="12" y="568" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="601" class="n">Word Guard</text><text x="362" y="601" class="d">Controlla ciò che invii cercando le parole che scegli: le copre con asterischi, oppure</text><text x="362" y="624" class="d">non invia proprio il messaggio, così una parola di cui ti pentiresti non parte mai.</text>
+  <rect x="12" y="646" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="679" class="n">Plus Reacts</text><text x="362" y="679" class="d">Scrivi +:emoji: (o + e un'emoji) e premi Invio per reagire all'ultimo messaggio invece</text><text x="362" y="702" class="d">di inviare; ogni + in più reagisce a un messaggio più su.</text>
+  <rect x="12" y="724" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="757" class="n">Sed Edit</text><text x="362" y="757" class="d">Scrivi s/vecchio/nuovo/ e premi Invio per modificare il tuo ultimo messaggio: vecchio</text><text x="362" y="780" class="d">è un'espressione regolare, g in fondo cambia ogni corrispondenza e i ignora maiuscole</text><text x="362" y="803" class="d">e minuscole.</text>
+  <rect x="12" y="825" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="858" class="n">Message Burst</text><text x="362" y="858" class="d">Un messaggio inviato poco dopo il tuo ultimo, finché è ancora il più recente, viene</text><text x="362" y="881" class="d">aggiunto sotto di esso modificandolo, invece di partire da solo.</text>
+  <rect x="12" y="903" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="936" class="n">Ripeti messaggio</text><text x="362" y="936" class="d">Aggiunge Ripeti messaggio e Ripeti come risposta al menu di un messaggio: il suo testo</text><text x="362" y="959" class="d">viene inviato di nuovo nella stessa chat.</text>
+  <rect x="12" y="981" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1025" class="n">Modalità scrittura</text><text x="362" y="1025" class="d">Invio va a capo nella barra e Ctrl+Invio invia, per scrivere messaggi lunghi.</text>
+  <rect x="12" y="1059" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1092" class="n">GIF Paste</text><text x="362" y="1092" class="d">Una GIF scelta va nella barra come link, da inviare col tuo testo, invece di partire</text><text x="362" y="1115" class="d">subito; Maiusc e clic la invia.</text>
+  <rect x="12" y="1137" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1170" class="n">Pulsante caricamento</text><text x="52" y="1193" class="n">migliore</text><text x="362" y="1170" class="d">Un clic sul + della barra apre subito la scelta dei file; il suo menu si apre col</text><text x="362" y="1193" class="d">tasto destro.</text>
+  <rect x="12" y="1215" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1248" class="n">Selettore sempre aperto</text><text x="362" y="1248" class="d">Il selettore emoji resta aperto dopo una reazione, per aggiungerne altre; Esc o un</text><text x="362" y="1271" class="d">clic fuori lo chiude.</text>
+  <rect x="12" y="1293" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1326" class="n">Emoji preferite per</text><text x="52" y="1349" class="n">prime</text><text x="362" y="1326" class="d">Le tue emoji preferite vengono per prime tra quelle suggerite mentre scrivi :nome.</text>
+  <rect x="12" y="1371" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1404" class="n">Niente emoji dei server</text><text x="362" y="1404" class="d">Le emoji suggerite mentre scrivi :nome sono solo quelle Unicode, senza le emoji</text><text x="362" y="1427" class="d">personalizzate dei server.</text>
+  <rect x="12" y="1449" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1482" class="n">Risposta rapida</text><text x="362" y="1482" class="d">Ctrl+Su e Ctrl+Giù scelgono il messaggio a cui rispondere, dal più recente in su,</text><text x="362" y="1505" class="d">evidenziato mentre lo scegli; Esc annulla.</text>
+  <rect x="12" y="1527" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1560" class="n">Azioni al clic sui</text><text x="52" y="1583" class="n">messaggi</text><text x="362" y="1560" class="d">Fai doppio clic su un messaggio per rispondere, o per modificarlo se è tuo. Tieni</text><text x="362" y="1583" class="d">premuto Backspace o Canc e fai clic su un tuo messaggio per eliminarlo senza conferma.</text>
+  <rect x="12" y="1605" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1638" class="n">Controllo menzioni nelle</text><text x="52" y="1661" class="n">risposte</text><text x="362" y="1638" class="d">Sceglie se le tue risposte menzionano la persona a cui rispondi: come al solito,</text><text x="362" y="1661" class="d">sempre o mai, con persone da menzionare sempre o mai in ogni caso.</text>
+  <rect x="12" y="1683" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1716" class="n">Interruttore messaggi</text><text x="52" y="1739" class="n">silenziosi</text><text x="362" y="1716" class="d">Una campanella accanto al compositore: barrata, ciò che invii non notifica nessuno,</text><text x="362" y="1739" class="d">come fa @silent.</text>
+  <rect x="12" y="1761" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1794" class="n">Sostituzione testo</text><text x="362" y="1794" class="d">Regole che cambiano ciò che scrivi prima che venga inviato o salvato: un testo, o</text><text x="362" y="1817" class="d">un'espressione regolare, e cosa metterci al suo posto.</text>
+  <rect x="12" y="1839" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="1872" class="n">Messaggi programmati</text><text x="362" y="1872" class="d">Un calendario accanto al compositore programma ciò che hai scritto per inviarlo</text><text x="362" y="1895" class="d">all'ora che scegli.</text>
+  <rect x="12" y="1917" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="1950" class="n">Eliminazione rapida</text><text x="362" y="1950" class="d">Ctrl+Maiusc+Canc elimina subito il tuo messaggio più recente nel canale aperto, senza</text><text x="362" y="1973" class="d">chiedere.</text>
+  <rect x="12" y="1995" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2028" class="n">Invia orari</text><text x="362" y="2028" class="d">Un pulsante accanto al compositore inserisce un orario per la data e l'ora che scegli,</text><text x="362" y="2051" class="d">che ognuno vede nel proprio fuso orario, nel formato che preferisci.</text>
+  <rect x="12" y="2073" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="2106" class="n">Link incorporabili</text><text x="362" y="2106" class="d">I link che mandi a post di X, Twitter, Bluesky e Reddit partono come link fixupx,</text><text x="362" y="2129" class="d">fxtwitter, fxbsky e rxddit, che mostrano il post con immagini e video incorporati in</text><text x="362" y="2152" class="d">Discord.</text>
+  <rect x="12" y="2174" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2207" class="n">Menzione rapida</text><text x="362" y="2207" class="d">Aggiunge alla barra di un messaggio un pulsante che menziona l'autore nel campo di</text><text x="362" y="2230" class="d">scrittura.</text>
+  <rect x="12" y="2252" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2285" class="n">Compositore compatto</text><text x="362" y="2285" class="d">Il compositore mostra solo il + e il campo finché non ci clicchi o inizi a scrivere;</text><text x="362" y="2308" class="d">poi tornano i suoi pulsanti.</text>
+  <rect x="12" y="2330" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2363" class="n">Blocco di codice</text><text x="52" y="2386" class="n">automatico</text><text x="362" y="2363" class="d">Il codice di più righe incollato nel campo del messaggio viene avvolto in un blocco di</text><text x="362" y="2386" class="d">codice con il linguaggio in cui sembra scritto, così è colorato.</text>
+  <rect x="12" y="2408" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2441" class="n">Spoiler automatico sugli</text><text x="52" y="2464" class="n">upload</text><text x="362" y="2441" class="d">Segna da solo come spoiler le immagini, i video o tutti i file che alleghi: ovunque,</text><text x="362" y="2464" class="d">nei server o nei canali con limite d'età.</text>
+  <rect x="12" y="2486" width="1176" height="101" fill="#171112"/>
+  <text x="52" y="2519" class="n">Testo colorato</text><text x="362" y="2519" class="d">/color red il tuo testo invia il messaggio colorato, in un blocco di codice ansi di</text><text x="362" y="2542" class="d">Discord: gray, red, green, yellow, blue, pink, cyan o white, con bold o underline</text><text x="362" y="2565" class="d">prima del colore se vuoi.</text>
+  <rect x="12" y="2587" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2620" class="n">Conferma menzioni di</text><text x="52" y="2643" class="n">massa</text><text x="362" y="2620" class="d">Chiede conferma prima di inviare un messaggio che menziona @everyone o @here, dicendo</text><text x="362" y="2643" class="d">quante persone avviserebbe quando si sa.</text>
+  <rect x="12" y="2665" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2698" class="n">Menu personalizzato</text><text x="362" y="2698" class="d">Voci tue nel menu di un messaggio: ognuna invia, scrive, copia o apre un testo a tua</text><text x="362" y="2721" class="d">scelta, con dentro il testo, l'autore e il link del messaggio.</text>
+  <rect x="12" y="2743" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2776" class="n">Citazione personalizzata</text><text x="362" y="2776" class="d">Aggiunge Cita al menu di un messaggio: il messaggio finisce nella casella di scrittura</text><text x="362" y="2799" class="d">nel formato che scegli.</text>
+  <rect x="12" y="2821" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="2865" class="n">Controllo doppio invio</text><text x="362" y="2865" class="d">Chiede prima di inviare lo stesso messaggio due volte di fila nella stessa chat.</text>
+  <rect x="12" y="2899" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="2932" class="n">Editor esterno</text><text x="362" y="2932" class="d">Aggiunge Scrivi nell'editor esterno al menu + della casella di scrittura: la bozza si</text><text x="362" y="2955" class="d">apre nell'editor di testo che scegli e torna indietro quando lo chiudi.</text>
+  <rect x="12" y="2977" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3010" class="n">Comandi immagine</text><text x="362" y="3010" class="d">/img nel campo di scrittura: una GIF di reazione (/img hug), un meme da un modello o</text><text x="362" y="3033" class="d">da un'immagine a cui rispondi, o una sovrapposizione su un avatar.</text>
+  <rect x="12" y="3055" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3088" class="n">Ritaglia e annota</text><text x="362" y="3088" class="d">Un'immagine in attesa di invio ha Ritaglia e disegna in Modifica allegato, la matita</text><text x="362" y="3111" class="d">sul suo riquadro: ritagliala, copri delle parti con un mosaico e disegna riquadri e</text><text x="362" y="3134" class="d">frecce prima di inviarla.</text>
+  <rect x="12" y="3156" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3189" class="n">Rispondi citando</text><text x="362" y="3189" class="d">Seleziona parte di un messaggio, poi Rispondi citando nel suo menu: la risposta inizia</text><text x="362" y="3212" class="d">con solo quel pezzo, citato.</text>
+  <rect x="12" y="3234" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3267" class="n">Ammorbidisci messaggi</text><text x="362" y="3267" class="d">Riscrive i tuoi vecchi messaggi in un canale, o uno solo, con le regole di</text><text x="362" y="3290" class="d">Sostituzione testo e, se ne imposti uno, un modello linguistico, poi li modifica.</text>
+  <rect x="12" y="3312" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3345" class="n">Anteprima sticker</text><text x="362" y="3345" class="d">Lo sticker scelto aspetta sopra la casella di scrittura invece di partire subito:</text><text x="362" y="3368" class="d">Invio o Invia lo manda, la X lo toglie.</text>
+  <rect x="12" y="3390" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3434" class="n">Testo in voce come file</text><text x="362" y="3434" class="d">wav, che aspetta nel campo di scrittura di essere inviato.</text>
+  <rect x="12" y="3468" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3501" class="n">Annulla invio</text><text x="362" y="3501" class="d">Trattiene ogni messaggio che invii per qualche secondo, con Annulla sopra la casella</text><text x="362" y="3524" class="d">di scrittura per riprenderlo, con la sua risposta e i suoi file, prima che parta.</text>
+  <rect x="12" y="3546" width="1176" height="101" fill="#100d0e"/>
+  <text x="52" y="3579" class="n">Dettagli degli invii</text><text x="362" y="3579" class="d">Mentre i file di un messaggio vengono inviati, la riga sotto dice anche la velocità e</text><text x="362" y="3602" class="d">il tempo residuo, e il titolo della finestra mostra la percentuale inviata, che si</text><text x="362" y="3625" class="d">vede anche nella barra delle applicazioni.</text>
+  <rect x="12" y="3647" width="1176" height="78" fill="#171112"/>
+  <text x="52" y="3680" class="n">Embed da account utente</text><text x="362" y="3680" class="d">/embed titolo | descrizione | colore | link invia un link nascosto che Discord mostra</text><text x="362" y="3703" class="d">come embed, creato da un generatore web, da un account utente.</text>
+  <rect x="12" y="3725" width="1176" height="78" fill="#100d0e"/>
+  <text x="52" y="3758" class="n">Controllo canale</text><text x="52" y="3781" class="n">sbagliato</text><text x="362" y="3758" class="d">Chiede prima di inviare un messaggio subito dopo aver cambiato chat, dicendo dove</text><text x="362" y="3781" class="d">andrebbe.</text>
+  <rect x="12" y="3803" width="1176" height="127" fill="#171112"/>
+  <text x="52" y="3836" class="n">Suggerimenti di parole</text><text x="362" y="3836" class="d">Come la tastiera del telefono: tre parole sopra la casella del messaggio completano</text><text x="362" y="3859" class="d">quella che stai scrivendo o propongono la successiva, con un clic. Parte da frasi</text><text x="362" y="3882" class="d">comuni in italiano e inglese e impara dai tuoi messaggi, solo su questo PC. Spento di</text><text x="362" y="3905" class="d">default.</text>
+  <path d="M340 86 V3932" stroke="#70201b" stroke-opacity=".55" stroke-width="1.5"/>
   <path d="M12 132 H1188" stroke="#b52a1c" stroke-opacity=".45"/>
   <g stroke="#64201b" stroke-opacity=".35" stroke-width="1">
-    <path d="M12 210 H1188 M12 288 H1188 M12 366 H1188 M12 444 H1188 M12 522 H1188 M12 623 H1188 M12 701 H1188 M12 779 H1188 M12 857 H1188 M12 935 H1188 M12 1013 H1188 M12 1091 H1188 M12 1169 H1188 M12 1247 H1188 M12 1325 H1188 M12 1403 H1188 M12 1481 H1188 M12 1559 H1188 M12 1637 H1188 M12 1715 H1188 M12 1793 H1188 M12 1871 H1188 M12 1972 H1188 M12 2050 H1188 M12 2128 H1188 M12 2206 H1188 M12 2284 H1188 M12 2385 H1188 M12 2463 H1188 M12 2541 H1188 M12 2619 H1188 M12 2697 H1188 M12 2775 H1188 M12 2853 H1188 M12 2954 H1188 M12 3032 H1188 M12 3110 H1188 M12 3188 H1188 M12 3266 H1188 M12 3344 H1188 M12 3445 H1188 M12 3523 H1188 M12 3601 H1188"/>
+    <path d="M12 210 H1188 M12 288 H1188 M12 366 H1188 M12 490 H1188 M12 568 H1188 M12 646 H1188 M12 724 H1188 M12 825 H1188 M12 903 H1188 M12 981 H1188 M12 1059 H1188 M12 1137 H1188 M12 1215 H1188 M12 1293 H1188 M12 1371 H1188 M12 1449 H1188 M12 1527 H1188 M12 1605 H1188 M12 1683 H1188 M12 1761 H1188 M12 1839 H1188 M12 1917 H1188 M12 1995 H1188 M12 2073 H1188 M12 2174 H1188 M12 2252 H1188 M12 2330 H1188 M12 2408 H1188 M12 2486 H1188 M12 2587 H1188 M12 2665 H1188 M12 2743 H1188 M12 2821 H1188 M12 2899 H1188 M12 2977 H1188 M12 3055 H1188 M12 3156 H1188 M12 3234 H1188 M12 3312 H1188 M12 3390 H1188 M12 3468 H1188 M12 3546 H1188 M12 3647 H1188 M12 3725 H1188 M12 3803 H1188"/>
   </g>
   <g fill="url(#gold)" opacity=".85" filter="url(#glow)">
     <path d="M31 159 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 237 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 326 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 315 l5 -8 l5 8 l-5 8Z"/>
     <path d="M31 393 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 471 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 549 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 650 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 728 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 817 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 884 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 962 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1040 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1118 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1196 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1274 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1352 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1430 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1508 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1586 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1664 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1742 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1820 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1898 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 1999 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2077 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2155 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2233 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2311 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2412 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2490 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2568 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2657 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2724 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2802 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2880 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 2981 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3059 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3137 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3226 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3293 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3371 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3472 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3550 l5 -8 l5 8 l-5 8Z"/>
-    <path d="M31 3628 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 528 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 595 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 673 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 751 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 852 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 930 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1019 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1086 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1164 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1242 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1320 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1398 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1476 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1554 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1632 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1710 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1788 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1866 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 1944 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2022 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2100 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2201 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2279 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2357 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2435 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2513 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2614 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2692 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2770 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2859 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 2926 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3004 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3082 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3183 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3261 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3339 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3428 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3495 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3573 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3674 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3752 l5 -8 l5 8 l-5 8Z"/>
+    <path d="M31 3830 l5 -8 l5 8 l-5 8Z"/>
   </g>
-  <path d="M0 3729 C160 3705 220 3745 365 3725 S620 3705 770 3728 S1030 3750 1200 3715" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
+  <path d="M0 3931 C160 3907 220 3947 365 3927 S620 3907 770 3930 S1030 3952 1200 3917" fill="none" stroke="#ff3c16" stroke-opacity=".35" stroke-width="3" filter="url(#glow)"/>
 </g>
 
-<rect x="10" y="10" width="1180" height="3720" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
-<rect x="10" y="10" width="1180" height="3720" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
-<rect x="17" y="17" width="1166" height="3706" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
+<rect x="10" y="10" width="1180" height="3922" rx="20" fill="none" stroke="#5d1013" stroke-width="9"/>
+<rect x="10" y="10" width="1180" height="3922" rx="20" fill="none" stroke="url(#edge)" stroke-width="2.8"/>
+<rect x="17" y="17" width="1166" height="3908" rx="15" fill="none" stroke="#ff7a32" stroke-opacity=".28" stroke-width="1"/>
 
 <g fill="#ffb33f" filter="url(#glow)">
   <circle cx="27" cy="27" r="2.5"/><circle cx="1173" cy="27" r="2.5"/>
-  <circle cx="27" cy="3713" r="2.5"/><circle cx="1173" cy="3713" r="2.5"/>
+  <circle cx="27" cy="3915" r="2.5"/><circle cx="1173" cy="3915" r="2.5"/>
 </g>
 </svg>

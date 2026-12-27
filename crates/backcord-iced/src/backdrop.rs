@@ -339,6 +339,22 @@ pub fn keep_built_in(root: &Path, theme: &str, focus: (Option<u8>, Option<u8>)) 
     )
 }
 
+/// The picture at `path` as the background of the theme of theirs,
+/// `theme`, copied in off the window's thread: nothing if another theme was
+/// chosen by then.
+pub fn put_under(root: &Path, theme: &str, path: PathBuf) -> Task<Message> {
+    let root = root.to_owned();
+    let theme = theme.to_owned();
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || copy_in(&root, &path))
+                .await
+                .unwrap_or_else(|error| Err(unread(&error)))
+        },
+        move |put| message(Event::Kept(theme, put, (None, None))),
+    )
+}
+
 /// Performance's "Blur effects" turned on: each blur, and the menus'
 /// opacity when they were solid.
 const EFFECTS_BLUR: u8 = 40;
@@ -2242,7 +2258,8 @@ pub fn icon_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 Some(message(Event::ResetIcon)),
             )
             .small()
-            .icon(ctx.look.icon(Icon::Trash, 16, ink)),
+            .icon(ctx.look.icon(Icon::Trash, 16, ink))
+            .exact(),
         );
     }
     let side = crate::rail::TILE as u32;
@@ -2304,12 +2321,13 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
                 Some(message(Event::Remove)),
             )
             .small()
-            .icon(ctx.look.icon(Icon::Trash, 16, ink)),
+            .icon(ctx.look.icon(Icon::Trash, 16, ink))
+            .exact(),
         );
     }
     // An era theme's wallpaper: one's own picture of it, named for the
     // theme, in a folder of BACKCORD's.
-    let era = crate::theme_kits::Kit::among(ctx.themes, &theme.id);
+    let era = crate::theme_kits::Kit::among(ctx.themes, ctx.themes.usual_of(&theme.id));
     if era.is_some() {
         buttons = buttons.push(
             action(

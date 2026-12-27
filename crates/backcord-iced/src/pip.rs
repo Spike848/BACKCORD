@@ -51,24 +51,32 @@ pub fn open(app: &mut App) -> Task<Message> {
         return Task::batch([window::minimize(pip.id, false), window::gain_focus(pip.id)]);
     }
     let mut settings = app.window_settings();
-    settings.size = FIRST;
+    let places = app.layout.video_windows.unwrap_or_default();
+    let kept = crate::video_windows::opens(app, places.pip, LEAST);
+    let (first, at) = kept.map_or((FIRST, None), |(size, at)| (size, Some(at)));
+    settings.size = first;
     settings.min_size = Some(LEAST);
-    settings.visible = true;
+    // With a place it shows once it's there.
+    settings.visible = at.is_none();
     settings.decorations = true;
     settings.level = window::Level::AlwaysOnTop;
     settings.position = window::Position::Centered;
     let (id, opened) = window::open(settings);
     app.playback.pip = Some(Pip {
         id,
-        size: FIRST,
+        size: first,
         scale: None,
     });
     app.playback.clip_full = false;
-    let (width, height) = pixels(app, FIRST);
+    let (width, height) = pixels(app, first);
     app.client
         .dispatch(Action::Video(VideoCommand::Size { width, height }));
-    let opened = app.hide_opened(opened).chain(App::read_scale(id));
-    Task::batch([opened, app.sync()])
+    let opened = app.hide_opened(opened);
+    let opened = match at {
+        Some(at) => opened.chain(crate::video_windows::put(id, at)),
+        None => opened,
+    };
+    Task::batch([opened.chain(App::read_scale(id)), app.sync()])
 }
 
 /// Closes it: the video goes back to its cell.
@@ -172,24 +180,34 @@ pub fn view(app: &App) -> Element<'_, Message> {
     } else {
         backcord_iced_kit::i18n::tr("Paused")
     };
+    let pill = |words: &'static str, message: Message| {
+        mouse_area(
+            container(text(words).size(12).color(Color::WHITE))
+                .padding([4, 10])
+                .style(|_| crate::style::rounded(crate::playback::CLIP_SHADE, 6)),
+        )
+        .on_press(message)
+        .interaction(iced::mouse::Interaction::Pointer)
+    };
+    let other = app
+        .playback
+        .pip
+        .as_ref()
+        .and_then(|pip| crate::video_windows::to_other(pip.id))
+        .map(|other| pill(backcord_iced_kit::i18n::tr("Move to other monitor"), other));
     let bar = container(
         row![
             text(paused)
                 .size(12)
                 .color(Color::WHITE)
                 .width(Length::Fill),
-            mouse_area(
-                container(
-                    text(backcord_iced_kit::i18n::tr("Return to BACKCORD"))
-                        .size(12)
-                        .color(Color::WHITE)
-                )
-                .padding([4, 10])
-                .style(|_| crate::style::rounded(crate::playback::CLIP_SHADE, 6))
-            )
-            .on_press(Message::Clip(Clip::Pip(false)))
-            .interaction(iced::mouse::Interaction::Pointer),
+            other,
+            pill(
+                backcord_iced_kit::i18n::tr("Return to BACKCORD"),
+                Message::Clip(Clip::Pip(false)),
+            ),
         ]
+        .spacing(8)
         .align_y(iced::Alignment::Center),
     )
     .padding(8)

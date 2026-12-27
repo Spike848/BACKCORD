@@ -77,6 +77,11 @@ pub struct Rail {
     settling: Option<Settling>,
     /// The tile something was last let go into, and when: it wobbles.
     kick: Option<(String, Instant)>,
+    /// The workspaces' buttons under the DM home (`place_tools.rs`).
+    pub spaces: Vec<crate::place_tools::Space>,
+    /// A workspace was just chosen: however many rows come and go, they
+    /// move, as another account's don't.
+    pub regrouping: bool,
 }
 
 /// A row that came: by its id, when it pops in and where from.
@@ -321,6 +326,8 @@ impl Rail {
             ghosts: Vec::new(),
             settling: None,
             kick: None,
+            spaces: Vec::new(),
+            regrouping: false,
         }
     }
 
@@ -360,7 +367,8 @@ impl Rail {
         let (old_tops, new_tops) = (arranged(&before, None), arranged(&self.items, None));
         let old: HashMap<&str, usize> = indices(&before);
         let new: HashMap<&str, usize> = indices(&self.items);
-        let wait = |place: usize| STAGGER * place.min(STAGGERED) as u32;
+        let stagger = crate::widgets::motion::lasts(STAGGER);
+        let wait = |place: usize| stagger * place.min(STAGGERED) as u32;
         // The folder a server is listed in, and its place there.
         let mut folder = None;
         for (index, item) in self.items.iter().enumerate() {
@@ -415,7 +423,7 @@ impl Rail {
             .ghosts
             .iter()
             .filter(|ghost| !matches!(ghost.item.kind, Kind::Nested { .. }));
-        if came.count() > CROWD || went.count() > CROWD {
+        if !self.regrouping && (came.count() > CROWD || went.count() > CROWD) {
             self.arrivals.retain(|it| it.start.from.is_some());
             self.ghosts.clear();
         }
@@ -1221,6 +1229,72 @@ mod tests {
 
     fn nested(id: &str, last: bool) -> RailItem {
         item(id, Kind::Nested { tint: 0, last })
+    }
+
+    /// The rail lists fewer servers than the account has while Hide Servers,
+    /// Workspaces or Server Hours leave some out (x, y, z): a drag there
+    /// still gives Discord every one, in its order.
+    #[test]
+    fn a_drag_among_the_servers_listed_keeps_the_places_of_those_left_out() {
+        use backcord_core::backcord_discord::settings::{Folder, ListChange};
+        let entry = |id: &str, servers: &[&str]| Folder {
+            id: id.into(),
+            servers: servers.iter().map(|id| (*id).to_owned()).collect(),
+            ..Folder::default()
+        };
+        let whole = [
+            entry("", &["a"]),
+            entry("", &["x"]),
+            entry("folder", &["y", "b", "c"]),
+            entry("", &["z"]),
+            entry("", &["d"]),
+        ];
+        let dropped = |moved: &str, gap: usize| {
+            let items = rows();
+            let held = held_span(&items, moved).expect("listed");
+            let aim = Aim { gap, into: None };
+            let (before, _) = landing(&items, &held, aim, &|_| false).expect("a place");
+            let change = ListChange::Move {
+                moved: moved.into(),
+                before,
+            };
+            change.apply(&whole).expect("a change")
+        };
+        // d before a: x, y and z stay where they were.
+        let first = [
+            entry("", &["d"]),
+            entry("", &["a"]),
+            entry("", &["x"]),
+            entry("folder", &["y", "b", "c"]),
+            entry("", &["z"]),
+        ];
+        assert_eq!(dropped("d", 1), first);
+        // a after the last one listed.
+        let last = [
+            entry("", &["x"]),
+            entry("folder", &["y", "b", "c"]),
+            entry("", &["z"]),
+            entry("", &["d"]),
+            entry("", &["a"]),
+        ];
+        assert_eq!(dropped("a", 6), last);
+        // Into the open folder, before c, past y which isn't listed.
+        let inside = [
+            entry("", &["x"]),
+            entry("folder", &["y", "b", "a", "c"]),
+            entry("", &["z"]),
+            entry("", &["d"]),
+        ];
+        assert_eq!(dropped("a", 4), inside);
+        // The folder, whole.
+        let folder = [
+            entry("folder", &["y", "b", "c"]),
+            entry("", &["a"]),
+            entry("", &["x"]),
+            entry("", &["z"]),
+            entry("", &["d"]),
+        ];
+        assert_eq!(dropped("folder", 1), folder);
     }
 
     /// Add a server, a, an open folder with b and c, d.

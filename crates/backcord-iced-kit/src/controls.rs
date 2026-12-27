@@ -128,6 +128,7 @@ pub fn action<'a, M: Clone + 'a>(
         small: false,
         icon: None,
         lead: None,
+        exact: kind == Kind::Danger,
     }
 }
 
@@ -148,6 +149,8 @@ pub struct Action<'a, M> {
     icon: Option<iced::advanced::image::Handle>,
     /// Something before its label in its own colours, as an emoji.
     lead: Option<Element<'a, M>>,
+    /// It destroys: a press beside it doesn't press it (`widgets::near`).
+    exact: bool,
 }
 
 /// A button's ground at rest, lit and pressed, its ink at rest and lit, and
@@ -197,6 +200,12 @@ impl<'a, M: Clone> Action<'a, M> {
     pub fn small(mut self) -> Self {
         self.height = 28.0;
         self.small = true;
+        self
+    }
+
+    /// Pressed only right on it, as a destructive one is.
+    pub fn exact(mut self) -> Self {
+        self.exact = true;
         self
     }
 
@@ -282,12 +291,17 @@ impl<'a, M: Clone + 'a> From<Action<'a, M>> for Element<'a, M> {
                 ..Default::default()
             }
         });
-        keys.wrap(crate::widgets::motion::lit(
+        let shown = keys.wrap(crate::widgets::motion::lit(
             face,
             faces.ground,
             6.0,
             enabled,
-        ))
+        ));
+        if action.exact {
+            crate::widgets::near::exact(shown)
+        } else {
+            shown
+        }
     }
 }
 
@@ -826,8 +840,14 @@ impl crate::look::Look<'_> {
     ) -> Element<'a, M> {
         let words = item.label.clone().into_owned();
         let keys = (!item.disabled).then(|| press.clone());
+        let danger = item.danger;
         let row = self.menu_item(item, Light::Pointer, press);
-        key_row(words, role, self.theme.text, keys, row)
+        let row = key_row(words, role, self.theme.text, keys, row);
+        if danger {
+            crate::widgets::near::exact(row)
+        } else {
+            row
+        }
     }
 
     /// A context menu's row as Discord draws them: 32 px, 34 with an arrow,
@@ -1180,6 +1200,15 @@ impl<'a, M: Clone + 'a> From<IconButton<'a, M>> for Element<'a, M> {
         let shown = press(label.to_string(), Role::Button, theme.text, message.clone())
             .round(radius, 1.0)
             .wrap(shown);
+        // An X takes something away, unless it's said to close or dismiss.
+        let takes = matches!(face, Face::Icon(Icon::X))
+            && !label.starts_with(crate::i18n::tr("Close"))
+            && label != crate::i18n::tr("Dismiss");
+        let shown = if takes || matches!(ground, Ground::Danger(_)) {
+            crate::widgets::near::exact(shown)
+        } else {
+            shown
+        };
         if label.is_empty() || !tipped {
             return shown;
         }
@@ -1678,7 +1707,8 @@ pub fn dock_stop_button<'a, M: Clone + 'a>(
         a: alpha,
         ..theme.danger
     };
-    wide_button(face, label, (red(0.16), red(0.26)), theme, message, flame)
+    let grounds = (red(0.16), red(0.26));
+    crate::widgets::near::exact(wide_button(face, label, grounds, theme, message, flame))
 }
 
 /// The dock's wide button on its `(rest, lit)` grounds, or in its fire.
@@ -1732,6 +1762,22 @@ pub fn choices<'a, M: Clone + 'a>(
     choice_row(theme, options, current, 360.0, on_choose)
 }
 
+/// [`choices`] that can't be changed now, greyed.
+pub fn choices_off<'a, M: Clone + 'a>(
+    theme: &Theme,
+    options: &[&'a str],
+    current: usize,
+) -> Element<'a, M> {
+    let inks = ChoiceInks {
+        text: theme.muted,
+        secondary: theme.faint,
+        hover: theme.hover,
+        sunken: theme.sunken,
+        active: theme.active,
+    };
+    choice_row_of(inks, options.to_vec(), current, 360.0, Vec::new())
+}
+
 /// [`choices`] at most `widest` across, for a row of many.
 pub fn choices_within<'a, M: Clone + 'a>(
     theme: &Theme,
@@ -1757,8 +1803,19 @@ fn choice_row<'a, M: Clone + 'a>(
         sunken: theme.sunken,
         active: theme.active,
     };
-    let options = options.to_vec();
-    let picks: Vec<M> = (0..options.len()).map(on_choose).collect();
+    let picks = (0..options.len()).map(on_choose).collect();
+    choice_row_of(inks, options.to_vec(), current, widest, picks)
+}
+
+/// The row itself, each of `options` sending its own of `picks`: none, it
+/// can't be pressed.
+fn choice_row_of<'a, M: Clone + 'a>(
+    inks: ChoiceInks,
+    options: Vec<&'a str>,
+    current: usize,
+    widest: f32,
+    picks: Vec<M>,
+) -> Element<'a, M> {
     // Laid out in the room its column has, which a small or a zoomed window
     // makes narrower than `widest`.
     iced::widget::responsive(move |room| {

@@ -48,14 +48,14 @@ const CAPTION_GLYPH: u32 = 10;
 
 /// The inbox popout's width and tallest height, as Discord's.
 const INBOX_WIDTH: f32 = 600.0;
-const INBOX_MOST: f32 = 720.0;
+pub(crate) const INBOX_MOST: f32 = 720.0;
 /// The most channels the inbox shows at once.
 const INBOX_CARDS: usize = 30;
 /// The widest and tallest a message's picture shows in the inbox.
 const INBOX_PICTURE: (f32, f32) = (360.0, 220.0);
 
 /// The inbox's list, which a tab opens at its top.
-const INBOX_LIST: &str = "inbox-list";
+pub(crate) const INBOX_LIST: &str = "inbox-list";
 
 /// Where Discord's help opens.
 const HELP: &str = "https://support.discord.com";
@@ -111,6 +111,8 @@ pub enum Event {
     InboxClearAlerts,
     /// Empty Keywords.
     InboxClearKeywords,
+    /// Empty Alert History.
+    InboxClearHistory,
     /// A bookmarked message, by its room and item: shown where it is.
     InboxJump(String, String),
     /// A mention's X: read, off the list, by the message's id.
@@ -163,8 +165,9 @@ pub enum Event {
 }
 
 /// The inbox's tabs, as Discord's: For You, Unreads, Mentions, Bookmarks
-/// and Reminders, then Relationship Notifier's Friend Alerts and, while Keyword
-/// Notify is on, its Keywords.
+/// and Reminders, then Relationship Notifier's Friend Alerts, while Keyword
+/// Notify is on, its Keywords and, while Alert History is on, its History.
+/// Last, To do, while one of its four plug-ins is on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     ForYou,
@@ -175,6 +178,8 @@ pub enum Tab {
     Reminders,
     FriendAlerts,
     Keywords,
+    History,
+    ToDo,
 }
 
 /// The inbox Mentions' filters, as Discord's list offers them.
@@ -212,6 +217,8 @@ pub struct Inbox {
     pub tab: Tab,
     /// The Bookmarks' folder shown, and the new one's name.
     pub shelf: crate::bookmark_shelf::Shown,
+    /// To do's list shown, and what's being written in it.
+    pub to_do: crate::inbox_to_do::Shown,
     pub rows: Vec<InboxRow>,
     /// The messages shown, as the core had them when laid out, and each
     /// one's text, by its id.
@@ -490,12 +497,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::InboxTab(tab) => {
             if let Some(inbox) = &mut app.inbox {
                 inbox.tab = tab;
+                inbox.to_do.offset = 0.0;
             }
             inbox_sync(app);
             load_inbox(app);
+            let read = if tab == Tab::History {
+                crate::alert_extras::open_history(app)
+            } else {
+                Task::none()
+            };
             // Every tab's list is in the same place, which keeps how far
             // the last one was scrolled.
             Task::batch([
+                read,
                 app.sync(),
                 iced::widget::operation::snap_to(
                     iced::widget::Id::new(INBOX_LIST),
@@ -516,6 +530,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client
                 .dispatch(backcord_core::application::Action::ClearKeywordHits);
             app.sync()
+        }
+        Event::InboxClearHistory => {
+            crate::alert_extras::update(app, crate::alert_extras::Event::ClearHistory)
         }
         Event::InboxRead(room) => {
             app.client
@@ -709,15 +726,28 @@ pub fn choose_title_bar(app: &mut App, system: bool) -> Task<Message> {
     Task::batch([closed, opened])
 }
 
+/// The inbox open at its Unreads, whatever it showed.
+pub fn open_unreads(app: &mut App) -> Task<Message> {
+    let event = match app.inbox {
+        Some(_) => Event::InboxTab(Tab::Unreads),
+        None => Event::Inbox,
+    };
+    update(app, event)
+}
+
 /// Asks the core for the open inbox's messages, for its tab.
 fn load_inbox(app: &mut App) {
     let Some(inbox) = app
         .inbox
         .as_ref()
-        .filter(|inbox| !matches!(inbox.tab, Tab::FriendAlerts | Tab::Keywords))
+        .filter(|inbox| !matches!(inbox.tab, Tab::FriendAlerts | Tab::Keywords | Tab::History))
     else {
         return;
     };
+    if inbox.tab == Tab::ToDo {
+        crate::inbox_to_do::load(app);
+        return;
+    }
     if inbox.tab == Tab::ForYou {
         app.client
             .dispatch(backcord_core::application::Action::ForYou(
@@ -776,7 +806,12 @@ pub fn mark_top_read(app: &mut App) -> Task<Message> {
                     backcord_core::application::ForYouInput::Read(item.id.clone()),
                 )
             }),
-        Tab::Bookmarks | Tab::Reminders | Tab::FriendAlerts | Tab::Keywords => None,
+        Tab::Bookmarks
+        | Tab::Reminders
+        | Tab::FriendAlerts
+        | Tab::Keywords
+        | Tab::History
+        | Tab::ToDo => None,
     };
     let Some(action) = action else {
         return Task::none();
@@ -814,6 +849,9 @@ pub fn inbox_pictures(app: &App) -> Vec<String> {
         let hits = &app.client.state().keyword_hits;
         urls.extend(hits.iter().filter_map(|hit| hit.avatar.clone()));
     }
+    if inbox.tab == Tab::ToDo {
+        urls.extend(crate::inbox_to_do::pictures(app, inbox));
+    }
     urls
 }
 
@@ -821,6 +859,7 @@ pub fn inbox_pictures(app: &App) -> Vec<String> {
 /// those with unread messages, muted ones only for a mention, or those its
 /// mentions are in; and its messages' text laid out.
 pub fn inbox_sync(app: &mut App) {
+    crate::alert_extras::refresh(app);
     let Some(inbox) = &mut app.inbox else {
         return;
     };
@@ -858,9 +897,12 @@ pub fn inbox_sync(app: &mut App) {
         }
     };
     let feed = &state.inbox;
-    // For You, Friend Alerts and Keywords list no channels, from the
-    // core's own.
-    let alerts = matches!(inbox.tab, Tab::ForYou | Tab::FriendAlerts | Tab::Keywords);
+    // For You, Friend Alerts, Keywords, History and To do list no channels,
+    // from the core's own.
+    let alerts = matches!(
+        inbox.tab,
+        Tab::ForYou | Tab::FriendAlerts | Tab::Keywords | Tab::History | Tab::ToDo
+    );
     let saved = matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders);
     let messages: Vec<backcord_core::chat::InboxMessage> = if saved {
         state
@@ -1460,14 +1502,19 @@ pub(crate) fn inbox_tool<'a>(
 ) -> Element<'a, Message> {
     let theme = &app.theme;
     let message = Message::Bar(event);
-    let face = button(
-        container(app.look().glyph(icon, 16, theme.secondary).boxed(16.0)).center(Length::Fill),
-    )
-    .padding(0)
-    .width(32)
-    .height(32)
-    .on_press(message.clone())
-    .style(lit_style(Some(theme.wash(0.06)), theme.wash(0.12), 8.0));
+    let glyph = app.look().glyph(icon, 16, theme.secondary);
+    // The entry goes with its X.
+    let glyph = if icon == Icon::X {
+        glyph.exact()
+    } else {
+        glyph
+    };
+    let face = button(container(glyph.boxed(16.0)).center(Length::Fill))
+        .padding(0)
+        .width(32)
+        .height(32)
+        .on_press(message.clone())
+        .style(lit_style(Some(theme.wash(0.06)), theme.wash(0.12), 8.0));
     tooltip(
         key_button(label, theme.text, 8.0, Some(message), face),
         controls::tip(theme, label),
@@ -1530,6 +1577,7 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     let tool = |icon: Icon, label: &'static str, event: Event| inbox_tool(app, icon, label, event);
     let alerts = inbox.tab == Tab::FriendAlerts;
     let keywords = inbox.tab == Tab::Keywords;
+    let history = inbox.tab == Tab::History;
     let mut head = row![
         app.look().glyph(Icon::Inbox, 20, theme.text).boxed(20.0),
         text(backcord_iced_kit::i18n::tr("Inbox"))
@@ -1550,7 +1598,16 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
             backcord_iced_kit::i18n::tr("Clear keywords"),
             Event::InboxClearKeywords,
         ))
-    } else if matches!(inbox.tab, Tab::ForYou | Tab::Bookmarks | Tab::Reminders) {
+    } else if history {
+        head.push(tool(
+            Icon::Trash,
+            backcord_iced_kit::i18n::tr("Clear history"),
+            Event::InboxClearHistory,
+        ))
+    } else if matches!(
+        inbox.tab,
+        Tab::ForYou | Tab::Bookmarks | Tab::Reminders | Tab::ToDo
+    ) {
         head.push(tool(
             Icon::Refresh,
             backcord_iced_kit::i18n::tr("Refresh"),
@@ -1597,6 +1654,12 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     .padding([0, 12]);
     if app.layout.prefs.keyword_notify.unwrap_or(false) {
         tabs = tabs.push(tab(backcord_iced_kit::i18n::tr("Keywords"), Tab::Keywords));
+    }
+    if crate::alert_extras::has_history(&app.layout.prefs) {
+        tabs = tabs.push(tab(backcord_iced_kit::i18n::tr("History"), Tab::History));
+    }
+    if crate::inbox_to_do::any_on(&app.layout.prefs) {
+        tabs = tabs.push(tab(backcord_iced_kit::i18n::tr("To do"), Tab::ToDo));
     }
     // Discord's empty inbox: its header, and a tip under it.
     let caught_up = |header: &'static str, tip: &'static str| -> Element<'_, Message> {
@@ -1649,7 +1712,14 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
             .height(Length::Fill)
             .into()
     };
-    let body: Element<'_, Message> = if inbox.tab == Tab::ForYou {
+    // A narrow window's takes what there is, 8 px from both edges.
+    let width = INBOX_WIDTH.min(app.window.width - 16.0);
+    let body: Element<'_, Message> = if inbox.tab == Tab::ToDo {
+        match crate::inbox_to_do::body(app, inbox, width) {
+            Ok(list) => list,
+            Err(words) => note(words.to_owned()),
+        }
+    } else if inbox.tab == Tab::ForYou {
         let items = &app.client.state().for_you;
         if let Some(cards) = crate::inbox_for_you::cards(app) {
             scrolled(cards)
@@ -1661,6 +1731,19 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
             note(
                 backcord_iced_kit::i18n::tr(
                     "Friend requests, events and other news meant for you show up here.",
+                )
+                .to_owned(),
+            )
+        }
+    } else if history {
+        if let Some(cards) = crate::alert_extras::history(app) {
+            scrolled(cards)
+        } else if crate::alert_extras::history_loading(app) {
+            coming()
+        } else {
+            note(
+                backcord_iced_kit::i18n::tr(
+                    "The notifications you get from now on are listed here.",
                 )
                 .to_owned(),
             )
@@ -1750,8 +1833,6 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         scrolled(cards)
     };
     let (raised, line) = (theme.raised, theme.line);
-    // A narrow window's takes what there is, 8 px from both edges.
-    let width = INBOX_WIDTH.min(app.window.width - 16.0);
     let mut parts = column![head, tabs, controls::bar(theme.line, Length::Fill, 1)];
     if inbox.filters_open && inbox.tab == Tab::Mentions {
         parts = parts
@@ -1761,6 +1842,11 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     if let Some(folders) = crate::bookmark_shelf::folders(app, inbox) {
         parts = parts
             .push(folders)
+            .push(controls::bar(theme.line, Length::Fill, 1));
+    }
+    if let Some(head) = crate::inbox_to_do::head(app, inbox) {
+        parts = parts
+            .push(head)
             .push(controls::bar(theme.line, Length::Fill, 1));
     }
     let panel = container(parts.push(body))

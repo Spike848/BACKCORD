@@ -818,6 +818,7 @@ mod tests {
         let theme = crate::themes::Themes {
             custom: Vec::new(),
             chosen: None,
+            here: None,
         }
         .shown();
         let red = tinted(theme.clone(), 0xff2020);

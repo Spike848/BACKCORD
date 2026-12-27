@@ -136,6 +136,9 @@ pub fn lan_address() -> Option<IpAddr> {
 struct Latest {
     jpeg: Option<Arc<Vec<u8>>>,
     number: u64,
+    /// How many times what was offered was forgotten: a picture from before
+    /// isn't shown ([`Server::forget`]).
+    turn: u64,
 }
 
 struct Shared {
@@ -179,9 +182,16 @@ impl Shared {
 pub struct Server {
     shared: Arc<Shared>,
     port: u16,
-    /// RGBA pictures to make JPEG of, one at a time.
-    pictures: mpsc::SyncSender<(u32, u32, Vec<u8>)>,
+    /// RGBA pictures to make JPEG of, one at a time, each with the turn it
+    /// was offered in.
+    pictures: mpsc::SyncSender<(u64, u32, u32, Vec<u8>)>,
     last: Mutex<Option<Instant>>,
+    /// A picture is wanted though nobody watches, in place of those
+    /// forgotten.
+    owed: AtomicBool,
+    /// The last picture there was isn't the one shown: it came while nobody
+    /// watched, or too soon.
+    behind: AtomicBool,
 }
 
 impl Server {
@@ -199,14 +209,17 @@ impl Server {
             stop: AtomicBool::new(false),
             wrong: Mutex::default(),
         });
-        let (pictures, made) = mpsc::sync_channel::<(u32, u32, Vec<u8>)>(1);
+        let (pictures, made) = mpsc::sync_channel::<(u64, u32, u32, Vec<u8>)>(1);
         let encoder = shared.clone();
         std::thread::Builder::new()
             .name("backcord-web-share-jpeg".into())
             .spawn(move || {
-                while let Ok((width, height, rgba)) = made.recv() {
+                while let Ok((turn, width, height, rgba)) = made.recv() {
                     if let Some(jpeg) = jpeg(width, height, &rgba) {
                         let mut latest = encoder.latest();
+                        if latest.turn != turn {
+                            continue;
+                        }
                         latest.jpeg = Some(Arc::new(jpeg));
                         latest.number += 1;
                         encoder.came.notify_all();
@@ -223,6 +236,8 @@ impl Server {
             port,
             pictures,
             last: Mutex::new(None),
+            owed: AtomicBool::new(false),
+            behind: AtomicBool::new(true),
         })
     }
 
@@ -236,27 +251,68 @@ impl Server {
     }
 
     /// The size the next picture is wanted at, fitting a picture
-    /// `width` by `height`: none while nobody watches or it isn't due.
+    /// `width` by `height`: none while nobody watches or it isn't due, but
+    /// for the first after [`Server::forget`].
     pub fn wanted(&self, width: u32, height: u32) -> Option<(u32, u32)> {
-        if self.watching() == 0 || width == 0 || height == 0 {
+        // Until it's taken.
+        self.behind.store(true, Ordering::Relaxed);
+        let idle = self.watching() == 0 && !self.owed.load(Ordering::Relaxed);
+        if idle || width == 0 || height == 0 {
             return None;
         }
         let mut last = self
             .last
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let every = Duration::from_secs(1) / self.shared.config.fps.clamp(1, 30);
-        if last.is_some_and(|at| at.elapsed() < every) {
+        if last.is_some_and(|at| at.elapsed() < self.every()) {
             return None;
         }
         *last = Some(Instant::now());
         Some(fit(width, height))
     }
 
+    /// How far apart its pictures are.
+    fn every(&self) -> Duration {
+        Duration::from_secs(1) / self.shared.config.fps.clamp(1, 30)
+    }
+
+    /// Whether a picture is due that whoever watches lacks, for what gives
+    /// none by itself while nothing in it changes.
+    pub fn missing(&self) -> bool {
+        let owed = self.owed.load(Ordering::Relaxed);
+        if !owed && (self.watching() == 0 || !self.behind.load(Ordering::Relaxed)) {
+            return false;
+        }
+        let last = self
+            .last
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        last.is_none_or(|at| at.elapsed() >= self.every())
+    }
+
     /// Hands over a picture of RGBA pixels; dropped while the last is still
     /// being made into a JPEG.
     pub fn offer(&self, width: u32, height: u32, rgba: Vec<u8>) {
-        let _ = self.pictures.try_send((width, height, rgba));
+        let turn = self.shared.latest().turn;
+        if self.pictures.try_send((turn, width, height, rgba)).is_ok() {
+            self.owed.store(false, Ordering::Relaxed);
+            self.behind.store(false, Ordering::Relaxed);
+        }
+    }
+
+    /// Shows nobody any more of what was offered until now, not even one
+    /// still being made: the stream was paused or blurred.
+    pub fn forget(&self) {
+        {
+            let mut latest = self.shared.latest();
+            latest.jpeg = None;
+            latest.turn += 1;
+        }
+        *self
+            .last
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        self.owed.store(true, Ordering::Relaxed);
     }
 }
 
@@ -663,6 +719,19 @@ pub fn wanted(width: u32, height: u32) -> Option<(u32, u32)> {
     serving().as_ref()?.wanted(width, height)
 }
 
+/// Whether the share's server lacks the last picture ([`Server::missing`]).
+pub fn missing() -> bool {
+    serving().as_ref().is_some_and(Server::missing)
+}
+
+/// The share's server forgets the pictures it was given until now
+/// ([`Server::forget`]).
+pub fn forget() {
+    if let Some(server) = serving().as_ref() {
+        server.forget();
+    }
+}
+
 /// Hands the share's server a picture of RGBA pixels at the size
 /// [`wanted`] gave.
 pub fn offer(width: u32, height: u32, rgba: Vec<u8>) {
@@ -781,6 +850,7 @@ mod tests {
             .unwrap();
         assert!(missing.starts_with("HTTP/1.1 404"));
         assert_eq!(server.wanted(1920, 1080), None, "nobody watches yet");
+        assert!(!server.missing());
         let mut watchers: Vec<TcpStream> = (0..VIEWERS)
             .map(|_| get_from(port, "/s/abc123/stream"))
             .collect();
@@ -794,9 +864,13 @@ mod tests {
             .read_to_string(&mut turned)
             .unwrap();
         assert!(turned.starts_with("HTTP/1.1 503"), "{turned}");
+        // What came before they did is wanted again, and once taken no more.
+        assert!(server.missing());
         let (width, height) = server.wanted(64, 32).expect("someone watches");
         assert_eq!((width, height), (64, 32));
         server.offer(width, height, vec![200; (width * height * 4) as usize]);
+        std::thread::sleep(Duration::from_millis(1100));
+        assert!(!server.missing());
         let mut got = vec![0; 512];
         let mut read = 0;
         while read < got.len() {
@@ -813,6 +887,42 @@ mod tests {
         );
         watchers.clear();
         drop(server);
+    }
+
+    #[test]
+    fn what_was_offered_before_a_pause_is_shown_to_nobody() {
+        let server = Server::start(config("")).unwrap();
+        let port = server.port();
+        let still = || {
+            let mut got = Vec::new();
+            get_from(port, "/s/abc123/still.jpg")
+                .read_to_end(&mut got)
+                .unwrap();
+            got.starts_with(b"HTTP/1.1 200")
+        };
+        let comes = || {
+            let started = Instant::now();
+            while !still() && started.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            still()
+        };
+        server.offer(64, 32, vec![200; 64 * 32 * 4]);
+        assert!(comes());
+        server.forget();
+        assert!(!still());
+        // The still picture is taken with nobody watching, then no more is.
+        assert_eq!(server.wanted(64, 32), Some((64, 32)));
+        server.offer(64, 32, vec![20; 64 * 32 * 4]);
+        assert!(comes());
+        assert_eq!(server.wanted(64, 32), None);
+        // One offered before and only made after isn't shown.
+        server.offer(1280, 720, vec![200; 1280 * 720 * 4]);
+        server.forget();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!still());
+        assert_eq!(server.shared.latest().turn, 2);
+        assert!(server.owed.load(Ordering::Relaxed));
     }
 
     #[test]

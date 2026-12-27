@@ -503,11 +503,17 @@ impl App {
     }
 
     /// The next or last server as the rail has them: those Server Pinner
-    /// pins first, and none that Hide Servers hides.
+    /// pins first, and none that Hide Servers, Workspaces or Server Hours
+    /// leave out.
     fn step_server(&mut self, down: bool) -> Task<Message> {
         let state = self.client.state();
         let hidden = crate::rail::hidden_servers(&self.layout.prefs);
         let pinned = crate::rail::pinned_servers(&self.layout.prefs);
+        let out = crate::place_tools::Out::of(&self.layout.prefs, state);
+        let gone = |id: &String| {
+            let mut servers = state.servers.iter();
+            servers.any(|server| server.id == *id && out.leaves(state, server))
+        };
         let mut places: Vec<Option<String>> = vec![None];
         let on_top = pinned
             .iter()
@@ -520,7 +526,7 @@ impl App {
         places.extend(
             on_top
                 .chain(others)
-                .filter(|id| !hidden.contains(id))
+                .filter(|id| !hidden.contains(id) && !gone(id))
                 .map(|id| Some(id.clone())),
         );
         let here = match &state.navigation {

@@ -278,14 +278,14 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         ));
     }
     if active {
-        ends = ends.push(dock_icon(
+        ends = ends.push(crate::widgets::near::exact(dock_icon(
             ctx,
             Icon::PhoneOff,
             backcord_iced_kit::i18n::tr("Leave voice"),
             theme.secondary,
             true,
             (voice.phase != Phase::Leaving).then_some(Message::Call(Event::Leave)),
-        ));
+        )));
         top = top.push(ends);
     }
     let mut dock = column![top].spacing(12).padding(Padding {

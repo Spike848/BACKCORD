@@ -28,6 +28,10 @@ use super::{
 const PICKED_UP: f32 = 6.0;
 /// How large the one held is.
 const HELD: f32 = 1.07;
+/// How near an end of its scrolling list the held one scrolls it, and how
+/// fast, a second.
+const EDGE: f32 = 40.0;
+const EDGE_SPEED: f32 = 480.0;
 /// How long one let go waits in its gap for the new order.
 const SETTLES: Duration = Duration::from_millis(1500);
 
@@ -50,10 +54,11 @@ impl Slots {
     }
 
     /// The place nearest a tile whose corner is at `corner`, among the
-    /// first `count`.
+    /// first `count`: under their last row, that row's.
     fn nearest(self, corner: Point, count: usize) -> usize {
         let across = (corner.x / self.step.width).round().max(0.0) as usize;
         let down = ((corner.y - self.top) / self.step.height).round().max(0.0) as usize;
+        let down = down.min(count.div_ceil(self.columns).max(1) - 1);
         (down * self.columns + across.min(self.columns - 1)).min(count.saturating_sub(1))
     }
 }
@@ -89,6 +94,7 @@ pub struct Sorted<'a, M> {
     movable: usize,
     on_move: Option<Box<dyn Fn(usize, usize) -> M + 'a>>,
     on_lift: Option<Box<dyn Fn(Option<usize>) -> M + 'a>>,
+    on_edge: Option<Box<dyn Fn(f32) -> M + 'a>>,
 }
 
 impl<'a, M> Sorted<'a, M> {
@@ -114,6 +120,7 @@ impl<'a, M> Sorted<'a, M> {
             movable: 0,
             on_move: None,
             on_lift: None,
+            on_edge: None,
         }
     }
 
@@ -138,6 +145,26 @@ impl<'a, M> Sorted<'a, M> {
     pub fn on_lift(mut self, on_lift: impl Fn(Option<usize>) -> M + 'a) -> Self {
         self.on_lift = Some(Box::new(on_lift));
         self
+    }
+
+    /// In a list that scrolls across: says, each frame one is held near an
+    /// end with more past it, how far to scroll.
+    pub fn on_edge(mut self, on_edge: impl Fn(f32) -> M + 'a) -> Self {
+        self.on_edge = Some(Box::new(on_edge));
+        self
+    }
+}
+
+/// Which way a list seen through `view`, of all of `list`, scrolls across
+/// for the pointer at `x`: 0 away from its ends, or with nothing past them.
+fn edge(x: f32, view: Rectangle, list: Rectangle) -> f32 {
+    let right = view.x + view.width;
+    if x < view.x + EDGE && view.x > list.x + 0.5 {
+        -1.0
+    } else if x > right - EDGE && right < list.x + list.width - 0.5 {
+        1.0
+    } else {
+        0.0
     }
 }
 
@@ -187,6 +214,8 @@ struct State {
     spent: bool,
     /// A drag ended as the tiles changed, which its owner isn't told yet.
     lost: bool,
+    /// The last frame the held one was near an end of its list.
+    edged: Option<Instant>,
     clock: Clock,
 }
 
@@ -507,6 +536,23 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Sorted<'_, M> {
             _ => {}
         }
         if let Some(now) = now {
+            let way = match (&self.on_edge, state.lifted(), state.pointer) {
+                (Some(_), Some(_), Some(at)) => edge(at.x + corner.x, *viewport, layout.bounds()),
+                _ => 0.0,
+            };
+            let last = state.edged.take();
+            if way != 0.0
+                && let Some(on_edge) = &self.on_edge
+            {
+                state.edged = Some(now);
+                let since = last.map_or(0.0, |last| {
+                    now.saturating_duration_since(last).as_secs_f32().min(0.05)
+                });
+                if since > 0.0 {
+                    shell.publish(on_edge(way * EDGE_SPEED * since));
+                }
+                shell.request_redraw();
+            }
             let moving = state.step(self.slots, now);
             state.clock.settle(moving, shell, event);
         }
@@ -695,6 +741,69 @@ mod tests {
         let last = Point::new(120.0, 70.0);
         assert!(drag(last, first).is_empty());
         assert_eq!(drag(first, last)[1], Said::Move(0, 4));
+    }
+
+    /// Let go far under the last row, a tile goes there in the column it's
+    /// over; in one row however long, past any number of tiles.
+    #[test]
+    fn one_let_go_under_the_tiles_keeps_its_column() {
+        let at = |slots: Slots, x: f32, y: f32| slots.nearest(Point::new(x, y), 6);
+        assert_eq!(at(SLOTS, 50.0, 400.0), 4);
+        assert_eq!(at(SLOTS, 500.0, 400.0), 5);
+        let row = Slots {
+            columns: usize::MAX,
+            ..SLOTS
+        };
+        assert_eq!(at(row, 50.0, 400.0), 1);
+        assert_eq!(at(row, 5000.0, -40.0), 5);
+        assert_eq!(row.at(11), Point::new(550.0, 0.0));
+        assert_eq!(row.nearest(Point::ORIGIN, 0), 0);
+    }
+
+    /// The tiles change with one held: gone itself, or with its place
+    /// another's, the drag ends and letting go moves nothing; one after it
+    /// gone, it goes on.
+    #[test]
+    fn a_tile_gone_mid_drag_ends_it_only_when_places_change() {
+        let held = || {
+            let mut state = State::default();
+            state.take(&[10, 11, 12], &[0, 1, 2], SLOTS);
+            state.held = Some(Held {
+                key: 11,
+                from: 1,
+                grab: Vector::ZERO,
+                pressed: Point::ORIGIN,
+                over: Some(2),
+            });
+            state
+        };
+        let mut state = held();
+        state.take(&[10, 11], &[0, 1], SLOTS);
+        assert!(state.lifted().is_some() && !state.lost);
+        // One before it removed, itself removed, and all of them sent.
+        for (keys, places) in [
+            (&[11, 12][..], &[0, 1][..]),
+            (&[10, 12][..], &[0, 1][..]),
+            (&[][..], &[][..]),
+        ] {
+            let mut state = held();
+            state.take(keys, places, SLOTS);
+            assert!(state.lifted().is_none(), "{keys:?}");
+            assert!(state.lost && state.spent, "{keys:?}");
+        }
+    }
+
+    /// Held near an end of a list with more past it, it scrolls that way.
+    #[test]
+    fn one_held_at_an_end_scrolls_a_list_with_more_past_it() {
+        let list = Rectangle::new(Point::new(10.0, 0.0), Size::new(500.0, 40.0));
+        let view = |x: f32| Rectangle::new(Point::new(x, 0.0), Size::new(200.0, 40.0));
+        assert!(edge(200.0, view(10.0), list) > 0.0);
+        assert_eq!(edge(15.0, view(10.0), list), 0.0, "nothing before it");
+        assert_eq!(edge(110.0, view(10.0), list), 0.0, "away from its ends");
+        assert!(edge(115.0, view(100.0), list) < 0.0);
+        assert_eq!(edge(505.0, view(310.0), list), 0.0, "at its end");
+        assert_eq!(edge(15.0, list, list), 0.0, "all of it in view");
     }
 
     #[test]

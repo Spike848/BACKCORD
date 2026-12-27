@@ -224,7 +224,7 @@ fn removable<'a>(
         ctx.look.theme.text,
         11.0,
         enabled.then(|| message(super::Event::Board(Event::Remove(list, game.id.clone())))),
-        button(ctx.look.glyph(Icon::X, 12, Color::WHITE).boxed(22))
+        button(ctx.look.glyph(Icon::X, 12, Color::WHITE).exact().boxed(22))
             .padding(0)
             .width(22)
             .height(22)

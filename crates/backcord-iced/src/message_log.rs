@@ -371,7 +371,7 @@ fn size_text(bytes: u64) -> String {
 }
 
 /// When it was logged, as the clock shows times.
-fn when(at: u64, twelve_hour: bool) -> String {
+pub(crate) fn when(at: u64, twelve_hour: bool) -> String {
     let Some(time) = chrono::DateTime::from_timestamp_millis(at as i64) else {
         return String::new();
     };
@@ -515,6 +515,14 @@ fn entry_view<'a>(entry: &'a Entry, twelve_hour: bool, ctx: Ctx<'a>) -> Element<
     .spacing(6);
     let written = |raw: &'a str| ctx.app.written(entry.guild.as_deref(), raw);
     match &entry.edited {
+        // Changed Words, in Plugins.
+        Some(now) if crate::message_changes::marks(&ctx.layout.prefs) => {
+            parts = parts.push(crate::message_changes::logged(
+                theme,
+                &written(&entry.content),
+                &written(now),
+            ));
+        }
         Some(now) => {
             let now = written(now);
             parts = parts

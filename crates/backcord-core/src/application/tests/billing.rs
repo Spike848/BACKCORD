@@ -272,6 +272,7 @@ fn nothing_changes_offline_in_the_preview_or_while_sharing() {
         frames: Arc::new(crate::frames::Frames::create(2, 2).unwrap()),
         viewers: vec![],
         blurred: false,
+        showing: Default::default(),
     });
     tries(&mut app);
     assert!(input(&mut app, BillingInput::Address(Some("7".into()))).is_empty());

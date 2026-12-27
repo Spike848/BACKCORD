@@ -680,7 +680,10 @@ impl Application {
                     self.channel_saved(result);
                 }
             }
-            Event::OverwritesChanged { room, result } => self.overwrites_changed(room, result),
+            Event::OverwritesChanged { room, result } => {
+                self.rights_changed(&room, result.is_ok());
+                self.overwrites_changed(room, result);
+            }
             Event::OverwriteNames { room, members } => self.overwrite_names(room, members),
             Event::Removed { place, result } => self.removed(&place, result),
             Event::Left { place, result } => self.left(place, result),
@@ -706,6 +709,9 @@ impl Application {
             } => {
                 self.moves_joined(kind, jobs);
                 self.paced_done(kind, done, total, &failures, stopped);
+                if !self.paced_going() {
+                    self.jobs_over();
+                }
             }
             Event::ClosedFound {
                 hits,
@@ -836,7 +842,12 @@ impl Application {
                 server,
                 user,
                 result,
-            } => self.unbanned(server, user, result),
+            } => {
+                if result.is_ok() {
+                    self.ban_lifted(&server, &user);
+                }
+                self.unbanned(server, user, result);
+            }
             Event::AutomodDone {
                 server,
                 did,
@@ -865,7 +876,14 @@ impl Application {
                 succeeded,
                 failed,
                 why,
-            } => return self.members_bulk_done(server, action, succeeded, &failed, why),
+            } => {
+                self.bulk_changes_made(&server, &action, &failed);
+                return self.members_bulk_done(server, action, succeeded, &failed, why);
+            }
+            Event::ChangesMade { went, failed } => {
+                self.sent_away(&went);
+                self.changes_made(&went, &failed);
+            }
             Event::MembersListed {
                 server,
                 entries,
@@ -932,7 +950,12 @@ impl Application {
                 server,
                 ban,
                 banned,
-            } => self.server_ban(server, *ban, banned),
+            } => {
+                if !banned {
+                    self.ban_lifted(&server, &ban.user.id);
+                }
+                self.server_ban(server, *ban, banned);
+            }
             Event::ApplicationChanged {
                 server,
                 id,
@@ -953,6 +976,11 @@ impl Application {
                 result,
                 count,
             } => return self.role_holders(server, role, result, count),
+            Event::RoleChecked {
+                server,
+                ask,
+                result,
+            } => self.roles_checked(&server, &ask, result),
             Event::RoleMembersRefused {
                 server,
                 role,
@@ -1373,6 +1401,8 @@ impl Application {
             }
             #[cfg(feature = "discord")]
             Event::KeptShelf { number, kept } => return self.shelf_came(number, kept),
+            #[cfg(feature = "discord")]
+            Event::KeptToDo { number, kept } => return self.kept_to_do_came(number, kept),
             Event::DraftElsewhere { room, was, body } => {
                 self.draft_elsewhere(room, &was, body);
             }

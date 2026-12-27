@@ -790,6 +790,7 @@ impl Widget<Event, Theme, Renderer> for Stage<'_> {
                         _ => None,
                     };
                     (held.from, held.to, held.said) = (Some(at), at, at);
+                    crate::widgets::near::follows();
                     shell.publish(Event::Press);
                     shell.capture_event();
                     shell.request_redraw();

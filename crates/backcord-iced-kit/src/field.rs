@@ -308,14 +308,18 @@ impl Draft {
     /// at its end when it's empty: one undo step.
     pub fn replace_selecting(&self, text: &str, selected: std::ops::Range<usize>) {
         self.replace(text, selected.end);
-        if selected.is_empty() {
-            return;
+        if !selected.is_empty() {
+            self.select(selected);
         }
+    }
+
+    /// Selects `range` of the text, the caret at its end.
+    pub fn select(&self, range: std::ops::Range<usize>) {
         let mut inner = self.0.borrow_mut();
         let held = whole(&inner.editor);
         inner.editor.move_to(Cursor {
-            position: position(&held, field_emoji::inward(&held, selected.end)),
-            selection: Some(position(&held, field_emoji::inward(&held, selected.start))),
+            position: position(&held, field_emoji::inward(&held, range.end)),
+            selection: Some(position(&held, field_emoji::inward(&held, range.start))),
         });
     }
 

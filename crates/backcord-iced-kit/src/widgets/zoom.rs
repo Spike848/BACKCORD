@@ -10,6 +10,7 @@ use iced::{
         layout, mouse, renderer,
         widget::{Tree, tree},
     },
+    touch,
 };
 
 use super::Renderer;
@@ -140,6 +141,10 @@ impl<M> Widget<M, Theme, Renderer> for Zoomed<'_, M> {
         let state = tree.state.downcast_mut::<State>();
         let bounds = layout.bounds();
         let from_middle = |at: Point| at - bounds.center();
+        // A finger is held back by `near` until it drags.
+        if matches!(event, iced::Event::Touch(_)) && !super::near::fingers() {
+            return;
+        }
         match event {
             iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let Some(at) = cursor.position_over(bounds) else {
@@ -154,8 +159,10 @@ impl<M> Widget<M, Theme, Renderer> for Zoomed<'_, M> {
                     shell.capture_event();
                 }
             }
-            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | iced::Event::Touch(touch::Event::FingerPressed { .. }) => {
                 if let Some(at) = cursor.position_over(bounds) {
+                    super::near::follows();
                     state.pressed = Some(at);
                     state.dragged = false;
                     state.moved = Vector::ZERO;
@@ -163,7 +170,8 @@ impl<M> Widget<M, Theme, Renderer> for Zoomed<'_, M> {
                     shell.capture_event();
                 }
             }
-            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. })
+            | iced::Event::Touch(touch::Event::FingerMoved { .. }) => {
                 // In the space the press was taken in, not the window's.
                 let (Some(from), Some(position)) = (state.pressed, cursor.land().position()) else {
                     return;
@@ -181,7 +189,10 @@ impl<M> Widget<M, Theme, Renderer> for Zoomed<'_, M> {
                     }
                 }
             }
-            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | iced::Event::Touch(
+                touch::Event::FingerLifted { .. } | touch::Event::FingerLost { .. },
+            ) => {
                 let Some(from) = state.pressed.take() else {
                     return;
                 };

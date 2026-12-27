@@ -440,7 +440,7 @@ pub fn height(app: &App) -> f32 {
 
 /// How tall the tiles are in `room`: all of it without an audience, none
 /// while nobody speaks, and else about half, more while the audience leaves
-/// some, or one of them is large.
+/// some, or one of them is large, or streams are side by side.
 pub fn tiles_tall(app: &App, room: f32) -> f32 {
     if !crowd(app) {
         return room;
@@ -448,7 +448,8 @@ pub fn tiles_tall(app: &App, room: f32) -> f32 {
     if crate::call::stage::staged(app).slots().is_empty() {
         return 0.0;
     }
-    let least = if app.call.focus.is_some() { 0.6 } else { 0.45 };
+    let large = app.call.focus.is_some() || crate::call::stage::side::shown(app);
+    let least = if large { 0.6 } else { 0.45 };
     (room - audience_tall(app)).clamp(room * least, room * 0.6)
 }
 

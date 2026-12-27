@@ -310,6 +310,23 @@ asks the gateway for. It saves with:
   the member's roles, and refuses, "BACKCORD doesn't know that member's
   roles yet. Try again.", if it still doesn't know them.
 
+### Who loses what
+
+BACKCORD's own: before a role's permissions are saved (over the Permissions
+tab, once the draft differs), before Delete Role and Remove member, and in
+Members' Edit Roles, "Who loses what" says what the change does. For each
+permission: who loses it, who gains it, and who keeps it through another role,
+named. Then the channels that stop or start showing to someone with only that
+role, or to any of the members picked. It never holds a save back and sends
+no change. It uses the same `Server::explain` as Permissions Viewer
+(`backcord_discord::role_check`), off the window's thread.
+
+Discord is asked only on the click: `member-ids` above, which lists at most
+100, then the gateway for the roles of those not known yet. Past 100 the panel
+says how many of how many it checked; @everyone's holders aren't listed, so
+only the role itself is looked at. A role changed by someone else meanwhile
+offers to check again.
+
 ### View Server As Role
 
 A role's More menu has View Server As Role (`RoleInput::ViewAs`), for
@@ -591,6 +608,42 @@ with the same `target_id` on every request, until Show Everyone there. When
 something didn't come, Try Again asks for it all anew. Passed Verification Level isn't
 shown, as Discord tells nobody but the member whether their email or phone
 is verified, nor is the media count.
+
+### Undoing moderation
+
+"Undo Moderation Actions" (Plugins, off by default;
+`application/mod_undo.rs`, `mod_undo.rs` in the window) is BACKCORD's own.
+Once Discord took a change this account made in BACKCORD, a bar at the
+window's foot names it for ten seconds with Undo, and the server's menu has
+Undo for the last one there. The changes of one action, as those to everyone
+picked, are undone together, but for those Discord refused.
+
+| Done | Undo sends |
+| --- | --- |
+| A nickname changed | the one before, if BACKCORD knew the member |
+| A role given or taken | the opposite; nothing if they already had it so |
+| A timeout given | the end of the one before if still ahead, else none |
+| A timeout ended | that timeout's end again |
+| Server mute or deafen | the opposite, while they're in voice |
+| Moved in voice | back to the channel they were in |
+| Banned | the ban lifted: they join again themselves, and neither their roles nor the messages deleted come back |
+| A channel's permissions changed or copied | all its overwrites as they were |
+
+A kick, a prune and a disconnect can't be undone, so they don't show. Before
+it sends anything it looks at each member and channel again: one that's
+neither as the change left it nor as it was before has been changed since, and
+stays; so does one this account may no longer change. The notice says why. A
+channel is looked at once more as its turn comes. A ban is noted only for a
+member BACKCORD knows and forgotten once anyone lifts it; before lifting it
+`GET /guilds/{id}/bans/{user}` must give the same reason and, with View Audit
+Log, the audit log's last ban of theirs (`action_type=22`) this account.
+Without View Audit Log only the reason tells. Roles given to someone whose
+roles BACKCORD doesn't know aren't kept.
+What goes back goes as a paced job, at the pace of bulk actions; what a
+stopped or refused undo didn't put back stays in the menu. What other
+moderators do, what's done in other apps and what the voice plug-ins do by
+themselves isn't kept. The last 20 are kept in memory only, each for the
+account that did it.
 
 ## Member Applications
 
@@ -1300,6 +1353,23 @@ Permissions is Discord's Channel Permissions page:
 - **Denying yourself.** A change after which this account couldn't do
   that in the channel is refused with Discord's "Pretty sure you don't
   want to do this".
+- **Copy to Other Channels** (BACKCORD's own;
+  `channel_settings/copy.rs`). It lists the server's channels this account
+  sees, by category, each ticked alone or with its whole category, and
+  copies the channel's overwrites to them: Add to Theirs changes only the
+  roles and members ticked, Exactly the Same replaces all they had. Each
+  channel says first what would change: how many roles or members, whether
+  it becomes private or opens to everyone (as someone without any role
+  would see it, before and after), and whether it no longer follows its
+  category. A channel can't be ticked where this account may not change
+  permissions, where the copy would change a permission it doesn't hold, or
+  where it would shut this account out, by its real permissions even with
+  Better God Mode on. It waits for the draft to be saved
+  first. The channels change as a paced job, one `PATCH /channels/{id}` with
+  `permission_overwrites` each, 500 to 750 ms apart; one that is the same
+  already gets no request. Each is worked out from the overwrites Discord
+  last told of as its turn comes. The page and the banner say how far it
+  is, with Stop; the notice after says which reasons held any back.
 
 Saving sends each changed overwrite with `PUT
 /channels/{id}/permissions/{overwrite}`, `{id, type, allow, deny}`, type

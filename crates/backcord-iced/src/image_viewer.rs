@@ -1009,6 +1009,7 @@ pub(crate) fn media_menu(app: &mut App, item: String, index: usize, video: bool)
     crate::reply_extras::media_row(app, &mut rows, &item, index);
     crate::outside_services::ocr_row(&app.layout.prefs, &mut rows, index, video);
     crate::image_compare::rows(app, &mut rows, &item, index, video);
+    crate::picker::gif_tags::media_row(app, &mut rows, &item, index);
     // A picture a click uncovered goes back under its cover.
     if !video
         && app.client.state().viewer.is_none()

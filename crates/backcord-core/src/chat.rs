@@ -70,6 +70,8 @@ pub use backcord_discord::insights::{
     Table as InsightsTable,
 };
 
+pub use backcord_discord::role_check::{Changed as RoleChanged, RoleCheck, RoleCheckAsk};
+
 pub use backcord_discord::app_store::{AppSku, Kind as AppSkuKind, Price as AppSkuPrice};
 
 /// What buying from an app's store, through a premium button, asks
@@ -967,6 +969,9 @@ pub enum DiscordCommand {
     /// Reads the bookmarks' folders and Pin for Me's messages from it;
     /// [`Event::KeptShelf`] follows, with the same number.
     KeptShelf(u64),
+    /// Reads the saved searches and the inbox's To do from it;
+    /// [`Event::KeptToDo`] follows, with the same number.
+    KeptToDo(u64),
     /// Bookmarks the message `item` of `room`, or with `due_at` (Unix
     /// milliseconds) sets its reminder, or takes either away;
     /// [`Event::Bookmarked`] follows.
@@ -1092,6 +1097,9 @@ pub enum DiscordCommand {
         query: String,
         offset: u32,
     },
+    /// Stops the media wall's search on its way: the wall closed, or shows
+    /// another kind or person. No event follows.
+    StopMediaWall,
     /// Search on This PC: look for the same among the messages kept on disk
     /// of these `rooms` of the place, the ones that may show. It asks
     /// Discord nothing; [`Event::FoundKept`] follows, unless another such

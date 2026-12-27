@@ -9,6 +9,23 @@ use super::*;
 use crate::chat::{FavoriteGif, Gif, GifCategory};
 use crate::image_extras::GifProvider;
 
+/// `url` without the signature Discord gives an attached file's address for a
+/// while: what tells one GIF from another.
+pub fn gif_key(url: &str) -> String {
+    #[cfg(feature = "discord")]
+    let key = crate::discord_text::favorite_key(url);
+    #[cfg(not(feature = "discord"))]
+    let key = url.to_owned();
+    key
+}
+
+/// Whether `url` is the GIF with this [`gif_key`]. Asked of every favourite
+/// for each star drawn, so an address is only taken apart when it's as long.
+fn is_gif(url: &str, key: &str) -> bool {
+    let page = key.split('?').next().unwrap_or(key);
+    url == key || url.starts_with(page) && url.contains('?') && gif_key(url) == key
+}
+
 /// GIF Transfer's file of the favourite GIFs: a JSON list of each one's
 /// page, picture and size, which [`read_favorite_gifs_file`] reads back,
 /// in this account or another.
@@ -176,6 +193,12 @@ impl AppState {
     /// has the filter's letters when there is one, as Discord's client
     /// filters them.
     pub fn shown_favorite_gifs(&self) -> Vec<&FavoriteGif> {
+        self.tagged_favorite_gifs(&[])
+    }
+
+    /// The same, and those with one of the `tags` (GIF Collections': each a
+    /// name and its GIFs' addresses) whose name has the filter's letters.
+    pub fn tagged_favorite_gifs(&self, tags: &[(String, Vec<String>)]) -> Vec<&FavoriteGif> {
         let squash = |text: &str| -> String {
             text.chars()
                 .filter(|c| !matches!(c, '-' | '_' | ' '))
@@ -183,21 +206,33 @@ impl AppState {
                 .collect()
         };
         let filter = squash(&self.gifs.query);
+        let named: std::collections::HashSet<String> = tags
+            .iter()
+            .filter(|(name, _)| !filter.is_empty() && squash(name).contains(&filter))
+            .flat_map(|(_, urls)| urls.iter().map(|url| gif_key(url)))
+            .collect();
         let mut favorites: Vec<&FavoriteGif> = self
             .favorite_gifs
             .iter()
             .flatten()
-            .filter(|favorite| filter.is_empty() || squash(&favorite.url).contains(&filter))
+            .filter(|favorite| {
+                filter.is_empty()
+                    || squash(&favorite.url).contains(&filter)
+                    || !named.is_empty() && named.contains(&gif_key(&favorite.url))
+            })
             .collect();
         favorites.sort_by_key(|favorite| std::cmp::Reverse(favorite.order));
         favorites
     }
 
+    /// Whether the GIF at `url` is a favourite, its address signed again or
+    /// not.
     pub fn is_favorite_gif(&self, url: &str) -> bool {
+        let key = gif_key(url);
         self.favorite_gifs
             .iter()
             .flatten()
-            .any(|favorite| favorite.url == url)
+            .any(|favorite| is_gif(&favorite.url, &key))
     }
 
     /// The GIF picker is offered: in a Discord room this account can write in.
@@ -547,7 +582,15 @@ impl Application {
         self.star_gif(gif)
     }
 
-    /// The same for a message's GIF, by item and attachment.
+    /// Adds `gif` to the favourites, unless it's one.
+    pub(super) fn keep_favorite_gif(&mut self, gif: Gif) -> Vec<Effect> {
+        if self.state.is_favorite_gif(&gif.url) {
+            return vec![];
+        }
+        self.star_gif(gif)
+    }
+
+    /// Adds a message's GIF, by item and attachment, or takes it out.
     pub(super) fn favorite_message_gif(&mut self, item: String, index: usize) -> Vec<Effect> {
         let Some(gif) = self
             .state
@@ -757,28 +800,44 @@ impl Application {
 
 /// Adds `gif` to `favorites`, or takes it out; whether that changed them.
 fn star(favorites: &mut Vec<FavoriteGif>, gif: &Gif, add: bool) -> bool {
-    match (
-        favorites
-            .iter()
-            .position(|favorite| favorite.url == gif.url),
-        add,
-    ) {
-        (None, true) => {
-            let added = FavoriteGif::of(gif, favorites);
-            favorites.push(added);
-            true
-        }
-        (Some(at), false) => {
-            favorites.remove(at);
-            true
-        }
-        _ => false,
+    let key = gif_key(&gif.url);
+    let before = favorites.len();
+    if !add {
+        // Kept twice, under two signatures, both go.
+        favorites.retain(|favorite| !is_gif(&favorite.url, &key));
+    } else if !favorites.iter().any(|kept| is_gif(&kept.url, &key)) {
+        let added = FavoriteGif::of(gif, favorites);
+        favorites.push(added);
     }
+    favorites.len() != before
 }
 
 #[cfg(test)]
 mod transfer_tests {
     use super::*;
+
+    #[test]
+    #[cfg(feature = "discord")]
+    fn a_file_signed_again_is_the_same_favourite() {
+        let signed = |signature: &str| Gif {
+            url: format!("https://cdn.discordapp.com/attachments/1/2/a.gif{signature}"),
+            src: "https://media.discordapp.net/a.gif".into(),
+            ..Gif::default()
+        };
+        let mut favorites = Vec::new();
+        assert!(star(&mut favorites, &signed("?ex=1&is=2&hm=3"), true));
+        assert!(!star(&mut favorites, &signed("?ex=7&is=8&hm=9"), true));
+        assert!(!star(&mut favorites, &signed(""), true));
+        assert!(
+            !star(&mut favorites, &signed("?width=40"), false),
+            "another"
+        );
+        // Kept twice before, both go with one star.
+        let twice = FavoriteGif::of(&signed("?ex=4&is=5&hm=6"), &favorites);
+        favorites.push(twice);
+        assert!(star(&mut favorites, &signed("?ex=7&is=8&hm=9"), false));
+        assert!(favorites.is_empty());
+    }
 
     #[test]
     fn gif_transfer_writes_the_favourites_and_reads_them_back() {

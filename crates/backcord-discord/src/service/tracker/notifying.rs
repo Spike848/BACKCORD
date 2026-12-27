@@ -17,9 +17,12 @@ impl Tracker {
     /// without the mentions Anti Ping takes away, and One Ping per DM holds
     /// back a DM's messages while it's unread. A keyword of Keyword Notify
     /// notifies as a mention, and is told even when nothing notifies, for
-    /// its list. One sent with `@silent` notifies nobody, but still counts
-    /// as unread.
+    /// its list. What Mute Topics mutes ([`crate::quiet_topics`]) notifies only
+    /// for someone watched or a keyword, and One Ping per DM waits for the
+    /// first it doesn't mute. One sent with `@silent` notifies nobody, but
+    /// still counts as unread.
     pub(in crate::service) fn verdict(&self, message: &Value) -> Verdict {
+        crate::quiet_topics::saw(message);
         let rules = crate::notify_rules::current();
         let channel = message["channel_id"].as_str().unwrap_or_default();
         let guild = message["guild_id"].as_str();
@@ -86,9 +89,24 @@ impl Tracker {
                         .into_iter()
                         .flatten()
                         .any(|user| user["id"] == self.me.as_str());
-                    let unread = self.unreads.private_marks(channel).1;
+                    let (_, unread, _, read) = self.unreads.private_marks(channel);
+                    let unread = unread && !crate::quiet_topics::all_quieted(channel, read);
                     rules.holds_back(author, private.group, unread, mentioned)
                 });
+        let called = !ping_quieted
+            && guild.is_some_and(|guild| {
+                self.unreads
+                    .calls_on(guild, message, self.my_roles.get(guild))
+            });
+        let quieted = notify
+            && !keyword
+            && !rules.watched(author)
+            && crate::quiet_topics::quiets(message, &self.me, place, called);
+        if notify && guild.is_none() {
+            let (_, unread, _, read) = self.unreads.private_marks(channel);
+            crate::quiet_topics::told(channel, quieted, read, unread);
+        }
+        let notify = notify && !quieted;
         Verdict {
             notify,
             keyword,
@@ -421,6 +439,135 @@ mod tests {
         let own = tracker.verdict(&said(402, "11", "1", false, "deploy"));
         assert!(own.keyword && !own.notify);
         set(NotifyRules::default());
+    }
+
+    /// Mute Topics: quiet but for someone watched, a keyword and one's name,
+    /// with one's own replies followed too.
+    #[test]
+    fn a_muted_topic_notifies_of_nothing_but_what_was_asked_for() {
+        use crate::notify_rules::{Keywords, NotifyRules, set};
+        use crate::quiet_topics::{self, Conversation, QuietTopics};
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [],
+            "private_channels": [{"id": "20", "type": 1, "recipient_ids": ["2"]}],
+        });
+        let tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let said = |id: u64, author: &str, of: u64, content: &str| {
+            json!({"id": id.to_string(), "channel_id": "20", "type": 19,
+                "author": {"id": author}, "content": content, "mentions": [],
+                "message_reference": {"message_id": of.to_string()}})
+        };
+        assert!(tracker.notifies(&said(201, "2", 200, "yes")));
+        quiet_topics::set(QuietTopics {
+            conversations: vec![Conversation {
+                channel: 20,
+                root: 200,
+                until: crate::service::now_ms() + 3_600_000,
+            }],
+            ..QuietTopics::default()
+        });
+        assert!(!tracker.notifies(&said(201, "2", 200, "yes")));
+        assert!(!tracker.notifies(&said(202, "1", 201, "no")), "its own");
+        assert!(!tracker.notifies(&said(203, "2", 202, "why?")), "under it");
+        assert!(tracker.notifies(&said(204, "2", 203, "<@1> why?")));
+        assert!(tracker.notifies(&said(205, "2", 150, "lunch?")));
+        set(NotifyRules {
+            keywords: Some(Keywords::new("deploy", "", false).0),
+            ..NotifyRules::default()
+        });
+        assert!(tracker.notifies(&said(206, "2", 203, "deploy")));
+        set(NotifyRules {
+            watched: vec!["2".into()],
+            ..NotifyRules::default()
+        });
+        assert!(tracker.notifies(&said(207, "2", 203, "so")));
+        set(NotifyRules::default());
+        quiet_topics::set(QuietTopics::default());
+    }
+
+    /// One Ping per DM tells of the first message Mute Topics doesn't mute,
+    /// though those it did left the DM unread; then holds back the next.
+    #[test]
+    fn one_ping_waits_for_the_first_message_not_muted() {
+        use crate::notify_rules::{Keywords, NotifyRules, OnePing, set};
+        use crate::quiet_topics::{self, QuietTopics};
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [],
+            "private_channels": [
+                {"id": "20", "type": 1, "recipient_ids": ["2"], "last_message_id": "100"},
+            ],
+            "read_state": {"entries": [
+                {"id": "20", "last_message_id": "100", "mention_count": 0},
+            ], "partial": false},
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let mut comes = |id: u64, content: &str| {
+            let message = json!({"id": id.to_string(), "channel_id": "20", "type": 0,
+                "author": {"id": "2"}, "content": content, "mentions": []});
+            let notifies = tracker.notifies(&message);
+            tracker.apply(&Event::MessageCreate, &message);
+            notifies
+        };
+        set(NotifyRules {
+            one_ping: Some(OnePing {
+                dms: true,
+                groups: true,
+                mentions: false,
+                excluded: vec![],
+            }),
+            ..NotifyRules::default()
+        });
+        let muted = || QuietTopics {
+            words: vec![(20, Keywords::new("football", "", false).0)],
+            ..QuietTopics::default()
+        };
+        quiet_topics::set(muted());
+        assert!(!comes(101, "football"));
+        assert!(!comes(102, "football again"));
+        assert!(comes(103, "are you there?"), "the one ping");
+        assert!(!comes(104, "hello?"), "held back");
+        assert!(!comes(105, "football"));
+        assert!(!comes(106, "hello?"), "it was told of before");
+        quiet_topics::set(QuietTopics::default());
+        set(NotifyRules::default());
+    }
+
+    /// A role's ping and @everyone notify over what's muted, unless the
+    /// server's settings suppress them.
+    #[test]
+    fn a_role_and_everyone_are_told_of_over_a_muted_topic() {
+        use crate::notify_rules::Keywords;
+        use crate::quiet_topics::{self, QuietTopics};
+        for suppressed in [false, true] {
+            let ready = json!({
+                "user": {"id": "1", "username": "me"},
+                "guilds": [{"id": "10", "properties": {"name": "Test"}, "channels": [
+                    {"id": "11", "name": "general", "type": 0, "position": 0},
+                ]}],
+                "user_guild_settings": {"entries": [
+                    {"guild_id": "10", "muted": false, "message_notifications": 0,
+                        "suppress_everyone": suppressed, "suppress_roles": suppressed,
+                        "channel_overrides": []},
+                ]},
+            });
+            let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+            tracker.my_roles.insert("10".into(), vec!["7".into()]);
+            let said = |everyone: bool, role: &str| {
+                json!({"id": "200", "channel_id": "11", "guild_id": "10", "type": 0,
+                    "author": {"id": "2"}, "content": "football", "mentions": [],
+                    "mention_everyone": everyone, "mention_roles": [role]})
+            };
+            quiet_topics::set(QuietTopics {
+                words: vec![(11, Keywords::new("football", "", false).0)],
+                ..QuietTopics::default()
+            });
+            assert!(!tracker.notifies(&said(false, "8")), "another's role");
+            assert_eq!(tracker.notifies(&said(false, "7")), !suppressed);
+            assert_eq!(tracker.notifies(&said(true, "8")), !suppressed);
+        }
+        quiet_topics::set(QuietTopics::default());
     }
 
     #[test]

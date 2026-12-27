@@ -17,7 +17,14 @@ use backcord_core::{
     network::Network,
 };
 
-use crate::{controls::count_badge, looks::Status, markdown::Body, pictures::Icon};
+use crate::{
+    controls::count_badge,
+    looks::Status,
+    markdown::Body,
+    own_order::Placed,
+    pictures::Icon,
+    quiet_chats::{self, Quiet},
+};
 
 use super::{GAP, HEADING, NAV_ROW, PERSON, STATUS, dm_tall, lead::BoostGoal, room_tall};
 
@@ -104,6 +111,9 @@ pub struct Room {
     pub ghost: bool,
     /// Streaks: the days in a row both wrote in a DM, from two.
     pub streak: Option<u32>,
+    /// My Channel Order, while arranging: the server's category of a
+    /// channel listed under another; empty for none.
+    pub home: String,
 }
 
 /// What the plugins add to the rows, as their settings say.
@@ -124,6 +134,8 @@ pub struct Extras {
     pub clean_names: bool,
     pub cleaner_groups: bool,
     pub no_pending: bool,
+    /// All Events' row among the DM list's screens.
+    pub all_events: bool,
     /// Ghosted.
     pub ghosted: bool,
     /// Muted Badges' choices (`view_extras.rs`).
@@ -143,6 +155,7 @@ impl Extras {
             clean_names: Tweak::CleanChannelNames.on(prefs),
             cleaner_groups: Tweak::CleanerChannelGroups.on(prefs),
             no_pending: Tweak::NoPendingCount.on(prefs),
+            all_events: prefs.tweaks.get("all_events") == Some(&true),
             ghosted: prefs.ghosted.unwrap_or(false),
             muted: crate::view_extras::MutedBadges::of(prefs),
         }
@@ -150,7 +163,7 @@ impl Extras {
 
     /// A channel's or category's name as shown, cleaned with Clean Channel
     /// Names.
-    fn shown_name(self, name: String) -> String {
+    pub(super) fn shown_name(self, name: String) -> String {
         if self.clean_names {
             crate::settings::clean_name(&name)
         } else {
@@ -288,6 +301,8 @@ pub enum SideRow {
         requests: bool,
         shop: bool,
         apps: bool,
+        /// All Events' row, while it's on, and whether its page is open.
+        events: Option<bool>,
         badge: String,
     },
     /// "Direct Messages", with its buttons.
@@ -393,8 +408,19 @@ impl SideRow {
     /// The row's height, its gap after included.
     pub fn height(&self) -> f32 {
         GAP + match self {
-            SideRow::Screens { .. } => {
-                9.0 + NAV_ROW + GAP + NAV_ROW + GAP + NAV_ROW + GAP + NAV_ROW + GAP + NAV_ROW + 6.0
+            SideRow::Screens { events, .. } => {
+                let more = if events.is_some() { GAP + NAV_ROW } else { 0.0 };
+                9.0 + NAV_ROW
+                    + GAP
+                    + NAV_ROW
+                    + GAP
+                    + NAV_ROW
+                    + GAP
+                    + NAV_ROW
+                    + GAP
+                    + NAV_ROW
+                    + more
+                    + 6.0
             }
             SideRow::DmHeading => 40.0,
             SideRow::Banner => super::BANNER - GAP,
@@ -572,7 +598,7 @@ pub fn channel_name(name: &str) -> String {
 }
 
 /// A category's name as shown, with a word for one Discord obfuscates.
-fn category_name(name: &str) -> String {
+pub(crate) fn category_name(name: &str) -> String {
     if name == OBFUSCATED {
         backcord_iced_kit::i18n::tr("Hidden category").to_owned()
     } else {
@@ -621,10 +647,12 @@ pub fn room_icon(room: &ChatRoom) -> Icon {
 /// `collapsed` says, a channel's threads after it. `filter` keeps the
 /// conversations whose names hold it. `sets_status` is the voice channel
 /// whose status this account may set from its row
-/// (`Application::voice_status_offered`).
+/// (`Application::voice_status_offered`). `own` is the order of one's own the
+/// server's channels go in, whose `categories` those are too, and `quiet`
+/// the folder of muted and quiet DMs.
 pub fn sidebar(
     state: &AppState,
-    categories: &[ListedCategory],
+    (categories, own, quiet): (&[ListedCategory], Option<&Placed<'_>>, Option<&Quiet>),
     collapsed: &HashMap<String, BTreeSet<String>>,
     filter: &str,
     dark: bool,
@@ -656,6 +684,16 @@ pub fn sidebar(
             backcord_core::name_search::holds(&folded, &wanted)
         })
         .collect();
+    // The DMs that go in the folder of muted and quiet ones.
+    let hushed: std::collections::HashSet<&str> = match quiet {
+        Some(quiet) if direct => scoped
+            .iter()
+            .filter(|room| quiet.holds(state, room))
+            .map(|room| room.id.as_str())
+            .collect(),
+        _ => Default::default(),
+    };
+    let is_quiet = |room: &ChatRoom| hushed.contains(room.id.as_str());
     // A forum's row counts its posts that are unread, and its badge the
     // mentions in them, as Discord's does. Only the row: the server's badge
     // counts each post already.
@@ -698,6 +736,9 @@ pub fn sidebar(
                 requests: state.dm_screen == Some(DmScreen::Requests),
                 shop: state.dm_screen == Some(DmScreen::Shop),
                 apps: state.dm_screen == Some(DmScreen::Apps),
+                events: extras
+                    .all_events
+                    .then_some(state.dm_screen == Some(DmScreen::Events)),
                 badge: if extras.no_pending {
                     String::new()
                 } else {
@@ -717,7 +758,11 @@ pub fn sidebar(
         });
         // Pinned DMs come first, in the order they were pinned, then each
         // folder's in its order, then the rest.
-        listed.sort_by_cached_key(|room| dm_place(state, &room.id));
+        // and those of the folder of quiet ones last.
+        listed.sort_by_cached_key(|room| (dm_place(state, &room.id), is_quiet(room)));
+    }
+    if let Some(own) = own {
+        own.sort(&mut listed);
     }
     // Each DM folder's count, unread mark and mentions, of the DMs listed.
     let mut folders: HashMap<&str, (usize, bool, u64)> = HashMap::new();
@@ -733,6 +778,7 @@ pub fn sidebar(
     }
     // The DM folder the rows now come under.
     let mut in_folder: Option<&str> = None;
+    let quiet_open = quiet.is_some_and(|quiet| quiet.open) || !query.is_empty();
     let server = match &state.navigation {
         Navigation::Server(id) => state.servers.iter().find(|server| &server.id == id),
         Navigation::DirectMessages | Navigation::Favorites => None,
@@ -809,13 +855,13 @@ pub fn sidebar(
         }
         if !direct && index >= in_top {
             let heading = if room.capabilities.categories {
-                let this = (room.category_id.as_deref(), room.category.as_str());
-                (category.replace(this) != Some(this) && !room.category.is_empty()).then(|| {
-                    let by = room.category_id.as_deref().unwrap_or(&room.category);
-                    (
-                        extras.shown_name(category_name(&room.category)),
-                        by.to_owned(),
-                    )
+                let this = own.map_or(
+                    (room.category_id.as_deref(), room.category.as_str()),
+                    |own| own.category(room),
+                );
+                (category.replace(this) != Some(this) && !this.1.is_empty()).then(|| {
+                    let by = this.0.unwrap_or(this.1);
+                    (extras.shown_name(category_name(this.1)), by.to_owned())
                 })
             } else if room.voice && !listed_voice {
                 listed_voice = true;
@@ -860,9 +906,23 @@ pub fn sidebar(
         // A DM folder's heading over its DMs, which a folded one hides but
         // for the open one, and for those a search finds.
         let folder = direct.then(|| state.dm_folder_of(&room.id)).flatten();
-        if direct && folder.map(|folder| folder.id.as_str()) != in_folder {
-            in_folder = folder.map(|folder| folder.id.as_str());
-            if let Some(folder) = folder {
+        let hushed = is_quiet(room);
+        let folder_id = folder
+            .map(|folder| folder.id.as_str())
+            .or(hushed.then_some(quiet_chats::FOLDER));
+        if direct && folder_id != in_folder {
+            in_folder = folder_id;
+            if hushed {
+                let held = || listed.iter().filter(|room| is_quiet(room));
+                rows.push(SideRow::DmFolder {
+                    id: quiet_chats::FOLDER.to_owned(),
+                    name: backcord_iced_kit::i18n::tr("Muted and quiet").to_owned(),
+                    count: held().count(),
+                    collapsed: !quiet_open,
+                    unread: held().any(|room| room.unread > 0 && !room.muted),
+                    badge: count_badge(held().map(|room| room.mentions).sum()),
+                });
+            } else if let Some(folder) = folder {
                 let (count, unread, mentions) =
                     folders.get(folder.id.as_str()).copied().unwrap_or_default();
                 rows.push(SideRow::DmFolder {
@@ -876,6 +936,9 @@ pub fn sidebar(
             }
         }
         if folder.is_some_and(|folder| folder.collapsed) && query.is_empty() && !selected {
+            continue;
+        }
+        if hushed && !quiet_open && !selected {
             continue;
         }
         // Under a folded category only the open channel, unread ones, those
@@ -898,7 +961,7 @@ pub fn sidebar(
             continue;
         }
         rows.push(SideRow::Room(Box::new(Room {
-            folder: folder.map(|folder| folder.id.clone()),
+            folder: folder_id.map(str::to_owned),
             ..room_row(state, room, &made)
         })));
     }
@@ -1148,7 +1211,10 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
             && room
                 .preview
                 .as_deref()
-                .is_some_and(|preview| !preview.own && !said(preview).is_empty()),
+                .is_some_and(|preview| !preview.own && !said(preview).is_empty())
+            // Nor one said to need no reply, in the inbox's To do.
+            && !state.needs_no_reply(room),
+        home: String::new(),
         streak: room
             .person
             .as_deref()

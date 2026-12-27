@@ -645,14 +645,18 @@ fn heading<'a>(app: &App, title: &'static str) -> Element<'a, Message> {
 /// The memory table's title.
 const MEMORY: &str = "Where the memory is";
 
+/// What a row of the memory table is called; the renderer's labels are among
+/// them, and stay as they are.
+fn memory_name(row: &backcord_core::held::Row) -> String {
+    backcord_iced_kit::i18n::t(row.name.to_string())
+}
+
 /// Where the memory is ([`crate::memory_table`]): its heading and rows, those
 /// whose bytes are in another row too in the muted ink.
 fn memory_page(app: &App) -> Vec<Element<'_, Message>> {
     let theme = &app.theme;
     let tools = &app.devtools;
     let tr = backcord_iced_kit::i18n::tr;
-    // The renderer's labels are among the names, and stay as they are.
-    let named = |row: &backcord_core::held::Row| backcord_iced_kit::i18n::t(row.name.to_string());
     let whole = found(&tools.search, &[MEMORY, tr(MEMORY)]);
     let rows: Vec<_> = tools
         .memory
@@ -662,7 +666,7 @@ fn memory_page(app: &App) -> Vec<Element<'_, Message>> {
             whole
                 || found(
                     &tools.search,
-                    &[row.area, tr(row.area), &row.name, &named(row)],
+                    &[row.area, tr(row.area), &row.name, &memory_name(row)],
                 )
         })
         .collect();
@@ -673,7 +677,18 @@ fn memory_page(app: &App) -> Vec<Element<'_, Message>> {
     if tools.folded.contains(MEMORY) {
         return page;
     }
-    let line = |words: [String; 4], ink: iced::Color, bold: bool| -> Element<'_, Message> {
+    page.extend(memory_lines(theme, rows.into_iter()));
+    page
+}
+
+/// The memory table's `rows` under their heads, and what to know of the
+/// sizes.
+pub(crate) fn memory_lines<'a, 'r>(
+    theme: &crate::theme::Theme,
+    rows: impl Iterator<Item = &'r backcord_core::held::Row>,
+) -> Vec<Element<'a, Message>> {
+    let tr = backcord_iced_kit::i18n::tr;
+    let line = |words: [String; 4], ink: iced::Color, bold: bool| -> Element<'a, Message> {
         let [area, name, bytes, count] = words;
         cells(
             vec![(area, 3), (name, 6), (bytes, 2), (count, 2)],
@@ -683,15 +698,15 @@ fn memory_page(app: &App) -> Vec<Element<'_, Message>> {
         .padding(iced::Padding::ZERO.left(16))
         .into()
     };
-    page.push(line(
+    let mut page = vec![line(
         ["Part", "What", "Size", "How many"].map(|head| tr(head).to_owned()),
         theme.text,
         true,
-    ));
+    )];
     for row in rows {
         let words = [
             tr(row.area).to_owned(),
-            named(row),
+            memory_name(row),
             row.bytes.map_or_else(|| "–".to_owned(), size),
             row.count.map(|count| count.to_string()).unwrap_or_default(),
         ];
@@ -970,7 +985,8 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
             .icon(
                 ctx.look
                     .icon(Icon::Trash, 14, crate::theme::rgb(theme.text)),
-            ),
+            )
+            .exact(),
         );
     }
     if shown == Tab::Events {

@@ -29,6 +29,7 @@ const ROWS: &[(&str, &[&str])] = &[
     ),
     ("Theme", &["theme"]),
     ("Colours", &["custom_themes"]),
+    ("Server themes", &["server_themes"]),
     ("Color themes", &["colour_theme"]),
     (
         "Transparency and blur",
@@ -68,6 +69,7 @@ const ROWS: &[(&str, &[&str])] = &[
     ("Window corner roundness", &["window_corners"]),
     ("Phoenix animations", &["phoenix_animations"]),
     ("Animate menus and pages", &["menu_motion"]),
+    ("Animation speed", &["motion_speed"]),
     ("Speaking lights in profile colours", &["avatar_glow"]),
     ("Flaming buttons", &["flaming_buttons"]),
     (
@@ -129,6 +131,10 @@ const ROWS: &[(&str, &[&str])] = &[
         &["input_sensitivity", "automatic_sensitivity"],
     ),
     ("INPUT PROFILE", &["input_custom", "custom_input"]),
+    (
+        "Each microphone keeps its own noise settings",
+        &["noise_per_microphone", "microphone_noise"],
+    ),
     (
         "ATTENUATION",
         &[
@@ -235,6 +241,7 @@ const ROWS: &[(&str, &[&str])] = &[
     ),
     ("SPACE BETWEEN MESSAGE GROUPS", &["group_space"]),
     ("LIST DENSITY", &["list_space"]),
+    ("BIGGER CLICK AREAS", &["touch_areas"]),
     ("SELECT A LANGUAGE", &["language"]),
     (
         "TRANSLATE MESSAGES",
@@ -267,6 +274,7 @@ const ROWS: &[(&str, &[&str])] = &[
         &["discord_pages"],
     ),
     ("Detailed logs", &["detailed_logs"]),
+    ("Smaller pictures on disk", &["smaller_previews"]),
     ("LOCAL ACCESS", &["rpc_inviters", "activity_grants"]),
     ("CUSTOM GAMES", &["game_executables"]),
     ("Per-game settings", &["per_game", "per_game_rules"]),
@@ -438,7 +446,7 @@ const PLUGINS: &[(&str, &[&str])] = &[
     ("url_highlighter", &["url_patterns"]),
     ("emoji_whitelist_on", &["emoji_whitelist"]),
     ("block_keywords", &["blocked_words"]),
-    ("custom_commands_on", &["custom_commands"]),
+    ("custom_commands_on", &["custom_commands", "reply_blanks"]),
     ("signature_on", &["signature"]),
     ("word_guard", &["word_guard_words", "word_guard_blocks"]),
     (
@@ -468,7 +476,12 @@ const PLUGINS: &[(&str, &[&str])] = &[
     ("message_burst", &["message_burst_secs"]),
     (
         "voice_alerts",
-        &["voice_alerts_friends", "voice_alert_people"],
+        &[
+            "voice_alerts_friends",
+            "voice_alert_people",
+            "voice_alerts_together",
+            "voice_alerts_anywhere",
+        ],
     ),
     ("typing_alerts", &["typing_alert_names"]),
     (
@@ -631,6 +644,7 @@ const ELSEWHERE: &[(&str, &[&str])] = &[
             "channel_tabs",
             "split_chat_room",
             "placement",
+            "video_windows",
             "channels",
             "reactions",
             "sticker_uses",
@@ -643,6 +657,7 @@ const ELSEWHERE: &[(&str, &[&str])] = &[
             "dismissed_update",
             "announced_update",
             "ran_before",
+            "compared_programs",
             "image_framings",
             "quest_bar_closed",
         ],
@@ -695,6 +710,12 @@ const ELSEWHERE: &[(&str, &[&str])] = &[
             "unmute_on_join",
             "deafen_on_join",
             "stream_without_sound",
+            "stream_pause_picture",
+            "stream_pause_heard",
+            "stream_ink_tool",
+            "stream_ink_colour",
+            "stream_ink_width",
+            "stream_ink_stays",
             "stream_app",
             "effects_bypassed_people",
             "volumes",
@@ -710,6 +731,7 @@ const ELSEWHERE: &[(&str, &[&str])] = &[
             "hide_tile_names",
             "receive_height",
             "receive_fps",
+            "stream_shares",
             "upscale_sharpness",
             "ai_upscale_strength",
         ],

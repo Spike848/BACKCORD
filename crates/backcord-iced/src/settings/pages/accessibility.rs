@@ -30,6 +30,8 @@ pub enum Setting {
     GroupSpace(usize),
     /// By its place in `access::list_choice`'s and `notice_choice`'s.
     ListSpace(usize),
+    /// By its place in `access::areas_choice`'s.
+    TouchAreas(usize),
     NoticeTime(usize),
     UnderlineLinks(bool),
     SwitchMarks(bool),
@@ -103,10 +105,15 @@ pub(super) fn set(setting: Setting, cx: &mut Cx<'_>) {
             shown.push(Shown::Rows);
         }
         Setting::ListSpace(place) => {
-            let kept = place.min(2) as u8;
+            let kept = place.min(access::LIST_ROOM.len() - 1) as u8;
             prefs.list_space = Some(kept);
             cx.keep("list_space", kept);
             shown.extend([Shown::Roster, Shown::Lists]);
+        }
+        Setting::TouchAreas(place) => {
+            let kept = place.min(2) as u8;
+            prefs.touch_areas = Some(kept);
+            cx.keep("touch_areas", kept);
         }
         Setting::NoticeTime(place) => {
             let kept = place.min(3) as u8;
@@ -304,11 +311,24 @@ impl<'a> Page<'a> {
                 form::heading(theme, tr("LIST DENSITY")),
                 choices(
                     theme,
-                    &[tr("Tight"), tr("Default"), tr("Roomy")],
+                    &[tr("Tight"), tr("Default"), tr("Roomy"), tr("Touch")],
                     access::list_choice(prefs),
                     |place| change(Setting::ListSpace(place)),
                 ),
                 form::note(theme, tr("The rows of channels, direct messages and members.")),
+            ]),
+            form::group([
+                form::heading(theme, tr("BIGGER CLICK AREAS")),
+                choices(
+                    theme,
+                    &[tr("Off"), tr("For touch"), tr("Touch and mouse")],
+                    access::areas_choice(prefs),
+                    |place| change(Setting::TouchAreas(place)),
+                ),
+                form::note(
+                    theme,
+                    tr("A press just beside a small button presses it, never one that deletes or leaves. On a touch screen a tap also works wherever the mouse does, holding a finger opens the menu and moving it scrolls. Nothing looks different. It works in BACKCORD's main window; the windows a video goes in alone stay as they are."),
+                ),
             ]),
             form::group([
                 form::heading(theme, tr("ZOOM LEVEL")),

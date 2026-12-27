@@ -920,7 +920,7 @@ pub(crate) fn favorite_gif(attachment: &backcord_discord::message::Attachment) -
 /// `url` as Discord's client keys a favourite by: an attached file's address
 /// on Discord's CDN or media proxy without `ex`, `is` and `hm`, which sign it
 /// for a while, and any other address as it is.
-fn favorite_key(url: &str) -> String {
+pub(crate) fn favorite_key(url: &str) -> String {
     let attached = url
         .split_once("://")
         .and_then(|(_, rest)| rest.split_once('/'))

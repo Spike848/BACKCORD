@@ -69,7 +69,7 @@ pub fn dm_panel_height(app: &App, below_header: f32) -> f32 {
     if !crate::call::stage::voice_here(app) {
         return INVITE;
     }
-    let share = if app.call.focus.is_some() {
+    let share = if app.call.focus.is_some() || crate::call::stage::side::shown(app) {
         SHARE_FOCUSED
     } else {
         SHARE
@@ -197,13 +197,13 @@ fn call_invite<'a>(app: &'a App, room: &'a ChatRoom) -> Element<'a, Message> {
     let can_join = app.client.state().can_join_voice(&room.id);
     let mut buttons = row![].spacing(16);
     if incoming {
-        buttons = buttons.push(call_button(
+        buttons = buttons.push(crate::widgets::near::exact(call_button(
             app.look().glyph(Icon::PhoneOff, 22, theme.on_danger),
             backcord_iced_kit::i18n::tr("Decline"),
             theme.danger,
             theme,
             Some(Message::Call(Event::Answer(room.id.clone(), false))),
-        ));
+        )));
     }
     buttons = buttons.push(call_button(
         app.look().glyph(Icon::Phone, 22, iced::Color::WHITE),
@@ -299,13 +299,13 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
             .align_x(Alignment::Center),
         container(
             row![
-                call_button(
+                crate::widgets::near::exact(call_button(
                     app.look().glyph(Icon::PhoneOff, 22, theme.on_danger),
                     backcord_iced_kit::i18n::tr("Decline"),
                     theme.danger,
                     theme,
                     Some(answer(false)),
-                ),
+                )),
                 call_button(
                     app.look().glyph(Icon::Phone, 22, iced::Color::WHITE),
                     backcord_iced_kit::i18n::tr("Accept"),

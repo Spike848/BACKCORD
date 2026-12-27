@@ -80,6 +80,8 @@ pub(super) fn notification(
     );
     // Place Sounds: whose message it is, for a person's own sound.
     crate::last_notified::note(&room, &message.author_id);
+    // Alert History: which message it tells of, for its text to go with it.
+    crate::alert_history::note(&room, &body, &message.id);
     Notification {
         room,
         author,

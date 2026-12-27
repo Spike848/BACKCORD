@@ -733,6 +733,10 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
         | Control::Switch(_)
         | Control::Quality { .. }
         | Control::Blur(_)
+        | Control::Hold(_)
+        | Control::View(_)
+        | Control::Board(_)
+        | Control::Ink(_)
         | Control::Sound(_)
         | Control::Eyes(_)
         | Control::Limit { .. }

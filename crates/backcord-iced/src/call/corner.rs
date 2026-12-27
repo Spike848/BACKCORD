@@ -296,6 +296,7 @@ impl crate::widgets::Hooks<Message> for Carry<'_> {
                     && let Some(from) = at.cursor.position()
                 {
                     self.carried.hold(from);
+                    crate::widgets::near::follows();
                     shell.capture_event();
                 }
             }

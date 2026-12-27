@@ -87,6 +87,7 @@ pub mod fake_nitro;
 pub mod frames;
 pub mod fun_sounds;
 pub mod fun_text;
+pub mod hang_watch;
 pub mod hardening;
 pub mod held;
 #[cfg(feature = "discord")]
@@ -130,6 +131,7 @@ pub mod noise;
 #[cfg(feature = "discord")]
 pub mod noise_trial;
 pub mod office;
+pub mod on_air;
 pub mod opsec;
 pub mod picture;
 pub mod picture_scale;
@@ -152,6 +154,8 @@ pub mod wellbeing;
 pub use backcord_discord::platforms;
 #[cfg(feature = "discord")]
 pub mod activity_host;
+#[cfg(feature = "discord")]
+pub mod alert_history;
 pub mod authenticator;
 pub mod badge_farm;
 pub mod boomerang;
@@ -185,6 +189,7 @@ pub mod hide_eyes;
 mod icc;
 pub mod identity;
 pub mod image_extras;
+pub mod ink;
 pub mod invidious;
 #[cfg(feature = "discord")]
 pub mod irc_bridge;
@@ -240,11 +245,14 @@ pub mod risky_tools;
 pub mod room;
 pub mod runtime;
 pub mod saved_files;
+pub mod saved_replies;
 #[cfg(feature = "discord")]
 pub mod scriptable_mode;
 pub mod search_words;
 #[cfg(feature = "matrix")]
 pub mod session;
+#[cfg(feature = "discord")]
+pub mod sound_maker;
 #[cfg(feature = "discord")]
 pub mod soundboard;
 pub mod sounds;
@@ -560,8 +568,9 @@ pub fn keep_discord_files(root: &std::path::Path) {
 #[cfg(feature = "discord")]
 pub mod media_cache {
     pub use backcord_discord::cache::{
-        MEDIA_BUDGETS as BUDGETS, MediaUsage as Usage, clear_media as clear,
-        media_budget as budget, media_usage as usage, set_media_budget as set_budget,
+        MEDIA_BUDGETS as BUDGETS, MediaKind as Kind, MediaKinds as Kinds, MediaUsage as Usage,
+        clear_media as clear, media_budget as budget, media_kinds as kinds, media_usage as usage,
+        set_media_budget as set_budget,
     };
 }
 

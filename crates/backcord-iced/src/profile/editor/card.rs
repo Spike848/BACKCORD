@@ -807,7 +807,7 @@ fn profile_sets<'a>(
             .style(crate::controls::lit_style(None, theme.active, 4.0))
             .on_press(message(Event::LoadSet(at)))
             .by_keys(set.label.as_str(), theme.text);
-        let forget = iced::widget::button(ctx.look.glyph(Icon::X, 14, theme.muted))
+        let forget = iced::widget::button(ctx.look.glyph(Icon::X, 14, theme.muted).exact())
             .padding(6)
             .style(crate::controls::lit_style(None, theme.active, 4.0))
             .on_press(message(Event::ForgetSet(at)))

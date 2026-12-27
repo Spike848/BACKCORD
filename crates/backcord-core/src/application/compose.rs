@@ -730,6 +730,7 @@ impl Application {
             Ok(archive) => {
                 *file = chat::Staged {
                     spoiler: file.spoiler,
+                    number: file.number,
                     ..archive
                 };
             }
@@ -938,8 +939,15 @@ impl Application {
             }
         };
         // Custom Commands and More Commands, in Plugins: the text they make.
+        // One with blanks goes once they're filled.
         let expanded;
-        let text = match crate::compose_plus::command(text) {
+        let saved = self.saved_reply(&id, text);
+        if let Some(why) = saved.as_ref().and_then(|filled| filled.refusal()) {
+            self.state.notice = Some(why);
+            return vec![];
+        }
+        let made = saved.map(|filled| filled.text);
+        let text = match made.or_else(|| crate::compose_plus::command(text)) {
             Some(made) => {
                 expanded = made;
                 expanded.as_str()

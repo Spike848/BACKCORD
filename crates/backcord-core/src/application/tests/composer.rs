@@ -646,6 +646,55 @@ fn a_file_being_encrypted_never_goes_in_the_clear() {
     assert_eq!(files, vec![archive.into()]);
 }
 
+/// A file dragged to another place goes in the new order, its name and its
+/// description with it.
+#[test]
+fn files_dragged_go_in_the_order_they_were_put_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let files = ["one.png", "two.txt", "three.txt"].map(|name| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, name).unwrap();
+        path
+    });
+    let mut app = connected();
+    app.dispatch(Action::Stage(files.to_vec()));
+    app.dispatch(Action::ModifyStaged {
+        aside: false,
+        index: 0,
+        name: "sea.png".into(),
+        description: "The sea".into(),
+        spoiler: false,
+    });
+    let place = |app: &mut Application, from: usize, to: usize| {
+        app.dispatch(Action::PlaceStaged {
+            aside: false,
+            from,
+            to,
+        });
+        let names: Vec<String> = app
+            .state
+            .staged()
+            .iter()
+            .map(|file| file.name.clone())
+            .collect();
+        names.join(" ")
+    };
+    assert_eq!(place(&mut app, 0, 2), "two.txt three.txt sea.png");
+    assert_eq!(place(&mut app, 2, 0), "sea.png two.txt three.txt");
+    // One taken away while another was held: past the end is the end.
+    assert_eq!(place(&mut app, 0, 9), "two.txt three.txt sea.png");
+    assert_eq!(place(&mut app, 3, 0), "two.txt three.txt sea.png");
+    let Command::Send { files, .. } = send_command(app.dispatch(Action::Send)) else {
+        unreachable!()
+    };
+    let sent: Vec<_> = files
+        .iter()
+        .map(|file| file.description.as_deref())
+        .collect();
+    assert_eq!(sent, [None, None, Some("The sea")]);
+    assert_eq!(files[2].name.as_deref(), Some("sea.png"));
+}
+
 #[test]
 fn files_wait_in_the_composer_until_sent() {
     let folder = tempfile::tempdir().unwrap();

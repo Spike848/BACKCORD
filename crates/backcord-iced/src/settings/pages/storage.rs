@@ -6,7 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
-use backcord_iced_kit::i18n::tr;
+use backcord_core::media_cache::{self, Kind as PictureKind, Kinds};
+use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Alignment, Element, Task,
     widget::{column, row, text},
@@ -34,6 +35,12 @@ pub enum Part {
     Fonts,
     Accounts,
     Rest,
+}
+
+/// Whether a file of this name says why BACKCORD closed, or when its window
+/// stopped answering.
+fn is_report(name: &str) -> bool {
+    name.starts_with("crash-") || name.starts_with(backcord_core::hang_watch::PREFIX)
 }
 
 /// Between a folder's name and the number it's moved aside with.
@@ -64,13 +71,13 @@ impl Part {
             "backcord.log" => Part::Logs,
             "fonts" | "emojiplus" | "emojiplus-packs" => Part::Fonts,
             "windows" => Part::Accounts,
-            _ if name.starts_with("crash-") => Part::Logs,
+            _ if is_report(name) => Part::Logs,
             _ => Part::Rest,
         }
     }
 
     /// What Clean moves aside and deletes; the pictures are the cache's own
-    /// to clear, and of the logs only the crash reports go.
+    /// to clear, and of the logs only the crash and hang reports go.
     fn cleaned(self) -> &'static [&'static str] {
         match self {
             Part::Played => &["discord-videos"],
@@ -98,7 +105,7 @@ impl Part {
             Part::Chats => tr("Recent chats and profiles"),
             Part::Gifs => tr("GIF previews"),
             Part::Web => tr("Web pages and Activities"),
-            Part::Logs => tr("Log and crash reports"),
+            Part::Logs => tr("Log, crash and hang reports"),
             Part::Clips => tr("Clips"),
             Part::Fonts => tr("Fonts and emoji packs"),
             Part::Accounts => tr("Windows of other accounts"),
@@ -115,9 +122,9 @@ impl Part {
             Part::Chats => tr("The messages and profiles shown lately, so they open at once."),
             Part::Gifs => tr("The GIF picker's thumbnails. They download again as they show."),
             Part::Web => tr("What the built-in browser keeps for videos, Activities and checks."),
-            Part::Logs => {
-                tr("The log keeps to its own size and stays; Clean deletes the crash reports.")
-            }
+            Part::Logs => tr(
+                "The log keeps to its own size and stays; Clean deletes the crash and hang reports.",
+            ),
             Part::Clips => tr("Your clips and screenshots. Delete them one by one in Clips."),
             Part::Fonts => tr("Those you downloaded. Their plug-ins remove them."),
             Part::Accounts => tr("Each account opened in its own window keeps its own data."),
@@ -135,7 +142,7 @@ impl Part {
                 "Delete what web pages and Activities keep on this PC? You may have to sign in to them again, and an Activity can forget what it saved here.",
             )),
             Part::Logs => Some(tr(
-                "Delete the crash reports? They don't come back, and they help find out why BACKCORD closed.",
+                "Delete the crash and hang reports? They don't come back, and they help find out why BACKCORD closed or stopped answering.",
             )),
             _ => None,
         }
@@ -161,6 +168,28 @@ pub struct State {
     pub busy: bool,
     pub asking: Option<Part>,
     pub in_use: bool,
+    /// What kinds of pictures are kept, once read; which read of them is the
+    /// last, as one begun before the pictures were cleaned says nothing now;
+    /// and whether it's still going.
+    pub kinds: Option<Kinds>,
+    read: u32,
+    reading: bool,
+}
+
+impl State {
+    /// The read of the pictures' kinds that goes with cleaning `part`, or
+    /// with a count alone. It opens every picture, so cleaning another part
+    /// keeps what's known, and a count during a read waits for that one.
+    fn reads(&mut self, part: Option<Part>) -> Option<u32> {
+        match part {
+            Some(Part::Pictures) => self.kinds = None,
+            None if !self.reading => {}
+            _ => return None,
+        }
+        self.read += 1;
+        self.reading = true;
+        Some(self.read)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -173,6 +202,8 @@ pub enum Event {
     Clean(Part),
     /// What there is now, and whether all that was to go went.
     Counted(Taken, bool),
+    /// What kinds the pictures are of, by the number of its read.
+    Kinds(u32, Kinds),
 }
 
 fn message(event: Event) -> Message {
@@ -229,7 +260,7 @@ pub fn clean(root: &Path, part: Part) -> bool {
         for entry in entries() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.starts_with("crash-") && name.ends_with(".txt") {
+            if is_report(&name) && name.ends_with(".txt") {
                 whole &= std::fs::remove_file(entry.path()).is_ok();
             }
         }
@@ -278,6 +309,36 @@ fn work(root: PathBuf, clips: Option<PathBuf>, part: Option<Part>) -> Task<Messa
     )
 }
 
+/// Reads what kinds the pictures are of, away from the window.
+fn read_kinds(read: u32) -> Task<Message> {
+    Task::perform(
+        async {
+            tokio::task::spawn_blocking(media_cache::kinds)
+                .await
+                .unwrap_or_default()
+        },
+        move |kinds| message(Event::Kinds(read, kinds)),
+    )
+}
+
+/// A line for each kind of picture there is, with what it takes.
+fn kind_lines(kinds: &Kinds) -> impl Iterator<Item = String> {
+    let counted = PictureKind::ALL.map(|kind| (kind, kinds.of(kind)));
+    let some = counted.into_iter().filter(|(_, (_, files))| *files > 0);
+    some.map(|(kind, (bytes, files))| {
+        let name = match kind {
+            PictureKind::WebP => "WebP",
+            PictureKind::Lossless => tr("WebP without loss"),
+            PictureKind::MovingWebP => tr("Moving WebP"),
+            PictureKind::Gif => "GIF",
+            PictureKind::MovingPng => tr("Moving PNG"),
+            PictureKind::Other => tr("Other pictures"),
+        };
+        let taken = t(format!("{} in {files} files", size_text(bytes)));
+        format!("{name}: {taken}")
+    })
+}
+
 impl Settings {
     pub(in crate::settings) fn storage_event(
         &mut self,
@@ -290,6 +351,13 @@ impl Settings {
                 storage.taken = Some(taken);
                 storage.busy = false;
                 storage.in_use = !whole;
+                return Task::none();
+            }
+            Event::Kinds(read, kinds) => {
+                if read == storage.read {
+                    storage.kinds = Some(kinds);
+                    storage.reading = false;
+                }
                 return Task::none();
             }
             Event::Cancel => {
@@ -308,10 +376,16 @@ impl Settings {
         storage.in_use = false;
         storage.busy = true;
         if part == Some(Part::Pictures) {
-            backcord_core::media_cache::clear();
+            media_cache::clear();
         }
+        let read = storage.reads(part);
         let root = cx.client.root().to_owned();
-        work(root, cx.layout.clips.folder(), part)
+        let sizes = work(root, cx.layout.clips.folder(), part);
+        // The sizes show first: the kinds take longer.
+        match read {
+            Some(read) => sizes.chain(read_kinds(read)),
+            None => sizes,
+        }
     }
 }
 
@@ -365,11 +439,16 @@ impl<'a> Page<'a> {
             |label: &'static str, kind: Kind, message: Option<Message>| -> Element<'a, Message> {
                 action(theme, label, kind, message).small().into()
             };
-        let words = column![
+        let mut words = column![
             text(part.name()).size(15).color(theme.text),
             form::note(theme, part.about()),
         ]
         .spacing(2);
+        if part == Part::Pictures
+            && let Some(kinds) = &storage.kinds
+        {
+            words = words.extend(kind_lines(kinds).map(|line| form::note(theme, line)));
+        }
         let mut end = row![text(size_text(bytes)).size(14).color(theme.secondary)]
             .spacing(12)
             .align_y(Alignment::Center);
@@ -420,7 +499,8 @@ mod tests {
         put(root, "discord-profiles/2", 5);
         put(root, "discord-gif-home.json", 7);
         put(root, "discord-gifs/x", 3);
-        put(root, "crash-1.txt", 40);
+        put(root, "crash-1.txt", 30);
+        put(root, "hang-1.txt", 10);
         put(root, "crash-told", 1);
         put(root, "backcord.log", 100);
         put(root, "windows/7/layout.json", 9);
@@ -454,6 +534,19 @@ mod tests {
             assert!(clean(root, part));
         }
         assert_eq!(count(root, None), after);
+    }
+
+    #[test]
+    fn the_pictures_are_read_again_only_when_they_may_have_changed() {
+        let mut state = State::default();
+        assert_eq!(state.reads(None), Some(1));
+        assert_eq!(state.reads(None), None, "one is going");
+        (state.kinds, state.reading) = (Some(Kinds::default()), false);
+        assert_eq!(state.reads(Some(Part::Gifs)), None);
+        assert!(state.kinds.is_some(), "what's known stays");
+        assert_eq!(state.reads(Some(Part::Pictures)), Some(2));
+        assert!(state.kinds.is_none());
+        assert_eq!(state.reads(Some(Part::Pictures)), Some(3), "a newer one");
     }
 
     #[test]

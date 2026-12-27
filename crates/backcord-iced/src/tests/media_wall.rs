@@ -39,6 +39,8 @@ fn item(name: &str, picture: bool) -> WallItem {
         index: 0,
         thumb: address("#wall"),
         view: address("#view"),
+        link: None,
+        above: None,
     }
 }
 
@@ -125,6 +127,37 @@ fn what_the_chat_covers_is_covered_until_its_shown() {
     let _ = app.sync();
     assert_eq!(app.media_wall.near.len(), 2);
     assert!(shows(&app, "b.zip"));
+}
+
+/// The words under the rows change height as a page comes, which reads as a
+/// scroll: a page with nothing to show mustn't bring the next by itself.
+#[test]
+fn a_page_with_nothing_new_brings_no_other_until_its_scrolled() {
+    use crate::media_wall::{ask_more, due};
+    let (mut app, _folder) = preview();
+    open(&mut app);
+    change(&mut app, |state| {
+        state.media_wall.as_mut().expect("open").total = 500;
+    });
+    app.media_wall.look_at(0.0, 400.0);
+    assert!(due(&app, 0.0), "the first page showed files");
+    assert!(!due(&app, 400.0), "far from the end");
+    ask_more(&mut app);
+    let came = |app: &mut App, items: Vec<WallItem>| {
+        change(app, |state| {
+            let wall = state.media_wall.as_mut().expect("open");
+            wall.loading = false;
+            wall.pages += 1;
+            wall.items.extend(items);
+        });
+    };
+    came(&mut app, vec![]);
+    assert!(!due(&app, 0.0), "Load more waits");
+    app.media_wall.look_at(40.0, 400.0);
+    assert!(due(&app, 0.0), "scrolled");
+    ask_more(&mut app);
+    came(&mut app, vec![item("d.png", true)]);
+    assert!(due(&app, 0.0), "one more file showed");
 }
 
 #[test]

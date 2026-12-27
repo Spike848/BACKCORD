@@ -67,7 +67,8 @@ impl<'a> Look<'a> {
     }
 
     /// One of the kit's icons as a picture, `size` square, in `color`;
-    /// in its neon halo while the look has one.
+    /// in its neon halo while the look has one. A trash can, or an X in the
+    /// danger colour, makes the control it's on an exact one ([`Pic::exact`]).
     pub fn glyph(self, icon: Icon, size: u32, color: Color) -> Pic {
         let rgb = crate::theme::rgb(color);
         let mut glyph = Pic::square(self.icon(icon, size, rgb), size as f32);
@@ -76,6 +77,10 @@ impl<'a> Look<'a> {
                 .icons
                 .halo(icon, size, self.neon_tint.unwrap_or(rgb), level);
             glyph = glyph.halo(halo, pad);
+        }
+        let red = color == self.theme.danger || color == self.theme.danger_text;
+        if icon == Icon::Trash || (icon == Icon::X && red) {
+            glyph = glyph.exact();
         }
         // Drawn once in the colour's own; its alpha fades the picture.
         if color.a < 1.0 {

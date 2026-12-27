@@ -150,6 +150,7 @@ fn live(frames: &std::sync::Arc<crate::frames::Frames>) -> Option<voice::Sharing
         frames: frames.clone(),
         viewers: vec![],
         blurred: false,
+        showing: Default::default(),
     })
 }
 

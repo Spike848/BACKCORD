@@ -1,9 +1,9 @@
 //! What the plug-ins of `settings/pages/sound_extras_page.rs` do: Stream Crop
 //! says what shape a watched stream is cut to; Place Sounds keeps a
 //! notification sound for a person, a server or a channel, plays it and
-//! shares them as a pack; Trophies counts what's done in BACKCORD; and
-//! Taskbar Call Buttons tells the desktop what its buttons show. Camera
-//! Image is the core's (`backcord_core::camera_image`).
+//! shares them as a pack, and one for a word a message says; Trophies counts
+//! what's done in BACKCORD; and Taskbar Call Buttons tells the desktop what
+//! its buttons show. Camera Image is the core's (`backcord_core::camera_image`).
 
 use std::{
     path::{Path, PathBuf},
@@ -25,6 +25,15 @@ pub const PACK_SAID: &str = "~pack_said";
 /// What a place's sound is kept under, before its id: the file's name in
 /// the data folder's sounds, a bar, and the name it was chosen by.
 pub const SOUND: &str = "sound:";
+/// Where the words with a sound are kept: a line for each, the word, a tab,
+/// and what a place's sound keeps. The key's name has them sealed in
+/// `layout.json` (`kept_secrets`), as they may say what's private.
+pub const WORD_SOUNDS: &str = "word_sounds_secret";
+/// The word being written in the dialog: for the moment only.
+pub const WORD: &str = "~sound_word";
+/// The most words with a sound, and how long one may be.
+const MOST_WORDS: usize = 100;
+const LONGEST_WORD: usize = 60;
 /// A person's id under this is the place of their join sound: what plays
 /// as they come into the call this account is in.
 const JOIN: &str = "join:";
@@ -55,9 +64,18 @@ const JOIN_SOUNDS: [(&str, Sound, &str); 8] = [
     ("mention", Sound::Mention, "A mention"),
     ("unmute", Sound::Unmute, "Unmuting"),
 ];
-/// A pack's mark, and the most one may weigh.
-const PACK_MARK: &str = "backcord_sound_pack";
-const PACK_LARGEST: u64 = 96 * 1024 * 1024;
+/// A pack's mark, what it says of whose sounds they are (this plug-in's
+/// places', or a sound preset's of Notifications), and the most one may
+/// weigh.
+pub(crate) const PACK_MARK: &str = "backcord_sound_pack";
+const PLACES_PACK: u64 = 1;
+pub(crate) const PRESET_PACK: u64 = 2;
+pub(crate) const PACK_LARGEST: u64 = 96 * 1024 * 1024;
+/// The most sounds a pack of each kind may have: one for each of BACKCORD's
+/// in a preset's.
+const PLACES_MOST: usize = 2000;
+pub(crate) const PRESET_MOST: usize = Sound::ALL.len();
+const TOO_MANY: &str = "That pack has too many sounds.";
 /// Trophies' counts are kept under this and each one's name; the run of
 /// days going now, and the last day counted (days since the year 1).
 const TROPHY: &str = "trophy:";
@@ -76,6 +94,12 @@ pub enum Event {
     SoundCopied(String, Option<Result<crate::layout::ChosenSound, String>>),
     SoundPlay(String),
     SoundClear(String),
+    /// The same for a word: a file chosen for the one written, copied in,
+    /// played, taken away.
+    WordPick,
+    WordCopied(String, Option<Result<crate::layout::ChosenSound, String>>),
+    WordPlay(String),
+    WordClear(String),
     /// Someone's join sound is one of BACKCORD's, by its key in
     /// [`JOIN_SOUNDS`].
     SoundUse(String, String),
@@ -172,9 +196,116 @@ pub fn place_sounds(prefs: &Prefs) -> Vec<(&str, &str, &str)> {
 fn sound_file(prefs: &Prefs, root: &Path, id: &str) -> Option<PathBuf> {
     let kept = prefs.mq7_text.get(&format!("{SOUND}{id}"))?;
     let (file, _) = kept.split_once('|')?;
+    in_folder(root, file)
+}
+
+/// The sound kept as `file`, in the data folder `root`.
+fn in_folder(root: &Path, file: &str) -> Option<PathBuf> {
     // A name only: nothing outside the sounds' folder.
     (!file.is_empty() && !file.starts_with(OWN) && !file.contains(['/', '\\']) && file != "..")
         .then(|| root.join(backcord_core::sounds::FOLDER).join(file))
+}
+
+/// Whether the words with a sound didn't open: they're neither known nor
+/// written over.
+pub fn words_locked(prefs: &Prefs) -> bool {
+    backcord_core::backcord_discord::kept_secrets::is_sealed(plugins::text_of(prefs, WORD_SOUNDS))
+}
+
+/// The words with a sound: each one, its file and the name it had.
+pub fn word_sounds(prefs: &Prefs) -> Vec<(&str, &str, &str)> {
+    if words_locked(prefs) {
+        return Vec::new();
+    }
+    plugins::text_of(prefs, WORD_SOUNDS)
+        .lines()
+        .filter_map(|line| {
+            let (word, kept) = line.split_once('\t')?;
+            let (file, name) = kept.split_once('|')?;
+            Some((word, file, name))
+        })
+        .collect()
+}
+
+/// A word as it's kept: on one line, its spaces one each.
+fn tidy(word: &str) -> String {
+    let word: String = word.split_whitespace().collect::<Vec<_>>().join(" ");
+    word.chars().take(LONGEST_WORD).collect()
+}
+
+/// The sound of the first word `body` says, whole and in any case.
+pub fn word_sound(prefs: &Prefs, root: &Path, body: &str) -> Option<PathBuf> {
+    use backcord_core::backcord_discord::notify_rules::whole_word;
+    if !on(prefs, SoundExtras::PlaceSounds) {
+        return None;
+    }
+    let words = word_sounds(prefs);
+    if words.is_empty() {
+        return None;
+    }
+    let body = body.to_lowercase();
+    words
+        .into_iter()
+        .find(|(word, ..)| !word.is_empty() && whole_word(&body, &word.to_lowercase()))
+        .and_then(|(_, file, _)| in_folder(root, file))
+}
+
+/// Plays the sound of a word the message `alert` tells of says, as loud as
+/// `sound` would be; false when none has one. Under App Lock its words
+/// aren't known, and the usual sound plays.
+pub fn play_word(app: &App, alert: &backcord_core::chat::Alert, sound: Sound) -> bool {
+    if app.lock.locked || alert.english_body || !crate::alert_extras::is_message(alert) {
+        return false;
+    }
+    let root = app.client.root();
+    let Some(file) = word_sound(&app.layout.prefs, root, &alert.body) else {
+        return false;
+    };
+    if crate::call::audible(app, sound) {
+        play_file(app, file, sound);
+    }
+    true
+}
+
+/// Plays `file` as loud as `sound`, which plays in place of one that won't.
+fn play_file(app: &App, file: PathBuf, sound: Sound) {
+    backcord_core::sounds::play(
+        app.client.root(),
+        Some(file),
+        sound,
+        app.layout.voice.sound_gain(sound),
+        app.client.state().voice.speaker.as_deref(),
+    );
+}
+
+/// Keeps `word`'s sound, or takes it away with none; its file before goes.
+fn put_word(app: &mut App, word: &str, sound: Option<String>) {
+    let prefs = &app.layout.prefs;
+    let same = |other: &str| other.to_lowercase() == word.to_lowercase();
+    let mut lines = Vec::new();
+    for (kept, file, name) in word_sounds(prefs) {
+        if !same(kept) {
+            lines.push(format!("{kept}\t{file}|{name}"));
+        } else if let Some(file) = in_folder(app.client.root(), file) {
+            std::fs::remove_file(file).ok();
+        }
+    }
+    lines.extend(sound.map(|sound| format!("{word}\t{sound}")));
+    put(app, WORD_SOUNDS, lines.join("\n"));
+}
+
+/// Asks for a sound file and copies it into the data folder `root`; none
+/// when none was chosen.
+async fn pick(root: PathBuf) -> Option<Result<crate::layout::ChosenSound, String>> {
+    let file = crate::file_dialog::new()
+        .set_title(tr("Choose a sound"))
+        .add_filter("MP3, Ogg, WAV", &["mp3", "ogg", "wav"])
+        .pick_file()
+        .await?;
+    let path = file.path().to_owned();
+    let copied =
+        tokio::task::spawn_blocking(move || crate::settings::copy_sound(&root, &path)).await;
+    Some(copied.unwrap_or_else(|error| Err(error.to_string())))
 }
 
 /// The sound for a notification in `room` by `author`, in `server`:
@@ -444,28 +575,151 @@ fn clear_sound(app: &mut App, id: &str) {
 /// A pack of `sounds` (each place's id, its file and its name), as its
 /// file's text.
 fn pack(sounds: &[(String, PathBuf, String)]) -> Result<String, String> {
-    let mut packed = Vec::new();
-    for (id, file, name) in sounds {
-        let data = std::fs::read(file).map_err(|error| format!("{name}: {error}"))?;
-        packed.push(serde_json::json!({
-            "id": id,
-            "name": name,
-            "data": crate::backdrop::base64(&data),
-        }));
+    let sounds = sounds
+        .iter()
+        .map(|(id, file, name)| packed(id, file, name))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(serde_json::json!({ PACK_MARK: PLACES_PACK, "sounds": sounds }).to_string())
+}
+
+/// A sound as a pack holds it: what it's for, its name and its `file`.
+pub(crate) fn packed(id: &str, file: &Path, name: &str) -> Result<serde_json::Value, String> {
+    let data = std::fs::read(file).map_err(|error| format!("{name}: {error}"))?;
+    Ok(serde_json::json!({
+        "id": id,
+        "name": name,
+        "data": crate::backdrop::base64(&data),
+    }))
+}
+
+/// A sound read from a pack; anything else it has is passed over.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct PackedSound {
+    pub id: String,
+    name: Option<String>,
+    data: String,
+    /// The grid it was made on, in a preset's.
+    pub made: Option<backcord_core::sound_maker::Notes>,
+}
+
+/// A pack's sounds, `MOST` at most: one with more is refused as the next
+/// comes, so a file made to fill the memory doesn't.
+struct PackedSounds<const MOST: usize>(Vec<PackedSound>);
+
+impl<'de, const MOST: usize> serde::Deserialize<'de> for PackedSounds<MOST> {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct UpTo<const MOST: usize>;
+
+        impl<'de, const MOST: usize> serde::de::Visitor<'de> for UpTo<MOST> {
+            type Value = Vec<PackedSound>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a list of sounds")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut sounds = Vec::new();
+                while let Some(sound) = seq.next_element()? {
+                    if sounds.len() == MOST {
+                        return Err(serde::de::Error::custom(TOO_MANY));
+                    }
+                    sounds.push(sound);
+                }
+                Ok(sounds)
+            }
+        }
+
+        from.deserialize_seq(UpTo::<MOST>).map(Self)
     }
-    Ok(serde_json::json!({ PACK_MARK: 1, "sounds": packed }).to_string())
+}
+
+/// A pack's `text` read: its name, if it has one, and its sounds, once
+/// it's of the kind `wanted` and has `MOST` at most.
+pub(crate) fn pack_json<const MOST: usize>(
+    text: &[u8],
+    wanted: u64,
+) -> Result<(String, Vec<PackedSound>), String> {
+    #[derive(serde::Deserialize)]
+    struct Kind {
+        #[serde(rename = "backcord_sound_pack")]
+        kind: Option<u64>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Pack<const MOST: usize> {
+        name: Option<String>,
+        sounds: PackedSounds<MOST>,
+    }
+    let not_one = || tr("That file isn't a sound pack.").to_owned();
+    let Kind { kind } = serde_json::from_slice(text).map_err(|_| not_one())?;
+    if kind != Some(wanted) {
+        return Err(match kind {
+            Some(PLACES_PACK) => {
+                tr("That pack is Place Sounds': import it in that plug-in's settings.").to_owned()
+            }
+            Some(PRESET_PACK) => {
+                tr("That pack is a sound preset: import it in Settings › Notifications.").to_owned()
+            }
+            _ => not_one(),
+        });
+    }
+    let pack: Pack<MOST> = serde_json::from_slice(text).map_err(|error| {
+        if error.to_string().starts_with(TOO_MANY) {
+            tr(TOO_MANY).to_owned()
+        } else {
+            not_one()
+        }
+    })?;
+    Ok((pack.name.unwrap_or_default(), pack.sounds.0))
+}
+
+/// Copies what a pack's `sound` holds into `folder`, as `stem` and its
+/// name's extension: the file and the name. None for one that can't be
+/// played, or is too large.
+pub(crate) fn unpacked(
+    folder: &Path,
+    sound: &PackedSound,
+    stem: &str,
+) -> Result<Option<(String, String)>, String> {
+    let Some(data) = crate::backdrop::unbase64(&sound.data) else {
+        return Ok(None);
+    };
+    if data.len() > backcord_core::sounds::LARGEST_FILE
+        || backcord_core::sounds::check(&data).is_err()
+    {
+        return Ok(None);
+    }
+    let name: String = sound
+        .name
+        .as_deref()
+        .unwrap_or("sound")
+        .chars()
+        .filter(|c| *c != '|' && !c.is_control())
+        .take(80)
+        .collect();
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .filter(|extension| {
+            !extension.is_empty()
+                && extension.len() <= 4
+                && extension.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+        .unwrap_or_else(|| "mp3".to_owned());
+    let file = format!("{stem}.{extension}");
+    crate::small_tools::write_whole(&folder.join(&file), &data)
+        .map_err(|error| error.to_string())?;
+    Ok(Some((file, name)))
 }
 
 /// Reads a pack's text and copies its sounds into the data folder
 /// `root`: each place's id and what's kept for it. A sound that can't
 /// be played, or is too large, is left out.
 fn unpack(root: &Path, text: &[u8]) -> Result<Vec<(String, String)>, String> {
-    let not_one = || "That file isn't a sound pack.".to_owned();
-    let pack: serde_json::Value = serde_json::from_slice(text).map_err(|_| not_one())?;
-    if pack[PACK_MARK].as_u64() != Some(1) {
-        return Err(not_one());
-    }
-    let sounds = pack["sounds"].as_array().ok_or_else(not_one)?;
+    let (_, sounds) = pack_json::<PLACES_MOST>(text, PLACES_PACK)?;
     let folder = root.join(backcord_core::sounds::FOLDER);
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
     let stamp = std::time::SystemTime::now()
@@ -474,40 +728,14 @@ fn unpack(root: &Path, text: &[u8]) -> Result<Vec<(String, String)>, String> {
         .as_nanos();
     let mut read = Vec::new();
     for (index, sound) in sounds.iter().enumerate() {
-        let (Some(id), Some(data)) = (sound["id"].as_str(), sound["data"].as_str()) else {
-            continue;
-        };
+        let id = &sound.id;
         if id.is_empty() || id.len() > 96 || id.contains(['|', '\n']) {
             continue;
         }
-        let Some(data) = crate::backdrop::unbase64(data) else {
+        let Some((file, name)) = unpacked(&folder, sound, &format!("mq7-{stamp}-{index}"))? else {
             continue;
         };
-        if data.len() > backcord_core::sounds::LARGEST_FILE
-            || backcord_core::sounds::check(&data).is_err()
-        {
-            continue;
-        }
-        let name: String = sound["name"]
-            .as_str()
-            .unwrap_or("sound")
-            .chars()
-            .filter(|c| *c != '|' && !c.is_control())
-            .take(80)
-            .collect();
-        let extension = name
-            .rsplit_once('.')
-            .map(|(_, extension)| extension.to_ascii_lowercase())
-            .filter(|extension| {
-                !extension.is_empty()
-                    && extension.len() <= 4
-                    && extension.chars().all(|c| c.is_ascii_alphanumeric())
-            })
-            .unwrap_or_else(|| "mp3".to_owned());
-        let file = format!("mq7-{stamp}-{index}.{extension}");
-        crate::small_tools::write_whole(&folder.join(&file), &data)
-            .map_err(|error| error.to_string())?;
-        read.push((id.to_owned(), format!("{file}|{name}")));
+        read.push((id.clone(), format!("{file}|{name}")));
     }
     Ok(read)
 }
@@ -771,24 +999,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::SoundPick(id) => {
             let root = app.client.root().to_owned();
-            Task::perform(
-                async move {
-                    let file = crate::file_dialog::new()
-                        .set_title(tr("Choose a sound"))
-                        .add_filter("MP3, Ogg, WAV", &["mp3", "ogg", "wav"])
-                        .pick_file()
-                        .await?;
-                    let path = file.path().to_owned();
-                    Some(
-                        tokio::task::spawn_blocking(move || {
-                            crate::settings::copy_sound(&root, &path)
-                        })
-                        .await
-                        .unwrap_or_else(|error| Err(error.to_string())),
-                    )
-                },
-                move |copied| Message::SoundExtras(Event::SoundCopied(id, copied)),
-            )
+            Task::perform(pick(root), move |copied| {
+                Message::SoundExtras(Event::SoundCopied(id, copied))
+            })
         }
         Event::SoundCopied(_, None) => Task::none(),
         Event::SoundCopied(id, Some(copied)) => {
@@ -826,6 +1039,59 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::SoundClear(id) => {
             clear_sound(app, &id);
+            Task::none()
+        }
+        Event::WordPick => {
+            let word = tidy(plugins::text_of(&app.layout.prefs, WORD));
+            if word.is_empty() {
+                return Task::none();
+            }
+            let there = app.layout.prefs.mq7_text.get_mut(WORD_SOUNDS);
+            if !crate::layout::reads(app.client.root(), WORD_SOUNDS, there) {
+                let why = tr(crate::layout::SEALED).to_owned();
+                app.client.dispatch(Action::Notice(why));
+                return app.sync();
+            }
+            let root = app.client.root().to_owned();
+            Task::perform(pick(root), move |copied| {
+                Message::SoundExtras(Event::WordCopied(word, copied))
+            })
+        }
+        Event::WordCopied(_, None) => Task::none(),
+        Event::WordCopied(word, Some(copied)) => {
+            let words = word_sounds(&app.layout.prefs);
+            let full = words.len() >= MOST_WORDS && !words.iter().any(|(kept, ..)| *kept == word);
+            match copied {
+                Ok(chosen) if full || words_locked(&app.layout.prefs) => {
+                    if let Some(file) = in_folder(app.client.root(), &chosen.file) {
+                        std::fs::remove_file(file).ok();
+                    }
+                    let why = tr("No more words can have a sound: take one away first.");
+                    app.client.dispatch(Action::Notice(why.to_owned()));
+                }
+                Ok(chosen) => {
+                    let name = chosen.name.replace(['|', '\t', '\n', '\r'], " ");
+                    put_word(app, &word, Some(format!("{}|{name}", chosen.file)));
+                    put(app, WORD, String::new());
+                }
+                Err(error) => app.client.dispatch(Action::Notice(error)),
+            }
+            app.sync()
+        }
+        Event::WordPlay(word) => {
+            let file = word_sounds(&app.layout.prefs)
+                .into_iter()
+                .find(|(kept, ..)| *kept == word)
+                .and_then(|(_, file, _)| in_folder(app.client.root(), file));
+            if let Some(file) = file
+                && crate::call::audible(app, Sound::Message)
+            {
+                play_file(app, file, Sound::Message);
+            }
+            Task::none()
+        }
+        Event::WordClear(word) => {
+            put_word(app, &word, None);
             Task::none()
         }
         Event::PackExport => {
@@ -1044,6 +1310,16 @@ mod tests {
             unpack(folder.path(), pack.to_string().as_bytes()),
             Ok(vec![])
         );
+        let many = |count: usize| {
+            let sounds = vec![serde_json::json!({}); count];
+            serde_json::json!({PACK_MARK: PLACES_PACK, "sounds": sounds}).to_string()
+        };
+        assert_eq!(
+            unpack(folder.path(), many(PLACES_MOST).as_bytes()),
+            Ok(vec![])
+        );
+        let refused = unpack(folder.path(), many(PLACES_MOST + 1).as_bytes());
+        assert_eq!(refused.unwrap_err(), tr(TOO_MANY));
     }
 
     #[test]

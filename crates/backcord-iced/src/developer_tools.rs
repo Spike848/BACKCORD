@@ -417,6 +417,11 @@ fn clear_form(prefs: &mut Prefs) {
 /// old one ended).
 fn save_bot(app: &mut App) {
     let prefs = &mut app.layout.prefs;
+    let there = prefs.mr5_text.get_mut(plugins::BOTS);
+    if !crate::layout::reads(app.client.root(), plugins::BOTS, there) {
+        say(prefs, BOT_SAID, tr(crate::layout::SEALED).to_owned());
+        return;
+    }
     let editing = plugins::text_of(prefs, plugins::BOT_EDITING).to_owned();
     let spec = Spec {
         name: text(prefs, plugins::BOT_NAME),

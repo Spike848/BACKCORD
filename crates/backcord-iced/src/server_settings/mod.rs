@@ -800,6 +800,9 @@ pub fn follow(slot: &mut Slot<Screen>, cx: &mut Cx<'_>) -> Task<Message> {
 /// What closes the dialog open over the page, if one is.
 fn dialog_cancel(core: Option<&ServerSettings>) -> Option<Event> {
     let core = core?;
+    if core.role_check.is_some() {
+        return Some(Event::Role(RoleInput::Check(None)));
+    }
     if core.ownership.is_some() {
         return Some(Event::Ownership(OwnershipInput::Cancel));
     }
@@ -1046,6 +1049,11 @@ impl<'a> View<'a> {
         core: &'a ServerSettings,
         screen: &'a Screen,
     ) -> Vec<Element<'a, Message>> {
+        // Who loses what takes the place of the dialog that asks it, which
+        // comes back as it closes.
+        if let Some(panel) = &core.role_check {
+            return vec![self.role_check(core, panel)];
+        }
         let mut dialogs = Vec::new();
         match &core.page {
             Some(SettingsPage::Roles(page)) => dialogs.extend(self.roles_dialogs(page)),

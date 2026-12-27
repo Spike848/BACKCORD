@@ -16,6 +16,7 @@ use crate::{
 mod about;
 pub mod accessibility;
 mod account;
+pub mod alert_extras_page;
 pub mod batches;
 pub mod plugin_homes;
 pub(super) use account::BLOCKED_STEP;
@@ -46,6 +47,8 @@ mod composing;
 mod connection;
 mod local_access;
 pub use compose_plus::apply as apply_compose_plus;
+mod saved_replies_page;
+pub use saved_replies_page::Editor as SavedReplies;
 pub mod chat_extras_page;
 pub mod sendguard_settings;
 #[cfg(test)]
@@ -94,21 +97,27 @@ pub mod developer_tools_page;
 pub(super) mod family_center;
 pub mod fun_extras_page;
 pub mod image_extras_page;
+pub mod inbox_to_do_page;
 pub mod inspect_tools_page;
 pub mod look_extras_page;
 pub mod look_plugins;
 mod messages;
+pub mod mute_topics_page;
 mod notifications;
 mod notify_plugins;
 pub mod outside_services_page;
 pub mod outside_window_page;
 pub(super) mod page_reset;
+pub mod place_tools_page;
 pub mod reply_extras_page;
 pub mod small_tools_page;
 pub mod sound_extras_page;
+pub mod sound_maker;
+pub mod sound_pack;
 pub mod storage;
 pub mod system_tools_page;
 pub mod text_extras_page;
+pub mod usage;
 pub mod view_extras_page;
 pub mod web_extras_page;
 pub use family_center::{FamilyEvent, FamilyView};
@@ -261,8 +270,11 @@ pub enum Pref {
     SystemTitleBar(bool),
     PhoenixAnimations(bool),
     MenuMotion(bool),
+    /// Animation speed, by its place in `motion::Speed::ALL`.
+    MotionSpeed(u8),
     ReduceMotion(bool),
     DetailedLogs(bool),
+    SmallerPreviews(bool),
     FlamingButtons(bool),
     NeonIcons(bool),
     /// Neon icons and text's strength, and whether the slider was let go.
@@ -921,16 +933,18 @@ impl Settings {
             }
             Pref::NewPreset => {
                 new_preset(cx);
-                keep_presets(cx);
+                keep_presets(cx, &[]);
             }
             Pref::DeletePreset => {
                 let voice = &mut cx.layout.voice;
+                let mut let_go = Vec::new();
                 if let Some(index) = voice.sound_preset.take()
                     && index < voice.sound_presets.len()
                 {
-                    voice.sound_presets.remove(index);
+                    let preset = voice.sound_presets.remove(index);
+                    let_go.extend(preset.files.into_values().map(|kept| kept.file));
                 }
-                keep_presets(cx);
+                keep_presets(cx, &let_go);
             }
             Pref::PresetName(name) => {
                 let voice = &mut cx.layout.voice;
@@ -949,8 +963,8 @@ impl Settings {
                         .sound_preset
                         .and_then(|index| voice.sound_presets.get_mut(index))
                 {
-                    preset.files.remove(&sound);
-                    keep_presets(cx);
+                    let let_go = preset.files.remove(&sound).map(|kept| kept.file);
+                    keep_presets(cx, let_go.as_slice());
                     try_sound(cx, sound);
                 }
             }
@@ -1095,6 +1109,11 @@ impl Settings {
                 backcord_iced_kit::widgets::motion::set_reduce_motion(on);
                 cx.keep("reduce_motion", on);
             }
+            Pref::SmallerPreviews(on) => {
+                prefs.smaller_previews = Some(on);
+                backcord_core::backcord_discord::message::set_smaller_previews(on);
+                cx.keep("smaller_previews", on);
+            }
             Pref::DetailedLogs(on) => {
                 prefs.detailed_logs = Some(on);
                 backcord_core::logging::set_detailed(on);
@@ -1109,6 +1128,13 @@ impl Settings {
                 prefs.menu_motion = Some(on);
                 backcord_iced_kit::widgets::motion::set_menus(on);
                 cx.keep("menu_motion", on);
+            }
+            Pref::MotionSpeed(place) => {
+                prefs.motion_speed = Some(place);
+                backcord_iced_kit::widgets::motion::set_speed(
+                    backcord_iced_kit::widgets::motion::Speed::at(Some(place)),
+                );
+                cx.keep("motion_speed", place);
             }
             Pref::FlamingButtons(on) => {
                 prefs.flaming_buttons = Some(on);
@@ -1617,7 +1643,9 @@ impl Settings {
                 cx.keep("quote_image", on);
             }
             Pref::Composing(setting) => composing::change(&mut self.composing, setting, cx),
-            Pref::ComposePlus(setting) => compose_plus::change(setting, cx),
+            Pref::ComposePlus(setting) => {
+                compose_plus::change(&mut self.saved_replies, setting, cx);
+            }
             Pref::Sendguard(setting) => sendguard_settings::change(setting, cx),
             Pref::ChatExtras(setting) => chat_extras_page::change(setting, cx),
             Pref::QuickTools(setting) => quick_tools::change(setting, cx),
@@ -2179,6 +2207,10 @@ impl Settings {
                 let kept = prefs.tweaks.clone();
                 cx.keep("tweaks", kept);
                 cx.request(Request::Changed(Shown::Rows));
+                // All Events' row is the DM list's.
+                if tweak == backcord_core::tweaks::Tweak::AllEvents {
+                    cx.request(Request::Changed(Shown::Lists));
+                }
             }
             Pref::UiTweakText(tweak, typed) => {
                 tweak.set_text(&typed);
@@ -2734,9 +2766,26 @@ fn new_preset(cx: &mut Cx<'_>) -> usize {
     index
 }
 
-/// Keeps the presets and the one playing, and lets go of the files no
-/// preset, nor Place Sounds, chooses any more.
-fn keep_presets(cx: &Cx<'_>) {
+/// How long a sound's file that nothing chooses is left alone: it may be
+/// one just written, of an import or a save still going on.
+const SETTLING: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Whether the sound's file called `name`, after when it was written
+/// ([`stamp`]), is under [`SETTLING`] old at `now`.
+fn settling(name: &str, now: u128) -> bool {
+    let stamp = name.strip_prefix(CHOSEN).unwrap_or(name);
+    let end = stamp
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(stamp.len());
+    stamp[..end]
+        .parse::<u128>()
+        .is_ok_and(|stamp| now.abs_diff(stamp) < SETTLING.as_nanos())
+}
+
+/// Keeps the presets and the one playing, and deletes the files no preset,
+/// nor Place Sounds, chooses any more: those this change `let_go` at once,
+/// the others once they aren't new ([`settling`]).
+fn keep_presets(cx: &Cx<'_>, let_go: &[String]) {
     let voice = &cx.layout.voice;
     cx.keep("sound_presets", &voice.sound_presets);
     cx.keep("sound_preset", voice.sound_preset);
@@ -2744,8 +2793,14 @@ fn keep_presets(cx: &Cx<'_>) {
     let Ok(files) = std::fs::read_dir(&folder) else {
         return;
     };
-    // Place Sounds' copies are in the same folder, under the same names.
-    let places = crate::sound_extras::place_sounds(&cx.layout.prefs);
+    // Place Sounds' copies are in the same folder, under the same names; a
+    // word's file isn't known while the words are sealed.
+    if crate::sound_extras::words_locked(&cx.layout.prefs) {
+        return;
+    }
+    let mut places = crate::sound_extras::place_sounds(&cx.layout.prefs);
+    places.extend(crate::sound_extras::word_sounds(&cx.layout.prefs));
+    let now = stamp();
     for file in files.flatten() {
         let name = file.file_name();
         let name = name.to_string_lossy();
@@ -2756,6 +2811,7 @@ fn keep_presets(cx: &Cx<'_>) {
             || places.iter().any(|(_, kept, _)| **kept == *name);
         if name.starts_with(CHOSEN)
             && !chosen
+            && (let_go.iter().any(|gone| *gone == name) || !settling(&name, now))
             && let Err(error) = std::fs::remove_file(file.path())
         {
             tracing::warn!(%error, "could not delete a sound nothing chooses");
@@ -2791,20 +2847,35 @@ pub fn copy_sound(
         .filter(|extension| extension.chars().all(|c| c.is_ascii_alphanumeric()))
         .unwrap_or("mp3")
         .to_ascii_lowercase();
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let file = format!("{CHOSEN}{stamp}.{extension}");
-    let folder = root.join(backcord_core::sounds::FOLDER);
-    std::fs::create_dir_all(&folder)
-        .and_then(|()| crate::small_tools::write_whole(&folder.join(&file), &data))
-        .map_err(|error| error.to_string())?;
+    let file = keep_sound(root, &data, &extension)?;
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| file.clone());
-    Ok(crate::layout::ChosenSound { file, name })
+    Ok(crate::layout::ChosenSound {
+        file,
+        name,
+        made: None,
+    })
+}
+
+/// What the names of the sounds kept now tell them apart by.
+fn stamp() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+}
+
+/// Writes a chosen or made sound's `data` in the data folder `root`'s
+/// sounds: its file's name there.
+fn keep_sound(root: &std::path::Path, data: &[u8], extension: &str) -> Result<String, String> {
+    let file = format!("{CHOSEN}{}.{extension}", stamp());
+    let folder = root.join(backcord_core::sounds::FOLDER);
+    std::fs::create_dir_all(&folder)
+        .and_then(|()| crate::small_tools::write_whole(&folder.join(&file), data))
+        .map_err(|error| error.to_string())?;
+    Ok(file)
 }
 
 impl Settings {
@@ -2817,6 +2888,37 @@ impl Settings {
         picked: Result<crate::layout::ChosenSound, String>,
         cx: &mut Cx<'_>,
     ) {
+        let playing = cx.layout.voice.sound_preset;
+        self.sound_into(index, playing, picked, cx);
+    }
+
+    /// A sound made for the one at `index`, saved while the preset `into`
+    /// (its place and name) played, or Discord's: it goes in that preset if
+    /// it's still there, else in a new one.
+    pub(in crate::settings) fn sound_made(
+        &mut self,
+        index: usize,
+        into: Option<(usize, String)>,
+        made: Result<crate::layout::ChosenSound, String>,
+        cx: &mut Cx<'_>,
+    ) {
+        self.maker_saved(index, made.is_ok());
+        let presets = &cx.layout.voice.sound_presets;
+        let into = into
+            .filter(|(at, name)| presets.get(*at).is_some_and(|preset| preset.name == *name))
+            .map(|(at, _)| at);
+        self.sound_into(index, into, made, cx);
+    }
+
+    /// `picked` put in the preset at `into`, or in a new one, for the sound
+    /// at `index`; it plays, if that preset does.
+    fn sound_into(
+        &mut self,
+        index: usize,
+        into: Option<usize>,
+        picked: Result<crate::layout::ChosenSound, String>,
+        cx: &mut Cx<'_>,
+    ) {
         let Some(&sound) = Sound::ALL.get(index) else {
             return;
         };
@@ -2824,15 +2926,17 @@ impl Settings {
             Err(why) => self.sound_note = Some(why),
             Ok(chosen) => {
                 self.sound_note = None;
-                let preset = match cx.layout.voice.sound_preset {
-                    Some(preset) if preset < cx.layout.voice.sound_presets.len() => preset,
-                    _ => new_preset(cx),
-                };
-                cx.layout.voice.sound_presets[preset]
+                let preset = into
+                    .filter(|preset| *preset < cx.layout.voice.sound_presets.len())
+                    .unwrap_or_else(|| new_preset(cx));
+                let let_go = cx.layout.voice.sound_presets[preset]
                     .files
-                    .insert(sound, chosen);
-                keep_presets(cx);
-                try_sound(cx, sound);
+                    .insert(sound, chosen)
+                    .map(|kept| kept.file);
+                keep_presets(cx, let_go.as_slice());
+                if cx.layout.voice.sound_preset == Some(preset) {
+                    try_sound(cx, sound);
+                }
             }
         }
         cx.touch();

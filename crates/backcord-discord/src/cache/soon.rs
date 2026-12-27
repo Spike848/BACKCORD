@@ -16,6 +16,12 @@ pub enum NotKept {
     Unscheduled,
     /// The bookmarks this computer alone keeps, their folders or Pin for Me.
     Bookmarks,
+    /// The birthdays written.
+    Birthdays,
+    /// The saved searches, or the inbox's To do.
+    ToDo,
+    /// The places saved with Move People.
+    Seats,
     /// Nothing the person writes, as the credential store gives no key: it
     /// waits in memory ([`waits_for_key`]).
     NoKey,
@@ -261,7 +267,12 @@ impl<T: Clone + Default + Serialize + DeserializeOwned> Soon<T> {
 
 /// Whether something kept soon isn't on disk yet.
 pub(super) fn kept_soon_waits() -> bool {
-    scheduled_unkept() || SHELF.waits() || PRIVATE.waits()
+    scheduled_unkept()
+        || SHELF.waits()
+        || BIRTHDAYS.waits()
+        || PRIVATE.waits()
+        || TO_DO.waits()
+        || SEATS.waits()
 }
 
 /// Writes what's kept soon now, on this thread. Before a login's files go
@@ -271,7 +282,10 @@ pub(super) fn kept_soon_waits() -> bool {
 pub(super) fn write_kept_soon(last: bool) {
     keep_unkept_scheduled(last);
     SHELF.write(last);
+    BIRTHDAYS.write(last);
     PRIVATE.write(last);
+    TO_DO.write(last);
+    SEATS.write(last);
 }
 
 /// Says that a change to `what` was dropped, its login signed out of.
@@ -292,6 +306,9 @@ pub(super) fn wake_for_lost() {
 pub(super) fn forget_kept_soon(ours: &[String]) {
     let kept = |owner: &Owner| !owner.linked() && !ours.contains(&owner.login);
     SHELF.forget(kept);
+    BIRTHDAYS.forget(kept);
     PRIVATE.forget(kept);
+    TO_DO.forget(kept);
+    SEATS.forget(kept);
     forget_scheduled(kept);
 }

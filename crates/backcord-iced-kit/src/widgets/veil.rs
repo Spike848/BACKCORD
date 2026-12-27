@@ -12,7 +12,7 @@ use iced::{
 
 use super::{
     At, Hooks, Inner, Renderer, Stateless, Wrap, come,
-    motion::{draw_time, moment, next_frame, redraw, reduce_motion},
+    motion::{draw_time, lasts, moment, next_frame, redraw, reduce_motion},
 };
 
 /// How long the veil takes to come down, and to lift.
@@ -51,13 +51,35 @@ impl Veil {
         }
     }
 
+    /// One still coming down turned back from as far as it is, and the part
+    /// of [`LIFTS`] it takes to be gone.
+    pub fn turned_back(self) -> (Self, Duration) {
+        let now = moment();
+        let down = come::along(self.since, now, lasts(FALLS));
+        let gone = lasts(LIFTS).mul_f32(1.0 - down);
+        let back = Self {
+            since: now.checked_sub(gone).unwrap_or(now),
+            lifts: true,
+            ..self
+        };
+        (back, LIFTS.mul_f32(down))
+    }
+
+    /// The same one in `color`.
+    pub fn colored(self, color: Color) -> Self {
+        Self {
+            color: Color { a: 1.0, ..color },
+            ..self
+        }
+    }
+
     pub fn lifting(&self) -> bool {
         self.lifts
     }
 
     /// Whether it still moves at `now`, and how much of it there is.
     fn at(&self, now: Instant) -> (bool, f32) {
-        let length = if self.lifts { LIFTS } else { FALLS };
+        let length = lasts(if self.lifts { LIFTS } else { FALLS });
         let along = come::along(self.since, now, length);
         let eased = along * along * (3.0 - 2.0 * along);
         (along < 1.0, if self.lifts { 1.0 - eased } else { eased })
@@ -139,5 +161,17 @@ mod tests {
         assert!(up.lifting());
         assert_eq!(up.at(up.since), (true, 1.0));
         assert_eq!(up.at(up.since + LIFTS), (false, 0.0));
+    }
+
+    #[test]
+    fn a_veil_turned_back_halfway_lifts_from_there() {
+        let mut down = Veil::falls(Color::BLACK);
+        down.since -= FALLS / 2;
+        let (back, left) = down.turned_back();
+        assert!(back.lifting() && left < LIFTS);
+        // Time goes on between the two looks at the clock.
+        let (moves, shade) = back.at(moment());
+        assert!(moves && (0.3..0.7).contains(&shade), "{shade}");
+        assert_eq!(back.colored(Color::WHITE).color, Color::WHITE);
     }
 }

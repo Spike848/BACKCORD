@@ -52,7 +52,7 @@ It differs from the main window in what `chatwin.rs` changes at its start:
   Bump, Fake Typing, Questify, BadgeFarmer, scheduled messages, reminders,
   Message Logger's log and ghost pings, Media Only and Text Only,
   Relationship Notifier, Name History, Presence Lab, Send Trail, the custom
-  plug-ins, Auto Delete's queue, Mutual Scanner, Saved Groups, Stalking, Streaks and I Remember You are off in it: they stay the main window's, so nothing runs twice. What
+  plug-ins, Auto Delete's queue, Mutual Scanner, Saved Groups, Stalking, Streaks, I Remember You, Break Timer, Bundle Alerts and Alert History are off in it, and Floating Notes has no pencil there: they stay the main window's, so nothing runs twice. What
   changes how a message is written or sent (Silent Typing, signatures,
   text replacement and the like) stays as set.
 
@@ -60,16 +60,19 @@ It differs from the main window in what `chatwin.rs` changes at its start:
 
 User Notes and Flags, Local Nicknames and Mark User, Friend Tags, local
 avatars, banners and disguises, Local Edits, Private Bookmarks, bookmark
-folders and Pin for Me's messages can change
+folders, Pin for Me's messages, birthdays, saved searches and the inbox's To do
+can change
 in either window. Each writes only the entry changed: it reads the file
 again and writes it holding a lock (`own-files.lock`,
 `discord-private-bookmarks.lock`) in the data folder
 (`cache::change_own`, `cache::change_private_bookmarks_soon`,
-`cache::change_bookmark_shelf_soon`), off the window's thread. A file that can't
+`cache::change_bookmark_shelf_soon`, `cache::change_birthdays_soon`,
+`cache::change_to_do_soon`), off the window's thread. A file that can't
 be read isn't written over; the change waits and is tried again. The other
 window shows it within a few seconds as the account next updates, a private
-bookmark or a folder as the inbox's Bookmarks opens, and a pin as either
-changes one.
+bookmark or a folder as the inbox's Bookmarks opens, a saved search as the
+search box takes the keys, To do's lists as it opens, and a pin as either
+changes one. Only the main window notes how far a chat to read later was read.
 
 Message Logger's log is filled by the main window, but opened, trimmed and
 cleared in either: each takes in what the other wrote before it writes the

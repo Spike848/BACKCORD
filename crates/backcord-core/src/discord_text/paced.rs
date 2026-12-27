@@ -29,7 +29,10 @@ use backcord_discord::limits::Room;
 use tokio::time::Instant;
 
 use super::{commands::NOT_DISCORD, render::sent_id, *};
-use crate::chat::{MemberChange, NotificationChange, PacedKind, PacedStep};
+use crate::{
+    application::{copied_rights, same_rights},
+    chat::{ChannelOverwrite, MemberChange, NotificationChange, PacedKind, PacedStep},
+};
 
 /// How far apart a job's steps go beyond what Discord's limits ask: `gap`
 /// and up to `jitter` more, at random; and the first pause after a
@@ -54,12 +57,14 @@ pub(super) struct Pace {
 impl Pace {
     /// Deletions 350 to 600 ms apart, moves as many at a time as Discord
     /// lets go, four until it says, with no gap,
-    /// other changes to members, and to servers' mutes, 300 to 450 ms.
+    /// other changes to members, and to servers' mutes, 300 to 450 ms,
+    /// channels' permissions 500 to 750 ms.
     pub(super) const fn of(kind: PacedKind) -> Self {
         let (gap, jitter, together, quiet) = match kind {
             PacedKind::Delete => (350, 250, 1, 0),
             PacedKind::Move => (0, 0, 4, 1000),
             PacedKind::Members | PacedKind::Servers => (300, 150, 1, 0),
+            PacedKind::Channels => (500, 250, 1, 0),
         };
         Self {
             together,
@@ -229,6 +234,16 @@ pub(super) trait Doer {
     async fn bulk_delete(&self, channel: &str, ids: &[String]) -> Result<(), Failure>;
     async fn member(&self, guild: &str, user: &str, change: MemberChange) -> Result<(), Failure>;
     async fn notify(&self, guild: &str, change: NotificationChange) -> Result<(), Failure>;
+    /// Gives a channel `rights`, alone with `replace`; no request where it
+    /// has them already. With `expects`, only over those.
+    async fn rights(
+        &self,
+        guild: &str,
+        channel: &str,
+        rights: &[ChannelOverwrite],
+        replace: bool,
+        expects: Option<&[ChannelOverwrite]>,
+    ) -> Result<(), Failure>;
 
     /// How many changes to `guild`'s members may go now.
     fn room(&self, _guild: &str) -> Room {
@@ -238,6 +253,16 @@ pub(super) trait Doer {
     fn place(&self, _guild: &str, _user: &str) -> Place {
         Place::Unknown
     }
+}
+
+/// Whether a channel's rights `now` are neither those an undo `expects` to
+/// find nor those it puts back: someone changed them since.
+fn changed_since(
+    now: &[ChannelOverwrite],
+    back: &[ChannelOverwrite],
+    expects: Option<&[ChannelOverwrite]>,
+) -> bool {
+    expects.is_some_and(|expects| !same_rights(now, expects) && !same_rights(now, back))
 }
 
 /// Where someone to move is, as Discord last said.
@@ -292,6 +317,50 @@ impl Doer for Live {
                 None,
                 super::account::notification_change(change, None),
             )
+            .await
+            .map_err(|error| classify(&error))
+    }
+
+    async fn rights(
+        &self,
+        guild: &str,
+        channel: &str,
+        rights: &[ChannelOverwrite],
+        replace: bool,
+        expects: Option<&[ChannelOverwrite]>,
+    ) -> Result<(), Failure> {
+        // As they are now, which may not be as when it was asked.
+        let Some(now) = self.0.channel_rights(guild, channel) else {
+            return Err(Failure::Refused("That channel is gone.".to_owned()));
+        };
+        let now: Vec<ChannelOverwrite> = now
+            .into_iter()
+            .map(|known| ChannelOverwrite {
+                id: known.id,
+                member: known.member,
+                allow: known.allow,
+                deny: known.deny,
+            })
+            .collect();
+        let copied = copied_rights(&now, rights, replace);
+        if changed_since(&now, &copied, expects) {
+            return Err(Failure::Refused(
+                "That channel's permissions were changed again since.".to_owned(),
+            ));
+        }
+        // What an undo puts back goes all the same: Discord may not have
+        // told yet of the change it undoes.
+        if expects.is_none() && same_rights(&now, &copied) {
+            return Ok(());
+        }
+        let copied = super::overwrites::overwrites(&copied);
+        if !self.0.keeps_channel(guild, &copied) {
+            return Err(Failure::Refused(
+                "It would shut you out of that channel.".to_owned(),
+            ));
+        }
+        self.0
+            .stepping_up(|| self.0.sync_overwrites(channel, &copied))
             .await
             .map_err(|error| classify(&error))
     }
@@ -400,6 +469,18 @@ async fn step<D: Doer>(doer: &D, step: &PacedStep) -> Result<(), Failure> {
         },
         PacedStep::Notify { server, change } => match discord::parse_server(server) {
             Some(guild) => doer.notify(guild, *change).await,
+            None => Err(Failure::Refused(NOT_DISCORD.to_owned())),
+        },
+        PacedStep::Overwrites {
+            room,
+            rights,
+            replace,
+            expects,
+        } => match discord::parse_room(room) {
+            Some((guild, channel)) => {
+                let expects = expects.as_deref();
+                doer.rights(guild, channel, rights, *replace, expects).await
+            }
             None => Err(Failure::Refused(NOT_DISCORD.to_owned())),
         },
     }
@@ -800,6 +881,16 @@ pub(super) async fn run<D: Doer>(
     report
 }
 
+/// Tells how one change to a member went.
+pub(super) fn tell_change(step: PacedStep, ok: bool, events: &UnboundedSender<Event>) {
+    let (went, failed) = if ok {
+        (vec![step], Vec::new())
+    } else {
+        (Vec::new(), vec![step])
+    };
+    let _ = events.send(Event::ChangesMade { went, failed });
+}
+
 /// Which turn a kind's jobs take: people moved have their own, so they
 /// don't wait for hundreds of deletions.
 fn lane(kind: PacedKind) -> usize {
@@ -922,7 +1013,22 @@ async fn job<D: Doer>(
             left,
         });
     };
+    // The changes to members and channels made, and those refused.
+    let changes = Mutex::new((Vec::new(), Vec::new()));
     let went = |step: &PacedStep, ok: bool, report: &Report| {
+        if matches!(
+            step,
+            PacedStep::Member { .. } | PacedStep::Overwrites { .. }
+        ) {
+            let mut changes = changes
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if ok {
+                changes.0.push(step.clone());
+            } else {
+                changes.1.push(step.clone());
+            }
+        }
         if ok
             && let PacedStep::Delete { room, item, .. } = step
             && let Some(id) = sent_id(item)
@@ -975,6 +1081,12 @@ async fn job<D: Doer>(
         stopped = report.stopped,
         "a paced bulk action ended"
     );
+    let (went, failed) = changes
+        .into_inner()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !went.is_empty() || !failed.is_empty() {
+        let _ = events.send(Event::ChangesMade { went, failed });
+    }
     let _ = events.send(Event::PacedDone {
         kind,
         done: report.done,

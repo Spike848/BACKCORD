@@ -567,7 +567,7 @@ fn placed_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> (Vec<Element<'a, Message>>, f
         push(icon, label, message, lit);
     }
     // Floating Notes' pencil: the notepad of this conversation.
-    if crate::floating_notes::on(&ctx.layout.prefs) && ctx.state.selected.is_some() {
+    if crate::floating_notes::offers(&ctx.layout.prefs) && ctx.state.selected.is_some() {
         push(
             Icon::Pencil,
             backcord_iced_kit::i18n::tr("Notes"),

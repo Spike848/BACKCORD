@@ -47,6 +47,8 @@ struct Fake {
     deleted: Mutex<Vec<String>>,
     moved: Mutex<Vec<(String, MemberChange)>>,
     muted: Mutex<Vec<String>>,
+    /// The channels given rights, and with how many roles and members.
+    given: Mutex<Vec<(String, usize)>>,
     bulk_calls: AtomicUsize,
     requests: AtomicUsize,
     /// How long it takes to answer a change to a member, how many it was
@@ -243,6 +245,20 @@ impl Doer for Fake {
     async fn notify(&self, guild: &str, _change: NotificationChange) -> Result<(), Failure> {
         self.next(guild)?;
         self.muted.lock().unwrap().push(guild.to_owned());
+        Ok(())
+    }
+
+    async fn rights(
+        &self,
+        _guild: &str,
+        channel: &str,
+        rights: &[ChannelOverwrite],
+        _replace: bool,
+        _expects: Option<&[ChannelOverwrite]>,
+    ) -> Result<(), Failure> {
+        self.next(channel)?;
+        let given = (channel.to_owned(), rights.len());
+        self.given.lock().unwrap().push(given);
         Ok(())
     }
 
@@ -839,11 +855,14 @@ async fn a_short_job_says_only_that_it_ended() {
     let short = told(Duration::ZERO).await;
     assert!(matches!(
         short.as_slice(),
-        [Event::PacedDone {
-            done: 2,
-            total: 2,
-            ..
-        }]
+        [
+            Event::ChangesMade { went, failed },
+            Event::PacedDone {
+                done: 2,
+                total: 2,
+                ..
+            }
+        ] if went.len() == 2 && failed.is_empty()
     ));
     let long = told(Duration::from_millis(200)).await;
     assert!(matches!(
@@ -875,6 +894,52 @@ async fn mutes_every_server_through_429s() {
     assert_eq!((report.done, report.total, heard), (50, 50, 50));
     let wanted: Vec<String> = (10..60).map(|guild: u32| guild.to_string()).collect();
     assert_eq!(fake.muted.into_inner().unwrap(), wanted, "each once");
+}
+
+/// The same rights for this many channels, "20" and on.
+fn rights(count: u64) -> Vec<PacedStep> {
+    (20..20 + count)
+        .map(|channel| PacedStep::Overwrites {
+            room: format!("discord:10:{channel}"),
+            rights: vec![ChannelOverwrite::default(); 2],
+            replace: true,
+            expects: None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_undo_that_waited_leaves_a_newer_change() {
+    let rights = |allow| {
+        vec![ChannelOverwrite {
+            id: "20".into(),
+            allow,
+            ..ChannelOverwrite::default()
+        }]
+    };
+    let (old, set, newer) = (rights(1), rights(2), rights(4));
+    assert!(!changed_since(&set, &old, Some(&set)));
+    assert!(!changed_since(&old, &old, Some(&set)), "not told of yet");
+    assert!(changed_since(&newer, &old, Some(&set)));
+    assert!(!changed_since(&newer, &old, None), "a copy goes over any");
+}
+
+#[tokio::test]
+async fn rights_go_to_each_channel_once_and_stop_halfway() {
+    let fake = Fake::default();
+    fake.trouble("21", &[Trouble::TooMany(1), Trouble::Broken]);
+    fake.trouble("22", &[Trouble::Forbidden]);
+    let (report, heard) = run_quick(&fake, rights(4)).await;
+    assert_eq!((report.done, report.total, heard), (3, 4, 4));
+    assert_eq!(report.failures, ["Missing Permissions"]);
+    let wanted = ["20", "21", "23"].map(|channel| (channel.to_owned(), 2));
+    assert_eq!(fake.given.into_inner().unwrap(), wanted);
+
+    let fake = Fake::default();
+    let halfway = || fake.requests.load(Ordering::SeqCst) >= 2;
+    let report = run(&fake, rights(4), QUICK, now(), &halfway, &|_, _, _| {}).await;
+    assert!(report.stopped);
+    assert_eq!((report.done, report.total), (2, 4));
 }
 
 #[tokio::test]

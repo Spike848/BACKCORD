@@ -11,7 +11,18 @@ pub const WALL_PICTURE_SIZE: u32 = 512;
 /// A tile's side, in the window's pixels.
 pub const WALL_TILE: u32 = 136;
 
-/// One of the wall's tiles: a file of a message found.
+/// A link of a message found, on the wall of one person's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WallLink {
+    /// Its web address, as written.
+    pub url: String,
+    /// The title of the card Discord made of it, or empty.
+    pub title: String,
+    /// It's only in a spoiler of its message.
+    pub spoiler: bool,
+}
+
+/// One of the wall's tiles: a file of a message found, or a link of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WallItem {
     /// The conversation it's in.
@@ -20,16 +31,24 @@ pub struct WallItem {
     /// and, for someone else's, its text and whom it mentions, which may
     /// cover it.
     pub message: Arc<ChatMessage>,
-    /// Which of the message's files it is.
+    /// Which of the message's files it is, or of its links.
     pub index: usize,
     /// The small copy its tile shows, and the large one the viewer does:
     /// a picture's, and of a video the first alone.
     pub thumb: Option<String>,
     pub view: Option<String>,
+    /// The link it is, in place of a file.
+    pub link: Option<WallLink>,
+    /// The channel of the thread it's in, when that isn't listed.
+    pub above: Option<String>,
 }
 
 impl WallItem {
+    /// The file it is; none for a link.
     pub fn attachment(&self) -> Option<&Attachment> {
+        if self.link.is_some() {
+            return None;
+        }
         self.message.attachments.get(self.index)
     }
 }

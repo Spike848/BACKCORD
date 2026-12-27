@@ -89,6 +89,12 @@ pub(super) fn command(
             });
             None
         }
+        Command::Discord(DiscordCommand::KeptToDo(number)) => {
+            read_kept(events, crate::application::kept_to_do, move |kept| {
+                Event::KeptToDo { number, kept }
+            });
+            None
+        }
         command => Some(command),
     }
 }

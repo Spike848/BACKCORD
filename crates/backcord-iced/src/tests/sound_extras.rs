@@ -141,6 +141,7 @@ fn a_preset_changed_leaves_the_files_of_place_sounds() {
         Some(Ok(crate::layout::ChosenSound {
             file: "chosen-2.mp3".into(),
             name: "dong.mp3".into(),
+            made: None,
         })),
     )));
     assert!(sounds.join("chosen-1.mp3").exists(), "the place's");
@@ -189,6 +190,62 @@ fn place_sounds_lists_and_removes_a_places_sound() {
     let _ = app.update(Message::SoundExtras(SoundExtrasEvent::PackExport));
     assert!(shows(&app, "There's no sound to export yet."));
     assert!(stored(&folder)["mq7_text"].get("~pack_said").is_none());
+}
+
+/// A word's sound is found where a message says the word whole, is listed
+/// apart from the places', and goes with its file.
+#[test]
+fn a_words_sound_plays_for_a_message_that_says_it() {
+    use crate::sound_extras::{WORD_SOUNDS, place_sounds, word_sound};
+    let (mut app, folder) = preview();
+    let sounds = folder.path().join(backcord_core::sounds::FOLDER);
+    std::fs::create_dir_all(&sounds).unwrap();
+    std::fs::write(sounds.join("chosen-1.mp3"), b"x").unwrap();
+    std::fs::write(sounds.join("chosen-2.mp3"), b"x").unwrap();
+    let kept = "dinner\tchosen-1.mp3|ding.mp3";
+    set(&mut app, Setting::Text(WORD_SOUNDS.into(), kept.into()));
+    let found = |app: &App, body: &str| word_sound(&app.layout.prefs, folder.path(), body);
+    assert_eq!(found(&app, "dinner?"), None, "off");
+    set(&mut app, Setting::On(SoundExtras::PlaceSounds, true));
+    let file = Some(sounds.join("chosen-1.mp3"));
+    assert_eq!(found(&app, "DINNER is ready"), file);
+    assert_eq!(found(&app, "Two dinners"), None, "another word");
+    assert!(
+        place_sounds(&app.layout.prefs).is_empty(),
+        "never in a pack"
+    );
+    dialog(&mut app, SoundExtras::PlaceSounds);
+    assert!(shows(&app, "dinner · ding.mp3"));
+
+    // A preset deleted leaves its file, in the same folder.
+    let _ = app.update(Message::Settings(Event::SoundPicked(
+        6,
+        Some(Ok(crate::layout::ChosenSound {
+            file: "chosen-2.mp3".into(),
+            name: "dong.mp3".into(),
+            made: None,
+        })),
+    )));
+    let _ = app.settings_apply(Event::Pref(Pref::DeletePreset));
+    assert!(sounds.join("chosen-1.mp3").exists(), "the word's");
+
+    // Another file for the same word takes the first's place.
+    std::fs::write(sounds.join("chosen-3.mp3"), b"x").unwrap();
+    let _ = app.update(Message::SoundExtras(SoundExtrasEvent::WordCopied(
+        "Dinner".into(),
+        Some(Ok(crate::layout::ChosenSound {
+            file: "chosen-3.mp3".into(),
+            name: "gong|1.mp3".into(),
+            made: None,
+        })),
+    )));
+    assert!(!sounds.join("chosen-1.mp3").exists());
+    assert!(shows(&app, "Dinner · gong 1.mp3"));
+    let _ = app.update(Message::SoundExtras(SoundExtrasEvent::WordClear(
+        "Dinner".into(),
+    )));
+    assert!(!sounds.join("chosen-3.mp3").exists());
+    assert_eq!(found(&app, "dinner"), None);
 }
 
 /// Someone with a join sound who comes into this account's call is told;

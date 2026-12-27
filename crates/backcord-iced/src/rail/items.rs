@@ -30,6 +30,8 @@ pub struct Local<'a> {
     pub hidden_folder: bool,
     /// Muted Badges' choices (`view_extras.rs`).
     pub muted: crate::view_extras::MutedBadges,
+    /// What Workspaces and Server Hours leave out is worked out from.
+    pub prefs: &'a crate::layout::Prefs,
 }
 
 impl<'a> Local<'a> {
@@ -40,6 +42,7 @@ impl<'a> Local<'a> {
             pinned: pinned_servers(&layout.prefs),
             hidden_folder: layout.prefs.hidden_servers_folder.unwrap_or(false),
             muted: crate::view_extras::MutedBadges::of(&layout.prefs),
+            prefs: &layout.prefs,
         }
     }
 
@@ -76,7 +79,8 @@ pub fn pinned_servers(prefs: &crate::layout::Prefs) -> &[String] {
 /// order, latest first), a line, then the servers pinned, each server, and
 /// each folder with its servers after it while it's open, then the hidden
 /// servers' folder. Hidden servers show only there, and pinned ones only
-/// at the top, out of their folders.
+/// at the top, out of their folders. Those Workspaces or Server Hours leave
+/// out show nowhere.
 pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
     let Local {
         open_folders,
@@ -84,9 +88,12 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
         pinned,
         hidden_folder,
         muted,
+        prefs,
     } = local;
+    let out = crate::place_tools::Out::of(prefs, state);
     let is_hidden = |server: &ChatServer| hidden.contains(&server.id);
     let is_pinned = |server: &ChatServer| pinned.contains(&server.id);
+    let is_gone = |server: &ChatServer| is_hidden(server) || out.leaves(state, server);
     // Every room by id, looked up for each server's channels: FxHash, as
     // SipHash took most of the rail's time with thousands of channels.
     let rooms: rustc_hash::FxHashMap<&str, &Arc<ChatRoom>> = state
@@ -280,7 +287,7 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
         if let Some(server) = state
             .servers
             .iter()
-            .find(|server| server.id == *id && !is_hidden(server))
+            .find(|server| server.id == *id && !is_gone(server))
         {
             items.push(RailItem {
                 call: in_call(server),
@@ -292,7 +299,7 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
     // takes the place of its first, with all of them.
     let mut folders_done: HashSet<&str> = HashSet::new();
     for server in &state.servers {
-        if is_hidden(server) || is_pinned(server) {
+        if is_gone(server) || is_pinned(server) {
             continue;
         }
         let Some(folder) = &server.folder else {
@@ -313,7 +320,7 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
                     .folder
                     .as_ref()
                     .is_some_and(|other| other.id == folder.id)
-                    && !is_hidden(other)
+                    && !is_gone(other)
                     && !is_pinned(other)
             })
             .collect();

@@ -70,6 +70,8 @@ pub enum Layer {
     ModifyAttachment,
     /// Link Check's report on a message's links.
     LinkCheck,
+    /// Move People (`crowd.rs`).
+    Crowd,
     MetadataScan,
     InvisibleChat,
     /// View Raw's, Decode Base64's or Unit Converter's dialog.
@@ -82,6 +84,8 @@ pub enum Layer {
     ReplyExtras,
     /// Image Compare's dialog (`image_compare.rs`).
     ImageCompare,
+    /// Show Changes' and Message Compare's (`message_changes.rs`).
+    MessageWords,
     /// LarpCord's panel (`larpcord.rs`).
     LarpCord,
     /// Identity's dialog (`identity.rs`).
@@ -165,7 +169,7 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 84] = [
+const LAYERS: [Layer; 86] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
@@ -200,6 +204,7 @@ const LAYERS: [Layer; 84] = [
     Layer::FirstSteps,
     Layer::ModifyAttachment,
     Layer::LinkCheck,
+    Layer::Crowd,
     Layer::MetadataScan,
     Layer::InvisibleChat,
     Layer::TextTool,
@@ -207,6 +212,7 @@ const LAYERS: [Layer; 84] = [
     Layer::ComposeExtras,
     Layer::ReplyExtras,
     Layer::ImageCompare,
+    Layer::MessageWords,
     Layer::LarpCord,
     Layer::Identity,
     Layer::HenchProfile,
@@ -408,6 +414,7 @@ impl Layer {
                 | Layer::FirstSteps
                 | Layer::ModifyAttachment
                 | Layer::LinkCheck
+                | Layer::Crowd
                 | Layer::MetadataScan
                 | Layer::InvisibleChat
                 | Layer::TextTool
@@ -415,6 +422,7 @@ impl Layer {
                 | Layer::ComposeExtras
                 | Layer::ReplyExtras
                 | Layer::ImageCompare
+                | Layer::MessageWords
                 | Layer::LarpCord
                 | Layer::Identity
                 | Layer::HenchProfile
@@ -587,6 +595,7 @@ impl Layer {
                 | Layer::MessageLog
                 | Layer::ModifyAttachment
                 | Layer::LinkCheck
+                | Layer::Crowd
                 | Layer::MetadataScan
                 | Layer::InvisibleChat
                 | Layer::TextTool
@@ -594,6 +603,7 @@ impl Layer {
                 | Layer::ComposeExtras
                 | Layer::ReplyExtras
                 | Layer::ImageCompare
+                | Layer::MessageWords
                 | Layer::LarpCord
                 | Layer::Identity
                 | Layer::HenchProfile
@@ -645,6 +655,7 @@ impl App {
                     || self.file_view.is_some()
             }
             Layer::LinkCheck => self.link_check.is_some(),
+            Layer::Crowd => self.crowd.shown.is_some(),
             Layer::MetadataScan => self.look.scan.is_some(),
             Layer::InvisibleChat => crate::look_more::dialog_open(&self.look.more),
             Layer::TextTool => self.text_tool.is_some(),
@@ -652,6 +663,7 @@ impl App {
             Layer::ComposeExtras => crate::compose_extras::open(&self.compose_extras),
             Layer::ReplyExtras => crate::reply_extras::open(&self.reply_extras),
             Layer::ImageCompare => crate::image_compare::open(&self.inspect_tools.compare),
+            Layer::MessageWords => self.inspect_tools.words.shown.is_some(),
             Layer::LarpCord => crate::larpcord::open(&self.larpcord),
             Layer::Identity => crate::identity::open(&self.identity),
             Layer::HenchProfile => crate::henchman_profile::open(self),
@@ -1041,7 +1053,9 @@ impl App {
     /// Whether an open layer's field keeps Escape, which the window then
     /// takes as captured (`App::subscription`).
     pub fn field_keeps_escape(&self) -> bool {
-        self.layers().any(Layer::field_keeps_escape)
+        self.searching.naming.is_some()
+            || crate::inbox_to_do::editing(self)
+            || self.layers().any(Layer::field_keeps_escape)
     }
 
     /// Whether Tab goes from field to field ([`super::focus`]): on the
@@ -1466,6 +1480,10 @@ impl App {
         if self.rail.drag.take().is_some() {
             return Task::none();
         }
+        // A saved search being named keeps the name it had.
+        if self.searching.naming.take().is_some() {
+            return Task::none();
+        }
         let first = self.layers().find(|layer| layer.closes_on_escape());
         // With nothing over the list, a folder or a category being named
         // keeps the name it had.
@@ -1521,6 +1539,10 @@ impl App {
             }
             // Its question goes first, then the inbox.
             Layer::Inbox => {
+                // A task being written anew goes back to what it was first.
+                if crate::inbox_to_do::leave_edit(self) {
+                    return Task::none();
+                }
                 match &mut self.inbox {
                     Some(inbox) if inbox.asking_read => inbox.asking_read = false,
                     _ => self.inbox = None,
@@ -1539,6 +1561,7 @@ impl App {
                 crate::modify_attachment::update(self, crate::modify_attachment::Event::Close)
             }
             Layer::LinkCheck => crate::link_check::update(self, crate::link_check::Event::Close),
+            Layer::Crowd => crate::crowd::escape(self),
             Layer::MetadataScan => {
                 crate::look_plugins::update(self, crate::look_plugins::Event::CloseScan)
             }
@@ -1554,6 +1577,9 @@ impl App {
             }
             Layer::ImageCompare => {
                 crate::inspect_tools::update(self, crate::inspect_tools::Event::CompareClose)
+            }
+            Layer::MessageWords => {
+                crate::message_changes::update(self, crate::message_changes::Event::Close)
             }
             Layer::LarpCord => crate::larpcord::update(self, crate::larpcord::Event::Close),
             Layer::Identity => crate::identity::update(self, crate::identity::Event::Close),
@@ -1662,8 +1688,9 @@ impl App {
             Layer::TooLong => crate::composer::update(self, crate::composer::Event::TooLong(false)),
             Layer::Sendguard => crate::sendguard::update(self, crate::sendguard::Event::Back),
             Layer::Menu => {
+                let back = crate::picker::gif_tags::keys_back(self);
                 self.win.menu = None;
-                crate::composer::refocus(self)
+                back.unwrap_or_else(|| crate::composer::refocus(self))
             }
             Layer::CallPopup => crate::call::popups::soundboard::escape(self),
             Layer::ClipFull => {

@@ -281,7 +281,7 @@ impl Application {
 
     /// Everyone in voice in the server of `place`, by their id, with the
     /// voice channel they're in; of a channel in no server, those in it.
-    fn voices(&self, place: &str) -> HashMap<&str, (&str, &chat::VoicePerson)> {
+    pub(super) fn voices(&self, place: &str) -> HashMap<&str, (&str, &chat::VoicePerson)> {
         let server = discord::parse_room(place).map(|(server, _)| server);
         self.state
             .rooms
@@ -340,18 +340,38 @@ impl Application {
     /// among them; those who left voice are passed over, and those who may
     /// not go are named.
     pub fn move_group(&self, group: &[Picked], to: &str) -> GroupMove {
+        self.move_all(group.iter().map(|pick| (pick, to)))
+    }
+
+    /// Moves each of `group`, all of one server, to the voice channel beside
+    /// them, as [`Self::move_group`] does to one for them all; one that's
+    /// gone takes nobody.
+    pub fn move_each(&self, group: &[(Picked, String)]) -> GroupMove {
+        self.move_all(group.iter().map(|(pick, to)| (pick, to.as_str())))
+    }
+
+    fn move_all<'b>(&self, group: impl Iterator<Item = (&'b Picked, &'b str)>) -> GroupMove {
         let mut going = GroupMove {
             moves: Vec::new(),
             refused: Vec::new(),
         };
-        let Some(first) = group.first() else {
+        let mut group = group.peekable();
+        let Some(&(first, _)) = group.peek() else {
             return going;
         };
+        let everyone = self.voices(&first.place);
         let mut ways = Ways::new(self, &first.place);
-        let Some(at) = ways.channels.iter().position(|channel| channel.room == to) else {
-            return going;
-        };
-        for (now, person) in self.in_voice(group) {
+        for (pick, to) in group {
+            let (Some(at), Some((room, person))) = (
+                ways.channels.iter().position(|channel| channel.room == to),
+                everyone.get(pick.user.as_str()),
+            ) else {
+                continue;
+            };
+            let now = Picked {
+                place: (*room).to_owned(),
+                user: pick.user.clone(),
+            };
             let there = now.place == to;
             if there && (!self.moves_going() || !ways.moved_by_request(&now.user)) {
                 continue;
@@ -369,10 +389,19 @@ impl Application {
     /// the voice channel `to`; this account and the henchmen, who move by
     /// themselves, go by [`GroupMove::moves`].
     pub(super) fn move_people(&self, people: &[Picked], to: &str) -> Vec<Effect> {
+        self.ask_moves(self.move_group(people, to))
+    }
+
+    /// As [`Self::move_people`], each to the voice channel beside them.
+    pub(super) fn move_people_each(&self, people: &[(Picked, String)]) -> Vec<Effect> {
+        self.ask_moves(self.move_each(people))
+    }
+
+    fn ask_moves(&self, going: GroupMove) -> Vec<Effect> {
         if !self.state.discord_online {
             return vec![];
         }
-        self.move_group(people, to)
+        going
             .moves
             .into_iter()
             .filter_map(|action| match action {
@@ -451,9 +480,9 @@ impl Application {
         reason = "only Discord has voice channels to move people to"
     )
 )]
-struct Way {
-    room: String,
-    name: String,
+pub(super) struct Way {
+    pub(super) room: String,
+    pub(super) name: String,
     /// It may join it, and may move others there.
     connect: bool,
     movable: bool,
@@ -473,7 +502,7 @@ impl Way {
 pub(super) struct Ways<'a> {
     core: &'a Application,
     me: String,
-    channels: Vec<Way>,
+    pub(super) channels: Vec<Way>,
     /// The channels people may be moved from.
     from: HashMap<String, bool>,
     /// Whether those holding these roles may join a channel by themselves.
@@ -482,7 +511,7 @@ pub(super) struct Ways<'a> {
 }
 
 impl<'a> Ways<'a> {
-    fn new(core: &'a Application, place: &str) -> Self {
+    pub(super) fn new(core: &'a Application, place: &str) -> Self {
         let ways = Self {
             core,
             me: String::new(),
@@ -525,7 +554,7 @@ impl<'a> Ways<'a> {
     }
 
     /// Whether Discord is asked to move `user`, rather than they going.
-    fn moved_by_request(&self, user: &str) -> bool {
+    pub(super) fn moved_by_request(&self, user: &str) -> bool {
         user != self.me && !self.henchman(user)
     }
 
@@ -537,7 +566,7 @@ impl<'a> Ways<'a> {
 
     /// Whether `user`, in the voice channel `from`, may go to the channel
     /// `at` this place of the list.
-    fn open(&mut self, from: &str, user: &str, at: usize) -> bool {
+    pub(super) fn open(&mut self, from: &str, user: &str, at: usize) -> bool {
         let Some(way) = self.channels.get(at) else {
             return false;
         };

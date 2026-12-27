@@ -125,6 +125,8 @@ pub enum Extra {
     Risky(super::risky_plugins::Risky),
     /// I Remember You's list (`people_plus.rs`).
     RememberYou,
+    /// Birthdays (`birthdays.rs`).
+    Birthdays,
     /// Status Alerts' and Local Edits' settings (`localedit.rs`).
     StatusAlerts,
     LocalEdits,
@@ -263,7 +265,9 @@ pub fn apply_av(prefs: &crate::layout::Prefs) {
     backcord_core::extras::set_typing_friends(prefs.typing_friends.unwrap_or(false));
     backcord_core::backcord_discord::unread::set_counts(prefs.unread_count_badge.unwrap_or(false));
     backcord_core::backcord_discord::peek::set_on(
-        prefs.message_peek.unwrap_or(false) || prefs.ghosted.unwrap_or(false),
+        prefs.message_peek.unwrap_or(false)
+            || prefs.ghosted.unwrap_or(false)
+            || super::inbox_to_do_page::is_on(prefs, super::inbox_to_do_page::InboxToDo::Waiting),
     );
     stream_connection::set_stream_bitrate(
         // On without a choice saved, it's the 10 the page shows.

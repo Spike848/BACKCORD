@@ -27,6 +27,8 @@ mod keybinds;
 #[cfg(feature = "desktop")]
 mod notify;
 #[cfg(feature = "desktop")]
+mod other_program;
+#[cfg(feature = "desktop")]
 mod paste;
 #[cfg(all(windows, feature = "desktop"))]
 mod power;
@@ -557,6 +559,7 @@ struct Start<'a> {
 fn finish_update(
     (prepared, left): (update::install::Prepared, Option<String>),
     arguments: &[String],
+    root: &std::path::Path,
 ) -> Result<()> {
     use update::install::{NotInPlace, Prepared, UPDATED_FROM};
     let updated = |program: &std::path::Path| {
@@ -574,7 +577,7 @@ fn finish_update(
             named,
         } => {
             let placed = update::install::put_in_place(&new, &program, &named, |named| {
-                updated(named).spawn().map(drop)
+                moving(root, &program, named, || updated(named).spawn().map(drop))
             });
             match placed {
                 Ok(()) => std::process::exit(0),
@@ -602,6 +605,20 @@ fn finish_update(
     }
 }
 
+/// Starts, with `start`, this program under its new name `to`: whoever tried
+/// another BACKCORD has it listed under that before it reads `root`, or under
+/// `from` again if it doesn't start.
+#[cfg(feature = "desktop")]
+fn moving(
+    root: &std::path::Path,
+    from: &std::path::Path,
+    to: &std::path::Path,
+    start: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    backcord_iced::program_moved(root, from, to);
+    start().inspect_err(|_| backcord_iced::program_moved(root, to, from))
+}
+
 /// Puts an update in place as BACKCORD quits, starting nothing after it. One
 /// that fails leaves the old version, which offers it again; the log says
 /// where it lies if it couldn't get its name back. With nothing
@@ -613,6 +630,8 @@ fn install_quietly(
     root: &std::path::Path,
 ) {
     use update::install::Prepared;
+    // One being tried leaves starting at sign-in to the one the person had.
+    let trial = other_program::on_trial(root);
     let done = match prepared {
         // Its file is the new version already.
         Prepared::Replaced(_) => Ok(()),
@@ -621,7 +640,12 @@ fn install_quietly(
             program,
             named,
         } => update::install::swap_in(&new, &program, &named)
-            .map(|_old| autostart::follow(&named))
+            .map(|_old| {
+                backcord_iced::program_moved(root, &program, &named);
+                if !trial {
+                    autostart::follow(&named);
+                }
+            })
             .map_err(|failed| format!("{} (the old one: {})", failed.why, failed.old.display())),
         Prepared::Installer { installer, sum, .. } => {
             update::install::run_installer(&installer, &sum, None, &[], None)
@@ -723,6 +747,11 @@ fn launch(
     preview: bool,
     start: Start<'_>,
 ) -> Result<()> {
+    let kept = without_usual_folder(start.arguments, &root);
+    let start = Start {
+        arguments: &kept,
+        ..start
+    };
     // A chat window (Pop Out Chat) runs beside the BACKCORD that opened it,
     // whatever the folder allows, and takes nothing meant for it.
     let chat_window =
@@ -757,11 +786,14 @@ fn launch(
     if !preview
         && !chat_window
         && update::install::name_for_version(|named| {
-            std::process::Command::new(named)
-                .args(std::env::args_os().skip(1))
-                .env(instance::RESTARTED, "1")
-                .spawn()
-                .map(drop)
+            let old = std::env::current_exe()?;
+            moving(&root, &old, named, || {
+                std::process::Command::new(named)
+                    .args(std::env::args_os().skip(1))
+                    .env(instance::RESTARTED, "1")
+                    .spawn()
+                    .map(drop)
+            })
         })
     {
         std::process::exit(0);
@@ -812,10 +844,11 @@ fn launch(
             if std::env::var_os("BACKCORD_WINDOW_ACCOUNT").is_some_and(|id| !id.is_empty()) {
                 return;
             }
-            if protocol::SUPPORTED {
-                protocol::refresh(&root);
+            // Nor does one being tried in its place.
+            if other_program::on_trial(&root) {
+                return;
             }
-            autostart::refresh();
+            other_program::stays(&root);
         };
         if let Err(error) = std::thread::Builder::new()
             .name("backcord-registrations".into())
@@ -887,7 +920,7 @@ fn launch(
             Ok(())
         }
         backcord_iced::Exit::Update => match shell.take_prepared() {
-            Some(prepared) => finish_update(prepared, start.arguments),
+            Some(prepared) => finish_update(prepared, start.arguments, &root),
             None => Ok(()),
         },
         // The GPU failed before anything opened the link: the next start
@@ -898,17 +931,61 @@ fn launch(
             let safe = backcord_core::sysplus_safe::active();
             relaunch(&again(start.arguments, safe), Some(&reason), link)
         }
+        // It has the settings already copied; should it not start, this one
+        // goes on.
+        backcord_iced::Exit::Other(program) => {
+            let started = if other_program::as_looked(&program) {
+                on_folder(start.arguments, &root).and_then(|arguments| {
+                    let program = std::path::Path::new(&program.path);
+                    relaunch_program(program, &arguments, None, None)
+                })
+            } else {
+                Err(anyhow::anyhow!("its file isn't what was looked at"))
+            };
+            started.or_else(|error| {
+                tracing::error!(%error, "the other BACKCORD didn't start; starting this one again");
+                relaunch(start.arguments, None, None)
+            })
+        }
         backcord_iced::Exit::Restart => {
             // Plugins' Restart in Safe Mode; any other restart is a usual one.
             let safe = backcord_core::sysplus_safe::next_start_safe();
             let arguments = again(start.arguments, safe);
             // A restart puts an update that waited in place too.
             match shell.take_prepared() {
-                Some(prepared) => finish_update(prepared, &arguments),
+                Some(prepared) => finish_update(prepared, &arguments, &root),
                 None => relaunch(&arguments, None, None),
             }
         }
     }
+}
+
+/// `arguments` without a `--data-dir` that only names the folder this program
+/// takes by itself, as one that comes back from another is given
+/// ([`on_folder`]): kept, a restart would stay on it once BACKCORD is made
+/// portable.
+#[cfg(feature = "desktop")]
+fn without_usual_folder(arguments: &[String], root: &std::path::Path) -> Vec<String> {
+    let mut kept = arguments.to_vec();
+    if backcord_core::default_directory().is_ok_and(|usual| usual == root)
+        && let Some(at) = kept.iter().position(|argument| argument == "--data-dir")
+    {
+        kept.drain(at..(at + 2).min(kept.len()));
+    }
+    kept
+}
+
+/// `arguments` for another program to run on `root`: without `--data-dir` it
+/// would open the portable folder beside itself, or the usual one.
+#[cfg(feature = "desktop")]
+fn on_folder(arguments: &[String], root: &std::path::Path) -> Result<Vec<String>> {
+    if arguments.iter().any(|argument| argument == "--data-dir") {
+        return Ok(arguments.to_vec());
+    }
+    let root = autostart::path_text(std::path::absolute(root)?)?;
+    let mut all = vec!["--data-dir".to_owned(), root];
+    all.extend_from_slice(arguments);
+    Ok(all)
 }
 
 /// The arguments BACKCORD starts again with: this start's, in Safe Mode if
@@ -1094,6 +1171,22 @@ mod tests {
         assert!(flag_argument(&mut arguments, "--safe-mode"));
         assert_eq!(arguments, ["--data-dir", "folder"]);
         assert_eq!(again(&arguments, false), arguments);
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn another_program_is_told_the_folder_this_one_runs_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().to_str().unwrap();
+        let told = on_folder(&strings(&["--safe-mode"]), folder.path()).unwrap();
+        assert_eq!(told, ["--data-dir", root, "--safe-mode"]);
+        // Given one already, it keeps that.
+        assert_eq!(on_folder(&told, std::path::Path::new("x")).unwrap(), told);
+        assert_eq!(without_usual_folder(&told, folder.path()), told);
+        // The one this program takes by itself needn't be said.
+        let usual = backcord_core::default_directory().unwrap();
+        let told = on_folder(&strings(&["--safe-mode"]), &usual).unwrap();
+        assert_eq!(without_usual_folder(&told, &usual), ["--safe-mode"]);
     }
 
     #[test]

@@ -3,15 +3,16 @@
 //! the windows of BACKCORD's own that iced doesn't make.
 
 use windows_sys::Win32::{
-    Foundation::{HWND, RECT},
+    Foundation::{HWND, LPARAM, RECT},
     Graphics::Gdi::{
-        GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
-        MonitorFromRect, MonitorFromWindow,
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
+        MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect, MonitorFromWindow,
     },
     UI::{
         HiDpi::GetDpiForWindow,
         WindowsAndMessaging::{
-            GetWindowRect, IsIconic, IsZoomed, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+            GetSystemMetrics, GetWindowRect, IsIconic, IsZoomed, SM_CMONITORS, SW_MAXIMIZE,
+            SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
         },
     },
 };
@@ -104,9 +105,29 @@ pub fn fit(window: HWND) {
 fn settle(window: HWND, made: RECT, monitor: HMONITOR, kept: Option<[i32; 2]>) {
     let (width, height) = (made.right - made.left, made.bottom - made.top);
     let [x, y] = kept.unwrap_or([made.left, made.top]);
-    let [x, y, width, height] = monitor_info(monitor).map_or([x, y, width, height], |info| {
-        first_frame(info.rcWork, kept, made)
-    });
+    let Some(info) = monitor_info(monitor) else {
+        go(window, [x, y, width, height]);
+        return;
+    };
+    let asked = first_frame(info.rcWork, kept, made);
+    go(window, asked);
+    // On a monitor of another scale it took that one's size as it came
+    // there, within the call: it's fitted again.
+    if let Some(now) = frame(window)
+        && sides(now) != asked
+    {
+        go(window, first_frame(info.rcWork, kept, now));
+    }
+}
+
+/// A frame's left, top, width and height.
+fn sides(frame: RECT) -> [i32; 4] {
+    let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+    [frame.left, frame.top, width, height]
+}
+
+/// Gives the window a frame: its left, top, width and height.
+fn go(window: HWND, [x, y, width, height]: [i32; 4]) {
     // SAFETY: moves and sizes the window whose handle this is, from its
     // own thread.
     unsafe {
@@ -159,6 +180,101 @@ pub fn size(window: HWND, width: i32, height: i32) {
     }
 }
 
+/// How many monitors show the desktop.
+pub fn monitors() -> usize {
+    // SAFETY: only reads a number Windows keeps.
+    let count = unsafe { GetSystemMetrics(SM_CMONITORS) };
+    usize::try_from(count).unwrap_or(1).max(1)
+}
+
+/// Adds a monitor to the list `EnumDisplayMonitors` was given.
+unsafe extern "system" fn add_monitor(
+    monitor: HMONITOR,
+    _: HDC,
+    _: *mut RECT,
+    list: LPARAM,
+) -> windows_sys::core::BOOL {
+    // SAFETY: `list` is the vector `to_other_monitor` holds while it's
+    // called, and nothing else reaches it meanwhile.
+    let list = unsafe { &mut *(list as *mut Vec<HMONITOR>) };
+    list.push(monitor);
+    1
+}
+
+/// Moves a shown window to the monitor after its own, round to the first,
+/// to the same part of its work area. A maximized one is maximized there.
+pub fn to_other_monitor(window: HWND) {
+    let mut all: Vec<HMONITOR> = Vec::new();
+    // SAFETY: the callback only adds to `all`, which outlives the call; the
+    // rest only read the window's place.
+    let own = unsafe {
+        EnumDisplayMonitors(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            Some(add_monitor),
+            &raw mut all as LPARAM,
+        );
+        MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST)
+    };
+    let at = all.iter().position(|each| *each == own).unwrap_or(0);
+    let Some(&next) = all.get((at + 1) % all.len().max(1)) else {
+        return;
+    };
+    if next == own {
+        return;
+    }
+    // SAFETY: these read and change the window whose handle this is, from
+    // its own thread.
+    let maximized = unsafe { IsZoomed(window) != 0 };
+    if maximized {
+        // SAFETY: as above.
+        unsafe { ShowWindow(window, SW_RESTORE) };
+    }
+    if let (Some(from), Some(to), Some(was)) =
+        (monitor_info(own), monitor_info(next), frame(window))
+    {
+        let asked = across(from.rcWork, to.rcWork, was);
+        go(window, asked);
+        // As in `settle`: of another scale, it's of another size now.
+        if let Some(now) = frame(window)
+            && sides(now) != asked
+        {
+            let [.., width, height] = sides(now);
+            let [x, y, ..] = asked;
+            go(window, fitted(to.rcWork, [x, y], width, height));
+        }
+    }
+    if maximized {
+        // SAFETY: as above.
+        unsafe { ShowWindow(window, SW_MAXIMIZE) };
+    }
+}
+
+/// Where `frame` in the work area `from` goes in `to`: as far along the
+/// room it leaves there as it was here, whole in it. Its left, top, width
+/// and height.
+fn across(from: RECT, to: RECT, frame: RECT) -> [i32; 4] {
+    let (width, height) = (frame.right - frame.left, frame.bottom - frame.top);
+    let along = |at: i32, from: (i32, i32), to: (i32, i32), side: i32| {
+        let room = (from.1 - from.0 - side).max(1);
+        let share = f64::from((at - from.0).clamp(0, room)) / f64::from(room);
+        to.0 + (f64::from((to.1 - to.0 - side).max(0)) * share).round() as i32
+    };
+    let x = along(
+        frame.left,
+        (from.left, from.right),
+        (to.left, to.right),
+        width,
+    );
+    let y = along(
+        frame.top,
+        (from.top, from.bottom),
+        (to.top, to.bottom),
+        height,
+    );
+    fitted(to, [x, y], width, height)
+}
+
 /// Where a window Windows made at `made` shows first: at the place `kept`,
 /// only shrunk to the `work` area, or without one, all of it in there. Its
 /// left, top, width and height.
@@ -199,6 +315,31 @@ mod tests {
         assert_eq!(fitted(work, [26, 26], 480, 760), [26, 26, 480, 760]);
         // At 200%, too tall for the monitor and too far right.
         assert_eq!(fitted(work, [1200, 300], 960, 1520), [960, 0, 960, 1040]);
+    }
+
+    #[test]
+    fn a_window_goes_to_the_same_part_of_the_other_monitor() {
+        let area = |left: i32, top: i32, width: i32, height: i32| RECT {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        };
+        let (one, two) = (area(0, 0, 1920, 1040), area(-2560, 100, 2560, 1400));
+        // From its corner to the corner, from the far one to the far one.
+        assert_eq!(
+            across(one, two, area(0, 0, 640, 360)),
+            [-2560, 100, 640, 360]
+        );
+        assert_eq!(
+            across(one, two, area(1280, 680, 640, 360)),
+            [-640, 1140, 640, 360]
+        );
+        // Larger than the other, it's shrunk to it.
+        assert_eq!(
+            across(two, one, area(-2560, 100, 2560, 1400)),
+            [0, 0, 1920, 1040]
+        );
     }
 
     #[test]

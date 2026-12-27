@@ -191,6 +191,7 @@ impl App {
             if self.rail.items != rail {
                 self.rail.take(rail);
             }
+            self.rail.spaces = crate::place_tools::spaces(&self.layout.prefs, state);
             self.lists_seen.rail = Some(seen);
         }
         let home = crate::rail::home(state);
@@ -202,16 +203,30 @@ impl App {
             Navigation::DirectMessages | Navigation::Favorites => Vec::new(),
         };
         let state = self.client.state();
+        // A server's channels in an order of one's own, while they have one,
+        // and the DMs' folder of muted and quiet ones, while it's on.
+        let arranged = self.sidebar.own.as_ref();
+        let arranging = arranged.is_some();
+        let own = crate::own_order::placed(&self.layout.prefs, arranged, state, &categories);
+        let categories = own
+            .as_ref()
+            .map_or(&categories[..], |own| &own.categories[..]);
+        let quiet = (state.navigation == Navigation::DirectMessages)
+            .then(|| {
+                let now = backcord_core::clock::now_ms();
+                crate::quiet_chats::Quiet::of(&self.layout.prefs, &self.client.app, now)
+            })
+            .flatten();
         let head = crate::sidebar::side_header(&self.client.app);
         let extras = crate::sidebar::Extras::of(&self.layout.prefs);
         let sets_status = self.client.app.voice_status_offered();
         // The Terminal theme's tree lists every server's place too.
-        let terminal = crate::terminal::on(&self.theme);
+        let terminal = crate::terminal::on(&self.theme) && !arranging;
         let seen = (!terminal)
             .then(|| {
                 SideSeen::of(
                     state,
-                    &categories,
+                    categories,
                     &self.layout.collapsed,
                     &self.sidebar.filter,
                     self.theme.dark,
@@ -231,6 +246,7 @@ impl App {
             // A stage starts, ends or fills with no change to its channel.
             for row in &mut self.sidebar.rows {
                 if let crate::sidebar::SideRow::Room(room) = row
+                    && !arranging
                     && room.voice
                     && !room.direct
                 {
@@ -245,8 +261,21 @@ impl App {
             {
                 self.lists_seen.made.1 += 1;
             }
-            let mut side = crate::sidebar::lead_rows(&head);
-            if state.navigation == Navigation::Favorites {
+            let mut side = if arranging {
+                Vec::new()
+            } else {
+                crate::sidebar::lead_rows(&head)
+            };
+            if let (Some(mode), Some(own)) = (arranged, &own) {
+                side = crate::sidebar::own_order::rows(
+                    state,
+                    own,
+                    mode,
+                    self.layout.collapsed.get(&mode.server),
+                    self.theme.dark,
+                    extras,
+                );
+            } else if state.navigation == Navigation::Favorites {
                 let new_category = self
                     .sidebar
                     .renaming
@@ -263,7 +292,7 @@ impl App {
             } else {
                 side.extend(sidebar(
                     state,
-                    &categories,
+                    (categories, own.as_ref(), quiet.as_ref()),
                     &self.layout.collapsed,
                     &self.sidebar.filter,
                     self.theme.dark,
@@ -274,6 +303,7 @@ impl App {
             // A stage channel's live stage, for its card.
             for row in &mut side {
                 if let crate::sidebar::SideRow::Room(room) = row
+                    && !arranging
                     && room.voice
                     && !room.direct
                 {
@@ -307,8 +337,12 @@ impl App {
                 .any(|known| known.discord && &known.id == server),
             Navigation::DirectMessages | Navigation::Favorites => false,
         };
-        let places =
-            crate::arrange::places(&self.sidebar.rows, discord, !self.sidebar.filter.is_empty());
+        // Nothing moves on Discord while an order of one's own is made.
+        let places = crate::arrange::places(
+            &self.sidebar.rows,
+            discord && !arranging,
+            !self.sidebar.filter.is_empty(),
+        );
         if self.sidebar.places != places {
             self.sidebar.places = places;
             // What's dragged may have gone, or moved to another place.
@@ -536,11 +570,16 @@ impl App {
                 self.lists_shown = None;
             }
         }
+        crate::place_tools::sync(self);
+        crate::own_order::follow(self);
         let state = self.client.state();
         // The lists and the header change with the rooms and servers, not
         // with each message or presence: they're made again only then.
         let rest = lists_rest(state, &self.theme.id)
-            ^ crate::questify::rail_key(state, &self.layout.prefs);
+            ^ crate::questify::rail_key(state, &self.layout.prefs)
+            ^ crate::place_tools::rail_key(&self.layout.prefs)
+            ^ crate::own_order::list_key(&self.layout.prefs, state)
+            ^ crate::quiet_chats::list_key(&self.layout.prefs);
         let key = lists_key(state, rest);
         if self.lists_shown != Some(key) {
             let rooms_only = self.lists_shown.is_some() && self.lists_seen.rest == Some(rest);
@@ -580,6 +619,8 @@ impl App {
             crate::mermaid::sync(self),
             crate::shop::follow(self),
             crate::profile::wishlist::follow(self),
+            // The lists are the new server's by now: its theme comes after.
+            crate::server_themes::follow(self),
         ];
         if let Some(offset) = kept_offset {
             tasks.push(iced::widget::operation::scroll_to(
@@ -809,6 +850,7 @@ impl App {
         crate::header_popovers::popovers_sync(self);
         crate::search::search_sync(self);
         crate::bookmark_shelf::sync(self);
+        crate::inbox_to_do::sync(self);
         crate::media_wall::wall_sync(self);
         crate::missed::missed_sync(self);
         tasks.push(crate::forum::forum_sync(self));

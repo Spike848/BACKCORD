@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use super::{channels::SEARCH_PAUSE, commands::NOT_DISCORD, own_profile::picture, *};
 use crate::chat::{
-    Made, MembersFilter, MembersQuery, RoleAction, RoleChange, RoleDetail, RoleManager, RoleMember,
-    ServerRoles, ServerSettingsPage, role_moves,
+    Made, MemberChange, MembersFilter, MembersQuery, PacedStep, RoleAction, RoleChange, RoleDetail,
+    RoleManager, RoleMember, ServerRoles, ServerSettingsPage, role_moves,
 };
 
 /// The searches of a role's holders asked for so far: typing on leaves the
@@ -19,6 +19,29 @@ static HOLDER_SEARCHES: AtomicU64 = AtomicU64::new(0);
 
 /// How many of a role's holders a search of them all lists at most.
 const HOLDERS_FOUND: usize = 100;
+
+/// Tells how giving a role to these members, or taking it from them, went,
+/// as Undo Moderation Actions waits to hear.
+fn told(
+    server: &str,
+    role: &str,
+    members: &[String],
+    add: bool,
+    ok: bool,
+    events: &UnboundedSender<Event>,
+) {
+    for member in members {
+        let step = PacedStep::Member {
+            server: server.to_owned(),
+            user: member.clone(),
+            change: MemberChange::Role {
+                role: role.to_owned(),
+                add,
+            },
+        };
+        super::paced::tell_change(step, ok, events);
+    }
+}
 
 /// Carries out a [`DiscordCommand::RoleAction`], or gives back any other
 /// command.
@@ -65,6 +88,11 @@ pub(super) fn command(
                 added: false,
                 why,
             }),
+            RoleAction::Check(ask) => events.send(Event::RoleChecked {
+                server,
+                ask,
+                result: Err(why),
+            }),
             RoleAction::Links(role) | RoleAction::ClearLinks(role) => {
                 events.send(Event::RoleLinks {
                     server,
@@ -81,6 +109,25 @@ pub(super) fn command(
     };
     let (discord, guild) = (discord.clone(), guild.to_owned());
     match action {
+        RoleAction::Check(ask) => {
+            tokio::spawn(async move {
+                let bits: Vec<u32> = crate::application::ROLE_PERMISSIONS
+                    .iter()
+                    .flat_map(|group| group.permissions)
+                    .map(|info| info.bit)
+                    .collect();
+                let result = discord
+                    .check_roles(&guild, &ask, &bits)
+                    .await
+                    .map(Box::new)
+                    .map_err(|error| error.to_string());
+                let _ = events.send(Event::RoleChecked {
+                    server,
+                    ask,
+                    result,
+                });
+            });
+        }
         RoleAction::Links(role) => {
             tokio::spawn(async move {
                 let result = links(&discord, &guild, &role).await;
@@ -188,6 +235,7 @@ pub(super) fn command(
                 let added = discord
                     .stepping_up(|| discord.add_role_members(&guild, &role, &members))
                     .await;
+                told(&server, &role, &members, true, added.is_ok(), &events);
                 match added {
                     Ok(()) => changed_holders(&discord, &guild, server, role, &events).await,
                     Err(error) => {
@@ -207,6 +255,8 @@ pub(super) fn command(
                 let removed = discord
                     .stepping_up(|| discord.remove_role_member(&guild, &role, &member))
                     .await;
+                let one = std::slice::from_ref(&member);
+                told(&server, &role, one, false, removed.is_ok(), &events);
                 match removed {
                     Ok(()) => changed_holders(&discord, &guild, server, role, &events).await,
                     Err(error) => {
@@ -360,6 +410,7 @@ async fn act(
             None
         }
         RoleAction::Members(_)
+        | RoleAction::Check(_)
         | RoleAction::Links(_)
         | RoleAction::ClearLinks(_)
         | RoleAction::FindMembers(_)

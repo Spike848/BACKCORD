@@ -202,6 +202,10 @@ pub enum Action {
     ToggleCamera,
     /// Go Live started or stopped.
     ToggleGoLive,
+    /// This account's stream paused on a still picture, or going on.
+    ToggleStreamPause,
+    /// Drawing over this account's stream opened, or over.
+    ToggleStreamDraw,
     /// Leaves the call.
     DisconnectVoice,
     /// The soundboard opened, or closed.
@@ -241,7 +245,7 @@ pub enum Action {
 
 impl Action {
     /// The actions settings offer, in Discord's order.
-    pub const OFFERED: [Action; 24] = [
+    pub const OFFERED: [Action; 26] = [
         Action::Unassigned,
         Action::PushToTalk,
         Action::PushToTalkPriority,
@@ -255,6 +259,8 @@ impl Action {
         Action::NavigateToCall,
         Action::ToggleCamera,
         Action::ToggleGoLive,
+        Action::ToggleStreamPause,
+        Action::ToggleStreamDraw,
         Action::DisconnectVoice,
         Action::Soundboard,
         Action::SoundboardHold,
@@ -283,6 +289,8 @@ impl Action {
             Action::ToggleVoiceChannelChat => "Toggle Voice Channel Chat",
             Action::ToggleCamera => "Toggle Camera",
             Action::ToggleGoLive => "Toggle Screen Share",
+            Action::ToggleStreamPause => "Toggle Stream Pause",
+            Action::ToggleStreamDraw => "Toggle Drawing on the Stream",
             Action::DisconnectVoice => "Disconnect From Voice Channel",
             Action::Soundboard => "Open Soundboard",
             Action::SoundboardHold => "Open Soundboard (Hold)",
@@ -330,6 +338,12 @@ impl Action {
             Action::ToggleCamera => "Toggle your camera's on while in a voice channel.",
             Action::ToggleGoLive => {
                 "Toggle to start/stop streaming in your current voice channel. Starting shares what you shared last, or opens the share window."
+            }
+            Action::ToggleStreamPause => {
+                "Toggle your stream between what you share and a still picture."
+            }
+            Action::ToggleStreamDraw => {
+                "Start or stop drawing over your stream, for all who watch."
             }
             Action::DisconnectVoice => "Disconnect from the voice channel you are connected to.",
             Action::Soundboard => "Open the soundboard while in a voice channel.",
@@ -727,6 +741,8 @@ mod tests {
             (Action::ToggleVoiceChannelChat, "toggle_voice_channel_chat"),
             (Action::ToggleCamera, "toggle_camera"),
             (Action::ToggleGoLive, "toggle_go_live"),
+            (Action::ToggleStreamPause, "toggle_stream_pause"),
+            (Action::ToggleStreamDraw, "toggle_stream_draw"),
             (Action::ToggleStreamProof, "toggle_stream_proof"),
             (Action::DisconnectVoice, "disconnect_voice"),
             (Action::Soundboard, "soundboard"),

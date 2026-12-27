@@ -86,6 +86,7 @@ fn summary(
         PacedKind::Move => "members moved",
         PacedKind::Members => "members changed",
         PacedKind::Servers => "servers changed",
+        PacedKind::Channels => "channels changed",
     };
     let mut reasons: Vec<(&str, usize)> = Vec::new();
     for why in failures {
@@ -161,6 +162,7 @@ impl Application {
                 continue;
             }
             let steps: Vec<PacedStep> = steps.into_iter().map(|(step, _)| step).collect();
+            self.mod_undo.in_a_job(&steps);
             // People moved go in a moment: their banner waits for the job
             // to say it's taking longer.
             if kind == PacedKind::Move {
@@ -169,14 +171,8 @@ impl Application {
                 }
                 self.move_jobs.push_back(std::mem::take(&mut refused));
             } else {
-                self.state.paced_jobs += 1;
-                self.state.paced.get_or_insert(PacedRun {
-                    kind,
-                    done: 0,
-                    failed: 0,
-                    total: steps.len(),
-                    left: None,
-                });
+                rest.push(self.paced_job(kind, steps));
+                continue;
             }
             rest.push(Effect::Backend(Command::Discord(DiscordCommand::Paced {
                 kind,
@@ -184,6 +180,19 @@ impl Application {
             })));
         }
         rest
+    }
+
+    /// A job of `steps`, but for people moved, with its banner.
+    pub(super) fn paced_job(&mut self, kind: PacedKind, steps: Vec<PacedStep>) -> Effect {
+        self.state.paced_jobs += 1;
+        self.state.paced.get_or_insert(PacedRun {
+            kind,
+            done: 0,
+            failed: 0,
+            total: steps.len(),
+            left: None,
+        });
+        Effect::Backend(Command::Discord(DiscordCommand::Paced { kind, steps }))
     }
 
     /// Deletes those of `items` this account may delete without asking,
@@ -245,6 +254,7 @@ impl Application {
         self.state.paced_jobs = 0;
         self.state.paced_moves = None;
         self.move_jobs.clear();
+        self.settle_bring_backs();
     }
 
     /// Whether a paced job goes on or waits.
@@ -327,7 +337,11 @@ impl Application {
         stopped: bool,
     ) {
         if kind == PacedKind::Move {
-            return self.moves_done(done, total, failures, stopped);
+            self.moves_done(done, total, failures, stopped);
+            if !self.moves_going() {
+                self.settle_bring_backs();
+            }
+            return;
         }
         self.state.paced_jobs = self.state.paced_jobs.saturating_sub(1);
         if self.state.paced_jobs == 0 {

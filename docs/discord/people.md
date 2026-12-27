@@ -512,7 +512,12 @@ threads](servers.md#a-channels-list-of-threads).
   puts in at the caret, and the place's History: its last five searches,
   each started search kept as the client keeps them (one already there
   goes first, one that goes on from the newest replaces it), in
-  `layout.json` per server or DM, with "Clear Search History". With words
+  `layout.json` per server or DM, with "Clear Search History". Over it are the
+  place's Saved searches: the star beside a search in the History, or over the
+  results, saves it, the pencil names it (48 characters; Enter or a click
+  elsewhere takes the name, Escape doesn't), and its own star takes it out.
+  They're kept encrypted in `discord-to-do.json`, at most 50 in all, and
+  clearing the history leaves them. With words
   typed it offers "Search for" them, then the people and the server's
   channels the word under the caret may be, three of each under "From
   User", "In Channel" and "Mentions User", which turn the word into that
@@ -531,6 +536,12 @@ threads](servers.md#a-channels-list-of-threads).
   until a day is picked, the box is typed in or loses the keys, or Escape
   goes back to the rows. A day shows the conversation from that day's
   first message; see [jumping to a date](messages.md#jumping-to-a-date).
+  A day can be written too, in English or Italian ("last Friday", "3
+  settimane fa", "5 March", `2026-10-13`; `typed_day.rs`): it has a row, "Jump
+  to" and the day in full, under Search for, or before it and lit, so Enter
+  takes it, when the calendar was open as the typing began. Only a past day or
+  today is one; 3/4/2026 is read day first in Italian and month first in
+  English. The filters' own words (`during: friday`) mean what they did.
 - Discord's Filters dialog opens from the popout's "More filters" (dates,
   author type, and more) and "Add search filters" rows and from the
   results' "Filters" button, which counts the search's filters ("Filters

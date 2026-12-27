@@ -2,7 +2,10 @@
 a test left out of the Linux build by a cfg. scripts/build-windows-tests asks
 it which packages to build and hands it what Cargo built;
 scripts/windows-tests.ps1 runs the list it leaves.
-Usage: windows_tests.py list | packages | collect CARGO-MESSAGES FOLDER"""
+scripts/night-tests.ps1 has it compare the copy of the sources WSL builds with
+the ones they were copied from.
+Usage: windows_tests.py list | packages | collect CARGO-MESSAGES FOLDER
+       | compare NAMES HERE THERE"""
 import json
 import re
 import shutil
@@ -20,6 +23,9 @@ PACKAGES = {
     "backcord": ("src/main.rs", "BACKCORD", "program-tests.exe"),
 }
 LIST = "tests.tsv"
+# Where a file that's in the copy alone may still be built.
+BUILT_FROM = ("crates", "src", "vendor")
+BUILT = {".rs", ".c", ".h", ".toml"}
 
 # Comments, strings and characters, where a brace or a bracket says nothing.
 QUIET = re.compile(
@@ -145,6 +151,33 @@ def collect(messages, folder, root=ROOT):
     print(f"{len(lines)} tests in {folder}")
 
 
+def same(one, other):
+    """Whether two files hold the same. A copy keeps its file's time: one of
+    the same time and size isn't read."""
+    ours, theirs = one.stat(), other.stat()
+    if ours.st_size != theirs.st_size:
+        return False
+    return int(ours.st_mtime) == int(theirs.st_mtime) or one.read_bytes() == other.read_bytes()
+
+
+def compare(names, here, there):
+    """How the copy `there` differs from the sources `here`, whose files are
+    `names`: those changed, those it lacks, and those it alone has."""
+    found = []
+    kept = {name for name in names if (here / name).is_file()}
+    for name in sorted(kept):
+        if not (there / name).is_file():
+            found.append(("missing", name))
+        elif not same(here / name, there / name):
+            found.append(("changed", name))
+    for folder in BUILT_FROM:
+        for place in sorted((there / folder).rglob("*")):
+            name = place.relative_to(there).as_posix()
+            if place.suffix in BUILT and name not in kept and place.is_file():
+                found.append(("gone here", name))
+    return found
+
+
 def main(arguments):
     if arguments == ["list"]:
         for package, names in tests().items():
@@ -154,6 +187,14 @@ def main(arguments):
         print("\n".join(tests()))
     elif len(arguments) == 3 and arguments[0] == "collect":
         collect(Path(arguments[1]), Path(arguments[2]))
+    elif len(arguments) == 4 and arguments[0] == "compare":
+        names = [name for name in Path(arguments[1]).read_text(encoding="utf-8").split("\0") if name]
+        here, there = Path(arguments[2]), Path(arguments[3])
+        if not names or not there.is_dir():
+            raise SystemExit("nothing to compare")
+        for how, name in compare(names, here, there):
+            print(f"{how}\t{name}")
+        print("compared")
     else:
         raise SystemExit(__doc__)
 

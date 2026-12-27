@@ -170,6 +170,8 @@ pub fn drop_dms(app: &mut App, rooms: Vec<String>, target: DmTarget) -> Task<Mes
     let mut actions = Vec::new();
     let mut named = false;
     match target {
+        // The muted and quiet ones are worked out, not put there.
+        DmTarget::Folder(folder) if folder == crate::quiet_chats::FOLDER => return Task::none(),
         DmTarget::Folder(folder) => actions.push(Action::DmFolder(DmFolderChange::Add {
             rooms,
             folder: Some(folder),
@@ -307,6 +309,9 @@ pub fn keep_name(app: &mut App) {
 /// kept, or let go of.
 pub fn update(app: &mut App, event: &Event) -> Option<Task<Message>> {
     match event {
+        Event::ToggleFolder(folder) if folder == crate::quiet_chats::FOLDER => {
+            return Some(crate::quiet_chats::toggle(app));
+        }
         Event::ToggleFolder(folder) => {
             app.client
                 .dispatch(Action::DmFolder(DmFolderChange::Toggle(folder.clone())));

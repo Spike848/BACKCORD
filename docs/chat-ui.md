@@ -619,7 +619,9 @@ Mentions tab lists the messages themselves), Bookmarks, the messages
 bookmarked from their menu ([Bookmarks](discord/messages.md#bookmarks)), in
 folders with Bookmark Folders on, and
 Reminders, those given a reminder with Remind Me, with Snooze Reminder and
-Mark Complete ([Reminders](discord/messages.md#reminders)).
+Mark Complete ([Reminders](discord/messages.md#reminders)). While one of its
+four plug-ins is on it has To do too: chats to read later, tasks, drafts and
+the conversations that wait for an answer ([To do](discord/messages.md#to-do)).
 Its Mark all as read asks Discord's "Mark all as read?" first, with Cancel
 and Mark As Read, Escape or a click outside cancelling; the title bar's own
 check, BACKCORD's, marks at once. Mentions has Discord's Filter button,

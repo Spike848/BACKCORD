@@ -33,20 +33,27 @@ use crate::{
     widgets::{Spot, press::key_button},
 };
 
+mod aim;
 mod buttons;
+pub mod draw;
 mod layout;
+mod pad;
+pub mod side;
 pub use buttons::{Control, MORE_WIDTH, exit_full, more_menu, more_shown};
 use buttons::{call_controls, controls_bar, theatre_button};
 pub use layout::{
     CORNER, Focus, Pip, Slot, Stage, fake_muted, light, on_stage, problem, share_status, shown_at,
     tiles,
 };
+pub use pad::Pen;
 
 /// The room a voice channel's stage leaves for the line over it and the
 /// controls under it.
 pub const CONTROLS: f32 = 111.0;
 /// The controls' row under the stage: 8 px over the buttons, 16 under.
 const CONTROLS_HEIGHT: f32 = 8.0 + ROUND + 16.0;
+/// How far down the whiteboard's tile its tools are, under its notes.
+const BOARD_BAR: f32 = 52.0;
 /// The arrow over the controls full screen, which folds them away.
 const FOLD_HEIGHT: f32 = 24.0;
 
@@ -242,6 +249,9 @@ pub fn stage(app: &App) -> (Vec<Slot>, Option<usize>, Vec<Rectangle>, f32) {
     let mut size = stage_size(app);
     let foot = stage_foot(app, slots.len());
     size.height -= foot;
+    if let Some(placed) = side::placed(app, &slots, size) {
+        return (slots, None, placed.tiles, placed.content + foot);
+    }
     let (tiles, content) = tiles(slots.len(), focused, size, full_shown(app));
     (slots, focused, tiles, content + foot)
 }
@@ -322,6 +332,8 @@ pub fn keep_focus(app: &mut App) {
 /// is told once at the end: no video is asked for, made or kept at another
 /// size on the way.
 pub fn place_videos(app: &mut App) {
+    // Whatever made another tile large, the pen goes with this account's.
+    draw::follow(app);
     if super::flight::holds(app) {
         return;
     }
@@ -332,6 +344,7 @@ pub fn place_videos(app: &mut App) {
         *app.call.glides.get_mut() = super::Glides::default();
         app.call.leaving.forget();
     }
+    side::settle(app, shown);
     let (slots, focused, tiles, content) = stage(app);
     // A tile that went from under the pointer never says it left: the call's
     // details were then read, and the window built, every second.
@@ -1171,7 +1184,9 @@ fn stage_tiles(app: &App) -> Element<'_, Message> {
     // People or streams came or went, or another tile is large: the tiles
     // glide to their new places and sizes. A window resized moves them at
     // once, frame by frame, as Discord's does.
-    let reflowed = going_on && (glides.keys != keys || glides.focused != focused);
+    let arranged = side::arranged(app, &slots);
+    let reflowed =
+        going_on && (glides.keys != keys || glides.focused != focused || glides.side != arranged);
     let now = backcord_iced_kit::widgets::motion::moment();
     if tile_motion::glide_time().is_zero() {
         leaving.forget();
@@ -1235,10 +1250,17 @@ fn stage_tiles(app: &App) -> Element<'_, Message> {
     glides.at = kept;
     glides.keys = keys;
     glides.focused = focused;
+    glides.side = arranged;
     glides.full = full;
     drop(glides);
+    let mut room = size;
+    room.height -= stage_foot(app, slots.len());
     // There always, so the stage keeps its shape as they speak and stop.
-    let grid = layers.push(glows).width(size.width).height(content);
+    let tiles = layers.push(glows).width(size.width).height(content);
+    // The bars apart, always second: a drag goes on as tiles come and go.
+    let grid = stack![tiles, side::bars(app, &slots, room)]
+        .width(size.width)
+        .height(content);
     // Over a stage's audience they scroll with it, in its page.
     if !full && crate::call::stage_channel::crowd(app) {
         return grid.into();
@@ -1345,6 +1367,8 @@ fn stage_tile(
     let mut notes: Vec<String> = Vec::new();
     let mut info: Option<String> = None;
     let mut limit = None;
+    // What viewers get in place of the whole of this account's screen.
+    let mut on_air = None;
     let mut tile = match slot {
         Slot::OwnScreen => {
             let sharing = voice.sharing.as_ref();
@@ -1361,7 +1385,55 @@ fn stage_tile(
                 info = pointed.then_some(said);
             }
             let status = share_status(voice);
-            let framed = frame(app, OWN_SCREEN, corners, None);
+            let showing = sharing.map(|sharing| sharing.showing).unwrap_or_default();
+            on_air = super::on_air::said(showing);
+            let mut framed = frame(app, OWN_SCREEN, corners, None);
+            // Zoom for viewers: the wheel and a drag are theirs over it.
+            if !showing.paused
+                && let Some(view) = showing.view
+                && let Some((_, picture)) = app.video.frame(OWN_SCREEN)
+            {
+                framed = framed.map(|framed| {
+                    let aim = aim::Aim::new(view, picture, |view| {
+                        Message::Call(Event::OnAir(super::on_air::Event::View(Some(view))))
+                    });
+                    stack![framed, aim].into()
+                });
+            }
+            // The whiteboard, large: the pointer draws on it.
+            if large
+                && showing.board
+                && !showing.paused
+                && !app.video.zoomed(OWN_SCREEN)
+                && let Some((_, picture)) = app.video.frame(OWN_SCREEN)
+            {
+                framed = framed.map(|framed| {
+                    use super::board::Event as Drawn;
+                    let pad = pad::Pad::new(
+                        app.call.board.pen(),
+                        showing.view,
+                        picture,
+                        |stroke| Message::Call(Event::Board(Drawn::Begin(stroke))),
+                        |spots| Message::Call(Event::Board(Drawn::More(spots))),
+                    );
+                    stack![framed, pad].into()
+                });
+            }
+            // Under the notes at its top; away with the call's controls.
+            if large && showing.board && !showing.paused && !away {
+                framed = framed.map(|framed| {
+                    let bar = super::board::bar(app, (size.width - 32.0).max(80.0));
+                    let bar = container(bar).center_x(Length::Fill).padding(Padding {
+                        top: BOARD_BAR,
+                        ..Padding::from([0, 16])
+                    });
+                    stack![framed, bar].into()
+                });
+            }
+            // The pen over anything else shared, large too.
+            if large && draw::shown(app) {
+                framed = framed.map(|framed| draw::over(app, framed, size.width, away));
+            }
             let note = (!live && framed.is_some()).then_some(status);
             viewers = sharing.and_then(|sharing| stream_viewers(app, &sharing.viewers, None));
             let content =
@@ -1579,9 +1651,9 @@ fn stage_tile(
             tile
         }
     };
-    let said = limit
-        .map(|limit| super::details::limit_words(limit).to_owned())
+    let said = on_air
         .into_iter()
+        .chain(limit.map(|limit| super::details::limit_words(limit).to_owned()))
         .chain(info)
         .collect();
     if let Some(corner) = tile_notes(app, notes, said) {

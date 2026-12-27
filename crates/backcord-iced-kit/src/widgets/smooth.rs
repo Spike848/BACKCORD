@@ -62,7 +62,7 @@ pub fn set_pixel_scale(scale: f32) {
     }
 }
 
-fn pixel_scale() -> f32 {
+pub(super) fn pixel_scale() -> f32 {
     f32::from_bits(PIXEL_SCALE.load())
 }
 

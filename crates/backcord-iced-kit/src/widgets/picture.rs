@@ -8,7 +8,7 @@ use iced::{
         Clipboard, Layout, Shell, Widget,
         image::Handle,
         layout, mouse, renderer,
-        widget::{Tree, tree},
+        widget::{Operation, Tree, tree},
     },
     widget::{Container, container},
     window,
@@ -37,6 +37,7 @@ pub struct Pic {
     halo: Option<(Handle, f32)>,
     /// The icon that moves it's a frame of.
     moves: Option<Moves>,
+    exact: bool,
 }
 
 /// Of a picture that moves: when it was last drawn, and its part.
@@ -56,7 +57,15 @@ impl Pic {
             radius: [0.0; 4],
             opacity: 1.0,
             halo: None,
+            exact: false,
         }
+    }
+
+    /// The control it's on is pressed only right on it (`near::exact`): what
+    /// deletes, or loses what was written.
+    pub fn exact(mut self) -> Self {
+        self.exact = true;
+        self
     }
 
     /// A square picture, `side` across.
@@ -129,6 +138,18 @@ impl<M> Widget<M, Theme, Renderer> for Pic {
         _limits: &layout::Limits,
     ) -> layout::Node {
         layout::Node::new(self.size)
+    }
+
+    fn operate(
+        &mut self,
+        _tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        if self.exact {
+            super::near::exact_face(layout.bounds(), operation);
+        }
     }
 
     fn update(

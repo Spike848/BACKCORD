@@ -508,6 +508,8 @@ pub enum DmScreen {
     Shop,
     /// Discord's App Directory.
     Apps,
+    /// Every server's scheduled events.
+    Events,
 }
 
 /// Somewhere the main area shows, which the title bar's back and forward

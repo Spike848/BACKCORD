@@ -81,7 +81,7 @@ impl Turning {
         self.now = Some(now);
         if self
             .since
-            .is_some_and(|since| now.saturating_duration_since(since) >= TURN)
+            .is_some_and(|since| now.saturating_duration_since(since) >= motion::lasts(TURN))
         {
             self.since = None;
         }
@@ -98,7 +98,7 @@ impl Turning {
     fn at(&self, open: bool, now: Instant) -> f32 {
         let to = f32::from(u8::from(open));
         self.since.map_or(to, |since| {
-            self.from + (to - self.from) * motion::shown(since, now, TURN)
+            self.from + (to - self.from) * motion::shown(since, now, motion::lasts(TURN))
         })
     }
 }

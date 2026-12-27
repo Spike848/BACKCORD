@@ -32,6 +32,7 @@ use crate::{
     media::{Fit, Shot},
     pictures::Icon,
     style::{card_shadow, rounded},
+    widgets::sorted::{Slots, Sorted},
 };
 
 /// The tray's height over the text, and a tile's size and picture.
@@ -59,6 +60,10 @@ pub enum Event {
     Spoiler(usize),
     /// Reorder Attachments: (aside, index, later).
     Move(bool, usize, bool),
+    /// One dragged to another place: (aside, from, to).
+    Place(bool, usize, usize),
+    /// One held near an end of the tray, which scrolls so far.
+    Edge(bool, f32),
     /// A paste in this room found files or a picture, or nothing to attach
     /// (text): a large picture takes a moment, and another room may show by
     /// then.
@@ -483,6 +488,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             });
             app.sync()
         }
+        Event::Place(aside, from, to) => {
+            app.client.dispatch(Action::PlaceStaged { aside, from, to });
+            app.sync()
+        }
+        Event::Edge(aside, by) => iced::widget::operation::scroll_by(
+            tray_id(aside),
+            iced::widget::scrollable::AbsoluteOffset { x: by, y: 0.0 },
+        ),
         // They go where they were pasted, as those chosen do.
         Event::Clipboard(room, Some(files)) | Event::ClipboardAside(room, Some(files)) => {
             update(app, Event::Chosen(room, files))
@@ -980,6 +993,19 @@ pub fn aside_tray<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> 
     )
 }
 
+/// The tray's name, the thread beside's with `aside`.
+fn tray_id(aside: bool) -> &'static str {
+    if aside { "aside-tray" } else { "tray" }
+}
+
+/// Where the tray's tiles go: in one row, however many.
+const SLOTS: Slots = Slots {
+    columns: usize::MAX,
+    step: Size::new(TILE.width + 8.0, TILE.height),
+    tile: TILE,
+    top: 0.0,
+};
+
 fn tray_of<'a>(
     ctx: crate::ctx::Ctx<'a>,
     staged: &'a [chat::Staged],
@@ -989,16 +1015,21 @@ fn tray_of<'a>(
     if staged.is_empty() {
         return None;
     }
-    let mut tiles = row![].spacing(8);
+    // They go in the order they show: dragged, or by the tiles' arrows.
+    let mut tiles = Sorted::new(SLOTS, staged.len());
+    if staged.len() > 1 {
+        tiles = tiles
+            .on_move(staged.len(), move |from, to| {
+                Message::Write(Write::Uploads(Event::Place(aside, from, to)))
+            })
+            .on_edge(move |by| Message::Write(Write::Uploads(Event::Edge(aside, by))));
+    }
     for (index, file) in staged.iter().enumerate() {
-        tiles = tiles.push(staged_tile(
-            ctx,
+        tiles.push(
+            file.number.get(),
             index,
-            staged.len(),
-            file,
-            can_spoil,
-            aside,
-        ));
+            staged_tile(ctx, index, staged.len(), file, can_spoil, aside),
+        );
     }
     Some(
         scroll_view(container(tiles).padding(Padding {
@@ -1008,6 +1039,7 @@ fn tray_of<'a>(
             left: 10.0,
         }))
         .across()
+        .id(tray_id(aside))
         .width(Length::Fill)
         .height(TRAY)
         .into(),
@@ -1160,7 +1192,10 @@ fn disc_button<'a>(
     label: String,
     message: Message,
 ) -> Element<'a, Message> {
-    let face = ctx.look.glyph(icon, 16, Color::WHITE).boxed(TILE_BUTTON);
+    let face = ctx.look.glyph(icon, 16, Color::WHITE);
+    // The file goes with its X.
+    let face = if icon == Icon::X { face.exact() } else { face };
+    let face = face.boxed(TILE_BUTTON);
     let lit = crate::theme::mix(DISC, Color::WHITE, 0.85);
     let face = button(face)
         .padding(0)

@@ -56,6 +56,7 @@ pub enum Act {
     JumpToCall,
     StreamProof,
     Friends,
+    AllEvents,
     DirectMessages,
     Inbox,
     NewMessage,
@@ -147,6 +148,13 @@ const ACTS: &[Entry] = &[
         name: "Open Friends",
         group: "Go to",
         icon: Icon::Users,
+        when: When::Always,
+    },
+    Entry {
+        act: Act::AllEvents,
+        name: "All Events",
+        group: "Go to",
+        icon: Icon::CalendarFilled,
         when: When::Always,
     },
     Entry {
@@ -535,7 +543,10 @@ pub fn run(app: &mut App, run: Run) -> Task<Message> {
         Run::Settings(section) => app.open_settings(section),
         Run::Plugin(flip) => app.settings_apply(Event::Pref(flip)),
         Run::CustomPlugin(id, on) => app.settings_apply(Event::PluginEnable(id, on)),
-        Run::Theme(id) => app.settings_apply(Event::Theme(crate::settings::ThemeEvent::Choose(id))),
+        Run::Theme(id) => {
+            crate::server_themes::say_usual(app);
+            app.settings_apply(Event::Theme(crate::settings::ThemeEvent::Choose(id)))
+        }
         Run::Status(key) => {
             app.client.dispatch(Action::SetStatus(key.to_owned()));
             app.sync()
@@ -557,6 +568,12 @@ fn act(app: &mut App, chosen: Act) -> Task<Message> {
             app.client
                 .dispatch(Action::Navigate(Navigation::DirectMessages));
             app.client.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+            app.sync()
+        }
+        Act::AllEvents => {
+            app.client
+                .dispatch(Action::Navigate(Navigation::DirectMessages));
+            app.client.dispatch(Action::OpenDmScreen(DmScreen::Events));
             app.sync()
         }
         Act::DirectMessages => {

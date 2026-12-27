@@ -259,6 +259,9 @@ given back. The table is made again every 10 seconds while it shows. With the
 debug log on, the same goes to `backcord.log` as `memory:` lines, one for
 each part, as the page opens and every 10 minutes: compare those of a fresh
 start with those an hour later. They name no person, place or address.
+Settings' Performance shows the same table added up, as a bar for each part
+(`settings/pages/usage.rs`): what nothing names is Not named there, the
+threads' stacks among it.
 
 - Decoded pictures counts every picture's pixels alive, whoever holds them;
   the rows in grey under it say which cache has them. If they come to much

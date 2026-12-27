@@ -1921,3 +1921,59 @@ fn official_messages_is_for_a_verified_server_and_saves_its_colour() {
         matches!(&settings.page, Some(SettingsPage::Official(page)) if page.shown() == 0xe0_30_30)
     );
 }
+
+/// Who loses what: Discord is asked only on the click, the answer shows
+/// only for what was asked, and nothing is saved or held back by it.
+#[test]
+fn who_loses_what_is_asked_on_the_click_and_answered_for_it_alone() {
+    use crate::chat::{RoleCheck, RoleCheckAsk};
+
+    let mut app = roles_page();
+    app.dispatch(Action::Roles(RoleInput::Open(Some("30".into()))));
+    let page = roles_of(&app);
+    assert!(page.permissions_ask().is_none(), "nothing changed yet");
+    let was = page.role("30").expect("the role").permissions;
+    let Some(SettingsPage::Roles(page)) = app
+        .state
+        .server_settings
+        .as_mut()
+        .and_then(|settings| settings.page.as_mut())
+    else {
+        panic!("Roles");
+    };
+    page.open.as_mut().expect("the draft").permissions = was ^ 2;
+    let ask = page.permissions_ask().expect("a change");
+    assert_eq!(
+        ask,
+        RoleCheckAsk::Permissions {
+            role: "30".into(),
+            permissions: was ^ 2
+        }
+    );
+    let check = |ask: &RoleCheckAsk| Action::Roles(RoleInput::Check(Some(ask.clone())));
+    assert!(matches!(
+        role_action(app.dispatch(check(&ask))),
+        RoleAction::Check(asked) if asked == ask
+    ));
+    let answered = |app: &Application| {
+        let settings = app.state.server_settings.as_ref().expect("open");
+        settings
+            .role_check
+            .as_ref()
+            .map(|panel| panel.result.is_some())
+    };
+    assert_eq!(answered(&app), Some(false));
+    let answer = |ask: RoleCheckAsk| Event::RoleChecked {
+        server: "discord:10".into(),
+        ask,
+        result: Ok(Box::new(RoleCheck::default())),
+    };
+    app.apply(answer(RoleCheckAsk::Delete("30".into())));
+    assert_eq!(answered(&app), Some(false), "another question's");
+    app.apply(answer(ask));
+    assert_eq!(answered(&app), Some(true));
+    let changed = app.state.server_settings.as_ref().unwrap().change();
+    assert!(changed.is_some(), "the draft can be saved all the same");
+    app.dispatch(Action::Roles(RoleInput::Check(None)));
+    assert_eq!(answered(&app), None);
+}

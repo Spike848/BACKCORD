@@ -3,6 +3,8 @@
 //! paints with them in its own colour type; see docs/themes.md.
 
 pub mod blend;
+pub mod from_picture;
+pub mod share;
 
 /// A colour as `0xaarrggbb`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

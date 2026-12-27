@@ -424,6 +424,19 @@ pub(super) fn profile_body<'a>(
             .spacing(6),
         );
     }
+    // Birthdays: the one written here.
+    if !look.own
+        && let Some(birthday) = crate::birthdays::on_profile(ctx, &profile.id)
+    {
+        body = body.push(
+            21,
+            column![
+                title(backcord_iced_kit::i18n::tr("Birthday"), inks.ink),
+                text(birthday).size(14).color(inks.ink2),
+            ]
+            .spacing(6),
+        );
+    }
     if !waiting && !look.note.is_empty() {
         body = body.push(
             22,

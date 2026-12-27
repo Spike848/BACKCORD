@@ -182,6 +182,9 @@ struct Shared {
     /// Sending: the next frame should be a keyframe. Receiving: ask the
     /// streamer for one.
     keyframe: AtomicBool,
+    /// Sending: the last frame went to nobody, as it couldn't be encrypted
+    /// yet.
+    withheld: AtomicBool,
     size: Mutex<(u32, u32)>,
     /// Sending: the frames a second announced.
     fps: AtomicU32,
@@ -216,6 +219,7 @@ impl Shared {
         Arc::new(Self {
             link: Mutex::new(Link::Connecting),
             keyframe: AtomicBool::new(true),
+            withheld: AtomicBool::new(false),
             size: Mutex::new(size),
             fps: AtomicU32::new(0),
             target: AtomicU64::new(congestion::start(max_bitrate(size.1).into())),
@@ -558,6 +562,17 @@ impl StreamSender {
     /// Makes the next frame a keyframe, as a viewer asking for one does.
     pub fn request_keyframe(&self) {
         self.shared.keyframe.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether a keyframe is asked for, left so: where nothing moves no
+    /// frame comes by itself to answer it.
+    pub fn wants_keyframe(&self) -> bool {
+        self.shared.keyframe.load(Ordering::Relaxed)
+    }
+
+    /// The last frame reached nobody: another is to be sent in its place.
+    pub fn withheld(&self) -> bool {
+        self.shared.withheld.load(Ordering::Relaxed)
     }
 
     /// Whether the next frame should be a keyframe: at the start, after
@@ -1041,8 +1056,10 @@ async fn sending(
                 let encrypting = std::time::Instant::now();
                 let Some(payload) = connection.dave.encrypt(frame.codec, &frame.data) else {
                     withheld = true;
+                    shared.withheld.store(true, Ordering::Relaxed);
                     continue;
                 };
+                shared.withheld.store(false, Ordering::Relaxed);
                 // It builds on frames nobody got: the next starts anew.
                 if std::mem::take(&mut withheld) && !frame.keyframe {
                     shared.keyframe.store(true, Ordering::Relaxed);

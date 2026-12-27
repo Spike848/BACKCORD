@@ -145,7 +145,7 @@ impl Keywords {
 
 /// Whether `word` is in `text` with no letter or digit right before or
 /// after it.
-fn whole_word(text: &str, word: &str) -> bool {
+pub fn whole_word(text: &str, word: &str) -> bool {
     let inside = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     text.match_indices(word).any(|(at, _)| {
         !inside(text[..at].chars().next_back()) && !inside(text[at + word.len()..].chars().next())

@@ -48,8 +48,8 @@ impl RoleColours {
 /// The space above each group of messages, by the choice's place.
 pub const GROUP_GAPS: [f32; 3] = [6.0, GROUP_GAP, 28.0];
 /// What the lists' rows gain in height, by the choice's place: the
-/// channels', the DMs' and the members'.
-const LIST_ROOM: [f32; 3] = [-4.0, 0.0, 4.0];
+/// channels', the DMs' and the members'; the last for fingers.
+pub const LIST_ROOM: [f32; 4] = [-4.0, 0.0, 4.0, 12.0];
 /// How long an in-app notification shows, in seconds, by the choice's
 /// place; the last stays until it's closed.
 const NOTICE_SECONDS: [Option<u64>; 4] = [Some(4), Some(6), Some(12), None];
@@ -122,6 +122,11 @@ pub fn list_choice(prefs: &Prefs) -> usize {
     usize::from(prefs.list_space.unwrap_or(1)).min(LIST_ROOM.len() - 1)
 }
 
+/// The place of the choice kept for Bigger click areas.
+pub fn areas_choice(prefs: &Prefs) -> usize {
+    usize::from(prefs.touch_areas.unwrap_or(0)).min(2)
+}
+
 /// The place of the choice kept for how long notifications show.
 pub fn notice_choice(prefs: &Prefs) -> usize {
     usize::from(prefs.notice_time.unwrap_or(1)).min(NOTICE_SECONDS.len() - 1)
@@ -138,6 +143,7 @@ pub fn apply(prefs: &Prefs) {
     CONTRAST.set(contrast(prefs));
     GROUPS.set(GROUP_GAPS[group_choice(prefs)]);
     LISTS.set(LIST_ROOM[list_choice(prefs)]);
+    backcord_iced_kit::widgets::near::set_areas(areas_choice(prefs) as u8);
     NOTICE.set(NOTICE_SECONDS[notice_choice(prefs)]);
 }
 

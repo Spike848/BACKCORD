@@ -238,6 +238,8 @@ pub enum ShareEvent {
     /// The video file chosen, to share, by the listing's count of the window
     /// it was chosen in; nothing when cancelled.
     FileChosen(u64, Option<std::path::PathBuf>),
+    /// Devices' "Whiteboard", to draw on.
+    Board,
 }
 
 /// Lists what can be shared beside the window, as listing starts a
@@ -389,6 +391,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
         ShareEvent::Pick(_)
             | ShareEvent::Tab(_)
             | ShareEvent::FileChosen(_, Some(_))
+            | ShareEvent::Board
             | ShareEvent::Mode(_)
             | ShareEvent::Resolution(_)
             | ShareEvent::Fps(_)
@@ -526,6 +529,19 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
             }
         }
         ShareEvent::FileChosen(_, None) => {}
+        ShareEvent::Board => {
+            if let Some(share) = &mut app.call.share {
+                // Listed with the devices once, and picked.
+                let listed = share.sources.iter().position(|at| *at == Source::Board);
+                if listed.is_none() {
+                    share.cameras.push(tr("Whiteboard").to_owned());
+                    share.sources.push(Source::Board);
+                }
+                share.pick = listed.unwrap_or(share.sources.len() - 1);
+                share.tab = ShareTab::Devices;
+                share.glancing = None;
+            }
+        }
         ShareEvent::Pick(pick) => {
             if let Some(share) = &mut app.call.share {
                 share.pick = pick;
@@ -630,6 +646,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 return Task::none();
             };
             let picked = share.sources.get(share.pick).cloned();
+            let board = picked == Some(Source::Board);
             // The stream may have ended while the window was open: what's
             // picked goes live then, rather than nothing.
             let live = app.client.state().voice.sharing.is_some();
@@ -648,6 +665,9 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
             crate::call::popups::close_popup(app);
             app.client
                 .dispatch(backcord_core::application::Action::Voice(command));
+            if board {
+                crate::call::board::started(app);
+            }
             return Task::batch([app.sync(), crate::composer::refocus(app)]);
         }
     }
@@ -764,7 +784,12 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
         } else {
             let camera = at - windows - usize::from(share.dialog);
             let title = share.cameras.get(camera).map_or("", String::as_str);
-            source_card(ctx, title, None, Icon::Video, card, chosen, pick)
+            let icon = if share.sources[at] == Source::Board {
+                Icon::Pencil
+            } else {
+                Icon::Video
+            };
+            source_card(ctx, title, None, icon, card, chosen, pick)
         };
         cards.push(shown);
     }
@@ -779,6 +804,18 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
             false,
             share_message(ShareEvent::File),
         ));
+        // Listed above once it's picked.
+        if !share.sources.contains(&Source::Board) {
+            cards.push(source_card(
+                ctx,
+                tr("Whiteboard"),
+                None,
+                Icon::Pencil,
+                card,
+                false,
+                share_message(ShareEvent::Board),
+            ));
+        }
     }
     let mut grid = column![].spacing(12);
     if cards.is_empty() {
@@ -1256,6 +1293,7 @@ pub(super) fn live_menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         Check::None,
         Some(Message::Call(Event::Open(Popup::Share))),
     ));
+    rows = rows.extend(crate::call::on_air::rows(ctx));
     rows = rows.push(super::quality::quality_picker(
         ctx,
         quality.resolution,

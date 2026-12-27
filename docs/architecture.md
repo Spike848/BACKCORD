@@ -66,7 +66,9 @@ the conversation view, which `video_player.rs` plays in the stream worker.
 `stream_worker.rs` runs Go Live and video playback in a child process,
 `backcord --stream-worker`, so their memory goes when they stop; in
 `stream_worker/`, `job.rs` has what the two processes tell each other,
-`capture.rs` films, `sink.rs` encodes and sends, `playout.rs` shows a watched
+`capture.rs` films, `sink.rs` encodes and sends, `showing.rs` has what a paused
+stream shows and the part of it viewers see, `over.rs` lays what's drawn over it, `board.rs` draws the shared
+whiteboard, `playout.rs` shows a watched
 stream, `rehearse.rs` tries the encoder before going live and `worker.rs`
 starts and ends the process. `video.rs`
 reads video files, `encode.rs` encodes Go Live and the camera, and
@@ -279,6 +281,8 @@ again. `tests/plugin_audit.rs` counts what the timers send, and
 | Questify's own look (`questify.rs`) | 5 s | it does the quests by itself |
 | Update waiting for a chat window's call | 2 s | one waits |
 | Folder mirror | 2 s, 10 s when idle | on |
+| Window stops answering (`hang_watch.rs`) | 2 s | the window's thread has work; at rest its thread sleeps until woken |
+| Settings' Memory (`memory_table.rs`) | 10 s | Settings' Performance shows |
 
 A paused video's sound thread sleeps until a control comes (`rest` in
 `video_player.rs`); its picture thread still looks ten times a second, for the

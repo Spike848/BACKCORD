@@ -235,6 +235,7 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Track<'_, M> {
                         0.0
                     });
                 }
+                super::near::follows();
                 shell.capture_event();
                 shell.request_redraw();
             }

@@ -12,6 +12,7 @@ use backcord_iced_kit::i18n::tr;
 use iced::Element;
 
 use super::extras::{Card, Extra, PluginGroup};
+use super::notify_plugins::People;
 use super::{Pref, pref};
 use crate::settings::Page;
 use crate::{
@@ -204,6 +205,12 @@ pub enum Setting {
     VoiceFriends(bool),
     /// Voice Alerts' people, as ids written apart by commas.
     VoicePeople(String),
+    /// Voice Alerts tells of its people only as they're all in voice.
+    VoiceTogether(bool),
+    /// And counts them wherever they are, not in one channel alone.
+    VoiceAnywhere(bool),
+    /// Takes someone off Voice Alerts' people.
+    VoiceRemove(String),
     /// Typing Alerts' names, written apart by commas.
     TypingNames(String),
     /// Invite Defaults' time and uses, by their places in [`INVITE_AGES`]
@@ -216,6 +223,9 @@ pub enum Setting {
     /// When the day (true) or the night starts, as written.
     ThemeFrom(bool, String),
 }
+
+/// The most of Voice Alerts' people its dialog names.
+const LISTED: usize = 25;
 
 /// When Auto Theme Switcher's day and night start unless chosen.
 const DAY_FROM: &str = "07:00";
@@ -284,12 +294,18 @@ pub fn invite_defaults(prefs: &Prefs) -> Option<(u32, u32)> {
 /// Typing Alerts.
 pub fn apply(prefs: &Prefs) {
     use backcord_core::watch_alerts::{
-        VoiceAlerts, set_anti_mod, set_typing_alerts, set_voice_alerts,
+        Together, VoiceAlerts, set_anti_mod, set_typing_alerts, set_voice_alerts,
     };
     set_voice_alerts(Tweak::VoiceAlerts.on(prefs).then(|| VoiceAlerts {
         friends: prefs.voice_alerts_friends.unwrap_or(true),
         people: backcord_core::message_log::ids(
             prefs.voice_alert_people.as_deref().unwrap_or_default(),
+        ),
+        together: prefs.voice_alerts_together.unwrap_or(false).then_some(
+            match prefs.voice_alerts_anywhere {
+                Some(true) => Together::Anywhere,
+                _ => Together::SameChannel,
+            },
         ),
     }));
     set_anti_mod(Tweak::AntiMod.on(prefs));
@@ -328,6 +344,21 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         Setting::VoicePeople(text) => {
             prefs.voice_alert_people = Some(text.clone());
             ("voice_alert_people", text.into())
+        }
+        Setting::VoiceTogether(on) => {
+            prefs.voice_alerts_together = Some(on);
+            ("voice_alerts_together", on.into())
+        }
+        Setting::VoiceAnywhere(on) => {
+            prefs.voice_alerts_anywhere = Some(on);
+            ("voice_alerts_anywhere", on.into())
+        }
+        Setting::VoiceRemove(user) => {
+            let mut people = People::Voice.ids(prefs);
+            people.retain(|known| *known != user);
+            let people = people.join(", ");
+            prefs.voice_alert_people = Some(people.clone());
+            ("voice_alert_people", people.into())
         }
         Setting::TypingNames(text) => {
             prefs.typing_alert_names = Some(text.clone());
@@ -396,7 +427,9 @@ impl<'a> Page<'a> {
         let options = match tweak {
             Tweak::VoiceAlerts => {
                 let friends = prefs.voice_alerts_friends.unwrap_or(true);
-                vec![
+                let together = prefs.voice_alerts_together.unwrap_or(false);
+                let anywhere = prefs.voice_alerts_anywhere.unwrap_or(false);
+                let mut options = vec![
                     switch(
                         tr("All my friends"),
                         friends,
@@ -419,7 +452,50 @@ impl<'a> Page<'a> {
                             "Copy ID is in a person's menu with Developer Mode on. Nothing notifies in Do Not Disturb.",
                         ),
                     ),
-                ]
+                    form::note(
+                        theme,
+                        tr("Or tick Notify When in Voice in someone's menu, while this is on."),
+                    ),
+                ];
+                for user in People::Voice.ids(prefs).into_iter().take(LISTED) {
+                    let name = super::localedit::person_name(self.cx.state, &user);
+                    options.push(
+                        iced::widget::row![
+                            form::note(theme, name),
+                            crate::controls::action(
+                                theme,
+                                tr("Remove"),
+                                crate::controls::Kind::Plain,
+                                Some(set(Setting::VoiceRemove(user))),
+                            )
+                            .small(),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Alignment::Center)
+                        .into(),
+                    );
+                }
+                options.push(
+                    switch(
+                        tr("Only when they're all in voice"),
+                        together,
+                        Some(set(Setting::VoiceTogether(!together))),
+                    )
+                    .description(tr(
+                        "One notification as the last of the people above comes, and again only after one of them left. Your other friends notify as above.",
+                    ))
+                    .view(self.cx.look),
+                );
+                if together {
+                    options.push(crate::controls::choices_within(
+                        theme,
+                        &[tr("In the same channel"), tr("Anywhere in voice")],
+                        usize::from(anywhere),
+                        520.0,
+                        move |index| set(Setting::VoiceAnywhere(index == 1)),
+                    ));
+                }
+                options
             }
             Tweak::InviteDefaults => vec![
                 form::heading(theme, tr("EXPIRE AFTER")),

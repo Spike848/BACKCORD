@@ -580,6 +580,26 @@ fn the_gif_picker_searches_sends_and_keeps_favorites() {
         .map(|favorite| favorite.url.as_str())
         .collect();
     assert_eq!(shown, [gif("wave").url, gif("dog").url]);
+    // A GIF given a tag is starred whole, though no result has it any more,
+    // and one starred already stays.
+    let kept = app.state.favorite_gifs.clone();
+    let saved = backend(app.dispatch(Action::KeepFavoriteGif(gif("gone"))));
+    assert_eq!(saved.len(), 1);
+    assert!(app.state.is_favorite_gif(&gif("gone").url));
+    assert!(backend(app.dispatch(Action::KeepFavoriteGif(gif("gone")))).is_empty());
+    app.state.favorite_gifs = kept;
+    // The search finds a GIF by its tag's name too, where there are tags.
+    app.dispatch(Action::SearchGifs("sea side".into()));
+    let tags = [("Seaside".to_owned(), vec![gif("wave").url])];
+    let found: Vec<&str> = app
+        .state
+        .tagged_favorite_gifs(&tags)
+        .iter()
+        .map(|favorite| favorite.url.as_str())
+        .collect();
+    assert_eq!(found, [gif("wave").url]);
+    assert!(app.state.shown_favorite_gifs().is_empty());
+    app.dispatch(Action::SearchGifs(String::new()));
     let saved = backend(app.dispatch(Action::FavoriteGif(gif("wave").url)));
     assert!(matches!(
         saved.as_slice(),

@@ -133,7 +133,7 @@ fn width_of(font: &FontRef<'_>, size: f32, text: &str) -> f32 {
 }
 
 /// `text` in lines no wider than `width`, at most [`MOST_LINES`].
-fn wrap(font: &FontRef<'_>, size: f32, text: &str, width: f32) -> Vec<String> {
+pub(crate) fn wrap(font: &FontRef<'_>, size: f32, text: &str, width: f32) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.lines() {
         let mut line = String::new();
@@ -175,7 +175,7 @@ fn wrap(font: &FontRef<'_>, size: f32, text: &str, width: f32) -> Vec<String> {
 }
 
 /// `text` from `x` on the baseline `y`; characters the font lacks left out.
-fn draw_text(
+pub(crate) fn draw_text(
     canvas: &mut RgbaImage,
     font: &FontRef<'_>,
     size: f32,

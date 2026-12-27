@@ -1,7 +1,7 @@
 //! People plug-ins from Testcord's list, in Plugins › People and friends:
 //! User PFP, Edit Users, Disguise, Friend Tags, Streaks, User Messages
 //! Pronouns, Message Listening Cover, Server Profiles Toolbox, Account Panel
-//! Server Profile and I Remember You. Their switches, kept in
+//! Server Profile, I Remember You and Birthdays. Their switches, kept in
 //! `layout.json` (`people_plus`), and what they hand the core
 //! (`backcord_discord::people_plus`). Each starts off, and all of it stays
 //! on this PC.
@@ -36,10 +36,11 @@ pub enum Switch {
     RememberYou,
     BetterImageEditor,
     UnlockedAvatarZoom,
+    Birthdays,
 }
 
 /// Every one, in the order Plugins lists them.
-pub const ALL: [Switch; 12] = [
+pub const ALL: [Switch; 13] = [
     Switch::UserPfp,
     Switch::EditUsers,
     Switch::Disguise,
@@ -52,6 +53,7 @@ pub const ALL: [Switch; 12] = [
     Switch::RememberYou,
     Switch::BetterImageEditor,
     Switch::UnlockedAvatarZoom,
+    Switch::Birthdays,
 ];
 
 impl Switch {
@@ -70,6 +72,7 @@ impl Switch {
             Switch::RememberYou => "i_remember_you",
             Switch::BetterImageEditor => "better_image_editor",
             Switch::UnlockedAvatarZoom => "unlocked_avatar_zoom",
+            Switch::Birthdays => "birthdays",
         }
     }
 
@@ -130,6 +133,10 @@ impl Switch {
                 "Unlocked Avatar Zoom",
                 "Framing a new avatar or banner zooms in up to 12 times rather than 3, for a small part of a large picture.",
             ),
+            Switch::Birthdays => (
+                "Birthdays",
+                "Adds Birthday to people's menus: write the day and it shows on their profile, and BACKCORD reminds you when it comes. Its settings list the next ones. Kept only on this PC.",
+            ),
         }
     }
 
@@ -167,6 +174,7 @@ pub fn apply(prefs: &Prefs) {
         on(Switch::Streaks),
     );
     plus::set_remember(on(Switch::RememberYou));
+    plus::set_birthdays(on(Switch::Birthdays));
 }
 
 /// Flips one, keeps it, and hands the core what changed.
@@ -201,7 +209,11 @@ pub fn cards(prefs: &Prefs) -> Vec<(&'static str, &'static str, bool, Pref, Opti
                 tr(about),
                 on,
                 Pref::PeoplePlus(Setting(switch, !on)),
-                (switch == Switch::RememberYou).then_some(Extra::RememberYou),
+                match switch {
+                    Switch::RememberYou => Some(Extra::RememberYou),
+                    Switch::Birthdays => Some(Extra::Birthdays),
+                    _ => None,
+                },
             )
         })
         .collect()

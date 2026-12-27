@@ -5,14 +5,16 @@
 use crate::application::MenuChoice;
 
 /// A look of someone's this account gives them, only here: User PFP's and
-/// Edit Users' avatar, Edit Users' banner, Disguise's other person, and
-/// Friend Tags' tags.
+/// Edit Users' avatar, Edit Users' banner, Disguise's other person, Friend
+/// Tags' tags, and Birthdays' day, which the bookmarks' shelf keeps
+/// (`application/birthdays.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LocalLook {
     Avatar,
     Banner,
     Disguise,
     Tags,
+    Birthday,
 }
 
 /// The local looks people's menus offer, as the plug-ins turned on say.
@@ -25,6 +27,7 @@ pub fn menu_choices() -> Vec<MenuChoice> {
             (plus::banners_on(), LocalLook::Banner),
             (plus::disguise_on(), LocalLook::Disguise),
             (plus::tags_on(), LocalLook::Tags),
+            (plus::birthdays_on(), LocalLook::Birthday),
         ]
         .into_iter()
         .filter(|(on, _)| *on)
@@ -39,7 +42,9 @@ pub fn menu_choices() -> Vec<MenuChoice> {
 pub fn kept(look: LocalLook, user: &str) -> String {
     #[cfg(feature = "discord")]
     {
-        store(look).of(user).unwrap_or_default()
+        store(look)
+            .and_then(|kept| kept.of(user))
+            .unwrap_or_default()
     }
     #[cfg(not(feature = "discord"))]
     {
@@ -51,19 +56,23 @@ pub fn kept(look: LocalLook, user: &str) -> String {
 /// Keeps `text` as `user`'s `look`, or forgets it with an empty one.
 pub fn keep(look: LocalLook, user: &str, text: &str) {
     #[cfg(feature = "discord")]
-    store(look).set(user, text);
+    if let Some(kept) = store(look) {
+        kept.set(user, text);
+    }
     #[cfg(not(feature = "discord"))]
     let _ = (look, user, text);
 }
 
+/// Where `look` is kept here; none for a birthday, which the shelf keeps.
 #[cfg(feature = "discord")]
-fn store(look: LocalLook) -> &'static backcord_discord::people_plus::Texts {
+fn store(look: LocalLook) -> Option<&'static backcord_discord::people_plus::Texts> {
     use backcord_discord::people_plus as plus;
     match look {
-        LocalLook::Avatar => &plus::AVATARS,
-        LocalLook::Banner => &plus::BANNERS,
-        LocalLook::Disguise => &plus::DISGUISES,
-        LocalLook::Tags => &plus::TAGS,
+        LocalLook::Avatar => Some(&plus::AVATARS),
+        LocalLook::Banner => Some(&plus::BANNERS),
+        LocalLook::Disguise => Some(&plus::DISGUISES),
+        LocalLook::Tags => Some(&plus::TAGS),
+        LocalLook::Birthday => None,
     }
 }
 

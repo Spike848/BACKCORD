@@ -2,21 +2,31 @@
 # process and a temporary folder of its own. Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts/windows-tests.ps1
 #     [-Build '~/src/backcord'] [-From FOLDER] [-Only WORD] [-Quick] [-Timeout 300]
+#     [-BuildHours 3] [-Results FILE]
 # -Build first builds the test programs in WSL, in the checkout at that path
 # there, whose sources must be the ones to test. Without it, those in -From
 # run, target\windows-tests unless given (scripts/build-windows-tests).
 # -Only runs the tests whose name holds the word, -Quick leaves out those that
-# need a graphics card or a reader of text.
+# need a graphics card or a reader of text. -BuildHours ends the build after
+# that long and lets everything else on the PC go before it; without it the
+# build takes what it takes. -Results leaves a line for each test in FILE, once
+# all have run: its name, ok, failed or left out, why, and the seconds it took.
+# scripts/night-tests.ps1 uses both.
 # No test it runs changes the registry, opens a microphone or reads BACKCORD's
 # data. Those that do, or that type or click, stay out by name of what they
 # say they need. It ends only the programs its own tests started.
 # It exits with 1 when a test fails, runs too long or leaves something behind,
 # 2 when there's nothing to run.
-param([string]$Build = '', [string]$From = '', [string]$Only = '', [switch]$Quick, [int]$Timeout = 300)
+param([string]$Build = '', [string]$From = '', [string]$Only = '', [switch]$Quick, [int]$Timeout = 300,
+  [ValidateRange(0, 24)][double]$BuildHours = 0, [string]$Results = '')
 $ErrorActionPreference = 'Stop'
 $tools = Split-Path $PSScriptRoot
 if (-not $From) { $From = Join-Path $tools 'target\windows-tests' }
 $From = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($From)
+if ($Results) {
+  $Results = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Results)
+  Remove-Item -LiteralPath $Results -ErrorAction SilentlyContinue
+}
 
 if ($Build) {
   # Both go into a line for bash.
@@ -26,7 +36,9 @@ if ($Build) {
   if ($LASTEXITCODE -ne 0 -or -not $there) { throw "WSL has no path for $From" }
   # An old list would run old programs if the build failed.
   Remove-Item -LiteralPath (Join-Path $From 'tests.tsv') -ErrorAction SilentlyContinue
-  & wsl.exe -e bash -lc "cd $Build && unset LK_CUSTOM_WEBRTC && nix develop path:./nix#windows --command bash scripts/build-windows-tests '$there'"
+  # In WSL, where the compilers run: ending wsl.exe here would leave them at it.
+  $limit = if ($BuildHours) { "timeout -k 60 $([int][math]::Ceiling($BuildHours * 3600)) nice -n 15 " } else { '' }
+  & wsl.exe -e bash -lc "cd $Build && unset LK_CUSTOM_WEBRTC && ${limit}nix develop path:./nix#windows --command bash scripts/build-windows-tests '$there'"
   if ($LASTEXITCODE -ne 0) { Write-Output "the build failed ($LASTEXITCODE)"; exit 2 }
 }
 $list = Join-Path $From 'tests.tsv'
@@ -77,12 +89,14 @@ function Invoke-Program([string]$Program, [string]$Arguments, [string]$Folder) {
 }
 
 $log = New-Object Text.StringBuilder
+$lines = New-Object Text.StringBuilder
 $passed = 0; $failed = 0; $out = 0; $at = 0; $known = @{}
 try {
   foreach ($test in $tests) {
     # Of the ignored ones, only these are for a person's own account.
     if ($test.Needs -and ($Quick -or $test.Needs -notmatch '^needs a (graphics card|Windows with a language) ?')) {
-      $out++; Write-Output "left out  $($test.Name): $($test.Needs)"; continue
+      $out++; Write-Output "left out  $($test.Name): $($test.Needs)"
+      [void]$lines.AppendLine("$($test.Name)`tleft out`t$($test.Needs)`t0"); continue
     }
     $program = Join-Path $From $test.Program
     if (-not $known.ContainsKey($program)) {
@@ -110,6 +124,8 @@ try {
       if ($files -and -not $why) { $why = "left files: $(($files | ForEach-Object Name) -join ', ')" }
     }
     [void]$log.AppendLine("=== $($test.Name) $why").AppendLine($text)
+    $seconds = $took.Elapsed.TotalSeconds.ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)
+    [void]$lines.AppendLine("$($test.Name)`t$(if ($why) { 'failed' } else { 'ok' })`t$why`t$seconds")
     if ($why) {
       $failed++; Write-Output "FAILED    $($test.Name): $why"
       ($text -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -Last 15) | ForEach-Object { "            $_" }
@@ -122,6 +138,7 @@ try {
   $file = Join-Path $From 'results.log'
   [IO.File]::WriteAllText($file, $log.ToString(), (New-Object Text.UTF8Encoding $false))
 }
+if ($Results) { [IO.File]::WriteAllText($Results, $lines.ToString(), (New-Object Text.UTF8Encoding $false)) }
 Write-Output "$passed passed, $failed failed, $out left out. What each said: $file"
 if ($failed) { exit 1 }
 if (-not $passed) { exit 2 }

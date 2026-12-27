@@ -582,21 +582,34 @@ impl Application {
     /// what learned them: the service's names, else the member list's row.
     #[cfg(feature = "discord")]
     pub fn member_roles(&self, place: &str, user: &str) -> Arc<[String]> {
-        let Some((server, _, me)) = self.discord_place(place) else {
-            return Arc::default();
-        };
+        self.known_roles(place, user).unwrap_or_default()
+    }
+
+    /// [`Self::member_roles`], or none when BACKCORD hasn't learned them:
+    /// someone without roles has an empty list.
+    #[cfg(feature = "discord")]
+    pub(super) fn known_roles(&self, place: &str, user: &str) -> Option<Arc<[String]>> {
+        let (server, _, me) = self.discord_place(place)?;
         let known = self
             .discord
             .as_ref()
             .and_then(|snapshot| snapshot.names.read().shared_roles(&server.id, user));
         known
             .or_else(|| (user == me).then(|| server.marks.roles.as_slice().into()))
-            .or_else(|| self.state.person(user).map(|person| person.roles))
+            // One known by their messages alone has none there either way.
+            .or_else(|| {
+                let person = self.state.person(user)?;
+                (!person.roles.is_empty()).then_some(person.roles)
+            })
             .or_else(|| {
                 self.listed_member(place, user)
                     .map(|member| member.roles.as_slice().into())
             })
-            .unwrap_or_default()
+    }
+
+    #[cfg(not(feature = "discord"))]
+    pub(super) fn known_roles(&self, _: &str, _: &str) -> Option<Arc<[String]>> {
+        None
     }
 
     /// Whether a member of the Discord server a place names is timed out
@@ -609,7 +622,7 @@ impl Application {
     /// Whether a member is an administrator, or the owner, whom Discord
     /// doesn't let anyone time out.
     #[cfg(feature = "discord")]
-    fn is_admin(&self, place: &str, user: &str) -> bool {
+    pub(super) fn is_admin(&self, place: &str, user: &str) -> bool {
         use backcord_discord::ready::permission::ADMINISTRATOR;
         let roles = self.member_roles(place, user);
         self.discord_place(place).is_some_and(|(server, _, _)| {
@@ -621,7 +634,7 @@ impl Application {
     /// allows: it holds it and outranks them, which leaves out itself and
     /// the owner.
     #[cfg(feature = "discord")]
-    fn may_moderate(&self, place: &str, user: &str, permission: Permission) -> bool {
+    pub(super) fn may_moderate(&self, place: &str, user: &str, permission: Permission) -> bool {
         self.may(place, permission) && self.outranks(place, user, &self.member_roles(place, user))
     }
 
@@ -645,7 +658,7 @@ impl Application {
     /// Whether this account may change a member's nickname: its own with
     /// Change Nickname, another's with Manage Nicknames over them.
     #[cfg(feature = "discord")]
-    fn may_rename(&self, place: &str, user: &str) -> bool {
+    pub(super) fn may_rename(&self, place: &str, user: &str) -> bool {
         if self.state.relation(user) == Relation::Me {
             self.may(place, Permission::ChangeNickname)
                 || self.may(place, Permission::ManageNicknames)

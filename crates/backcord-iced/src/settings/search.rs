@@ -528,6 +528,7 @@ fn unfolded(section: Section, state: &AppState, layout: &Layout, themes: &Themes
         Section::Voice => bits(&[
             voice.input_mode == InputMode::PushToTalk,
             voice.studio_voice,
+            voice.noise_per_microphone,
             voice.noise_suppression == Suppressor::Off,
             voice.microphone_wide(),
             voice.attenuation.unwrap_or(0) > 0,
@@ -1705,7 +1706,12 @@ const ENTRIES: &[Entry] = &[
     entry(
         Section::Accessibility,
         "LIST DENSITY",
-        "compact cozy rows channels members spacing densità compatto righe canali membri",
+        "compact cozy rows channels members spacing densità compatto righe canali membri touch",
+    ),
+    entry(
+        Section::Accessibility,
+        "BIGGER CLICK AREAS",
+        "touch screen finger hit target tablet tocco dito schermo pulsanti piccoli mira",
     ),
     entry(
         Section::Accessibility,
@@ -2032,6 +2038,16 @@ const ENTRIES: &[Entry] = &[
         "ram usage memoria consumo",
     ),
     entry(
+        Section::Performance,
+        "MEMORY",
+        "ram usage parts pictures memoria consumo uso parti immagini",
+    ),
+    entry(
+        Section::Performance,
+        "WHEN IT STOPPED ANSWERING",
+        "hang freeze stuck frozen slow lag blocco bloccato blocchi lento",
+    ),
+    entry(
         Section::Advanced,
         "LOCAL ACCESS",
         "ports programs connected rpc disconnect security porte programmi collegati sicurezza",
@@ -2040,6 +2056,11 @@ const ENTRIES: &[Entry] = &[
         Section::Advanced,
         "PICTURE CACHE",
         "clear storage disk space svuota spazio disco",
+    ),
+    entry(
+        Section::Advanced,
+        "Smaller pictures on disk",
+        "png lossless preview quality compress space cache anteprime qualità comprimi spazio disco",
     ),
     entry(
         Section::Advanced,
@@ -2060,7 +2081,7 @@ const ENTRIES: &[Entry] = &[
     entry(
         Section::Advanced,
         "SETTINGS BACKUP",
-        "export import restore undo copy copies esporta importa ripristina annulla copia copie",
+        "export import restore undo copy copies check esporta importa ripristina annulla copia copie controlla",
     ),
     entry(
         Section::Advanced,
@@ -2127,6 +2148,11 @@ const ENTRIES: &[Entry] = &[
         Section::About,
         "Go back one version",
         "downgrade previous older rollback precedente vecchia",
+    ),
+    sometimes(
+        Section::About,
+        "Try another BACKCORD",
+        "compare exe program build switch confronta programma versione prova torna",
     ),
     entry(Section::About, "Copy version", "build number numero"),
     entry(

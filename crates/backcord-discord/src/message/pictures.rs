@@ -279,7 +279,29 @@ pub(crate) fn shown_url(
     moves: bool,
 ) -> Option<String> {
     let (width, height) = at_scale((max_width, max_height));
-    scaled_url(media, width, height, moves)
+    let url = scaled_url(media, width, height, moves)?;
+    Some(lighter(
+        url,
+        SMALLER_PREVIEWS.load(std::sync::atomic::Ordering::Relaxed),
+    ))
+}
+
+static SMALLER_PREVIEWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Smaller pictures on disk, in Settings › Advanced: a still PNG's preview in
+/// a message comes compressed as the other pictures' do, not without loss.
+/// The viewer's stays without loss.
+pub fn set_smaller_previews(on: bool) {
+    SMALLER_PREVIEWS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `url` without the media proxy's `quality=lossless`, with the switch `on`.
+fn lighter(url: String, on: bool) -> String {
+    if on {
+        url.replacen("format=webp&quality=lossless&", "format=webp&", 1)
+    } else {
+        url
+    }
 }
 
 /// The address the viewer shows a picture from, at most [`VIEW_WIDTH`] by
@@ -462,6 +484,23 @@ mod tests {
         assert_eq!(asked("a.jpg", json!({}), false), "format=webp&");
         assert_eq!(asked("a.gif", json!({}), true), "");
         assert_eq!(asked("a", json!({"content_type": "image/gif"}), true), "");
+    }
+
+    #[test]
+    fn a_png_previews_smaller_only_when_asked_and_opens_without_loss() {
+        let media = json!({
+            "proxy_url": "https://media/a.png?ex=1", "width": 1100, "height": 800
+        });
+        let url = scaled_url(&media, 550, 400, true).unwrap();
+        assert_eq!(lighter(url.clone(), false), url);
+        assert_eq!(
+            lighter(url, true),
+            "https://media/a.png?ex=1&format=webp&width=550&height=400"
+        );
+        let moving = "https://media/a.png?animated=true&format=webp&width=5&height=4";
+        assert_eq!(lighter(moving.into(), true), moving);
+        let viewed = viewed_url(&media, true).unwrap();
+        assert!(viewed.contains("quality=lossless"), "{viewed}");
     }
 
     #[test]

@@ -13,10 +13,22 @@ pub enum WallKind {
     Pictures,
     Videos,
     Files,
+    /// The links, offered on the wall of one person's alone
+    /// ([`Self::PERSON`]).
+    Links,
 }
 
 impl WallKind {
+    /// A conversation's.
     pub const ALL: [Self; 4] = [Self::All, Self::Pictures, Self::Videos, Self::Files];
+    /// One person's.
+    pub const PERSON: [Self; 5] = [
+        Self::All,
+        Self::Pictures,
+        Self::Videos,
+        Self::Links,
+        Self::Files,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -24,6 +36,7 @@ impl WallKind {
             Self::Pictures => "Images",
             Self::Videos => "Videos",
             Self::Files => "Files",
+            Self::Links => "Links",
         }
     }
 
@@ -34,17 +47,22 @@ impl WallKind {
             Self::All | Self::Files => "has: file",
             Self::Pictures => "has: image",
             Self::Videos => "has: video",
+            Self::Links => "has: link",
         }
     }
 
-    /// Whether it shows this file of a message found.
+    /// Whether it shows this file or link of a message found.
     fn shows(self, item: &WallItem) -> bool {
+        if self == Self::Links {
+            return item.link.is_some();
+        }
         item.attachment().is_some_and(|file| match self {
             Self::All => true,
             // A GIF linked on its own comes as a video.
             Self::Pictures => file.gif.is_some() || (file.image && !file.video),
             Self::Videos => file.video && file.gif.is_none(),
             Self::Files => !file.image && !file.video && file.gif.is_none(),
+            Self::Links => false,
         })
     }
 }
@@ -52,8 +70,14 @@ impl WallKind {
 /// The wall, while it's open.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MediaWall {
-    /// The conversation it shows.
+    /// The conversation it shows; for one person's in a server, a channel
+    /// of it or its server id.
     pub room: String,
+    /// Whose files and links alone it shows: in a DM, or a whole server.
+    pub person: Option<WallPerson>,
+    /// The rooms its items are in, each once, with the channel of a thread
+    /// that isn't listed.
+    pub rooms: Vec<(String, Option<String>)>,
     pub kind: WallKind,
     /// What came so far, the newest first.
     pub items: Vec<WallItem>,
@@ -86,8 +110,14 @@ impl MediaWall {
     /// Where and what the search box would be asked: a DM is searched on its
     /// own, a channel in its server.
     fn search(&self) -> Option<(String, String)> {
-        let (guild, channel) = discord::parse_room(&self.room)?;
         let filter = self.kind.filter();
+        if let Some(person) = &self.person {
+            return Some((
+                person_wall::searched(&self.room),
+                format!("from:{} {filter}", person.id),
+            ));
+        }
+        let (guild, channel) = discord::parse_room(&self.room)?;
         Some(if guild == discord::DM_GUILD {
             (self.room.clone(), filter.to_owned())
         } else {
@@ -112,12 +142,18 @@ impl Application {
     }
 
     /// Closes it: its pictures go at once, and those on their way are
-    /// called off.
+    /// called off, as its search is.
     pub(super) fn close_media_wall(&mut self) -> Vec<Effect> {
-        match self.state.media_wall.take() {
-            Some(wall) => self.let_go_or_call_off(wall.near),
-            None => vec![],
+        let Some(wall) = self.state.media_wall.take() else {
+            return vec![];
+        };
+        let mut effects = self.let_go_or_call_off(wall.near);
+        if wall.loading {
+            effects.push(Effect::Backend(Command::Discord(
+                DiscordCommand::StopMediaWall,
+            )));
         }
+        effects
     }
 
     /// Shows one kind of file alone, from the newest.
@@ -130,10 +166,11 @@ impl Application {
         else {
             return vec![];
         };
-        let room = wall.room.clone();
+        let (room, person) = (wall.room.clone(), wall.person.clone());
         let mut effects = self.close_media_wall();
         self.state.media_wall = Some(MediaWall {
             room,
+            person,
             kind,
             ..MediaWall::default()
         });
@@ -208,6 +245,11 @@ impl Application {
                     .take(items.len() + SEARCH_PAGE as usize)
                     .map(|item| (item.message.item.clone(), item.index))
                     .collect();
+                for item in &items {
+                    if !wall.rooms.iter().any(|(room, _)| *room == item.room) {
+                        wall.rooms.push((item.room.clone(), item.above.clone()));
+                    }
+                }
                 let kind = wall.kind;
                 wall.items.extend(items.into_iter().filter(|item| {
                     kind.shows(item) && !known.contains(&(item.message.item.clone(), item.index))

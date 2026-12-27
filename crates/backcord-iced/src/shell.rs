@@ -227,6 +227,8 @@ pub enum Event {
     Placed(window::Id),
     /// Where the window's frame is, as the desktop read it.
     At(window::Id, Option<[i32; 2]>),
+    /// A video's own window goes to the next monitor (`video_windows`).
+    OtherMonitor(window::Id),
     /// The scale of the monitor the window is on, as the desktop read it.
     MonitorScaled(window::Id, Option<f32>),
     /// The banner that the GPU failed to start, dismissed.
@@ -274,9 +276,17 @@ pub struct Lost {
     pub minimized: bool,
     pub focused: bool,
     pub pip: bool,
-    /// The videos popped out of the call, which stay on top, and their
-    /// windows' sizes.
-    pub popouts: Vec<(String, bool, Size)>,
+    pub popouts: Vec<LostPopout>,
+}
+
+/// A video popped out of the call as the GPU was lost: its key, whether it
+/// stays on top, and its window's own size and place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LostPopout {
+    pub key: String,
+    pub on_top: bool,
+    pub size: Size,
+    pub at: Option<[i32; 2]>,
 }
 
 /// How a window made again was: it comes back the same, and never over what
@@ -360,7 +370,12 @@ impl App {
                 .call
                 .popouts
                 .iter()
-                .map(|popout| (popout.key.clone(), popout.on_top, popout.own_size()))
+                .map(|popout| LostPopout {
+                    key: popout.key.clone(),
+                    on_top: popout.on_top,
+                    size: popout.own_size(),
+                    at: popout.at,
+                })
                 .collect(),
         };
         let any = lost.main || lost.pip || !lost.popouts.is_empty() || self.overlay.id.is_some();
@@ -399,8 +414,14 @@ impl App {
             });
             opening.push(self.open_window());
         }
-        for (key, on_top, size) in lost.popouts {
-            let open = crate::call::popout::pop_out_at(self, key, size);
+        for popout in lost.popouts {
+            let LostPopout {
+                key,
+                on_top,
+                size,
+                at,
+            } = popout;
+            let open = crate::call::popout::pop_out_at(self, key, size, at);
             let id = self.call.popouts.last().map(|popout| popout.id);
             // Once it's there: iced drops what's asked of a window it
             // hasn't made yet.
@@ -460,6 +481,11 @@ impl App {
         iced_wgpu::on_device_lost(move || lost(Heard::GpuLost));
         let unsaved = tell.clone();
         crate::layout::on_unsaved(move |are| unsaved(Heard::SettingsUnsaved(are)));
+        let came = tell.clone();
+        backcord_core::backcord_discord::kept_secrets::on_key(move || came(Heard::KeyCame));
+        if crate::layout::any_sealed(&mut self.layout.prefs) {
+            backcord_core::backcord_discord::kept_secrets::ask_until_given();
+        }
         let full = tell.clone();
         backcord_core::backcord_discord::kept_file::on_full(self.client.root(), move || {
             full(Heard::DiskFull);
@@ -645,6 +671,14 @@ impl App {
                 crate::web_video::placed(self),
                 crate::playback::placed(self),
             ]),
+            Event::OtherMonitor(id) => window::run(id, |window| {
+                desktop::desktop().to_other_monitor(window);
+            })
+            .discard(),
+            Event::At(id, Some(at)) if self.shell.window != Some(id) => {
+                crate::video_windows::placed(self, id, at);
+                Task::none()
+            }
             Event::At(id, at) => {
                 // None while it's maximized, minimized or full screen: the
                 // place it goes back to stands.
@@ -992,6 +1026,11 @@ impl App {
                 }
                 Task::none()
             }
+            Heard::KeyCame => {
+                crate::layout::reopen(self.client.root(), &mut self.layout.prefs);
+                crate::mute_topics::apply(&self.layout.prefs);
+                self.sync()
+            }
             Heard::VoiceExport => {
                 crate::small_tools::voice_sync(self);
                 Task::none()
@@ -1074,6 +1113,11 @@ impl App {
                     return open;
                 }
                 let closed = self.close_settings();
+                // Break Timer: the chats with something waiting.
+                if room == crate::alert_extras::WAITING {
+                    let inbox = crate::window_bar::open_unreads(self);
+                    return Task::batch([open, closed, inbox]);
+                }
                 // A server's or a channel's settings cover it as well: they
                 // close too, unless they hold changes, which they show.
                 // Their own Close counts tries, and the last drops those.
@@ -1376,6 +1420,10 @@ impl App {
                 .as_ref()
                 .is_some_and(|tray| tray.available());
         if !to_tray {
+            // A time set to bring people back ends with BACKCORD.
+            if crate::crowd::holds_close(self) {
+                return self.sync();
+            }
             tracing::info!("window closed without a tray to close to; quitting");
             return self.quit();
         }
@@ -1537,7 +1585,7 @@ impl App {
     }
 
     /// Whether this account shares its screen in the call it's in.
-    fn sharing_screen(&self) -> bool {
+    pub(crate) fn sharing_screen(&self) -> bool {
         let voice = &self.client.state().voice;
         voice.active()
             && voice
@@ -1549,18 +1597,45 @@ impl App {
     /// No DM While Streaming: whether `alert` is a DM's message, which waits
     /// unread, unnoticed, while this account shares its screen. Asked before
     /// App Lock hides whose it is.
-    fn held_while_sharing(&self, alert: &Alert) -> bool {
+    pub(crate) fn held_while_sharing(&self, alert: &Alert) -> bool {
         !alert.call
             && alert.notice.is_none()
             && alert.friend.is_none()
-            && crate::settings::Tweak::NoDmWhileStreaming.on(&self.layout.prefs)
-            && self.sharing_screen()
+            && self.hides_direct()
             && self
                 .client
                 .state()
                 .rooms
                 .iter()
                 .any(|room| room.id == alert.room && room.direct)
+    }
+
+    /// No DM While Streaming, while this account shares its screen.
+    pub(crate) fn hides_direct(&self) -> bool {
+        crate::settings::Tweak::NoDmWhileStreaming.on(&self.layout.prefs) && self.sharing_screen()
+    }
+
+    /// Whether `alert` tells of a message in the conversation in front,
+    /// where it's seen as it comes: nothing sounds or shows for it.
+    pub(crate) fn reads_now(&self, alert: &Alert) -> bool {
+        self.shell.focused
+            && !alert.call
+            && alert.notice.is_none()
+            && self.client.state().selected.as_ref() == Some(&alert.room)
+            && !crate::call::dm::screen_over(self)
+    }
+
+    /// Whether Focus Mode, Stream Proof, Quiet Hours' Hide notifications or
+    /// the game running keep `alert` quiet.
+    pub(crate) fn holds_back(&self, alert: &Alert) -> bool {
+        let prefs = &self.layout.prefs;
+        // Stream Proof's Hold Back Notifications, as Focus Mode.
+        let streaming = self.stream_proof.active
+            && prefs.stream_proof.unwrap_or(true)
+            && prefs.stream_proof_quiet.unwrap_or(true);
+        // Per-game settings: what the game running holds back, calls too.
+        (!alert.call && (prefs.focus_mode || streaming || crate::settings::quiet_now(prefs).1))
+            || crate::game_rules::holds(self, alert)
     }
 
     /// The number on the taskbar's icon, as Discord's unread badge counts
@@ -1613,7 +1688,14 @@ impl App {
         ];
         // Once the windows kept are open again.
         crate::chatwin::hear_servers(self);
+        // A break or a bundle of notifications that's over, before the new.
+        tasks.push(crate::alert_extras::sync(self));
         for alert in self.client.take_alerts() {
+            // Alert History, Break Timer and Bundle Alerts, before App Lock
+            // hides whose it is.
+            let Some(alert) = crate::alert_extras::passes(self, alert, &mut tasks) else {
+                continue;
+            };
             // App Lock: while shut, only that something came, unless its
             // conversation's own window is in front and tells of it.
             let alert = if self.lock.locked {
@@ -1745,19 +1827,8 @@ impl App {
         // Focus Mode holds back what Do Not Disturb does, but a call rings.
         // Quiet Hours hold back a message's sound, and with Hide
         // notifications too, the notification.
-        let (hushed, hidden) = if alert.call {
-            (false, false)
-        } else {
-            crate::settings::quiet_now(&self.layout.prefs)
-        };
-        // Stream Proof's Hold Back Notifications, as Focus Mode.
-        let streaming = self.stream_proof.active
-            && self.layout.prefs.stream_proof.unwrap_or(true)
-            && self.layout.prefs.stream_proof_quiet.unwrap_or(true);
-        // Per-game settings: what the game running holds back, calls too.
-        let quiet = ((self.layout.prefs.focus_mode || streaming) && !alert.call)
-            || hidden
-            || crate::game_rules::holds(self, &alert);
+        let hushed = !alert.call && crate::settings::quiet_now(&self.layout.prefs).0;
+        let quiet = self.holds_back(&alert);
         // Questify's: the sound chosen for it, and a notification if chosen.
         let quest = crate::questify::told(alert.notice);
         let sound_only =
@@ -1794,9 +1865,11 @@ impl App {
             } else {
                 Sound::Message
             };
-            // Place Sounds: the person's, channel's or server's own.
-            let own =
-                alert.notice.is_none() && crate::sound_extras::play_for(self, &alert.room, sound);
+            // Place Sounds: a word's of the message, else the person's, the
+            // channel's or the server's own.
+            let own = alert.notice.is_none()
+                && (crate::sound_extras::play_word(self, &alert, sound)
+                    || crate::sound_extras::play_for(self, &alert.room, sound));
             if !own {
                 crate::call::play(self, sound);
             }

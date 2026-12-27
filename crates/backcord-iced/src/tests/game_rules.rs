@@ -512,6 +512,7 @@ fn a_games_preset_is_lent_to_the_stream_and_given_back() {
             frames: Arc::new(backcord_core::frames::Frames::create(16, 16).unwrap()),
             viewers: vec![],
             blurred: false,
+            showing: Default::default(),
         });
     });
     runs(&mut app, &[]);

@@ -154,16 +154,28 @@ impl<'a> Page<'a> {
             .small()
         ]
         .spacing(8);
+        let pack = |label: &'static str, event| {
+            action(
+                theme,
+                label,
+                Kind::Plain,
+                Some(Message::Settings(Event::SoundPack(event))),
+            )
+            .small()
+        };
+        buttons = buttons.push(pack(tr("Import Pack"), super::sound_pack::Event::Import));
         if preset.is_some() {
-            buttons = buttons.push(
-                action(
-                    theme,
-                    tr("Delete preset"),
-                    Kind::Danger,
-                    Some(pref(Pref::DeletePreset)),
-                )
-                .small(),
-            );
+            buttons = buttons
+                .push(pack(tr("Export Pack"), super::sound_pack::Event::Export))
+                .push(
+                    action(
+                        theme,
+                        tr("Delete preset"),
+                        Kind::Danger,
+                        Some(pref(Pref::DeletePreset)),
+                    )
+                    .small(),
+                );
         }
         let mut group = vec![
             form::heading(theme, tr("PRESET")),
@@ -178,7 +190,7 @@ impl<'a> Page<'a> {
                     .into(),
             );
         }
-        group.push(buttons.into());
+        group.push(buttons.wrap().into());
         let mut parts: Vec<Element<'a, Message>> = vec![
             form::title(theme, tr("Notifications")),
             switch(
@@ -369,6 +381,16 @@ impl<'a> Page<'a> {
                         Message::Settings(Event::PickSound(index)),
                     )
                     .size(32.0, 18),
+                self.cx
+                    .look
+                    .icon_button(
+                        Icon::Music,
+                        tr("Make a sound"),
+                        Message::Settings(Event::SoundMaker(super::sound_maker::Event::Open(
+                            index,
+                        ))),
+                    )
+                    .size(32.0, 18),
             ]
             .spacing(12)
             .align_y(Alignment::Center);
@@ -381,12 +403,18 @@ impl<'a> Page<'a> {
                 );
             }
             let source = file.map_or(own, |file| file.name.as_str());
+            let maker = self
+                .s
+                .sound_maker
+                .as_ref()
+                .filter(|maker| maker.index == index);
             each = each.push(
                 column![
                     controls,
                     crate::elide::elide(source).size(12).color(theme.muted)
                 ]
-                .spacing(2),
+                .spacing(2)
+                .push(maker.map(|maker| self.sound_maker(maker))),
             );
         }
         parts.push(each.into());

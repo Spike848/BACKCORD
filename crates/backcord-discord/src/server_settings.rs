@@ -423,6 +423,17 @@ pub fn parse_ban(ban: &Value) -> Option<Ban> {
     })
 }
 
+/// The audit log's action for a ban given.
+pub const BAN_GIVEN: u16 = 22;
+
+/// Whether a user's ban, as Discord has it now, is the one `me` gave with
+/// `reason`: the same reason, and the last ban of theirs in the audit log,
+/// where it can be read, by `me`.
+pub fn ban_is_own(ban: &Value, log: Option<&Value>, me: &str, reason: &str) -> bool {
+    ban["reason"].as_str().unwrap_or_default().trim() == reason
+        && log.is_none_or(|log| log["audit_log_entries"][0]["user_id"].as_str() == Some(me))
+}
+
 /// A user object, as a ban carries it.
 pub fn parse_banned_user(user: &Value) -> Option<BannedUser> {
     let id = user["id"].as_str()?;
@@ -860,6 +871,20 @@ pub fn parse_pickable_roles(guild: &Value) -> Vec<(String, String, i64)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_ban_is_ones_own_by_its_reason_and_moderator() {
+        let ban = json!({"user": {"id": "4"}, "reason": "spam"});
+        let by = |id: &str| json!({"audit_log_entries": [{"user_id": id}, {"user_id": "1"}]});
+        assert!(ban_is_own(&ban, Some(&by("1")), "1", "spam"));
+        assert!(!ban_is_own(&ban, Some(&by("2")), "1", "spam"), "another's");
+        assert!(!ban_is_own(&ban, Some(&by("1")), "1", ""), "another reason");
+        let empty = json!({"audit_log_entries": []});
+        assert!(!ban_is_own(&ban, Some(&empty), "1", "spam"), "nobody says");
+        assert!(ban_is_own(&ban, None, "1", "spam"), "the log can't be read");
+        let none = json!({"user": {"id": "4"}, "reason": null});
+        assert!(ban_is_own(&none, None, "1", "") && !ban_is_own(&none, None, "1", "spam"));
+    }
 
     #[test]
     fn apps_come_with_their_bots_permissions() {

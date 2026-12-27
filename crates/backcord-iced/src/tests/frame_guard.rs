@@ -88,8 +88,9 @@ const TICKS: usize = 15;
 const TIMERS: &[(&str, usize, &str)] = &[
     (
         "app/subscription.rs",
-        1,
-        "how far an update's download got, while Settings show it",
+        2,
+        "how far an update's download got, while Settings show it; and the shape of a sound \
+         recorded there, a bar at a time, five seconds at most",
     ),
     ("compose_extras.rs", 1, "a buzz's short shake"),
     ("uploads.rs", 1, "while files are dragged over the window"),

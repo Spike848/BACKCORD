@@ -842,7 +842,13 @@ fn popped_out_videos_full_screen_know_the_one_in_front_and_leave_nothing_held() 
     let _ = app.update(Message::Shell(Shell::CloseLost));
     assert!(!app.video.holding());
     let lost = app.shell.lost.as_ref().expect("to be opened again");
-    assert_eq!(lost.popouts, [("preview-bob".to_owned(), true, own)]);
+    let [lost] = &lost.popouts[..] else {
+        panic!("one was popped out: {:?}", lost.popouts);
+    };
+    assert_eq!(
+        (lost.key.as_str(), lost.on_top, lost.size),
+        ("preview-bob", true, own)
+    );
     come::set_arrivals(false);
     motion::set_phoenix(false);
 }
@@ -1928,6 +1934,7 @@ fn a_live_screen_says_what_limits_it_once_asked_to() {
             frames: std::sync::Arc::new(backcord_core::frames::Frames::create(16, 16).unwrap()),
             viewers: vec![],
             blurred: false,
+            showing: Default::default(),
         });
     });
     let line = voice::StreamStats {

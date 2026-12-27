@@ -369,6 +369,33 @@ impl Discord {
             .await
     }
 
+    /// A channel's own overwrites as Discord last said; none for one it
+    /// doesn't list.
+    pub fn channel_rights(&self, guild: &str, channel: &str) -> Option<Vec<ready::Overwrite>> {
+        let snapshot = self.snapshots.borrow();
+        let server = snapshot.servers.iter().find(|server| server.id == guild)?;
+        let overwrites = match server.server.channel(channel) {
+            Some(known) => &known.overwrites,
+            None => &server.server.categories.get(channel)?.overwrites,
+        };
+        Some(overwrites.to_vec())
+    }
+
+    /// Whether this account would still see a channel, and could change its
+    /// permissions, with these overwrites, as Discord sees it.
+    pub fn keeps_channel(&self, guild: &str, overwrites: &[ready::Overwrite]) -> bool {
+        let snapshot = self.snapshots.borrow();
+        let needed = ready::permission::VIEW_CHANNEL | ready::permission::MANAGE_ROLES;
+        let server = snapshot.servers.iter().find(|server| server.id == guild);
+        match (server, snapshot.user_id.as_deref()) {
+            (Some(server), Some(me)) => {
+                let roles = &server.marks.roles;
+                server.really_overwritten(overwrites, me, roles) & needed == needed
+            }
+            _ => false,
+        }
+    }
+
     /// Learns of a thread of a server, by id, to open in place of the
     /// channel on screen, or `beside` it: snapshots list it while it's on
     /// screen, as Discord tells a user account only of the threads it

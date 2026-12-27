@@ -15,11 +15,28 @@ use crate::chat::{
 
 use super::server_settings::UNSAVED;
 
+mod copy;
 mod overwrites;
 mod permissions;
 
+pub use copy::{
+    CopyBlock, CopyGroup, CopyRights, CopyRightsInput, CopyTarget, copied_rights, same_rights,
+};
 pub use overwrites::{OverwriteConfirm, OverwriteRules, OverwriteState, Overwrites};
 pub use permissions::{channel_groups, channel_permission};
+
+/// Overwrites as the protocol has them.
+#[cfg(feature = "discord")]
+fn as_discords(list: &[ChannelOverwrite]) -> Vec<backcord_discord::ready::Overwrite> {
+    list.iter()
+        .map(|overwrite| backcord_discord::ready::Overwrite {
+            id: overwrite.id.clone(),
+            member: overwrite.member,
+            allow: overwrite.allow,
+            deny: overwrite.deny,
+        })
+        .collect()
+}
 
 /// The bit of Manage Permissions, which a channel's overwrites call
 /// Discord's Manage Roles.
@@ -133,6 +150,8 @@ pub enum ChannelInput {
     Remove,
     /// Asks before giving the channel its category's overwrites.
     Sync,
+    /// Something done in Copy to Other Channels.
+    Copy(CopyRightsInput),
     Confirm,
     Cancel,
     Undo,
@@ -568,21 +587,14 @@ impl Application {
     }
 
     /// Whether this account could still do what `bit` allows in a channel
-    /// with `overwrites`; Discord's client refuses a change after which it
-    /// couldn't.
+    /// with `overwrites`, as Discord sees it, whatever Better God Mode shows;
+    /// Discord's client refuses a change after which it couldn't.
     fn keeps(&self, room: &str, overwrites: &[ChannelOverwrite], bit: u32) -> bool {
         #[cfg(feature = "discord")]
         if let Some((server, Some(_), me)) = self.discord_place(room) {
-            let overwrites: Vec<_> = overwrites
-                .iter()
-                .map(|overwrite| backcord_discord::ready::Overwrite {
-                    id: overwrite.id.clone(),
-                    member: overwrite.member,
-                    allow: overwrite.allow,
-                    deny: overwrite.deny,
-                })
-                .collect();
-            return server.overwritten(&overwrites, me, &server.marks.roles) & (1 << bit) != 0;
+            let overwrites = as_discords(overwrites);
+            let held = server.really_overwritten(&overwrites, me, &server.marks.roles);
+            return held & (1 << bit) != 0;
         }
         let _ = (room, overwrites, bit);
         true
@@ -758,6 +770,9 @@ impl Application {
         };
         if input == ChannelInput::Delete {
             return self.delete_from_channel_settings(room);
+        }
+        if let ChannelInput::Copy(input) = input {
+            return self.copy_input(input);
         }
         let sections = self.channel_sections(&room);
         let rules = self.overwrite_rules(&room);
@@ -1181,7 +1196,7 @@ impl Application {
                 }
                 self.state.channel_settings = None;
             }
-            ChannelInput::Delete => {}
+            ChannelInput::Delete | ChannelInput::Copy(_) => {}
         }
         vec![]
     }

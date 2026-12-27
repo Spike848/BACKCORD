@@ -178,6 +178,51 @@ fn a_persons_menu_lists_them_for_the_plugins_on() {
     crate::settings::notify_rules(&crate::layout::Prefs::default());
 }
 
+/// Voice Alerts' people come from someone's menu while it's on, show by
+/// name in its dialog, and tell together only once that's turned on.
+#[test]
+fn voice_alerts_people_come_from_the_menu_and_tell_together_by_choice() {
+    use crate::settings::Tweak;
+    let label = "Notify When in Voice";
+    let together = "Only when they're all in voice";
+    let (mut app, _folder) = preview();
+    app.client.app = member_server(&["30"]);
+    app.client.app.state.selected = Some("discord:10:12".into());
+    let _ = app.sync();
+    person_menu(&mut app);
+    assert_eq!(tick(&app, label), None, "while off");
+    app.layout.prefs.voice_alerts = Some(true);
+    person_menu(&mut app);
+    assert_eq!(tick(&app, label), Some(Check::Box(false)));
+    choose(&mut app, label);
+    assert_eq!(app.layout.prefs.voice_alert_people.as_deref(), Some("4"));
+    app.win.menu = None;
+    // The workspace shows, as while previewing: this server's state has no
+    // account, and the window would be at the sign-in.
+    app.client.app.state.preview = true;
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(&mut app);
+    let _ = app.update(Message::Settings(Event::Open(Section::Extras)));
+    let dialog = Extra::Tweak(Tweak::VoiceAlerts);
+    let _ = app.update(Message::Settings(Event::Extra(Some(dialog))));
+    assert!(shows(&app, together));
+    assert!(!shows(&app, "Anywhere in voice"), "each time, as ever");
+    interact(&mut app, |ui| {
+        ui.click(together).expect("the switch");
+    });
+    assert_eq!(app.layout.prefs.voice_alerts_together, Some(true));
+    assert_eq!(app.layout.prefs.voice_alerts_anywhere, None, "one channel");
+    interact(&mut app, |ui| {
+        ui.click("Anywhere in voice").expect("the choice");
+    });
+    assert_eq!(app.layout.prefs.voice_alerts_anywhere, Some(true));
+    interact(&mut app, |ui| {
+        ui.click("Remove").expect("their button");
+    });
+    assert_eq!(app.layout.prefs.voice_alert_people.as_deref(), Some(""));
+    backcord_core::watch_alerts::set_voice_alerts(None);
+}
+
 /// Bypass Do Not Disturb adds its box to a server's and a channel's menus
 /// while it's on, listing them by their Discord ids.
 #[test]
