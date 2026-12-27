@@ -170,6 +170,12 @@ pub(crate) fn cards_for_tests() -> &'static CardFunctions {
     &ANY_SIZE
 }
 
+/// The most frames kept since a live stream's last keyframe, and their bytes:
+/// when the graphics card fails so soon, the processor decodes them again and
+/// goes on with no picture missing. Later it would fall behind.
+const MOST_KEPT: usize = 60;
+const MOST_KEPT_BYTES: usize = 4 << 20;
+
 /// The longest one of a stream's frames may take the graphics card, time
 /// and again: two and a half frames at 60 a second.
 const SLOW_STREAM: Duration = Duration::from_millis(40);
@@ -200,6 +206,36 @@ struct Software {
     last: Option<RawPicture>,
 }
 
+/// The frames the graphics card had since a keyframe, that first: the last,
+/// or the one before while pictures from there are still to come; none once
+/// they're too many.
+#[derive(Default)]
+struct Kept {
+    frames: Vec<Vec<u8>>,
+    bytes: usize,
+    /// How many of the last gave no picture.
+    unshown: usize,
+}
+
+impl Kept {
+    fn add(&mut self, codec: Codec, frame: &[u8]) {
+        let full = self.frames.len() == MOST_KEPT || self.bytes + frame.len() > MOST_KEPT_BYTES;
+        if starts_afresh(codec, frame) {
+            // Pictures the card still owes are in the frames before it.
+            if self.unshown == 0 || self.frames.is_empty() || full {
+                *self = Self::default();
+            }
+        } else if self.frames.is_empty() || full {
+            *self = Self::default();
+            return;
+        }
+        if self.bytes + frame.len() <= MOST_KEPT_BYTES {
+            self.bytes += frame.len();
+            self.frames.push(frame.to_vec());
+        }
+    }
+}
+
 pub struct Decoder {
     codec: Codec,
     threads: u32,
@@ -218,6 +254,8 @@ pub struct Decoder {
     /// when frames keep taking longer than this: what each keyframe says of
     /// its pictures chooses ([`Self::choose`]).
     card: Option<Duration>,
+    /// What the processor starts over from when the card fails.
+    kept: Kept,
 }
 
 // SAFETY: no library keeps thread-local state, nor do Windows' decoders,
@@ -231,14 +269,24 @@ fn starts_afresh(codec: Codec, frame: &[u8]) -> bool {
     if codec == Codec::Av1 {
         return av1::fresh(frame).is_some();
     }
-    frame.windows(4).any(|bytes| {
-        bytes[..3] == [0, 0, 1]
-            && match codec {
-                Codec::H264 => bytes[3] & 0x1f == 5,
-                Codec::H265 => (16..=21).contains(&((bytes[3] >> 1) & 0x3f)),
-                Codec::Av1 | Codec::Vp8 => false,
-            }
-    })
+    // The first slice says it, so the rest isn't read.
+    frame
+        .windows(4)
+        .filter(|bytes| bytes[..3] == [0, 0, 1])
+        .find_map(|bytes| match codec {
+            Codec::H264 => match bytes[3] & 0x1f {
+                5 => Some(true),
+                1..=4 => Some(false),
+                _ => None,
+            },
+            Codec::H265 => match (bytes[3] >> 1) & 0x3f {
+                16..=21 => Some(true),
+                0..=15 => Some(false),
+                _ => None,
+            },
+            Codec::Av1 | Codec::Vp8 => Some(false),
+        })
+        .unwrap_or(false)
 }
 
 /// A decoded picture, valid until the decoder's next frame.
@@ -280,6 +328,7 @@ impl Decoder {
                 opening: None,
                 ready: None,
                 card: Some(SLOW_STREAM),
+                kept: Kept::default(),
             });
         }
         Self::on_card(codec, threads_for_large(), SLOW_STREAM).map_or_else(|| Self::new(codec), Ok)
@@ -331,6 +380,7 @@ impl Decoder {
             opening: None,
             ready: None,
             card: (codec == Codec::Av1).then_some(slow),
+            kept: Kept::default(),
         })
     }
 
@@ -350,6 +400,7 @@ impl Decoder {
             if !sequence.fits_card() {
                 tracing::info!("the graphics card doesn't take the stream's new pictures");
                 self.hardware = None;
+                self.kept = Kept::default();
             }
         } else if sequence.worth_card() {
             self.hardware = open_card(self.codec, slow);
@@ -379,6 +430,7 @@ impl Decoder {
             opening: None,
             ready: None,
             card: None,
+            kept: Kept::default(),
         })
     }
 
@@ -401,9 +453,10 @@ impl Decoder {
     }
 
     /// Decodes a whole frame. None while the decoder holds it back. When the
-    /// graphics card's decoder fails, the processor's takes this frame if
-    /// it's a keyframe; until one comes each frame is an error, on which the
-    /// caller asks for one.
+    /// graphics card's decoder fails, the processor's decodes the frames since
+    /// the last keyframe again and gives this one's picture. When they were too
+    /// many to keep, each frame is an error until a keyframe comes, on which
+    /// the caller asks for one.
     pub fn decode(&mut self, frame: &[u8]) -> Result<Option<Picture<'_>>> {
         if self.ready.is_some() && starts_afresh(self.codec, frame) {
             self.hardware = self.ready.take();
@@ -411,9 +464,18 @@ impl Decoder {
             tracing::info!(engine = self.engine(), "the graphics card takes over");
         }
         self.choose(frame);
+        if self.hardware.is_some() {
+            self.kept.add(self.codec, frame);
+        }
         let on_gpu = match self.hardware.as_mut().map(|gpu| gpu.decode(frame)) {
-            Some(Ok(false)) => return Ok(None),
-            Some(Ok(true)) => true,
+            Some(Ok(false)) => {
+                self.kept.unshown += 1;
+                return Ok(None);
+            }
+            Some(Ok(true)) => {
+                self.kept.unshown = 0;
+                true
+            }
             Some(Err(error)) => {
                 tracing::warn!(
                     codec = ?self.codec,
@@ -422,6 +484,11 @@ impl Decoder {
                 );
                 self.hardware = None;
                 self.card = None;
+                self.software = None;
+                let kept = std::mem::take(&mut self.kept);
+                if !kept.frames.is_empty() {
+                    return self.catch_up(&kept);
+                }
                 self.waiting = true;
                 false
             }
@@ -441,6 +508,27 @@ impl Decoder {
             Some(software) => software.decode(self.codec, frame),
             None => Ok(None),
         }
+    }
+
+    /// Has the processor decode `kept` again, and gives the last one's picture.
+    /// Those before it that never showed count as let go of for it.
+    fn catch_up(&mut self, kept: &Kept) -> Result<Option<Picture<'_>>> {
+        // An error leaves it waiting for a keyframe.
+        self.waiting = true;
+        let Some((last, before)) = kept.frames.split_last() else {
+            bail!("no frames were kept");
+        };
+        let mut software = Software::open(self.codec, self.threads)?;
+        let shown = before.len().saturating_sub(kept.unshown);
+        let mut skipped = 0;
+        for (at, frame) in before.iter().enumerate() {
+            let came = software.decode(self.codec, frame)?.is_some();
+            skipped += u32::from(came && at >= shown);
+        }
+        let software = self.software.insert(software);
+        let picture = software.decode(self.codec, last)?;
+        self.waiting = false;
+        Ok(picture.map(|picture| Picture { skipped, ..picture }))
     }
 
     /// The last frame's picture again, as [`Self::decode`] gave it: none
@@ -721,9 +809,11 @@ mod tests {
         assert!(codec != Codec::Vp8 || decoder.last().is_none());
     }
 
-    /// A graphics card that decodes `good` frames, then fails.
+    /// A graphics card that decodes `good` frames, then fails; the last
+    /// `held` of them give no picture.
     struct Card {
         good: u32,
+        held: u32,
         grey: Vec<u8>,
     }
 
@@ -737,7 +827,7 @@ mod tests {
                 bail!("the card went away");
             }
             self.good -= 1;
-            Ok(true)
+            Ok(self.good >= self.held)
         }
 
         fn picture(&self) -> Picture<'_> {
@@ -765,6 +855,7 @@ mod tests {
             threads: 1,
             hardware: Some(Box::new(Card {
                 good,
+                held: 0,
                 grey: vec![128; 6],
             })),
             software: None,
@@ -772,6 +863,7 @@ mod tests {
             opening: None,
             ready: None,
             card: None,
+            kept: Kept::default(),
         };
         let recording = fixture("stream-h264.h264");
         let keyframe = first_unit(&recording, 9);
@@ -804,6 +896,7 @@ mod tests {
         opened
             .send(Box::new(Card {
                 good: 5,
+                held: 0,
                 grey: vec![128; 6],
             }) as Box<dyn Hardware>)
             .unwrap();
@@ -829,38 +922,62 @@ mod tests {
         units
     }
 
-    fn on_card_for_av1(good: u32) -> Decoder {
+    fn on_card_for_av1(good: u32, held: u32) -> Decoder {
         Decoder {
             hardware: Some(Box::new(Card {
                 good,
+                held,
                 grey: vec![128; 6],
             })),
             ..Decoder::on_gpu(Codec::Av1).unwrap()
         }
     }
 
-    /// An AV1 stream whose card fails goes on in dav1d: at the keyframe it
-    /// failed on, or else at the next one, every frame between an error.
+    /// An AV1 stream whose card fails at any frame goes on in dav1d at that
+    /// very frame, as if dav1d had decoded from the start. Long after the last
+    /// keyframe, it waits for the next, every frame between an error.
     #[test]
     fn dav1d_takes_over_from_a_failing_card() {
         let units = av1_units();
         assert!(starts_afresh(Codec::Av1, &units[0]));
         assert!(!starts_afresh(Codec::Av1, &units[1]));
 
-        let mut decoder = on_card_for_av1(0);
-        let picture = decoder.decode(&units[0]).unwrap().unwrap();
-        assert_eq!(picture.width, 320, "the keyframe isn't lost");
-        assert_eq!(decoder.engine(), "dav1d");
-        assert!(decoder.card.is_none(), "it isn't tried again");
-        assert!(decoder.decode(&units[1]).unwrap().is_some());
-
-        let mut decoder = on_card_for_av1(2);
-        for unit in &units[..2] {
-            assert_eq!(decoder.decode(unit).unwrap().unwrap().width, 2);
+        let drawn = |picture: Picture<'_>| {
+            let mut rgba = vec![0; 320 * 180 * 4];
+            assert_eq!((picture.width, picture.height), (320, 180));
+            picture.to_rgba(&mut rgba);
+            rgba
+        };
+        // Failing at each, with none held back, and with the last two.
+        for fails in 0..units.len() {
+            for held in [0, fails.min(2)] {
+                let mut decoder = on_card_for_av1(fails as u32, held as u32);
+                let mut dav1d = Decoder::with_threads(Codec::Av1, 1).unwrap();
+                for (at, unit) in units.iter().enumerate() {
+                    let ours = drawn(dav1d.decode(unit).unwrap().unwrap());
+                    let theirs = decoder.decode(unit).unwrap();
+                    if at < fails {
+                        assert_eq!(theirs.is_some(), at < fails - held, "{at} of {fails}");
+                        continue;
+                    }
+                    let theirs = theirs.expect("a picture");
+                    let skipped = if at == fails { held as u32 } else { 0 };
+                    assert_eq!(theirs.skipped, skipped, "{at} of {fails}");
+                    assert!(drawn(theirs) == ours, "{at}, failing at {fails}");
+                }
+                assert_eq!(decoder.engine(), "dav1d");
+                assert!(decoder.card.is_none(), "it isn't tried again");
+            }
         }
-        assert!(decoder.decode(&units[2]).is_err());
+
+        let mut decoder = on_card_for_av1(MOST_KEPT as u32, 0);
+        decoder.decode(&units[0]).unwrap();
+        for _ in 1..MOST_KEPT {
+            assert_eq!(decoder.decode(&units[1]).unwrap().unwrap().width, 2);
+        }
+        assert!(decoder.decode(&units[1]).is_err(), "too many to go over");
         assert!(decoder.waits_for_keyframe());
-        assert!(decoder.decode(&units[3]).is_err(), "still none");
+        assert!(decoder.decode(&units[1]).is_err(), "still none");
         assert_eq!(decoder.decode(&units[0]).unwrap().unwrap().width, 320);
         assert!(!decoder.waits_for_keyframe());
     }
@@ -878,7 +995,7 @@ mod tests {
         assert_eq!(decoder.engine(), "dav1d");
         assert!(decoder.card.is_some(), "a larger one may still go to it");
 
-        let mut decoder = on_card_for_av1(9);
+        let mut decoder = on_card_for_av1(9, 0);
         assert_eq!(decoder.decode(&units[0]).unwrap().unwrap().width, 2);
         assert_eq!(decoder.engine(), "a card");
     }

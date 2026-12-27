@@ -830,13 +830,10 @@ fn decode(download: Download, sound: bool, cards: Option<&'static CardFunctions>
         height: video.height,
         sound: resampler.is_some(),
     });
-    // Pictures and sound before a move's time are decoded, not shown; after
-    // the graphics card failed, up to where each had got.
+    // Pictures and sound before a move's time are decoded, not shown.
     let mut skip_until = 0;
     let mut sound_until = 0;
     let mut last_picture = 0;
-    // Since the last move, when the last sound taken ends.
-    let mut heard = None;
     // Since the last move, the last picture skipped, and whether one came
     // to show.
     let mut skipped = None;
@@ -872,7 +869,6 @@ fn decode(download: Download, sound: bool, cards: Option<&'static CardFunctions>
                     skipped = None;
                     queued = false;
                     held = false;
-                    heard = None;
                     state = shared.lock();
                     continue;
                 }
@@ -985,7 +981,6 @@ fn decode(download: Download, sound: bool, cards: Option<&'static CardFunctions>
                 if length == 0 || end <= sound_until {
                     continue;
                 }
-                heard = Some(end);
                 state.sound_frames += length;
                 state.sound.push_back(Sound {
                     time,
@@ -998,27 +993,6 @@ fn decode(download: Download, sound: bool, cards: Option<&'static CardFunctions>
             Ok(Next::End) => state.ended = true,
             // A read a move or stop interrupted; the loop takes the move.
             Err(_) if shared.interrupt.load(Ordering::Relaxed) => {}
-            // The graphics card failed: the processor goes on from the
-            // keyframe before, past what's queued already.
-            Err(_) if !progress.has_failed() && video.fall_back() => {
-                drop(state);
-                if queued {
-                    skip_until = last_picture + 1;
-                }
-                sound_until = heard.unwrap_or(sound_until);
-                let from = if resampler.is_some() {
-                    skip_until.min(sound_until)
-                } else {
-                    skip_until
-                };
-                if let Err(error) = video.seek(from) {
-                    tracing::debug!(
-                        error = format!("{error:#}"),
-                        "could not go back in the video"
-                    );
-                }
-                held = false;
-            }
             Err(error) => {
                 tracing::debug!(error = format!("{error:#}"), "the video stopped decoding");
                 if progress.has_failed() {

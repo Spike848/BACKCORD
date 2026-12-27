@@ -3,7 +3,7 @@
 //! [`CardFunctions`]. Pictures come in the order they show; each takes its
 //! time from the packet it came from. Whatever goes wrong is a failure, on
 //! which the player has the processor decode from where it was
-//! (`Video::fall_back`).
+//! (`Video::go_on_without_card`).
 
 use std::ffi::{c_int, c_uchar, c_void};
 
@@ -151,8 +151,11 @@ impl FileDecoder {
                     continue;
                 }
                 Output::NeedsFrame => {
-                    if self.ended && !self.any && !self.waiting.is_empty() {
-                        bail!("the graphics card's decoder gave no picture");
+                    // At the end every one must have come: the processor may
+                    // still have those the card kept.
+                    let missing = self.waiting.iter().any(|waiting| !waiting.hidden);
+                    if self.ended && (missing || !self.any && !self.waiting.is_empty()) {
+                        bail!("the graphics card's decoder kept pictures back");
                     }
                     return Ok(None);
                 }

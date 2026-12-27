@@ -603,8 +603,8 @@ anything decodes, and the choice is made there (`Decoder::choose`):
 
 Whichever decoder starts does so with that very keyframe, so no picture is
 lost, nor when the card has no AV1 decoder or no room for one more, which
-shows at the keyframe too. A card that goes away between keyframes is as below:
-the last picture stays until the next keyframe.
+shows at the keyframe too: NVIDIA's take none under 128 by 128, for one. One
+that fails between keyframes is as below.
 
 A process's decoders share one Direct3D device (`Card::shared`), let go of
 with the last of them. Each stream and each video plays in a worker process
@@ -619,11 +619,15 @@ loads when a decoder first opens, since Windows N has none.
 The processor decodes a stream or camera instead when the card's decoder
 doesn't open, fails, takes more than 8 frames without a picture, or gives more
 than 30 in a row 3 frames late or too slowly (40 ms for a stream, 8 for a
-camera). It takes over at a keyframe, the frame at hand if it is one; until
-then the streamer is asked for one, as after any frame that wouldn't decode.
-No live decoder tries the card again in that process for a minute. A file goes
-on from the keyframe before, past what was queued already
-(`Video::fall_back`).
+camera). The frames since the last keyframe are kept for it, up to 60 of them
+or 4 MB (`decode.rs`'s `Kept`): it decodes them again and goes on with the
+frame at hand, with no picture missing or shown twice. Later than that it takes
+over at a keyframe, the frame at hand if it is one; until then the last
+picture stays, and the streamer is asked for one, as after any frame that
+wouldn't decode. No live decoder tries the card again in that process for a
+minute. A file goes on from the keyframe before, wherever the card failed, and
+leaves out the pictures and sound given already (`Video::go_on_without_card`);
+one that can't move is opened again and goes on from its start in the same way.
 
 Two tests run by hand on Windows, from the test program alone:
 `the_card_decodes_as_the_processor_does` prints the time and processor time a

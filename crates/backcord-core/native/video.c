@@ -118,8 +118,17 @@ struct vp9_pictures {
  * of a packet with a low one, by gigabytes for a FLAC frame at 1 Hz. */
 enum { MIN_SAMPLE_RATE = 1000, MAX_SAMPLE_RATE = 768000 };
 
-/* What backcord_video_next returns. */
-enum { END = 0, PICTURE = 1, SOUND = 2, HELD = 3, FAILED = -1, UNSUPPORTED = -2 };
+/* What backcord_video_next returns. CARD_FAILED is the graphics card's alone,
+ * on which the processor goes on (backcord_video_use_processor). */
+enum {
+  END = 0,
+  PICTURE = 1,
+  SOUND = 2,
+  HELD = 3,
+  FAILED = -1,
+  UNSUPPORTED = -2,
+  CARD_FAILED = -3
+};
 
 /* The most pictures' packets, and bytes of them, held back while reading on
  * to the sound: in a file, sound can trail its pictures by a second or so. */
@@ -757,7 +766,7 @@ static int receive_picture(struct backcord_video *video, int64_t *time_ms) {
       if (!video->card) return FAILED;
       struct backcord_card_planes card;
       int received = video->cards->receive(video->card, &card);
-      if (received <= 0) return received < 0 ? FAILED : 0;
+      if (received <= 0) return received < 0 ? CARD_FAILED : 0;
       *planes = (struct planes){
           .width = card.width,
           .height = card.height,
@@ -956,8 +965,8 @@ static int feed(struct backcord_video *video) {
     if (video->decoder == DECODER_HEVC) backcord_hevc_send(video->hevc, NULL, 0, 0, 0, NULL, 0);
 #endif
     if (video->decoder == DECODER_CARD &&
-        video->cards->send(video->card, NULL, 0, 0, 0, 0, 0) < 0) {
-      return FAILED;
+        video->card && video->cards->send(video->card, NULL, 0, 0, 0, 0, 0) < 0) {
+      return CARD_FAILED;
     }
     return 0;
   } else {
@@ -999,18 +1008,22 @@ static int feed(struct backcord_video *video) {
     }
 #endif
     case DECODER_CARD: {
+      if (!video->card) {
+        result = FAILED;
+        break;
+      }
       if (packet->size <= 0) break;
       /* Joined clips, each with parameters of its own: the card's decoder has
        * the first's alone, so the processor takes them. */
       size_t changed = 0;
       if (av_packet_get_side_data(packet, AV_PKT_DATA_NEW_EXTRADATA, &changed) && changed > 0) {
-        result = FAILED;
+        result = CARD_FAILED;
         break;
       }
       int64_t pts = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
       /* The card knows a picture only by its time. */
       if (pts == AV_NOPTS_VALUE) {
-        result = FAILED;
+        result = CARD_FAILED;
         break;
       }
       AVRational unit = {1, 10000000};
@@ -1018,7 +1031,7 @@ static int feed(struct backcord_video *video) {
       if (video->cards->send(video->card, packet->data, (size_t)packet->size, pts, time,
                              (packet->flags & AV_PKT_FLAG_KEY) != 0,
                              (packet->flags & AV_PKT_FLAG_DISCARD) != 0) < 0) {
-        result = FAILED;
+        result = CARD_FAILED;
       }
       break;
     }
@@ -1076,7 +1089,7 @@ int backcord_video_next(struct backcord_video *video, int64_t *time_ms, int pict
         if (!drawable(&video->planes)) return UNSUPPORTED;
         if (video->planes.width <= 0 || video->planes.height <= 0 ||
             video->planes.width > MAX_SIDE || video->planes.height > MAX_SIDE) {
-          return FAILED;
+          return video->card ? CARD_FAILED : FAILED;
         }
         return PICTURE;
       }

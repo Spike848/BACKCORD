@@ -712,12 +712,6 @@ impl Capture {
                         .checked_sub(Duration::from_millis(skipped))
                         .unwrap_or(now);
                     let mut played_any = false;
-                    // The last picture's and sound's time, and the times
-                    // before which they were sent already: it moved to a
-                    // keyframe before where it goes on, or the graphics card
-                    // failed, and the processor went back to one.
-                    let (mut last_picture, mut last_sound) = (None, None);
-                    let (mut pictures_from, mut sound_from) = (skipped, skipped);
                     // The file's sound, resampled, until its time comes: it
                     // can lead or trail its pictures in the file by more than
                     // the 250 ms the mix holds, so it's handed over as it
@@ -742,10 +736,11 @@ impl Capture {
                     while !stopping.load(Ordering::Relaxed) {
                         match video.decode() {
                             Ok(crate::video::Next::Picture(time)) => {
-                                if time.is_some_and(|ms| ms < pictures_from) {
+                                // It moved to a keyframe before where it
+                                // goes on.
+                                if time.is_some_and(|ms| ms < skipped) {
                                     continue;
                                 }
-                                last_picture = time.or(last_picture);
                                 // Waits for the picture's time, handing the
                                 // sound over as it falls due meanwhile.
                                 if let Some(due) =
@@ -793,10 +788,9 @@ impl Capture {
                                 played_any = true;
                             }
                             Ok(crate::video::Next::Sound(time)) => {
-                                if time.is_some_and(|ms| ms < sound_from) {
+                                if time.is_some_and(|ms| ms < skipped) {
                                     continue;
                                 }
-                                last_sound = time.or(last_sound);
                                 if let (Some(resampler), Some(_)) = (resampler.as_mut(), &media) {
                                     let heard = video.sound();
                                     resampler.follow(heard.rate, heard.channels);
@@ -812,20 +806,6 @@ impl Capture {
                                         std::thread::sleep(SOUND_STEP);
                                         pour(&mut sound);
                                     }
-                                }
-                            }
-                            Err(_) if video.fall_back() => {
-                                let after = |last: Option<u64>| last.map_or(0, |ms| ms + 1);
-                                // None came yet: still from where it goes on.
-                                pictures_from = after(last_picture).max(pictures_from);
-                                sound_from = after(last_sound).max(sound_from);
-                                let from = if resampler.is_some() {
-                                    pictures_from.min(sound_from)
-                                } else {
-                                    pictures_from
-                                };
-                                if video.seek(from).is_err() {
-                                    break;
                                 }
                             }
                             Ok(crate::video::Next::End) | Err(_) => break,

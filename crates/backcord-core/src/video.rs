@@ -9,7 +9,7 @@ use std::{
     io::{Read, Seek, SeekFrom},
 };
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 
 pub use crate::chat::fit;
 use crate::{
@@ -153,6 +153,9 @@ unsafe extern "C" {
 /// FFmpeg's `AVSEEK_SIZE`: asks for the file's size rather than moving.
 const SEEK_SIZE: c_int = 0x10000;
 
+/// video.c's `CARD_FAILED`: the graphics card can't go on with the pictures.
+const CARD_FAILED: c_int = -3;
+
 /// video.c's `SOUND_ONLY`: a file's sound, without pictures.
 const SOUND_ONLY: c_int = 2;
 
@@ -252,7 +255,7 @@ pub enum Next {
 pub struct Video<'a> {
     raw: *mut Raw,
     /// Boxed twice so FFmpeg holds a thin pointer that stays put.
-    _source: Box<Box<dyn Source + 'a>>,
+    source: Box<Box<dyn Source + 'a>>,
     pub width: u32,
     pub height: u32,
     /// How long it plays, when the file says.
@@ -262,6 +265,71 @@ pub struct Video<'a> {
     pub sound: Option<(u32, usize)>,
     /// Its pictures' codec, as FFmpeg names it.
     pub codec: String,
+    /// What it was opened with, to open it again.
+    asked: (c_int, usize),
+    given: Given,
+}
+
+/// How far a video has been given since it last moved, for the processor to
+/// go on from there when the graphics card fails.
+#[derive(Default)]
+struct Given {
+    /// Where it moved to.
+    moved_to: u64,
+    /// The last picture's and sound's time.
+    picture: Option<Last>,
+    sound: Option<Last>,
+    /// The last given before the card failed: up to there, all that comes on
+    /// the way from the keyframe was given already.
+    pictures_until: Option<Last>,
+    sound_until: Option<Last>,
+}
+
+/// A time, and how many were given with it: an encoder's first sound may all
+/// come at 0.
+#[derive(Clone, Copy)]
+struct Last {
+    time: u64,
+    count: u32,
+}
+
+impl Given {
+    /// Whether something at `time` was given before. The first that wasn't
+    /// ends the asking.
+    fn again(until: &mut Option<Last>, time: Option<u64>) -> bool {
+        if let (Some(last), Some(time)) = (until.as_mut(), time) {
+            if time < last.time {
+                return true;
+            }
+            if time == last.time && last.count > 0 {
+                last.count -= 1;
+                return true;
+            }
+        }
+        *until = None;
+        false
+    }
+
+    /// Counts one given at `time`.
+    fn count(last: &mut Option<Last>, time: Option<u64>) {
+        match (last.as_mut(), time) {
+            (Some(last), Some(time)) if last.time == time => last.count += 1,
+            (_, Some(time)) => *last = Some(Last { time, count: 1 }),
+            (_, None) => {}
+        }
+    }
+
+    /// Starts over from what was given, and says where to read from.
+    fn resume(&mut self, sound: bool) -> u64 {
+        self.pictures_until = self.picture;
+        self.sound_until = self.sound;
+        let place = |last: Option<Last>| last.map_or(self.moved_to, |last| last.time);
+        if sound {
+            place(self.picture).min(place(self.sound))
+        } else {
+            place(self.picture)
+        }
+    }
 }
 
 // SAFETY: the decoders keep no thread-local state; one thread uses a video at
@@ -283,7 +351,8 @@ impl<'a> Video<'a> {
     }
 
     /// As [`Self::try_open`], with `cards` decoding the pictures it takes.
-    /// When decoding then fails, [`Self::fall_back`] may go on without it.
+    /// When they fail, at any point, the processor goes on from the picture
+    /// after the last one given ([`Self::go_on_without_card`]).
     pub(crate) fn open_on(
         source: impl Source + 'a,
         sound: bool,
@@ -300,10 +369,41 @@ impl<'a> Video<'a> {
         unsafe { backcord_video_shown_at(self.raw, width as c_int, height as c_int) }
     }
 
-    /// Puts the processor's decoder in the graphics card's place, once: false
-    /// when the card wasn't decoding, or nothing else can. The caller then
-    /// moves to where it was with [`Self::seek`].
-    pub(crate) fn fall_back(&mut self) -> bool {
+    /// Puts the processor's decoder in the graphics card's place, which failed,
+    /// and goes back to the keyframe before what it hasn't given yet. What it
+    /// gave doesn't come again.
+    fn go_on_without_card(&mut self) -> Result<()> {
+        tracing::info!("the processor goes on with the video");
+        let from = self.given.resume(self.sound.is_some());
+        // SAFETY: raw is a live video.
+        let ready = unsafe { backcord_video_use_processor(self.raw) } == 1;
+        // SAFETY: as above.
+        if ready && unsafe { backcord_video_seek(self.raw, from as i64) } >= 0 {
+            return Ok(());
+        }
+        // One that can't move goes on from its start, opened again.
+        let before = self.source.stream_position();
+        self.source
+            .seek(SeekFrom::Start(0))
+            .context("could not start the video over")?;
+        let (sound, threads) = self.asked;
+        let (raw, _) = Self::open_raw(&mut *self.source, sound, threads, None);
+        if raw.is_null() {
+            // A read given up on for a move: FFmpeg goes on from where it
+            // left the file.
+            if let Ok(before) = before {
+                self.source.seek(SeekFrom::Start(before)).ok();
+            }
+            bail!("could not open the video again");
+        }
+        // SAFETY: the last one is freed once, and nothing points to it.
+        unsafe { backcord_video_free(std::mem::replace(&mut self.raw, raw)) };
+        Ok(())
+    }
+
+    /// Whether the graphics card decodes it still, which this ends.
+    #[cfg(test)]
+    fn was_on_card(&mut self) -> bool {
         // SAFETY: raw is a live video.
         unsafe { backcord_video_use_processor(self.raw) == 1 }
     }
@@ -327,11 +427,38 @@ impl<'a> Video<'a> {
         cards: Option<&'static CardFunctions>,
     ) -> Result<Self, Unplayable> {
         let mut source: Box<Box<dyn Source + 'a>> = Box::new(Box::new(source));
+        let (raw, info) = Self::open_raw(&mut *source, sound, threads, cards);
+        if raw.is_null() {
+            return Err(info.unplayable());
+        }
+        let codec = info.codec();
+        Ok(Self {
+            raw,
+            source,
+            width: info.width as u32,
+            height: info.height as u32,
+            duration_ms: u64::try_from(info.duration_ms).ok(),
+            sound: (info.sample_rate > 0 && info.channels > 0)
+                .then_some((info.sample_rate as u32, info.channels as usize)),
+            codec,
+            asked: (sound, threads),
+            given: Given::default(),
+        })
+    }
+
+    /// Opens the file `source` is at the start of, which stays put, and lives
+    /// as long as what this gives; null when it can't.
+    fn open_raw(
+        source: *mut Box<dyn Source + 'a>,
+        sound: c_int,
+        threads: usize,
+        cards: Option<&'static CardFunctions>,
+    ) -> (*mut Raw, Info) {
         let mut info = Info::default();
         // SAFETY: the source stays boxed in the video for as long as FFmpeg reads it.
         let raw = unsafe {
             backcord_video_open(
-                (&mut *source as *mut Box<dyn Source + 'a>).cast(),
+                source.cast(),
                 read_source,
                 seek_source,
                 threads as c_uint,
@@ -340,20 +467,7 @@ impl<'a> Video<'a> {
                 cards.map_or(std::ptr::null(), std::ptr::from_ref),
             )
         };
-        if raw.is_null() {
-            return Err(info.unplayable());
-        }
-        let codec = info.codec();
-        Ok(Self {
-            raw,
-            _source: source,
-            width: info.width as u32,
-            height: info.height as u32,
-            duration_ms: u64::try_from(info.duration_ms).ok(),
-            sound: (info.sample_rate > 0 && info.channels > 0)
-                .then_some((info.sample_rate as u32, info.channels as usize)),
-            codec,
-        })
+        (raw, info)
     }
 
     /// Decodes up to the next picture or sound, in the order the file has them.
@@ -373,17 +487,29 @@ impl<'a> Video<'a> {
     }
 
     fn next(&mut self, pictures: bool) -> Result<Option<Next>> {
-        let mut time_ms = -1;
-        // SAFETY: raw is a live video.
-        let got = unsafe { backcord_video_next(self.raw, &mut time_ms, c_int::from(pictures)) };
-        let time = u64::try_from(time_ms).ok();
-        match got {
-            1 => Ok(Some(Next::Picture(time))),
-            2 => Ok(Some(Next::Sound(time))),
-            0 => Ok(Some(Next::End)),
-            3 => Ok(None),
-            -2 => Err(Unplayable::Unsupported.into()),
-            _ => bail!("could not decode the video ({got})"),
+        loop {
+            let mut time_ms = -1;
+            // SAFETY: raw is a live video.
+            let got = unsafe { backcord_video_next(self.raw, &mut time_ms, c_int::from(pictures)) };
+            let time = u64::try_from(time_ms).ok();
+            let given = &mut self.given;
+            match got {
+                1 if Given::again(&mut given.pictures_until, time) => {}
+                1 => {
+                    Given::count(&mut given.picture, time);
+                    return Ok(Some(Next::Picture(time)));
+                }
+                2 if Given::again(&mut given.sound_until, time) => {}
+                2 => {
+                    Given::count(&mut given.sound, time);
+                    return Ok(Some(Next::Sound(time)));
+                }
+                0 => return Ok(Some(Next::End)),
+                3 => return Ok(None),
+                CARD_FAILED => self.go_on_without_card()?,
+                -2 => return Err(Unplayable::Unsupported.into()),
+                _ => bail!("could not decode the video ({got})"),
+            }
         }
     }
 
@@ -450,6 +576,10 @@ impl<'a> Video<'a> {
     /// Moves to the last keyframe at or before `time_ms`; what comes before
     /// that time is for the caller to skip.
     pub fn seek(&mut self, time_ms: u64) -> Result<()> {
+        self.given = Given {
+            moved_to: time_ms,
+            ..Given::default()
+        };
         // SAFETY: raw is a live video.
         if unsafe { backcord_video_seek(self.raw, time_ms as i64) } < 0 {
             bail!("could not move to {time_ms} ms in the video");
@@ -808,35 +938,123 @@ mod tests {
         }
     }
 
-    /// A graphics card that takes a file and fails at its first packet.
-    static BROKEN_CARD: CardFunctions = {
+    /// Where [`BREAKING_CARD`] fails.
+    #[derive(Clone, Copy, Debug)]
+    enum Breaks {
+        Opening,
+        /// At the packet that many others came before.
+        Packet(usize),
+        /// Giving a picture, when that many were given.
+        Picture(usize),
+        /// Told that the file ended.
+        End,
+    }
+
+    thread_local! {
+        static BREAKS: std::cell::Cell<Breaks> =
+            const { std::cell::Cell::new(Breaks::Packet(0)) };
+    }
+
+    /// A made-up card: grey pictures in the order they show, a few held back
+    /// as a card does.
+    struct GreyCard {
+        waiting: Vec<i64>,
+        sent: usize,
+        given: usize,
+        ended: bool,
+        grey: Vec<u8>,
+    }
+
+    /// A graphics card that takes a file and fails where [`BREAKS`] says.
+    static BREAKING_CARD: CardFunctions = {
+        /// More than its pictures wait for in the tests' files.
+        const HELD: usize = 5;
         unsafe extern "C" fn open(_: c_int, _: *const c_uchar, _: c_int) -> *mut c_void {
-            std::ptr::dangling_mut::<u8>().cast()
+            if matches!(BREAKS.get(), Breaks::Opening) {
+                return std::ptr::null_mut();
+            }
+            Box::into_raw(Box::new(GreyCard {
+                waiting: vec![],
+                sent: 0,
+                given: 0,
+                ended: false,
+                grey: vec![128; 160 * 90],
+            }))
+            .cast()
         }
         unsafe extern "C" fn send(
-            _: *mut c_void,
-            _: *const c_uchar,
+            card: *mut c_void,
+            data: *const c_uchar,
             _: usize,
-            _: i64,
+            pts: i64,
             _: i64,
             _: c_int,
-            _: c_int,
+            hidden: c_int,
         ) -> c_int {
-            -1
-        }
-        unsafe extern "C" fn receive(_: *mut c_void, _: *mut crate::decode::CardPlanes) -> c_int {
+            // SAFETY: `open`'s, used from this thread alone.
+            let card = unsafe { &mut *card.cast::<GreyCard>() };
+            if data.is_null() {
+                card.ended = true;
+                return -c_int::from(matches!(BREAKS.get(), Breaks::End));
+            }
+            if matches!(BREAKS.get(), Breaks::Packet(at) if at == card.sent) {
+                return -1;
+            }
+            card.sent += 1;
+            if hidden == 0 {
+                card.waiting.push(pts);
+            }
             0
         }
+        unsafe extern "C" fn receive(
+            card: *mut c_void,
+            planes: *mut crate::decode::CardPlanes,
+        ) -> c_int {
+            // SAFETY: as in `send`.
+            let card = unsafe { &mut *card.cast::<GreyCard>() };
+            if card.waiting.is_empty() || !card.ended && card.waiting.len() <= HELD {
+                return 0;
+            }
+            if matches!(BREAKS.get(), Breaks::Picture(at) if at == card.given) {
+                return -1;
+            }
+            card.given += 1;
+            card.waiting.sort_unstable();
+            let grey = card.grey.as_ptr();
+            let made = crate::decode::CardPlanes {
+                width: 160,
+                height: 90,
+                whole_height: 90,
+                depth: 8,
+                data: [grey; 3],
+                stride: [160, 80, 80],
+                matrix: -1,
+                full_range: 0,
+                pts: card.waiting.remove(0),
+            };
+            // SAFETY: video.c's own planes; the grey stays with the card.
+            unsafe { planes.write(made) };
+            1
+        }
         unsafe extern "C" fn shown(_: *mut c_void, _: c_int, _: c_int) {}
-        unsafe extern "C" fn nothing(_: *mut c_void) {}
+        unsafe extern "C" fn flush(card: *mut c_void) {
+            // SAFETY: as in `send`.
+            let card = unsafe { &mut *card.cast::<GreyCard>() };
+            card.waiting.clear();
+            card.ended = false;
+        }
+        unsafe extern "C" fn free(card: *mut c_void) {
+            // SAFETY: `open`'s, freed once.
+            drop(unsafe { Box::from_raw(card.cast::<GreyCard>()) });
+        }
         CardFunctions {
             least_side: 0,
             open,
             send,
             receive,
             shown,
-            flush: nothing,
-            free: nothing,
+            flush,
+            free,
         }
     };
 
@@ -895,16 +1113,44 @@ mod tests {
         }
     }
 
+    /// Wherever the card fails, every picture and all the sound come once, in
+    /// order, from the start and after a move.
     #[test]
     fn the_processor_goes_on_with_a_file_the_card_fails_on() {
-        let data = fixture("video-h264.mkv");
-        let mut video =
-            Video::open_on(std::io::Cursor::new(&data[..]), false, Some(&BROKEN_CARD)).unwrap();
-        assert!(video.decode().is_err());
-        assert!(video.fall_back());
-        video.seek(0).unwrap();
-        assert!(matches!(video.decode().unwrap(), Next::Picture(_)));
-        assert!(!video.fall_back(), "only once");
+        let mut places = vec![Breaks::Opening, Breaks::End];
+        places.extend([0, 1, 2, 7, 9].map(Breaks::Packet));
+        places.extend([0, 1, 4, 9].map(Breaks::Picture));
+        for name in [
+            "gif-av1.mp4",
+            "video-av1.mp4",
+            "video-aac.mp4",
+            "video-h264.mkv",
+        ] {
+            let data = fixture(name);
+            let open =
+                |cards| Video::open_on(std::io::Cursor::new(&data[..]), true, cards).unwrap();
+            for &place in &places {
+                BREAKS.set(place);
+                for from in [None, Some(500)] {
+                    let (mut card, mut processor) = (open(Some(&BREAKING_CARD)), open(None));
+                    if let Some(from) = from {
+                        card.seek(from).unwrap();
+                        processor.seek(from).unwrap();
+                    }
+                    assert_eq!(
+                        timeline(&mut card),
+                        timeline(&mut processor),
+                        "{name}, failing {place:?}, from {from:?}"
+                    );
+                    assert!(!card.was_on_card(), "{name}, {place:?}");
+                }
+            }
+            // One that doesn't fail plays to the end.
+            BREAKS.set(Breaks::Packet(usize::MAX));
+            let mut card = open(Some(&BREAKING_CARD));
+            assert_eq!(timeline(&mut card), timeline(&mut open(None)), "{name}");
+            assert!(card.was_on_card(), "{name}");
+        }
     }
 
     /// The big-endian number at `at` in an MP4.
@@ -1059,7 +1305,7 @@ mod tests {
     #[test]
     #[ignore = "needs a graphics card that decodes video"]
     fn the_card_plays_files_as_the_processor_does() {
-        let files: [(&str, &[u8]); 5] = [
+        let files: [(&str, &[u8]); 6] = [
             (
                 "video-h264.mkv",
                 include_bytes!("../../../testing/fixtures/video-h264.mkv"),
@@ -1076,6 +1322,13 @@ mod tests {
                 "video-hevc.mov",
                 include_bytes!("../../../testing/fixtures/video-hevc.mov"),
             ),
+            // With pictures decoded ahead of their turn, and shown later.
+            (
+                "video-av1.mp4",
+                include_bytes!("../../../testing/fixtures/video-av1.mp4"),
+            ),
+            // Smaller than NVIDIA's cards decode, 128 by 128: the card refuses
+            // its first packet, and the processor has it from there.
             (
                 "gif-av1.mp4",
                 include_bytes!("../../../testing/fixtures/gif-av1.mp4"),
@@ -1124,7 +1377,7 @@ mod tests {
             let apart = apart as f64 / ours.len() as f64;
             eprintln!("{name} at half its size: {apart:.2} levels apart on average");
             assert!(apart < 4.0, "{name} at half its size");
-            let used = card.fall_back();
+            let used = card.was_on_card();
             eprintln!(
                 "{name}: {}",
                 if used {
@@ -1396,7 +1649,7 @@ mod tests {
         let busy = (cpu() - cpu_before).as_secs_f64();
         // Asked for the card, whether it decoded to the end.
         let on = match cards {
-            Some(_) if video.fall_back() => "card",
+            Some(_) if video.was_on_card() => "card",
             _ => "processor",
         };
         drop((video, rgba));
